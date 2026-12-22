@@ -59,7 +59,7 @@
     function escapeAttr(value) {
         return escapeHtml(value).replace(/`/g, '&#96;');
     }
-    function stableSnapshotMedia(snapshot) {
+    function stableSnapshotMedia(snapshot, tabButton) {
         // The progress endpoint can briefly omit media URLs while ArchiveResult
         // rows settle. Keep displaying the last *loaded* image while probing
         // new URLs offscreen: an output URL may 404 until its capture finishes.
@@ -70,7 +70,7 @@
             media.favicon_next_probe = 0;
             media.favicon_retry_delay = 5000;
         }
-        if (snapshot.preview_url) {
+        if (!tabButton && snapshot.preview_url) {
             if (snapshot.preview_url !== media.preview_url) {
                 media.preview_url = snapshot.preview_url;
                 media.preview_next_probe = 0;
@@ -79,11 +79,12 @@
             media.preview_link = snapshot.preview_link || media.preview_link;
         }
         if (snapshotId) snapshotMedia.set(snapshotId, media);
-        probeSnapshotImage(media, 'favicon');
-        probeSnapshotImage(media, 'preview');
+        probeSnapshotImage(media, 'favicon', tabButton);
+        // A tab only needs its icon. The viewport owns screenshot loading.
+        if (!tabButton) probeSnapshotImage(media, 'preview');
         return media;
     }
-    function probeSnapshotImage(media, kind) {
+    function probeSnapshotImage(media, kind, tabButton) {
         const url = media[`${kind}_url`];
         if (!url || media[`${kind}_ready_url`] === url || media[`${kind}_probing`] === url || Date.now() < (media[`${kind}_next_probe`] || 0)) return;
         media[`${kind}_probing`] = url;
@@ -94,6 +95,10 @@
             media[`${kind}_ready_src`] = probe.src;
             media[`${kind}_probing`] = '';
             media[`${kind}_retry_delay`] = 5000;
+            if (tabButton?.isConnected) {
+                probe.alt = '';
+                tabButton.firstChild.replaceWith(probe);
+            }
         };
         probe.onerror = function() {
             if (media[`${kind}_url`] !== url) return;
@@ -487,9 +492,9 @@
                 picker.add(new Option('', tab.id));
             }
             buttons.delete(tab.id);
-            // Reuse the capture's loaded icon. Never contact the original
-            // site from the viewer or start a request for every tab.
-            const favicon = snapshotMedia.get(tab.id)?.favicon_ready_src;
+            // A collapsed crawl has no card to load its archived icon.
+            // Share one probe with the card when the viewer expands it.
+            const favicon = stableSnapshotMedia(tab, button).favicon_ready_src;
             if (favicon && button.firstChild.src !== favicon) {
                 const icon = new Image(14, 14);
                 icon.alt = '';
@@ -532,6 +537,12 @@
         if (selectedTab && selectedTab.id !== previous?.id) {
             const active = tabs.querySelector('[aria-selected=true]').parentElement;
             tabs.scrollLeft = active.offsetLeft - (tabs.clientWidth - active.offsetWidth) / 2;
+            // Automatic switches can happen between JSON polls. Only update
+            // the matching collapsed row, leaving the rest of the tree alone.
+            if (selectedTab.active) {
+                const label = crawlTree.querySelector(`[data-crawl-id="${selectedTab.crawl_id}"] .crawl-active-url`);
+                if (label) label.textContent = label.title = selectedTab.url;
+            }
         }
         // The cache buster changes every poll. Only switching the capture
         // attempt should clear the decoded image and cancel an in-flight load.
@@ -927,6 +938,10 @@
             crawl.cancelled_snapshots ? countBadge(crawl.cancelled_snapshots, 'cancelled') : '',
         ].join('');
         const hasSettings = expanded && !crawl.collapsed;
+        const activeUrl = !expanded && (selectedTab?.active && selectedTab.crawl_id === crawlId ? selectedTab.url : crawl.active_url);
+        const subtitle = activeUrl
+            ? `<span class="crawl-active-url" title="${escapeAttr(activeUrl)}">${escapeHtml(activeUrl)}</span>`
+            : `<span>${escapeHtml(startedDate)} · ${escapeHtml(crawl.created_by || 'unknown')}</span>`;
 
         return `
             <div class="crawl-item ${expanded ? 'expanded' : 'compact'}" data-crawl-id="${crawl.id || 'unknown'}">
@@ -934,7 +949,7 @@
                     <button type="button" class="crawl-toggle" aria-expanded="${expanded}" aria-label="${expanded ? 'Collapse' : 'Expand'} crawl #${crawlShortId}"></button>
                     <div class="crawl-header-link">
                         <div class="crawl-info">
-                            <a class="crawl-label crawl-title-link" href="${escapeAttr(adminUrl)}"><strong>Crawl #${escapeHtml(crawlShortId)}</strong> <span>${escapeHtml(startedDate)} · ${escapeHtml(crawl.created_by || 'unknown')}</span></a>
+                            <a class="crawl-label crawl-title-link" href="${escapeAttr(adminUrl)}"><strong>Crawl #${escapeHtml(crawlShortId)}</strong> ${subtitle}</a>
                             <div class="crawl-stats">
                                 ${renderStatusBadge(crawl.is_paused ? 'paused' : crawl.status)}
                                 ${statsHtml}
@@ -1184,8 +1199,9 @@
         const rank = row => Array.isArray(row) ? Infinity : positions.get(row.id) ?? positions.size;
         for (const crawl of data.active_crawls) crawl.active_snapshots.sort((a, b) => rank(a) - rank(b));
         latestTree = data;
-        // Keep media across polls, but release finished and collapsed cards.
+        // Keep the icon even when the selected tab's crawl is collapsed.
         const visibleIds = new Set(data.active_crawls.flatMap(crawl => crawl.active_snapshots.map(snapshot => snapshot.id)));
+        for (const tab of data.screencasts || []) visibleIds.add(tab.id);
         for (const id of snapshotMedia.keys()) {
             if (!visibleIds.has(id)) snapshotMedia.delete(id);
         }

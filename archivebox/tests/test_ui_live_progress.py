@@ -761,7 +761,19 @@ class TestLiveProgressView:
         image = Path(snapshot.output_dir) / "screenshot/screenshot.png"
         image.parent.mkdir(parents=True, exist_ok=True)
         copyfile(Path(__file__).parents[2] / "publicsite/assets/social-card.png", image)
+        icon = Path(snapshot.output_dir) / "favicon/favicon.ico"
+        icon.parent.mkdir(parents=True, exist_ok=True)
+        copyfile(Path(__file__).parents[1] / "templates/static/favicon.ico", icon)
         now = timezone.now()
+        ArchiveResult.objects.create(
+            snapshot=snapshot,
+            plugin="favicon",
+            hook_name="on_Snapshot__37_favicon.finite.bg.py",
+            status=ArchiveResult.StatusChoices.SUCCEEDED,
+            start_ts=now,
+            end_ts=now,
+            output_files={"favicon.ico": {"size": icon.stat().st_size, "mimetype": "image/x-icon"}},
+        )
         ArchiveResult.objects.create(
             snapshot=snapshot,
             plugin="screenshot",
@@ -780,6 +792,9 @@ class TestLiveProgressView:
         assert saved["active_crawls"][0]["active_snapshots"] == []
         (tab,) = saved["screencasts"]
         assert tab["id"] == str(snapshot.pk)
+        favicon = client.get(tab["favicon_url"], HTTP_HOST=ADMIN_TEST_HOST)
+        assert favicon.status_code == 200
+        assert b"".join(favicon.streaming_content) == icon.read_bytes()
         assert tab["loaded_at"] == now.timestamp()
         assert not tab["screencast_url"]
         # Opening the same capture in its admin change page must still use

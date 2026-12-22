@@ -443,6 +443,22 @@ def live_progress_view(request, *, authorized_snapshot=None):
         admin_previews = is_admin and host_matches(request.get_host(), get_admin_host(request=request, config=request_config))
         api_base = get_api_base_url(request=request, config=request_config) if scoped_snapshot and not admin_previews else ""
 
+        def favicon_url(snapshot, result):
+            if result is None:
+                return ""
+            path = result.embed_path_db(output_file_map=result.output_files) or get_plugin_default_output_path(result.plugin)
+            if not path:
+                return ""
+            if admin_previews:
+                # The admin preview can reach the capture worker before the
+                # icon is available on shared storage.
+                return reverse(
+                    "admin:core_snapshot_preview",
+                    args=(snapshot["id"], result.plugin, path.removeprefix(f"{result.plugin}/")),
+                    query={"thumbnail": 1},
+                )
+            return snapshot_output_url(snapshot, path)
+
         preview_routes = {}
         for name in get_snapshot_role_names("live_preview"):
             route = get_plugin_catalog()[get_plugin_name(name)].config.snapshot_live_preview_route
@@ -1107,7 +1123,6 @@ def live_progress_view(request, *, authorized_snapshot=None):
                             default_selection = get_enabled_plugins(config=crawl["config"])
                         selection = default_selection
                     expected_hooks = _snapshot_hook_count(tuple(selection))
-                snapshot_favicon_url = ""
                 snapshot_preview_url = ""
                 snapshot_preview_link = ""
                 snapshot_screencast_url = ""
@@ -1117,11 +1132,7 @@ def live_progress_view(request, *, authorized_snapshot=None):
                 if not snapshot_title and title_result is not None:
                     snapshot_title = Snapshot._normalize_title_candidate(title_result.output_str, snapshot_url=snapshot["url"])
                 snapshot_title = snapshot_title or early_title
-                favicon_result = get_snapshot_role_result(snapshot_results, "list_icon")
-                if favicon_result is not None:
-                    favicon_path = output_paths[favicon_result.id] or get_plugin_default_output_path(favicon_result.plugin)
-                    if favicon_path:
-                        snapshot_favicon_url = snapshot_output_url(snapshot, favicon_path)
+                snapshot_favicon_url = favicon_url(snapshot, get_snapshot_role_result(snapshot_results, "list_icon"))
                 screenshot_result = get_snapshot_role_result(snapshot_results, "primary_preview")
                 if screenshot_result is not None:
                     snapshot_preview_link = snapshot_view_url(snapshot)
@@ -1475,7 +1486,16 @@ def live_progress_view(request, *, authorized_snapshot=None):
 
             # The 20-card window must never hide a live tab. Project missing
             # labels in one scoped query, without loading their hook histories.
-            missing = preview_ids - snapshots_by_id.keys()
+            # Parked BFS rows are STARTED too. Prefer a live browser, then
+            # fall back to one URL with a running hook per collapsed crawl.
+            active_ids = {}
+            for key in sorted(running_snapshot_ids):
+                crawl_id = worker_snapshot_crawls[key]
+                if crawl_id in crawls_by_id and (not scoped_snapshot or key == str(scoped_snapshot.pk)):
+                    active_ids.setdefault(crawl_id, key)
+            for key in sorted(running_previews, key=lambda key: loaded_at.get(key, 0)):
+                active_ids[worker_snapshot_crawls[key]] = key
+            missing = preview_ids.union(active_ids.values()) - snapshots_by_id.keys()
             if missing:
                 for row in snapshot_scope.filter(pk__in=missing).values(
                     "id",
@@ -1489,7 +1509,24 @@ def live_progress_view(request, *, authorized_snapshot=None):
                     "status",
                 ):
                     snapshots_by_id[str(row["id"])] = row
+            for crawl in active_crawls:
+                if row := snapshots_by_id.get(active_ids.get(crawl["id"])):
+                    crawl["active_url"] = row["url"]
             if preview_ids:
+                # Collapsed crawls omit card results. Fetch just the icon
+                # manifests for the remaining tabs in one scoped query.
+                missing_icons = preview_ids - archiveresults_by_snapshot.keys()
+                if missing_icons:
+                    for icon in (
+                        archiveresult_scope.filter(
+                            snapshot_id__in=missing_icons,
+                            plugin__in=get_snapshot_role_names("list_icon"),
+                            status=ArchiveResult.StatusChoices.SUCCEEDED,
+                        )
+                        .only("snapshot_id", "plugin", "status", "output_files", "output_str")
+                        .order_by()
+                    ):
+                        archiveresults_by_snapshot.setdefault(str(icon.snapshot_id), []).append(icon)
                 payload["screencasts"] = []
                 for key in sorted(preview_ids):
                     row = snapshots_by_id.get(key)
@@ -1513,6 +1550,8 @@ def live_progress_view(request, *, authorized_snapshot=None):
                             "crawl_id": str(row["crawl_id"]),
                             "title": row["title"] or live_previews.get(f"live:{key}", (0, "", ""))[1],
                             "url": row["url"],
+                            "favicon_url": favicon_url(row, get_snapshot_role_result(archiveresults_by_snapshot.get(key, ()), "list_icon")),
+                            "active": key in running_previews,
                             "screencast_url": "" if image_url else screencast_frame_url(key),
                             "preview_url": image_url,
                             "loaded_at": loaded_at.get(key),

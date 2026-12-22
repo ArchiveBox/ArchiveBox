@@ -6,7 +6,8 @@ import hashlib
 import logging
 import os
 import time
-from contextlib import aclosing, closing
+from collections import deque
+from contextlib import closing
 from uuid import uuid4
 
 from cryptography.fernet import Fernet, InvalidToken
@@ -41,11 +42,15 @@ async def serve_frames(crawl_id, previews, tmp_dir):
             connect_timeout=3,
         ) as db:
             await db.execute(f"LISTEN abx_frames_{crawl_id.hex}")
+            pending = deque()
             while True:
-                # Release psycopg's notification iterator before executing
-                # the reply on the same connection.
-                async with aclosing(db.notifies(stop_after=1)) as notifications:
-                    event = await anext(notifications)
+                # psycopg yields a whole packet even with stop_after=1. Drain
+                # it before replying on the same connection or simultaneous
+                # requests for sibling tabs can lose every reply but the first.
+                if not pending:
+                    async for event in db.notifies(stop_after=1):
+                        pending.append(event)
+                event = pending.popleft()
                 try:
                     request = cipher.decrypt(event.payload.encode(), ttl=3)
                     nonce, snapshot_id, source = request.decode().split(":")
@@ -58,7 +63,17 @@ async def serve_frames(crawl_id, previews, tmp_dir):
                     preview = previews.get(snapshot_id)
                     # Resolve only the runner's own active snapshot, never an
                     # output path supplied by the requesting web process.
-                    if preview and source in get_screenshot_filenames("screenshot"):
+                    if preview and source == "favicon.ico":
+                        # Use the same contained-file checks as snapshot cards.
+                        # The admin has already checked the output manifest.
+                        from abx_plugins.plugins.base.filesystem import resolve_contained_file
+
+                        def read_icon():
+                            with resolve_contained_file(preview.root, "favicon/favicon.ico") as (path, _), path.open("rb") as icon:
+                                return icon.read(512 * 1024 + 1)
+
+                        data = await asyncio.to_thread(read_icon)
+                    elif preview and source in get_screenshot_filenames("screenshot"):
                         # The worker may be the only node with the saved image
                         # until upload finishes. Resize off the capture loop.
                         from archivebox.misc.serve_static import screenshot_thumbnail
@@ -88,7 +103,7 @@ async def serve_frames(crawl_id, previews, tmp_dir):
 
 
 def request_frame(crawl_id, snapshot_id, source: float | str):
-    """Request a frame since a timestamp or a saved screenshot by filename."""
+    """Request a frame since a timestamp or a saved preview by filename."""
     cipher = _cipher()
     nonce = uuid4().hex
     channel = f"abx_reply_{nonce}"

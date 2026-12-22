@@ -634,7 +634,8 @@
 }
 
 @container (max-width: 470px) {
-    #progress-monitor .crawl-title-link span { display: none; }
+    #progress-monitor .crawl-title-link span:not(.crawl-active-url) { display: none; }
+    #progress-monitor .compact .crawl-stats .pid-label { display: none; }
 }
 
 /* Progress Bar */

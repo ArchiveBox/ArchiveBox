@@ -1275,19 +1275,19 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
                 break
             except Http404:
                 # During capture the DB result can precede shared storage.
-                # Ask the owning runner only for a declared screenshot, after
+                # Ask the owning runner only for a declared preview, after
                 # the same permission and manifest checks as a local hit.
+                is_favicon = plugin == "favicon" and name == "favicon.ico"
                 if (
                     thumbnail
                     and snapshot.status == Snapshot.StatusChoices.STARTED
-                    and plugin == "screenshot"
-                    and name in get_screenshot_filenames(plugin)
+                    and (is_favicon or (plugin == "screenshot" and name in get_screenshot_filenames(plugin)))
                 ):
                     from archivebox.misc.db import is_postgres
                     from archivebox.progressmonitor.frames import request_frame
 
                     if is_postgres() and (data := request_frame(snapshot.crawl_id, snapshot.pk, name)):
-                        response = HttpResponse(data, content_type="image/jpeg")
+                        response = HttpResponse(data, content_type="image/x-icon" if is_favicon else "image/jpeg")
                         break
                 continue
         else:
