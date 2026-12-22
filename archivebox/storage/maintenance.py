@@ -120,15 +120,20 @@ def reconcile_snapshot(snapshot, storage, *, migrate=False):
                 raise OSError(f"Snapshot {snapshot.pk} changed during migration")
             snapshot.fs_version = snapshot._fs_current_version()
             snapshot.modified_at = now
-        rescan_snapshot(snapshot, storage, inventory=(prefix, sizes, links), claim=lost)
+        # The explicit migration restores from the same verified listing.
+        # Listing again after releasing the claim can see a different tree.
+        rescan_snapshot(snapshot, storage, restore=migrate, inventory=(prefix, sizes, links), claim=lost)
         return True
 
 
 def rescan_snapshot(snapshot, storage, *, restore=False, inventory=None, claim=None):
+    from archivebox.misc.progress import observe_layout
     from .workers import active_upload, settled
 
     repair = inventory is not None
     prefix, sizes, links = inventory or snapshot_inventory(snapshot, storage)
+    if sizes:
+        observe_layout("Storage", snapshot.fs_version)
     # Finish reading before writing. Django wraps even a batched bulk_update
     # in a single transaction, so commit each group independently.
     rows = File.objects.filter(snapshot=snapshot)
@@ -296,6 +301,7 @@ def reconcile_catalog(storage):
 
 def update_storage(snapshots, action, *, batch_size):
     from archivebox.core.collection_dedupe import deduplicate_sealed
+    from archivebox.misc.progress import current_progress, observe_layout, track
     from .workers import settled, upload_capture, with_snapshot_paths
 
     selected = snapshots.filter(pk__in=settled(snapshots.model).values("pk"))
@@ -309,7 +315,8 @@ def update_storage(snapshots, action, *, batch_size):
 
         batch_size = min(64, max(1, batch_size))
         completed = failed = 0
-        for page in batched(selected.paged_iterator(chunk_size=batch_size), batch_size):
+        rows = track(selected.paged_iterator(chunk_size=batch_size), "Registering files for")
+        for page in batched(rows, batch_size):
             verified = []
             for snapshot in page:
                 try:
@@ -324,7 +331,8 @@ def update_storage(snapshots, action, *, batch_size):
                 click.echo(f"Snapshot {pk} has no current local or registered index.jsonl", err=True)
             completed += len(verified) - len(missing)
             failed += len(missing)
-            click.echo(f"Registered {completed} snapshots through {page[-1].timestamp}")
+            if not (progress := current_progress.get()) or not progress.live:
+                click.echo(f"Registered {completed} snapshots through {page[-1].timestamp}")
         if failed:
             raise click.ClickException(f"Storage backfill failed for {failed} snapshots. Check the local layout and index.jsonl.")
         click.echo(f"Storage backfill completed for {completed} snapshots")
@@ -334,24 +342,26 @@ def update_storage(snapshots, action, *, batch_size):
     if storage.remote is None:
         raise click.ClickException("Configure remote storage in /admin/storage/setup/ before running --storage.")
     completed = failed = 0
-    for snapshot in selected.paged_iterator(chunk_size=batch_size):
+    rows = selected.paged_iterator(chunk_size=batch_size)
+    if action in ("migrate", "upload"):
+        rows = track(rows, "Migrating files for" if action == "migrate" else "Uploading files for")
+    for snapshot in rows:
         try:
-            if action == "upload":
-                upload_capture(snapshot, storage)
-            else:
-                if action == "migrate":
-                    from .inventory import migrate_local
+            if action == "migrate":
+                from .inventory import migrate_local
 
-                    migrate_local(snapshot)
-                    if not reconcile_snapshot(snapshot, storage, migrate=True) and not snapshot.output_dir.is_dir():
-                        raise FileNotFoundError(snapshot.pk)
+                migrate_local(snapshot)
+                if not reconcile_snapshot(snapshot, storage, migrate=True) and not snapshot.output_dir.is_dir():
+                    raise FileNotFoundError(snapshot.pk)
+            if action in ("upload", "migrate"):
+                if upload_capture(snapshot, storage):
+                    observe_layout("Storage", snapshot.fs_version)
+            else:
                 prefix = rescan_snapshot(snapshot, storage, restore=action == "restore")
-                if action in ("dedupe", "migrate"):
+                if action == "dedupe":
                     for name, _ in storage.children(prefix):
                         storage.restore(f"{prefix}/{name}", recorded=False)
-                    if action == "migrate":
-                        upload_capture(snapshot, storage)
-                    if action == "dedupe" and deduplicate_sealed(snapshot.pk).get("errors"):
+                    if deduplicate_sealed(snapshot.pk).get("errors"):
                         raise OSError("File deduplication failed")
             completed += 1
         except Exception:

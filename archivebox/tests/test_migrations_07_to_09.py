@@ -580,6 +580,7 @@ def test_update_saves_migrated_snapshots_without_foreign_key_errors(archive_07):
 
     result = run_archivebox_migration_cmd(work_dir, ["init"], timeout=45)
     assert result.returncode == 0, f"Init failed: {result.stderr}"
+    assert "Database schema is current" in result.stdout and "archivebox update --migrate-only" in result.stdout
 
     # A DB-only restore on a new node has no capture directories yet.
     # Advancing fs_version would hide missing data from the next migration.
@@ -592,6 +593,9 @@ def test_update_saves_migrated_snapshots_without_foreign_key_errors(archive_07):
     assert result.returncode == 0, f"Update failed after migration: {result.stderr}"
     assert "FOREIGN KEY constraint failed" not in output
     assert "Skipping snapshot" not in output
+    assert "Queued 0 stale" not in output and "Sealed crawls:" not in output
+    assert "Deferred" in output and "archivebox update --migrate-only" in output
+    assert "\x1b[" not in output
     with sqlite3.connect(_db_path) as db:
         assert db.execute("SELECT id, fs_version FROM core_snapshot WHERE downloaded_at IS NOT NULL ORDER BY id").fetchall() == historical
     assert not list((work_dir / "archive").rglob("index.jsonl"))

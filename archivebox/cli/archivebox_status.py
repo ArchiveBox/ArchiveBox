@@ -26,9 +26,17 @@ def status(out_dir: Path = CONSTANTS.DATA_DIR) -> None:
     from django.db.models import Sum
     from django.db.models.functions import Coalesce
     from archivebox.core.models import ArchiveResult, Snapshot
+    from archivebox.misc.checks import migration_notice
 
     config = get_config()
     User = get_user_model()
+    notice = migration_notice()
+    click.echo(notice["summary"])
+    click.echo(notice["layouts"])
+    if notice["pending"]:
+        click.echo(notice["action"])
+        if notice["command"]:
+            click.echo(notice["command"])
 
     print("[green]\\[*] Scanning archive main index...[/green]")
     from archivebox.misc.db import database_display_location, is_postgres

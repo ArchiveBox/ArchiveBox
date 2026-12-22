@@ -1,6 +1,7 @@
 __package__ = "archivebox.misc"
 
 import os
+import re
 import signal
 import sys
 import time
@@ -104,11 +105,90 @@ def check_data_folder(config=None, **config_kwargs) -> None:
     check_data_dir_permissions(config=config, tmp_dir=tmp_dir, lib_dir=lib_dir)
 
 
+def migration_notice(*, read_only=False, admin=False):
+    """Describe the current upgrade step without walking files or contacting peers."""
+    from datetime import timedelta
+    from django.conf import settings
+    from django.core.cache import caches
+    from django.db import connection
+    from archivebox.config import CONSTANTS
+    from archivebox.core.models import Snapshot
+    from archivebox.misc.db import migration_in_progress, migration_node, migration_state
+
+    node = migration_node()
+    server = f"🖥️ {node} · v{CONSTANTS.VERSION}"
+    target = Snapshot._fs_current_version()
+    remote = "archive_remote" in settings.STORAGES
+    sources = {}
+    if admin:
+        for source in ("Disk", "Storage") if remote else ("Disk",):
+            sources[source] = caches["progress"].get(f"layout:{source}") or "—"
+
+    def notice(db, action="", command="", *, pending=True):
+        # Coalesce matching ranges and omit a redundant target.
+        groups = {}
+        for source, versions in sources.items():
+            groups.setdefault(versions, []).append(source)
+        layouts = " · ".join(f"{' + '.join(names)} {versions}" for versions, names in groups.items())
+        if target not in (item for versions in groups for item in versions.split("–")):
+            layouts += f" → {target}"
+        return dict(summary=f"{server} · {db}", layouts=f"📁 {layouts}", action=action, command=command, pending=pending)
+
+    if read_only:
+        # During DDL even a SELECT on Snapshot can block behind a table lock.
+        owner = migration_in_progress(details=True)
+        if owner:
+            detail = "⏳ Migrating DB"
+            if isinstance(owner, str) and (match := re.fullmatch(r"abx (\d+) (\S+) (.+)", owner)):
+                started, release, host = match.groups()
+                elapsed = timedelta(seconds=max(0, int(time.time()) - int(started)))
+                who = "this server" if host == node else host
+                if release != CONSTANTS.VERSION:
+                    detail += f" → v{release}"
+                detail += f" on {who} · {elapsed}"
+            return notice(detail, "Refresh after migration.")
+        pending, newer, _ = migration_state(serving=True)
+        if newer:
+            return notice(f"⚠ DB ahead ({newer[-1]})", "Upgrade this server to match the database.")
+        if pending:
+            return notice(f"⚠ DB behind ({pending[0]} pending)", "Run on an updated server", "archivebox init")
+
+    # Django records migration IDs, not package versions. Multiple releases
+    # can share a schema. Both layout endpoints use the fs_version index.
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT MAX(name) FROM django_migrations WHERE app = 'core'")
+        revision = cursor.fetchone()[0].split("_")[0]
+    layouts = Snapshot.objects.order_by("fs_version").values_list("fs_version", flat=True)
+    oldest, newest = layouts.first(), layouts.last()
+    sources = {"DB": "–".join(dict.fromkeys(filter(None, (oldest, newest)))) or "empty", **sources}
+    schema = f"🗄️ DB core.{revision}" if admin else f"Database schema is current (core.{revision})"
+    for layout in (newest, oldest):
+        if (
+            layout
+            and layout != target
+            and layout not in Snapshot._FS_VERSION_MIGRATION_PATHS
+            and not re.fullmatch(Snapshot._FS_TIMESTAMP_VERSION, layout)
+        ):
+            return notice(schema, "Upgrade this server to support the recorded snapshot layout.")
+    command = "archivebox update --migrate-only --rescan --storage " + ("migrate" if remote else "backfill")
+    return notice(
+        schema,
+        "Stop servers and runners, run this, then restart.",
+        command,
+        pending=any(v and v != target for v in (oldest, newest)),
+    )
+
+
 def check_migrations(*, blocking: bool = True, auto_apply: bool = False, cancel_delay: int = 3, persistent: bool = False) -> list[str]:
     from archivebox import DATA_DIR
     from archivebox.misc.db import apply_migrations, migration_in_progress, migration_state, pending_migrations
 
-    is_migrating = any(arg in sys.argv for arg in ["makemigrations", "migrate", "init"]) or os.environ.get("ARCHIVEBOX_WANTS_INIT") == "1"
+    # The value of "update --storage migrate" is not a Django subcommand.
+    is_migrating = (
+        sys.argv[1:2] == ["init"]
+        or sys.argv[1:3] in (["manage", "migrate"], ["manage", "makemigrations"])
+        or os.environ.get("ARCHIVEBOX_WANTS_INIT") == "1"
+    )
     # A restarting service can wait for its peer before registering Machine.
     # Interactive commands should fail before changing the collection.
     while not is_migrating and migration_in_progress():

@@ -16,6 +16,8 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 
 def test_rescan_preserves_legacy_snapshot_and_result_identities(initialized_archive):
+    from archivebox.storage.models import File
+
     env = cli_env(disable_extractors=True)
     snapshot_id, result_id = uuid.uuid4(), uuid.uuid4()
     legacy_dir = initialized_archive / "archive" / "1615190176"
@@ -57,6 +59,16 @@ def test_rescan_preserves_legacy_snapshot_and_result_identities(initialized_arch
                 assert getattr(result, name).isoformat() == metadata["archive_results"][0][name]
             assert (snapshot.output_dir / "singlefile.html").read_bytes() == payload
             assert (snapshot.output_dir / "index.json").read_text() == original_index
+    for _ in range(2):
+        result = run_archivebox_cmd(["update", "--rescan", "--migrate-only", "--storage", "backfill"], env=env, check=True)
+        assert "Storage backfill completed for 1 snapshots" in result.stdout
+        with use_archivebox_db(initialized_archive):
+            snapshot.refresh_from_db()
+            assert snapshot.fs_version == Snapshot._fs_current_version()
+            prefix = snapshot.output_dir.relative_to(initialized_archive / "archive").as_posix()
+            paths = list(File.objects.filter(snapshot=snapshot).values_list("path", flat=True))
+            assert paths.count(f"{prefix}/index.jsonl") == paths.count(f"{prefix}/singlefile.html") == 1
+            assert all(name.startswith(prefix + "/") for name in paths)
 
 
 @pytest.mark.parametrize("collision", ["id", "timestamp", "same_url_timestamp"])

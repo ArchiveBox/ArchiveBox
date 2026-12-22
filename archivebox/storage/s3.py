@@ -243,7 +243,7 @@ class ArchiveS3Storage(S3Storage):
             return prefix
         return name
 
-    def existing_outputs(self, prefix, *, new=False):
+    def existing_outputs(self, prefix, *, new=False, listed=None):
         if new:
             # A new UUID has no historical alias. Seed the root before
             # starting the transfer threads so normal key handling does no GET.
@@ -253,7 +253,7 @@ class ArchiveS3Storage(S3Storage):
 
         # Some S3-compatible stores ignore conditional writes. A listing also
         # protects stored aliases, which occupy a different key than the PUT.
-        objects = dict(self.iter_objects(prefix))
+        objects = listed if listed is not None else dict(self.iter_objects(prefix))
         for name in list(objects):
             if name.endswith(self.link_suffix):
                 objects.setdefault(name.removesuffix(self.link_suffix), None)
