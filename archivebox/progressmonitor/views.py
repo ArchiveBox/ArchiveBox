@@ -1,5 +1,6 @@
 __package__ = "archivebox.progressmonitor"
 
+from collections import Counter
 import re
 import time
 from datetime import datetime, timedelta
@@ -658,6 +659,7 @@ def live_progress_view(request, *, authorized_snapshot=None):
         crawls_by_id = {str(crawl["id"]): crawl for crawl in active_crawls_list}
         started_snapshot_fields = (
             "id_str",
+            "depth",
             "config__RETRY_PLUGINS",
             "config__PLUGINS",
             "created_at",
@@ -765,7 +767,7 @@ def live_progress_view(request, *, authorized_snapshot=None):
         running_processes = (
             process_scope([*worker_crawl_ids, *worker_snapshot_crawls])
             .filter(status=Process.StatusChoices.RUNNING)
-            .values("machine_id", "machine__guid", *process_value_fields)
+            .values("machine_id", "machine__guid", "machine__hostname", *process_value_fields)
         )
         recent_processes = (
             process_scope([*detailed_crawl_ids, *displayed_snapshot_ids])
@@ -819,7 +821,7 @@ def live_progress_view(request, *, authorized_snapshot=None):
 
         running_worker_ids: set[str] = set()
         running_snapshot_ids: set[str] = set()
-        running_crawl_ids: set[str] = set()
+        running_crawls: dict[str, str] = {}
         # The current capture attempt began when its earliest live hook did
         # (background hooks such as the chrome tab span the whole attempt).
         # Snapshot timestamps cannot say this: created_at predates any queue
@@ -838,7 +840,7 @@ def live_progress_view(request, *, authorized_snapshot=None):
             if not crawl_id:
                 continue
             running_worker_ids.add(str(proc["id"]))
-            running_crawl_ids.add(crawl_id)
+            running_crawls[crawl_id] = proc["machine__hostname"]
             if snapshot_id:
                 running_snapshot_ids.add(snapshot_id)
                 if proc["started_at"]:
@@ -950,6 +952,10 @@ def live_progress_view(request, *, authorized_snapshot=None):
         # include captures interrupted by a restart that wait for their crawl's
         # next turn; counting those showed e.g. 5 active while 2 were running.
         snapshots_active = len(running_snapshot_ids)
+        # Breadth-first captures can keep their lease while waiting for a
+        # browser slot. Count distinct URLs with live work across all nodes,
+        # including rows outside the expanded crawl's display window.
+        active_by_crawl = Counter(worker_snapshot_crawls[key] for key in running_snapshot_ids)
         for crawl in active_crawls_list:
             crawl_id = str(crawl["id"])
             crawl_snapshot_counts = snapshot_counts_by_crawl.get(crawl_id, {})
@@ -968,6 +974,8 @@ def live_progress_view(request, *, authorized_snapshot=None):
                 "total_snapshots": total_snapshots,
                 "completed_snapshots": completed_snapshots,
                 "started_snapshots": started_snapshots,
+                "active_snapshots_count": active_by_crawl[crawl_id],
+                "hostname": running_crawls.get(crawl_id) if is_admin else None,
                 "pending_snapshots": pending_snapshots,
                 "worker_pid": crawl_process_pids.get(crawl_id),
             }
@@ -1051,7 +1059,7 @@ def live_progress_view(request, *, authorized_snapshot=None):
                         and result.plugin == "chrome"
                         and "chrome_navigate" in (result.hook_name or "")
                     ):
-                        if match := re.search(r"\bnet::(ERR_[A-Z0-9_]+)\b", result.output_str or ""):
+                        if match := re.search(r"\b(?:net::)?(ERR_[A-Z0-9_]+|HTTP [45]\d\d)\b", result.output_str or ""):
                             navigation_error = match[1]
                             break
                 seen_plugin_keys: set[str] = set()
@@ -1159,7 +1167,7 @@ def live_progress_view(request, *, authorized_snapshot=None):
                         # Keep independent failures distinct, even if they
                         # happened in the same snapshot as a failed page load.
                         failure = ar.output_str or ""
-                        if "Source navigation failed" in failure or f"net::{navigation_error}" in failure:
+                        if "Source navigation failed" in failure or "chrome_navigate" in hook_name or f"net::{navigation_error}" in failure:
                             plugin_payload["navigation_error"] = navigation_error
                             plugin_payload["dependent"] = "chrome_navigate" not in hook_name
                     if status in (ArchiveResult.StatusChoices.QUEUED, ArchiveResult.StatusChoices.PAUSED) and ar.plugin not in badge_icons:
@@ -1231,6 +1239,7 @@ def live_progress_view(request, *, authorized_snapshot=None):
                     "title": snapshot_title,
                     "status": snapshot["status"],
                     "worker_state": worker_state,
+                    "depth": snapshot.get("depth", 0),
                 }
                 if snapshot["status"] != Snapshot.StatusChoices.QUEUED or all_plugins or snapshot_process_pids.get(str(snapshot["id"])):
                     snapshot_payload.update(
@@ -1297,7 +1306,7 @@ def live_progress_view(request, *, authorized_snapshot=None):
             # The serving node need not run the crawl. A peer may be between
             # hooks, still renewing its claim. A missing local PID is never
             # evidence that the runner crashed.
-            crawl_worker_state = "running" if crawl_id in running_crawl_ids else "waiting"
+            crawl_worker_state = "running" if crawl_id in running_crawls else "waiting"
             if is_paused:
                 crawl_worker_state = "paused"
             needs_runner = (
