@@ -622,7 +622,8 @@
         return `<div class="extractor-list" data-hook-scope="${escapeAttr(scopeId)}">${orderedHooks(scopeId, extractors).map(({extractor, key}) => renderExtractor(extractor, key)).join('')}</div>`;
     }
 
-    function renderSnapshot(snapshot, crawlId) {
+    let expandedSnapshot = '';
+    function renderSnapshot(snapshot, parallel) {
         if (Array.isArray(snapshot)) {
             snapshot = {
                 id: snapshot[0],
@@ -633,8 +634,6 @@
         }
         const statusIcon = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg>';
         const adminUrl = snapshot.admin_url || `/admin/core/snapshot/${snapshot.id || 'unknown'}/change/`;
-        // Started captures can be cancelled too: sealing them makes the
-        // runner's next lease renewal fail and stop that capture.
         const canCancel = snapshot.status === 'queued' || snapshot.status === 'started';
         const cancelBtn = canCancel
             ? `<button class="cancel-item-btn" data-cancel-type="snapshot" data-snapshot-id="${snapshot.id}" data-label="✕" title="Cancel snapshot">✕</button>`
@@ -670,6 +669,31 @@
         const snapshotDurationHtml = renderDurationBadge(snapshot.started);
         const urlText = snapshot.full_url || snapshot.url || '';
         const titleText = snapshot.title || urlText;
+        // A parallel crawl can have dozens of open URLs and hundreds of
+        // hooks. Only mount the selected grid and probe its preview images.
+        const collapsible = parallel && snapshot.status === 'started';
+        if (collapsible && expandedSnapshot !== snapshot.id) {
+            const hooks = snapshot.all_plugins || [];
+            const running = hooks.filter(h => h.status === 'started');
+            const foreground = running.find(h => !h.hook_name?.includes('.bg'));
+            const work = foreground || running.find(h => !h.hook_name?.includes('.daemon')) || running[0];
+            const stage = snapshot.navigation_error || work?.label || work?.plugin ||
+                (snapshot.worker_state === 'running' ? 'Running' : 'Waiting');
+            const settled = hooks.filter(h => ['succeeded', 'failed', 'skipped', 'noresults'].includes(h.status)).length;
+            const total = snapshot.total_plugins || 0;
+            const detail = running.map(h => h.label || h.plugin).join(', ') || stage;
+            const toggle = `<button type="button" class="snapshot-toggle" aria-expanded="false" title="${escapeAttr(urlText + '\n' + detail)}">
+                <span class="snapshot-title">${escapeHtml(urlText.replace(/^https?:\/\//, ''))}</span>
+                ${snapshot.depth ? `<span>Depth ${snapshot.depth}</span>` : ''}
+                <span class="snapshot-stage ${snapshot.navigation_error ? 'error' : work ? 'running' : ''}">${escapeHtml(stage)}</span>
+                <span class="hook-counts"><span title="Succeeded">✓ ${snapshot.completed_plugins || 0}</span>${snapshot.failed_plugins ? `<span class="error" title="Failed">✕ ${snapshot.failed_plugins}</span>` : ''}</span>
+                <span class="hook-progress" title="Finished hooks">${settled}/${total || '…'}</span>
+                <span class="progress-bar-container"><span class="progress-bar snapshot" style="width:${snapshot.progress || 0}%"></span></span>
+            </button>`;
+            return `<div class="snapshot-item" data-snapshot-id="${escapeAttr(snapshot.id)}">
+                <div class="snapshot-header parallel">${toggle}${snapshotDurationHtml || '<span class="duration-badge"></span>'}${cancelBtn}</div>
+            </div>`;
+        }
         const media = stableSnapshotMedia(snapshot);
         const faviconHtml = media.favicon_ready_src
             ? `<img class="snapshot-favicon" data-stable-media="favicon" data-media-url="${escapeAttr(media.favicon_ready_url)}" src="${escapeAttr(media.favicon_ready_src)}" alt="" decoding="async" loading="lazy" onload="this.dataset.loaded='1'" onerror="failedProgressImage(this)">`
@@ -717,6 +741,7 @@
         return `
             <div class="snapshot-item" data-snapshot-id="${escapeAttr(snapshot.id || '')}">
                 <div class="snapshot-header">
+                    ${collapsible ? `<button type="button" class="snapshot-toggle" aria-expanded="true" aria-label="Collapse hooks"></button>` : ''}
                     ${previewHtml}
                     <a class="snapshot-header-link" href="${adminUrl}">
                         <div class="snapshot-info">
@@ -775,7 +800,7 @@
 
         let snapshotsHtml = '';
         if (expanded && crawl.active_snapshots && crawl.active_snapshots.length > 0) {
-            snapshotsHtml = crawl.active_snapshots.map(s => renderSnapshot(s, crawl.id)).join('');
+            snapshotsHtml = crawl.active_snapshots.map(s => renderSnapshot(s, crawl.started_snapshots > 1)).join('');
         }
         const queuedSnapshotsNote = renderOverflowNotes(crawl.hidden_snapshots, 'snapshot', crawlId);
         let setupHtml = '';
@@ -845,8 +870,10 @@
         const countBadge = (count, label) =>
             `<span class="crawl-badge ${label}">${count ? `<strong>${count}</strong>` : '0'} ${label}</span>`;
         const statsHtml = [
-            countBadge(crawl.started_snapshots, 'active'),
-            countBadge(crawl.pending_snapshots, 'pending'),
+            crawl.hostname ? `<strong>${escapeHtml(crawl.hostname)}</strong>` : '',
+            countBadge(crawl.active_snapshots_count, 'active'),
+            crawl.started_snapshots > crawl.active_snapshots_count ? countBadge(crawl.started_snapshots - crawl.active_snapshots_count, 'waiting') : '',
+            countBadge(crawl.pending_snapshots, 'queued'),
             countBadge(crawl.completed_snapshots, 'done'),
             crawl.cancelled_snapshots ? countBadge(crawl.cancelled_snapshots, 'cancelled') : '',
         ].join('');
@@ -1380,6 +1407,14 @@
     });
 
     crawlTree.addEventListener('click', function(event) {
+        const snapshotToggle = event.target.closest('.snapshot-toggle');
+        if (snapshotToggle) {
+            const id = snapshotToggle.closest('.snapshot-item').dataset.snapshotId;
+            expandedSnapshot = expandedSnapshot === id ? '' : id;
+            renderTree(latestTree);
+            snapshotToggle.focus({preventScroll: true});
+            return;
+        }
         const header = event.target.closest('.crawl-header');
         const settings = event.target.closest('.crawl-settings');
         if (settings) {

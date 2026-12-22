@@ -213,6 +213,28 @@ def test_live_progress_reports_finished_browser_while_snapshot_processing_contin
         expect(card.locator(".extractor-badge.failed")).to_have_count(4)
         expect(card.locator(".extractor-badge.failed.dependent")).to_have_count(2)
         expect(card.locator(".extractor-badge.failed.dependent").first).to_have_attribute("title", re.compile("ERR_NAME_NOT_RESOLVED"))
+
+        def add_parallel_snapshot():
+            try:
+                return Snapshot.objects.create(
+                    crawl=crawl,
+                    url="https://archivebox.io/",
+                    depth=1,
+                    status=Snapshot.StatusChoices.STARTED,
+                    retry_at=timezone.now() + timedelta(minutes=5),
+                )
+            finally:
+                connections.close_all()
+
+        other = writer.submit(add_parallel_snapshot).result(timeout=10)
+        expect(page.locator(".snapshot-toggle")).to_have_count(2)
+        expect(card.locator(".extractor-list")).to_have_count(0)
+        expect(card.locator(".snapshot-toggle")).to_contain_text("ERR_NAME_NOT_RESOLVED")
+        expect(page.locator(".crawl-stats")).to_contain_text("2 waiting")
+        card.locator(".snapshot-toggle").click()
+        expect(card.locator(".extractor-badge.failed")).to_have_count(4)
+        expect(page.locator(f'.snapshot-item[data-snapshot-id="{other.pk}"] .snapshot-toggle')).to_contain_text("Depth 1")
+        writer.submit(other.seal).result(timeout=10)
         writer.submit(finish_snapshot).result(timeout=10)
         expect(pane.locator(".screencast-placeholder-title")).to_have_text("Waiting for capture")
         expect(pane.locator(".screencast-url")).to_have_text(f"Crawl #{str(crawl.pk)[-8:]}")

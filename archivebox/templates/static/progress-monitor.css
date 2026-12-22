@@ -575,7 +575,7 @@
     color: #172536;
 }
 #progress-monitor .crawl-stats .active strong { color: #1e60bf; }
-#progress-monitor .crawl-stats .pending strong { color: #9b5b09; }
+#progress-monitor .crawl-stats .queued strong { color: #9b5b09; }
 #progress-monitor .crawl-stats .done strong { color: #117357; }
 #progress-monitor .crawl-toggle {
     display: grid;
@@ -656,6 +656,49 @@
 #progress-monitor .crawl-progress {
     padding: 0 14px 6px;
     border-bottom: 1px solid #e3e9f0;
+}
+
+/* With several URLs in flight, keep the hook columns aligned as the
+   number of running and finished hooks changes between polls. */
+#progress-monitor .snapshot-header.parallel { padding: 3px 8px; gap: 6px; }
+#progress-monitor .snapshot-toggle {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    padding: 4px;
+    border: none;
+    background: transparent;
+    color: #526171;
+    font: 11px/1.4 system-ui, sans-serif;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    cursor: pointer;
+}
+#progress-monitor .parallel .snapshot-toggle { flex: 1; }
+#progress-monitor .snapshot-toggle:hover { background: #f3f7fc; }
+#progress-monitor .snapshot-toggle::before { content: '▸'; }
+#progress-monitor .snapshot-toggle[aria-expanded=true]::before { content: '▾'; }
+#progress-monitor .snapshot-toggle .snapshot-title { flex: 1; text-align: left; }
+#progress-monitor .snapshot-stage { width: 22%; overflow: hidden; text-overflow: ellipsis; text-align: left; }
+#progress-monitor .snapshot-stage.running { color: #175b9f; }
+#progress-monitor .hook-counts { display: flex; gap: 6px; width: 68px; color: #117357; }
+#progress-monitor .snapshot-toggle .error { color: #b32630; }
+#progress-monitor .hook-progress { width: 46px; text-align: right; }
+#progress-monitor .snapshot-toggle .progress-bar-container { width: 15%; }
+#progress-monitor .snapshot-toggle .progress-bar { display: block; }
+#progress-monitor .parallel .duration-badge { width: 55px; text-align: right; }
+@container (max-width: 650px) {
+    #progress-monitor .parallel .duration-badge,
+    #progress-monitor .snapshot-toggle .hook-progress { display: none; }
+    #progress-monitor .snapshot-toggle { gap: 4px; }
+    #progress-monitor .snapshot-toggle .progress-bar-container { width: 10%; }
+}
+@container (max-width: 480px) {
+    #progress-monitor .parallel .snapshot-toggle { flex-wrap: wrap; }
+    #progress-monitor .snapshot-toggle .snapshot-title { flex-basis: 80%; }
+    #progress-monitor .snapshot-stage { width: 47%; }
+    #progress-monitor .snapshot-toggle .progress-bar-container { flex: 1; }
 }
 
 /* Snapshot List */
