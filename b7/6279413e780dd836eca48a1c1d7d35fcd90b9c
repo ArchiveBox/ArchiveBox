@@ -1,0 +1,53 @@
+compare/Mymind-vs-ArchiveBox.md
+  s_0a5527d2fcf50c::t_e1c6b059a6d3f6 14,17,19,21,26-27,37,39,46
+  s_0a5527d2fcf50c::t_0685d139c247dd 9,11-12,16,23,28-29,38,40-41,43-44,47,49-53,56,62,64-67
+  s_0a5527d2fcf50c::t_f8254407fc7b5c 15,18,45
+  s_0a5527d2fcf50c::t_3fc3b4e19d39b9 7-8,10,24-25
+  s_0a5527d2fcf50c::t_ef9a1349b8444f 13,20,22
+compare/Karakeep-vs-ArchiveBox.md
+  s_0a5527d2fcf50c::t_16158ecebc9d81 8-9,12,14,19,28,30
+  s_0a5527d2fcf50c::t_e743f7d98d5d05 11,18,22,42
+  s_0a5527d2fcf50c::t_2a1980f6b2a70c 10,17,21,23,25,31-32,43,45-46
+  s_0a5527d2fcf50c::t_2c7d0e4429de69 13,15-16,20,27,29,33-34,44,47-53,55-56,58-59,62,68-69,71-72
+  s_0a5527d2fcf50c::t_4064c5d211fcf5 7,24,26
+compare/Linkwarden-vs-ArchiveBox.md
+  s_0a5527d2fcf50c::t_abd628afa4a8e6 7,22,24
+  s_0a5527d2fcf50c::t_c9c8fa719d30ff 10,15,18,21,23,29-30,47-49
+  s_0a5527d2fcf50c::t_204bc292025527 11,16,19,51
+  s_0a5527d2fcf50c::t_8af685a6a9fc3c 13,25,27,31-32,40-46,50,53-57,60,64,66-67
+  s_0a5527d2fcf50c::t_3750a271274665 8-9,12,14,17,20,26,28
+compare/Raindrop-vs-ArchiveBox.md
+  s_0a5527d2fcf50c::t_7005d0080ca3b1 15,17,36
+  s_0a5527d2fcf50c::t_dddb28ff7cc215 11,13,22,27-28,38,40-43,45-47,49,52-54,57-58,63-64,66-67
+  s_0a5527d2fcf50c::t_b48711fd1e2f64 7-8,10,23-24
+  s_0a5527d2fcf50c::t_3812c626985c66 12,19,21
+  s_0a5527d2fcf50c::t_c03dad1b044754 9,14,16,18,20,25-26,37,50-51
+compare/Readwise-vs-ArchiveBox.md
+  s_0a5527d2fcf50c::t_a56ac3dee19f23 14,20,22,48
+  s_0a5527d2fcf50c::t_3d77e177b9cce1 8,10,12-13,24-25
+  s_0a5527d2fcf50c::t_9f0773d178289c 7,9,23,28-29,38-39,41,43,46,52,54-56,59-60,62,67-70
+  s_0a5527d2fcf50c::t_2ef1898f85d54d 11,15,17,19,21,26-27,37,50-51
+  s_0a5527d2fcf50c::t_254bd6392482cd 16,18,49
+compare/Browsertrix-vs-ArchiveBox.md
+  s_0a5527d2fcf50c::t_b05bcbe4696804 11,16,18-19,22,29,31-32,40-41,43,46,52-56,59,63-64,66-69
+  s_0a5527d2fcf50c::t_390aa5c0ba657d 8-10,12-14,24,27,30,42,44-45,47-48
+  s_0a5527d2fcf50c::t_4c71e4ff594e6d 7,20
+  s_0a5527d2fcf50c::t_36dd0454122de2 17,21,25-26,28,34,36
+  s_0a5527d2fcf50c::t_f87ac9706ca4ad 15,23,49
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "b76279413e780dd836eca48a1c1d7d35fcd90b9c",
+  "prompts": {},
+  "sessions": {
+    "s_0a5527d2fcf50c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a299a3-84b0-7d41-8a9f-5423dd475249",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
