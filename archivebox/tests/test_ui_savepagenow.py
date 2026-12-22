@@ -161,10 +161,15 @@ def _run_onedomain_api_archive_script(initialized_archive: Path, request_url: st
         assert api_resp['Location'] == expected_web_url, api_resp['Location']
 
         web_resp = client.get('/web/' + target_url, HTTP_HOST='digestbox.io', secure=True)
-        assert web_resp.status_code == 302, web_resp.status_code
+        from lxml.html import fromstring
+        assert web_resp.status_code == 200, web_resp.status_code
+        guest = fromstring(web_resp.content).forms[0]
+        login_resp = client.post('/web/' + target_url, {{**dict(guest.form_values()), 'save_as': 'default'}},
+                                 HTTP_HOST='digestbox.io', secure=True, HTTP_ORIGIN='https://digestbox.io')
+        assert login_resp.status_code == 302, login_resp.status_code
         expected_login_url = 'https://digestbox.io/admin/login/?next=/web/' + target_url
-        assert web_resp['Location'] == expected_login_url, web_resp['Location']
-        assert web_resp['Location'] != expected_web_url
+        assert login_resp['Location'] == expected_login_url, login_resp['Location']
+        assert login_resp['Location'] != expected_web_url
         assert Snapshot.objects.count() == 0
 
         user = get_user_model().objects.create_superuser(username='tester', password='pw')

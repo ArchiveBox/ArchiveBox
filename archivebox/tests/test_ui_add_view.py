@@ -1499,7 +1499,14 @@ def test_web_add_nonpublic_needs_login_and_explicit_confirmation(admin_user, pub
     assert response.status_code == 302
     encoded_path = quote(path, safe="/:?=&")
     assert response["Location"] == f"http://{ADMIN_HOST}{encoded_path}"
-    login = client.get(encoded_path, HTTP_HOST=ADMIN_HOST)
+    guest = client.get(encoded_path, HTTP_HOST=ADMIN_HOST)
+    assert guest.status_code == 200
+    assert b"may be on a private network" in guest.content
+    assert b"Anonymous" not in guest.content
+    guest_form = fromstring(guest.content).forms[0]
+    assert guest_form.xpath('.//button[@value="default"]')
+    assert client.post(encoded_path, {**dict(guest_form.form_values()), "save_as": "anonymous"}, HTTP_HOST=ADMIN_HOST).status_code == 403
+    login = client.post(encoded_path, {**dict(guest_form.form_values()), "save_as": "default"}, HTTP_HOST=ADMIN_HOST)
     assert login.status_code == 302
     location = urlsplit(login["Location"])
     assert location.path == "/admin/login/"
@@ -1522,6 +1529,11 @@ def test_web_add_nonpublic_needs_login_and_explicit_confirmation(admin_user, pub
         assert form.fields["savepagenow"] == url
         assert form.xpath(".//button[@autofocus]")
         assert url in form.text_content()
+        assert b"Anonymous" not in page.content
+        assert b"Archive with your Default Persona" in page.content
+        choose = urlsplit(form.xpath(".//a/@href")[0])
+        assert choose.path == "/add/" and parse_qs(choose.query) == {"url": [url]}
+    assert client.post(form.action, {**dict(form.form_values()), "save_as": "anonymous"}, HTTP_HOST=ADMIN_HOST).status_code == 403
     assert client.post(form.action, {"savepagenow": url}, HTTP_HOST=ADMIN_HOST).status_code == 403
     assert not Crawl.objects.exists() and not Snapshot.objects.exists()
     result = client.post(form.action, dict(form.form_values()), HTTP_HOST=ADMIN_HOST)
@@ -1531,3 +1543,61 @@ def test_web_add_nonpublic_needs_login_and_explicit_confirmation(admin_user, pub
     assert snapshot.crawl.persona.name == "Default"
     assert client.get(path, HTTP_HOST=ADMIN_HOST)["Location"] == result["Location"]
     assert Crawl.objects.count() == Snapshot.objects.count() == 1
+
+
+@pytest.mark.parametrize("choice", ["default", "anonymous"])
+def test_web_public_choice_after_login(admin_user, choice):
+    from urllib.parse import urlsplit, parse_qs
+
+    client = Client(enforce_csrf_checks=True)
+    url = "https://www.djangoproject.com/start/?x=1&y=2"
+    path = "/web/" + url
+    page = client.get(path, HTTP_HOST=ADMIN_HOST, HTTP_SEC_FETCH_SITE="cross-site")
+    assert page.status_code == 200
+    form = fromstring(page.content).forms[0]
+    assert form.xpath('.//button[@value="anonymous"]')
+    assert form.xpath('.//button[@value="default"]')
+    login = client.post(path, {**dict(form.form_values()), "save_as": choice}, HTTP_HOST=ADMIN_HOST)
+    assert login.status_code == 302
+    assert parse_qs(urlsplit(login["Location"]).query) == {"next": [path]}
+    client.force_login(admin_user)
+    page = client.get(
+        path,
+        HTTP_HOST=ADMIN_HOST,
+        HTTP_SEC_FETCH_SITE="same-origin",
+        HTTP_SEC_FETCH_MODE="navigate",
+        HTTP_SEC_FETCH_DEST="document",
+        HTTP_SEC_FETCH_USER="?1",
+    )
+    assert page.status_code == 200
+    assert (b"requestSubmit" in page.content) == (choice == "anonymous")
+    assert not Crawl.objects.exists()
+    form = fromstring(page.content).forms[0]
+    if choice == "default":
+        assert form.xpath('.//button[@value="anonymous"]')
+        client.cookies["archivebox_add_persona"] = "Anonymous"
+    response = client.post(form.action, dict(form.form_values()), HTTP_HOST=ADMIN_HOST)
+    assert response.status_code == 302
+    snapshot = Snapshot.objects.get(url=url)
+    assert snapshot.crawl.persona.name == choice.title()
+    if choice == "anonymous":
+        assert snapshot.permissions == "public"
+
+
+def test_web_add_signed_in_external_click_without_public_add(admin_user):
+    client = Client(enforce_csrf_checks=True)
+    client.force_login(admin_user)
+    url = "https://www.djangoproject.com/start/"
+    response = client.get(
+        "/web/" + url,
+        HTTP_HOST=ADMIN_HOST,
+        HTTP_SEC_FETCH_SITE="cross-site",
+        HTTP_SEC_FETCH_MODE="navigate",
+        HTTP_SEC_FETCH_DEST="document",
+        HTTP_SEC_FETCH_USER="?1",
+    )
+    assert response.status_code == 302
+    snapshot = Snapshot.objects.get(url=url)
+    assert snapshot.crawl.persona.name == "Anonymous"
+    assert snapshot.permissions == "public"
+    assert snapshot.crawl.created_by != admin_user

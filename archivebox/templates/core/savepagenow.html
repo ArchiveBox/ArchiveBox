@@ -9,28 +9,46 @@
     <link rel="icon" href="{% static 'favicon.ico' %}">
     <style>
         body { margin: 0; min-height: 100svh; display: grid; place-items: center; background: #f6f8fa; color: #202a36; font: 16px/1.5 system-ui, sans-serif; }
-        form { width: min(30rem, 78vw); padding: clamp(1.25rem, 5vw, 2rem); background: white; border: 1px solid #dce2e8; border-radius: 14px; box-shadow: 0 4px 18px #14223509; }
-        header, footer { display: flex; align-items: center; gap: .65rem; }
-        header { font-weight: 600; }
-        h1 { font-size: 1.45rem; margin: 1.3rem 0 .6rem; }
-        code { display: block; background: #f2f5f8; padding: .75rem; border-radius: 6px; font-size: .91rem; overflow-wrap: anywhere; }
-        footer { margin-top: 1.5rem; color: #526375; font-size: .9rem; flex-wrap: wrap; }
-        button { font: inherit; font-weight: 600; border: 0; padding: .6rem 1.1rem; border-radius: 6px; background: #1261ac; color: white; cursor: pointer; }
-        button:focus-visible { outline: 2px solid #1261ac; outline-offset: 3px; }
+        form { box-sizing: border-box; width: min(34rem, 92vw); padding: clamp(1.25rem, 5vw, 2rem); background: white; border: 1px solid #dce2e8; border-radius: 14px; box-shadow: 0 4px 18px #14223509; }
+        header { display: flex; align-items: center; gap: .65rem; font-weight: 600; }
+        h1 { font-size: 1.45rem; margin: 1.3rem 0 .4rem; }
+        p { text-wrap: pretty; color: #475569; margin: 0 0 1rem; }
+        code { display: block; background: #f2f5f8; padding: .75rem; border-radius: 6px; font-size: .91rem; overflow-wrap: anywhere; margin-bottom: 1.5rem; }
+        button, a { font: inherit; font-size: .95rem; font-weight: 600; color: #812246; }
+        button { text-wrap: balance; display: block; width: 100%; margin: .85rem 0; padding: .7rem; border-radius: 7px; border: 1px solid #d8c4cd; background: white; cursor: pointer; overflow-wrap: anywhere; }
+        button:hover { background: #fff6fa; }
+        button[autofocus] { background: #842449; color: white; border-color: #842449; }
+        button[autofocus]:hover { background: #6d193a; }
+        :focus-visible { outline: 2px solid #842449; outline-offset: 3px; }
+        kbd { font: 500 .78rem system-ui; padding: .05rem .28rem; margin-left: .4rem; border: 1px solid #ffffff80; border-radius: 4px; white-space: nowrap; }
+        a { display: block; text-align: center; margin-top: 1.15rem; text-underline-offset: 3px; }
+        @media (max-width: 32rem), (pointer: coarse) { kbd { display: none; } }
     </style>
     {% endif %}
 </head>
 <body>
-    <form action="{% url 'add' %}" method="post">
+    <form {% if signed_in or auto_submit %}action="{% url 'add' %}"{% endif %} method="post">
         {% csrf_token %}
-        <input type="hidden" name="savepagenow" value="{{ url }}">
+        {% if signed_in or auto_submit %}<input type="hidden" name="savepagenow" value="{{ url }}">{% endif %}
         {% if auto_submit %}
+        <input type="hidden" name="save_as" value="{{ auto_submit }}">
         <noscript><button type="submit">Save page</button> {{ url }}</noscript>
         {% else %}
         <header><img src="{% static 'archive.png' %}" width="32" alt=""> ArchiveBox</header>
         <h1>Save this page?</h1>
+        {% if not public_target %}
+        <p>This URL may be on a private network. {% if signed_in %}Confirm that you want to archive it.{% else %}Log in to confirm you want to archive it.{% endif %}</p>
+        {% elif signed_in %}
+        <p>Choose a Persona to save this page.</p>
+        {% else %}
+        <p>This server requires a login to save pages. Choose how to archive this URL.</p>
+        {% endif %}
         <code dir="ltr">{{ url }}</code>
-        <footer><button type="submit" autofocus>Save page</button> or press Enter</footer>
+        <button type="submit" name="save_as" value="default" autofocus>{% if signed_in %}Archive{% else %}Log in and archive{% endif %} with your {{ default_persona }} Persona <kbd>Enter ↵</kbd></button>
+        {% if allow_anonymous %}
+        <button type="submit" name="save_as" value="anonymous">{% if signed_in %}Archive{% else %}Log in and archive{% endif %} as Anonymous and make public</button>
+        {% endif %}
+        <a href="{{ choose_url }}">Choose a different Persona</a>
         {% endif %}
     </form>
     {% if auto_submit %}<script>document.forms[0].requestSubmit()</script>{% endif %}

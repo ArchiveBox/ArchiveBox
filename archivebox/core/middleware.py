@@ -449,17 +449,18 @@ def ServerSecurityModeMiddleware(get_response):
                         )
                     )
                 )
-                # Before BASE_URL is set, auto mode can serve a signed-in
-                # one-domain shortcut on the login host. Only its same-origin
-                # form POST gets this exception. AddView still checks the CSRF token.
+                # Before BASE_URL is set, allow same-origin shortcut forms
+                # on the login host. Both views verify CSRF. A guest can only
+                # pick a login destination on /web/, never submit a capture.
                 if (
                     not base_config.BASE_URL
                     and base_config.SERVER_SECURITY_MODE == "safe-onedomain-nojsreplay"
-                    and request.path == "/add/"
                     and request.method == "POST"
-                    and request.user.is_authenticated
                     and request.headers.get("Origin") == f"{request.scheme}://{request.get_host()}"
-                    and "savepagenow" in request.POST
+                    and (
+                        (request.path == "/add/" and request.user.is_authenticated and "savepagenow" in request.POST)
+                        or (request.path.startswith("/web/") and not request.user.is_authenticated and "save_as" in request.POST)
+                    )
                 ):
                     control_hosts.add(request_host)
                 if control_hosts and request_host not in control_hosts and not first_run_setup_request:
