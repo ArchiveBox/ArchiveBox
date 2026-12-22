@@ -1,0 +1,27 @@
+archivebox/templates/static/progress-monitor.js
+  s_3edee46b0f31d6::t_f94242eddbbe96 1057-1059,1068,1070-1071,1073,1165-1166
+  s_3edee46b0f31d6::t_113c4497245612 1074
+archivebox/tests/test_ui_progress_metrics.py
+  s_3edee46b0f31d6::t_275b998d268976 388,390-397,400,404,419-420,428-437,457-461,463-464
+  s_3edee46b0f31d6::t_b8d274fb38e2b3 403,407
+  s_3edee46b0f31d6::t_e96711b82aba84 421-427,465-466
+archivebox/tests/test_progress_archive_size.py
+  s_3edee46b0f31d6::t_dfd90985de07fa 129
+  s_3edee46b0f31d6::t_33e56e8f721ebc 135
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "4d4de4278abead650d68cc7a10ecd58e816eaca7",
+  "prompts": {},
+  "sessions": {
+    "s_3edee46b0f31d6": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28380-f9c0-78b0-892c-7fe6b1158a07",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
