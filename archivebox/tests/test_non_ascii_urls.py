@@ -199,20 +199,30 @@ def test_api_add_and_crawl_store_iri_and_credentials_as_submitted(client, api_he
 @pytest.mark.django_db
 def test_web_add_route_keeps_query_string_and_literal_escapes(admin_client, default_persona):
     # Browsers send the target percent-encoded; Django decodes the path once.
+    # A signed-in GET must not create anything (CSRF): it redirects to the
+    # prefilled add form with the decoded target preserved exactly.
+    from urllib.parse import quote
+
     response = admin_client.get("/web/https://example.com/neu?x=%C3%BC&y=a%26b", HTTP_HOST=ADMIN_HOST)
     assert response.status_code == 302, response.content.decode()
-    snapshot = Snapshot.objects.get()
-    assert snapshot.url == "https://example.com/neu?x=ü&y=a%26b"
+    expected_url = "https://example.com/neu?x=ü&y=a%26b"
+    assert response["Location"] == f"/add/?url={quote(expected_url, safe='')}"
+    assert Snapshot.objects.count() == 0
+    assert Crawl.objects.count() == 0
 
-    # Requesting the same target again reuses that snapshot.
+    # Requesting the same target again gives the same prefilled form.
     again = admin_client.get("/web/https://example.com/neu?x=%C3%BC&y=a%26b", HTTP_HOST=ADMIN_HOST)
     assert again.status_code == 302
     assert again["Location"] == response["Location"]
-    assert Snapshot.objects.count() == 1
+    assert Snapshot.objects.count() == 0
+    assert Crawl.objects.count() == 0
 
     # %2520 is a literal "%20" in the target URL, not a second encoding layer.
-    admin_client.get("/web/https://example.com/pfad/a%2520b", HTTP_HOST=ADMIN_HOST)
-    assert Snapshot.objects.filter(url="https://example.com/pfad/a%20b").exists()
+    literal = admin_client.get("/web/https://example.com/pfad/a%2520b", HTTP_HOST=ADMIN_HOST)
+    assert literal.status_code == 302
+    assert literal["Location"] == f"/add/?url={quote('https://example.com/pfad/a%20b', safe='')}"
+    assert Snapshot.objects.count() == 0
+    assert Crawl.objects.count() == 0
 
 
 @pytest.mark.django_db
