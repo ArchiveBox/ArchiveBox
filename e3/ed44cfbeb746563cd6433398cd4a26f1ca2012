@@ -1,0 +1,25 @@
+archivebox/tests/test_postgres_backend.py
+  s_3edee46b0f31d6::t_288c7d62cb7b4b 560
+archivebox/templates/core/system_warnings_banner.html
+  s_3edee46b0f31d6::t_b784ab8638e50f 8-15,18-19,23,26,34
+archivebox/templates/admin/migration_notice.html
+  s_3edee46b0f31d6::t_610a46b967f5dc 4-9,13,24,30-34,38-41,44-45,47-49,51-52
+  s_3edee46b0f31d6::t_911dc5cf908331 25-27,35-36
+  s_3edee46b0f31d6::t_eaa42a2c9cafbb 50
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "e3ed44cfbeb746563cd6433398cd4a26f1ca2012",
+  "prompts": {},
+  "sessions": {
+    "s_3edee46b0f31d6": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28380-f9c0-78b0-892c-7fe6b1158a07",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": null
+    }
+  }
+}
