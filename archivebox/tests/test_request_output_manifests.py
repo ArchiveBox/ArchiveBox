@@ -83,7 +83,7 @@ def test_progress_reads_saved_manifests_without_rebuilding_them(snapshot, admin_
         assert progress["id"] == str(snapshot.id)
         assert progress["completed_plugins"] == 2
         assert progress["failed_plugins"] == 0
-        assert progress["favicon_url"].endswith(f"/favicon/{filename}")
+        assert progress["favicon_url"] == f"/admin/core/snapshot/{snapshot.id.hex}/preview/favicon/{filename}?thumbnail=1"
         assert progress["preview_url"].endswith(f"/screenshot/{filename}")
         for result in results:
             output = next(item for item in progress["all_plugins"] if item["id"] == str(result.id))

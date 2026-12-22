@@ -53,15 +53,22 @@ def test_static_asset_build_excludes_different_finders(tmp_path, settings):
 
 def test_snapshot_list_assets_keep_relative_urls_and_order(tmp_path):
     import re
+    from urllib.parse import unquote
+    from xml.etree import ElementTree
 
     from django.contrib.staticfiles import finders
 
     write_static_asset_build(tmp_path / "static.json")
     css = (tmp_path / "snapshot-list.css").read_text()
     assert "@import" not in css
-    urls = re.findall(r"""url\(['"]?([^'")]+)""", css)
+    urls = [url for _, url in re.findall(r"""url\((['"]?)(.*?)\1\)""", css)]
     assert {"admin/img/search.svg", "admin/img/sorting-icons.svg", "fonts/open-sans/latin-normal.woff2"} <= set(urls)
-    assert all(finders.find(url) for url in urls)
+    for url in urls:
+        if url.startswith("data:image/svg+xml,"):
+            # The progress monitor embeds its icon directly in the stylesheet.
+            assert ElementTree.fromstring(unquote(url.split(",", 1)[1])).tag == "{http://www.w3.org/2000/svg}svg"
+        else:
+            assert finders.find(url), url
     assert css.index(".snapshot-library-page") < css.index('--font-family-primary: "Open Sans"')
     js = (tmp_path / "snapshot-list.js").read_text()
     assert js.index("window.archiveboxSearchField") < js.index("window.archiveboxLibraryLayout")

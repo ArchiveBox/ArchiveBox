@@ -1375,6 +1375,7 @@ class TestSnapshotProgressStats:
     def test_static_snapshot_detail_uses_same_output_cards_with_relative_files(
         self,
         snapshot,
+        admin_user,
         recursive_test_site,
         cached_abxpkg_lib_dir,
     ):
@@ -1402,7 +1403,8 @@ class TestSnapshotProgressStats:
 
         output_dir = Path(snapshot.output_dir)
         request = RequestFactory().get(f"/{snapshot.url_path}/index.html", HTTP_HOST=ADMIN_TEST_HOST)
-        request.user = AnonymousUser()
+        # The local capture is private. Its live Graph requires an authorized viewer.
+        request.user = admin_user
         live_html = SnapshotView.render_live_index(request, snapshot).content.decode()
 
         snapshot.write_html_details()
@@ -1412,8 +1414,11 @@ class TestSnapshotProgressStats:
 
         # A static export has the same saved cards, but cannot link to the
         # server-side Graph view because it is not an exported artifact.
-        static_cards = re.findall(r'data-plugin-name="([^"]+)"', static_html)
-        live_cards = re.findall(r'data-plugin-name="([^"]+)"', live_html)
+        # The inline CSS also contains selectors for individual plugins.
+        from lxml import html
+
+        static_cards = html.fromstring(static_html).xpath("//div/@data-plugin-name")
+        live_cards = html.fromstring(live_html).xpath("//div/@data-plugin-name")
         assert static_cards == [wget_result.plugin]
         assert live_cards == [*static_cards, "networkgraph"]
         assert f'data-plugin-name="{wget_result.plugin}"' in static_html

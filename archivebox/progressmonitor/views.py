@@ -487,10 +487,13 @@ def live_progress_view(request, *, authorized_snapshot=None):
         admin_previews = is_admin and host_matches(request.get_host(), get_admin_host(request=request, config=request_config))
         api_base = get_api_base_url(request=request, config=request_config) if scoped_snapshot and not admin_previews else ""
 
-        def favicon_url(snapshot, result):
+        def favicon_url(snapshot, result, output_paths=None):
             if result is None:
                 return ""
-            path = result.embed_path_db(output_file_map=result.output_files) or get_plugin_default_output_path(result.plugin)
+            # Active snapshots already resolved their manifests for the plugin
+            # list. A screencast can also come from outside that list.
+            path = output_paths[result.id] if output_paths is not None else result.embed_path_db(output_file_map=result.output_files)
+            path = path or get_plugin_default_output_path(result.plugin)
             if not path:
                 return ""
             if admin_previews:
@@ -1203,7 +1206,7 @@ def live_progress_view(request, *, authorized_snapshot=None):
                 if not snapshot_title and title_result is not None:
                     snapshot_title = Snapshot._normalize_title_candidate(title_result.output_str, snapshot_url=snapshot["url"])
                 snapshot_title = snapshot_title or early_title
-                snapshot_favicon_url = favicon_url(snapshot, get_snapshot_role_result(snapshot_results, "list_icon"))
+                snapshot_favicon_url = favicon_url(snapshot, get_snapshot_role_result(snapshot_results, "list_icon"), output_paths)
                 screenshot_result = get_snapshot_role_result(snapshot_results, "primary_preview")
                 if screenshot_result is not None:
                     snapshot_preview_link = snapshot_view_url(snapshot)
