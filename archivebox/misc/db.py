@@ -125,32 +125,45 @@ def listen_for_snapshot_seals():
 
 def notify_storage_upload(pk) -> None:
     """Wake readers after the upload claim has been released."""
+    notify_db_change(f"storage_{pk.hex}")
+
+
+def notify_db_change(channel: str) -> None:
     from django.db import connection
 
     if connection.vendor == "postgresql":
         with connection.cursor() as cursor:
-            cursor.execute("SELECT pg_notify(%s, '')", [f"storage_{pk.hex}"])
+            cursor.execute("SELECT pg_notify(%s, '')", [channel])
 
 
 def wait_for_storage_upload(pk, active: Callable[[], bool], *, recent: bool) -> None:
     """Wait briefly for publication without holding a transaction or polling S3."""
+    wait_for_db_change(f"storage_{pk.hex}", active, recent=recent)
+
+
+def wait_for_db_change(channel: str, active: Callable[[], bool], *, recent: bool = False, timeout: float = 2) -> None:
     from django.db import connection
 
     if connection.vendor == "postgresql":
-        # Subscribe before checking the claim again so we cannot miss its release.
-        channel = f"storage_{pk.hex}"
+        # Subscribe before rechecking the condition so a commit racing
+        # with LISTEN cannot leave the consumer asleep.
+        channel = connection.ops.quote_name(channel)
         with connection.cursor() as cursor:
             cursor.execute(f"LISTEN {channel}")
             try:
                 if recent or active():
-                    with closing(connection.connection.notifies(timeout=2, stop_after=1)) as notifications:
+                    with (
+                        connection.wrap_database_errors,
+                        closing(connection.connection.notifies(timeout=timeout, stop_after=1)) as notifications,
+                    ):
                         next(notifications, None)
             finally:
-                cursor.execute(f"UNLISTEN {channel}")
+                if not connection.connection.closed:
+                    cursor.execute(f"UNLISTEN {channel}")
         return
 
     # SQLite's data_version changes when another connection commits. Only
-    # query Process after a change, and close the cursor before sleeping.
+    # recheck after a change, and close the cursor before sleeping.
     def version():
         with connection.cursor() as cursor:
             cursor.execute("PRAGMA data_version")
@@ -159,7 +172,7 @@ def wait_for_storage_upload(pk, active: Callable[[], bool], *, recent: bool) -> 
     previous = version()
     if not recent and not active():
         return
-    deadline = time.monotonic() + 2
+    deadline = time.monotonic() + timeout
     while (remaining := deadline - time.monotonic()) > 0:
         time.sleep(min(0.1, remaining))
         current = version()

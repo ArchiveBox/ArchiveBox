@@ -433,6 +433,11 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
                 kwargs["update_fields"] = tuple(dict.fromkeys([*update_fields, "config"]))
 
         super().save(*args, **kwargs)
+        if is_new and self.status == self.StatusChoices.QUEUED:
+            from archivebox.misc.db import notify_db_change
+
+            # The row is durable work. A missed wakeup must not fail Add.
+            transaction.on_commit(lambda: notify_db_change("archivebox_crawl_queued"), robust=True)
         old_permissions = getattr(old_crawl, "permissions", None)
         if old_crawl is not None and old_permissions != self.permissions:
             transaction.on_commit(lambda: self.update_child_snapshot_permissions(old_permissions, self.permissions))

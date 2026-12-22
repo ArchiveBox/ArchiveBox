@@ -3021,6 +3021,7 @@ def run_pending_crawls(
             connections.close_all()
 
     while True:
+        pass_started = timezone.now()
         # Each pass finishes before its idle sleep, so SQL and dispatched buses
         # have an exported parent without keeping one daemon-long trace open.
         with plugin_operation("run_pending_crawls", operation_config, attributes=operation_attributes):
@@ -3311,4 +3312,12 @@ def run_pending_crawls(
                     last_optimize_at = now_monotonic
             else:
                 return 0
-        time.sleep(idle_seconds)
+        from archivebox.misc.db import wait_for_db_change
+
+        # Only new submissions wake idle runners. Existing work may already
+        # be claimed by another worker and must not cause a busy loop.
+        wait_for_db_change(
+            "archivebox_crawl_queued",
+            lambda: not Crawl.objects.filter(status=Crawl.StatusChoices.QUEUED, created_at__gte=pass_started).exists(),
+            timeout=idle_seconds,
+        )

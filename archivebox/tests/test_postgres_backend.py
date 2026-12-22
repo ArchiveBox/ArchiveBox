@@ -1059,6 +1059,7 @@ def test_postgres_crawl_id_reconnects_after_disconnect(pg_server, tmp_path):
 
 def test_postgres_daemon_reconnects_after_disconnect(pg_server, tmp_path):
     import time
+    import psycopg
 
     dbname = unique_dbname()
     env = pg_cli_env(pg_server, dbname, disable_extractors=True)
@@ -1068,7 +1069,10 @@ def test_postgres_daemon_reconnects_after_disconnect(pg_server, tmp_path):
         runner = run_archivebox_cmd(["run", "--daemon"], cwd=tmp_path, env=env, stdout=output, stderr=subprocess.STDOUT, wait=False)
     try:
         for count, url in enumerate(("https://www.postgresql.org/", "https://www.djangoproject.com/"), start=1):
-            run_archivebox_cmd(["add", "--bg", url], cwd=tmp_path, env=env, check=True)
+            with psycopg.connect(**pg_server, dbname=dbname, autocommit=True) as listener:
+                listener.execute("LISTEN archivebox_crawl_queued")
+                run_archivebox_cmd(["add", "--bg", url], cwd=tmp_path, env=env, check=True)
+                assert next(listener.notifies(timeout=1, stop_after=1), None) is not None
             deadline = time.monotonic() + 30
             while pg_query(pg_server, dbname, "SELECT count(*) FROM crawls_crawl WHERE status='sealed'") != [(count,)]:
                 assert runner.poll() is None and time.monotonic() < deadline, log.read_text()
