@@ -282,15 +282,15 @@ def test_unconfigured_superuser_banner_uses_browser_assisted_setup_wizard():
     assert not any("open" in row.attrib for row in rows)
     assert [row.get("data-status") for row in rows] == ["pending", "ready", "ready", "ready", "optional", "ready"]
     assert [row.find("summary").text.strip() for row in rows] == [
-        "How you open ArchiveBox",
-        "Sign-in and password resets",
-        "Who can see and save pages",
-        "Where your pages are stored",
-        "AI tools (optional)",
-        "How ArchiveBox saves pages",
+        "Ingress: How you access your ArchiveBox Server's main HTTP URL",
+        "Auth: Sign-in method & password reset setup",
+        "Permissions: Which users can see captures and submit new URLs",
+        "Storage: Where your data is stored",
+        "AI: Setup Inference Providers for AI-Based Features (Optional)",
+        "Persona: Logins & configurations used during archiving",
     ]
     assert all(row.findtext("summary/small") for row in rows)
-    assert "pages that need a login" in rows[-1].findtext("summary/small")
+    assert "pages that require a login" in rows[-1].findtext("summary/small")
     for key in ("BASE_URL", "SERVER_SECURITY_MODE", "PUBLIC_ADD_VIEW", "PERMISSIONS"):
         assert f'data-setting="{key}"' in html
     assert "data-auth" in html

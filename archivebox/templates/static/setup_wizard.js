@@ -524,7 +524,7 @@
         document.getElementById('archivebox-setup-tls-status').textContent = coreReachable ? '✅ Direct HTTP access reached every configured ArchiveBox URL.' : tlsGuidance + ' Direct HTTP access is still unreachable.';
       }
       if (!coreReachable) {
-        setInvalidSetup('Check the address in “How you open ArchiveBox” and try again.');
+        setInvalidSetup('Check the server address in Ingress and try again.');
         return;
       }
 

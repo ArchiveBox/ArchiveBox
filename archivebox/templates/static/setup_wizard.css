@@ -94,7 +94,7 @@ html:has(#archivebox-setup-wizard[open]) { overflow: hidden; }
 @media (max-width:760px) {
   #archivebox-setup-wizard, #archivebox-setup-wizard:has([data-section][open]) { width:calc(100vw - 16px); }
   #archivebox-setup-wizard .abx-setup-panel { max-height:calc(100dvh - 16px); }
-  #archivebox-setup-wizard [data-section]>summary { padding:12px 14px; column-gap:10px; font-size:15px; }
+  #archivebox-setup-wizard [data-section]>summary { padding:12px 14px; column-gap:10px; font-size:15px; text-wrap:balance; }
   #archivebox-setup-wizard .abx-setup-heading, #archivebox-setup-wizard .abx-setup-actions { padding:12px 16px; }
   #archivebox-setup-wizard .abx-setup-body { padding:4px 12px 14px; }
   #archivebox-setup-wizard .plugin-config-field { display:flex; flex-direction:column; gap:6px; padding:12px; }

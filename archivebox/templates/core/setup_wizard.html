@@ -8,12 +8,12 @@
     <div class="abx-setup-heading">
       <div class="abx-setup-eyebrow">First-time server setup</div>
       <h2 id="archivebox-setup-title">Set up ArchiveBox <code>{{ display_host|default:canonical_host }}</code></h2>
-      <p>Happy with the defaults? Choose <b>Finish setup</b> once the address check passes.</p>
+      <p>To use the defaults, choose <b>Finish setup</b> once the address check passes.</p>
     </div>
     <div class="abx-setup-sections">
     <details data-section="ingress" data-status="pending">
-      <summary>How you open ArchiveBox
-        <small>Keep the suggested address for this computer. Change it if you want to connect from other devices.</small>
+      <summary>Ingress: How you access your ArchiveBox Server's main HTTP URL
+        <small>Use localhost for this computer or configure a domain and HTTPS for remote access.</small>
       </summary>
       <div class="abx-setup-body">
         <p>Choose the address people use to open ArchiveBox. DNS directs browsers to your server, TLS protects the connection, and the security mode determines how archived pages replay.</p>
@@ -108,11 +108,11 @@
       </div>
     </details>
     <details data-section="auth" data-status="ready">
-      <summary>Sign-in and password resets
-        <small>Your account is ready. Set up email (SMTP) for password resets or add another way to sign in.</small>
+      <summary>Auth: Sign-in method &amp; password reset setup
+        <small>Use SMTP for password reset emails and django-allauth or LDAP for sign-in.</small>
       </summary>
       <div class="abx-setup-body">
-        <p>To get a reset link by email, enter your email provider’s outgoing mail settings below. The “From address” is the sender you’ll see in your inbox.</p>
+        <p>Use your email provider’s outgoing mail settings and a From address authorized to send through that server.</p>
         <fieldset class="abx-question" data-smtp>
           <legend>SMTP for password resets</legend>
           <label data-setting="EMAIL_HOST">SMTP host</label>
@@ -130,13 +130,13 @@
           <div hidden data-setting="EMAIL_USE_TLS"></div>
           <div hidden data-setting="EMAIL_USE_SSL"></div>
         </fieldset>
-        <p>To sign in with Google or another service, set up django-allauth. For a work or school account, ask your administrator about LDAP.</p>
+        <p>Use django-allauth for services like Google and GitHub, or LDAP for your organization’s directory.</p>
         <div data-auth></div>
       </div>
     </details>
     <details data-section="permissions" data-status="ready">
-      <summary>Who can see and save pages
-        <small>Keep new pages private for personal use. Open this section to share them or let visitors add links.</small>
+      <summary>Permissions: Which users can see captures and submit new URLs
+        <small>Set default capture visibility and control anonymous URL submissions.</small>
       </summary>
       <div class="abx-setup-body">
         <div class="plugin-config-grid">
@@ -153,22 +153,22 @@
       </div>
     </details>
     <details data-section="storage" data-status="ready">
-      <summary>Where your pages are stored
-        <small>By default, pages stay on the computer running ArchiveBox. Open this section to use cloud storage.</small>
+      <summary>Storage: Where your data is stored
+        <small>Store captures locally by default or upload them to remote storage.</small>
       </summary>
       <iframe title="Storage setup" data-src="{% url 'storage:index' %}?setup=1"></iframe>
     </details>
     <details data-section="providers" data-status="{% if has_provider %}ready{% else %}optional{% endif %}">
-      <summary>AI tools (optional)
-        <small>Skip this if you just want to save web pages. Connect an AI service to help import links from other sites.</small>
+      <summary>AI: Setup Inference Providers for AI-Based Features (Optional)
+        <small>Connect a model provider for the ArchiveBox Agent and AI-assisted browser imports.</small>
       </summary>
       <iframe title="LLM Provider API Keys" data-src="{% url 'importers:index' %}?setup=1"></iframe>
     </details>
     <details data-section="persona" data-status="ready">
-      <summary>How ArchiveBox saves pages
-        <small>The defaults work for most public pages. Edit your profile to save pages that need a login or to follow links.</small>
+      <summary>Persona: Logins &amp; configurations used during archiving
+        <small>Set crawl limits and use browser sessions for pages that require a login.</small>
       </summary>
-      <div class="abx-setup-body"><p>Your archiving profile is called a Persona. You’re editing <b>{{ persona_name }}</b>.</p></div>
+      <div class="abx-setup-body"><p>These defaults apply to new crawls using the <b>{{ persona_name }}</b> Persona.</p></div>
       <iframe title="Archiving Persona" data-src="{{ persona_url }}?setup=1#plugin-panel-system-crawl_defaults"></iframe>
     </details>
     </div>
