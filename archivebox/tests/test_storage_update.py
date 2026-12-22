@@ -40,12 +40,20 @@ def test_index_only_reads_remote_files_without_restoring_or_rewriting(snapshot, 
     remote = bucket / snapshot.output_dir.relative_to(CONSTANTS.ARCHIVE_DIR)
     (remote / "readability").mkdir(parents=True)
     (remote / "readability/article.txt").write_text("Clementine")
+    # Live page markers are recorded before the browser closes. They are
+    # absent when a peer fetches the archived text from object storage.
+    (remote / "chrome").mkdir()
+    for name in ("url.txt", "target_id.txt"):
+        (remote / "chrome" / name).write_text("runtime")
     (remote / "index.jsonl").write_text(json.dumps(snapshot.to_json()) + "\n")
     rescan_snapshot(snapshot, storages["archive"])
+    for name in ("url.txt", "target_id.txt"):
+        (remote / "chrome" / name).unlink()
     selected = type(snapshot).objects.filter(pk=snapshot.pk)
     before = selected.values().get()
     files = list(File.objects.filter(snapshot=snapshot).order_by("pk").values())
-    assert len(files) == 2
+    assert len(files) == 4
+    assert {row["path"].rsplit("/", 1)[1] for row in files} == {"index.jsonl", "article.txt", "url.txt", "target_id.txt"}
     assert run_jobs(selected, ["--index-only"]) == 0
     with sqlite3.connect(initialized_archive / "search.sqlite3") as db:
         assert db.execute("SELECT snapshot_id FROM search_index WHERE search_index MATCH 'clementine'").fetchall() == [(snapshot.pk.hex,)]
