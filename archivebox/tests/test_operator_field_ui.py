@@ -325,7 +325,7 @@ def test_editor_searches_only_within_active_view(live_server, admin_user, crawl,
     # Each near miss differs on exactly one facet. This catches any one filter
     # being dropped even when all the other filters survive a form replacement.
     for name in ("Match", "Other result", "Wrong folder", "Wrong tag", "Wrong domain", "Wrong status", "Private"):
-        host = "other.test" if name == "Wrong domain" else "notes.test"
+        host = "www.freebsd.org" if name == "Wrong domain" else "news.ycombinator.com"
         snapshot = Snapshot.objects.create(
             crawl=crawl,
             url=f"https://{host}/{name.replace(' ', '-')}",
@@ -336,7 +336,7 @@ def test_editor_searches_only_within_active_view(live_server, admin_user, crawl,
         )
         snapshot.save_tags(["other" if name == "Wrong tag" else "notes"])
     tag_id = Snapshot.objects.get(title="Match").tags.get().pk
-    params = {"folder": str(folder.pk), "tag": str(tag_id), "domain": "notes.test"}
+    params = {"folder": str(folder.pk), "tag": str(tag_id), "domain": "news.ycombinator.com"}
     if surface == "admin":
         params.update(snapshot_status="sealed", permissions="public")
     with sync_playwright() as pw:
@@ -435,14 +435,14 @@ def test_progress_stays_visible_until_late_file_hit(archivebox_daemon_server, br
     port = server.port
     with use_archivebox_db(server.data_dir):
         owner = get_user_model().objects.create_superuser(username="stream-reader", password="testpassword")
-        crawl = Crawl.objects.create(urls="https://scoped.example", created_by=owner, status="sealed", retry_at=None)
+        crawl = Crawl.objects.create(urls="https://www.jonashietala.se", created_by=owner, status="sealed", retry_at=None)
         for i in range(15):
             snap = Snapshot.objects.create(
                 id=UUID(int=i + 1),
                 crawl=crawl,
                 status="sealed",
                 retry_at=None,
-                url=f"https://scoped.example/{i}",
+                url=f"https://www.jonashietala.se/{i}",
                 title="Early metadata" if i == 0 else "Late content" if i == 14 else f"Unmatched {i}",
                 config={"PERMISSIONS": "public"},
             )
