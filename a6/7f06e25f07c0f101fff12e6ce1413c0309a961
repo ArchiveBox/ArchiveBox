@@ -1,0 +1,20 @@
+Dockerfile
+  s_b868b0e75c8898::t_511f722a870bdb 340,342
+  s_b868b0e75c8898::t_fce6e05999bee0 337-339,341,343-346
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a67f06e25f07c0f101fff12e6ce1413c0309a961",
+  "prompts": {},
+  "sessions": {
+    "s_b868b0e75c8898": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29c74-abf3-7342-834c-37abbc48ff7d",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
