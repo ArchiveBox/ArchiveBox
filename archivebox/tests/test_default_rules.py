@@ -410,7 +410,7 @@ def test_discovery_rules_filter_children_and_can_be_disabled_individually(initia
 
     for name, url in samples.items():
         rule = Rule.objects.get(name="🚫 Exclude-" + name, enabled=True)
-        assert rule.actions[0]["type"] == "config_overrides"
+        assert rule.actions[0]["type"] == "config_overrides" and rule.actions[0]["append"] is True
         response = client.post("/admin/rules/save/", {"id": str(rule.pk), "enabled": False},
             content_type="application/json", HTTP_HOST="admin.archivebox.localhost:5797")
         assert response.status_code == 200, response.content

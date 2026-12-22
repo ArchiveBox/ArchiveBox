@@ -27,6 +27,7 @@
     disable_plugin: "Disable plugin",
     enable_plugin: "Enable plugin",
     set_config: "Set configuration",
+    append_config: "Append to configuration",
     add_tags: "Add tags",
     remove_tags: "Remove tags",
     move_folder: "Move to folder",
@@ -73,7 +74,7 @@
         if (type === "config_overrides")
           return Object.entries(action.config_overrides).map(
             ([key, value]) => ({
-              type: "set_config",
+              type: action.append ? "append_config" : "set_config",
               key,
               value:
                 typeof value === "object"
@@ -323,15 +324,14 @@
         )}</textarea></details><details><summary>Body</summary><textarea aria-label="Request body" class="http-body mono" rows="3">${esc(a.body === undefined || a.body === null ? "" : JSON.stringify(a.body, null, 2))}</textarea></details>` +
         authenticationFields()
       );
-    if (a.type === "set_config")
-      return (
-        selectHTML(
-          initial.config_fields.map((x) => [x, x]),
-          a.key,
-          "Configuration key",
-          "config-key",
-        ) + `<input aria-label="Configuration value" value="${esc(a.value)}">`
-      );
+    if (a.type === "set_config" || a.type === "append_config") {
+      const fields = a.type === "append_config" ? initial.append_fields : initial.config_fields;
+      const key = selectHTML(fields.map((x) => [x, x]), a.key, "Configuration key", "config-key");
+      // Single-line inputs silently strip newlines when the editor reopens.
+      if (initial.append_fields.includes(a.key))
+        return `<div style="display:grid;gap:7px;width:100%">${key}<textarea class="mono" rows="4" spellcheck="false" aria-label="Configuration value">${esc(a.value)}</textarea></div>`;
+      return key + `<input aria-label="Configuration value" value="${esc(a.value)}">`;
+    }
     if (a.type.endsWith("_plugin"))
       return selectHTML(
         initial.plugins.map((x) => [x, x === "ytdlp" ? "yt-dlp" : x]),
@@ -368,6 +368,7 @@
             (modelName(current.ref) === "Crawl" &&
               [
                 "set_config",
+                "append_config",
                 "set_depth",
                 "disable_plugin",
                 "enable_plugin",
@@ -660,7 +661,11 @@
     }
     if (e.target.classList.contains("crawl-depth")) a.max_depth = e.target.value;
     else if (e.target.classList.contains("crawl-only-new")) a.only_new = e.target.value;
-    else if (e.target.classList.contains("config-key")) a.key = e.target.value;
+    else if (e.target.classList.contains("config-key")) {
+      const changeInput = initial.append_fields.includes(a.key) !== initial.append_fields.includes(e.target.value);
+      a.key = e.target.value;
+      if (changeInput) renderActions();
+    }
     else if (e.target.classList.contains("http-method"))
       a.method = e.target.value;
     else if (e.target.classList.contains("http-headers"))
@@ -709,7 +714,7 @@
     }
     current.actions.push({
       type,
-      key: type === "set_config" ? "YTDLP_MAX_SIZE" : undefined,
+      key: type === "set_config" ? "YTDLP_MAX_SIZE" : type === "append_config" ? initial.append_fields[0] : undefined,
       method: "POST",
       headers: "{}",
       value: type.endsWith("_plugin")
@@ -896,9 +901,10 @@
           return { type: "disable_plugins", disable_plugins: [value] };
         if (type === "enable_plugin")
           return { type: "enable_plugins", enable_plugins: [value] };
-        if (type === "set_config")
+        if (type === "set_config" || type === "append_config")
           return {
             type: "config_overrides",
+            ...(type === "append_config" ? { append: true } : {}),
             config_overrides: { [action.key]: value },
           };
         if (type === "set_depth")

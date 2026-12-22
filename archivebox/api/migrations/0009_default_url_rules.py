@@ -29,7 +29,7 @@ def create_rules(apps, schema_editor, *, reverse=False):
             ref="archivebox.crawls.models.Crawl",
             signal="BEFORE_QUEUE",
             enabled=True,
-            actions=[{"type": "config_overrides", "config_overrides": {"DISCOVERED_URL_DENYLIST": pattern}}],
+            actions=[{"type": "config_overrides", "append": True, "config_overrides": {"DISCOVERED_URL_DENYLIST": pattern}}],
         )
         if reverse:
             # Preserve edits and unrelated rules that happen to share a name.

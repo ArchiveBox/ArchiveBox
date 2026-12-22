@@ -30,7 +30,7 @@ ACTION_FIELDS = {
     "new_crawl": {"tags", "max_depth", "only_new"},
     "disable_plugins": {"disable_plugins"},
     "enable_plugins": {"enable_plugins"},
-    "config_overrides": {"config_overrides"},
+    "config_overrides": {"config_overrides", "append"},
     "max_depth": {"max_depth"},
     "add_tags": {"add_tags"},
     "remove_tags": {"remove_tags"},
@@ -92,9 +92,18 @@ def validate_actions(hook):
                 overrides = action.get(kind)
                 if not isinstance(overrides, dict) or not overrides:
                     raise ValueError("Choose at least one configuration setting.")
-                invalid = overrides.keys() - configurable_fields().keys()
+                fields = configurable_fields()
+                invalid = overrides.keys() - fields.keys()
                 if invalid:
                     raise ValueError(f"Unknown or non-capture settings: {', '.join(sorted(invalid))}.")
+                if not isinstance(action.get("append", False), bool):
+                    raise ValueError("Append must be a boolean.")
+                if action.get("append"):
+                    for key, value in overrides.items():
+                        if not fields[key]["schema"].get("x-append"):
+                            raise ValueError(f"{key} does not support appending lines.")
+                        if not isinstance(value, str) or not value.strip():
+                            raise ValueError(f"Enter a value to append to {key}.")
                 resolved = get_config(overrides=overrides, include_machine=False).model_dump(mode="json")
                 action[kind] = {key: resolved[key] for key in overrides}
                 if "PLUGINS" in overrides:
@@ -186,14 +195,14 @@ def _apply_capture_action(action, instance):
         instance.save(update_fields=["max_depth", "modified_at"])
         return {"max_depth": instance.max_depth}
     if kind == "config_overrides":
-        overrides = action[kind]
-        # Independent discovery rules must compose without losing the crawl's
-        # own exclusions or duplicating patterns when a crawl is queued again.
-        if "DISCOVERED_URL_DENYLIST" in overrides:
-            key = "DISCOVERED_URL_DENYLIST"
-            patterns = crawl.split_filter_patterns(config.get(key)) + crawl.split_filter_patterns(overrides[key])
-            overrides = {**overrides, key: "\n".join(dict.fromkeys(patterns))}
-        config.update(overrides)
+        for key, value in action[kind].items():
+            if action.get("append"):
+                # A snapshot can inherit its list from the crawl. Keep that
+                # order and avoid duplicates when a queued rule runs again.
+                existing = config.get(key, crawl.config.get(key, ArchiveBoxConfig.model_fields[key].default))
+                lines = crawl.split_filter_patterns(existing) + crawl.split_filter_patterns(value)
+                value = "\n".join(dict.fromkeys(lines))
+            config[key] = value
     else:
         effective = get_config(crawl=crawl, snapshot=instance if is_snapshot else None, overrides=config)
         selected = parse_plugin_selection(effective.PLUGINS)

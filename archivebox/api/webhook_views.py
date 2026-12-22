@@ -86,13 +86,15 @@ def editor_data():
     folder_ids.update(
         action["folder_id"] for hook in hooks for action in hook["actions"] if action.get("type") == "folder" and action.get("folder_id")
     )
+    fields = configurable_fields()
     return {
         "hooks": hooks,
         "models": event_catalog(),
         "signal_labels": dict(Rule._meta.get_field("signal").choices),
         "folders": Folder.picker_choices(Folder.objects.filter(pk__in=folder_ids).only("name", "parent")),
         "plugins": sorted(get_plugin_catalog()),
-        "config_fields": sorted(configurable_fields()),
+        "config_fields": sorted(fields),
+        "append_fields": sorted(key for key, metadata in fields.items() if metadata["schema"].get("x-append")),
         "tag_editor": str(TagEditorWidget().render("webhook_action_tags_TOKEN", None)),
     }
 

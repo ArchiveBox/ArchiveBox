@@ -159,10 +159,37 @@ def test_capture_actions_refuse_to_relabel_saved_capture_config(admin_user):
     assert process.started_at and process.ended_at
 
 
+def test_append_config_preserves_inherited_patterns_and_repeated_actions(admin_user):
+    from archivebox.api.webhook_events import emit_event
+
+    snapshot = make_snapshot(admin_user)
+    snapshot.crawl.set_url_filters(["ycombinator.com"], ["/hide$"])
+    snapshot.crawl.save()
+    make_hook(
+        admin_user,
+        [
+            {"type": "config_overrides", "append": True, "config_overrides": {"URL_DENYLIST": "/hide$\n/item\\?id=[0-9]{1,9}$"}},
+            {"type": "config_overrides", "append": True, "config_overrides": {"URL_ALLOWLIST": "archivebox.io"}},
+            {"type": "config_overrides", "config_overrides": {"DISCOVERED_URL_DENYLIST": "/old$"}},
+            {"type": "config_overrides", "config_overrides": {"DISCOVERED_URL_DENYLIST": "/new$"}},
+        ],
+    )
+    for _ in range(2):
+        emit_event(snapshot, "BEFORE_CAPTURE")
+        snapshot.refresh_from_db()
+        assert snapshot.config["URL_DENYLIST"] == "/hide$\n/item\\?id=[0-9]{1,9}$"
+        assert snapshot.config["URL_ALLOWLIST"] == "ycombinator.com\narchivebox.io"
+        assert snapshot.config["DISCOVERED_URL_DENYLIST"] == "/new$"
+        assert not snapshot.crawl.url_passes_filters("https://news.ycombinator.com/item?id=43113050", snapshot=snapshot)
+
+
 def test_invalid_action_configuration_rejected(admin_user):
     for action in [
         {"type": "disable_plugins", "disable_plugins": ["not-an-installed-plugin"]},
         {"type": "config_overrides", "config_overrides": {"NOT_A_CONFIG_KEY": True}},
+        {"type": "config_overrides", "append": True, "config_overrides": {"TIMEOUT": 90}},
+        {"type": "config_overrides", "append": True, "config_overrides": {"URL_ALLOWLIST": "  "}},
+        {"type": "config_overrides", "append": "false", "config_overrides": {"URL_DENYLIST": "/hide$"}},
         {"type": "http_request", "endpoint": "file:///etc/passwd"},
         {"type": "python", "code": "import ("},
     ]:

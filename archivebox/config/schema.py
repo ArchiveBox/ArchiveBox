@@ -415,13 +415,15 @@ class ArchivingConfig(BaseConfigSet):
             r"pbs\.twimg\.com/(?:profile_images|card_img|media)/|sponsored-ads\.amazon\.com/clk/|www\.googleadservices\.com/pagead/).+"
         ),
         description="Base URL exclusions inherited from the machine or persona. URL_DENYLIST adds crawl-specific exclusions.",
+        json_schema_extra={"x-append": True},
     )
-    URL_DENYLIST: str = Field(default="", alias="URL_BLACKLIST")
+    URL_DENYLIST: str = Field(default="", alias="URL_BLACKLIST", json_schema_extra={"x-append": True})
     DISCOVERED_URL_DENYLIST: str = Field(
         default="",
-        description="Exclude matching links during recursive discovery. Each rule adds domains or regular expressions, one per line.",
+        description="Exclude matching links during recursive discovery. Enter domains or regular expressions, one per line.",
+        json_schema_extra={"x-append": True},
     )
-    URL_ALLOWLIST: str | None = Field(default=None, alias="URL_WHITELIST")
+    URL_ALLOWLIST: str | None = Field(default=None, alias="URL_WHITELIST", json_schema_extra={"x-append": True})
 
     DEFAULT_PERSONA: str = Field(default="Default", json_schema_extra={"scope": _SCOPE_CRAWL_EXECUTION})
     PERMISSIONS: str = Field(
