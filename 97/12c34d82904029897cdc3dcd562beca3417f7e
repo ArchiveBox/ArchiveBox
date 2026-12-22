@@ -1,0 +1,21 @@
+archivebox/tests/test_storage_update.py
+  s_3edee46b0f31d6::t_b4fbad47d5665f 25-26,42-48,57-58,63-67
+archivebox/plugins/updates.py
+  s_3edee46b0f31d6::t_bc9f60f23d0f5c 64-76
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "9712c34d82904029897cdc3dcd562beca3417f7e",
+  "prompts": {},
+  "sessions": {
+    "s_3edee46b0f31d6": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28380-f9c0-78b0-892c-7fe6b1158a07",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
