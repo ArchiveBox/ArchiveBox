@@ -437,7 +437,7 @@ def test_blocked_snapshots(initialized_archive):
     from archivebox.api.models import Rule
     from datetime import timedelta
     from django.utils import timezone
-    from archivebox.api.snapshot_rules import tick
+    from archivebox.api.snapshot_rules import matching_snapshots, tick
     from archivebox.core.models import ArchiveResult, Snapshot
     from archivebox.crawls.models import Crawl
     from archivebox.machine.models import Machine, Process
@@ -446,7 +446,7 @@ def test_blocked_snapshots(initialized_archive):
     rule.full_clean()
     search, action = rule.actions
     assert search["type"] == "search" and search["periodic"] is False
-    assert action["type"] == "python"
+    assert action == {"type": "add_tags", "add_tags": "blocked"}
     crawl = Crawl.objects.create(urls="https://doi.org/10.1016/S1045-926X(05)80012-6", tags_str="research")
     old = Snapshot.objects.create(crawl=crawl, url=crawl.urls, title="Just a moment...", status="sealed", retry_at=None)
     tick(set())
@@ -471,12 +471,11 @@ def test_blocked_snapshots(initialized_archive):
         return snapshot
 
     doi = capture(crawl.urls, True, title="Just a moment...", output="HTTP 403: document request failed")
-    # Auto-retry copies all tags. Only the new rule should clear a stale
-    # blocked label when a later attempt captures the intended document.
+    # The editable Auto-retry action drops only the previous attempt’s label.
     Snapshot.objects.filter(pk=doi.pk).update(modified_at=timezone.now() - timedelta(days=5))
     tick(set())
     recovered = Snapshot.objects.get(url=crawl.urls, status="queued")
-    assert set(recovered.tags.values_list("name", flat=True)) == {"blocked", "research", "retry", "retries=1"}
+    assert set(recovered.tags.values_list("name", flat=True)) == {"research", "retry", "retries=1"}
     # A failed attempt may be replaced before this snapshot is sealed.
     navigation = ArchiveResult.objects.create(snapshot=recovered, plugin="chrome", hook_name="on_Snapshot__30_chrome_navigate",
         status="failed", output_str="HTTP 403: document request failed")
@@ -488,7 +487,8 @@ def test_blocked_snapshots(initialized_archive):
     assert doi.tags.filter(name="blocked").exists()
     for code in (400, 403, 429, 451, 499, 500, 503, 599):
         capture(f"https://httpbin.org/status/{code}", True, output=f"HTTP {code}: document request failed")
-    for title in ("Just a moment...", "Error: DOI Not Found", "Verifying your browser | OpenReview",
+    for title in ("Just a moment...", "Error: DOI Not Found", "HTTP 403 Forbidden", "Security Verification", "DataDome CAPTCHA",
+                  "Attention Required! | Cloudflare", "Error 404 (Not Found)!!1", "Verifying your browser | OpenReview",
                   "Checking your browser - reCAPTCHA", "Bloomberg - Are you a robot?", "Login • Instagram",
                   "Log in or sign up to view", "Sign in to CERN", "Page not found – Home | CERN"):
         capture(crawl.urls, True, title=title)
@@ -505,6 +505,7 @@ def test_blocked_snapshots(initialized_archive):
     capture("https://observablehq.com/", True, title="Vercel Security Checkpoint")
     capture("https://httpbin.org/status/503", True, output="Service unavailable", metadata={"status": 503})
     capture("https://httpbin.org/status/403", True, output="Error: net::ERR_HTTP_RESPONSE_CODE_FAILURE")
+    capture(crawl.urls, True, output="Error: Current document did not settle during challenge")
     capture(crawl.urls, True, final=crawl.urls, output="page loaded http=200 (Cloudflare challenge unsolved)")
     # CAPTCHA and navigation retries can succeed after an earlier failure.
     # A solver success can also leave a verification page on screen.
@@ -515,10 +516,13 @@ def test_blocked_snapshots(initialized_archive):
     capture("https://openreview.net/", True, plugin="twocaptcha", output="1 captcha solved", rendered="Verifying your browser | OpenReview")
     capture("https://openreview.net/", False, plugin="twocaptcha", output="0 captchas solved", rendered="OpenReview")
     rule.refresh_from_db()
-    # The candidate search runs the editable code for both outcomes.
-    assert rule.num_uses_succeeded == 42 and rule.num_uses_failed == 0, (rule.num_uses_succeeded, rule.last_response)
-    action = rule.actions[1]
-    action["code"] = action["code"].replace("human verification", "custom verification")
+    # Only matches should incur the cost of a native tag action. Nonmatches
+    # and retries must not launch an interpreter for classification.
+    assert rule.num_uses_succeeded == 37 and rule.num_uses_failed == 0, (rule.num_uses_succeeded, rule.last_response)
+    actions = Process.objects.filter(worker_type="rule", env__ARCHIVEBOX_RULE_ID=str(rule.pk))
+    assert actions.count() == 37 and not actions.exclude(cmd__3="add_tags").exists()
+    assert matching_snapshots(rule, Snapshot.objects.filter(pk=old.pk)).exists()
+    rule.actions[0]["query"] = rule.query.replace("human verification", "custom verification")
     rule.full_clean()
     rule.save()
     capture("https://openreview.net/", False, title="Human Verification")
