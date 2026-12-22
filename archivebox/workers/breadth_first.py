@@ -21,11 +21,18 @@ from archivebox.services.snapshot_preview import primary_html
 
 
 class PluginQueues:
-    def __init__(self, plugins, depth: int, window: int):
+    def __init__(self, plugins, depth: int, window: int, config):
         # A snapshot can override PLUGINS. Reserve capacity by installed
         # plugin, but size the initial burst only for this crawl's selection.
         catalog = get_plugin_catalog()
-        limits = {name: app.MAX_CONCURRENT_SNAPSHOTS for name, app in get_plugin_apps().items() if hasattr(app, "MAX_CONCURRENT_SNAPSHOTS")}
+        # Resolve limits on the worker that claimed the crawl. Only a plugin
+        # can say whether its own capacity follows the configured window.
+        limits = {}
+        for name, app in get_plugin_apps().items():
+            if hasattr(app, "get_max_concurrent_snapshots"):
+                limits[name] = app.get_max_concurrent_snapshots(config)
+            elif hasattr(app, "MAX_CONCURRENT_SNAPSHOTS"):
+                limits[name] = app.MAX_CONCURRENT_SNAPSHOTS
         self.shared = {name for name in limits if len(catalog[name].filter_hooks("Snapshot")) > 1}
         selected = plugins.keys() & limits.keys()
         self.initial = max(1, sum(max((limits[n] for n in names), default=0) for names in (selected - self.shared, selected & self.shared)))

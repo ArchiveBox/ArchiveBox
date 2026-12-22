@@ -41,6 +41,7 @@ def test_pending_snapshots_keep_creation_order_when_timestamps_tie(crawl):
 def test_breadth_first_fills_slots_from_different_hosts_at_the_same_depth(crawl):
     from django.utils import timezone
 
+    from archivebox.config.common import get_config
     from archivebox.core.models import Snapshot
     from archivebox.workers.breadth_first import PluginQueues
     from archivebox.workers.runner import CrawlRunner
@@ -57,7 +58,8 @@ def test_breadth_first_fills_slots_from_different_hosts_at_the_same_depth(crawl)
     )
     runner = CrawlRunner(crawl)
     try:
-        runner.plugin_queues = PluginQueues(runner.catalog, depth=1, window=4)
+        config = get_config(crawl=crawl, overrides={"CRAWL_MAX_CONCURRENT_SNAPSHOTS": 4})
+        runner.plugin_queues = PluginQueues(runner.catalog, depth=1, window=4, config=config)
         assert runner.pending_snapshot_ids([], 2) == [first, other]
         assert runner.pending_snapshot_ids([first], 1) == [other]
         assert runner.pending_snapshot_ids([first, other], 1) == [second]
@@ -87,7 +89,7 @@ def test_crawl_setup_includes_pending_snapshot_plugin_selections(crawl):
         assert len(runner.load_run_state()) == 2
         assert runner.default_plugins == ["hashes"]
         assert set(runner.selected_plugins) == {"hashes", "wget", "git"}
-        queues = PluginQueues(runner.catalog.select(runner.selected_plugins), depth=0, window=2)
+        queues = PluginQueues(runner.catalog.select(runner.selected_plugins), depth=0, window=2, config=runner.base_config)
         assert queues.initial == max(get_plugin_app(name).MAX_CONCURRENT_SNAPSHOTS for name in ("wget", "git"))
     finally:
         asyncio.run(runner.bus.destroy(clear=False))

@@ -702,7 +702,12 @@ class CrawlRunner:
                     from archivebox.workers.breadth_first import PluginQueues
 
                     window = int(self.base_config["CRAWL_MAX_CONCURRENT_SNAPSHOTS"]) or window
-                    queues = self.plugin_queues = PluginQueues(self.catalog.select(self.selected_plugins), self.crawl.max_depth, window)
+                    queues = self.plugin_queues = PluginQueues(
+                        self.catalog.select(self.selected_plugins),
+                        self.crawl.max_depth,
+                        window,
+                        self.base_config,
+                    )
                     if queues.depth:
                         self.process_service.stdout_filter = lambda line: not queues.full or _stream_hook_stdout(line)
                 self.snapshot_semaphore = asyncio.Semaphore(window)
