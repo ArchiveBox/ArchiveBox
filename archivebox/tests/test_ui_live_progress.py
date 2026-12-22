@@ -178,6 +178,13 @@ def test_live_progress_reports_finished_browser_while_snapshot_processing_contin
         expect(pane.locator(".screencast-placeholder-title")).to_have_text("Browser finished")
         expect(pane.locator(".screencast-url")).to_have_text(snapshot.url)
         card = page.locator(f'.snapshot-item[data-snapshot-id="{snapshot.pk}"]')
+        # A crawl starts with one URL and often returns to one as siblings
+        # finish. The hook grid should only open on an explicit choice.
+        disclosure = card.locator(".snapshot-toggle")
+        expect(disclosure).to_have_attribute("aria-expanded", "false")
+        expect(card.locator(".extractor-list")).to_have_count(0)
+        disclosure.press("Enter")
+        expect(disclosure).to_have_attribute("aria-expanded", "true")
         expect(card.locator(".snapshot-meta")).to_contain_text("1/1 extractors")
         expect(card.locator(".status-badge.started")).to_have_count(0)
         page.set_viewport_size({"width": 390, "height": 844})
@@ -213,6 +220,9 @@ def test_live_progress_reports_finished_browser_while_snapshot_processing_contin
         expect(card.locator(".extractor-badge.failed")).to_have_count(4)
         expect(card.locator(".extractor-badge.failed.dependent")).to_have_count(2)
         expect(card.locator(".extractor-badge.failed.dependent").first).to_have_attribute("title", re.compile("ERR_NAME_NOT_RESOLVED"))
+        assert card.locator(".extractor-badge").evaluate_all("badges => badges.every(badge => badge.offsetHeight === 18)")
+        disclosure.click()
+        expect(disclosure).to_have_attribute("aria-expanded", "false")
 
         def add_parallel_snapshot():
             try:
@@ -510,6 +520,8 @@ class TestLiveProgressView:
                 ]:
                     page.goto(url)
                     card = page.locator(f'#progress-monitor .snapshot-item[data-snapshot-id="{snapshot.pk}"]')
+                    if surface == "admin":
+                        card.locator(".snapshot-toggle").click()
                     expect(card.locator(".snapshot-info")).to_be_visible()
                     for width in [390, 320, 520, 768, 1280]:
                         page.set_viewport_size({"width": width, "height": 844})

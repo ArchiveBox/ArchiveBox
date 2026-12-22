@@ -590,7 +590,7 @@
     cursor: pointer;
     padding: 0;
 }
-#progress-monitor .crawl-toggle::before {
+#progress-monitor :is(.crawl-toggle, .snapshot-toggle)::before {
     content: "";
     width: 6px;
     height: 6px;
@@ -598,7 +598,7 @@
     border-width: 0 2px 2px 0;
     transform: rotate(-45deg);
 }
-#progress-monitor .crawl-toggle[aria-expanded=true]::before { transform: rotate(45deg); }
+#progress-monitor :is(.crawl-toggle, .snapshot-toggle)[aria-expanded=true]::before { transform: rotate(45deg); }
 #progress-monitor .crawl-toggle:hover { background: #e1ebf5; }
 #progress-monitor .compact .crawl-header { align-items: center; padding-block: 6px; }
 #progress-monitor .compact .crawl-progress { padding: 0; border: 0; }
@@ -677,8 +677,8 @@
 }
 #progress-monitor .parallel .snapshot-toggle { flex: 1; }
 #progress-monitor .snapshot-toggle:hover { background: #f3f7fc; }
-#progress-monitor .snapshot-toggle::before { content: '▸'; }
-#progress-monitor .snapshot-toggle[aria-expanded=true]::before { content: '▾'; }
+#progress-monitor .snapshot-toggle::before { flex: none; width: 5px; height: 5px; margin: 3px; }
+#progress-monitor .snapshot-toggle[aria-expanded=true] { padding: 8px; }
 #progress-monitor .snapshot-toggle .snapshot-title { flex: 1; text-align: left; }
 #progress-monitor .snapshot-stage { width: 22%; overflow: hidden; text-overflow: ellipsis; text-align: left; }
 #progress-monitor .snapshot-stage.running { color: #175b9f; }
@@ -690,7 +690,9 @@
 #progress-monitor .parallel .duration-badge { width: 55px; text-align: right; }
 @container (max-width: 650px) {
     #progress-monitor .parallel .duration-badge,
+    #progress-monitor .hook-counts [title="Succeeded"],
     #progress-monitor .snapshot-toggle .hook-progress { display: none; }
+    #progress-monitor .hook-counts { width: auto; }
     #progress-monitor .snapshot-toggle { gap: 4px; }
     #progress-monitor .snapshot-toggle .progress-bar-container { width: 10%; }
 }
@@ -897,30 +899,30 @@
    running hook's growing duration or a new hook never reflows the rest;
    new hooks are appended in the order they first appear. */
 #progress-monitor .extractor-list {
-    padding: 8px 10px;
-    cursor: pointer;
+    padding: 6px 8px;
     background: white;
     border-top: 1px solid #e3e9f0;
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
-    gap: 4px;
+    gap: 3px 4px;
 }
 #progress-monitor .extractor-badge {
     position: relative;
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 4px;
     min-width: 0;
-    min-height: 22px;
-    padding: 4px 8px;
-    border-radius: 4px;
+    box-sizing: border-box;
+    height: 18px;
+    padding: 0 5px 1px;
+    border-radius: 3px;
     font-family: 'Monaco', 'Menlo', 'Ubuntu Mono', monospace;
     font-size: 10px;
     line-height: 12px;
     background-color: #eef2f6;
     color: #526171;
     overflow: hidden;
-    white-space: normal;
+    white-space: nowrap;
     text-decoration: none;
     transition: background-color 0.4s ease, color 0.4s ease;
     animation: hook-badge-enter 0.35s ease-out;
@@ -965,9 +967,9 @@
 #progress-monitor .extractor-badge .badge-label {
     flex: 1 1 auto;
     min-width: 0;
-    /* Keep the status and duration aligned while long plugin names use the
-       cell's height; their label is needed to identify which hook is running. */
-    overflow-wrap: anywhere;
+    /* The tooltip has the full hook name. Keep the time and status in view. */
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 #progress-monitor .extractor-badge .badge-time {
     flex: 0 0 auto;

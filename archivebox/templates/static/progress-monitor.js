@@ -623,7 +623,7 @@
     }
 
     let expandedSnapshot = '';
-    function renderSnapshot(snapshot, parallel) {
+    function renderSnapshot(snapshot) {
         if (Array.isArray(snapshot)) {
             snapshot = {
                 id: snapshot[0],
@@ -669,9 +669,9 @@
         const snapshotDurationHtml = renderDurationBadge(snapshot.started);
         const urlText = snapshot.full_url || snapshot.url || '';
         const titleText = snapshot.title || urlText;
-        // A parallel crawl can have dozens of open URLs and hundreds of
-        // hooks. Only mount the selected grid and probe its preview images.
-        const collapsible = parallel && snapshot.status === 'started';
+        // Keep rows compact even as the last siblings finish. Only build the
+        // hook grid and load preview images for a snapshot the viewer opened.
+        const collapsible = monitor.dataset.progressScope !== 'snapshot' && (snapshot.status === 'started' || snapshot.all_plugins?.length > 0);
         if (collapsible && expandedSnapshot !== snapshot.id) {
             const hooks = snapshot.all_plugins || [];
             const running = hooks.filter(h => h.status === 'started');
@@ -800,7 +800,7 @@
 
         let snapshotsHtml = '';
         if (expanded && crawl.active_snapshots && crawl.active_snapshots.length > 0) {
-            snapshotsHtml = crawl.active_snapshots.map(s => renderSnapshot(s, crawl.started_snapshots > 1)).join('');
+            snapshotsHtml = crawl.active_snapshots.map(renderSnapshot).join('');
         }
         const queuedSnapshotsNote = renderOverflowNotes(crawl.hidden_snapshots, 'snapshot', crawlId);
         let setupHtml = '';
