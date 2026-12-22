@@ -2246,7 +2246,11 @@ def _serve_static_response(
         response.headers["Cache-Control"] = f"{cache_policy}, max-age=31536000, immutable"
     else:
         response.headers["Cache-Control"] = f"{cache_policy}, max-age=60, stale-while-revalidate=300"
-    if is_text_like:
+    # The admin player links directly to a different snapshot origin, where
+    # browsers ignore the download attribute unless the server opts in.
+    if request.GET.get("raw") == "1" and request.GET.get("download") == "1":
+        response.headers["Content-Disposition"] = cast(str, content_disposition_header(True, display_path.name))
+    elif is_text_like:
         response.headers["Content-Disposition"] = cast(str, content_disposition_header(False, display_path.name))
     if content_type.startswith("image/"):
         response.headers["Cache-Control"] = f"{cache_policy}, max-age=604800, immutable"

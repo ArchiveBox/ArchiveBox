@@ -932,6 +932,24 @@ def test_raw_text_file_preserves_markdown_bytes(tmp_path: Path, byte_range: str 
     assert b"".join(response.streaming_content) == (content[2:26] if byte_range else content)
 
 
+def test_explicit_raw_download_streams_original_file_as_attachment(tmp_path: Path):
+    import wave
+
+    path = tmp_path / "Track 01.wav"
+    with wave.open(str(path), "wb") as audio:
+        audio.setparams((1, 2, 44100, 0, "NONE", "not compressed"))
+        audio.writeframes(bytes(88200))
+    for query in ("raw=1", "raw=1&download=1"):
+        request = RequestFactory().get(f"/Track%2001.wav?{query}")
+        response = serve_static_with_byterange_support(request, path.name, document_root=tmp_path)
+        assert response.status_code == 200
+        if "download" in request.GET:
+            assert response.get("Content-Disposition") == 'attachment; filename="Track 01.wav"'
+        else:
+            assert not response.get("Content-Disposition", "").startswith("attachment")
+        assert b"".join(response.streaming_content) == path.read_bytes()
+
+
 def test_markdown_file_renders_short_document_and_keeps_raw_source(tmp_path: Path):
     source = "# Repository\n\nA **small** README with `code`.\n"
     (tmp_path / "README.md").write_text(source)

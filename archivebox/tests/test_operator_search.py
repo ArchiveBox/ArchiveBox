@@ -451,3 +451,11 @@ def test_saved_audio_and_papers_match_the_same_files_in_search_and_views(crawl):
         assert set(search.stream()) == {obj.pk for obj in expected}
         assert set(search.queryset()) == set(expected)
         assert {obj: set(files) for obj, files in snapshot_output_files(snapshots, filetype=kind) if files} == expected
+
+    # Feed episodes can be much smaller than songs or DJ sets. The Podcasts
+    # preset should accept both sources without using size as a proxy.
+    short = saved("https://feeds.npr.org/510325/podcast.xml", "podcast_archiver", {"episodes/short.mp3": {"size": 10219572}})
+    scope = Snapshot.objects.filter(pk__in=[obj.pk for obj in [*snapshots, short]])
+    podcasts = SnapshotSearch(scope, "plugins:podcast_archiver OR (plugins:ytdlp AND filetype:podcast)")
+    assert set(podcasts.queryset()) == {episode, feed, playlist, short}
+    assert set(podcasts.stream()) == {episode.pk, feed.pk, playlist.pk, short.pk}
