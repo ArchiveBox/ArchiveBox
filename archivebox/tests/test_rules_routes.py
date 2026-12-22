@@ -143,6 +143,7 @@ def test_rule_rename_preserves_existing_rule_and_permission(admin_user):
     assert set(Rule.objects.exclude(pk=existing_rule.pk).values_list("name", flat=True)) == {
         "🛑 Stalled-snapshot-cleanup",
         "↻ Auto-retry-failed-snapshots",
+        "🏷️ Tag-blocked-snapshots",
         "🏷️ Set-depth-via-tags",
         "🚫 Exclude-GitHub-Actions-job-logs",
         "🚫 Exclude-GitHub-comparisons",
