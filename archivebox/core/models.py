@@ -3100,7 +3100,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
 
     def _merge_archive_results_from_index(self, index_data: dict, update_existing: bool = True):
         """Merge ArchiveResults one row per hook; retries update the existing row."""
-        existing = {(ar.plugin, ar.hook_name): ar for ar in ArchiveResult.objects.filter(snapshot=self)}
+        existing = {(ar.plugin, ar.hook_name): ar for ar in ArchiveResult.objects.with_files().filter(snapshot=self)}
         if update_existing:
             for archiveresult in existing.values():
                 normalized_status = ArchiveResult.normalize_status(archiveresult.status)
@@ -3275,7 +3275,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
                     "cmd": ar.cmd if isinstance(ar.cmd, list) else [],
                     "pwd": ar.pwd,
                 }
-                for ar in ArchiveResult.objects.filter(snapshot=self).order_by("start_ts")
+                for ar in ArchiveResult.objects.with_files().filter(snapshot=self).order_by("start_ts")
             ],
         }
 
@@ -3597,15 +3597,24 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
                 keeper.add_tag_ids([tag.pk])
 
             # Move each hook result, merging only an exact identity collision.
-            for result in ArchiveResult.objects.filter(snapshot=dup):
-                existing = ArchiveResult.objects.filter(
-                    snapshot=keeper,
-                    plugin=result.plugin,
-                    hook_name=result.hook_name,
-                ).first()
+            for result in ArchiveResult.objects.with_files().filter(snapshot=dup):
+                existing = (
+                    ArchiveResult.objects.with_files()
+                    .filter(
+                        snapshot=keeper,
+                        plugin=result.plugin,
+                        hook_name=result.hook_name,
+                    )
+                    .first()
+                )
                 if existing is None:
+                    # The duplicate's File rows will cascade with its snapshot.
+                    # Rebind every reported path to the copy under the keeper
+                    # before dropping the old directory's catalog.
+                    reported = result.output_files
                     result.snapshot = keeper
-                    result.save(update_fields=["snapshot", "modified_at"])
+                    result.output_files = reported
+                    result.save(update_fields=["snapshot", "output_files", "modified_at"])
                     continue
 
                 output_files = {**(existing.output_files or {}), **(result.output_files or {})}

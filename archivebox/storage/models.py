@@ -2,6 +2,7 @@ from uuid import UUID
 
 from abx_dl.output_files import guess_mimetype
 from django.db import models
+from django.db.models.functions import Length
 
 from archivebox.uuid_compat import CompactUUIDField, uuid7
 
@@ -55,10 +56,16 @@ class ArchiveResultFile(models.Model):
     # Multiple hooks may name the same File differently. Keep only their
     # original key and per-report attributes here. The physical path, size,
     # producer and MIME belong to the single File shared by all readers.
-    archiveresult = models.ForeignKey("core.ArchiveResult", on_delete=models.CASCADE, related_name="file_links")
+    archiveresult = models.ForeignKey("core.ArchiveResult", on_delete=models.CASCADE, related_name="file_links", db_index=False)
     file = models.ForeignKey(File, on_delete=models.CASCADE, related_name="result_links")
     path = models.TextField()
     metadata = models.JSONField(default=dict)
+
+    class Meta:
+        # Extend the usual FK index with one integer. This narrows exact
+        # filename probes even for thousands of responses without indexing
+        # a second copy of each long URL or exceeding PostgreSQL's key limit.
+        indexes = [models.Index("archiveresult", Length("path"), name="result_file_path_len")]
 
 
 class FileMap(models.Func):
@@ -68,8 +75,8 @@ class FileMap(models.Func):
 
     @staticmethod
     def aggregate(connection):
-        # Keep the order from stdout for preview selection, and distinguish
-        # a missing size from a known empty file throughout import and replay.
+        # Preserve missing size versus known empty bytes. Preview selection
+        # sorts keys explicitly because PostgreSQL JSONB also reorders keys.
         if connection.vendor == "postgresql":
             return """jsonb_object_agg(link.path, link.metadata ||
                 jsonb_strip_nulls(jsonb_build_object('size', stored.size,

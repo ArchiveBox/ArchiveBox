@@ -81,17 +81,22 @@ class _LinkManifest(Func):
         # Find the primary by key before joining any metadata. An exact
         # prefixed key wins over its short spelling. Only replay also needs
         # the requested asset. Without a primary, preserve fallback ordering.
-        extra = " OR link.path IN (%s, %s)" if requested else ""
-        sql = f"""(SELECT (SELECT {FileMap.aggregate(connection)}
-            FROM storage_archiveresultfile link JOIN storage_file stored ON stored.id = link.file_id
-            WHERE link.archiveresult_id = {result}
-            AND (primary_key IS NULL OR link.path = primary_key {extra}))
+        # A primary's link ID gives the list a direct lookup. Do not scan
+        # a responses directory twice just to retrieve one selected row.
+        match = "link.id = primary_id"
+        if requested:
+            match = f"link.archiveresult_id = {result} AND ({match} OR link.path IN (%s, %s))"
+        entries = f"SELECT {FileMap.aggregate(connection)} FROM storage_archiveresultfile link JOIN storage_file stored ON stored.id = link.file_id"
+        sql = f"""(SELECT CASE WHEN primary_id IS NULL THEN
+                ({entries} WHERE link.archiveresult_id = {result})
+                ELSE ({entries} WHERE {match}) END
             FROM (SELECT CASE WHEN substr(raw,1,length(prefix)) = prefix AND length(raw) > length(prefix)
                     AND '/' || raw || '/' NOT LIKE '%%/../%%'
-                THEN (SELECT COALESCE(MAX(CASE WHEN candidate.path = raw THEN candidate.path END), MAX(candidate.path))
+                THEN (SELECT COALESCE(MAX(CASE WHEN candidate.path = raw THEN candidate.id END), MAX(candidate.id))
                     FROM storage_archiveresultfile candidate
                     WHERE candidate.archiveresult_id = {result}
-                    AND candidate.path IN (raw,substr(raw, length(prefix)+1))) END AS primary_key
+                    AND length(candidate.path) IN (length(raw), length(raw)-length(prefix))
+                    AND candidate.path IN (raw,substr(raw, length(prefix)+1))) END AS primary_id
                 FROM (SELECT {trim}({output}, %s) AS raw, {plugin} || '/' AS prefix LIMIT 1) AS paths
                 LIMIT 1) AS selected)"""
         # The packed SQLite list expects JSON as text just like PostgreSQL.
