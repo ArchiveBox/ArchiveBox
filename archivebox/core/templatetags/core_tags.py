@@ -582,6 +582,10 @@ def _build_snapshot_preview_url(
     if not (_is_text_preview_path(path) or _is_image_preview_path(path) or has_plugin_preview):
         return url
     separator = "&" if "?" in url else "?"
+    # A card can reference a file saved by another plugin. In that case
+    # preview the file itself, leaving the owning card's gallery distinct.
+    if plugin and len(path_parts) > 1 and get_plugin_name(path_parts[0]) != plugin:
+        return f"{url}{separator}preview=1&raw=1"
     return f"{url}{separator}preview=1"
 
 

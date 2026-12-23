@@ -563,6 +563,35 @@ def test_filesystem_fallback_uses_directory_size_for_equal_outputs(snapshot):
     assert media[0]["size"] == 3 * captured_page().stat().st_size
 
 
+def test_shared_image_card_opens_the_file_and_preserves_the_responses_gallery(snapshot):
+    from urllib.parse import parse_qs, urlsplit
+    from lxml.html import fromstring
+
+    image = snapshot.output_dir / "responses/all/photo.png"
+    image.parent.mkdir(parents=True)
+    shutil.copyfile(IMAGE_FIXTURE, image)
+    for plugin, path in (("responses", "all/photo.png"), ("staticfile", "responses/all/photo.png")):
+        ArchiveResult.objects.create(
+            snapshot=snapshot,
+            plugin=plugin,
+            status=ArchiveResult.StatusChoices.SUCCEEDED,
+            output_str=path,
+            output_files={path: {"size": image.stat().st_size, "mimetype": "image/png", "root_relative": plugin == "staticfile"}},
+            output_size=image.stat().st_size,
+        )
+    request = RequestFactory().get(f"/{snapshot.url_path}/index.html", HTTP_HOST=ADMIN_TEST_HOST)
+    request.user = AnonymousUser()
+    page = fromstring(SnapshotView.render_live_index(request, snapshot).content)
+    urls = {
+        card.get("data-plugin-name"): urlsplit(card.get("data-preview-url"))
+        for card in page.xpath("//*[@data-plugin-name and @data-preview-url]")
+    }
+    assert urls["staticfile"].path == urls["responses"].path
+    assert parse_qs(urls["staticfile"].query)["raw"] == ["1"]
+    assert "raw" not in parse_qs(urls["responses"].query)
+    assert parse_qs(urls["responses"].query)["preview"] == ["1"]
+
+
 def test_responses_html_card_requires_saved_html_and_keeps_gallery(snapshot):
     from lxml.html import fromstring
 
