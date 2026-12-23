@@ -92,6 +92,31 @@ def test_snapshot_results_reuses_selected_manifests_across_template_loops(snapsh
         assert "responses:0;" in card.render(Context({"snapshot": snapshot}))
 
 
+@pytest.mark.parametrize("prefetched", [False, True])
+def test_snapshot_detail_link_uses_primary_output_from_manifest_selection(snapshot, prefetched):
+    ArchiveResult.objects.create(
+        snapshot=snapshot,
+        plugin="git",
+        status="succeeded",
+        output_str="git/repository.zip",
+        output_files={
+            "README.md": {"size": 127, "mimetype": "text/markdown"},
+            "repository.zip": {"size": 4096, "mimetype": "application/zip"},
+        },
+    )
+    if prefetched:
+        prefetch_related_objects([snapshot], "archiveresult_set")
+    card = Template(
+        "{% load core_tags %}{% snapshot_results snapshot 'git' as repos %}"
+        "{% for repo in repos %}{% snapshot_detail_url snapshot repo %}{% endfor %}",
+    )
+    with CaptureQueriesContext(connection) as queries:
+        link = card.render(Context({"snapshot": snapshot}))
+    assert link.endswith("?header=collapsed#git/repository.zip")
+    result_queries = [query["sql"] for query in queries if ArchiveResult._meta.db_table in query["sql"]]
+    assert len(result_queries) == (0 if prefetched else 2), result_queries
+
+
 def test_snapshot_results_empty_selection_does_not_load_unrelated_results(snapshot):
     ArchiveResult.objects.create(snapshot=snapshot, plugin="responses", output_files={"all/example.png": {"size": 12}})
     card = Template("{% load core_tags %}{% snapshot_results snapshot '' as captures %}{{ captures|length }}")

@@ -961,6 +961,11 @@ def snapshot_detail_url(context, snapshot, output=None) -> str:
         request=context.get("request"),
         config=context.get("CONFIG"),
     )
+    # snapshot_results defers potentially large text outputs. Only a link to a
+    # specific result needs its declared path before embed_path falls back to
+    # another file in the manifest (e.g. a README instead of the repository).
+    if output and "output_str" in output.get_deferred_fields():
+        output.refresh_from_db(fields=["output_str"])
     if output and (path := output.embed_path()):
         return f"{url}?header=collapsed#{quote(path)}"
     return url
