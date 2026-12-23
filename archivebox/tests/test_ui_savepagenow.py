@@ -35,7 +35,9 @@ def _run_savepagenow_script(
 
         client = Client(enforce_csrf_checks=True)
         if {login!r}:
+            from django.contrib.auth.models import Permission
             user = get_user_model().objects.create_user(username='tester', password='pw')
+            user.user_permissions.add(Permission.objects.get(content_type__app_label='crawls', codename='add_crawl'))
             client.force_login(user)
 
         if {public_add_view!r} and not {login!r}:
@@ -271,7 +273,9 @@ def _run_savepagenow_via_web_host_redirect_script(initialized_archive: Path, req
         from archivebox.core.models import Snapshot
 
         client = Client(enforce_csrf_checks=True)
+        from django.contrib.auth.models import Permission
         user = get_user_model().objects.create_user(username='tester', password='pw')
+        user.user_permissions.add(Permission.objects.get(content_type__app_label='crawls', codename='add_crawl'))
         client.force_login(user)
 
         target_url = {request_url!r}
