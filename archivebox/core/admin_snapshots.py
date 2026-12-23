@@ -837,6 +837,8 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
         sections = [
             ("Snapshot", {"fields": ("title", "url", tags, ("folder", permissions))}),
         ]
+        if obj and editable and request.user.is_superuser:
+            sections.append(("Sharing", {"fields": ("shared_with", "shared_with_groups")}))
         if obj:
             sections.append(("Files", {"fields": ("snapshot_summary", "admin_actions")}))
         sections.extend(

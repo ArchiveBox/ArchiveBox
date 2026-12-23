@@ -12,7 +12,11 @@ from archivebox.core.admin_users import CustomUserAdmin
 
 
 def register_admin(admin_site):
+    from django.contrib.auth.admin import GroupAdmin
+    from django.contrib.auth.models import Group
+
     admin_site.register(get_user_model(), CustomUserAdmin)
+    admin_site.register(Group, GroupAdmin)
     admin_site.register(ArchiveResult, ArchiveResultAdmin)
     admin_site.register(Snapshot, SnapshotAdmin)
     admin_site.register(Tag, TagAdmin)

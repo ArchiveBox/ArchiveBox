@@ -118,9 +118,9 @@ def get_admin_search_cache_key(request, url: str | None = None) -> str:
 
 def get_public_search_cache_key(request, url: str | None = None) -> str:
     """Keep streamed IDs, counts and pagination local to the viewer."""
-    from archivebox.core.permissions import can_read_owned_snapshots
+    from archivebox.core.permissions import can_read_snapshots
 
-    viewer = request.user.pk if can_read_owned_snapshots(request.user) or request.user.is_staff else None
+    viewer = request.user.pk if can_read_snapshots(request.user) or request.user.is_staff else None
     target = urlsplit(url or request.get_full_path())
     params = QueryDict(target.query, mutable=True)
     for key in ("page", "sidebar"):

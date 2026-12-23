@@ -1852,6 +1852,8 @@ def edit_snapshot(request, snapshot_id):
 
     form = SnapshotEditForm(
         request.POST if request.method == "POST" else None,
+        snapshot=snapshot,
+        user=user,
         initial={"title": snapshot.title, "permissions": snapshot.permissions},
     )
     if request.method == "POST":
@@ -1865,11 +1867,21 @@ def edit_snapshot(request, snapshot_id):
             snapshot.config = {**snapshot.config, "PERMISSIONS": form.cleaned_data["permissions"]}
             snapshot.ensure_permissions_config()
             title = Snapshot._normalize_title_candidate(form.cleaned_data["title"], snapshot_url=snapshot.url)
-            if snapshot.safe_update(
-                {"title": title or None, "config": snapshot.config},
-                extra_filter={"crawl__created_by": user, "modified_at": snapshot.modified_at},
-            ):
-                return redirect("public-index")
+            from django.db import transaction
+
+            # Publish content and recipient changes in the same transaction.
+            with transaction.atomic():
+                if snapshot.safe_update(
+                    {"title": title or None, "config": snapshot.config},
+                    extra_filter={"crawl__created_by": user, "modified_at": snapshot.modified_at},
+                ):
+                    if "shared_with" in request.POST:
+                        snapshot.shared_with.set(form.cleaned_data["shared_with"])
+                    if "shared_with_groups" in form.cleaned_data:
+                        # Owners control only the groups they belong to.
+                        existing = snapshot.shared_with_groups.exclude(pk__in=user.groups.values("pk"))
+                        snapshot.shared_with_groups.set([*existing, *form.cleaned_data["shared_with_groups"]])
+                    return redirect("public-index")
             form.add_error(None, "This Snapshot changed. Reload the page and try again.")
     return render(request, "core/edit_snapshot.html", {"snapshot": snapshot, "form": form, "change": change, "delete": delete})
 

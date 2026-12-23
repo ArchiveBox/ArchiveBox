@@ -57,14 +57,28 @@ def is_admin_user(request: HttpRequest) -> bool:
     return bool(user.is_authenticated and user.is_active and user.is_staff)
 
 
-def can_read_owned_snapshots(user) -> bool:
+def can_read_snapshots(user) -> bool:
     return user.is_active and user.has_perm("core.view_snapshot")
+
+
+def snapshot_access(user) -> Q:
+    from archivebox.core.models import Snapshot
+
+    # A single Snapshot can match the user and several Groups. Subqueries
+    # preserve row counts, stable pagination and revocation on membership edits.
+    direct = Snapshot.shared_with.through.objects.filter(user_id=user.pk)
+    groups = Snapshot.shared_with_groups.through.objects.filter(group_id__in=user.groups.values("pk"))
+    return Q(crawl__created_by=user) | Q(pk__in=direct.values("snapshot_id")) | Q(pk__in=groups.values("snapshot_id"))
 
 
 def can_read_private_snapshot(user, snapshot) -> bool:
     # The replay host resolves the live user from a server-side session.
     # Re-evaluate grants here too so revoking view access invalidates old grants.
-    return user.is_active and (user.is_staff or (can_read_owned_snapshots(user) and snapshot.crawl.created_by_id == user.pk))
+    if not user.is_active or user.is_staff:
+        return user.is_active and user.is_staff
+    return can_read_snapshots(user) and (
+        snapshot.crawl.created_by_id == user.pk or type(snapshot).objects.filter(snapshot_access(user), pk=snapshot.pk).exists()
+    )
 
 
 def can_add_crawl(request: HttpRequest) -> bool:
@@ -110,14 +124,14 @@ def discoverable_snapshots_queryset(request: HttpRequest | None, queryset: Query
     # Local exports have no request and retain captures of every permission level.
     if request is None or is_admin_user(request):
         return queryset
-    if can_read_owned_snapshots(request.user):
-        return queryset.filter(Q(permissions=PERMISSIONS_PUBLIC) | Q(crawl__created_by=request.user))
+    if can_read_snapshots(request.user):
+        return queryset.filter(Q(permissions=PERMISSIONS_PUBLIC) | snapshot_access(request.user))
     return public_snapshots_queryset(queryset)
 
 
 def direct_snapshots_queryset(request: HttpRequest, queryset: QuerySet) -> QuerySet:
     if is_admin_user(request):
         return queryset
-    if can_read_owned_snapshots(request.user):
-        return queryset.filter(Q(permissions__in=[PERMISSIONS_PUBLIC, PERMISSIONS_UNLISTED]) | Q(crawl__created_by=request.user))
+    if can_read_snapshots(request.user):
+        return queryset.filter(Q(permissions__in=[PERMISSIONS_PUBLIC, PERMISSIONS_UNLISTED]) | snapshot_access(request.user))
     return filter_snapshots_by_permissions(queryset, direct=True)

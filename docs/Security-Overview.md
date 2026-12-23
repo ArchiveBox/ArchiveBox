@@ -6,17 +6,19 @@
 | --- | --- | --- | --- |
 | Visitor | Public index when `PUBLIC_INDEX=True`, public and unlisted links | `PUBLIC_ADD_VIEW=True` | None |
 | Active user | Public Snapshots and unlisted links | `crawls.add_crawl` with a public Persona | None |
-| Active user with `core.view_snapshot` | Also sees their own private and unlisted Snapshots | `crawls.add_crawl` with a public Persona | None |
+| Active user with `core.view_snapshot` | Also sees owned and shared Snapshots | `crawls.add_crawl` with a public Persona | None |
 | Staff | All Snapshots | `crawls.add_crawl` with a public Persona | Assigned Django permissions |
 | Superuser | All Snapshots | All Personas and capture settings | Full collection access |
 
-Set `PERMISSIONS` to choose the default for new Snapshots. Public Snapshots appear in the index. Unlisted Snapshots open by direct link. Private Snapshots require owner access or staff status.
+Set `PERMISSIONS` to choose the default for new Snapshots. Public Snapshots appear in the index. Unlisted Snapshots open by direct link. Private Snapshots are visible to owners, named recipients, selected group members and staff.
 
 Owners with `core.view_snapshot` use **Manage** to edit the title and visibility with `core.change_snapshot` or delete the Snapshot and files with `core.delete_snapshot`.
 
 With `ALLAUTH_ENABLED=True`, enable SSO registration with `REGISTRATION_ENABLED=True`. Also set `ACCOUNT_SIGNUP_ENABLED=True` for password signup. New users start without grants. `REGISTRATION_MODE=open` activates them immediately. For `approval`, filter **Users** by **Active → No** and enable **Active** to approve each account.
 
 To invite someone, create an active user with password authentication disabled. In **Users**, select the account and choose **Create invitation links**. Send the one-time link to the user.
+
+In **Manage**, share a Snapshot with usernames or your groups. Recipients need `core.view_snapshot`. Sharing grants read access. Removing a recipient or group membership withdraws that grant.
 
 In **API Keys**, select **Restricted** and assign Snapshot permissions. Each request requires the permission on both the key and its active owner. Restricted keys operate on the owner's Snapshots.
 
