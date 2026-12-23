@@ -134,7 +134,16 @@ def test_restricted_keys_intersect_grants_and_ownership(member, admin_user):
     url = f"{base}/{own.pk}"
     assert client.get(url).status_code == 403
     key.permissions.add(member.user_permissions.get(codename="view_snapshot"))
-    assert client.get(url).json()["id"] == str(own.pk)
+    from archivebox.core.models import Folder, Tag
+
+    folder = Folder.objects.create(name="Review queue", permissions="private")
+    Snapshot.objects.filter(pk=own.pk).update(folder=folder)
+    own.save_tags(["reading"], created_by=member)
+    own.tags.add(Tag.objects.create(name="pending", created_by=admin_user, permissions="private"))
+    detail = client.get(url).json()
+    assert detail["id"] == str(own.pk)
+    assert detail["tags"] == ["reading"] and not detail["folder_name"] and not detail["folder_id"]
+    assert client.get(base + "s", {"tag": "pending"}).json()["count"] == 0
     assert client.get(f"{base}/{other.pk}").status_code == 404
     listing = client.get(base + "s").json()
     assert listing["count"] == 1 and listing["items"][0]["id"] == str(own.pk)
@@ -217,5 +226,8 @@ def test_private_labels_on_public_snapshots(member, admin_user, library, client)
     response = client.get("/api/v1/core/snapshots/export/jsonl", HTTP_HOST=API_TEST_HOST)
     exported = b"".join(response.streaming_content) if response.streaming else response.content
     assert own.url.encode() in exported
+    member_export = library.get("/api/v1/core/snapshots/export/jsonl?public_only=1", HTTP_HOST=API_TEST_HOST)
+    assert member_export.status_code == 200
+    assert b"".join(member_export.streaming_content) == exported
     assert b"bookclub" not in exported and b"Personal reading" not in exported
     assert b"bookclub" not in client.get(f"/snapshot/{own.pk}/", HTTP_HOST=ADMIN_TEST_HOST).content

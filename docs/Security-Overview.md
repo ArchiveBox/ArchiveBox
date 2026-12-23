@@ -20,9 +20,9 @@ To invite someone, create an active user with password authentication disabled. 
 
 In **Manage**, share a Snapshot with usernames or your groups. Recipients need `core.view_snapshot`. Sharing grants read access. Removing a recipient or group membership withdraws that grant.
 
-Folder and Tag visibility is independent of Snapshot visibility. The public sidebar lists public Folders and Tags with public Snapshots. A private Folder hides its subtree. Members’ Tags are private to their creator. Different members can use the same Tag name.
+Folder and Tag visibility is independent of Snapshot visibility. The public sidebar lists public Folders and Tags with public Snapshots. A private Folder hides its subtree. Members see their own private Tags. Staff see all Tags. Different members can use the same Tag name.
 
-Crawls and Scheduled Crawls appear in the staff sidebar with the corresponding View or Change permission. Superusers manage Importers, Personas and Machine settings.
+Staff need View or Change on Crawls for the Crawls sidebar. Scheduled Crawls also require View or Change on Scheduled Crawls. Superusers manage Importers, Personas and Machine settings.
 
 In **API Keys**, select **Restricted** and assign Snapshot permissions. Each request requires the permission on both the key and its active owner. Restricted keys operate on the owner's Snapshots.
 

@@ -768,8 +768,19 @@ class SnapshotSchema(Schema):
         if isinstance(value, Snapshot):
             # WHY: REST and exports must resolve metadata from the same saved
             # capture, including its original owner after a deduplicated submission.
-            record = value.serialize_record(value, [tag.name for tag in value.tags.all()])
             request = (info.context or {}).get("request")
+            restricted = getattr(getattr(request, "_api_token", None), "restricted", False)
+            tags = value.tags.all()
+            if restricted:
+                # A member's Snapshot can also carry another user's labels.
+                # Filter the prefetched list without issuing a query per row.
+                tags = [tag for tag in tags if tag.permissions == "public" or tag.created_by_id == request.user.pk]
+            record = value.serialize_record(value, [tag.name for tag in tags])
+            if restricted and value.folder_id:
+                if not hasattr(request, "_public_folder_ids"):
+                    request._public_folder_ids = {folder.pk for folder in Folder.tree(public=True)}
+                if value.folder_id not in request._public_folder_ids:
+                    record["folder_id"] = record["folder_name"] = None
             include_results = request is not None and request.__dict__.get("with_archiveresults", False)
             results = []
             if include_results:
@@ -987,6 +998,9 @@ def get_snapshots(request: HttpRequest, response: HttpResponse, filters: Query[S
         raise HttpError(400, str(err)) from err
     if request._api_token.restricted:
         queryset = queryset.filter(crawl__created_by=request.user)
+        if filters.tag is not None:
+            candidates = Tag.objects.filter(Q(permissions="public") | Q(created_by=request.user), name=filters.tag)
+            queryset = queryset.filter(tags__in=candidates)
     # Prefetch only the paginated snapshots. Without this, serialization reads
     # tags and result counts once per item on every client metadata poll.
     queryset = queryset.prefetch_related("tags")
@@ -1016,6 +1030,7 @@ def get_snapshots(request: HttpRequest, response: HttpResponse, filters: Query[S
             query,
             search_mode=search_mode,
             config=runtime_config,
+            public=request._api_token.restricted,
             include_id_matches=True,
         )
         if getattr(matches, "search_partial", False):
@@ -1028,7 +1043,9 @@ def get_snapshots(request: HttpRequest, response: HttpResponse, filters: Query[S
             raise
         if get_search_mode_backend(search_mode, config=runtime_config):
             return queryset.none()
-        return apply_snapshot_search(queryset, query, search_mode="meta", config=runtime_config, include_id_matches=True)
+        return apply_snapshot_search(
+            queryset, query, search_mode="meta", config=runtime_config, include_id_matches=True, public=request._api_token.restricted
+        )
 
 
 @router.get("/snapshot/{snapshot_id}/peer/screencast.jpg", auth=None, url_name="peer_screencast")

@@ -505,6 +505,10 @@ def _principal(request, *, session_authorized=False):
         if user is None or not user.is_active:
             return None, HttpResponse(status=401)
     elif session_authorized:
+        # Member Library links explicitly request the public export. Keep
+        # the worker and its selection on the same public scope as visitors.
+        if not request.user.is_staff and request.GET.get("public_only") == "1":
+            return AnonymousUser(), None
         user = request.user
     else:
         return AnonymousUser(), None
