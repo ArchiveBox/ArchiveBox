@@ -14,7 +14,7 @@ from archivebox.progressmonitor.collection import crawl_summary
 
 
 @pytest.mark.django_db(transaction=True)
-def test_failed_snapshot_count_uses_a_strict_plugin_majority(crawl):
+def test_failed_load_count_ignores_plugin_misses_and_cancelled_snapshots(crawl):
     now = timezone.now()
     for index, (status, downloaded, outcomes) in enumerate(
         [
@@ -24,6 +24,9 @@ def test_failed_snapshot_count_uses_a_strict_plugin_majority(crawl):
             ("sealed", now, ["succeeded", "failed", "noresults"]),
             ("sealed", None, ["failed"]),
             ("started", None, ["noresults"]),
+            ("sealed", now, ["failed", "succeeded", "succeeded"]),
+            ("sealed", now, ["failed", "failed", "failed"]),
+            ("sealed", now, ["succeeded", "noresults", "noresults"]),
         ],
     ):
         snapshot = Snapshot.objects.create(
@@ -33,17 +36,18 @@ def test_failed_snapshot_count_uses_a_strict_plugin_majority(crawl):
             status=status,
             downloaded_at=downloaded,
         )
-        # The last two completed captures have two Chrome hooks. Repeated
-        # failures count once, and a successful hook means Chrome produced output.
+        # A failed navigation counts once even if other hooks saved outputs.
+        # Missing optional outputs and failures of other Chrome hooks do not.
         plugins = ["chrome", "chrome" if index in (2, 3) else "dom", "screenshot", "pdf"]
         for i, outcome in enumerate(outcomes):
-            ArchiveResult.objects.create(snapshot=snapshot, plugin=plugins[i], hook_name=f"on_Snapshot__{i}_{plugins[i]}", status=outcome)
+            hook = "on_Snapshot__30_chrome_navigate" if index >= 4 and i == 0 else f"on_Snapshot__{i}_{plugins[i]}"
+            ArchiveResult.objects.create(snapshot=snapshot, plugin=plugins[i], hook_name=hook, status=outcome)
     cache.clear()
     assert crawl_summary(crawl.pk) is None
     for thread in threads():
         if thread.name == "crawl-summary":
             thread.join(timeout=10)
-    assert crawl_summary(crawl.pk)["failed"] == 1
+    assert crawl_summary(crawl.pk)["failed"] == 2
     cache.clear()
 
 

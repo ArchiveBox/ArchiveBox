@@ -163,11 +163,12 @@ def deliver_webhooks(instance, data, method, *, metadata=None, subscriptions=Non
             if external and not event_options(type(instance), method).get("blocking"):
                 # A post-save callback can still be inside the crawl's lifecycle
                 # lock even after DB commit. Its HTTP/subprocess work may need
-                # that same lock. Preserve ordering/stop_processing by deferring
-                # this subscription AND the remaining subscriptions together.
-                remaining = hooks[index:]
+                # that same lock. Hold back later rules only when this rule
+                # can stop them. A crawl claim can last hours, and independent
+                # native actions must run when each snapshot commits.
+                remaining = hooks[index:] if subscription.stop_processing else [subscription]
 
-                def after_release():
+                def after_release(remaining=remaining):
                     try:
                         if method != "DELETE" and instance.pk:
                             try:
@@ -179,7 +180,9 @@ def deliver_webhooks(instance, data, method, *, metadata=None, subscriptions=Non
                         logger.warning("Rule failed after lifecycle lock release.", exc_info=True)
 
                 if after_lifecycle_locks(after_release):
-                    return succeeded
+                    if subscription.stop_processing:
+                        return succeeded
+                    continue
             if subscription.actions:
                 success = execute_actions(subscription, instance, method, payload)
             else:

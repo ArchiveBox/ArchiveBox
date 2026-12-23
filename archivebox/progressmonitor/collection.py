@@ -19,7 +19,7 @@ from time import time
 
 from django.core.cache import cache, caches
 from django.db import close_old_connections, connections
-from django.db.models import Count, Exists, F, OuterRef, Q, Sum
+from django.db.models import Count, Exists, OuterRef, Sum
 from django.db.models.functions import Now
 
 
@@ -57,6 +57,20 @@ def rate_limit_until(request, crawl_id, snapshot_id, retry_at):
     return due if due and due > now * 1000 else None
 
 
+def failed_load_count():
+    # A page can have dozens of inapplicable extractors, and a failed load
+    # can produce many dependent errors. Count its navigation failure once.
+    from archivebox.core.models import ArchiveResult
+
+    failed = ArchiveResult.objects.filter(
+        snapshot_id=OuterRef("pk"),
+        plugin="chrome",
+        hook_name__contains="chrome_navigate",
+        status=ArchiveResult.StatusChoices.FAILED,
+    )
+    return Count("downloaded_at", filter=Exists(failed))
+
+
 def crawl_summary(crawl_id, *, snapshot_id=None, completed=None):
     """Sample sealed snapshot metadata without adding table scans to polls."""
     key = f"progress-crawl:{crawl_id}:{snapshot_id or 'all'}"
@@ -74,33 +88,16 @@ def crawl_summary(crawl_id, *, snapshot_id=None, completed=None):
         def refresh():
             try:
                 close_old_connections()
-                from archivebox.core.models import ArchiveResult, Snapshot
+                from archivebox.core.models import Snapshot
                 from archivebox.crawls.models import Crawl
 
                 snapshots = Snapshot.objects.filter(crawl_id=crawl_id, status=Snapshot.StatusChoices.SEALED)
                 if snapshot_id is not None:
                     snapshots = snapshots.filter(pk=snapshot_id)
-                # Sealed results record the requests made for this snapshot,
-                # including skips. Count a plugin once across all its hooks,
-                # and subtract successes even if another hook failed.
-                status = ArchiveResult.StatusChoices
-                failed = (
-                    ArchiveResult.objects.filter(snapshot_id=OuterRef("pk"))
-                    .order_by()
-                    .values("snapshot_id")
-                    .annotate(
-                        requested=Count("plugin", distinct=True),
-                        bad=Count("plugin", distinct=True, filter=Q(status__in=[status.FAILED, status.NORESULTS, status.SUCCEEDED]))
-                        - Count("plugin", distinct=True, filter=Q(status=status.SUCCEEDED)),
-                    )
-                    .filter(requested__lt=F("bad") * 2)
-                )
-                # Keep result grouping inside the database. Joining the hook
-                # rows directly would multiply the snapshot sizes and counts.
                 totals = snapshots.aggregate(
                     snapshots=Count("*"),
                     cancelled=Count("*") - Count("downloaded_at"),
-                    failed=Count("downloaded_at", filter=Exists(failed)),
+                    failed=failed_load_count(),
                     bytes=Sum("output_size", default=0),
                 )
                 if snapshot_id is None:

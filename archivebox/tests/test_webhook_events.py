@@ -421,3 +421,34 @@ def test_concurrent_webhooks_keep_each_groups_permissions():
             assert payload["pk"] == group.pk
             assert payload["fields"]["name"] == group.name
             assert payload["fields"]["permissions"] == [permission.pk]
+
+
+@pytest.mark.parametrize("stop_processing", [False, True])
+def test_independent_completion_rule_runs_before_crawl_release(stop_processing):
+    from archivebox.core.models import ArchiveResult
+    from archivebox.crawls.locks import crawl_lifecycle_lock
+
+    crawl = Crawl.objects.create(urls="https://www.wsj.com/")
+    snapshot = Snapshot.objects.create(crawl=crawl, url=crawl.urls)
+    ArchiveResult.objects.create(
+        snapshot=snapshot,
+        plugin="chrome",
+        hook_name="on_Snapshot__30_chrome_navigate",
+        status="failed",
+        output_str="HTTP 401: document request failed",
+    )
+    script = subscription("external", "CAPTURE_COMPLETED", [{"type": "shell", "command": "exit 4"}], stop_processing=stop_processing)
+    tag = subscription(
+        "tag 401",
+        "CAPTURE_COMPLETED",
+        [
+            {"type": "search", "query": 'archiveresult__chrome__on_snapshot__30_chrome_navigate__failed__output_str__iregex:"^HTTP 401"'},
+            {"type": "add_tags", "add_tags": "restricted"},
+        ],
+    )
+    with crawl_lifecycle_lock(str(crawl.pk)) as claimed:
+        assert claimed and snapshot.seal()
+        assert not records(script).exists()
+        assert snapshot.tags.filter(name="restricted").exists() == (not stop_processing)
+    assert records(script).get().exit_code == 4
+    assert records(tag).count() == int(not stop_processing)

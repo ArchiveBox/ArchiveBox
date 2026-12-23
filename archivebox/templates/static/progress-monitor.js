@@ -978,7 +978,7 @@
             host ? crawlBadge('<rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M6 6.5h2M6 17.5h2"/>', host, '', 'Machine', 'machine') : '',
             crawlBadge('<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>', `${done}/${currentUrlCount}`, '', 'Finished snapshots', 'done'),
             crawl.failed_snapshots ? crawlBadge('<path d="M10 4 2 19q-1 2 2 2h16q3 0 2-2L14 4q-2-4-4 0Z M12 9v5m0 3v.3"/>',
-                `${crawl.failed_snapshots} failed`, '', 'More than half of requested plugins failed or returned no results', 'failed') : '',
+                `${crawl.failed_snapshots} failed load${crawl.failed_snapshots === 1 ? '' : 's'}`, '', 'Pages the browser failed to load', 'failed') : '',
         ].join('');
         const hasSettings = expanded && !crawl.collapsed;
         const showTabs = !expanded && crawlTabs?.length;

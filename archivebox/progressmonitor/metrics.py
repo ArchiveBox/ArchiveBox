@@ -17,6 +17,7 @@ from django.utils import timezone
 
 from archivebox.config.constants import CONSTANTS
 from archivebox.machine.detect import get_live_system_stats
+from archivebox.progressmonitor.collection import failed_load_count
 
 _refresh_lock = Lock()
 REFRESH_SECONDS = 60
@@ -130,10 +131,7 @@ def progress_metrics(user, *, crawl_id=None, snapshot_id=None, system_only=False
                     captured = Exists(content) & ~Exists(navigation.exclude(status=succeeded))
                     throughput = scope.aggregate(
                         successful=Count("url", distinct=True, filter=captured),
-                        navigation_failures=Count(
-                            "downloaded_at",
-                            filter=Exists(navigation.filter(status=ArchiveResult.StatusChoices.FAILED)),
-                        ),
+                        navigation_failures=failed_load_count(),
                         last_hour=Count("downloaded_at"),
                         last_30_minutes=Count("downloaded_at", filter=Q(downloaded_at__gte=now - timedelta(minutes=30))),
                     )
