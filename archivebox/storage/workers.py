@@ -833,8 +833,18 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
             # this worker previously uploaded and the current run rewrote.
             if started and not isinstance(capture, Snapshot) and name.removeprefix(prefix) in completed:
                 result = (None, None, started, capture.modified_at.timestamp())
-            if result and (result[1] is None or result[1] == signature[2]) and result[2] <= signature[4] / 1e9 <= result[3]:
-                replacement = result
+            if result and result[2] <= signature[4] / 1e9 <= result[3]:
+                # For an explicitly rerun hook the linked File still describes
+                # the published bytes until the PUT succeeds. A different
+                # length is only legitimate for an existing key when both
+                # mtime and ctime put this write inside that successful hook.
+                # upload_file rechecks the opened inode against this signature.
+                if (
+                    result[1] is None
+                    or result[1] == signature[2]
+                    or (known and name in known and known[name][0] == result[1] and result[2] <= signature[3] / 1e9 <= result[3])
+                ):
+                    replacement = result
             # Publish a new manifest last. Otherwise a catalog scan could
             # register a partial upload after a crash, or a follower could
             # index previews alone while the body is still queued.
