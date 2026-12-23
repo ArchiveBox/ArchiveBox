@@ -76,10 +76,11 @@ class AlgorithmURLsAllAtOnce(BaseAlgorithm):
         # that slot on the same host only parks another event tree until
         # hashing finishes. Recursive crawls lock each producer separately.
         finishing = {host for pk, host in active if str(pk) in self.finishing} if not self.depth else set()
+        # Exclude before slicing so a short page really is the end of the queue.
+        if finishing:
+            pending = pending.exclude(reversed_domain__in=finishing)
         candidates = []
         for pk, depth, host in pending.values_list("pk", "depth", "reversed_domain")[: max(64, slots)]:
-            if host in finishing:
-                continue
             candidates.append((depth, host in busy, pk, host))
             busy.add(host)
         candidates.sort(key=lambda item: item[:2])

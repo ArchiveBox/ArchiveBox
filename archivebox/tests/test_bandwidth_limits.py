@@ -126,3 +126,67 @@ def test_domain_rate_limits_editor(admin_client):
     data[MINUTE][1] = "-1"
     assert admin_client.post(url, data, HTTP_HOST=ADMIN_TEST_HOST).status_code == 400
     assert Machine.current().config["DOMAIN_RATE_LIMITS"]["sqlite.org"][MINUTE] == 120
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("algorithm", ["urls-one-by-one", "urls-all-at-once"])
+def test_admission_looks_past_full_window_of_limited_hosts(crawl, algorithm):
+    from django.utils import timezone
+
+    from archivebox.core.models import Snapshot
+    from archivebox.personas.models import Persona
+    from archivebox.workers.runner import CrawlRunner
+
+    now = timezone.now()
+    domain = "cern.ch" if algorithm == "urls-all-at-once" else "mit.edu"
+    crawl.persona = Persona.objects.create(name=algorithm, config={"DOMAIN_RATE_LIMITS": {domain: {MINUTE: 1}}})
+    crawl.save()
+    rows = [
+        Snapshot.objects.create(crawl=crawl, url=f"https://{host}.{domain}/{i}", retry_at=now)
+        for i, host in enumerate(["www", "info"] * 33)
+    ]
+    other = Snapshot.objects.create(crawl=crawl, url="https://www.pythonanywhere.com/", retry_at=now)
+    runner = CrawlRunner(crawl, config_overrides={"CRAWL_ALGORITHM": algorithm})
+    try:
+        runner.load_run_state()
+        assert runner.pending_snapshot_ids([], 1) == [rows[0].pk]
+        assert runner.pending_snapshot_ids([rows[0].pk], 1) == [other.pk]
+    finally:
+        asyncio.run(runner.bus.destroy(clear=False))
+
+
+@pytest.mark.django_db(transaction=True)
+def test_only_retry_hints_set_server_deadline(crawl):
+    from datetime import timedelta
+    from django.utils import timezone
+    from archivebox.core.models import ArchiveResult, Snapshot
+    from archivebox.machine.models import Process
+    from archivebox.plugins.host import host
+    from archivebox.workers.models import RETRY_AT_MAX
+
+    now = timezone.now()
+    deadline = now + timedelta(minutes=5)
+    snapshot = Snapshot.objects.create(crawl=crawl, url="https://line-mode.cern.ch/")
+    result = ArchiveResult.objects.create(
+        snapshot=snapshot,
+        process=Process.current(),
+        plugin="chrome",
+        hook_name="chrome_navigate",
+        status="failed",
+        start_ts=now,
+        retry_at=deadline,
+        output_json={"status": 503, "retry_at": deadline.isoformat()},
+    )
+
+    def usage():
+        rows = [row for row in host.recent_hook_starts(60, persona_setting="DOMAIN_RATE_LIMITS") if row[1] == "cern.ch"]
+        assert len(rows) == 1
+        return rows[0][2], rows[0][4]
+
+    assert usage() == (1, deadline.timestamp())
+    # Old results used the queue marker even without a server hint. A recent
+    # hook still counts toward usage, but its marker must never block the site.
+    result.output_json = {}
+    result.retry_at = RETRY_AT_MAX
+    result.save(update_fields=["output_json", "retry_at"])
+    assert usage() == (1, 0)

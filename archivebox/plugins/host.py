@@ -667,7 +667,11 @@ class ArchiveBoxHost:
             fields += ["snapshot__crawl__persona__name", f"snapshot__crawl__persona__config__{persona_setting}"]
         # Both timestamps are indexed. Aggregate before crossing the DB boundary
         # and exclude URL filter decisions, which never spawned a hook process.
-        query = ArchiveResult.objects.filter(recent | Q(retry_at__gt=now), process_id__isnull=False).order_by().values_list(*fields)
+        # Older results also used retry_at to park completed work indefinitely.
+        # Only a failed hook with a retry hint reports a server deadline. Apply
+        # this to the aggregate too, since recent starts include all statuses.
+        deadline = Q(retry_at__gt=now, status=ArchiveResult.StatusChoices.FAILED, output_json__has_key="retry_at")
+        query = ArchiveResult.objects.filter(recent | deadline, process_id__isnull=False).order_by().values_list(*fields)
         # The bandwidth reader runs outside Django's request lifecycle. Close
         # its own connection after materializing the batch, never the UI's.
         try:
@@ -678,7 +682,13 @@ class ArchiveBoxHost:
                 normalize_runtime_config(settings.CONFIG),
                 attributes=current_process_attributes(),
             ):
-                rows = list(query.annotate(total=Count("id", filter=recent), first=Min("start_ts", filter=recent), until=Max("retry_at")))
+                rows = list(
+                    query.annotate(
+                        total=Count("id", filter=recent),
+                        first=Min("start_ts", filter=recent),
+                        until=Max("retry_at", filter=deadline),
+                    ),
+                )
         except DatabaseError:
             if persona_setting:
                 raise

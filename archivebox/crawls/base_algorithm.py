@@ -56,24 +56,33 @@ def snapshot_admission(config, iface=None):
     return None
 
 
-def ready_snapshots(pending, candidates, slots, admit, crawl_id):
+def ready_snapshots(pending, busy, algorithm, slots, admit, crawl_id):
     from datetime import datetime, UTC
     from django.utils import timezone
     from archivebox.core.domain_grouping import domain_label_from_key
     from archivebox.misc.db import uses_crawl_claims
 
-    # Claim no process, semaphore or browser while waiting. Inspect a bounded
-    # window in queue order, letting unrelated domains use the available slots.
+    # A rate limit applies to a site, not a crawl. If a whole window is
+    # blocked, skip those hosts for this pass so even a long run of links
+    # to one site cannot hide unrelated work. Keep the original queryset
+    # for scheduling the blocked rows if there really is no work left.
     now = timezone.now().timestamp()
-    ready, blocked = [], {}
-    for pk, key in candidates:
-        due = admit(domain_label_from_key(key), now) if key else None
-        if due:
-            blocked[pk] = due
-        else:
-            ready.append(pk)
-            if len(ready) == slots:
-                break
+    ready, blocked, blocked_hosts = [], {}, set()
+    limit = max(64, slots)
+    while not ready:
+        remaining = pending.exclude(reversed_domain__in=blocked_hosts) if blocked_hosts else pending
+        candidates = list(algorithm.pending_snapshots(remaining, busy, limit))
+        for pk, key in candidates:
+            due = admit(domain_label_from_key(key), now) if key else None
+            if due:
+                blocked[pk] = due
+                blocked_hosts.add(key)
+            else:
+                ready.append(pk)
+                if len(ready) == slots:
+                    return ready
+        if len(candidates) < limit:
+            break
 
     if blocked and not ready:
         from archivebox.progressmonitor.collection import record_rate_limits
