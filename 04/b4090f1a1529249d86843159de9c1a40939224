@@ -1,0 +1,23 @@
+archivebox/tests/test_scheduler_queued_crawl_lookup.py
+  s_3edee46b0f31d6::t_9ca1e5197611d2 21,27
+  s_3edee46b0f31d6::t_55e13e105ae86e 18-20,22-26,28-31
+  s_3edee46b0f31d6::t_465cae9aa2e26b 17
+archivebox/workers/runner.py
+  s_3edee46b0f31d6::t_6f535447ca9d0b 2905,2923,2926-2946,2948,2976-2982,3271
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "04b4090f1a1529249d86843159de9c1a40939224",
+  "prompts": {},
+  "sessions": {
+    "s_3edee46b0f31d6": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28380-f9c0-78b0-892c-7fe6b1158a07",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
