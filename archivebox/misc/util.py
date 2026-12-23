@@ -10,11 +10,13 @@ import re
 import json as pyjson
 import http.cookiejar
 import socket
+from contextlib import contextmanager
+from contextvars import ContextVar
 from ipaddress import ip_address
 from decimal import Decimal, InvalidOperation
 
 from typing import TYPE_CHECKING, Any, cast
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from inspect import Parameter, signature
 from functools import wraps
@@ -132,13 +134,19 @@ def sanitize_extracted_url(url: str) -> str:
     return cleaned.rstrip('.,;:!?\\"')
 
 
-def is_public_target(url: str) -> bool:
-    """Only a destination with exclusively public addresses may be shared."""
+def _target_host(url: str) -> str:
     try:
         target = urlsplit(validate_url(url))
         if not target.hostname or "\\" in target.netloc or "%" in target.hostname:
-            return False
-        answers = socket.getaddrinfo(target.hostname, None, type=socket.SOCK_STREAM)
+            return ""
+        return target.hostname
+    except ValueError:
+        return ""
+
+
+def _is_public_host(host: str) -> bool:
+    try:
+        answers = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
         for _, _, _, _, address in answers:
             ip = ip_address(address[0])
             if not ip.is_global or ip.is_multicast:
@@ -147,6 +155,35 @@ def is_public_target(url: str) -> bool:
     except (OSError, ValueError):
         # Unresolved and ambiguous destinations need the same explicit choice.
         return False
+
+
+_batch_hosts: ContextVar[dict[str, bool]] = ContextVar("archivebox.batch_hosts", default={})
+
+
+@contextmanager
+def resolve_public_targets(urls: Iterable[str]):
+    """Resolve each host once before a batch insert takes the database writer lock."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    hosts = tuple({host for url in urls if (host := _target_host(url))})
+    with ThreadPoolExecutor() as pool:
+        resolved = dict(zip(hosts, pool.map(_is_public_host, hosts), strict=True))
+    # Keep results local to this operation. The next import or permission
+    # change must check DNS afresh, even when running in the same worker.
+    token = _batch_hosts.set(resolved)
+    try:
+        yield
+    finally:
+        _batch_hosts.reset(token)
+
+
+def is_public_target(url: str) -> bool:
+    """Only a destination with exclusively public addresses may be shared."""
+    host = _target_host(url)
+    if not host:
+        return False
+    resolved = _batch_hosts.get()
+    return resolved[host] if host in resolved else _is_public_host(host)
 
 
 def validate_url_length(url: str) -> str:

@@ -1497,10 +1497,15 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
         created_snapshots = []
         if depth == 0 and len(snapshots) > 1 and not hook_subscriptions(Snapshot).filter(signal__in=("CREATE", "M2M_ADD")).exists():
             from archivebox.core.models import Folder
+            from archivebox.core.permissions import PERMISSIONS_PRIVATE
             from archivebox.misc.db import sqlite_immediate_transaction_mode
+            from archivebox.misc.util import resolve_public_targets
 
             ids = [s.pk for s in snapshots]
-            with sqlite_immediate_transaction_mode("default"), transaction.atomic(), track_membership(ids):
+            # Keep DNS out of the writer transaction. bulk_create still reads
+            # current permissions and checks each URL at insertion time.
+            targets = () if config.get("PERMISSIONS") == PERMISSIONS_PRIVATE else urls
+            with resolve_public_targets(targets), sqlite_immediate_transaction_mode("default"), transaction.atomic(), track_membership(ids):
                 folder_id = Folder.destination(type(self).objects.values_list("folder_id", flat=True).get(pk=self.pk))
                 for snapshot in snapshots:
                     snapshot.folder_id = folder_id

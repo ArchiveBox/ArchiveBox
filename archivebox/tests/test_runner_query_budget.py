@@ -44,6 +44,35 @@ def test_seed_batch_inherits_crawl_defaults_in_one_insert(admin_user):
     assert len([q for q in queries if q["sql"].startswith("INSERT") and 'INTO "core_snapshot" ' in q["sql"]]) == 1
 
 
+def test_public_seed_batch_resolves_once_per_host_before_writing(initialized_archive):
+    from archivebox.tests.conftest import cli_env, run_archivebox_cmd
+
+    # Python audit hooks live until process exit. Observe the real resolver
+    # and SQLite connection in a fresh CLI process without changing either.
+    script = """
+import sys
+from django.db import connection
+from archivebox.crawls.models import Crawl
+from archivebox.misc.util import is_public_target
+urls = ["https://www.postgresql.org/", "https://www.postgresql.org/docs/", "http://127.0.0.1/"]
+calls = []
+db = connection.connection
+def audit(event, args):
+    if event == "socket.getaddrinfo" and args[0] == "www.postgresql.org":
+        calls.append(db.in_transaction)
+sys.addaudithook(audit)
+for permission in ("public", "private"):
+    crawl = Crawl.objects.create(urls="\\n".join(urls), config={"PERMISSIONS": permission, "ONLY_NEW": False})
+    snapshots = crawl.create_discovered_snapshots(None, [{"url": url} for url in urls], depth=0)
+    assert [s.permissions for s in snapshots] == [permission, permission, "private"]
+    assert calls == [False], calls
+assert is_public_target(urls[0])
+assert calls == [False, False], calls
+"""
+    result = run_archivebox_cmd(["manage", "shell", "-c", script], cwd=initialized_archive, env=cli_env())
+    assert result.returncode == 0, result.stderr
+
+
 def test_idle_runner_does_not_import_capture_services(initialized_archive):
     import subprocess
     import sys
