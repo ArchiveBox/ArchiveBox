@@ -34,7 +34,7 @@ from ninja.security import django_auth_is_staff
 from pydantic import field_serializer, model_validator
 
 from archivebox.core.models import Folder, Snapshot, ArchiveResult, Tag
-from archivebox.core.permissions import public_snapshots_queryset
+from archivebox.core.permissions import discoverable_snapshots_queryset, visible_tags
 from archivebox.api.auth import API_AUTH_METHODS, authenticated_user_from_request, snapshot_token_auth
 from archivebox.config.common import get_config
 from archivebox.core.routes_util import build_snapshot_detail_path, build_web_url, get_snapshot_base_url
@@ -1548,13 +1548,14 @@ def tags_autocomplete(request: HttpRequest, q: str = ""):
     if not _request_has_tag_autocomplete_access(request):
         raise HttpError(401, "Authentication required")
 
-    public_only = not request.user.is_staff
     queryset = get_matching_tags(q)
-    public_snapshots = public_snapshots_queryset(Snapshot.objects.all())
-    if public_only:
-        queryset = queryset.filter(permissions="public", snapshot_set__id__in=public_snapshots.values("id")).distinct()
+    scope = None
+    if not request.user.is_staff:
+        # Suggestions and counts must be scoped to exactly the same captures.
+        scope = discoverable_snapshots_queryset(request, Snapshot.objects.all())
+        queryset = queryset.filter(pk__in=visible_tags(request.user), snapshot_set__in=scope).distinct()
     tags = list(queryset[: 50 if not q else 20])
-    add_snapshot_counts(tags, snapshot_queryset=public_snapshots if public_only else None)
+    add_snapshot_counts(tags, snapshot_queryset=scope)
 
     return {
         "tags": [{"id": tag.pk, "name": tag.name, "num_snapshots": tag.__dict__.get("num_snapshots", 0)} for tag in tags],

@@ -16,15 +16,15 @@ Owners with `core.view_snapshot` use **Manage** to edit the title and visibility
 
 With `ALLAUTH_ENABLED=True`, enable SSO registration with `REGISTRATION_ENABLED=True`. Also set `ACCOUNT_SIGNUP_ENABLED=True` for password signup. New users start without grants. `REGISTRATION_MODE=open` activates them immediately. For `approval`, filter **Users** by **Active → No** and enable **Active** to approve each account.
 
-To invite someone, create an active user with password authentication disabled. In **Users**, select the account and choose **Create invitation links**. Send the one-time link to the user.
+Superusers invite active, non-staff members with password authentication disabled. Select the accounts in **Users**, choose **Create invitation links** and send each member their one-time link.
 
-In **Manage**, share a Snapshot with usernames or your groups. Recipients need `core.view_snapshot`. Sharing grants read access. Removing a recipient or group membership withdraws that grant.
+Owners with `core.view_snapshot` and `core.change_snapshot` share read access in **Manage** by username or group. Recipients need `core.view_snapshot`. Removing a recipient or group membership revokes that grant.
 
 Folder and Tag visibility is independent of Snapshot visibility. The public sidebar lists public Folders and Tags with public Snapshots. A private Folder hides its subtree. Members see their own private Tags. Staff see all Tags. Different members can use the same Tag name.
 
 Staff need View or Change on Crawls for the Crawls sidebar. Scheduled Crawls also require View or Change on Scheduled Crawls. Superusers manage Importers, Personas and Machine settings.
 
-In **API Keys**, select **Restricted** and assign Snapshot permissions. Each request requires the permission on both the key and its active owner. Restricted keys operate on the owner's Snapshots.
+In **API Keys**, select **Restricted** and assign Snapshot permissions. Each request requires the permission on both the key and its active owner. Restricted keys authorize only the Snapshot operations below on the owner’s Snapshots.
 
 | Key permission | Snapshot API |
 | --- | --- |
