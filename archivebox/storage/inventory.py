@@ -42,8 +42,9 @@ def finalize_output_files(snapshot, root, *, shared_file=None):
     # skipped result merely because another hook in that directory succeeded.
     results = list(
         snapshot.archiveresult_set.only("plugin", "status", "output_files", "output_size", "modified_at").order_by(
-            F("end_ts").desc(nulls_last=True), "-pk"
-        )
+            F("end_ts").desc(nulls_last=True),
+            "-pk",
+        ),
     )
     owners = manifest_files((r.pk, r.plugin, r.output_files) for r in results)
     plugins = {}

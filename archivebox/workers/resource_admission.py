@@ -358,10 +358,11 @@ class ResourceAdmission:
         measured = self.resource_pressure()
         io_full_percent = self._pressure_percent.get("io", 100)
         pressure = snapshot_pressure(measured, active=active, io_full_percent=io_full_percent)
-        headroom = self.memory_headroom(
-            minimum_free=minimum_free,
-            idle_requirement=snapshot_memory_requirement(observed_cost or 0, active=False) if not active else 0,
-        )
+        # Both the hook and the parallel admission check need the same
+        # estimate. Only count bytes still needed to fill the current window.
+        cost = observed_cost or 0
+        required = max(0, configured - active) * cost + max(0, active * cost - max(0, active_memory or 0))
+        headroom = self.memory_headroom(minimum_free=minimum_free, required_memory=required)
         if pressure or headroom <= 0:
             reason = pressure or f"memory headroom {headroom} bytes"
             partial_io = headroom > 0 and measured == "io stalls" and io_full_percent < IO_SATURATION_PERCENT
@@ -388,7 +389,7 @@ class ResourceAdmission:
         if slots > first_slot and not self._io_stalled:
             # Cache reclaim and swap can let a capture run, but parallel
             # captures must leave the RAM that HTTP already reserves.
-            parallel_headroom = self.http_memory_headroom(minimum_free=minimum_free)
+            parallel_headroom = self.http_memory_headroom(minimum_free=minimum_free, required_memory=required)
             parallel_slots = self.slots_for_headroom(configured, active, observed_cost, parallel_headroom, active_memory=active_memory)
             slots = min(slots, max(first_slot, parallel_slots))
         # Only grow into slots that fit. While captures are running, their
@@ -448,7 +449,7 @@ class ResourceAdmission:
             slots = min(slots, affordable)
         return slots
 
-    def http_memory_headroom(self, *, minimum_free: int = 0, gaps: dict[str, int] | None = None) -> int:
+    def http_memory_headroom(self, *, minimum_free: int = 0, required_memory: int = 0, gaps: dict[str, int] | None = None) -> int:
         from archivebox.config.django import CONFIG
 
         return self.memory_headroom(
@@ -456,6 +457,7 @@ class ResourceAdmission:
             include_swap=False,
             respect_high=True,
             reserve_fraction=0.1,
+            required_memory=required_memory,
             gaps=gaps,
         )
 
@@ -463,7 +465,7 @@ class ResourceAdmission:
         self,
         *,
         minimum_free: int = 0,
-        idle_requirement: int = 0,
+        required_memory: int = 0,
         include_swap: bool = True,
         respect_high: bool = False,
         reserve_fraction: float = 0,
@@ -479,7 +481,7 @@ class ResourceAdmission:
             host_ram_available = meminfo["MemAvailable"]
             host_ram_total = meminfo["MemTotal"]
         except (OSError, ValueError, KeyError):
-            idle_requirement = 0
+            required_memory = 0
             host_swap_free = 0 if sys.platform.startswith("linux") or not include_swap else psutil.swap_memory().free
             memory = psutil.virtual_memory()
             host_ram_available, host_ram_total = memory.available, memory.total
@@ -497,15 +499,15 @@ class ResourceAdmission:
             return 0
 
         available = host_gap + host_swap_free
-        # An idle ZFS host can keep clean data in ARC indefinitely. Only use
-        # it to fill a shortfall for the first capture, after checking the
-        # real hook reserve and before applying every cgroup limit below.
-        if available < idle_requirement and sys.platform.startswith("linux"):
+        # Linux can exclude clean ZFS data from MemAvailable even during a
+        # crawl. Count only the reclaimable shortfall after checking the real
+        # RAM reserve and before applying every cgroup limit below.
+        if available < required_memory and sys.platform.startswith("linux"):
             try:
                 pc_percent = int(Path("/sys/module/zfs/parameters/zfs_arc_pc_percent").read_text())
                 lines = Path("/proc/spl/kstat/zfs/arcstats").read_text().splitlines()[2:]
                 arc = {name: int(value) for name, _, value in (line.split() for line in lines)}
-                available += min(idle_requirement - available, zfs_arc_reclaimable_bytes(meminfo, arc, pc_percent))
+                available += min(required_memory - available, zfs_arc_reclaimable_bytes(meminfo, arc, pc_percent))
             except (OSError, KeyError, ValueError):
                 # ZFS is optional and some versions omit the eviction counters.
                 pass
@@ -648,7 +650,7 @@ class ResourceAdmission:
         if required_memory is not None:
             available = self.memory_headroom(
                 minimum_free=minimum_free,
-                idle_requirement=required_memory if active_snapshots == 0 else 0,
+                required_memory=required_memory,
             )
             if available <= 0 or available < required_memory:
                 return f"memory headroom {available} bytes below capture requirement {required_memory} bytes"
