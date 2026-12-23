@@ -231,8 +231,10 @@ document.addEventListener('DOMContentLoaded', () => {
         while (members.length>2) members.splice(0,2,{op:node.op,rules:members.slice(0,2)});
         return {...node,rules:members};
       }
-      const {limit: savedLimit, sort: savedSort, query: savedQuery = '', ...predicate} = schema.rules || {};
-      let limit = savedLimit ?? '', sort = savedSort || '-created_at';
+      const {limit: savedLimit, sort: savedSort, viewer: savedViewer, query: savedQuery = '', ...predicate} = schema.rules || {};
+      let limit = savedLimit ?? '', sort = savedSort || '-created_at', viewer = savedViewer || '';
+      dialog.dataset.viewer = viewer;
+      const viewerFilter = dialog.querySelector('.folder-viewer-filter');
       const queryInput = folderForm.elements.folder_query;
       const advanced = layout.querySelector('.folder-advanced');
       let rules = predicate.field || predicate.op ? normalize(predicate) : null;
@@ -285,6 +287,13 @@ document.addEventListener('DOMContentLoaded', () => {
         const options = {...(limit !== '' ? {limit:Number(limit)} : {}), ...(sort !== '-created_at' ? {sort} : {})};
         const query = queryInput.value.trim();
         const predicate = {...(rules ? compact(rules) : {}), ...(query ? {query} : {})};
+        // Keep the viewer's filter separate so switching never edits the
+        // user's expression, even if it contains the same term or an OR.
+        if (viewer) options.viewer = viewer;
+        const filter = schema.viewers[viewer]?.query;
+        viewerFilter.hidden = !filter;
+        viewerFilter.querySelector('code').textContent = filter || '';
+        viewerFilter.querySelector('.boolean').hidden = !query && !rules;
         folderForm.elements.rules.value = kind.value === 'smart' ? JSON.stringify({...predicate, ...options}) : '';
         schedulePreview(delay);
       }
@@ -518,6 +527,8 @@ document.addEventListener('DOMContentLoaded', () => {
           const maximum=input('number',limit,'Limit',value => limit=value);
           maximum.required=false;maximum.min='1';maximum.step='1';maximum.inputMode='numeric';maximum.placeholder='No limit';
           option('Limit',maximum);
+          const viewers = Object.entries(schema.viewers).map(([key, view]) => [key, view.title]);
+          option('Viewer', select([['', 'Default'], ...viewers], viewer, 'Viewer', value => viewer=value));
         }
         serialize();
       }
@@ -672,7 +683,15 @@ document.addEventListener('DOMContentLoaded', () => {
           dialog.close();
         } else {
           dialog.close();
-          location.reload();
+          // A temporary switch in the library must not mask a newly saved
+          // viewer when editing the folder that's already open.
+          const current = new URL(location.href);
+          const selected = dialog.querySelector('[aria-label="Viewer"]');
+          if (selected && selected.value !== dialog.dataset.viewer && current.searchParams.get('folder') === result.id) {
+            current.searchParams.delete('view');
+            current.searchParams.delete('p');
+            location.replace(current.href);
+          } else location.reload();
         }
       } catch (error) {dialog.querySelector('.folder-form-error').textContent = error.message;}
       finally {save.disabled = false;}

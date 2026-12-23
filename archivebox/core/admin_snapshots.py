@@ -134,6 +134,20 @@ class SnapshotFolderListFilter(admin.SimpleListFilter):
     template = "admin/record_filter.html"
     picker_kind = "folder"
 
+    @staticmethod
+    def selected_folder(request):
+        if folder_id := request.GET.get("folder"):
+            try:
+                # Full pages already loaded the tree. Streamed searches skip
+                # the sidebar but still need the same viewer and ordering.
+                folders = getattr(request, "_archivebox_folders_by_id", None)
+                if folders is None:
+                    return Folder.objects.filter(pk=folder_id).first()
+                return folders.get(Folder._meta.pk.to_python(folder_id))
+            except (ValueError, ValidationError):
+                return None
+        return None
+
     def lookups(self, request, model_admin):
         if not self.value():
             return [("", "")]
@@ -147,9 +161,20 @@ class SnapshotFolderListFilter(admin.SimpleListFilter):
             return [("", "")]
 
     def queryset(self, request, queryset):
+        from archivebox.core.smart_folders import RuleQuery
+
         try:
             folders = getattr(request, "_archivebox_folders_by_id", None)
-            return apply_snapshot_filters(queryset, folder_id=self.value(), folders_by_id=folders)
+            folder = getattr(request, "_archivebox_viewer_folder", None)
+            viewer = request.GET.get("view")
+            if folder and viewer and RuleQuery.viewer_only(folder.rules) and RuleQuery.viewer_query(folder.rules, viewer):
+                # The viewer is the entire predicate. Substitute its rule for
+                # this request instead of intersecting two different file types.
+                folder = copy(folder)
+                folder.rules = {**folder.rules, "viewer": viewer}
+                folders = {folder.pk: folder}
+            queryset = apply_snapshot_filters(queryset, folder_id=self.value(), folders_by_id=folders)
+            return RuleQuery.filter_viewer(queryset, folder.rules, viewer) if folder else queryset
         except (ValueError, ValidationError):
             return queryset.none()
 
@@ -270,8 +295,13 @@ class SnapshotChangeList(SearchResultsChangeList):
     def __init__(self, request, *args, **kwargs):
         self.embedded_changelist = request.GET.get("_embedded") == "crawl"
         self.snapshot_views = {} if self.embedded_changelist else get_snapshot_list_views()
-        # Only a declared collection view can replace the rows for this request.
-        mode = request.GET.get("view")
+        # Resolve the viewer before Django builds the filtered queryset, so
+        # paging, search streams and bulk selection see the same snapshots.
+        folder = SnapshotFolderListFilter.selected_folder(request) if self.snapshot_views else None
+        viewer = folder.rules.get("viewer") if folder and folder.rules else None
+        self.folder_viewer = viewer if isinstance(viewer, str) and viewer in self.snapshot_views else None
+        request._archivebox_viewer_folder = folder if self.folder_viewer else None
+        mode = request.GET.get("view", self.folder_viewer)
         self.snapshot_view_plugin = mode if self.snapshot_views.get(mode, {}).get("plugin") else None
         # Django loads the result page inside ChangeList.__init__. Choose the
         # grid projection before it fetches the table's file-icon metadata.
@@ -279,7 +309,7 @@ class SnapshotChangeList(SearchResultsChangeList):
         self.snapshot_is_grid_view = (
             not self.embedded_changelist
             and not self.snapshot_view_plugin
-            and (resolver_name == "grid" or request.path.rstrip("/").endswith("/grid"))
+            and (mode == "grid" or (mode != "list" and (resolver_name == "grid" or request.path.rstrip("/").endswith("/grid"))))
         )
         self.snapshot_view = self.snapshot_view_plugin or ("grid" if self.snapshot_is_grid_view else "list")
         self.snapshot_view_icon = self.snapshot_views.get(self.snapshot_view, {}).get("icon", "")
@@ -950,19 +980,11 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
     def get_ordering(self, request):
         if request.GET.get("o"):
             return []
-        if folder_id := request.GET.get("folder"):
+        folder = SnapshotFolderListFilter.selected_folder(request)
+        if folder and folder.is_smart:
             from archivebox.core.smart_folders import RuleQuery
 
-            try:
-                folders = getattr(request, "_archivebox_folders_by_id", None)
-                if folders is None:
-                    folder = Folder.objects.filter(pk=folder_id).first()
-                else:
-                    folder = folders.get(Folder._meta.pk.to_python(folder_id))
-            except (ValueError, ValidationError):
-                folder = None
-            if folder and folder.is_smart:
-                return RuleQuery.ordering(folder)
+            return RuleQuery.ordering(folder)
         return super().get_ordering(request)
 
     def changeform_view(self, request, object_id=None, form_url="", extra_context=None):
@@ -1021,7 +1043,9 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
         embedded_changelist = request.GET.get("_embedded") == "crawl"
         if not embedded_changelist and request.method == "GET" and "q" not in request.GET:
             view = get_snapshot_list_views().get(request.GET.get("view", ""), {})
-            if default_query := view.get("query"):
+            if (default_query := view.get("query")) and not (
+                (folder := SnapshotFolderListFilter.selected_folder(request)) and (folder.rules or {}).get("viewer")
+            ):
                 query = request.GET.copy()
                 query["q"] = default_query
                 query.pop("search_mode", None)

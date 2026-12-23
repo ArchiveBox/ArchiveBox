@@ -568,9 +568,12 @@ body.model-snapshot.change-list .snapshot-library #changelist #changelist-form>.
 #folder-dialog label{margin:12px 0 4px}
 #folder-dialog input:not([type=hidden]),#folder-dialog select{border-radius:4px;padding:7px 8px;min-width:0}
 .folder-options[hidden],.folder-rule-layout[hidden]{display:none}
-#folder-dialog.has-rules .folder-main-fields{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,2fr);gap:12px}
-.folder-options{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(104px,1fr) 84px;gap:10px;align-items:end}
-.folder-options:not(:has([aria-label="Sort direction"])){grid-template-columns:minmax(0,1fr) 84px}
+#folder-dialog.has-rules .folder-main-fields{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2.5fr);gap:12px}
+.folder-options{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(116px,1fr) 96px minmax(112px,1fr);gap:10px;align-items:end}
+.folder-options:not(:has([aria-label="Sort direction"])){grid-template-columns:minmax(0,1.4fr) 96px minmax(112px,1fr)}
+.folder-viewer-filter:not([hidden]){display:flex;gap:7px;align-items:center;margin-top:8px;font-size:13px;color:var(--body-quiet-color,#667085)}
+.folder-viewer-filter .boolean{background:var(--darkened-bg,#edf0f4);padding:2px 5px;border-radius:3px;font-size:11px;font-weight:600}
+.folder-viewer-filter code{padding:2px 6px;border-radius:4px;background:light-dark(#eeedf8,#353448);color:light-dark(#504d70,#dcdaef);font:inherit;overflow-wrap:anywhere}
 #folder-dialog .folder-options label{min-width:0;margin-bottom:0}
 #folder-dialog .folder-options input,#folder-dialog .folder-options select{display:block;margin-top:4px}
 .folder-rule-layout{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);align-items:start;gap:16px;margin-top:16px}
@@ -645,10 +648,11 @@ body.model-snapshot.change-list .snapshot-library #changelist #changelist-form>.
 #folder-dialog.has-rules form{display:flex;flex-direction:column;max-height:calc(100dvh - 66px)}
 #folder-dialog.has-rules .folder-rule-layout{overflow:auto;min-height:0;padding-right:2px}
 #folder-dialog.has-rules .folder-main-fields{flex-shrink:0}
-@media(max-width:680px){
+@media(max-width:760px){
  #folder-dialog.has-rules .folder-main-fields,.folder-rule-layout{grid-template-columns:minmax(0,1fr)}
  #folder-dialog.has-rules .folder-main-fields{gap:0}
- .folder-options{grid-template-columns:minmax(0,1fr) minmax(92px,1fr) 70px;gap:6px}
+ .folder-options,.folder-options:not(:has([aria-label="Sort direction"])){grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 10px}
+ .folder-options:not(:has([aria-label="Sort direction"])) label:first-child{grid-column:1/-1}
 }
 #folder-dialog.has-rules .folder-dialog-heading,#folder-dialog.has-rules .folder-name-field,#folder-dialog.has-rules .folder-dialog-footer{flex-shrink:0}
 #folder-dialog.has-rules .folder-dialog-footer{margin-top:12px;padding-top:12px;border-top:1px solid var(--hairline-color,#e4e7ec)}

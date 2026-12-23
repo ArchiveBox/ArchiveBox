@@ -1327,7 +1327,7 @@ class Process(ModelWithDeleteAfter, models.Model):
         cmd_str = " ".join(self.cmd[:3]) if self.cmd else "(no cmd)"
         return f"Process[{self.id}] {cmd_str} ({self.status})"
 
-    def save(self, *args, **kwargs):
+    def save(self, *args, hook_subscribed=None, **kwargs):
         fields = kwargs.get("update_fields")
         if (fields is None or "env" in fields) and "env" in vars(self) and self.config_set_id:
             # Deleting an inherited key requires a complete replacement. History
@@ -1339,7 +1339,7 @@ class Process(ModelWithDeleteAfter, models.Model):
                     kwargs["update_fields"] = {*fields, "config_set"}
         from archivebox.api.webhook_events import check_hook_subscriptions
 
-        with check_hook_subscriptions(self, fields, kwargs.get("using") or self._state.db):
+        with check_hook_subscriptions(self, fields, kwargs.get("using") or self._state.db, subscribed=hook_subscribed):
             super().save(*args, **kwargs)
 
     @classmethod
@@ -1430,8 +1430,9 @@ class Process(ModelWithDeleteAfter, models.Model):
             record["timeout"] = self.timeout
         return record
 
-    def hydrate_binary_from_context(self, *, plugin_name: str = "", hook_path: str = "") -> Binary | None:
-        machine = self.machine if self.machine_id else Machine.current()
+    def prepare_hook_start(self, *, plugin_name: str, hook_path: str):
+        """Resolve binary, duplicate start and webhook subscriptions in one read."""
+        from archivebox.api.webhook_events import hook_subscriptions
 
         references: list[str] = []
         for key in _get_process_binary_env_keys(plugin_name, hook_path, self.env):
@@ -1444,26 +1445,34 @@ class Process(ModelWithDeleteAfter, models.Model):
             if cmd_0 and cmd_0 not in references:
                 references.append(cmd_0)
 
-        if not references:
-            return None
+        # Configured binaries precede launchers. Prefer an exact path over
+        # either spelling of the name before trying the next reference.
+        priority = []
+        for ref in references:
+            for condition in (Q(abspath=ref), Q(name=Path(ref).name), Q(name=ref)):
+                priority.append(models.When(condition, then=models.Value(len(priority))))
+        names = {name for ref in references for name in (Path(ref).name, ref)}
+        candidates = Binary.objects.filter(Q(abspath__in=references) | Q(name__in=names), machine_id=self.machine_id)
+        candidates = candidates.order_by(models.Case(*priority, output_field=models.IntegerField()), "-modified_at")
+        previous = Process.objects.filter(machine_id=self.machine_id, started_at=self.started_at)
+        if self.pid:
+            previous = previous.filter(pid=self.pid)
+        else:
+            previous = previous.filter(process_type=self.process_type, worker_type=self.worker_type, pwd=self.pwd)
 
-        # Every hook start shares the runner's DB thread. Fetch the candidates
-        # together so a miss doesn't cost three round trips per reference.
-        names = {name for ref in references for name in (Path(ref).name, ref) if name}
-        candidates = Binary.objects.filter(Q(abspath__in=references) | Q(name__in=names), machine=machine).order_by("-modified_at")
-        # The first configured reference wins, even when a later launcher
-        # matches by exact path. Break ties with the newest installation.
-        paths = {}
-        named = {}
-        for binary in candidates:
-            paths.setdefault(binary.abspath, binary)
-            named.setdefault(binary.name, binary)
-        for reference in references:
-            binary = paths.get(reference) or named.get(Path(reference).name) or named.get(reference)
-            if binary:
-                self.binary = binary
-                return binary
-        return None
+        # The machine always exists, even on the first run of an unknown
+        # hook. Independent scalar subqueries avoid three network round trips
+        # without caching a subscription or installed binary across events.
+        self.binary_id, prior_id, subscribed = (
+            Machine.objects.filter(pk=self.machine_id)
+            .values_list(
+                models.Subquery(candidates.values("pk")[:1]),
+                models.Subquery(previous.order_by("-modified_at").values("pk")[:1]),
+                models.Exists(hook_subscriptions(Process)),
+            )
+            .get()
+        )
+        return prior_id, subscribed
 
     @classmethod
     def parse_records_from_text(cls, text: str) -> list[dict]:

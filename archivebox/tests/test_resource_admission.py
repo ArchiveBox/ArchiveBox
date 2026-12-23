@@ -20,6 +20,13 @@ def test_idle_capture_can_progress_during_replay_io_without_admitting_parallel_w
         assert resources.snapshot_pressure(reason, active=0, io_full_percent=54.72) == reason
 
 
+def test_cpu_waiting_allows_one_capture_but_does_not_override_resource_limits():
+    assert resources.snapshot_pressure("cpu stalls", active=0, io_full_percent=0) is None
+    assert resources.snapshot_pressure("cpu stalls", active=1, io_full_percent=0) == "cpu stalls"
+    for reason in ("cpu quota throttling", "memory stalls, cpu stalls", "cpu stalls, io stalls"):
+        assert resources.snapshot_pressure(reason, active=0, io_full_percent=0) == reason
+
+
 def test_cpu_and_io_admission_uses_visible_cgroup_pressure():
     admission = ResourceAdmission()
     admission.resource_pressure()
@@ -547,7 +554,7 @@ def test_growth_clock_advances_only_when_the_limit_grows():
 
 def test_first_io_stall_prevents_initial_plugin_burst():
     admission = ResourceAdmission()
-    assert admission.concurrency_limit(6, pressure=True, partial_io=True, now=0, initial=12) == 1
+    assert admission.concurrency_limit(6, pressure=True, partial_pressure=True, now=0, initial=12) == 1
     assert admission.concurrency_limit(6, pressure=False, now=10, initial=12) == 2
 
 
@@ -721,7 +728,7 @@ def test_snapshot_admission_preserves_the_real_hook_memory_reserve():
     # The same configured reserve must reject warmup and measured parallel
     # work. No allocation or synthetic memory readings are needed to prove it.
     assert admission.memory_headroom(minimum_free=reserve) == 0
-    assert admission.memory_headroom(minimum_free=reserve, idle_requirement=1024**3) == 0
+    assert admission.memory_headroom(minimum_free=reserve, required_memory=1024**3) == 0
     assert admission.additional_snapshot_slots(2, active=0, observed_cost=None, minimum_free=reserve) == 0
     assert admission.additional_snapshot_slots(2, active=1, observed_cost=1, minimum_free=reserve) == 0
     assert "memory headroom" in admission.resource_pressure(required_memory=0, minimum_free=reserve)
@@ -751,6 +758,7 @@ def test_parallel_capture_leaves_the_same_memory_reserve_as_http(monkeypatch):
     assert admission.additional_snapshot_slots(3, 2, observed, active_memory=active_memory) == 0
     assert samples[-1] == {
         "minimum_free": minimum_web_free,
+        "required_memory": 3 * observed - active_memory,
         "include_swap": False,
         "respect_high": True,
         "reserve_fraction": 0.1,
@@ -770,11 +778,11 @@ def test_partial_io_stalls_block_parallel_starts_without_restarting_recovery():
     assert admission.concurrency_limit(4, pressure=False, now=10) == 3
     # Repeated checks during a long stall still allow at most one capture.
     for now in range(12, 32, 2):
-        assert admission.concurrency_limit(4, pressure=True, partial_io=True, now=now) == 1
+        assert admission.concurrency_limit(4, pressure=True, partial_pressure=True, now=now) == 1
     assert admission.concurrency_limit(4, pressure=False, now=32) == 2
     assert admission.concurrency_limit(4, pressure=False, now=34) == 2
     # A subsequent partial stall must not erase the full-pressure cooldown.
     assert admission.concurrency_limit(4, pressure=True, now=35) == 1
-    assert admission.concurrency_limit(4, pressure=True, partial_io=True, now=37) == 1
+    assert admission.concurrency_limit(4, pressure=True, partial_pressure=True, now=37) == 1
     assert admission.concurrency_limit(4, pressure=False, now=39) == 1
     assert admission.concurrency_limit(4, pressure=False, now=45) == 2

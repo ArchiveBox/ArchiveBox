@@ -413,6 +413,57 @@ def test_sort_limit_apply_to_parent_exports_and_bulk_selection(admin_client, adm
     assert Snapshot.objects.filter(folder=source).count() == 1200 - limit
 
 
+def test_smart_folder_viewer_is_a_default_only(admin_client, crawl):
+    import json
+
+    from django.urls import reverse
+    from archivebox.core.models import ArchiveResult
+    from archivebox.plugins.discovery import get_snapshot_list_views
+    from archivebox.tests.conftest import ADMIN_TEST_HOST
+
+    snapshot = Snapshot.objects.create(crawl=crawl, url="https://tycho.bandcamp.com/album/awake", title="Awake")
+    ArchiveResult.objects.create(snapshot=snapshot, plugin="ytdlp", status="succeeded", output_files={"Awake.flac": {"size": 210000}})
+    other = Snapshot.objects.create(crawl=crawl, url="https://tycho.bandcamp.com/merch")
+    ArchiveResult.objects.create(snapshot=other, plugin="staticfile", status="succeeded", output_files={"print.pdf": {"size": 8200}})
+    Snapshot.objects.create(crawl=crawl, url="https://bonobomusic.bandcamp.com/album/fragments")
+    schema = admin_client.get(reverse("admin:core_folder_rules"), HTTP_HOST=ADMIN_TEST_HOST).json()
+    assert schema["viewers"] == {key: {"title": view["title"], "query": view["query"]} for key, view in get_snapshot_list_views().items()}
+    rules = {"query": "domain:tycho.bandcamp.com", "sort": "title", "limit": 2, "viewer": "musiclist"}
+    response = admin_client.post(
+        reverse("admin:core_folder_save"),
+        {"name": "Tycho", "rules": json.dumps(rules)},
+        HTTP_HOST=ADMIN_TEST_HOST,
+    )
+    assert response.status_code == 200, response.content
+    folder = Folder.objects.get(pk=response.json()["id"])
+    assert folder.rules == rules
+    assert set(Snapshot.objects.in_folder(folder.pk)) == {snapshot, other}
+    preview = admin_client.post(reverse("admin:core_folder_rules"), {"rules": json.dumps(rules)}, HTTP_HOST=ADMIN_TEST_HOST)
+    assert [row["title"] for row in preview.json()["snapshots"]] == ["Awake"]
+    url = reverse("admin:core_snapshot_changelist")
+    for path in (url, reverse("admin:grid")):
+        page = admin_client.get(path, {"folder": folder.pk}, HTTP_HOST=ADMIN_TEST_HOST)
+        assert page.context["cl"].snapshot_view == "musiclist"
+        assert page.context["cl"].query == ""
+        assert page.context["cl"].result_list == [snapshot]
+        assert b"Awake.flac" in page.content
+        papers = admin_client.get(path, {"folder": folder.pk, "view": "pdfgrid"}, HTTP_HOST=ADMIN_TEST_HOST)
+        assert papers.context["cl"].result_list == [other]
+        for view in ("list", "grid"):
+            page = admin_client.get(path, {"folder": folder.pk, "view": view}, HTTP_HOST=ADMIN_TEST_HOST)
+            assert page.context["cl"].snapshot_view == view
+            assert set(page.context["cl"].result_list) == {snapshot, other}
+    # A removed plugin must not make a saved folder inaccessible.
+    Folder.objects.filter(pk=folder.pk).update(rules={**rules, "viewer": "missing"})
+    assert admin_client.get(url, {"folder": folder.pk}, HTTP_HOST=ADMIN_TEST_HOST).context["cl"].snapshot_view == "list"
+
+    # With no editable predicate, switching plugins replaces the only filter.
+    only = Folder.objects.create(name="Albums", rules={"viewer": "musiclist"})
+    assert list(Snapshot.objects.in_folder(only.pk)) == [snapshot]
+    papers = admin_client.get(url, {"folder": only.pk, "view": "pdfgrid"}, HTTP_HOST=ADMIN_TEST_HOST)
+    assert papers.context["cl"].result_list == [other]
+
+
 def test_optional_sort_limit_defaults_validation_and_container_options(admin_user):
     crawl = Crawl.objects.create(urls="https://news.ycombinator.com/", created_by=admin_user)
     snapshots = [Snapshot.objects.create(url=f"https://news.ycombinator.com/{index}", crawl=crawl) for index in range(3)]
@@ -425,11 +476,12 @@ def test_optional_sort_limit_defaults_validation_and_container_options(admin_use
     parent = Folder.objects.create(name="Limited container")
     Folder.objects.create(name="First", parent=parent)
     parent.refresh_from_db()
-    parent.rules = {**parent.rules, "limit": 1, "sort": "title"}
+    parent.rules = {**parent.rules, "limit": 1, "sort": "title", "viewer": "grid"}
     parent.save()
     Folder.objects.create(name="Second", parent=parent)
     parent.refresh_from_db()
     assert parent.is_container and parent.rules["limit"] == 1 and parent.rules["sort"] == "title"
+    assert parent.rules["viewer"] == "grid"
 
 
 def test_public_smart_folder_preserves_limit_order_and_visibility(client, admin_user):
@@ -772,6 +824,19 @@ def test_new_smart_folder_starts_with_search_and_saves_advanced_rules(browser_ru
         expect(dialog.locator(".folder-advanced")).not_to_have_attribute("open", "")
         dialog.get_by_label("Name", exact=True).fill("Energy")
         editor = dialog.get_by_role("combobox", name="Search snapshots")
+        viewer = dialog.get_by_label("Viewer", exact=True)
+        search = dialog.locator('input[name="folder_query"]')
+        expect(viewer).to_have_value("")
+        viewer.select_option(label="Articles")
+        chip = dialog.locator(".folder-viewer-filter code")
+        expect(chip).to_have_text("filetype:article")
+        expect(search).to_have_value("")
+        viewer.select_option(label="Music")
+        expect(chip).to_have_text("filetype:music")
+        viewer.select_option(label="PDFs")
+        expect(chip).to_have_text("filetype:paper")
+        viewer.select_option("")
+        expect(chip).not_to_be_visible()
         for width, height in ((1400, 900), (390, 844)):
             page.set_viewport_size({"width": width, "height": height})
             editor.click()
@@ -789,6 +854,11 @@ def test_new_smart_folder_starts_with_search_and_saves_advanced_rules(browser_ru
             editor.press("Escape")
             dialog.get_by_label("Name", exact=True).click()
         editor.fill(query)
+        viewer.select_option(label="Articles")
+        expect(search).to_have_value(query)
+        expect(chip).to_have_text("filetype:article")
+        viewer.select_option(label="Grid")
+        expect(chip).not_to_be_visible()
         expect(dialog.locator(".folder-match")).to_have_count(2)
         dialog.locator("summary").click()
         dialog.get_by_role("button", name="+ Rule", exact=True).click()
@@ -803,5 +873,5 @@ def test_new_smart_folder_starts_with_search_and_saves_advanced_rules(browser_ru
         expect(dialog).not_to_be_visible()
         browser.close()
     folder = Folder.objects.get(name="Energy")
-    assert folder.rules == {**leaf("title", "icontains", "Panel"), "query": query, "sort": "title", "limit": 1}
+    assert folder.rules == {**leaf("title", "icontains", "Panel"), "query": query, "sort": "title", "limit": 1, "viewer": "grid"}
     assert list(Snapshot.objects.in_folder(folder.pk)) == [panel]

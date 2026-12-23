@@ -22,26 +22,9 @@ from archivebox.plugins.selection import format_plugin_selection, parse_plugin_s
 
 logger = logging.getLogger(__name__)
 
-# These names are existing ArchiveBox configuration/model fields. No expression
-# evaluator lives here: Folder's queryset decides membership before dispatch.
-ACTION_FIELDS = {
-    "search": {"query"},
-    "seal_snapshot": set(),
-    "new_crawl": {"tags", "max_depth", "only_new"},
-    "disable_plugins": {"disable_plugins"},
-    "enable_plugins": {"enable_plugins"},
-    "config_overrides": {"config_overrides", "append"},
-    "max_depth": {"max_depth"},
-    "add_tags": {"add_tags"},
-    "remove_tags": {"remove_tags"},
-    "folder": {"folder_id"},
-    "permissions": {"permissions"},
-    "http_request": {"method", "endpoint", "headers", "body"},
-    "python": {"code"},
-    "shell": {"command"},
-}
 CAPTURE_ACTIONS = {"disable_plugins", "enable_plugins", "config_overrides", "max_depth"}
 SNAPSHOT_ACTIONS = {"seal_snapshot", "new_crawl", "add_tags", "remove_tags", "folder", "permissions"}
+ACTION_TYPES = CAPTURE_ACTIONS | SNAPSHOT_ACTIONS | {"search", "http_request", "python", "shell"}
 
 
 def configurable_fields():
@@ -60,11 +43,11 @@ def validate_actions(hook):
         raise ValidationError({"actions": "Use an ordered list of at most 100 actions."})
     for index, action in enumerate(hook.actions, 1):
         try:
-            if not isinstance(action, dict) or action.get("type") not in ACTION_FIELDS:
+            # Peers can run different versions. Each handler reads only its
+            # own fields, leaving other versions' options intact on save.
+            if not isinstance(action, dict) or action.get("type") not in ACTION_TYPES:
                 raise ValueError("Choose a supported action.")
             kind = action["type"]
-            if action.keys() - (ACTION_FIELDS[kind] | {"type"}):
-                raise ValueError("Unexpected action fields.")
             snapshot = hook.ref == "archivebox.core.models.Snapshot"
             crawl = hook.ref == "archivebox.crawls.models.Crawl"
             if kind in CAPTURE_ACTIONS and not (snapshot or crawl):
