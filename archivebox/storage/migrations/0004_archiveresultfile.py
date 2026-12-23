@@ -2,6 +2,7 @@
 
 import django.db.models.deletion
 from django.db import migrations, models
+from django.db.models.functions import Length
 
 
 class Migration(migrations.Migration):
@@ -34,9 +35,15 @@ class Migration(migrations.Migration):
                 ("metadata", models.JSONField(default=dict)),
                 (
                     "archiveresult",
-                    models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name="file_links", to="core.archiveresult"),
+                    models.ForeignKey(
+                        on_delete=django.db.models.deletion.CASCADE,
+                        related_name="file_links",
+                        db_index=False,
+                        to="core.archiveresult",
+                    ),
                 ),
                 ("file", models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name="result_links", to="storage.file")),
             ],
+            options={"indexes": [models.Index("archiveresult", Length("path"), name="result_file_path_len")]},
         ),
     ]
