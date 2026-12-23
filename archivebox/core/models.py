@@ -2922,9 +2922,11 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             "crawl": catchall_crawl,
         }
         if data.get("id"):
-            snapshot_kwargs["id"] = data["id"]
+            # An imported object must compare equal to the same row after a
+            # reload, including in sets of live IDs during publication.
+            snapshot_kwargs["id"] = compact_uuid(data["id"])
         if preserve_identity:
-            snapshot_kwargs.update({key: data[key] for key in ("id", "depth", "config", "notes") if key in data})
+            snapshot_kwargs.update({key: data[key] for key in ("depth", "config", "notes") if key in data})
         if data.get("downloaded_at"):
             snapshot_kwargs["downloaded_at"] = parse_date(data["downloaded_at"])
         try:
@@ -3211,7 +3213,9 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         # Machine.current() can probe the host and sanitize config. Do that before
         # atomic() so the transaction below only covers the two related row writes.
         machine = Machine.current() if (cmd or pwd) and not preserve_identity else None
-        with transaction.atomic():
+        # Portable JSONL imports reuse the original IDs and have no local
+        # process to create. Let the result and its file pages autocommit.
+        with transaction.atomic() if machine is not None else nullcontext():
             if machine is not None:
                 process = Process.objects.create(
                     machine=machine,
@@ -3226,7 +3230,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
                 )
 
             archiveresult = ArchiveResult.objects.create(
-                **({"id": result_data["id"]} if preserve_identity else {}),
+                **({"id": compact_uuid(result_data["id"])} if preserve_identity else {}),
                 snapshot=self,
                 plugin=plugin,
                 hook_name=hook_name,
@@ -5406,17 +5410,17 @@ class ArchiveResultQuerySet(PagedQuerySet):
 
         if "output_files" in kwargs:
             from archivebox.storage.inventory import record_files
-            from archivebox.misc.db import sqlite_immediate_transaction_mode
 
             files = kwargs.pop("output_files")
-            with sqlite_immediate_transaction_mode(self.db), transaction.atomic(using=self.db):
-                results = list(self.select_related("snapshot__crawl__created_by").select_for_update())
-                count = self.update(**kwargs) if kwargs else len(results)
-                if count:
-                    for result in results:
-                        result.output_files = files
-                    record_files(results, self.db)
-                return count
+            # The conditional update below is the claim. Never hold a
+            # snapshot lock across metadata projection and file inserts.
+            results = list(self.select_related("snapshot__crawl__created_by").defer("snapshot__crawl__urls"))
+            count = self.update(**kwargs, output_path_filter=ArchiveResult.path_filter(files))
+            if count:
+                for result in results:
+                    result.output_files = files
+                record_files(results, self.db)
+            return count
 
         with track_lifecycle_update(self, kwargs), track_membership(lambda: self.values_list("snapshot_id", flat=True)):
             return super().update(**kwargs)
@@ -5430,12 +5434,12 @@ class ArchiveResultQuerySet(PagedQuerySet):
             if not reports:
                 return super().bulk_create(objs, *args, **kwargs)
             from archivebox.storage.inventory import record_files
-            from archivebox.misc.db import sqlite_immediate_transaction_mode
 
-            with sqlite_immediate_transaction_mode(self.db), transaction.atomic(using=self.db):
-                created = super().bulk_create(objs, *args, **kwargs)
-                record_files(reports, self.db, creating=True)
-                return created
+            for result in reports:
+                result.output_path_filter = result.path_filter(result.output_files)
+            created = super().bulk_create(objs, *args, **kwargs)
+            record_files(reports, self.db, creating=True)
+            return created
 
 
 class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
@@ -5622,6 +5626,31 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
     output_str = models.TextField(blank=True, default="", help_text="Human-readable output summary")
     output_json = models.JSONField(null=True, blank=True, default=None, help_text="Structured metadata (headers, redirects, etc.)")
 
+    output_path_filter = models.BinaryField(null=True)
+
+    @staticmethod
+    def path_filter(files):
+        # Reading a few filenames is cheaper than maintaining a filter. For
+        # large results store the 26 x 26 adjacent ASCII letter pairs in 85
+        # bytes. Real response trees commonly contain all 26 single letters.
+        # Unicode case folding has additional matches, so leave those
+        # results unfiltered. A positive always needs the exact path check.
+        if not isinstance(files, dict) or len(files) < 16:
+            return None
+        names = " ".join(files)
+        if not names.isascii():
+            return None
+        return ArchiveResult.path_pairs(names).to_bytes(85, "little")
+
+    @staticmethod
+    def path_pairs(names):
+        names = names.lower().encode()
+        bits = 0
+        for a, b in set(zip(names, names[1:])):
+            if 97 <= a <= 122 and 97 <= b <= 122:
+                bits |= 1 << ((a - 97) * 26 + b - 97)
+        return bits
+
     @property
     def output_files(self):
         # JSONL, older plugins and the REST API exchange a path mapping.
@@ -5638,10 +5667,13 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
     def output_files(self, value):
         self._pending_files = value if isinstance(value, dict) else self._normalize_output_files(value)
 
-    def refresh_from_db(self, *args, **kwargs):
-        self.__dict__.pop("_file_map", None)
-        self.__dict__.pop("_pending_files", None)
-        return super().refresh_from_db(*args, **kwargs)
+    def refresh_from_db(self, using=None, fields=None, from_queryset=None):
+        # Django also calls this for a single deferred column. Reading a
+        # missing FK during reconciliation must not discard file edits.
+        if fields is None:
+            self.__dict__.pop("_file_map", None)
+            self.__dict__.pop("_pending_files", None)
+        return super().refresh_from_db(using=using, fields=fields, from_queryset=from_queryset)
 
     output_size = models.BigIntegerField(default=0, help_text="Total bytes of all output files")
     output_mimetypes = models.CharField(max_length=512, blank=True, default="", help_text="CSV of mimetypes sorted by size")
@@ -5838,26 +5870,23 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
 
         using = kwargs.get("using") or self._state.db or "default"
         write_files = "_pending_files" in self.__dict__ and (update_fields is None or "output_files" in update_fields)
+        if write_files:
+            self.output_path_filter = self.path_filter(self._pending_files)
         if update_fields is not None and "output_files" in update_fields:
-            kwargs["update_fields"] = set(update_fields) - {"output_files"}
+            kwargs["update_fields"] = (set(update_fields) - {"output_files"}) | ({"output_path_filter"} if write_files else set())
         if is_new and write_files and not self._pending_files:
             self.__dict__.pop("_pending_files")
             write_files = False
-        from archivebox.misc.db import sqlite_immediate_transaction_mode
 
-        # A subscription check may read before the first write. Reserve
-        # SQLite's writer up front to avoid upgrading a stale read snapshot
-        # when another parallel capture commits between the two statements.
-        with (
-            sqlite_immediate_transaction_mode(using) if write_files else nullcontext(),
-            transaction.atomic(using=using) if write_files else nullcontext(),
-        ):
-            with check_hook_subscriptions(self, update_fields, using, subscribed=hook_subscribed):
-                models.Model.save(self, *args, **kwargs)
-            if write_files:
-                from archivebox.storage.inventory import record_files
+        # Readers may see a result before its files. This keeps the writer
+        # free between the result, file and link writes, as it is between
+        # hook events. A seal repairs interrupted reports from the tree.
+        with check_hook_subscriptions(self, update_fields, using, subscribed=hook_subscribed):
+            models.Model.save(self, *args, **kwargs)
+        if write_files:
+            from archivebox.storage.inventory import record_files
 
-                record_files([self], using, creating=is_new)
+            record_files([self], using, creating=is_new)
         if refresh_snapshot_size:
             current_snapshot_id = self.snapshot_id
             snapshot_ids = {snapshot_id for snapshot_id in (old_snapshot_id, current_snapshot_id) if snapshot_id}
@@ -6006,8 +6035,12 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
                 .with_files()
                 .only(
                     "id",
+                    "snapshot_id",
                     "modified_at",
                     "plugin",
+                    "output_mimetypes",
+                    "output_path_filter",
+                    "process_id",
                     "output_size",
                 )
             )

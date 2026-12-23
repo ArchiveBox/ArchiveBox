@@ -433,8 +433,8 @@ def test_storage_requires_explicit_backend(initialized_archive):
 
 
 @pytest.mark.django_db
-def test_rerun_replaces_only_successful_declared_outputs(snapshot, bucket, tmp_path, browser_runtime):
-    from archivebox.tests.conftest import all_capture_plugins, cli_env, run_archivebox_cmd
+def test_rerun_replaces_only_successful_declared_outputs(snapshot, bucket, initialized_archive, browser_runtime, httpserver):
+    from archivebox.tests.conftest import capture_replay_page
     from django.utils import timezone
     from archivebox.core.models import ArchiveResult
     from archivebox.storage.workers import prepare_rerun, upload
@@ -456,17 +456,13 @@ def test_rerun_replaces_only_successful_declared_outputs(snapshot, bucket, tmp_p
     prepare_rerun(snapshot)
     # Exercise a real capture between the hook timestamps. An immediate
     # in-process write can predate start_ts on a coarse filesystem clock.
-    capture = tmp_path / "capture"
-    capture.mkdir()
+    # Use the same all-plugin capture and provisioned dependencies as the
+    # replay tests. A public site can change its title or block the runner.
     result.start_ts = timezone.now()
-    run_archivebox_cmd(
-        ["oneshot", f"--plugins={','.join(all_capture_plugins())}", snapshot.url],
-        cwd=capture,
-        env=cli_env(ABXPKG_LIB_DIR=str(browser_runtime["lib_dir"]), CHROME_BINARY=str(browser_runtime["chrome_binary"])),
-        check=True,
-    )
-    title = (capture / "title/title.txt").read_text()
-    assert title.strip() == "Example Domain"
+    capture_replay_page(initialized_archive, httpserver, browser_runtime)
+    (title_path,) = (item for item in (initialized_archive / "archive/users").glob("*/snapshots/*/*/*/title/title.txt") if item != path)
+    title = title_path.read_text()
+    assert title.strip() == "Reading a tide table"
     path.write_text(title)
     result.end_ts = timezone.now()
     result.output_files = {"title.txt": {"size": path.stat().st_size}}
@@ -1773,6 +1769,23 @@ def test_capture_and_reimport_files(initialized_archive, browser_runtime, httpse
             size, cutoff, digest = hashes["screenshot/screenshot.png"]
             assert (size, digest) == (image.stat().st_size, hashlib.sha256(image.read_bytes()).hexdigest())
             assert image.stat().st_ctime_ns < cutoff
+        # Verify the reverse direction too. Checking only reported paths
+        # cannot detect a missing side file, a late write or a process log.
+        from archivebox.storage.backends import valid_name
+
+        for page in (snapshot, child):
+            (folder,) = (root / "archive/users").glob(f"*/snapshots/*/*/{page.pk.hex}")
+            disk = {
+                path.relative_to(root / "archive").as_posix(): path.stat().st_size
+                for path in folder.rglob("*")
+                if not path.is_symlink()
+                and path.is_file()
+                and valid_name(path.relative_to(folder).as_posix())
+                and not path.name.startswith(".archivebox-")
+            }
+            registered = File.objects.filter(snapshot=page).values_list("path", "size")
+            assert dict(registered) == disk
+            assert len(registered) == len(disk)
         index = directory / "index.jsonl"
         records = [json.loads(line) for line in index.read_text().split("\n") if line]
         canonical = {str(r.pk) for r in results}
@@ -1821,6 +1834,13 @@ def test_capture_and_reimport_files(initialized_archive, browser_runtime, httpse
     first_pass = None
     for attempt in range(2):
         run_archivebox_cmd(["update", "--rescan", "--migrate-only"], cwd=restored, env=env, check=True)
+        with use_archivebox_db(restored):
+            # Explicit backfill could otherwise hide a failed registration
+            # or a second provisional File for the same imported path.
+            for page in (snapshot, child):
+                rows = File.all_objects.filter(snapshot_id=page.pk)
+                assert rows.count() == rows.values("path").distinct().count()
+                assert File.objects.filter(snapshot_id=page.pk, path__endswith="/screenshot/screenshot.png").exists()
         run_archivebox_cmd(["update", "--storage", "backfill"], cwd=restored, env=env, check=True)
         with use_archivebox_db(restored):
             results = ArchiveResult.objects.filter(snapshot_id=snapshot.pk)

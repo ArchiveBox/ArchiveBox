@@ -226,6 +226,10 @@ def test_absent_json_substrings_do_not_visit_unrelated_entries(crawl):
                     connection.connection.set_progress_handler(None, 0)
             counts.append(count)
         steps.append(counts)
+        # A possible match still has to be verified against one complete
+        # name. Do not join the tail of one path to the next one's prefix.
+        assert Snapshot.objects.filter(pk=snap.pk).filter(recorded_path_contains(f"figure-{width - 1}.svg")).exists()
+        assert not Snapshot.objects.filter(pk=snap.pk).filter(recorded_path_contains("svgassets")).exists()
     # A 32-fold larger irrelevant object should not enumerate 32 times as many
     # entries. Relative VM work avoids machine-speed and SQLite-version limits.
     if connection.vendor == "sqlite":

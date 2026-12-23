@@ -142,9 +142,16 @@ def test_archiveresult_create_does_not_open_a_database_transaction(client, api_a
         )
 
     assert response.status_code == 200, response.content
-    if connection.vendor == "sqlite":
-        transaction_queries = [query["sql"] for query in queries if query["sql"].strip().upper() in {"BEGIN", "COMMIT"}]
-        assert transaction_queries == []
+    # BEGIN IMMEDIATE reserves SQLite's writer too. A row lock on
+    # PostgreSQL would stall other hooks for this snapshot.
+    statements = [q["sql"].strip().upper() for q in queries]
+    assert not any(sql.startswith(("BEGIN", "COMMIT", "LOCK ")) or "FOR UPDATE" in sql for sql in statements)
+    result = snapshot.archiveresult_set.get()
+    link = result.file_links.select_related("file").get()
+    assert link.path == "screenshot.png"
+    assert link.file.snapshot_id == snapshot.pk and link.file.archiveresult_id == result.pk
+    assert link.file.size == result.output_size == len(b"screenshot")
+    assert (snapshot.output_dir / result.plugin / link.path).read_bytes() == b"screenshot"
 
 
 def test_intermediate_archiveresult_chunks_only_write_to_disk(client, api_admin_user, api_headers):

@@ -800,11 +800,28 @@ def reported_file_predicate(lookup, value, db):
     return Q(**{f"_file_map__{lookup}": value})
 
 
+class PathContainsPairs(Func):
+    output_field = BooleanField()
+    function = "archivebox_path_contains_pairs"
+
+    def as_postgresql(self, compiler, connection, **extra_context):
+        field, params = compiler.compile(self.source_expressions[0])
+        bits = int.from_bytes(self.source_expressions[1].value, "little")
+        # PostgreSQL numbers bytea bits from the least significant bit.
+        # Bound expression size for long pasted queries. Testing fewer pairs
+        # only admits additional candidates to the exact substring check.
+        positions = [i for i in range(bits.bit_length()) if bits & (1 << i)][:8]
+        return "(" + " AND ".join(f"get_bit({field}, {i}) = 1" for i in positions) + ")", params * len(positions)
+
+
 def recorded_path_contains(value):
     key = RawSQL("j.path", (), output_field=TextField())
-    results = ArchiveResult.objects.filter(snapshot_id=OuterRef("pk")).filter(
-        OutputPathExists("pk", substring(key, value)),
-    )
+    results = ArchiveResult.objects.filter(snapshot_id=OuterRef("pk"))
+    if value.isascii() and (mask := ArchiveResult.path_pairs(value)):
+        results = results.filter(
+            Q(output_path_filter__isnull=True) | PathContainsPairs("output_path_filter", Value(mask.to_bytes(85, "little"))),
+        )
+    results = results.filter(OutputPathExists("pk", substring(key, value)))
     return Q(Exists(results))
 
 
