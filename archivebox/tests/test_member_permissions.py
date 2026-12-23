@@ -186,3 +186,34 @@ def test_sharing_changes_read_scope_without_transferring_ownership(member, libra
     assert editor.post(url, {**data, "shared_with_groups": []}).status_code == 302
     assert library.get(auth, {"snapshot": own.pk}).status_code == 302
     assert not own.shared_with_groups.exists()
+
+
+def test_private_labels_on_public_snapshots(member, admin_user, library, client):
+    from archivebox.core.models import Folder, Tag
+    from archivebox.tests.conftest import WEB_TEST_HOST, API_TEST_HOST
+
+    set_machine_config(PUBLIC_INDEX=True)
+    parent = Folder.objects.create(name="Restricted folder", permissions="private")
+    child = Folder.objects.create(name="Personal reading", parent=parent)
+    own = capture(member, "https://docs.python.org/3/library/", "public")
+    Snapshot.objects.filter(pk=own.pk).update(folder=child)
+    own.save_tags(["bookclub"], created_by=member)
+    label = own.tags.get()
+    assert label.permissions == "private" and label.created_by == member
+    second = User.objects.create_user("jules")
+    separate = Tag.get_or_create_by_name("bookclub", defaults={"created_by": second})[0]
+    assert separate.pk != label.pk and separate.permissions == "private"
+    assert b"bookclub" in library.get("/public/").content
+    for path in ("/public/?sidebar=tags", "/public/?sidebar=folders", "/public/search-suggestions/?operator=tags"):
+        response = client.get(path, HTTP_HOST=WEB_TEST_HOST)
+        assert response.status_code == 200
+        assert b"bookclub" not in response.content and b"Personal reading" not in response.content
+    assert client.get(f"/public/?folder={child.pk}", HTTP_HOST=WEB_TEST_HOST).status_code == 404
+    for params in ({"tag": label.pk}, {"q": "tag:bookclub"}, {"q": "tags__name__exact:bookclub"}):
+        response = client.get("/public/", params, HTTP_HOST=WEB_TEST_HOST)
+        assert response.status_code == 200 and not response.context["object_list"]
+    response = client.get("/api/v1/core/snapshots/export/jsonl", HTTP_HOST=API_TEST_HOST)
+    exported = b"".join(response.streaming_content) if response.streaming else response.content
+    assert own.url.encode() in exported
+    assert b"bookclub" not in exported and b"Personal reading" not in exported
+    assert b"bookclub" not in client.get(f"/snapshot/{own.pk}/", HTTP_HOST=ADMIN_TEST_HOST).content

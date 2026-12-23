@@ -1535,7 +1535,7 @@ def tags_autocomplete(request: HttpRequest, q: str = ""):
     queryset = get_matching_tags(q)
     public_snapshots = public_snapshots_queryset(Snapshot.objects.all())
     if public_only:
-        queryset = queryset.filter(snapshot_set__id__in=public_snapshots.values("id")).distinct()
+        queryset = queryset.filter(permissions="public", snapshot_set__id__in=public_snapshots.values("id")).distinct()
     tags = list(queryset[: 50 if not q else 20])
     add_snapshot_counts(tags, snapshot_queryset=public_snapshots if public_only else None)
 
@@ -1640,7 +1640,7 @@ def tags_remove_from_snapshot(request: HttpRequest, data: TagSnapshotRequestSche
             raise HttpError(404, "Tag not found")
     elif data.tag_name:
         try:
-            tag = Tag.objects.get(name__iexact=data.tag_name.strip())
+            tag = Tag.objects.get(name__iexact=data.tag_name.strip(), permissions="public")
         except Tag.DoesNotExist:
             raise HttpError(404, "Tag not found")
     else:

@@ -1287,13 +1287,14 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
             if tag_names:
                 missing_names = [tag_name for tag_name in tag_names if tag_name not in tags_by_name]
                 if missing_names:
-                    tags_by_name.update({tag.name: tag for tag in Tag.objects.filter(name__in=missing_names)})
-                    missing_tags = [Tag(name=tag_name) for tag_name in missing_names if tag_name not in tags_by_name]
+                    candidates, defaults = Tag.for_creator(self.created_by)
+                    tags_by_name.update({tag.name: tag for tag in candidates.filter(name__in=missing_names)})
+                    missing_tags = [Tag(name=tag_name, **defaults) for tag_name in missing_names if tag_name not in tags_by_name]
                     if missing_tags:
                         # Create tag rows in bulk, then attach through the M2M
                         # relation without clearing any non-crawl snapshot tags.
                         Tag.objects.bulk_create(missing_tags, ignore_conflicts=True)
-                        tags_by_name.update({tag.name: tag for tag in Tag.objects.filter(name__in=missing_names)})
+                        tags_by_name.update({tag.name: tag for tag in candidates.filter(name__in=missing_names)})
                 snapshot.add_tag_ids([tag.pk for tag_name in tag_names if (tag := tags_by_name.get(tag_name))])
 
             # Symlink creation touches the filesystem and can be slow on remote disks.
@@ -1437,7 +1438,7 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
                 ),
             }
             if tag_names:
-                tag_ids = [Tag.get_or_create_by_name(tag_name)[0].pk for tag_name in tag_names]
+                tag_ids = [Tag.get_or_create_by_name(tag_name, defaults={"created_by": self.created_by})[0].pk for tag_name in tag_names]
                 snapshot.add_tag_ids(tag_ids)
 
         # The runner also enters through this batch path for explicit seeds.
@@ -1505,7 +1506,10 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
                 created_snapshots = [inserted[pk] for pk in ids if pk in inserted]
                 # Like Snapshot.save(), serialize default edits with the
                 # insert so a later edit cannot resurrect a removed tag.
-                tag_ids = {Tag.get_or_create_by_name(name)[0].pk for name in self.current_tag_names(for_update=True)}
+                tag_ids = {
+                    Tag.get_or_create_by_name(name, defaults={"created_by": self.created_by})[0].pk
+                    for name in self.current_tag_names(for_update=True)
+                }
                 if tag_ids and snapshot_tag_rules("TAGGED", tag_ids).exists():
                     for snapshot in created_snapshots:
                         snapshot.add_tag_ids(tag_ids)
@@ -1537,11 +1541,12 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
 
         tag_names = {tag for tags in tag_names_by_url.values() for tag in tags}
         if tag_names:
-            tags_by_name = {tag.name: tag for tag in Tag.objects.filter(name__in=tag_names)}
-            missing_tags = [Tag(name=name) for name in sorted(tag_names - tags_by_name.keys())]
+            candidates, defaults = Tag.for_creator(self.created_by)
+            tags_by_name = {tag.name: tag for tag in candidates.filter(name__in=tag_names)}
+            missing_tags = [Tag(name=name, **defaults) for name in sorted(tag_names - tags_by_name.keys())]
             if missing_tags:
                 Tag.objects.bulk_create(missing_tags, ignore_conflicts=True)
-                tags_by_name = {tag.name: tag for tag in Tag.objects.filter(name__in=tag_names)}
+                tags_by_name = {tag.name: tag for tag in candidates.filter(name__in=tag_names)}
             with track_membership([snapshot.pk for snapshot in created_snapshots if snapshot.url in tag_names_by_url]):
                 if snapshot_tag_rules("TAGGED", [tag.pk for tag in tags_by_name.values()]).exists():
                     for snapshot in created_snapshots:

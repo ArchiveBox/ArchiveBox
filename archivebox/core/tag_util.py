@@ -173,7 +173,7 @@ def get_tag_by_ref(tag_ref: str | int) -> Tag:
         return Tag.objects.get(pk=int(ref))
 
     decoded = unquote(ref)
-    return Tag.objects.get(name__iexact=decoded)
+    return Tag.objects.get(name__iexact=decoded, permissions="public")
 
 
 def get_or_create_tag(name: str, created_by: User | None = None) -> tuple[Tag, bool]:
@@ -189,7 +189,9 @@ def rename_tag(tag: Tag, name: str) -> Tag:
     stored_name = unescape(normalized_name).strip()
     if not stored_name:
         raise ValueError("Tag name is required")
-    conflicts = Tag.objects.filter(name__iexact=stored_name).exclude(pk=tag.pk)
+    conflicts = Tag.objects.filter(name__iexact=stored_name, permissions=tag.permissions).exclude(pk=tag.pk)
+    if tag.permissions == "private":
+        conflicts = conflicts.filter(created_by_id=tag.created_by_id)
     if existing := conflicts.first():
         raise ValueError(f'Tag "{existing.name}" already exists')
 

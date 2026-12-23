@@ -169,7 +169,7 @@ def get_export_queryset(query, *, user=None, public_only=True, config=None, requ
     from django.contrib.admin.utils import build_q_object_from_lookup_parameters, prepare_lookup_value
     from django.core.exceptions import FieldDoesNotExist, FieldError
     from django.db.models import Count, Subquery
-    from archivebox.core.models import ArchiveResult, Snapshot
+    from archivebox.core.models import ArchiveResult, Snapshot, Folder
     from archivebox.core.permissions import public_snapshots_queryset
     from archivebox.search.query import (
         SNAPSHOT_PROVENANCE_SCOPES,
@@ -227,6 +227,12 @@ def get_export_queryset(query, *, user=None, public_only=True, config=None, requ
         queryset = queryset.filter(created_at__lte=selection_before)
     if public_only:
         queryset = public_snapshots_queryset(queryset)
+        if params.get("folder") or params.get("folder_name"):
+            public_folders = Folder.tree(public=True)
+            if params.get("folder") and params["folder"] not in {"unfiled", *(str(f.pk) for f in public_folders)}:
+                return queryset.none()
+            if params.get("folder_name"):
+                queryset = queryset.filter(folder_id__in=[f.pk for f in public_folders])
     # Selection stays lazy: constructing an export must not fetch admin pages,
     # run counts, or load list-card manifests before the writer consumes it.
     try:
@@ -248,7 +254,7 @@ def get_export_queryset(query, *, user=None, public_only=True, config=None, requ
         # Invalid named list filters historically selected no rows.
         return queryset.none()
     if tag := params.get("tag"):
-        queryset = queryset.filter(tags__id=tag)
+        queryset = queryset.filter(tags__id=tag, **({"tags__permissions": "public"} if public_only else {}))
     if permissions := params.get("permissions"):
         queryset = queryset.filter(permissions=permissions)
     controls = {
@@ -354,6 +360,9 @@ def selection_digest(snapshots, *, stream_queryset=False):
 
 def write_snapshot_metadata(snapshots, format, output, *, request=None):
     from archivebox.cli.archivebox_snapshot import iter_snapshot_json
+    from archivebox.core.models import Tag
+
+    public_metadata = request is not None and (not request.user.is_staff or request.GET.get("public_only") == "1")
 
     if format == "rss":
         from archivebox.api.v1_core import _snapshots_rss_response, _write_spooled_snapshots_rss
@@ -390,7 +399,11 @@ def write_snapshot_metadata(snapshots, format, output, *, request=None):
         # into lists so cached related QuerySets cannot retain completed batches.
         rss_snapshots = (
             snapshots.select_related("crawl__created_by")
-            .prefetch_related(Prefetch("tags", to_attr="_rss_export_tags") if web_export else "tags")
+            .prefetch_related(
+                Prefetch("tags", queryset=Tag.objects.filter(permissions="public") if public_metadata else None, to_attr="_rss_export_tags")
+                if web_export
+                else "tags"
+            )
             .only(
                 "id",
                 "url",
@@ -424,7 +437,7 @@ def write_snapshot_metadata(snapshots, format, output, *, request=None):
     if writer:
         writer.writeheader()
     # Web exports drop these fields below; do not fetch or serialize them.
-    for record in iter_snapshot_json(snapshots, include_private_fields=request is None):
+    for record in iter_snapshot_json(snapshots, include_private_fields=request is None, public_metadata=public_metadata):
         row = {field: record[field] for field in EXPORT_FIELDS}
         if writer:
             writer.writerow(row)

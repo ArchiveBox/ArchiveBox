@@ -77,6 +77,7 @@ from archivebox.core.permissions import (
     discoverable_snapshots_queryset,
     is_admin_user,
     can_read_private_snapshot,
+    visible_tags,
     can_add_crawl,
 )
 from archivebox.core.routes_util import (
@@ -2175,7 +2176,7 @@ class PublicIndexView(ListView):
         tag_names_by_snapshot: dict[str, list[str]] = {str(snapshot.id): [] for snapshot in snapshots}
         if snapshots:
             for snapshot_id, tag_name in (
-                SnapshotTag.objects.filter(snapshot_id__in=tag_names_by_snapshot.keys())
+                SnapshotTag.objects.filter(snapshot_id__in=tag_names_by_snapshot.keys(), tag__in=visible_tags(self.request.user))
                 .order_by("tag__name")
                 .values_list("snapshot_id", "tag__name")
                 .iterator(chunk_size=1000)
@@ -2235,7 +2236,7 @@ class PublicIndexView(ListView):
         scope = Q()
         tag = self.request.GET.get("tag")
         if tag:
-            scope &= Q(tags__id=int(tag)) if tag.isdecimal() else Q(pk__in=[])
+            scope &= Q(tags__in=visible_tags(self.request.user).filter(pk=int(tag))) if tag.isdecimal() else Q(pk__in=[])
         domain = self.request.GET.get("domain")
         if domain:
             try:
@@ -2272,7 +2273,7 @@ class PublicIndexView(ListView):
         if cached_state is not None and cached_state.get("done") and search_mode in {"query", "meta"}:
             folder_sort = self.selected_folder and any(f.is_smart and str(f.pk) == self.selected_folder for f in self.folder_tree)
             if search_mode == "meta":
-                filtered = metadata_queryset(qs, query, ranked=not folder_sort)
+                filtered = metadata_queryset(qs, query, ranked=not folder_sort, public=True)
             else:
                 filtered = sql_snapshot_search(qs, query, public=True, ranked=not folder_sort, settled=True)
             if filtered is not None:

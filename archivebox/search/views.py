@@ -263,13 +263,13 @@ def iter_ranked_ids(waves, ordering, *, limit=None, stop_event=None, parallel=Fa
                 return
 
 
-def iter_meta_search_ids(query, queryset, *, limit=None, stop_event=None):
+def iter_meta_search_ids(query, queryset, *, limit=None, stop_event=None, public=False):
     """Yield the same URL, scalar and JSON ranks as the settled Meta page."""
-    waves = ((queryset, wave) for wave in metadata_waves(query, queryset, prefixes=True))
+    waves = ((queryset, wave) for wave in metadata_waves(query, queryset, prefixes=True, public=public))
     yield from iter_ranked_ids(waves, ("url", "pk"), limit=limit, stop_event=stop_event, parallel=True)
 
 
-def metadata_waves(query, queryset, *, prefixes=False):
+def metadata_waves(query, queryset, *, prefixes=False, public=False):
     from archivebox.core.models import SnapshotTag, Tag
 
     if prefixes:
@@ -280,7 +280,7 @@ def metadata_waves(query, queryset, *, prefixes=False):
                 # the submitted string. Such a hint needs the full predicate
                 # to prove membership before it can be displayed.
                 if spelling not in prefix and (not spelling.isascii() or spelling.lower() not in prefix):
-                    predicate &= Q(*metadata_waves(query, queryset), _connector=Q.OR)
+                    predicate &= Q(*metadata_waves(query, queryset, public=public), _connector=Q.OR)
                 yield predicate
     try:
         snapshot_id = UUID(query)
@@ -295,6 +295,8 @@ def metadata_waves(query, queryset, *, prefixes=False):
     # A membership subquery keeps a snapshot with several matching tags
     # in exactly one position without joining or grouping the outer sort.
     tags = Tag.objects.using(queryset.db).filter(name__icontains=query).order_by()
+    if public:
+        tags = tags.filter(permissions="public")
     tag_ids = (
         tags.values_list(Cast("pk", output_field=CharField()), flat=True)
         if connections[queryset.db].vendor == "sqlite"
@@ -302,6 +304,8 @@ def metadata_waves(query, queryset, *, prefixes=False):
     )
     links = SnapshotTag.objects.using(queryset.db).filter(tag_id__in=tag_ids).order_by()
     yield Q(pk__in=links.values("snapshot_id"))
+    if public:
+        return
     yield Q(notes__icontains=query)
     yield Q(crawl__notes__icontains=query) | Q(crawl__label__icontains=query) | Q(crawl__created_by__username=query)
     config_wave = crawl_config_values_search_wave(query, crawl_ids=queryset.order_by().values("crawl_id"))
@@ -309,12 +313,12 @@ def metadata_waves(query, queryset, *, prefixes=False):
         yield config_wave
 
 
-def metadata_queryset(queryset, query, *, ranked):
+def metadata_queryset(queryset, query, *, ranked, public=False):
     """Keep metadata scope and priority in SQL, including legacy Meta searches."""
-    matches = queryset.filter(Q(*metadata_waves(query, queryset), _connector=Q.OR))
+    matches = queryset.filter(Q(*metadata_waves(query, queryset, public=public), _connector=Q.OR))
     if not ranked:
         return matches
-    priorities = list(metadata_waves(query, queryset, prefixes=True))[:-1]
+    priorities = list(metadata_waves(query, queryset, prefixes=True, public=public))[:-1]
     rank = Case(*(When(wave, then=Value(i)) for i, wave in enumerate(priorities)), default=Value(len(priorities)))
     return matches.alias(search_rank=rank).order_by("search_rank", "url", "pk")
 
@@ -453,6 +457,7 @@ def snapshot_search_stream_response(
         ranked_query = metadata_queryset(
             base_queryset,
             query,
+            public=public,
             ranked=not list_request or "o" not in QueryDict(urlsplit(list_request[1]).query),
         )
     elif search_mode == "url":
@@ -630,7 +635,7 @@ def snapshot_search_stream_response(
                         # Only the ordered query can certify its first row.
                         iterator = ranked_query.values_list("pk", flat=True)[: page_size + 1].iterator(chunk_size=1)
                     elif search is None:
-                        iterator = iter_meta_search_ids(query, base_queryset, limit=page_size + 1, stop_event=stop_event)
+                        iterator = iter_meta_search_ids(query, base_queryset, limit=page_size + 1, stop_event=stop_event, public=public)
                     else:
                         waves = (*search.sql_priorities, (base_queryset, search.complete_sql_predicate))
                         iterator = iter_ranked_ids(

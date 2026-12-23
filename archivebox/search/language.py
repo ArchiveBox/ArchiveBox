@@ -343,7 +343,7 @@ def sql_predicate_bounds(predicate, max_cost):
     return lower, upper
 
 
-def sql_bounds(node, sql, text=None, *, db=None, max_cost=None):
+def sql_bounds(node, sql, text=None, *, db=None, max_cost=None, public=False):
     """Bound membership before file/index I/O. NOT reverses possible and certain."""
 
     def visit(node, negated=False):
@@ -401,7 +401,7 @@ def sql_bounds(node, sql, text=None, *, db=None, max_cost=None):
                     predicate = domain_substring(",".join(term.value for term in terms.values()), db)
                 else:
                     names = reduce(or_, (substring("name", (term.items or (term.value,))[0]) for term in terms.values()))
-                    predicate = snapshots_with_matching_tags(names)
+                    predicate = snapshots_with_matching_tags(names, public=public)
                 grouped.append(~predicate if negated != negated_members else predicate)
                 args = [arg for arg in args if arg not in terms]
 
@@ -815,7 +815,9 @@ class _CandidateRowPredicate(Func):
         return compiler.compile(point if getattr(compiler.query, "_archivebox_candidate_row", False) else indexed)
 
 
-def snapshots_with_matching_tags(names):
+def snapshots_with_matching_tags(names, *, public=False):
+    if public:
+        names &= Q(permissions="public")
     assignments = tag_assignments_matching(names)
     # Find snapshots by tag for the full query. When checking known snapshots,
     # seek their own assignments instead of materializing the entire matching set.
@@ -850,7 +852,7 @@ def filetype_predicate(filetype, db):
     return Q(_CandidateRowPredicate(indexed, point))
 
 
-def tags_predicate(term, *, exact=False):
+def tags_predicate(term, *, exact=False, public=False):
     parts = term.items or term.value.split(",")
     if not all(parts):
         raise ValueError("Empty list item")
@@ -858,9 +860,10 @@ def tags_predicate(term, *, exact=False):
     if exact:
         # The small index probe always starts from names. Expose the IN
         # directly so SQLite can seek the snapshot PK for each assignment.
-        return reduce(and_, (Q(pk__in=tag_assignments_matching(Q(name=part)).values("snapshot_id")) for part in parts))
+        scope = Q(permissions="public") if public else Q()
+        return reduce(and_, (Q(pk__in=tag_assignments_matching(Q(name=part) & scope).values("snapshot_id")) for part in parts))
     predicates = (substring("name", part, match_case=match_case) for part in parts)
-    return reduce(and_, (snapshots_with_matching_tags(predicate) for predicate in predicates))
+    return reduce(and_, (snapshots_with_matching_tags(predicate, public=public) for predicate in predicates))
 
 
 def text_metadata(term, *, public):
@@ -883,7 +886,7 @@ def text_metadata(term, *, public):
             Q(Exists(crawls.filter(pk=OuterRef("crawl_id")))),
         ),
     )
-    tags = snapshots_with_matching_tags(substring("name", term.value))
+    tags = snapshots_with_matching_tags(substring("name", term.value), public=public)
     return reduce(or_, (substring(f, term.value) for f in fields)) | crawl_match | tags
 
 
@@ -899,6 +902,19 @@ def sql_leaf(term, db, *, rules=None, stack=(), public=False):
         field, lookup = f.rsplit("__", 1)
         if public and (field not in PUBLIC_ADVANCED_FIELDS or lookup in REGEX_LOOKUPS):
             raise ValueError("This advanced field is available only in authenticated administrative searches.")
+        if public and field == "tags__name":
+            from archivebox.core.smart_folders import NEGATIVE_LOOKUPS, clean_field_value, model_fields
+
+            comparison, value = clean_field_value(
+                model_fields()[field][0], RuleQuery().specs[field], NEGATIVE_LOOKUPS.get(lookup, lookup), v
+            )
+            if comparison == "isnull":
+                matches = snapshots_with_matching_tags(Q(), public=True)
+                if value:
+                    matches = ~matches
+            else:
+                matches = snapshots_with_matching_tags(Q(**{f"name__{comparison}": value}), public=True)
+            return ~matches if lookup in NEGATIVE_LOOKUPS else matches
         return advanced_term(rules or RuleQuery(), field, lookup, v, stack, db)
     if f == "folder":
         from archivebox.core.smart_folders import RuleQuery
@@ -945,7 +961,7 @@ def sql_leaf(term, db, *, rules=None, stack=(), public=False):
             stop = start + timedelta(days=1)
         return Q(bookmarked_at__gte=start, bookmarked_at__lt=stop)
     if f == "tags":
-        return tags_predicate(term)
+        return tags_predicate(term, public=public)
     if f in {"plugins", "filetype"}:
         parts = term.items or v.split(",")
         match_case = has_uppercase(v)
@@ -1033,6 +1049,7 @@ def sql_leaf(term, db, *, rules=None, stack=(), public=False):
             fields = tuple(filter(possible, fields))
         base = reduce(or_, (substring(Cast(field, TextField()), v) for field in fields)) | snapshots_with_matching_tags(
             substring("name", v),
+            public=public,
         )
         if public:
             return base

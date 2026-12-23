@@ -42,6 +42,7 @@ from archivebox.base_models.models import (
 )
 from archivebox.config import CONSTANTS
 from archivebox.config.common import get_config, rprint
+from archivebox.core.permissions import METADATA_PERMISSIONS
 from archivebox.core.domain_grouping import ReversedDomain, ReversedDomainField, domain_key
 from archivebox.crawls.models import Crawl
 from archivebox.machine.models import Binary
@@ -154,6 +155,7 @@ class Folder(models.Model):
 
     id = CompactUUIDField(primary_key=True, default=uuid7, editable=False, unique=True)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="folder_set")
+    permissions = models.CharField(max_length=16, choices=METADATA_PERMISSIONS, default="public")
     name = models.CharField(max_length=100)
     parent = models.ForeignKey("self", null=True, blank=True, on_delete=models.SET_NULL, related_name="children")
     position = models.PositiveIntegerField(default=0)
@@ -336,6 +338,10 @@ class Folder(models.Model):
         pending = [(folder, 0) for folder in reversed(children.get(None, []))]
         while pending:
             folder, level = pending.pop()
+            # Stop at a private parent before building path labels. Neither
+            # matching a descendant nor a Smart Folder can publish that path.
+            if public and folder.permissions != PERMISSIONS_PUBLIC:
+                continue
             folder.level = level
             folder.path_label = f"{by_id[folder.parent_id].path_label} / {folder.name}" if folder.parent_id else folder.name
             if path_pattern is None or path_pattern.search(folder.path_label):
@@ -410,7 +416,9 @@ class Folder(models.Model):
                 folder.has_public_snapshots = False
             if public and not folder.has_public_snapshots:
                 continue
-            folder.has_children = any(not public or child.has_public_snapshots for child in children.get(folder.pk, []))
+            folder.has_children = any(
+                not public or (child.permissions == "public" and child.has_public_snapshots) for child in children.get(folder.pk, [])
+            )
             result.append(folder)
         return result
 
@@ -530,7 +538,17 @@ class Tag(ModelWithUUID):
     )
     created_at = models.DateTimeField(default=timezone.now, db_index=True, null=True)
     modified_at = models.DateTimeField(auto_now=True)
-    name = models.CharField(unique=True, blank=False, max_length=100)
+    name = models.CharField(blank=False, max_length=100)
+    permissions = models.CharField(max_length=16, choices=METADATA_PERMISSIONS, default="public")
+
+    @classmethod
+    def for_creator(cls, user):
+        # Admin and CLI workflows share collection tags. A member can use the
+        # same name without attaching their Snapshot to another user's label.
+        if user is None or user.is_staff:
+            return cls.objects.filter(permissions="public"), {"permissions": "public"}
+        values = {"permissions": "private", "created_by_id": user.pk}
+        return cls.objects.filter(**values), values
 
     @classmethod
     def normalize_name(cls, name: str) -> str:
@@ -544,7 +562,17 @@ class Tag(ModelWithUUID):
         stored_name = cls.normalize_name(name)
         if not stored_name:
             raise ValueError("Tag name is required")
-        tag = cls.objects.filter(name__iexact=stored_name).first()
+        defaults = dict(defaults or {})
+        user = defaults.get("created_by")
+        if user is None and defaults.get("created_by_id"):
+            from django.contrib.auth import get_user_model
+
+            user = get_user_model().objects.get(pk=defaults["created_by_id"])
+        candidates, values = cls.for_creator(user)
+        if "created_by" in defaults:
+            values.pop("created_by_id", None)
+        defaults.update(values)
+        tag = candidates.filter(name__iexact=stored_name).first()
         if tag:
             return tag, False
         try:
@@ -555,7 +583,7 @@ class Tag(ModelWithUUID):
             with transaction.atomic() if transaction.get_connection().in_atomic_block else nullcontext():
                 return cls.objects.create(name=name, **(defaults or {})), True
         except IntegrityError:
-            tag = cls.objects.filter(name__iexact=stored_name).first()
+            tag = candidates.filter(name__iexact=stored_name).first()
             if tag is None:
                 raise
             return tag, False
@@ -566,6 +594,10 @@ class Tag(ModelWithUUID):
         app_label = "core"
         verbose_name = "Tag"
         verbose_name_plural = "Tags"
+        constraints = [
+            models.UniqueConstraint(fields=["name"], condition=Q(permissions="public"), name="unique_public_tag_name"),
+            models.UniqueConstraint(fields=["created_by", "name"], condition=Q(permissions="private"), name="unique_private_tag_name"),
+        ]
 
     def __str__(self):
         return self.name
@@ -2116,7 +2148,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
                     if tag_names is None:
                         tag_names = self.crawl.current_tag_names(for_update=True)
                     if tag_names:
-                        self.save_tags(tag_names)
+                        self.save_tags(tag_names, created_by=self.crawl.created_by)
             self.__dict__.pop("_imported_tag_names", None)
 
     # =========================================================================
@@ -4871,6 +4903,8 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
                     if path := result.output_file_path(key):
                         output_files[path] = {**metadata, "plugin": result.plugin}
         tags = list(self.tags.all())
+        if request is not None and not request.user.is_staff:
+            tags = [tag for tag in tags if tag.permissions == "public" or (request.user.is_active and tag.created_by_id == request.user.pk)]
         self.__dict__["_admin_archiveresults"] = archive_results
         self.__dict__["_tags_str_cached"] = ",".join(sorted(tag.name for tag in tags))
         self.__dict__["num_outputs_cached"] = sum(result.status == ArchiveResult.StatusChoices.SUCCEEDED for result in archive_results)

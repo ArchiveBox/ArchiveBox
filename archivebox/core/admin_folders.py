@@ -97,7 +97,7 @@ class FolderAdmin(admin.ModelAdmin):
     list_select_related = ("parent", "created_by")
     list_editable = ("position",)
     search_fields = ("name",)
-    fields = ("name", "parent", "rules", "position", "created_by")
+    fields = ("name", "permissions", "parent", "rules", "position", "created_by")
     readonly_fields = ("created_by",)
 
     def save_model(self, request, obj, form, change):
