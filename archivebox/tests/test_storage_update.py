@@ -1515,6 +1515,21 @@ def test_capture_and_reimport_files(initialized_archive, browser_runtime, httpse
         # records by UUID so missing results cannot silently pass this check.
         saved = {r["id"]: r for r in records if r.get("type") == "ArchiveResult" and r.get("id") in canonical}
         assert saved.keys() == canonical
+
+        # Read the real, pre-seal stdout records. The browser preview and URL
+        # parsers need named files immediately. Neither should be held up
+        # while the hook inventories side files or a sibling's whole tree.
+        early = {}
+        for record in records:
+            if record.get("type") == "Crawl":
+                break
+            if record.get("type") == "ArchiveResult" and record.get("status") == "succeeded":
+                early[record["plugin"]] = {entry["path"] for entry in record.get("output_files", [])}
+        assert early["screenshot"] == {"screenshot.png"}
+        assert early["dom"] == {"output.html"}
+        assert len(early["responses"]) == 1
+        assert early["responses"] < set(results.get(plugin="responses").output_files)
+        assert "screenshot.json" in results.get(plugin="screenshot").output_files
         for result in results:
             assert saved[str(result.pk)].get("output_files", {}) == result.output_files
             if result.plugin == "chrome":
