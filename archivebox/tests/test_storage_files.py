@@ -1921,3 +1921,37 @@ def test_published_manifest_conflict_rechecks_only_the_index(snapshot, settings,
     local.write_bytes(published)
     reconcile(storage, {})
     assert read_checkpoint(checkpoint)["index.jsonl"][-1] == hashlib.sha256(published).hexdigest()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_restart_publishes_interrupted_snapshots_before_rechecking_completed_ones(crawl, settings, tmp_path):
+    from archivebox.core.models import Snapshot
+    from archivebox.storage.workers import sealed_captures, upload_capture
+
+    settings.STORAGES = {
+        **settings.STORAGES,
+        "archive_remote": {"BACKEND": "django.core.files.storage.FileSystemStorage", "OPTIONS": {"location": tmp_path / "bucket"}},
+    }
+    storage = storages["archive"]
+    pages = []
+    for i in range(2):
+        snap = Snapshot.objects.create(
+            crawl=crawl,
+            url=f"https://news.ycombinator.com/item?id={45700000 + i}",
+            timestamp=str(1923400000 + i),
+        )
+        root = snap.output_dir
+        (root / "screenshot").mkdir(parents=True)
+        (root / "screenshot/screenshot.png").write_bytes((Path(__file__).parent / "fixtures/redirected-image/image.png").read_bytes())
+        snap.write_index_jsonl()
+        assert snap.seal()
+        pages.append(snap)
+    interrupted, complete = sorted(pages, key=lambda row: row.pk)
+    assert upload_capture(interrupted, storage, previews=True)
+    assert upload_capture(complete, storage)
+    # An earlier admission can finish last, just before the server restarts.
+    # The preview alone cannot stand in for the final root manifest.
+    assert File.objects.filter(snapshot=interrupted, path__endswith="/screenshot.png").exists()
+    assert not File.objects.filter(snapshot=interrupted, path__endswith="/index.jsonl").exists()
+    order = [s.pk for s in sealed_captures(None, set()) if isinstance(s, Snapshot)]
+    assert order.index(interrupted.pk) < order.index(complete.pk)

@@ -808,6 +808,16 @@ def local_capture_pages(rows):
     # and upload_capture validates the canonical path before touching files.
     snapshots = rows.model is Snapshot
     kind = CONSTANTS.SNAPSHOTS_DIR_NAME if snapshots else CONSTANTS.CRAWLS_DIR_NAME
+    if snapshots:
+        from django.db.models import Exists, OuterRef
+        from .maintenance import root_indexes
+        from .models import File
+
+        # Seal notifications don't survive a restart. UUID order reflects
+        # admission, not completion. Within each local page resume interrupted
+        # uploads before rechecking already published trees and their caches.
+        published = Exists(root_indexes(File.objects.filter(snapshot_id=OuterRef("pk"))))
+        rows = rows.order_by(published.asc(), "-modified_at", "-pk")
     seen = set()
     for batch in batched(capture_directories(kind), 256):
         ids = set()

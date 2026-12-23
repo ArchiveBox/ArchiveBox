@@ -232,21 +232,26 @@ def pending_deletions():
     return pending
 
 
+def root_indexes(files):
+    from django.db.models import CharField, Value
+    from django.db.models.functions import Cast, Concat, Replace
+
+    # responses/index.jsonl and other plugin indexes are not publication
+    # markers. Limit the lookup to this snapshot's compact root directory.
+    directory = Replace(Cast(OuterRef("pk"), CharField()), Value("-"), Value(""))
+    suffix = Concat(Value("/"), directory, Value("/" + CONSTANTS.JSONL_INDEX_FILENAME))
+    return files.filter(path__endswith=suffix)
+
+
 def missing_indexes():
     from random import randrange
-    from django.db.models import CharField, Q, Subquery, Value
-    from django.db.models.functions import Cast, Concat, Replace
+    from django.db.models import Q, Subquery
     from archivebox.core.models import ArchiveResult, Snapshot
     from .workers import sealed_without_lease, with_snapshot_paths
 
     rows = with_snapshot_paths(sealed_without_lease(Snapshot)).order_by("pk")
     files = File.objects.filter(snapshot_id=OuterRef("pk"))
-    # Older imports commonly registered responses/index.jsonl first. Match
-    # the compact directory name so the FK lookup stops at the root manifest
-    # without reading every File in the page a second time.
-    directory = Replace(Cast(OuterRef("pk"), CharField()), Value("-"), Value(""))
-    suffix = Concat(Value("/"), directory, Value("/" + CONSTANTS.JSONL_INDEX_FILENAME))
-    indexes = files.filter(path__endswith=suffix)
+    indexes = root_indexes(files)
     outputs = ArchiveResult.objects.filter(snapshot_id=OuterRef("pk"), status="succeeded").exclude(output_files={})
     rows = rows.annotate(
         has_files=Q(downloaded_at__isnull=False) | Q(output_size__gt=0) | Exists(files) | Exists(outputs),
