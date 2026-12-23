@@ -139,24 +139,18 @@ def submitted_rule(request):
     payload = json.loads(request.body)
     if not isinstance(payload, dict):
         raise ValidationError("Expected a rule object.")
-    allowed = {
-        "id",
+    # Ignore extra editor metadata without assigning arbitrary model fields.
+    editable = {
         "name",
         "ref",
         "signal",
         "enabled",
         "folder_id",
-        "tag_id",
-        "relationship",
         "actions",
         "stop_processing",
         "stop_on_failure",
-        "auth_token",
-        "clear_auth_token",
         "keep_last_response",
     }
-    if payload.keys() - allowed:
-        raise ValidationError("Unknown rule fields.")
     for field in ("enabled", "stop_processing", "stop_on_failure", "clear_auth_token", "keep_last_response"):
         if field in payload and not isinstance(payload[field], bool):
             raise ValidationError(f"{field} must be a boolean.")
@@ -164,7 +158,7 @@ def submitted_rule(request):
         raise ValidationError("auth_token must be a string.")
     hook = get_object_or_404(Rule, pk=payload["id"]) if payload.get("id") else Rule(created_by=request.user)
     previous_signal = hook.signal
-    for field in allowed - {"id", "auth_token", "clear_auth_token", "tag_id", "relationship"}:
+    for field in editable:
         if field in payload:
             value = payload[field]
             if field == "folder_id":
