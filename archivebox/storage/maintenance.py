@@ -254,7 +254,7 @@ def missing_indexes():
     rows = with_snapshot_paths(sealed_without_lease(Snapshot)).order_by("pk")
     files = File.objects.filter(snapshot_id=OuterRef("pk"))
     indexes = root_indexes(files)
-    outputs = ArchiveResult.objects.filter(snapshot_id=OuterRef("pk"), status="succeeded").filter(file_links__isnull=False)
+    outputs = ArchiveResult.objects.filter(snapshot_id=OuterRef("pk"), status="succeeded", file_links__isnull=False)
     rows = rows.annotate(
         has_files=Q(downloaded_at__isnull=False) | Q(output_size__gt=0) | Exists(files) | Exists(outputs),
         manifest=Subquery(indexes.values("path")[:1]),

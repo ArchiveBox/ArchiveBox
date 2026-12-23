@@ -215,7 +215,9 @@ def test_extract_runs_on_snapshot_id(initialized_archive):
     assert result_records["wget"]["status"] == ArchiveResult.StatusChoices.SUCCEEDED
     assert result_records["wget"]["output_str"] == "wget/archivebox.io/tests/index.html"
     with use_archivebox_db(initialized_archive):
-        archiveresults = {row.plugin: row for row in ArchiveResult.objects.filter(snapshot_id=snapshot_id, plugin__in=("wget", "title"))}
+        archiveresults = {
+            row.plugin: row for row in ArchiveResult.objects.with_files().filter(snapshot_id=snapshot_id, plugin__in=("wget", "title"))
+        }
     snapshot_dir = find_snapshot_dir(initialized_archive, str(snapshot_id))
     assert snapshot_dir is not None
     title_path = snapshot_dir / "title" / "title.txt"
@@ -265,7 +267,9 @@ def test_extract_with_enabled_extractor_creates_archiveresult(initialized_archiv
     assert result_records["wget"]["status"] == ArchiveResult.StatusChoices.SUCCEEDED
     assert result_records["wget"]["output_str"] == "wget/archivebox.io/tests/index.html"
     with use_archivebox_db(initialized_archive):
-        archiveresults = {row.plugin: row for row in ArchiveResult.objects.filter(snapshot_id=snapshot_id, plugin__in=("wget", "title"))}
+        archiveresults = {
+            row.plugin: row for row in ArchiveResult.objects.with_files().filter(snapshot_id=snapshot_id, plugin__in=("wget", "title"))
+        }
     snapshot_dir = find_snapshot_dir(initialized_archive, str(snapshot_id))
     assert snapshot_dir is not None
     title_path = snapshot_dir / "title" / "title.txt"
@@ -313,7 +317,9 @@ def test_extract_plugin_option_accepted(initialized_archive):
     assert result_records["wget"]["status"] == ArchiveResult.StatusChoices.SUCCEEDED
     assert result_records["wget"]["output_str"] == "wget/archivebox.io/tests/index.html"
     with use_archivebox_db(initialized_archive):
-        archiveresults = {row.plugin: row for row in ArchiveResult.objects.filter(snapshot_id=snapshot_id, plugin__in=("wget", "title"))}
+        archiveresults = {
+            row.plugin: row for row in ArchiveResult.objects.with_files().filter(snapshot_id=snapshot_id, plugin__in=("wget", "title"))
+        }
     snapshot_dir = find_snapshot_dir(initialized_archive, str(snapshot_id))
     assert snapshot_dir is not None
     title_path = snapshot_dir / "title" / "title.txt"
@@ -362,7 +368,9 @@ def test_extract_stdin_snapshot_id(initialized_archive):
     assert result_records["wget"]["status"] == ArchiveResult.StatusChoices.SUCCEEDED
     assert result_records["wget"]["output_str"] == "wget/archivebox.io/tests/index.html"
     with use_archivebox_db(initialized_archive):
-        archiveresults = {row.plugin: row for row in ArchiveResult.objects.filter(snapshot_id=snapshot_id, plugin__in=("wget", "title"))}
+        archiveresults = {
+            row.plugin: row for row in ArchiveResult.objects.with_files().filter(snapshot_id=snapshot_id, plugin__in=("wget", "title"))
+        }
     snapshot_dir = find_snapshot_dir(initialized_archive, str(snapshot_id))
     assert snapshot_dir is not None
     title_path = snapshot_dir / "title" / "title.txt"
@@ -417,7 +425,9 @@ def test_extract_stdin_jsonl_input(initialized_archive):
     assert result_records["wget"]["status"] == ArchiveResult.StatusChoices.SUCCEEDED
     assert result_records["wget"]["output_str"] == "wget/archivebox.io/tests/index.html"
     with use_archivebox_db(initialized_archive):
-        archiveresults = {row.plugin: row for row in ArchiveResult.objects.filter(snapshot_id=snapshot_id, plugin__in=("wget", "title"))}
+        archiveresults = {
+            row.plugin: row for row in ArchiveResult.objects.with_files().filter(snapshot_id=snapshot_id, plugin__in=("wget", "title"))
+        }
     snapshot_dir = find_snapshot_dir(initialized_archive, str(snapshot_id))
     assert snapshot_dir is not None
     title_path = snapshot_dir / "title" / "title.txt"
@@ -471,7 +481,9 @@ def test_extract_pipeline_from_snapshot(initialized_archive):
     assert result_records["wget"]["status"] == ArchiveResult.StatusChoices.SUCCEEDED
     assert result_records["wget"]["output_str"] == "wget/archivebox.io/tests/index.html"
     with use_archivebox_db(initialized_archive):
-        archiveresults = {row.plugin: row for row in ArchiveResult.objects.filter(snapshot_id=snapshot.id, plugin__in=("wget", "title"))}
+        archiveresults = {
+            row.plugin: row for row in ArchiveResult.objects.with_files().filter(snapshot_id=snapshot.id, plugin__in=("wget", "title"))
+        }
     snapshot_dir = find_snapshot_dir(initialized_archive, str(snapshot.id))
     assert snapshot_dir is not None
     title_path = snapshot_dir / "title" / "title.txt"
@@ -526,7 +538,7 @@ def test_extract_multiple_snapshots(initialized_archive):
         with use_archivebox_db(initialized_archive):
             snapshot = Snapshot.objects.get(id=snapshot_id)
             archiveresults = {
-                row.plugin: row for row in ArchiveResult.objects.filter(snapshot_id=snapshot_id, plugin__in=("wget", "title"))
+                row.plugin: row for row in ArchiveResult.objects.with_files().filter(snapshot_id=snapshot_id, plugin__in=("wget", "title"))
             }
         snapshot_dir = find_snapshot_dir(initialized_archive, str(snapshot_id))
         assert snapshot_dir is not None
