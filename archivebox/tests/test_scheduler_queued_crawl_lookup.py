@@ -15,6 +15,21 @@ from archivebox.workers.runner import _higher_priority_crawl_waiting, _next_queu
 
 
 @pytest.mark.django_db
+def test_unparsed_submission_precedes_older_queued_snapshots():
+    now = timezone.now()
+    previous = Crawl.objects.create(urls="https://www.postgresql.org/", status="queued", retry_at=now - timedelta(minutes=1))
+    retry = Snapshot.objects.create(crawl=previous, url=previous.urls, status="queued", retry_at=previous.retry_at)
+    # `add --bg` only writes Crawl.urls. A requeued URL can already have
+    # a Snapshot, but parsing the new submission must not wait behind it.
+    submitted = Crawl.objects.create(urls="https://www.djangoproject.com/", status="queued", retry_at=now)
+    pending = Snapshot.objects.filter(status="queued", retry_at__lte=now)
+    assert _next_queued_crawl_snapshot_id(pending) is None
+    assert _next_queued_crawl_snapshot_id(pending.filter(crawl=previous), scoped=True) == retry.pk
+    assert _higher_priority_crawl_waiting(str(previous.id), [])
+    assert not _higher_priority_crawl_waiting(str(submitted.id), [])
+
+
+@pytest.mark.django_db
 def test_empty_queued_crawl_priority_check_does_not_page_started_backlog():
     now = timezone.now()
     crawl = Crawl.objects.create(

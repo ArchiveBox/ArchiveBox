@@ -2902,7 +2902,7 @@ def _first_due_id(queryset, *, newest_first: bool = False):
     return None
 
 
-def _next_queued_crawl_snapshot_id(active_snapshots):
+def _next_snapshot_crawl_id(active_snapshots, *, scoped=False):
     from archivebox.crawls.models import Crawl
 
     # Recovery requeues interrupted snapshots at "now" but leaves their crawl
@@ -2920,24 +2920,32 @@ def _next_queued_crawl_snapshot_id(active_snapshots):
     newest_id = _first_due_id(admissions, newest_first=True)
     if newest_id is None:
         return None
-    newest = active_snapshots.filter(id=newest_id).values("crawl_id", "crawl__status", "retry_at").first()
+    newest = active_snapshots.filter(id=newest_id).values("crawl_id", "retry_at").first()
     if newest is None:
         return None
-    if newest["crawl__status"] == Crawl.StatusChoices.STARTED:
-        # A fresh add may still need its input parsed. Do not hide it behind
-        # older siblings just because it has no Snapshot to compare yet.
-        if (
-            Crawl.objects.filter(
-                status=Crawl.StatusChoices.QUEUED,
-                retry_at__gt=newest["retry_at"],
-                retry_at__lte=timezone.now(),
-            )
-            .exclude(pk__in=owned_crawl_ids())
-            .exists()
-        ):
-            return None
+    # An unparsed submission has only a parent retry_at. Compare it with
+    # both queued and interrupted snapshots, or even a single older retry
+    # queue can starve every new add. A scoped run has no other contender.
+    if not scoped and (
+        Crawl.objects.filter(
+            status=Crawl.StatusChoices.QUEUED,
+            retry_at__gt=newest["retry_at"],
+            retry_at__lte=timezone.now(),
+            snapshot_set__isnull=True,
+        )
+        .exclude(pk__in=owned_crawl_ids())
+        .exists()
+    ):
+        return None
+    return newest["crawl_id"]
+
+
+def _next_queued_crawl_snapshot_id(active_snapshots, *, scoped=False):
+    crawl_id = _next_snapshot_crawl_id(active_snapshots, scoped=scoped)
+    if crawl_id is None:
+        return None
     # Same within-crawl order as CrawlRunner; see _first_due_id.
-    return active_snapshots.filter(crawl_id=newest["crawl_id"]).order_by("depth", "created_at", "pk").values_list("id", flat=True).first()
+    return active_snapshots.filter(crawl_id=crawl_id).order_by("depth", "created_at", "pk").values_list("id", flat=True).first()
 
 
 def _higher_priority_crawl_waiting(crawl_id: str, active_snapshot_ids: list[str]) -> bool:
@@ -2965,17 +2973,13 @@ def _higher_priority_crawl_waiting(crawl_id: str, active_snapshot_ids: list[str]
         crawl__status__in=Crawl.RUNNABLE_STATES,
         status__in=Snapshot.RUNNABLE_STATES,
     ).exclude(id__in=active_snapshot_ids)
-    for queryset, newest_first in (
-        (active_snapshots.filter(crawl__status=Crawl.StatusChoices.QUEUED), True),
-        (Crawl.objects.filter(retry_at__lte=timezone.now(), status=Crawl.StatusChoices.QUEUED), True),
-    ):
-        candidate_id = _first_due_id(queryset, newest_first=newest_first)
-        if candidate_id is not None:
-            if queryset.model is Crawl:
-                return str(candidate_id) != crawl_id
-            next_crawl_id = Snapshot.objects.filter(id=candidate_id).values_list("crawl_id", flat=True).first()
-            return next_crawl_id is not None and str(next_crawl_id) != crawl_id
-    return False
+    candidate_id = _next_snapshot_crawl_id(active_snapshots)
+    if candidate_id is None:
+        candidate_id = _first_due_id(
+            Crawl.objects.filter(retry_at__lte=timezone.now(), status=Crawl.StatusChoices.QUEUED),
+            newest_first=True,
+        )
+    return candidate_id is not None and str(candidate_id) != crawl_id
 
 
 def _run_due_crawl_status(
@@ -3264,7 +3268,7 @@ def run_pending_crawls(
                 # backlog (policy above _first_due_id). Keep this pass order in
                 # sync with _higher_priority_crawl_waiting.
                 if has_due_snapshots and _run_due_snapshot_id(
-                    _next_queued_crawl_snapshot_id(active_snapshots),
+                    _next_queued_crawl_snapshot_id(active_snapshots, scoped=crawl_id is not None),
                     lock_seconds=60,
                     interactive_interrupts=interactive_interrupts,
                     wait_for_resources=not daemon,
