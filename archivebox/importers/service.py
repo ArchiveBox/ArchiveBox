@@ -138,19 +138,20 @@ def _importer_env(source, config):
     from abx_dl.models import PluginEnv
 
     payload = config.model_dump(mode="json")
+    browser_importer = source.plugin == "importers_browser"
     if source.persona is not None:
         from archivebox.storage.inputs import refresh_persona
 
-        # A peer can claim this import immediately after extension sync, before
-        # its background worker refreshes the local files used by the importer.
+        # A peer can claim an import before either background mirror runs.
+        # Browser imports also need the Chrome profile from the same revision.
         with source.persona.lock_runtime_for_crawl():
-            refresh_persona(source.persona)
+            refresh_persona(source.persona, profile=browser_importer)
         payload.update(source.persona.get_derived_config())
         payload.update(
             AUTH_STORAGE_FILE=source.persona.AUTH_STORAGE_FILE,
             COOKIES_FILE=source.persona.COOKIES_FILE,
         )
-    if source.plugin != "importers_browser":
+    if not browser_importer:
         # Only browser importers learn scripts with OpenCode. Preserve the
         # existing config channel without passing its credentials to other tools.
         # Scope OpenAI even before the dedicated capture schema is installed.

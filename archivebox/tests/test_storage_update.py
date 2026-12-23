@@ -1087,6 +1087,9 @@ def test_persona_directory_sync(snapshot, bucket, settings, tmp_path):
 @pytest.mark.django_db(transaction=True)
 def test_chrome_reopens_replicated_persona(snapshot, bucket, settings, tmp_path, browser_runtime, recursive_test_site):
     from playwright.sync_api import sync_playwright
+    from archivebox.config.common import get_config
+    from archivebox.importers.models import ImporterSource
+    from archivebox.importers.service import _importer_env
     from archivebox.personas.models import Persona
     from archivebox.storage.inputs import sync_personas
 
@@ -1115,6 +1118,27 @@ def test_chrome_reopens_replicated_persona(snapshot, bucket, settings, tmp_path,
             browser.close()
     finally:
         persona.cleanup_runtime_for_crawl(crawl)
+
+    # A different peer can claim a browser import before the profile mirror
+    # polls. Open the exact directory the importer passes to browser-open.
+    persona.path.rename(tmp_path / "crawl-peer")
+    source = ImporterSource.objects.create(
+        name="Bookmarks",
+        plugin="importers_browser",
+        feed="x_bookmarks",
+        persona=persona,
+        created_by=crawl.created_by,
+    )
+    env = _importer_env(source, get_config(persona=persona))
+    profile = Path(env["PERSONAS_DIR"]) / env["ACTIVE_PERSONA"] / "chrome_profile"
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch_persistent_context(str(profile), **launch)
+        try:
+            page = browser.new_page()
+            page.goto(origin)
+            assert page.evaluate("localStorage.getItem('replica')") == "preserved"
+        finally:
+            browser.close()
 
 
 @pytest.mark.django_db(transaction=True)
