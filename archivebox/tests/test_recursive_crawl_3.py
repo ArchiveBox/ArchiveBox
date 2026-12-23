@@ -270,12 +270,14 @@ def test_add_archivewebpage_installs_required_chrome_dependency(initialized_arch
             row["name"]: row for row in Binary.objects.order_by("name").values("name", "status", "binprovider", "abspath", "version")
         }
         archive_results = list(
-            ArchiveResult.objects.order_by("plugin", "hook_name").values_list(
+            ArchiveResult.objects.order_by("plugin", "hook_name")
+            .with_files()
+            .values_list(
                 "plugin",
                 "hook_name",
                 "status",
                 "output_str",
-                "output_files",
+                "_file_map",
             ),
         )
         # Read the environment that replay sees, including shared values.

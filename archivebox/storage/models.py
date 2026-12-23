@@ -8,11 +8,21 @@ from archivebox.uuid_compat import CompactUUIDField, uuid7
 from .backends import archive_storage
 
 
+class RegisteredFiles(models.Manager):
+    def get_queryset(self):
+        # Storage workers use the catalog as evidence of publication. A
+        # hook can report a path before its bytes have finished uploading.
+        return super().get_queryset().filter(is_registered=True)
+
+
 class File(models.Model):
+    objects = RegisteredFiles()
+    all_objects = models.Manager()
+    is_registered = models.BooleanField(default=True, db_default=True)
     id = CompactUUIDField(primary_key=True, default=uuid7, editable=False)
     path = models.FileField(storage=archive_storage, max_length=4096)
-    mimetype = models.TextField(blank=True, default="")
-    size = models.PositiveBigIntegerField(default=0)
+    mimetype = models.TextField(blank=True, default="", null=True)
+    size = models.PositiveBigIntegerField(default=0, null=True)
     snapshot = models.ForeignKey("core.Snapshot", on_delete=models.CASCADE, null=True, blank=True)
     archiveresult_id: UUID | None
     archiveresult = models.ForeignKey("core.ArchiveResult", on_delete=models.SET_NULL, null=True, blank=True)
@@ -39,3 +49,42 @@ class File(models.Model):
             if kwargs.get("update_fields") is not None:
                 kwargs["update_fields"] = {*kwargs["update_fields"], "size", "mimetype"}
         super().save(*args, **kwargs)
+
+
+class ArchiveResultFile(models.Model):
+    # Multiple hooks may name the same File differently. Keep only their
+    # original key and per-report attributes here. The physical path, size,
+    # producer and MIME belong to the single File shared by all readers.
+    archiveresult = models.ForeignKey("core.ArchiveResult", on_delete=models.CASCADE, related_name="file_links")
+    file = models.ForeignKey(File, on_delete=models.CASCADE, related_name="result_links")
+    path = models.TextField()
+    metadata = models.JSONField(default=dict)
+
+
+class FileMap(models.Func):
+    """Read a result's reported keys with current file metadata in one query."""
+
+    output_field = models.JSONField()
+
+    @staticmethod
+    def aggregate(connection):
+        # Keep the order from stdout for preview selection, and distinguish
+        # a missing size from a known empty file throughout import and replay.
+        if connection.vendor == "postgresql":
+            return """jsonb_object_agg(link.path, link.metadata ||
+                jsonb_strip_nulls(jsonb_build_object('size', stored.size,
+                    'mimetype', stored.mimetype)) ORDER BY link.id)"""
+        return """json_group_object(link.path, json_patch(link.metadata,
+            json_object('size', stored.size, 'mimetype', stored.mimetype)))"""
+
+    def as_sql(self, compiler, connection, **extra_context):
+        key, params = compiler.compile(self.source_expressions[0])
+        # Strip the SQLite JSON subtype when packing list rows. Otherwise
+        # the outer JSON array would decode every nested file mapping.
+        suffix = " || ''" if connection.vendor == "sqlite" else ""
+        return (
+            f"""(SELECT COALESCE({self.aggregate(connection)}, '{{}}')
+            FROM storage_archiveresultfile link JOIN storage_file stored ON stored.id = link.file_id
+            WHERE link.archiveresult_id = {key}){suffix}""",
+            params,
+        )

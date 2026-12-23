@@ -144,7 +144,9 @@ def register_inventory(snapshot, prefix, sizes, links, claim, live):
     # A prior migration can already have registered every key with stale
     # metadata. Reuse the same result projection for both inserts and repairs.
     results = list(
-        snapshot.archiveresult_set.only("pk", "plugin", "output_files", "output_size", "modified_at", "process_id").order_by(
+        snapshot.archiveresult_set.with_files()
+        .only("pk", "snapshot_id", "plugin", "output_size", "modified_at", "process_id")
+        .order_by(
             F("end_ts").desc(nulls_last=True),
             "-pk",
         ),
@@ -252,7 +254,7 @@ def missing_indexes():
     rows = with_snapshot_paths(sealed_without_lease(Snapshot)).order_by("pk")
     files = File.objects.filter(snapshot_id=OuterRef("pk"))
     indexes = root_indexes(files)
-    outputs = ArchiveResult.objects.filter(snapshot_id=OuterRef("pk"), status="succeeded").exclude(output_files={})
+    outputs = ArchiveResult.objects.filter(snapshot_id=OuterRef("pk"), status="succeeded").filter(file_links__isnull=False)
     rows = rows.annotate(
         has_files=Q(downloaded_at__isnull=False) | Q(output_size__gt=0) | Exists(files) | Exists(outputs),
         manifest=Subquery(indexes.values("path")[:1]),

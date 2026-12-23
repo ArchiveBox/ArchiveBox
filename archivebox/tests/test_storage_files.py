@@ -79,6 +79,11 @@ def test_shared_output_metadata_matches_final_bytes(snapshot, stage):
         output_files={"chrome/frame_loads.json": {"size": size, "mimetype": "application/json"}},
         output_size=size,
     )
+    # Both hooks refer to one growing file even before the seal pass.
+    shared = early.file_links.get().file
+    assert shared.pk == late.file_links.get().file_id
+    assert not shared.is_registered
+    assert "output_files" not in {field.name for field in ArchiveResult._meta.concrete_fields}
     font = root / "responses/latin-normal.woff2"
     font.parent.mkdir(exist_ok=True)
     font.write_bytes((Path(__file__).parents[1] / "templates/static/fonts/open-sans" / font.name).read_bytes())
@@ -387,12 +392,13 @@ def test_backfill_preserves_files_and_is_restartable(snapshot, version):
     def backfill():
         before = set(File.objects.values_list("id", flat=True))
         MigrationExecutor(connection).migrate([("storage", "0001_initial")])
-        MigrationExecutor(connection).migrate([("storage", "0002_register_snapshot_files")])
-        assert set(File.objects.values_list("id", flat=True)) == before
+        state = MigrationExecutor(connection).migrate([("storage", "0002_register_snapshot_files")])
+        old_file = state.apps.get_model("storage", "File")
+        assert set(old_file.objects.values_list("id", flat=True)) == before
         # Run backfill against the installed schema after proving the old
         # registration migration did not walk or replace the local archive.
         executor = MigrationExecutor(connection)
-        executor.migrate(executor.loader.graph.leaf_nodes("storage"))
+        executor.migrate(executor.loader.graph.leaf_nodes())
         assert set(File.objects.values_list("id", flat=True)) == before
         update_storage(selected, "backfill", batch_size=1)
         snapshot.refresh_from_db()

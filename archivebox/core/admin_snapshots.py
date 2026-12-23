@@ -1317,7 +1317,8 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
             return snapshot_preview_metadata_response(request, snapshot, plugin, filename)
         results = (
             snapshot.archiveresult_set.filter(plugin=plugin, status=ArchiveResult.StatusChoices.SUCCEEDED)
-            .only("plugin", "output_files", "output_str")
+            .with_files()
+            .only("plugin", "output_str")
             .order_by("id")
         )
         from archivebox.plugins.discovery import get_screenshot_filenames
@@ -1441,7 +1442,7 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
                 "tags",
                 Prefetch(
                     "archiveresult_set",
-                    queryset=ArchiveResult.objects.only(
+                    queryset=ArchiveResult.objects.with_files().only(
                         "id",
                         "snapshot_id",
                         "modified_at",
@@ -1449,7 +1450,6 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
                         "status",
                         "output_size",
                         "output_str",
-                        "output_files",
                     ),
                 ),
             ]

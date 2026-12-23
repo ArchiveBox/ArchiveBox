@@ -2,6 +2,7 @@ from typing import Any
 from pathlib import Path
 
 import pytest
+from django.db.models import F
 
 from archivebox.core.models import ArchiveResult, Snapshot
 from archivebox.crawls.models import Crawl
@@ -23,7 +24,8 @@ def _crawl_state(cwd: Path, crawl_id: str) -> dict[str, Any]:
         results = list(
             ArchiveResult.objects.filter(snapshot__crawl=crawl)
             .order_by("snapshot__url", "plugin", "hook_name")
-            .values("snapshot__url", "plugin", "hook_name", "status", "output_files", "output_size"),
+            .with_files()
+            .values("snapshot__url", "plugin", "hook_name", "status", "output_size", output_files=F("_file_map")),
         )
         return {
             "status": crawl.status,

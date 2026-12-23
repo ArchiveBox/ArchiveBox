@@ -1030,6 +1030,7 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
     def _crawl_output_size_from_results(self) -> int:
         from itertools import groupby
 
+        from archivebox.storage.models import FileMap
         from archivebox.core.models import ArchiveResult, Snapshot
 
         # Active captures add per-hook deltas before their manifests have
@@ -1058,7 +1059,7 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
                 "result__pk",
                 "result__modified_at",
                 "result__plugin",
-                "result__output_files",
+                FileMap("result__pk"),
                 "result__output_size",
             )
             .order_by("unreconciled__pk", "result__pk")

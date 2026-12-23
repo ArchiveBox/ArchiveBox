@@ -1726,9 +1726,9 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         # only after filesystem work and the bounded File batches finish.
         with sqlite_immediate_transaction_mode(using):
             total, counts = super().delete(using=using, keep_parents=keep_parents)
-        if removed:
-            counts["storage.File"] = counts.get("storage.File", 0) + removed
-        return total + removed, counts
+        for label, number in removed.items():
+            counts[label] = counts.get(label, 0) + number
+        return total + sum(removed.values()), counts
 
     @classmethod
     def delete_requested(cls, *, batch_size=100, drain: bool = False, requested_after: datetime | None = None):
@@ -1992,8 +1992,10 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
                 hook_name=self.BROWSER_EXTENSION_UPLOAD_HOOK_NAME,
                 output_size__gt=0,
             )
-            .exclude(output_files={})
-            .only("id", "output_files")
+            .filter(file_links__isnull=False)
+            .distinct()
+            .with_files()
+            .only("id")
         )
         for result in upload_results:
             if ArchiveResult.output_files_upload_complete(result.output_files or {}):
@@ -2472,7 +2474,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         hydrated = 0
         # Files may live on slow remote storage: finish the bounded read before
         # inspecting outputs or writing their metadata back to the database.
-        for result in cast(ArchiveResultQuerySet, self.archiveresult_set.filter(output_files={}).order_by("pk")).paged_iterator():
+        for result in cast(ArchiveResultQuerySet, self.archiveresult_set.filter(file_links__isnull=True).order_by("pk")).paged_iterator():
             hydrated += int(result.update_output_metadata_from_filesystem(snapshot_dir=snapshot_dir))
         return hydrated
 
@@ -2920,11 +2922,9 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             "crawl": catchall_crawl,
         }
         if data.get("id"):
-            # An imported object must compare equal to the same row after a
-            # reload, including in sets of live IDs during publication.
-            snapshot_kwargs["id"] = compact_uuid(data["id"])
+            snapshot_kwargs["id"] = data["id"]
         if preserve_identity:
-            snapshot_kwargs.update({key: data[key] for key in ("depth", "config", "notes") if key in data})
+            snapshot_kwargs.update({key: data[key] for key in ("id", "depth", "config", "notes") if key in data})
         if data.get("downloaded_at"):
             snapshot_kwargs["downloaded_at"] = parse_date(data["downloaded_at"])
         try:
@@ -3226,7 +3226,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
                 )
 
             archiveresult = ArchiveResult.objects.create(
-                **({"id": compact_uuid(result_data["id"])} if preserve_identity else {}),
+                **({"id": result_data["id"]} if preserve_identity else {}),
                 snapshot=self,
                 plugin=plugin,
                 hook_name=hook_name,
@@ -3301,7 +3301,8 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
 
         # Sealing reads every hook, but the JSONL records only include execution metadata.
         archive_results = list(
-            self.archiveresult_set.select_related("process__binary")
+            self.archiveresult_set.with_files()
+            .select_related("process__binary")
             .defer("process__env", "process__stdout", "process__stderr")
             .order_by("start_ts"),
         )
@@ -3686,11 +3687,14 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         if archive_results is None:
             archive_results = self.__dict__.get("_prefetched_objects_cache", {}).get("archiveresult_set")
         if archive_results is None:
-            archive_results = self.archiveresult_set.filter(plugin__in=result_names, status=ArchiveResult.StatusChoices.SUCCEEDED).only(
-                "plugin",
-                "status",
-                "output_str",
-                "output_files",
+            archive_results = (
+                self.archiveresult_set.with_files()
+                .filter(plugin__in=result_names, status=ArchiveResult.StatusChoices.SUCCEEDED)
+                .only(
+                    "plugin",
+                    "status",
+                    "output_str",
+                )
             )
 
         if get_screenshot_filenames(plugin):
@@ -4760,7 +4764,6 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
 
     def latest_outputs(self, status: str | None = None) -> dict[str, Any]:
         """Get the latest output that each plugin produced"""
-        from django.db.models import Q
 
         from archivebox.plugins.discovery import get_plugins
 
@@ -4769,8 +4772,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             results = self.archiveresult_set.filter(plugin=plugin)
             if status is not None:
                 results = results.filter(status=status)
-            # Filter for results with output_files or output_str
-            results = results.filter(Q(output_files__isnull=False) | ~Q(output_str="")).order_by("-start_ts")
+            results = results.with_files().order_by("-start_ts")
             result = results.first()
             # Return embed_path() for backwards compatibility
             latest[plugin] = result.embed_path() if result else None
@@ -4815,7 +4817,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         hashes_index = filesystem_index if filesystem_index is not None else (self.hashes_index if include_filesystem_fallback else {})
         if snap_dir is not None and not hashes_index and filesystem_index is None:
             hashes_index = ArchiveResult._scan_output_file_map(snap_dir)
-        results = archive_results if archive_results is not None else self.archiveresult_set.all().order_by("start_ts")
+        results = archive_results if archive_results is not None else self.archiveresult_set.with_files().order_by("start_ts")
         for result in results:
             output_file_map = result.output_file_map()
             embed_path = result.embed_path_db(output_file_map=output_file_map)
@@ -5027,7 +5029,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         runtime_config = get_request_config(request) if request is not None else get_config()
         self._runtime_config = runtime_config
         snapshot_permissions = get_snapshot_permissions(self)
-        archive_results = list(self.archiveresult_set.all().order_by("start_ts"))
+        archive_results = list(self.archiveresult_set.with_files().order_by("start_ts"))
         # WHY: cards, sizes and folder links share these freshly loaded rows.
         # Normalize once per render, as list views do, without caching live
         # runner-owned results or keeping metadata across subsequent renders.
@@ -5359,7 +5361,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         ArchiveResult = self.archiveresult_set.model
         failed_items: list[dict[str, object]] = []
         seen_failed: set[str] = set()
-        results = archive_results if archive_results is not None else self.archiveresult_set.all().order_by("start_ts")
+        results = archive_results if archive_results is not None else self.archiveresult_set.with_files().order_by("start_ts")
         for result in results:
             if result.status != ArchiveResult.StatusChoices.FAILED:
                 continue
@@ -5384,9 +5386,28 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
 
 
 class ArchiveResultQuerySet(PagedQuerySet):
+    def with_files(self):
+        from archivebox.storage.models import FileMap
+
+        return self.annotate(_file_map=FileMap("pk"))
+
     def update(self, **kwargs):
         from archivebox.api.webhook_events import track_lifecycle_update
         from archivebox.api.webhook_membership import track_membership
+
+        if "output_files" in kwargs:
+            from archivebox.storage.inventory import record_files
+            from archivebox.misc.db import sqlite_immediate_transaction_mode
+
+            files = kwargs.pop("output_files")
+            with sqlite_immediate_transaction_mode(self.db), transaction.atomic(using=self.db):
+                results = list(self.select_related("snapshot__crawl__created_by").select_for_update())
+                count = self.update(**kwargs) if kwargs else len(results)
+                if count:
+                    for result in results:
+                        result.output_files = files
+                    record_files(results, self.db)
+                return count
 
         with track_lifecycle_update(self, kwargs), track_membership(lambda: self.values_list("snapshot_id", flat=True)):
             return super().update(**kwargs)
@@ -5396,7 +5417,16 @@ class ArchiveResultQuerySet(PagedQuerySet):
 
         objs = list(objs)
         with track_membership(lambda: [obj.snapshot_id for obj in objs]):
-            return super().bulk_create(objs, *args, **kwargs)
+            reports = [obj for obj in objs if getattr(obj, "_pending_files", None)]
+            if not reports:
+                return super().bulk_create(objs, *args, **kwargs)
+            from archivebox.storage.inventory import record_files
+            from archivebox.misc.db import sqlite_immediate_transaction_mode
+
+            with sqlite_immediate_transaction_mode(self.db), transaction.atomic(using=self.db):
+                created = super().bulk_create(objs, *args, **kwargs)
+                record_files(reports, self.db, creating=True)
+                return created
 
 
 class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
@@ -5582,7 +5612,28 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
     # New output fields (replacing old 'output' field)
     output_str = models.TextField(blank=True, default="", help_text="Human-readable output summary")
     output_json = models.JSONField(null=True, blank=True, default=None, help_text="Structured metadata (headers, redirects, etc.)")
-    output_files = models.JSONField(default=dict, help_text="Dict of {relative_path: {metadata}}")
+
+    @property
+    def output_files(self):
+        # JSONL, older plugins and the REST API exchange a path mapping.
+        # Materialize it only at those boundaries or for an explicit read.
+        if "_pending_files" in self.__dict__:
+            return self._pending_files
+        if "_file_map" not in self.__dict__:
+            if self._state.adding:
+                return {}
+            self._file_map = type(self).objects.using(self._state.db).with_files().values_list("_file_map", flat=True).get(pk=self.pk)
+        return self._file_map
+
+    @output_files.setter
+    def output_files(self, value):
+        self._pending_files = value if isinstance(value, dict) else self._normalize_output_files(value)
+
+    def refresh_from_db(self, *args, **kwargs):
+        self.__dict__.pop("_file_map", None)
+        self.__dict__.pop("_pending_files", None)
+        return super().refresh_from_db(*args, **kwargs)
+
     output_size = models.BigIntegerField(default=0, help_text="Total bytes of all output files")
     output_mimetypes = models.CharField(max_length=512, blank=True, default="", help_text="CSV of mimetypes sorted by size")
 
@@ -5776,8 +5827,28 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
         # Call the Django Model.save() directly instead
         from archivebox.api.webhook_events import check_hook_subscriptions
 
-        with check_hook_subscriptions(self, update_fields, kwargs.get("using") or self._state.db, subscribed=hook_subscribed):
-            models.Model.save(self, *args, **kwargs)
+        using = kwargs.get("using") or self._state.db or "default"
+        write_files = "_pending_files" in self.__dict__ and (update_fields is None or "output_files" in update_fields)
+        if update_fields is not None and "output_files" in update_fields:
+            kwargs["update_fields"] = set(update_fields) - {"output_files"}
+        if is_new and write_files and not self._pending_files:
+            self.__dict__.pop("_pending_files")
+            write_files = False
+        from archivebox.misc.db import sqlite_immediate_transaction_mode
+
+        # A subscription check may read before the first write. Reserve
+        # SQLite's writer up front to avoid upgrading a stale read snapshot
+        # when another parallel capture commits between the two statements.
+        with (
+            sqlite_immediate_transaction_mode(using) if write_files else nullcontext(),
+            transaction.atomic(using=using) if write_files else nullcontext(),
+        ):
+            with check_hook_subscriptions(self, update_fields, using, subscribed=hook_subscribed):
+                models.Model.save(self, *args, **kwargs)
+            if write_files:
+                from archivebox.storage.inventory import record_files
+
+                record_files([self], using, creating=is_new)
         if refresh_snapshot_size:
             current_snapshot_id = self.snapshot_id
             snapshot_ids = {snapshot_id for snapshot_id in (old_snapshot_id, current_snapshot_id) if snapshot_id}
@@ -5806,7 +5877,7 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
                     )
 
     def safe_update(self, update_fields: Mapping[str, Any], *, refresh: bool = True) -> bool:
-        """Compare-and-swap one loaded ArchiveResult without opening a transaction."""
+        """Compare-and-swap one loaded ArchiveResult and its reported links."""
         expected_modified_at = self.modified_at
         previous_output_size = int(self.output_size or 0)
         values = dict(update_fields)
@@ -5815,6 +5886,8 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
         if updated == 1:
             for field, value in values.items():
                 setattr(self, field, value)
+            self.__dict__.pop("_pending_files", None)
+            self.__dict__.pop("_file_map", None)
             if "output_size" in values:
                 size_delta = int(values["output_size"] or 0) - previous_output_size
                 if size_delta:
@@ -5919,12 +5992,15 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
     @staticmethod
     def refresh_snapshot_output_sizes(snapshot_ids, *, snapshot_dir=None):
         for snapshot_id in snapshot_ids:
-            results = ArchiveResult.objects.filter(snapshot_id=snapshot_id).only(
-                "id",
-                "modified_at",
-                "plugin",
-                "output_files",
-                "output_size",
+            results = (
+                ArchiveResult.objects.filter(snapshot_id=snapshot_id)
+                .with_files()
+                .only(
+                    "id",
+                    "modified_at",
+                    "plugin",
+                    "output_size",
+                )
             )
             if snapshot_dir is not None:
                 from archivebox.storage.inventory import reconcile_result_files

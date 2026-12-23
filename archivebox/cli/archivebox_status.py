@@ -25,7 +25,7 @@ def status(out_dir: Path = CONSTANTS.DATA_DIR) -> None:
     from django.contrib.auth import get_user_model
     from django.db.models import Sum
     from django.db.models.functions import Coalesce
-    from archivebox.core.models import ArchiveResult, Snapshot
+    from archivebox.core.models import Snapshot
     from archivebox.misc.checks import migration_notice
 
     config = get_config()
@@ -91,7 +91,9 @@ def status(out_dir: Path = CONSTANTS.DATA_DIR) -> None:
         num_bytes = snapshots_qs.aggregate(total=Coalesce(Sum("output_size"), 0))["total"] or 0
         num_dirs = 0
         if not remote:
-            num_files = ArchiveResult.objects.exclude(output_files__in=["", "{}"]).count()
+            from archivebox.storage.models import File
+
+            num_files = File.objects.count()
     size = printable_filesize(num_bytes)
     if do_precise_fs_scan:
         print(f"    Size: {size} across {num_files} files in {num_dirs} directories")

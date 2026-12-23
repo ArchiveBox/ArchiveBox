@@ -3,7 +3,7 @@
 from archivebox.tests import profile_stats, require
 import pytest
 from django.db import connection
-from django.db.models import prefetch_related_objects
+from django.db.models import Prefetch, prefetch_related_objects
 from django.template import Context, Template
 from django.test.utils import CaptureQueriesContext
 from django.utils.html import escapejs
@@ -70,7 +70,7 @@ def test_snapshot_results_reuses_selected_manifests_across_template_loops(snapsh
             output_files={f"{plugin}/asset-{index}.html": {"size": index, "mimetype": "text/html"} for index in range(128)},
         )
     if prefetched:
-        prefetch_related_objects([snapshot], "archiveresult_set")
+        prefetch_related_objects([snapshot], Prefetch("archiveresult_set", queryset=ArchiveResult.objects.with_files()))
     card = Template(
         "{% load core_tags %}"
         "{% snapshot_results snapshot 'responses, liteparse' as captures %}"
@@ -85,7 +85,7 @@ def test_snapshot_results_reuses_selected_manifests_across_template_loops(snapsh
     assert len(queries) == (0 if prefetched else 1), [query["sql"] for query in queries]
     if not prefetched:
         selected_columns = queries[0]["sql"].split(" FROM ")[0]
-        assert '"output_files"' in selected_columns
+        assert "link.metadata" in selected_columns
         assert '"output_str"' not in selected_columns
         assert '"config"' not in selected_columns
         assert '"status"' not in selected_columns
@@ -144,7 +144,9 @@ def test_plugin_cards_query_only_their_source_manifests(snapshot, plugin):
         )
     with CaptureQueriesContext(connection) as queries:
         rendered = render_plugin_card_document(Context({}), results[plugin])
-    manifest_queries = [query["sql"] for query in queries if '"core_archiveresult"' in query["sql"] and '"output_files"' in query["sql"]]
+    manifest_queries = [
+        query["sql"] for query in queries if '"core_archiveresult"' in query["sql"] and "storage_archiveresultfile" in query["sql"]
+    ]
     assert len(manifest_queries) == 1, manifest_queries
     assert '"plugin" IN (' in manifest_queries[0]
     columns = manifest_queries[0].split(" FROM ")[0]

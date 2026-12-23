@@ -468,7 +468,8 @@ def test_cli_recursive_crawl_processes_discovered_html_urls(initialized_archive,
         archive_results = list(
             ArchiveResult.objects.select_related("snapshot")
             .order_by("snapshot__depth", "snapshot__url", "plugin")
-            .values_list("snapshot__url", "plugin", "status", "output_files"),
+            .with_files()
+            .values_list("snapshot__url", "plugin", "status", "_file_map"),
         )
 
     assert crawl is not None

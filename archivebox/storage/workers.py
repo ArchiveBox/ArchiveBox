@@ -173,7 +173,7 @@ def rerun_outputs(snapshot, started, prefix, *, overwrite=False):
     # and wrote an empty index, or Chrome changed a file after its tab hook.
     # A targeted extraction may replace only its successful hook outputs.
     finished = snapshot.downloaded_at.timestamp() if snapshot.downloaded_at else 0
-    results = snapshot.archiveresult_set.filter(start_ts__isnull=False, end_ts__isnull=False).order_by("end_ts")
+    results = snapshot.archiveresult_set.with_files().filter(start_ts__isnull=False, end_ts__isnull=False).order_by("end_ts")
     results = results.filter(status__in=["succeeded", "failed", "noresults"] if overwrite else ["succeeded"])
     outputs = {}
     for result in results:

@@ -15,6 +15,7 @@ from archivebox.config.common import get_config
 from archivebox.storage.backends import archive_storage, restore_snapshot
 from archivebox.core.models import ArchiveResult, Snapshot
 from django.template.defaultfilters import filesizeformat
+from django.db.models import Prefetch
 from abx_plugins.plugins.base.html import Resources
 from archivebox.plugins.discovery import (
     get_file_preview_providers,
@@ -258,10 +259,13 @@ def write_static_site(destination, snapshots, *, title, progress, max_bytes=0, p
 
     # The collection index and details are the same renderers used by the CLI
     # and live snapshot UI; only their destination and relative URLs differ.
-    queryset = Snapshot.objects.filter(pk__in=archive_paths).select_related("crawl__created_by").prefetch_related("archiveresult_set")
+    queryset = (
+        Snapshot.objects.filter(pk__in=archive_paths)
+        .select_related("crawl__created_by")
+        .prefetch_related("tags", Prefetch("archiveresult_set", queryset=ArchiveResult.objects.with_files()))
+    )
     if public_only:
         queryset = queryset.filter(permissions="public")
-    queryset = queryset.prefetch_related("tags")
     (destination / "index.html").write_text(
         queryset.to_html(
             out_dir=destination,
@@ -383,7 +387,11 @@ def export_snapshots_to_directory(
             selected = (
                 queryset.filter(pk__in=snapshot_ids[offset : offset + 100]) if snapshot_ids is not None else queryset[offset : offset + 100]
             )
-            batch = list(selected.select_related("crawl__created_by").prefetch_related("archiveresult_set"))
+            batch = list(
+                selected.select_related("crawl__created_by").prefetch_related(
+                    Prefetch("archiveresult_set", queryset=ArchiveResult.objects.with_files()),
+                ),
+            )
             if snapshot_ids is not None and len(batch) != len(snapshot_ids[offset : offset + 100]):
                 raise ValueError("The selected snapshots changed. Start a new export.")
             if not batch:
