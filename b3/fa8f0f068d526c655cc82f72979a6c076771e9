@@ -1,0 +1,19 @@
+archivebox/crawls/algorithm_urls_all_at_once.py
+  s_3edee46b0f31d6::t_22b8a6e77d1411 73-78,81-82
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "b3fa8f0f068d526c655cc82f72979a6c076771e9",
+  "prompts": {},
+  "sessions": {
+    "s_3edee46b0f31d6": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28380-f9c0-78b0-892c-7fe6b1158a07",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
