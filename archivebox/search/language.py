@@ -634,11 +634,20 @@ FILETYPE_EXTENSIONS = {
 
 
 def article_results():
-    # Both extractors save the reader document and its plain text. A styled
+    from archivebox.plugins.discovery import get_snapshot_role_names
+    from archivebox.plugins.output_groups import output_group_for_plugin
+
+    providers = get_snapshot_role_names("article")
+    if not providers:
+        # Catalogs predating the article role expose the two readers as the
+        # first two HTML replay providers in the Article text stack.
+        providers = tuple(name for name in get_snapshot_role_names("html_replay") if output_group_for_plugin(name) == "article_text")[:2]
+
+    # Article providers save the reader document and its plain text. A styled
     # HTML shell, embedded images or metadata can be large even for a login
     # prompt. Require 500 bytes of extracted text on the same successful row.
     return ArchiveResult.objects.filter(
-        plugin__in=("readability", "defuddle"),
+        plugin__in=providers,
         status=ArchiveResult.StatusChoices.SUCCEEDED,
         # JSON strings and SQLite's JSON null sort above numbers. Limit both
         # bounds to file sizes so unknown sizes cannot count as article text.

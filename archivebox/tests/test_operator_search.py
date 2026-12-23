@@ -213,11 +213,20 @@ def test_filetype_matches_literal_substrings_of_the_final_extension(crawl):
 
 def test_filetype_article_requires_html_and_substantial_text_from_one_successful_extractor(crawl, django_assert_num_queries):
     from archivebox.core.list_results_util import snapshot_articles
+    from archivebox.plugins.discovery import get_plugin_catalog
 
     both = Snapshot.objects.create(crawl=crawl, url="https://www.w3.org/TR/WCAG22/")
     fallback = Snapshot.objects.create(crawl=crawl, url="https://www.w3.org/TR/WCAG21/")
     other = Snapshot.objects.create(crawl=crawl, url="https://www.w3.org/TR/WCAG20/")
     failed = Snapshot.objects.create(crawl=crawl, url="https://www.w3.org/TR/WCAG10/")
+    wiki = Snapshot.objects.create(crawl=crawl, url="https://en.wikipedia.org/wiki/Web_archiving")
+    ArchiveResult.objects.create(
+        snapshot=wiki,
+        plugin="mediawiki",
+        status="succeeded",
+        output_str="mediawiki/mediawiki.json",
+        output_files={"mediawiki.json": {"size": 2200}, "content.html": {"size": 2010}, "content.txt": {"size": 1500}},
+    )
     for snapshot, plugin, status, html, text in (
         (both, "defuddle", "succeeded", 9000, 5200),
         (both, "readability", "succeeded", 3000, 500),
@@ -236,17 +245,22 @@ def test_filetype_article_requires_html_and_substantial_text_from_one_successful
             output_str=f"{plugin}/content.html",
             output_files={"content.html": {"size": html}, "content.txt": {"size": text}},
         )
-    scope = Snapshot.objects.filter(pk__in=[both.pk, fallback.pk, other.pk, failed.pk])
-    for query, expected in (("filetype:article", {both.pk, fallback.pk}), ("~filetype:article", {other.pk, failed.pk})):
+    scope = Snapshot.objects.filter(pk__in=[both.pk, fallback.pk, other.pk, failed.pk, wiki.pk])
+    # An archive may contain results from a provider that isn't installed.
+    # Its files alone cannot make it a selectable article renderer.
+    readers = {both.pk: "readability/content.html", fallback.pk: "defuddle/content.html"}
+    rejected = {other.pk, failed.pk}
+    if "mediawiki" in get_plugin_catalog():
+        readers[wiki.pk] = "mediawiki/mediawiki.json"
+    else:
+        rejected.add(wiki.pk)
+    for query, expected in (("filetype:article", set(readers)), ("~filetype:article", rejected)):
         search = SnapshotSearch(scope, query)
         assert set(search.queryset().values_list("pk", flat=True)) == expected
         assert set(search.stream()) == expected
     with django_assert_num_queries(1):
-        articles = snapshot_articles([both, fallback, other, failed])
-        assert {pk: result.embed_path() for pk, result in articles.items()} == {
-            both.pk: "readability/content.html",
-            fallback.pk: "defuddle/content.html",
-        }
+        articles = snapshot_articles([both, fallback, other, failed, wiki])
+        assert {pk: result.embed_path() for pk, result in articles.items()} == readers
 
 
 def test_filetype_video_matches_video_outputs_across_plugins(crawl, django_assert_num_queries):

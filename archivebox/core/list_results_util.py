@@ -299,7 +299,7 @@ def snapshot_articles(snapshots):
     from archivebox.search.language import article_results
 
     # Reuse the search predicate even when the user edits the default query.
-    # Fetch only these two plugins, never the potentially large web manifests.
+    # Fetch only article providers, never the potentially large web manifests.
     results = (
         article_results()
         .filter(snapshot_id__in=[obj.pk for obj in snapshots])
