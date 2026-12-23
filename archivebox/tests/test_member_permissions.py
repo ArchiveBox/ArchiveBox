@@ -1,3 +1,5 @@
+import secrets
+
 import pytest
 from django.contrib.auth.models import Permission, User
 from django.test import Client
@@ -201,7 +203,8 @@ def test_restricted_keys_intersect_grants_and_ownership(member, admin_user):
 def test_sharing_changes_read_scope_without_transferring_ownership(member, library):
     from django.contrib.auth.models import Group
 
-    owner = User.objects.create_user("grace", password="owner-54283")
+    password = secrets.token_urlsafe(24)
+    owner = User.objects.create_user("grace", password=password)
     grant(owner, "core.view_snapshot", "core.change_snapshot")
     team = Group.objects.create(name="Historians")
     team.permissions.add(*owner.user_permissions.all())
@@ -209,7 +212,7 @@ def test_sharing_changes_read_scope_without_transferring_ownership(member, libra
     own = capture(owner, "https://www.computerhistory.org/")
     url = f"/public/snapshot/{own.pk}/"
     editor = Client(HTTP_HOST=ADMIN_TEST_HOST)
-    assert editor.login(username=owner.username, password="owner-54283")
+    assert editor.login(username=owner.username, password=password)
     data = {"permissions": "private", "action": "save", "shared_with": member.username, "shared_with_groups": [team.pk]}
     assert editor.post(url, data).status_code == 302
     assert library.get("/public/").context["object_list"] == [own]
