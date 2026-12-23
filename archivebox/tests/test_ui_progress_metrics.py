@@ -51,7 +51,7 @@ def test_metrics_scope_finished_attempts_and_cached_read_only_access(admin_user,
     assert other_snapshot.modified_at >= now
 
     summary = await_metrics(admin_user)
-    assert summary["throughput"] == {"last_hour": 3, "last_30_minutes": 2}
+    assert summary["throughput"] == {"successful": 0, "last_hour": 3, "last_30_minutes": 2}
     system = summary["system"]
     assert system["cpu_count"] > 0
     assert len(system["load_avg"]) == 3
@@ -61,10 +61,10 @@ def test_metrics_scope_finished_attempts_and_cached_read_only_access(admin_user,
     from archivebox.progressmonitor.metrics import system_metrics_path
 
     assert json.loads(system_metrics_path().read_text()) == system
-    assert await_metrics(admin_user, crawl_id=str(crawl.pk))["throughput"] == {"last_hour": 2, "last_30_minutes": 1}
-    assert await_metrics(admin_user, snapshot_id=str(snapshot.pk))["throughput"] == {"last_hour": 1, "last_30_minutes": 1}
-    assert await_metrics(other)["throughput"] == {"last_hour": 1, "last_30_minutes": 1}
-    assert await_metrics(other, crawl_id=str(crawl.pk))["throughput"] == {"last_hour": 0, "last_30_minutes": 0}
+    assert await_metrics(admin_user, crawl_id=str(crawl.pk))["throughput"] == {"successful": 0, "last_hour": 2, "last_30_minutes": 1}
+    assert await_metrics(admin_user, snapshot_id=str(snapshot.pk))["throughput"] == {"successful": 0, "last_hour": 1, "last_30_minutes": 1}
+    assert await_metrics(other)["throughput"] == {"successful": 0, "last_hour": 1, "last_30_minutes": 1}
+    assert await_metrics(other, crawl_id=str(crawl.pk))["throughput"] == {"successful": 0, "last_hour": 0, "last_30_minutes": 0}
 
     with CaptureQueriesContext(connection) as queries:
         started = time.process_time()
@@ -75,7 +75,7 @@ def test_metrics_scope_finished_attempts_and_cached_read_only_access(admin_user,
     Snapshot.objects.filter(pk=snapshot.pk).update(status="queued", downloaded_at=None)
     assert progress_metrics(admin_user) == summary
     cache.clear()
-    assert await_metrics(admin_user)["throughput"] == {"last_hour": 2, "last_30_minutes": 1}
+    assert await_metrics(admin_user)["throughput"] == {"successful": 0, "last_hour": 2, "last_30_minutes": 1}
 
 
 def test_progress_uses_frozen_plugin_selection_without_worker_cache(client, admin_user, crawl, snapshot):
@@ -132,7 +132,7 @@ def test_navigation_failures_count_pages_once(admin_user, snapshot):
         )
     cache.clear()
     rate = await_metrics(admin_user, snapshot_id=str(snapshot.pk))["throughput"]
-    assert rate == {"last_hour": 1, "last_30_minutes": 1, "navigation_failures": 1}
+    assert rate == {"successful": 0, "last_hour": 1, "last_30_minutes": 1, "navigation_failures": 1}
 
 
 def test_live_system_stats_reads_real_counters_without_database(tmp_path):
@@ -425,7 +425,27 @@ def test_queue_eta_from_real_completion_rate(admin_user, crawl, live_server, bro
             status="running",
             started_at=now,
         )
-    # Navigation failures remain in the rolling sample after the queue drains.
+    # An error page can still save HTML. Several successful outputs on one
+    # page count once, and the failed loads only advance the queue ETA.
+    ArchiveResult.objects.bulk_create(
+        [
+            ArchiveResult(
+                snapshot=row,
+                plugin=plugin,
+                hook_name=f"on_Snapshot__{hook}",
+                status="succeeded",
+                output_size=size,
+                start_ts=row.downloaded_at,
+                end_ts=row.downloaded_at,
+            )
+            for i, row in enumerate(snapshots[:completed])
+            for plugin, hook, size in [
+                ("singlefile", "50_singlefile", 8192),
+                ("dom", "51_dom", 500),
+                *([("chrome", "30_chrome_navigate", 0)] if i >= 2 else []),
+            ]
+        ],
+    )
     for snapshot in snapshots[: min(completed, 2)]:
         ArchiveResult.objects.create(
             snapshot=snapshot,
@@ -436,7 +456,10 @@ def test_queue_eta_from_real_completion_rate(admin_user, crawl, live_server, bro
             end_ts=snapshot.downloaded_at,
         )
     cache.clear()
-    assert await_metrics(admin_user)["throughput"]["last_hour"] == completed
+    throughput = await_metrics(admin_user)["throughput"]
+    assert throughput["last_hour"] == completed
+    successful = max(0, completed - 2)
+    assert throughput["successful"] == successful
     port = urlsplit(live_server.url).port
     machine = Machine.current()
     machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
@@ -457,8 +480,8 @@ def test_queue_eta_from_real_completion_rate(admin_user, crawl, live_server, bro
             expect(page.locator("#orchestrator-text")).to_have_text(label)
             rate = page.locator("#metric-throughput")
             expect(rate).to_be_visible()
-            if active and completed:
-                expect(rate).to_have_text(f"{completed} URLs/hr ~{round(3600 / completed)}s/URL")
+            if active and successful:
+                expect(rate).to_have_text(f"{successful} URLs/hr ~{int(3600 / successful + 0.5)}s/URL")
             else:
                 expect(rate).to_have_text("0 URLs/hr")
             if completed:

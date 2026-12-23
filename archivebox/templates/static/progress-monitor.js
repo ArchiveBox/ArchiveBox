@@ -371,7 +371,7 @@
 
     function useScreenshots() {
         // Prefer saved screenshots on busy collections as soon as available.
-        const rate = latestMetrics?.throughput?.last_hour;
+        const rate = latestMetrics?.throughput?.successful;
         return rate == null || rate >= 3600 / 30;
     }
 
@@ -1134,11 +1134,11 @@
         const rate = metrics?.throughput;
         // Keep the rolling hour for the tooltip and queue ETA even when idle.
         document.getElementById('metric-throughput').hidden = !rate;
-        const hourly = idle ? 0 : rate?.last_hour;
+        const hourly = idle ? 0 : rate?.successful;
         const seconds = 3600 / hourly;
         const interval = seconds >= 1 ? Math.round(seconds) : seconds < 0.1 ? '<0.1' : shortNumber(seconds);
-        metricBadge('throughput', rate ? `${hourly} URLs/hr${hourly ? ` ~${interval}s/URL` : ''}` : 'URLs/hr —',
-            rate ? `Last hour · ${rate.last_hour} attempts, ${rate.navigation_failures || 0} Chrome navigation failures. Last 30 minutes · ${rate.last_30_minutes} attempts. ${sampled(metrics.sampled_at)}` : sampled(null), stale, [metrics?.sampled_at]);
+        metricBadge('throughput', hourly != null ? `${hourly} URLs/hr${hourly ? ` ~${interval}s/URL` : ''}` : 'URLs/hr —',
+            rate ? `Last hour · ${rate.successful} URLs saved, ${rate.last_hour} attempts, ${rate.navigation_failures || 0} Chrome navigation failures. Last 30 minutes · ${rate.last_30_minutes} attempts. ${sampled(metrics.sampled_at)}` : sampled(null), stale, [metrics?.sampled_at]);
         const nodes = !stale && metrics?.nodes;
         nodeBadge?.toggleAttribute('hidden', !nodes);
         if (nodes) metricBadge('nodes', nodes.label, nodes.title, nodes.warning);

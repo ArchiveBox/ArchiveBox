@@ -150,48 +150,35 @@ class ProcessService(BaseService):
         started_at = parse_event_datetime(event.start_ts)
         if started_at is None:
             raise ValueError("ProcessStartedEvent.start_ts is required")
-        if event.pid:
-            process_query = Process.objects.filter(machine=iface.machine, pid=event.pid, started_at=started_at)
-        else:
-            process_query = Process.objects.filter(
-                machine=iface.machine,
-                process_type=process_type,
-                worker_type=worker_type,
-                pwd=event.output_dir,
-                started_at=started_at,
-            )
-        process = await process_query.order_by("-modified_at").afirst()
         process_env = normalize_process_env(event.env)
         # Only the host executor can identify these files; never trust child env.
         process_env[PROCESS_STDOUT_FILE_KEY] = str(event.stdout_file)
         process_env[PROCESS_STDERR_FILE_KEY] = str(event.stderr_file)
-        if process is None:
-            # Every hook start lands here. Insert the row complete, binary
-            # included, rather than inserting it and then rewriting every
-            # column again: the runner's single DB thread is shared by all
-            # concurrent hooks' starts, results and completions.
-            process = Process(
-                machine=iface.machine,
-                iface=iface,
-                parent_id=owner.id,
-                process_type=process_type,
-                worker_type=worker_type,
-                pwd=event.output_dir,
-                cmd=[event.hook_path, *event.hook_args],
-                env=process_env,
-                timeout=event.timeout,
-                pid=event.pid or None,
-                url=event.url or None,
-                started_at=started_at,
-                status=Process.StatusChoices.RUNNING,
-                retry_at=None,
-            )
-            await sync_to_async(process.hydrate_binary_from_context, thread_sensitive=True)(
-                plugin_name=event.plugin_name,
-                hook_path=event.hook_path,
-            )
-            await process.asave(force_insert=True)
+        process = Process(
+            machine=iface.machine,
+            iface=iface,
+            parent_id=owner.id,
+            process_type=process_type,
+            worker_type=worker_type,
+            pwd=event.output_dir,
+            cmd=[event.hook_path, *event.hook_args],
+            env=process_env,
+            timeout=event.timeout,
+            pid=event.pid or None,
+            url=event.url or None,
+            started_at=started_at,
+            status=Process.StatusChoices.RUNNING,
+            retry_at=None,
+        )
+        prior_id, subscribed = await sync_to_async(process.prepare_hook_start, thread_sensitive=True)(
+            plugin_name=event.plugin_name,
+            hook_path=event.hook_path,
+        )
+        if prior_id is None:
+            await sync_to_async(process.save, thread_sensitive=True)(force_insert=True, hook_subscribed=subscribed)
         else:
+            binary_id = process.binary_id
+            process = await Process.objects.aget(pk=prior_id)
             if process.iface_id != iface.id or process.machine_id != iface.machine_id:
                 process.iface = iface
                 process.machine = iface.machine
@@ -210,10 +197,7 @@ class ProcessService(BaseService):
             process.started_at = started_at
             process.status = process.StatusChoices.RUNNING
             process.retry_at = None
-            await sync_to_async(process.hydrate_binary_from_context, thread_sensitive=True)(
-                plugin_name=event.plugin_name,
-                hook_path=event.hook_path,
-            )
+            process.binary_id = binary_id or process.binary_id
             await Process.objects.filter(id=process.id).aupdate(
                 parent_id=process.parent_id,
                 pwd=process.pwd,

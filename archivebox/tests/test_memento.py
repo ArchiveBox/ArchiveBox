@@ -515,6 +515,20 @@ def test_memento_range_and_conditional_responses(client, captures):
     assert response["Memento-Datetime"] == http_date(snapshot.downloaded_at.timestamp())
     assert 'rel="original"' in response["Link"]
 
+    # A newer result can republish this exact path after the seal. The old
+    # validator must then miss even if the mtime still rounds to the same second.
+    result = snapshot.archiveresult_set.get(plugin="singlefile")
+    replacement = content + b"<!-- recaptured -->"
+    (snapshot.output_dir / path).write_bytes(replacement)
+    result.output_files = {"singlefile.html": {"size": len(replacement)}}
+    result.save(update_fields=["output_files", "modified_at"])
+    response = fetch(client, url, HTTP_IF_NONE_MATCH=f'"{validator}"', HTTP_IF_MODIFIED_SINCE=http_date())
+    assert response.status_code == 200
+    assert response["ETag"] != f'"{validator}"'
+    assert b"".join(response.streaming_content) == replacement
+    response = fetch(client, url, HTTP_IF_NONE_MATCH=response["ETag"])
+    assert response.status_code == 304
+
 
 @pytest.mark.django_db(transaction=True)
 def test_raw_output_enclosures_only_resolve_archive_paths(client, captures, archive_files):

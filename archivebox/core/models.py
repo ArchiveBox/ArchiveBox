@@ -205,7 +205,8 @@ class Folder(models.Model):
         from archivebox.core.smart_folders import CHILDREN_RULES
 
         return (
-            self.rules is not None and {key: value for key, value in self.rules.items() if key not in {"limit", "sort"}} == CHILDREN_RULES
+            self.rules is not None
+            and {key: value for key, value in self.rules.items() if key not in {"limit", "sort", "viewer"}} == CHILDREN_RULES
         )
 
     def save(self, *args, **kwargs):
