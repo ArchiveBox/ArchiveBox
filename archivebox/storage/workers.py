@@ -809,15 +809,19 @@ def local_capture_pages(rows):
     snapshots = rows.model is Snapshot
     kind = CONSTANTS.SNAPSHOTS_DIR_NAME if snapshots else CONSTANTS.CRAWLS_DIR_NAME
     if snapshots:
-        from django.db.models import Exists, OuterRef
+        from django.db.models import Case, Exists, F, OuterRef, When
         from .maintenance import root_indexes
         from .models import File
 
         # Seal notifications don't survive a restart. UUID order reflects
         # admission, not completion. Within each local page resume interrupted
         # uploads before rechecking already published trees and their caches.
-        published = Exists(root_indexes(File.objects.filter(snapshot_id=OuterRef("pk"))))
-        rows = rows.order_by(published.asc(), "-modified_at", "-pk")
+        files = File.objects.filter(snapshot_id=OuterRef("pk"))
+        partial = Exists(files) & ~Exists(root_indexes(files))
+        rows = rows.annotate(resume_from=Case(When(partial, then="modified_at"))).order_by(
+            F("resume_from").asc(nulls_last=True),
+            "-pk",
+        )
     seen = set()
     for batch in batched(capture_directories(kind), 256):
         ids = set()
@@ -1022,9 +1026,11 @@ def reconcile(storage, verified, *, since=None, retry=None, max_bytes=0, min_age
     cutoff = started.timestamp() - min_age
     next_poll = time.monotonic() + 2
     for capture in sealed_captures(since, retry):
-        # A restart can mean hours of old work. Give new seals priority
-        # between captures without letting two uploads race for a key.
-        if since is None and time.monotonic() >= next_poll:
+        # Each incremental pass drains an entire batch of newer seals. Don't
+        # let that queue jump ahead of every interrupted upload after restart.
+        # Imports and cache checks still yield, and previews run independently.
+        resuming = getattr(capture, "resume_from", None) is not None
+        if since is None and not resuming and time.monotonic() >= next_poll:
             started = incremental(started)
             next_poll = time.monotonic() + 2
         key = (storage.remote, type(capture), capture.pk)
@@ -1078,7 +1084,7 @@ def reconcile(storage, verified, *, since=None, retry=None, max_bytes=0, min_age
             heapq.heappush(oldest, candidate)
         while excess > 0 and oldest:
             _, pk, _, checkpoint, native_paths = heapq.heappop(oldest)
-            if time.monotonic() >= next_poll:
+            if not resuming and time.monotonic() >= next_poll:
                 started = incremental(started)
                 next_poll = time.monotonic() + 2
             try:

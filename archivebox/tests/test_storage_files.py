@@ -1926,7 +1926,7 @@ def test_published_manifest_conflict_rechecks_only_the_index(snapshot, settings,
 @pytest.mark.django_db(transaction=True)
 def test_restart_publishes_interrupted_snapshots_before_rechecking_completed_ones(crawl, settings, tmp_path):
     from archivebox.core.models import Snapshot
-    from archivebox.storage.workers import sealed_captures, upload_capture
+    from archivebox.storage.workers import reconcile, sealed_captures, upload_capture
 
     settings.STORAGES = {
         **settings.STORAGES,
@@ -1934,7 +1934,7 @@ def test_restart_publishes_interrupted_snapshots_before_rechecking_completed_one
     }
     storage = storages["archive"]
     pages = []
-    for i in range(2):
+    for i in range(4):
         snap = Snapshot.objects.create(
             crawl=crawl,
             url=f"https://news.ycombinator.com/item?id={45700000 + i}",
@@ -1946,7 +1946,8 @@ def test_restart_publishes_interrupted_snapshots_before_rechecking_completed_one
         snap.write_index_jsonl()
         assert snap.seal()
         pages.append(snap)
-    interrupted, complete = sorted(pages, key=lambda row: row.pk)
+    interrupted, later, untouched, complete = pages
+    assert upload_capture(later, storage, previews=True)
     assert upload_capture(interrupted, storage, previews=True)
     assert upload_capture(complete, storage)
     # An earlier admission can finish last, just before the server restarts.
@@ -1955,3 +1956,12 @@ def test_restart_publishes_interrupted_snapshots_before_rechecking_completed_one
     assert not File.objects.filter(snapshot=interrupted, path__endswith="/index.jsonl").exists()
     order = [s.pk for s in sealed_captures(None, set()) if isinstance(s, Snapshot)]
     assert order.index(interrupted.pk) < order.index(complete.pk)
+
+    # Repeated restarts must not strand the oldest interrupted upload behind
+    # newer seals. Ordinary first-time imports can yield to live work.
+    assert order.index(interrupted.pk) < order.index(later.pk) < order.index(untouched.pk)
+    reconcile(storage, {})
+    for snap in pages:
+        index = snap.output_dir / "index.jsonl"
+        assert (tmp_path / "bucket" / index.relative_to(CONSTANTS.ARCHIVE_DIR)).read_bytes() == index.read_bytes()
+        assert File.objects.filter(snapshot=snap, path__endswith="/index.jsonl").count() == 1
