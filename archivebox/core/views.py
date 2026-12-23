@@ -1857,7 +1857,8 @@ def edit_snapshot(request, snapshot_id):
     if request.method == "POST":
         action = request.POST.get("action")
         if action == "delete" and delete:
-            owned.filter(pk=snapshot.pk).request_delete()
+            if not owned.filter(pk=snapshot.pk).request_delete():
+                raise Http404
             return redirect("public-index")
         if action != "save" or not change:
             return HttpResponseForbidden()

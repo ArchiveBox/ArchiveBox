@@ -1,6 +1,7 @@
 __package__ = "archivebox.core"
 
 from typing import TYPE_CHECKING, Any, cast
+from urllib.parse import urlsplit
 
 from admin_data_views.admin import (
     admin_data_index_view as adv_admin_data_index_view,
@@ -53,7 +54,8 @@ class ArchiveBoxLoginView(LoginView):
         # Keep replay handoffs intact, but never send a member back into
         # the staff login loop after following an admin bookmark.
         target = super().get_success_url()
-        if not self.request.user.is_staff and target.startswith("/admin/") and not target.startswith("/admin/core/snapshot/replay-auth/"):
+        path = urlsplit(target).path
+        if not self.request.user.is_staff and path.startswith("/admin/") and not path.startswith("/admin/core/snapshot/replay-auth/"):
             return "/public/"
         return target
 

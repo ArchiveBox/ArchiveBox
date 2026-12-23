@@ -54,6 +54,21 @@ def test_member_library_and_replay_follow_live_grants(member, admin_user, librar
     assert library.get("/public/").context["object_list"] == [public]
 
 
+def test_member_autocomplete_uses_visible_snapshots(member, admin_user, library):
+    from archivebox.core.models import Tag
+    from archivebox.tests.conftest import API_TEST_HOST
+
+    own = capture(member, "https://www.python.org/")
+    other = capture(admin_user, "https://www.djangoproject.com/")
+    tag = Tag.objects.create(name="Programming")
+    own.tags.add(tag)
+    other.tags.add(tag)
+    url = "/api/v1/core/tags/autocomplete/?q=Programm"
+    assert library.get(url, HTTP_HOST=API_TEST_HOST).json()["tags"] == []
+    grant(member, "core.view_snapshot")
+    assert library.get(url, HTTP_HOST=API_TEST_HOST).json()["tags"] == [{"id": tag.pk, "name": tag.name, "num_snapshots": 1}]
+
+
 def test_member_add_uses_only_public_personas(member, library):
     from archivebox.personas.models import Persona
     from archivebox.tests.test_ui_add_view import ADD_FORM_DEFAULTS
