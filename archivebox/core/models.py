@@ -207,7 +207,8 @@ class Folder(models.Model):
         from archivebox.core.smart_folders import CHILDREN_RULES
 
         return (
-            self.rules is not None and {key: value for key, value in self.rules.items() if key not in {"limit", "sort"}} == CHILDREN_RULES
+            self.rules is not None
+            and {key: value for key, value in self.rules.items() if key not in {"limit", "sort", "viewer"}} == CHILDREN_RULES
         )
 
     def save(self, *args, **kwargs):
@@ -317,12 +318,11 @@ class Folder(models.Model):
         from archivebox.core.smart_folders import RuleQuery
         from archivebox.core.permissions import (
             PERMISSIONS_PUBLIC,
-            can_read_snapshots,
             discoverable_snapshots_queryset,
             public_snapshots_queryset,
         )
 
-        member = public and request is not None and not request.user.is_staff and can_read_snapshots(request.user)
+        member = public and request is not None and request.user.is_authenticated
         if public:
             # Equal bounds keep the existence probe on the existing
             # (folder, permissions) index even when SQLite's statistics make
@@ -1991,7 +1991,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         # Untouched bulk queue entries have nothing to reconcile. In
         # particular, cancellation must not stat/glob remote archive paths.
         if not never_started:
-            self.finalize_output_metadata()
+            self.finalize_output_metadata(cancelled=True)
         self.seal()
 
     def get_delete_after_config_value(self):
@@ -4148,42 +4148,13 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         self.remove_tag_ids(existing_tag_ids - tag_ids)
         self.add_tag_ids(tag_ids - existing_tag_ids)
 
-    def finalize_output_metadata(self) -> None:
-        """
-        Clean up background ArchiveResult hooks and empty results.
+    def finalize_output_metadata(self, *, shared_file=None, cancelled=False):
+        """Settle late and shared outputs once after all snapshot writers exit."""
+        from archivebox.storage.inventory import finalize_output_files
 
-        Called before entering the sealed state.
-        Reconcile late background outputs and hydrate result metadata.
-        """
-        # Clean up .pid files from output directory.
-        output_dir = Path(self.output_dir)
-        output_dir_exists = output_dir.exists()
-        if output_dir_exists:
-            from abx_dl.output_files import iter_output_paths
-
-            # A serial recursive glob can hold sealing for minutes on a remote
-            # responses tree. Share the bounded scan used for hook inventories.
-            for path in iter_output_paths(output_dir):
-                if path.match("*.pid"):
-                    path.unlink(missing_ok=True)
-
-            # Reconcile late background output without re-running hook-record
-            # dispatch. The abx-dl event projector is the sole status owner.
-            for ar in self.archiveresult_set.filter(hook_name__contains=".bg."):
-                ar.update_output_metadata_from_filesystem(snapshot_dir=output_dir)
-        else:
-            return
-
-        self.hydrate_archiveresult_output_metadata(snapshot_dir=output_dir)
-        # Hook rows may share a directory or explicitly reference another
-        # hook's file. Reconcile once here rather than rereading siblings on
-        # every hook write; list pages keep their cheap materialized total.
-        if self.archiveresult_set.exists():
-            ArchiveResult.refresh_snapshot_output_sizes({self.pk}, snapshot_dir=output_dir)
-
-        # Keep empty historical rows. ArchiveResults for the same plugin share
-        # one output directory, so deleting any row can remove another row's
-        # files, including log-only and otherwise unrecognized outputs.
+        root = Path(self.output_dir)
+        if root.is_dir():
+            return finalize_output_files(self, root, shared_file=shared_file, cancelled=cancelled)
 
     SERIALIZED_FIELDS: ClassVar[dict[str, str]] = {
         "id": "id",

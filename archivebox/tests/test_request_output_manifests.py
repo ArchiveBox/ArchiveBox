@@ -83,8 +83,11 @@ def test_progress_reads_saved_manifests_without_rebuilding_them(snapshot, admin_
         assert progress["id"] == str(snapshot.id)
         assert progress["completed_plugins"] == 2
         assert progress["failed_plugins"] == 0
-        assert progress["favicon_url"] == f"/admin/core/snapshot/{snapshot.id.hex}/preview/favicon/{filename}?thumbnail=1"
-        assert progress["preview_url"].endswith(f"/screenshot/{filename}")
+        # A replacement can reuse the filename. Both preview routes include
+        # the selected result's ID so a browser can cache each publication.
+        favicon, screenshot = results
+        assert progress["favicon_url"] == f"/admin/core/snapshot/{snapshot.id.hex}/preview/favicon/{filename}?thumbnail=1&v={favicon.id}"
+        assert progress["preview_url"].endswith(f"/screenshot/{filename}?_abx_rev={screenshot.id}")
         for result in results:
             output = next(item for item in progress["all_plugins"] if item["id"] == str(result.id))
             assert output["status"] == "succeeded"

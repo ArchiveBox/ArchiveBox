@@ -75,6 +75,13 @@
             function selectSnapshotView(option) {
                 const url = new URL(location.href)
                 const params = url.searchParams
+                {% if cl.folder_viewer %}
+                // A smart folder applies the selected viewer independently
+                // of the toolbar query and the library's global preference.
+                params.set('view', option.value)
+                params.delete('p')
+                location.assign(url.pathname + url.search)
+                {% else %}
                 // The URL already reflects the submitted search while the previous
                 // toolbar is still visible during a streamed response.
                 const previous = params.get('view')
@@ -101,13 +108,16 @@
                     url.pathname = option.value === 'grid' ? "{% url 'admin:grid' %}" : "{% url 'admin:core_snapshot_changelist' %}"
                 }
                 location.assign(url.pathname + url.search)
+                {% endif %}
             }
 
+            {% if not cl.folder_viewer %}
             if (location.pathname === "{% url 'admin:core_snapshot_changelist' %}" &&
                 !new URLSearchParams(location.search).has('view') &&
                 localStorage.getItem('preferred_snapshot_view_mode') === 'grid') {
                 location.replace("{% url 'admin:grid' %}" + location.search)
             }
+            {% endif %}
         </script>
 
         <script src="{% static 'admin-changelist.js' %}" defer></script>

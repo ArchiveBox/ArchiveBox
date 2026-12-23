@@ -111,7 +111,8 @@ def sidebar_search_placeholder(request, *, entries=(), folder_tree=None, public=
                 if name is None and value.isdecimal():
                     tags = Tag.objects.filter(pk=value)
                     if public:
-                        membership = _tag_snapshot_memberships().filter(snapshot__permissions="public")
+                        scope_qs = discoverable_snapshots_queryset(request, Snapshot.objects.all())
+                        membership = _tag_snapshot_memberships().filter(snapshot__in=scope_qs)
                         tags = visible_tags(request.user).filter(pk=value).filter(Exists(membership))
                     name = tags.values_list("name", flat=True).first()
             else:
@@ -199,7 +200,7 @@ def sidebar_page(request, *, mode, public=False, folder_tree=None, adapters=None
             raise ValueError("Cursor does not match this sidebar query")
         cursor = cursor[len(cursor_scope) :]
     entries, folders, next_key = [], [], None
-    member = public and request.user.is_authenticated and not request.user.is_staff
+    member = public and request.user.is_authenticated
     snapshots = public_snapshots_queryset(Snapshot.objects.all()) if public else Snapshot.objects.all()
     if member:
         snapshots = discoverable_snapshots_queryset(request, Snapshot.objects.all())

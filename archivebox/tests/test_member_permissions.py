@@ -68,7 +68,7 @@ def test_member_autocomplete_uses_visible_snapshots(member, admin_user, library)
     tag = Tag.objects.create(name="Programming")
     own.tags.add(tag)
     other.tags.add(tag)
-    url = "/api/v1/core/tags/autocomplete/?q=Programm"
+    url = "/api/v1/core/tags/autocomplete/?q=Program"
     assert library.get(url, HTTP_HOST=API_TEST_HOST).json()["tags"] == []
     grant(member, "core.view_snapshot")
     assert library.get(url, HTTP_HOST=API_TEST_HOST).json()["tags"] == [{"id": tag.pk, "name": tag.name, "num_snapshots": 1}]

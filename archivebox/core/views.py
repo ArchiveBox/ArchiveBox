@@ -1508,7 +1508,7 @@ def _build_snapshot_replay_response(request: HttpRequest, snapshot: Snapshot, pa
         isinstance(hashes_files.get(path), dict) for path in ("hashes.json", "hashes/hashes.json")
     )
     revision = f"{hashes_result['id'].hex}-{hashes_result['modified_at'].isoformat()}" if has_hashes else ""
-    if revision and archive_result:
+    if revision and archive_result and archive_result.modified_at > hashes_result["modified_at"]:
         # A hook can republish this asset after hashing. Invalidate its ETag
         # without expiring unrelated files or reading their bytes on replay.
         revision += f"-{archive_result.pk.hex}-{archive_result.modified_at.isoformat()}"

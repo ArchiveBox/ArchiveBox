@@ -10,6 +10,7 @@ import pytest
 from werkzeug import Response
 
 from archivebox.core.models import ArchiveResult
+from archivebox.storage.models import File
 from archivebox.tests.conftest import cli_env, run_archivebox_cmd
 from archivebox.tests.test_archive_result_service import _run_shipped_snapshot_hook
 from archivebox.tests.test_orm_helpers import use_archivebox_db
@@ -117,6 +118,11 @@ def test_stopped_hook_reconciles_its_earlier_success(initialized_archive, stop_m
                 assert cli.wait(timeout=30) == 130
                 with use_archivebox_db(initialized_archive):
                     assert ArchiveResult.objects.filter(pk=successful.pk).values().get() == previous_result
+                    # The browser wrote this before cancellation. The local
+                    # catalog must still retain it with the partial capture.
+                    seed = File.objects.get(snapshot_id=successful.snapshot_id, path__endswith="/chrome/random_seed.json")
+                    assert seed.size > 0
+                    assert (initialized_archive / "archive" / seed.path.name).stat().st_size == seed.size
                 rerun = run_archivebox_cmd(
                     ["extract", "--plugins=chrome", str(successful.snapshot_id)],
                     cwd=initialized_archive,

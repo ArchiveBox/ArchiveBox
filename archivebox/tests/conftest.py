@@ -2307,7 +2307,7 @@ def all_capture_plugins() -> list[str]:
     return plugins
 
 
-def capture_replay_page(data_dir: Path, httpserver: HTTPServer, browser_runtime):
+def capture_replay_page(data_dir: Path, httpserver: HTTPServer, browser_runtime, *, depth=0, max_urls=1):
     """Capture one article with the complete set of plugins offered by Add."""
     url = httpserver.url_for("/")
     # A separate script makes replay fetch a saved resource. Its button
@@ -2369,7 +2369,7 @@ def capture_replay_page(data_dir: Path, httpserver: HTTPServer, browser_runtime)
         TIMEOUT="90",
     )
     capture = run_archivebox_cmd(
-        ["add", "--depth=0", "--max-urls=1", f"--plugins={','.join(plugins)}", url],
+        ["add", f"--depth={depth}", f"--max-urls={max_urls}", f"--plugins={','.join(plugins)}", url],
         cwd=data_dir,
         env=env,
         timeout=600,
