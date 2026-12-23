@@ -1,0 +1,26 @@
+archivebox/services/snapshot_service.py
+  s_3edee46b0f31d6::t_9d066b59794cb3 66,219
+archivebox/crawls/models.py
+  s_3edee46b0f31d6::t_9d066b59794cb3 1049,1080-1084
+archivebox/tests/test_runner_query_budget.py
+  s_3edee46b0f31d6::t_aaf08b34ef2e34 13-28
+  s_3edee46b0f31d6::t_23cf6101ad73ae 29-30
+archivebox/workers/runner.py
+  s_3edee46b0f31d6::t_9d066b59794cb3 1943
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "800b76656d6ac9f5150b8d174310defdb19662fe",
+  "prompts": {},
+  "sessions": {
+    "s_3edee46b0f31d6": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28380-f9c0-78b0-892c-7fe6b1158a07",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
