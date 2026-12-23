@@ -259,7 +259,7 @@ function setupActionSummary() {
         selectCurrentResultsWithDjango()
     }
     const update = function() {
-        if (!selectedCount || !counter) return
+        if (!counter) return
         const selectAcross = document.querySelector('div.actions input.select-across')?.value === '1'
         const selected = getSelectedCount()
         const pageCount = Number(summary.dataset.pageCount || 0)
@@ -267,7 +267,7 @@ function setupActionSummary() {
         if (selectedCurrent && pageSelect) {
             selectedCurrent.textContent = selectAcross && summary.dataset.countExact === 'false' ? 'All' : formatter.format(selected)
             pageSelect.textContent = selectAcross && summary.dataset.countExact === 'false' ? 'matching' : formatter.format(selectedLimit)
-        } else {
+        } else if (selectedCount) {
             selectedCount.textContent = formatter.format(selected) + ' / ' + formatter.format(selectedLimit) + ' selected'
         }
         summary.classList.toggle('action-summary-has-selection', selected > 0)
@@ -288,8 +288,9 @@ function setupActionSummary() {
                 (selected && !all ? compactCount(selected) + '/' : '') + compactCount(matches)
             const qualifier = exact ? '' : summary.dataset.countCached === 'true' ? 'approximately ' : 'at least '
             const description = `${qualifier}${formatter.format(matches)} matches`
-            mobileButton.setAttribute('aria-label', `${all ? 'All matches selected; ' : selected ? formatter.format(selected) + ' selected; ' : ''}${description}. Selection and filters`)
+            mobileButton.setAttribute('aria-label', `${all ? 'All matches selected; ' : selected ? formatter.format(selected) + ' selected; ' : ''}${description}. ${selectedCount ? 'Selection and filters' : 'Filters'}`)
             mobileButton.title = mobileButton.getAttribute('aria-label')
+            if (!selectedCount) return
             mobileMenu.querySelector('[data-selection="none"]').hidden = !selected && !selectAcross
             mobileMenu.querySelector('[data-select-matches]').textContent = `Select all ${formatter.format(matches)} matches`
             mobileMenu.querySelector('[data-select-page]').textContent = `Select all ${formatter.format(pageCount)} on this page only`
@@ -333,7 +334,7 @@ function setupActionSummary() {
         mobileMenu.hidePopover()
         update()
     })
-    if (counter) new MutationObserver(update).observe(counter, { childList: true, characterData: true, subtree: true })
+    new MutationObserver(update).observe(counter, { childList: true, characterData: true, subtree: true })
     document.querySelector('#changelist-form')?.addEventListener('change', function() {
         window.setTimeout(update, 0)
     })
