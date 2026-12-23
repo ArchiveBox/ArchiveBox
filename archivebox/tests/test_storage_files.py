@@ -1934,19 +1934,22 @@ def test_restart_publishes_interrupted_snapshots_before_rechecking_completed_one
     }
     storage = storages["archive"]
     pages = []
-    for i in range(4):
+    for i in range(5):
         snap = Snapshot.objects.create(
             crawl=crawl,
             url=f"https://news.ycombinator.com/item?id={45700000 + i}",
             timestamp=str(1923400000 + i),
         )
         root = snap.output_dir
-        (root / "screenshot").mkdir(parents=True)
-        (root / "screenshot/screenshot.png").write_bytes((Path(__file__).parent / "fixtures/redirected-image/image.png").read_bytes())
+        # A static image can seal without a screenshot or favicon. The preview
+        # worker won't have registered a single File when the server restarts.
+        image = root / ("staticfile/image.png" if i == 0 else "screenshot/screenshot.png")
+        image.parent.mkdir(parents=True)
+        image.write_bytes((Path(__file__).parent / "fixtures/redirected-image/image.png").read_bytes())
         snap.write_index_jsonl()
         assert snap.seal()
         pages.append(snap)
-        if i == 0:
+        if i == 1:
             # A large crawl can fill an entire page of newer local directories
             # before the oldest snapshot finishes uploading. Even unsealed
             # directories count towards the discovery batch size.
@@ -1958,7 +1961,9 @@ def test_restart_publishes_interrupted_snapshots_before_rechecking_completed_one
             )
             for pending in newer:
                 pending.output_dir.mkdir(parents=True)
-    interrupted, later, untouched, complete = pages
+    static, interrupted, later, untouched, complete = pages
+    upload_capture(static, storage, previews=True)
+    assert not File.objects.filter(snapshot=static).exists()
     assert upload_capture(later, storage, previews=True)
     assert upload_capture(interrupted, storage, previews=True)
     assert upload_capture(complete, storage)
@@ -1970,7 +1975,8 @@ def test_restart_publishes_interrupted_snapshots_before_rechecking_completed_one
     assert order.index(interrupted.pk) < order.index(complete.pk)
 
     # Repeated restarts must not strand the oldest interrupted upload behind
-    # newer seals. Ordinary first-time imports can yield to live work.
+    # newer seals, even if the preview worker had nothing to publish.
+    assert order.index(static.pk) < order.index(interrupted.pk)
     assert order.index(interrupted.pk) < order.index(later.pk) < order.index(untouched.pk)
     reconcile(storage, {})
     for snap in pages:

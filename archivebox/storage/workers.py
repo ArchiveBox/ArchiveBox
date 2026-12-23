@@ -820,22 +820,28 @@ def local_capture_pages(rows):
         # The root manifest is published without an ArchiveResult. Exclude
         # plugin output before evaluating the path suffix on large captures.
         manifests = root_indexes(files.filter(archiveresult_id=None))
-        partial = rows.filter(Exists(files), ~Exists(manifests)).order_by()
+        unpublished = rows.filter(~Exists(manifests)).order_by()
     seen = {}
     interrupted = {}
     for batch in batched(capture_directories(kind), 256):
-        ids = set()
+        paths = {}
         for path in batch:
             try:
-                ids.add(UUID(path.name))
+                pk = UUID(path.name)
             except ValueError:
                 continue
-        ids.difference_update(seen)
-        seen.update(dict.fromkeys(ids))
+            if pk not in seen:
+                paths[pk] = path
+        seen.update(dict.fromkeys(paths))
         if snapshots:
-            interrupted.update(partial.filter(pk__in=ids).values_list("pk", "modified_at"))
+            # Static files may have no preview at all. Resume when the local
+            # manifest is ready but unpublished. Only stat missing manifests,
+            # so imports and empty directories still yield to live seals.
+            for pk, modified in unpublished.filter(pk__in=paths).values_list("pk", "modified_at"):
+                if (paths[pk] / CONSTANTS.JSONL_INDEX_FILENAME).is_file():
+                    interrupted[pk] = modified
         else:
-            yield rows.filter(pk__in=ids)
+            yield rows.filter(pk__in=paths)
     if snapshots:
         # Keep only IDs between queries. Recheck eligibility when loading the
         # page because another worker may have requeued a capture meanwhile.
