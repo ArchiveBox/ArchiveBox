@@ -943,6 +943,7 @@ def test_cache_reclaims_uploaded_sealed_outputs_without_remote_io(snapshot, sett
 
     # A worker can restart before the scan reaches the crawl directories.
     # Reclaim verified outputs as soon as the scanned subset exceeds budget.
+    snapshot.crawl.output_dir.mkdir(parents=True, exist_ok=True)
     with CaptureQueriesContext(connection) as queries:
         reconcile(storage, {}, max_bytes=1, min_age=0)
     assert not output.exists()
@@ -1786,6 +1787,8 @@ def test_storage_pages_past_pending_plugin_retries(crawl):
         ],
     )
     ordered = sorted(pages, key=lambda page: page.pk)
+    for page in ordered:
+        page.output_dir.mkdir(parents=True, exist_ok=True)
     Snapshot.objects.filter(pk__in=[page.pk for page in ordered[3:]]).update(config={"RETRY_PLUGINS": ["title"]})
     Snapshot.objects.filter(pk=ordered[1].pk).update(config={"RETRY_PLUGINS": []})
     Snapshot.objects.filter(pk=ordered[2].pk).update(retry_at=timezone.now())
@@ -1802,6 +1805,35 @@ def test_storage_pages_past_pending_plugin_retries(crawl):
         assert "RETRY_PLUGINS" not in query["sql"].partition(" WHERE ")[2]
     retry = {(Snapshot, page.pk) for page in ordered}
     assert [row.pk for row in sealed_captures(timezone.now(), retry) if isinstance(row, Snapshot)] == expected
+
+
+def test_periodic_upload_only_loads_local_captures(crawl):
+    from uuid import UUID
+
+    from archivebox.core.models import Snapshot
+    from archivebox.storage.workers import sealed_captures
+
+    pages = Snapshot.objects.bulk_create(
+        [
+            Snapshot(
+                crawl=crawl,
+                url=f"https://news.ycombinator.com/item?id={45700000 + i}",
+                timestamp=str(1923400000 + i),
+                status="sealed",
+                retry_at=None,
+            )
+            for i in range(4)
+        ],
+    )
+    local, legacy, dashed, peer = pages
+    local.output_dir.mkdir(parents=True)
+    (CONSTANTS.ARCHIVE_DIR / legacy.timestamp).mkdir()
+    dashed.output_dir.with_name(str(UUID(str(dashed.pk)))).mkdir(parents=True)
+    # An interrupted migration can leave more than one spelling on disk.
+    (CONSTANTS.ARCHIVE_DIR / local.timestamp).mkdir()
+    found = [row.pk for row in sealed_captures(None, set()) if isinstance(row, Snapshot)]
+    assert peer.pk not in found
+    assert sorted(found) == sorted(page.pk for page in (local, legacy, dashed))
 
 
 @pytest.mark.parametrize("kind", ["crawl", "snapshot"])
@@ -1843,3 +1875,44 @@ def test_index_conflict_does_not_repeat_on_each_snapshot_seal(kind, request, set
     reconcile(storage, verified, retry=retry)
     assert read_checkpoint(checkpoint)["index.jsonl"][-1] == hashlib.sha256(published.encode()).hexdigest()
     assert remote.read_text() == published
+
+
+def test_published_manifest_conflict_rechecks_only_the_index(snapshot, settings, tmp_path, caplog):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+    from archivebox.storage.workers import checkpoint_path, read_checkpoint, reconcile, upload_capture
+
+    bucket = tmp_path / "bucket"
+    settings.STORAGES = {
+        **settings.STORAGES,
+        "archive_remote": {"BACKEND": "django.core.files.storage.FileSystemStorage", "OPTIONS": {"location": bucket}},
+    }
+    storage = storages["archive"]
+    output = snapshot.output_dir / "title/title.txt"
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text("Published")
+    ArchiveResult.objects.create(snapshot=snapshot, plugin="title", status="succeeded", output_files={"title.txt": {"size": 9}})
+    snapshot.write_index_jsonl()
+    assert snapshot.seal()
+    reconcile(storage, {})
+    local = snapshot.output_dir / "index.jsonl"
+    name = local.relative_to(CONSTANTS.ARCHIVE_DIR)
+    published = (bucket / name).read_bytes()
+    checkpoint = checkpoint_path(storage, snapshot)
+    assert read_checkpoint(checkpoint)["title/title.txt"][-1] == hashlib.sha256(output.read_bytes()).hexdigest()
+
+    # A layout migration used to regenerate the local manifest after publication.
+    changed = published + b"\n"
+    local.write_bytes(changed)
+    with CaptureQueriesContext(connection) as queries:
+        reconcile(storage, {})
+    assert "FileExistsError" in caplog.text
+    assert "index.jsonl" not in read_checkpoint(checkpoint)
+    assert local.read_bytes() == changed and (bucket / name).read_bytes() == published
+    assert File.objects.get(snapshot=snapshot, path=str(name)).size == len(published)
+    assert not any('"core_archiveresult"."output_files"' in query["sql"] for query in queries)
+    with pytest.raises(FileExistsError):
+        upload_capture(snapshot, storage)
+    local.write_bytes(published)
+    reconcile(storage, {})
+    assert read_checkpoint(checkpoint)["index.jsonl"][-1] == hashlib.sha256(published).hexdigest()

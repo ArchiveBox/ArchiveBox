@@ -70,9 +70,16 @@ class AlgorithmURLsAllAtOnce(BaseAlgorithm):
         # Per-host locks serialize browser work. A run of links from one
         # page can otherwise occupy every slot while other hosts wait. Look
         # only a short way ahead and keep FIFO within each host and depth.
-        busy = set(busy.values_list("reversed_domain", flat=True))
+        active = list(busy.values_list("pk", "reversed_domain"))
+        busy = {host for _, host in active}
+        # At depth zero the host lock outlives the browser slot. Spending
+        # that slot on the same host only parks another event tree until
+        # hashing finishes. Recursive crawls lock each producer separately.
+        finishing = {host for pk, host in active if str(pk) in self.finishing} if not self.depth else set()
         candidates = []
         for pk, depth, host in pending.values_list("pk", "depth", "reversed_domain")[: max(64, slots)]:
+            if host in finishing:
+                continue
             candidates.append((depth, host in busy, pk, host))
             busy.add(host)
         candidates.sort(key=lambda item: item[:2])

@@ -282,7 +282,13 @@ class ArchiveS3Storage(S3Storage):
         def require_version(params, **kwargs):
             if params["Key"] == key and params["Bucket"] == self.bucket_name:
                 params.pop("IfNoneMatch", None)
-                params["IfMatch"] = etag
+                if self._b2 and not self.if_none_match:
+                    # B2 rejects If-Match on writes (501), but enforces it on
+                    # HEAD. The capture's upload claim serializes ArchiveBox
+                    # writers. Check just before publishing, even for multipart.
+                    self.transfer_client.head_object(Bucket=self.bucket_name, Key=key, IfMatch=etag)
+                else:
+                    params["IfMatch"] = etag
 
         hooks = ("before-parameter-build.s3.PutObject", "before-parameter-build.s3.CompleteMultipartUpload")
         for hook in hooks:

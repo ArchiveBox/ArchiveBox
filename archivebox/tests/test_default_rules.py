@@ -297,9 +297,14 @@ def test_scheduled_search_in_editor(admin_client, admin_user):
     tick(set())
     hook.refresh_from_db()
     assert hook.num_uses_succeeded == 4
+    for obsolete in (1, True):
+        actions = [{"type": "search", "query": "status:sealed", "periodic": obsolete}, payload["actions"][1]]
+        response = post(admin_client, "save/", {**payload, "actions": actions})
+        assert response.status_code == 200, response.content
+        hook.refresh_from_db()
+        assert hook.signal == "PERIODIC" and hook.query == "status:sealed"
     for invalid in (
-        {"actions": [{"type": "search", "query": "status:sealed", "periodic": 1}, payload["actions"][1]]},
-        {"actions": [{"type": "search", "query": "status:sealed", "periodic": True}, payload["actions"][1]]},
+        {"actions": [{"type": "search", "query": "status:sealed"}, {"type": "unknown"}]},
         {"actions": [{"type": "search"}, payload["actions"][1]]},
         {"actions": [payload["actions"][1]]},
         {"signal": "TAGGED"},
@@ -318,12 +323,18 @@ def test_immediate_snapshot_search(admin_client, admin_user):
         name="SQLite forum",
         signal="CAPTURE_COMPLETED",
         enabled=True,
+        created_by_id=-1,
+        extra_metadata={"label": "ignored"},
         actions=[
-            {"type": "search", "query": "url:forum"},
-            {"type": "add_tags", "add_tags": "discussion"},
+            {"type": "search", "query": "url:forum", "periodic": True},
+            {"type": "add_tags", "add_tags": "discussion", "extra_metadata": 42},
         ],
     )
-    assert post(admin_client, "save/", payload).status_code == 200
+    response = post(admin_client, "save/", payload)
+    assert response.status_code == 200, response.content
+    rule = Rule.objects.get(pk=response.json()["hook"]["id"])
+    assert rule.created_by == admin_user and rule.signal == "CAPTURE_COMPLETED"
+    assert rule.actions == payload["actions"]
     crawl = Crawl.objects.create(urls="https://sqlite.org/", created_by=admin_user)
     site = Snapshot.objects.create(url=crawl.urls, crawl=crawl)
     forum = Snapshot.objects.create(url="https://sqlite.org/forum/", crawl=crawl)
