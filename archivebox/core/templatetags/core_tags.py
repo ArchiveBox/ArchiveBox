@@ -46,6 +46,14 @@ from archivebox.plugins.discovery import (
 )
 
 register = template.Library()
+
+
+@register.simple_tag
+def password_signup_enabled(request):
+    # Use the same policy as the signup view, including startup settings.
+    from allauth.account.adapter import get_adapter
+
+    return get_adapter(request).is_open_for_signup(request)
 register.filter("permission_icon", render_permission_icon)
 register.filter("plugin_card_is_interactive", plugin_card_is_interactive)
 register.filter("tag_color_style", tag_color_style)
