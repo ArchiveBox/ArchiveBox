@@ -1344,6 +1344,7 @@ class SnapshotQuerySet(PagedQuerySet):
         preview_paths: dict | None = None,
         player_files: dict | None = None,
         snapshot_order=None,
+        public_only=False,
     ) -> str:
         """Generate main index HTML from snapshots"""
         from datetime import datetime
@@ -1362,6 +1363,13 @@ class SnapshotQuerySet(PagedQuerySet):
         write_static_ui_assets(export_root)
         template = "static_index.html" if with_headers else "minimal_index.html"
         snapshot_list = list(self.iterator(chunk_size=500))
+        if public_only:
+            # Both the HTML and portable manifest read these temporary instances.
+            # A public child can still have a private parent.
+            folders = {folder.pk for folder in Folder.tree(public=True)}
+            for snapshot in snapshot_list:
+                if snapshot.folder_id not in folders:
+                    snapshot.folder_id = None
         if snapshot_order is not None:
             positions = {snapshot_id: index for index, snapshot_id in enumerate(snapshot_order)}
             snapshot_list.sort(key=lambda snapshot: positions[snapshot.pk])

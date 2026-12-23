@@ -134,7 +134,7 @@ def _snapshot_files(root):
                 yield source
 
 
-def write_static_site(destination, snapshots, *, title, progress, max_bytes=0):
+def write_static_site(destination, snapshots, *, title, progress, max_bytes=0, public_only=False):
     sources = []
 
     def remember_sources():
@@ -245,11 +245,24 @@ def write_static_site(destination, snapshots, *, title, progress, max_bytes=0):
 
     # The collection index and details are the same renderers used by the CLI
     # and live snapshot UI; only their destination and relative URLs differ.
-    queryset = (
-        Snapshot.objects.filter(pk__in=archive_paths).select_related("crawl__created_by").prefetch_related("tags", "archiveresult_set")
-    )
+    queryset = Snapshot.objects.filter(pk__in=archive_paths).select_related("crawl__created_by").prefetch_related("archiveresult_set")
+    if public_only:
+        # The worker reloads the selection by ID before building the manifest.
+        # Apply the same visibility as the public JSONL and detail views.
+        from django.db.models import Prefetch
+        from archivebox.core.models import Tag
+
+        queryset = queryset.filter(permissions="public").prefetch_related(
+            Prefetch("tags", queryset=Tag.objects.filter(permissions="public"))
+        )
+        if queryset.count() != len(archive_paths):
+            raise ValueError("The selected snapshots changed. Start a new export.")
+    else:
+        queryset = queryset.prefetch_related("tags")
     (destination / "index.html").write_text(
-        queryset.to_html(out_dir=destination, preview_paths=previews, player_files=player_files, snapshot_order=archive_paths),
+        queryset.to_html(
+            out_dir=destination, preview_paths=previews, player_files=player_files, snapshot_order=archive_paths, public_only=public_only
+        ),
     )
     (destination / "pages.json").write_text(json.dumps([{"url": page_url, "path": links[key]} for _, page_url, _, _, key in pages]))
     final_size = sum(path.stat().st_size for path in destination.rglob("*") if path.is_file())
@@ -330,6 +343,7 @@ def export_snapshots_to_directory(
     pending=None,
     remaining=None,
     snapshot_ids=None,
+    public_only=False,
 ):
     from archivebox.core.exports import MAX_ARCHIVE_BYTES, selection_digest
     from .export_service import FORMATS
@@ -391,7 +405,7 @@ def export_snapshots_to_directory(
     try:
         report({})
         if format in {"html", "html_zip"}:
-            write_static_site(destination, snapshots(), title=title, progress=report, max_bytes=max_bytes)
+            write_static_site(destination, snapshots(), title=title, progress=report, max_bytes=max_bytes, public_only=public_only)
         else:
             write_wacz_site(
                 destination,
@@ -431,7 +445,9 @@ def export_snapshots_to_directory(
         raise
 
 
-def export_snapshot_part(queryset, *, destination, format, max_bytes=None, progress=None, title="Snapshots", previous=None):
+def export_snapshot_part(
+    queryset, *, destination, format, max_bytes=None, progress=None, title="Snapshots", previous=None, public_only=False
+):
     """Export one independent archive; keep continuation beside its saved output.
 
     Waiting for the user's next click must consume neither a worker nor a queue
@@ -497,6 +513,7 @@ def export_snapshot_part(queryset, *, destination, format, max_bytes=None, progr
                 format=format,
                 max_bytes=max_bytes,
                 snapshot_ids=selected,
+                public_only=public_only,
                 progress=report,
                 title=title,
                 pending=set(previous_selection["recordings"]) if previous and format == "wacz" else None,

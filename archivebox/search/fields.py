@@ -67,7 +67,7 @@ def suggestions(request):
         return list(qs.exclude(**{field: ""}).order_by(field).values_list(field, flat=True).distinct()[:12])
 
     if key == "tags":
-        values = choices(scope.filter(tags__in=visible_tags(request.user)), "tags__name")
+        values = choices(visible_tags(request.user).filter(snapshot_set__in=scope), "name")
     elif key == "folder":
         if is_admin_user(request):
             values = [choice["name"] for choice in Folder.objects.matching_name(prefix).picker_page(limit=20)]

@@ -203,7 +203,9 @@ def test_private_labels_on_public_snapshots(member, admin_user, library, client)
     second = User.objects.create_user("jules")
     separate = Tag.get_or_create_by_name("bookclub", defaults={"created_by": second})[0]
     assert separate.pk != label.pk and separate.permissions == "private"
+    own.tags.add(Tag.objects.create(name="Literature"))
     assert b"bookclub" in library.get("/public/").content
+    assert client.get("/public/search-suggestions/?operator=tags&prefix=book", HTTP_HOST=WEB_TEST_HOST).json()["values"] == []
     for path in ("/public/?sidebar=tags", "/public/?sidebar=folders", "/public/search-suggestions/?operator=tags"):
         response = client.get(path, HTTP_HOST=WEB_TEST_HOST)
         assert response.status_code == 200
