@@ -228,7 +228,10 @@ def reconcile_result_files(results, *, root=None, observed=None, complete=False,
             # A new capture can supersede a slow filesystem walk. Never
             # replace its metadata or apply a size delta per shared reference.
             using = result._state.db
-            with transaction.atomic(using=using):
+            # The lifecycle and membership checks read before UPDATE. Use
+            # the same writer reservation as hook completion to prevent a
+            # parallel capture invalidating that SQLite read snapshot.
+            with sqlite_immediate_transaction_mode(using), transaction.atomic(using=using):
                 updated = (
                     ArchiveResult.objects.using(using)
                     .filter(pk=result.pk, modified_at=result.modified_at)
