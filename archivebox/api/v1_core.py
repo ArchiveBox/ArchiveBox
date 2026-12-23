@@ -34,7 +34,7 @@ from ninja.security import django_auth_is_staff
 from pydantic import field_serializer, model_validator
 
 from archivebox.core.models import Folder, Snapshot, ArchiveResult, Tag
-from archivebox.core.permissions import discoverable_snapshots_queryset, visible_tags
+from archivebox.core.permissions import discoverable_snapshots_queryset
 from archivebox.api.auth import API_AUTH_METHODS, authenticated_user_from_request, snapshot_token_auth
 from archivebox.config.common import get_config
 from archivebox.core.routes_util import build_snapshot_detail_path, build_web_url, get_snapshot_base_url
@@ -770,16 +770,11 @@ class SnapshotSchema(Schema):
             # capture, including its original owner after a deduplicated submission.
             request = (info.context or {}).get("request")
             restricted = getattr(getattr(request, "_api_token", None), "restricted", False)
-            tags = value.tags.all()
-            if restricted:
-                # A member's Snapshot can also carry another user's labels.
-                # Filter the prefetched list without issuing a query per row.
-                tags = [tag for tag in tags if tag.permissions == "public" or tag.created_by_id == request.user.pk]
-            record = value.serialize_record(value, [tag.name for tag in tags])
+            record = value.serialize_record(value, [tag.name for tag in value.tags.all()])
             if restricted and value.folder_id:
-                if not hasattr(request, "_public_folder_ids"):
-                    request._public_folder_ids = {folder.pk for folder in Folder.tree(public=True)}
-                if value.folder_id not in request._public_folder_ids:
+                if not hasattr(request, "_visible_folder_ids"):
+                    request._visible_folder_ids = {folder.pk for folder in Folder.tree(public=True, request=request)}
+                if value.folder_id not in request._visible_folder_ids:
                     record["folder_id"] = record["folder_name"] = None
             include_results = request is not None and request.__dict__.get("with_archiveresults", False)
             results = []
@@ -998,9 +993,6 @@ def get_snapshots(request: HttpRequest, response: HttpResponse, filters: Query[S
         raise HttpError(400, str(err)) from err
     if request._api_token.restricted:
         queryset = queryset.filter(crawl__created_by=request.user)
-        if filters.tag is not None:
-            candidates = Tag.objects.filter(Q(permissions="public") | Q(created_by=request.user), name=filters.tag)
-            queryset = queryset.filter(tags__in=candidates)
     # Prefetch only the paginated snapshots. Without this, serialization reads
     # tags and result counts once per item on every client metadata poll.
     queryset = queryset.prefetch_related("tags")
@@ -1044,7 +1036,12 @@ def get_snapshots(request: HttpRequest, response: HttpResponse, filters: Query[S
         if get_search_mode_backend(search_mode, config=runtime_config):
             return queryset.none()
         return apply_snapshot_search(
-            queryset, query, search_mode="meta", config=runtime_config, include_id_matches=True, public=request._api_token.restricted
+            queryset,
+            query,
+            search_mode="meta",
+            config=runtime_config,
+            include_id_matches=True,
+            public=request._api_token.restricted,
         )
 
 
@@ -1553,7 +1550,7 @@ def tags_autocomplete(request: HttpRequest, q: str = ""):
     if not request.user.is_staff:
         # Suggestions and counts must be scoped to exactly the same captures.
         scope = discoverable_snapshots_queryset(request, Snapshot.objects.all())
-        queryset = queryset.filter(pk__in=visible_tags(request.user), snapshot_set__in=scope).distinct()
+        queryset = queryset.filter(snapshot_set__in=scope).distinct()
     tags = list(queryset[: 50 if not q else 20])
     add_snapshot_counts(tags, snapshot_queryset=scope)
 
@@ -1658,7 +1655,7 @@ def tags_remove_from_snapshot(request: HttpRequest, data: TagSnapshotRequestSche
             raise HttpError(404, "Tag not found")
     elif data.tag_name:
         try:
-            tag = Tag.objects.get(name__iexact=data.tag_name.strip(), permissions="public")
+            tag = Tag.objects.get(name__iexact=data.tag_name.strip())
         except Tag.DoesNotExist:
             raise HttpError(404, "Tag not found")
     else:

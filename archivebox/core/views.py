@@ -77,7 +77,6 @@ from archivebox.core.permissions import (
     discoverable_snapshots_queryset,
     is_admin_user,
     can_read_private_snapshot,
-    visible_tags,
     can_add_crawl,
 )
 from archivebox.core.routes_util import (
@@ -2177,7 +2176,7 @@ class PublicIndexView(ListView):
         tag_names_by_snapshot: dict[str, list[str]] = {str(snapshot.id): [] for snapshot in snapshots}
         if snapshots:
             for snapshot_id, tag_name in (
-                SnapshotTag.objects.filter(snapshot_id__in=tag_names_by_snapshot.keys(), tag__in=visible_tags(self.request.user))
+                SnapshotTag.objects.filter(snapshot_id__in=tag_names_by_snapshot.keys())
                 .order_by("tag__name")
                 .values_list("snapshot_id", "tag__name")
                 .iterator(chunk_size=1000)
@@ -2237,7 +2236,7 @@ class PublicIndexView(ListView):
         scope = Q()
         tag = self.request.GET.get("tag")
         if tag:
-            scope &= Q(tags__in=visible_tags(self.request.user).filter(pk=int(tag))) if tag.isdecimal() else Q(pk__in=[])
+            scope &= Q(tags__id=int(tag)) if tag.isdecimal() else Q(pk__in=[])
         domain = self.request.GET.get("domain")
         if domain:
             try:

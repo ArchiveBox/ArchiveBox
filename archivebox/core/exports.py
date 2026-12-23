@@ -254,7 +254,7 @@ def get_export_queryset(query, *, user=None, public_only=True, config=None, requ
         # Invalid named list filters historically selected no rows.
         return queryset.none()
     if tag := params.get("tag"):
-        queryset = queryset.filter(tags__id=tag, **({"tags__permissions": "public"} if public_only else {}))
+        queryset = queryset.filter(tags__id=tag)
     if permissions := params.get("permissions"):
         queryset = queryset.filter(permissions=permissions)
     controls = {
@@ -360,9 +360,6 @@ def selection_digest(snapshots, *, stream_queryset=False):
 
 def write_snapshot_metadata(snapshots, format, output, *, request=None):
     from archivebox.cli.archivebox_snapshot import iter_snapshot_json
-    from archivebox.core.models import Tag
-
-    public_metadata = request is not None and (not request.user.is_staff or request.GET.get("public_only") == "1")
 
     if format == "rss":
         from archivebox.api.v1_core import _snapshots_rss_response, _write_spooled_snapshots_rss
@@ -399,11 +396,7 @@ def write_snapshot_metadata(snapshots, format, output, *, request=None):
         # into lists so cached related QuerySets cannot retain completed batches.
         rss_snapshots = (
             snapshots.select_related("crawl__created_by")
-            .prefetch_related(
-                Prefetch("tags", queryset=Tag.objects.filter(permissions="public") if public_metadata else None, to_attr="_rss_export_tags")
-                if web_export
-                else "tags"
-            )
+            .prefetch_related(Prefetch("tags", to_attr="_rss_export_tags") if web_export else "tags")
             .only(
                 "id",
                 "url",
@@ -437,7 +430,13 @@ def write_snapshot_metadata(snapshots, format, output, *, request=None):
     if writer:
         writer.writeheader()
     # Web exports drop these fields below; do not fetch or serialize them.
-    for record in iter_snapshot_json(snapshots, include_private_fields=request is None, public_metadata=public_metadata):
+    folders = None
+    if request is not None and (not request.user.is_staff or request.GET.get("public_only") == "1"):
+        from archivebox.core.models import Folder
+
+        reader = None if request.GET.get("public_only") == "1" else request
+        folders = {folder.pk for folder in Folder.tree(public=True, request=reader)}
+    for record in iter_snapshot_json(snapshots, include_private_fields=request is None, visible_folders=folders):
         row = {field: record[field] for field in EXPORT_FIELDS}
         if writer:
             writer.writerow(row)

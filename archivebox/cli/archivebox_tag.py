@@ -70,7 +70,7 @@ def create_tags(names: Iterable[str]) -> int:
         if not name:
             continue
 
-        tag, created = Tag.objects.get_or_create(name=name, permissions="public")
+        tag, created = Tag.objects.get_or_create(name=name)
 
         if not is_tty:
             write_record(tag.to_json())
@@ -166,7 +166,7 @@ def update_tags(name: str | None = None) -> int:
             if tag_id:
                 tag = Tag.objects.get(id=tag_id)
             else:
-                tag = Tag.objects.get(name=old_name, permissions="public")
+                tag = Tag.objects.get(name=old_name)
 
             # Apply updates from CLI flags
             if name:

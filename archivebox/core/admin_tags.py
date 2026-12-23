@@ -90,7 +90,7 @@ class TagAdmin(BaseModelAdmin):
         (
             "Tag",
             {
-                "fields": ("name", "permissions"),
+                "fields": ("name",),
                 "classes": ("card",),
             },
         ),
@@ -114,7 +114,7 @@ class TagAdmin(BaseModelAdmin):
         (
             "Tag",
             {
-                "fields": ("name", "permissions"),
+                "fields": ("name",),
                 "classes": ("card", "wide"),
             },
         ),

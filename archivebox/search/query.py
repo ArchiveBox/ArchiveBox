@@ -271,16 +271,12 @@ def snapshot_metadata_search_waves(query: str, *, include_id_matches: bool = Fal
     if include_id_matches:
         waves.append(Q(id__istartswith=query) | Q(id__iendswith=query))
 
+    waves.append(Q(title__icontains=query) | url_search_q(query) | Q(timestamp__icontains=query))
+    waves.append(Q(tags__name__icontains=query))
     if public:
-        return [
-            *waves,
-            Q(title__icontains=query) | url_search_q(query) | Q(timestamp__icontains=query),
-            Q(tags__permissions="public", tags__name__icontains=query),
-        ]
+        return waves
     waves.extend(
         [
-            Q(title__icontains=query) | url_search_q(query) | Q(timestamp__icontains=query),
-            Q(tags__name__icontains=query),
             Q(notes__icontains=query) | Q(crawl__notes__icontains=query) | Q(crawl__label__icontains=query),
             Q(crawl__created_by__username=query),
         ],

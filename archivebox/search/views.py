@@ -295,8 +295,6 @@ def metadata_waves(query, queryset, *, prefixes=False, public=False):
     # A membership subquery keeps a snapshot with several matching tags
     # in exactly one position without joining or grouping the outer sort.
     tags = Tag.objects.using(queryset.db).filter(name__icontains=query).order_by()
-    if public:
-        tags = tags.filter(permissions="public")
     tag_ids = (
         tags.values_list(Cast("pk", output_field=CharField()), flat=True)
         if connections[queryset.db].vendor == "sqlite"

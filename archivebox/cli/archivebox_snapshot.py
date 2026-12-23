@@ -44,14 +44,10 @@ SNAPSHOT_FILTER_TYPE_CHOICES = ("exact", "substring", "regex", "domain", "tag", 
 SNAPSHOT_LIST_CHUNK_SIZE = 5000
 
 
-def iter_snapshot_json(queryset: QuerySet, *, include_private_fields=True, public_metadata=False) -> Iterator[dict[str, object]]:
+def iter_snapshot_json(queryset: QuerySet, *, include_private_fields=True, visible_folders=None) -> Iterator[dict[str, object]]:
     from archivebox.core.models import Snapshot, SnapshotTag
 
     fields = tuple(dict.fromkeys(Snapshot.SERIALIZED_FIELDS.values()))
-    if public_metadata:
-        from archivebox.core.models import Folder
-
-        folders = {folder.pk for folder in Folder.tree(public=True)}
     if include_private_fields:
         fields += ("config", "notes")
     rows = queryset.values(*fields).iterator(chunk_size=SNAPSHOT_LIST_CHUNK_SIZE)
@@ -60,13 +56,11 @@ def iter_snapshot_json(queryset: QuerySet, *, include_private_fields=True, publi
         tag_rows = (
             SnapshotTag.objects.filter(snapshot_id__in=tags_by_snapshot).order_by("tag__name").values_list("snapshot_id", "tag__name")
         )
-        if public_metadata:
-            tag_rows = tag_rows.filter(tag__permissions="public")
         for snapshot_id, tag_name in tag_rows:
             tags_by_snapshot[snapshot_id].append(tag_name)
 
         for row in batch:
-            if public_metadata and row["folder_id"] not in folders:
+            if visible_folders is not None and row["folder_id"] not in visible_folders:
                 row["folder_id"] = row["folder__name"] = None
             yield Snapshot.serialize_record(row, tags_by_snapshot[row["id"]], jsonl=True, include_private_fields=include_private_fields)
 

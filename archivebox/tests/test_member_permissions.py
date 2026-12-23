@@ -160,11 +160,17 @@ def test_restricted_keys_intersect_grants_and_ownership(member, admin_user):
     folder = Folder.objects.create(name="Review queue", permissions="private")
     Snapshot.objects.filter(pk=own.pk).update(folder=folder)
     own.save_tags(["reading"], created_by=member)
-    own.tags.add(Tag.objects.create(name="pending", created_by=admin_user, permissions="private"))
+    own.tags.add(Tag.objects.create(name="pending", created_by=admin_user))
+    other.save_tags(["unrelated"], created_by=admin_user)
     detail = client.get(url).json()
     assert detail["id"] == str(own.pk)
-    assert detail["tags"] == ["reading"] and not detail["folder_name"] and not detail["folder_id"]
-    assert client.get(base + "s", {"tag": "pending"}).json()["count"] == 0
+    assert sorted(detail["tags"]) == ["pending", "reading"]
+    assert not detail["folder_name"] and not detail["folder_id"]
+    assert client.get(base + "s", {"tag": "pending"}).json()["count"] == 1
+    for mode, prefix in (("query", "tag:"), ("meta", "")):
+        for name, count in (("reading", 1), ("pending", 1), ("unrelated", 0)):
+            response = client.get(base + "s", {"search_mode": mode, "search": prefix + name})
+            assert response.json()["count"] == count, response.content
     assert client.get(f"{base}/{other.pk}").status_code == 404
     listing = client.get(base + "s").json()
     assert listing["count"] == 1 and listing["items"][0]["id"] == str(own.pk)
@@ -221,37 +227,53 @@ def test_sharing_changes_read_scope_without_transferring_ownership(member, libra
     assert not own.shared_with_groups.exists()
 
 
-def test_private_labels_on_public_snapshots(member, admin_user, library, client):
-    from archivebox.core.models import Folder, Tag
+def test_tag_assignment_follows_snapshot_access(member, library, client, admin_user):
+    from archivebox.core.models import Tag
     from archivebox.tests.conftest import WEB_TEST_HOST, API_TEST_HOST
 
     set_machine_config(PUBLIC_INDEX=True)
-    parent = Folder.objects.create(name="Restricted folder", permissions="private")
-    child = Folder.objects.create(name="Personal reading", parent=parent)
-    own = capture(member, "https://docs.python.org/3/library/", "public")
-    Snapshot.objects.filter(pk=own.pk).update(folder=child)
+    grant(member, "core.view_snapshot")
+    own = capture(member, "https://docs.python.org/3/library/")
+    other = capture(admin_user, "https://docs.djangoproject.com/")
     own.save_tags(["bookclub"], created_by=member)
-    label = own.tags.get()
-    assert label.permissions == "private" and label.created_by == member
-    second = User.objects.create_user("jules")
-    separate = Tag.get_or_create_by_name("bookclub", defaults={"created_by": second})[0]
-    assert separate.pk != label.pk and separate.permissions == "private"
-    own.tags.add(Tag.objects.create(name="Literature"))
-    assert b"bookclub" in library.get("/public/").content
-    assert client.get("/public/search-suggestions/?operator=tags&prefix=book", HTTP_HOST=WEB_TEST_HOST).json()["values"] == []
-    for path in ("/public/?sidebar=tags", "/public/?sidebar=folders", "/public/search-suggestions/?operator=tags"):
-        response = client.get(path, HTTP_HOST=WEB_TEST_HOST)
-        assert response.status_code == 200
-        assert b"bookclub" not in response.content and b"Personal reading" not in response.content
-    assert client.get(f"/public/?folder={child.pk}", HTTP_HOST=WEB_TEST_HOST).status_code == 404
-    for params in ({"tag": label.pk}, {"q": "tag:bookclub"}, {"q": "tags__name__exact:bookclub"}):
-        response = client.get("/public/", params, HTTP_HOST=WEB_TEST_HOST)
-        assert response.status_code == 200 and not response.context["object_list"]
-    response = client.get("/api/v1/core/snapshots/export/jsonl", HTTP_HOST=API_TEST_HOST)
-    exported = b"".join(response.streaming_content) if response.streaming else response.content
-    assert own.url.encode() in exported
-    member_export = library.get("/api/v1/core/snapshots/export/jsonl?public_only=1", HTTP_HOST=API_TEST_HOST)
-    assert member_export.status_code == 200
-    assert b"".join(member_export.streaming_content) == exported
-    assert b"bookclub" not in exported and b"Personal reading" not in exported
-    assert b"bookclub" not in client.get(f"/snapshot/{own.pk}/", HTTP_HOST=ADMIN_TEST_HOST).content
+    other.save_tags(["bookclub"], created_by=admin_user)
+    tag = Tag.objects.get(name="bookclub")
+    assert tag.snapshot_set.count() == 2
+    autocomplete = "/api/v1/core/tags/autocomplete/?q=book"
+    assert library.get(autocomplete, HTTP_HOST=API_TEST_HOST).json()["tags"][0]["num_snapshots"] == 1
+    for visibility, published in (("private", False), ("public", True), ("unlisted", False)):
+        Snapshot.objects.filter(pk=own.pk).update(config={"PERMISSIONS": visibility})
+        assert (b"bookclub" in client.get("/public/?sidebar=tags", HTTP_HOST=WEB_TEST_HOST).content) == published
+        assert bool(client.get(autocomplete, HTTP_HOST=API_TEST_HOST).json()["tags"]) == published
+        for query in ("tag:bookclub", "tags__name__in:bookclub,history", "tags__name__not_in:history,travel"):
+            assert library.get("/public/", {"q": query}).context["object_list"] == [own], query
+            rows = client.get("/public/", {"q": query}, HTTP_HOST=WEB_TEST_HOST).context["object_list"]
+            assert rows == ([own] if published else []), query
+        export = client.get("/api/v1/core/snapshots/export/jsonl", HTTP_HOST=API_TEST_HOST)
+        assert (b"bookclub" in b"".join(export.streaming_content)) == published
+    redirect = client.get(f"/snapshot/{own.pk}/", HTTP_HOST=ADMIN_TEST_HOST)
+    assert redirect.status_code == 302
+    replay = client.get(redirect.url, HTTP_HOST=WEB_TEST_HOST)
+    assert replay.status_code == 200 and b"bookclub" in replay.content
+
+
+def test_member_folder_visibility_and_metadata(member, admin_user, library, client):
+    from archivebox.core.models import Folder
+    from archivebox.tests.conftest import WEB_TEST_HOST
+
+    set_machine_config(PUBLIC_INDEX=True)
+    folder = Folder.objects.create(name="Research notes", created_by=member, permissions="private")
+    other = Folder.objects.create(name="Drafts", created_by=admin_user, permissions="private")
+    own = capture(member, "https://docs.djangoproject.com/en/6.0/topics/db/", "public")
+    Snapshot.objects.filter(pk=own.pk).update(folder=folder)
+    own.save_tags(["research"], created_by=member)
+    assert library.get("/public/", {"folder": folder.pk}).context["object_list"] == [own]
+    assert client.get("/public/", {"folder": folder.pk}, HTTP_HOST=WEB_TEST_HOST).status_code == 404
+    from archivebox.tests.conftest import API_TEST_HOST
+
+    export = library.get("/api/v1/core/snapshots/export/jsonl?public_only=1", HTTP_HOST=API_TEST_HOST)
+    metadata = b"".join(export.streaming_content)
+    assert b"research" in metadata and b"Research notes" not in metadata
+    folder.parent = other
+    folder.save()
+    assert library.get("/public/", {"folder": folder.pk}).status_code == 404

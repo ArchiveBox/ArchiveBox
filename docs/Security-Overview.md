@@ -20,9 +20,11 @@ Superusers can invite active users with **Staff status**, **Superuser status** a
 
 Owners with `core.view_snapshot` and `core.change_snapshot` share read access in **Manage** by username or group. Recipients need `core.view_snapshot`. Removing a recipient or group membership revokes that grant.
 
-Folder and Tag visibility is independent of Snapshot visibility. The public sidebar lists public Folders and Tags with public Snapshots. A private Folder hides its subtree. Members see their own private Tags. Staff see all Tags. Different members can use the same Tag name.
+Tag assignments follow Snapshot visibility. The sidebar counts only Snapshots you can open from the Library. Tags with the same name are shared across the collection.
 
-Staff need View or Change on Crawls for the Crawls sidebar. Scheduled Crawls also require View or Change on Scheduled Crawls. Superusers manage Importers, Personas and Machine settings.
+Private Folders are visible to their owner and staff. A hidden parent hides its subtree. Snapshot visibility is independent of Folder visibility.
+
+Staff need View or Change on Crawls for the Crawls sidebar. Scheduled Crawls require View or Change on both Crawls and Scheduled Crawls. Superusers manage Importers, Personas and Machine settings.
 
 In **API Keys**, select **Restricted** and assign Snapshot permissions. Each request requires the permission on both the key and its active owner. Restricted keys authorize only the Snapshot operations below on the owner’s Snapshots.
 

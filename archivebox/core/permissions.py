@@ -12,8 +12,6 @@ PERMISSIONS_CHOICES = (
     (PERMISSIONS_UNLISTED, "Unlisted"),
     (PERMISSIONS_PRIVATE, "Private"),
 )
-# Tags and Folders have no unlisted replay link.
-METADATA_PERMISSIONS = tuple(choice for choice in PERMISSIONS_CHOICES if choice[0] != PERMISSIONS_UNLISTED)
 PERMISSIONS_VALUES = {value for value, _label in PERMISSIONS_CHOICES}
 
 
@@ -115,17 +113,6 @@ def filter_snapshots_by_permissions(queryset: QuerySet, *, direct: bool = False,
     allowed_permissions = allowed_permissions or ({PERMISSIONS_PUBLIC, PERMISSIONS_UNLISTED} if direct else {PERMISSIONS_PUBLIC})
     allowed = sorted(allowed_permissions)
     return queryset.filter(permissions__in=allowed)
-
-
-def visible_tags(user):
-    from archivebox.core.models import Tag
-
-    if user.is_staff:
-        return Tag.objects.all()
-    visible = Q(permissions=PERMISSIONS_PUBLIC)
-    if user.is_active:
-        visible |= Q(created_by=user)
-    return Tag.objects.filter(visible)
 
 
 def public_snapshots_queryset(queryset: QuerySet) -> QuerySet:

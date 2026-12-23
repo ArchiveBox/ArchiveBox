@@ -426,7 +426,6 @@ class SnapshotSearch:
     ):
         self.progress = progress
         self.scope = scope
-        self.public = public
         self.tree = parse(query)
         self.terms = tuple(dict.fromkeys(leaves(self.tree)))
         self.operator_terms = {
@@ -459,7 +458,7 @@ class SnapshotSearch:
             if term.field == "tags":
                 # An exact spelling is sufficient evidence for its substring.
                 # Keep the complete predicate for other spellings and overlaps.
-                self.indexed_evidence[term] = tags_predicate(term, exact=True, public=public)
+                self.indexed_evidence[term] = tags_predicate(term, exact=True)
                 continue
             if term.field in {"meta", "title", "owner"}:
                 self.indexed_evidence[term] = self.metadata_hints(term, public=public)
@@ -626,7 +625,7 @@ class SnapshotSearch:
 
         if term.field == "meta":
             # A comma in meta is literal, unlike a comma-separated tags operator.
-            tags = tag_assignments_matching(Q(name__in=spellings) & (Q(permissions="public") if public else Q()))
+            tags = tag_assignments_matching(Q(name__in=spellings))
             hints |= Q(pk__in=tags.values("snapshot_id"))
         if term.field == "owner" or (term.field == "meta" and not public):
             from django.contrib.auth import get_user_model
@@ -661,9 +660,9 @@ class SnapshotSearch:
 
     @cached_property
     def complete_sql_predicate(self):
-        complete = sql_bounds(self.tree, self.sql, public=self.public, db=self.scope.db)[1]
+        complete = sql_bounds(self.tree, self.sql, db=self.scope.db)[1]
         if sql_predicate_cost(complete)[0]:
-            _, possible = sql_bounds(self.tree, self.sql, public=self.public, db=self.scope.db, max_cost=(0, math.inf, math.inf))
+            _, possible = sql_bounds(self.tree, self.sql, db=self.scope.db, max_cost=(0, math.inf, math.inf))
             if isinstance(possible, Q) and possible != complete:
                 # A cheap upper bound rejects impossible rows before any JSON
                 # work, including beneath NOT where no cheap positive exists.
@@ -1219,7 +1218,7 @@ class SnapshotSearch:
                     # Necessary cheap restrictions apply to every source.
                     # Each remaining operator owns its reader; nested OR
                     # and AND share the same bounded scheduling and proofs.
-                    _, possible = sql_bounds(self.tree, self.sql, public=self.public, db=qs.db, max_cost=(0, 0, math.inf))
+                    _, possible = sql_bounds(self.tree, self.sql, db=qs.db, max_cost=(0, 0, math.inf))
                     if isinstance(possible, Q):
                         remaining = remaining.filter(possible)
                     yield from self.stream_sql(remaining, stack)
@@ -1519,7 +1518,7 @@ class SnapshotSearch:
         predicates = {}
 
         def collect(node):
-            predicate = sql_bounds(node, self.sql, public=self.public, db=scope.db)[1]
+            predicate = sql_bounds(node, self.sql, db=scope.db)[1]
             # Keep cheap SQL groups together. Expensive groups expose their
             # operands without distributing AND over OR or duplicating work.
             fields = {term.field for term in leaves(node)}

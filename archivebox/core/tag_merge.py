@@ -127,9 +127,9 @@ def merge_selected_tags(queryset, name, *, user, can_create, selected_count, sna
     if str(len(selected)) != selected_count:
         raise ValueError("The tag selection changed. Review it before merging.")
 
-    target = Tag.objects.filter(name=stored_name, permissions="public").first()
+    target = Tag.objects.filter(name=stored_name).first()
     if target is None:
-        matching = list(Tag.objects.filter(name__iexact=stored_name, permissions="public").order_by("pk")[:2])
+        matching = list(Tag.objects.filter(name__iexact=stored_name).order_by("pk")[:2])
         if len(matching) > 1:
             raise ValueError("Several tags use this name with different capitalization. Enter the exact target name.")
         target = matching[0] if matching else None

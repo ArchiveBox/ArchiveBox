@@ -19,7 +19,7 @@ from archivebox.core.domain_grouping import domain_row_data
 from archivebox.core.exports import normalize_export_query
 from archivebox.core.list_results_util import favicon_results, snapshot_favicon_data
 from archivebox.core.models import Folder, Snapshot, Tag
-from archivebox.core.permissions import discoverable_snapshots_queryset, public_snapshots_queryset, visible_tags
+from archivebox.core.permissions import discoverable_snapshots_queryset, public_snapshots_queryset
 from archivebox.core.routes_util import build_snapshot_export_urls
 from archivebox.core.sidebar_ranked import ranked_domains_page, ranked_tags_page
 from archivebox.core.tag_colors import tag_color_style
@@ -113,7 +113,7 @@ def sidebar_search_placeholder(request, *, entries=(), folder_tree=None, public=
                     if public:
                         scope_qs = discoverable_snapshots_queryset(request, Snapshot.objects.all())
                         membership = _tag_snapshot_memberships().filter(snapshot__in=scope_qs)
-                        tags = visible_tags(request.user).filter(pk=value).filter(Exists(membership))
+                        tags = tags.filter(Exists(membership))
                     name = tags.values_list("name", flat=True).first()
             else:
                 icon = "🌐"
@@ -238,7 +238,7 @@ def sidebar_page(request, *, mode, public=False, folder_tree=None, adapters=None
                 entry["selected"] = request.GET.get(scope) == entry["filter_value"]
                 entry["export_urls"] = build_snapshot_export_urls(scope_filters, request=request)
     elif mode == "tags":
-        tags = visible_tags(request.user) if public else Tag.objects.all()
+        tags = Tag.objects.all()
         if term:
             tags = tags.filter(name__icontains=term)
         if sort == "name":
