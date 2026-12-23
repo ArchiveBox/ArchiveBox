@@ -256,7 +256,12 @@ def sidebar_page(request, *, mode, public=False, folder_tree=None, adapters=None
                 next_key = [last.sort_name, last.pk]
         else:
             rows, next_key = ranked_tags_page(
-                tags, public=public, sort=sort, cursor=cursor, limit=SIDEBAR_PAGE_SIZE, scope=snapshots if member else None
+                tags,
+                public=public,
+                sort=sort,
+                cursor=cursor,
+                limit=SIDEBAR_PAGE_SIZE,
+                scope=snapshots if member else None,
             )
         for tag in rows[:SIDEBAR_PAGE_SIZE]:
             params = {"sidebar": mode, "tag": tag.pk, "tag_label": tag.name}
