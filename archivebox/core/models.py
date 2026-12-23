@@ -315,7 +315,12 @@ class Folder(models.Model):
     @classmethod
     def tree(cls, *, public=False, path_pattern=None, request=None):
         from archivebox.core.smart_folders import RuleQuery
-        from archivebox.core.permissions import PERMISSIONS_PUBLIC, can_read_snapshots, discoverable_snapshots_queryset, public_snapshots_queryset
+        from archivebox.core.permissions import (
+            PERMISSIONS_PUBLIC,
+            can_read_snapshots,
+            discoverable_snapshots_queryset,
+            public_snapshots_queryset,
+        )
 
         member = public and request is not None and not request.user.is_staff and can_read_snapshots(request.user)
         if public:
