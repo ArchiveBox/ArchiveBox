@@ -57,6 +57,7 @@ class TokenAuthSchema(Schema):
 def check_api_token(request: HttpRequest, token_data: TokenAuthSchema):
     user = auth_using_token(
         token=token_data.token,
+        allow_restricted=True,
         request=request,
     )
     if user:

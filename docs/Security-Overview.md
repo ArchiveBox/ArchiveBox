@@ -18,6 +18,17 @@ With `ALLAUTH_ENABLED=True`, enable SSO registration with `REGISTRATION_ENABLED=
 
 To invite someone, create an active user with password authentication disabled. In **Users**, select the account and choose **Create invitation links**. Send the one-time link to the user.
 
+In **API Keys**, select **Restricted** and assign Snapshot permissions. Each request requires the permission on both the key and its active owner. Restricted keys operate on the owner's Snapshots.
+
+| Key permission | Snapshot API |
+| --- | --- |
+| View | List and read metadata |
+| Add | Submit a URL and optional title with the public Anonymous Persona |
+| Change | Pause, resume or cancel |
+| Delete | Queue deletion of the Snapshot and files |
+
+Unrestricted superuser keys have full API access.
+
 Assign permissions in **Admin → Users → User permissions**. [Set up authentication](https://github.com/ArchiveBox/ArchiveBox/wiki/Setting-up-Authentication).
 
 <br/>
