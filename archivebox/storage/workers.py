@@ -180,7 +180,8 @@ def replace_output(remote, name, source, existing, started):
         return
     obj = existing.get(name) if existing else None
     # Never replace a materialized alias or an object that was
-    # published after this hook began. If-Match protects the LIST/PUT gap.
+    # published after this hook began. Pass the listed ETag to the backend
+    # for its final version check under the capture's upload claim.
     if not obj or not obj.get("ETag") or obj["LastModified"].timestamp() > started:
         return compare_remote(remote, name, source)
     if remote.replace(name, File(source, name=name), obj["ETag"]) != name:
@@ -607,16 +608,19 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
                 # another host with no local checkpoint must reconcile that
                 # prefix. Legacy paths may already contain stored aliases.
                 known = {}
+                # The root manifest has no hook owner. Checking it alone needs
+                # its live catalog row and remote bytes, even on a full pass,
+                # but never the output_files or File rows of its siblings.
+                index_only = automatic and not upgrading and len(batch) == 1 and batch[0][0] == index
+                resume = permitted is None and bool(completed) and not started
                 # After a takeover, a handful of conflicting files can outlive
                 # thousands of successful uploads. Recheck those keys against
                 # live metadata without transferring every sibling on each pass.
                 # A short batch exhausted the walk. New paths, new results and
                 # explicit reruns still need the complete inventory and owners.
-                if (
+                if (resume and index_only) or (
                     retry_since is not None
-                    and permitted is None
-                    and completed
-                    and not started
+                    and resume
                     and len(batch) < batch_size
                     and capture.modified_at < retry_since
                     # An already registered path can still be a new local
@@ -793,6 +797,36 @@ def with_snapshot_paths(rows):
     )
 
 
+def local_capture_pages(rows):
+    from uuid import UUID
+    from archivebox.config.constants import CONSTANTS
+    from archivebox.core.models import Snapshot
+    from archivebox.core.rescan import _directories, capture_directories
+
+    # A shared DB can be much larger than the local working set. Walk
+    # directory names only. The DB still decides eligibility and ownership,
+    # and upload_capture validates the canonical path before touching files.
+    snapshots = rows.model is Snapshot
+    kind = CONSTANTS.SNAPSHOTS_DIR_NAME if snapshots else CONSTANTS.CRAWLS_DIR_NAME
+    seen = set()
+    for batch in batched(capture_directories(kind), 256):
+        ids = set()
+        for path in batch:
+            try:
+                ids.add(UUID(path.name))
+            except ValueError:
+                continue
+        ids.difference_update(seen)
+        seen.update(ids)
+        yield rows.filter(pk__in=ids)
+    if snapshots:
+        # A move can leave both paths behind. Process the snapshot once
+        # so its bytes are counted only once toward cache eviction.
+        timestamps = (p.name for p in _directories(CONSTANTS.ARCHIVE_DIR) if p.name.replace(".", "", 1).isdigit())
+        for batch in batched(timestamps, 256):
+            yield [row for row in rows.filter(timestamp__in=batch) if row.pk not in seen]
+
+
 def sealed_captures(since, retry):
     from django.db.models import Q
     from archivebox.core.models import Snapshot
@@ -813,6 +847,10 @@ def sealed_captures(since, retry):
         else:
             rows = rows.select_related("created_by").only("id", "created_at", "urls", "created_by__username")
         rows = rows.order_by("-pk")
+        if since is None:
+            for page in local_capture_pages(rows):
+                yield from (capture for capture in page if not capture.has_retry_plugins)
+            continue
         remaining = rows
         while page := list(remaining[:256]):
             # A whole page may be awaiting reruns. Advance past the last row

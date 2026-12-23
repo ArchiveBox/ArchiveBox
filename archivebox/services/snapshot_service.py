@@ -351,7 +351,8 @@ class SnapshotService(BaseService):
                 if service and "CACHE_CANDIDATES" in service.config.user:
                     env = {"DATA_DIR": str(service.config.user.DATA_DIR), "CACHE_CANDIDATES": service.config.user["CACHE_CANDIDATES"]}
                     shared_file = partial(_shared_download, env)
-                inventory = snapshot.finalize_output_metadata(shared_file=shared_file)
+                cancelled = event.snapshot_id in self.stopping or bool(service and service.abort_requested)
+                inventory = snapshot.finalize_output_metadata(shared_file=shared_file, cancelled=cancelled)
                 snapshot.refresh_from_db()
                 record = snapshot.to_json()
                 record["status"] = snapshot.StatusChoices.SEALED
