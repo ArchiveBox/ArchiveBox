@@ -555,6 +555,7 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
             raise UploadBusy(str(capture.pk))
         replaced = []
         published = []
+        changed = []
         for job in as_completed(jobs):
             name, signature, replacement, relative = jobs.pop(job)
             try:
@@ -566,7 +567,10 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
                 failure = failure or exc
             else:
                 if known is not None and name not in known:
-                    published.append((name, signature[2]))
+                    published.append(file_record(capture.pk, name, relative, signature[2], owners, processes))
+                    info = owners.get(relative, (None, {}))[1]
+                    if info and (info.get("size"), info.get("mimetype")) != (signature[2], published[-1]["mimetype"]):
+                        changed.append(name)
                 elif known is not None:
                     # A conflict must leave the published metadata untouched.
                     # Incremental uploads may only have the catalog, without
@@ -581,22 +585,38 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
                             fields["archiveresult_id"] = replacement[0]
                             fields["process_id"] = file_process_id(processes, relative, replacement[0])
                         catalog.filter(snapshot=capture, path=name).update(**fields)
+                        if known[name] != (size, mime):
+                            changed.append(name)
                 completed[relative] = [*signature, digest]
                 checkpoint_changed = True
             if len(jobs) <= keep:
                 break
-        # A File is a receipt for verified bytes. Register successful siblings
-        # together before checkpointing, never the proposed batch before PUT.
+        # A result link proves a local write. Only a successful PUT or
+        # verified remote match can make the File visible to other nodes.
+        # Commit these rows before the checkpoint can skip them on retry.
         if published:
-            if partial_catalog:
-                # Unchanged conflicts need no manifests. Fetch the producers
-                # only once the previously rejected object actually publishes.
-                register_snapshots([capture], ArchiveResult, File, capture._state.db, known={}, owners=owners, processes=processes)
-            register_files(
-                [file_record(capture.pk, name, name.removeprefix(prefix), size, owners, processes) for name, size in published],
-                File,
-                capture._state.db,
+            register_files(published, File, capture._state.db)
+        if changed:
+            # A late write can outgrow the hook report. Recompute only the
+            # affected results, including other hooks sharing the same File.
+            # No need to re-open local files or read the rest of the catalog.
+            from .inventory import reconcile_result_files
+            from .models import ArchiveResultFile
+
+            linked = ArchiveResultFile.objects.filter(file__snapshot=capture, file__path__in=changed)
+            results = (
+                capture.archiveresult_set.filter(pk__in=linked.values("archiveresult_id"))
+                .with_files()
+                .only(
+                    "plugin",
+                    "output_size",
+                    "output_mimetypes",
+                    "output_path_filter",
+                    "modified_at",
+                )
             )
+            if reconcile_result_files(results, observed={}):
+                ArchiveResult.refresh_snapshot_output_sizes({capture.pk})
         if publish and manifest and failure is None:
             if claim is None or claim.is_set() or not settled_capture(capture).exists():
                 raise UploadBusy(str(capture.pk))
@@ -740,8 +760,24 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
                 )
                 if partial_catalog:
                     names = [name for name, _, _ in batch]
-                    rows = catalog.filter(snapshot=capture, path__in=names).values_list("path", "size", "mimetype")
-                    known = {path: (size, mime) for path, size, mime in rows}
+                    # An unchanged conflict may have a provisional File or
+                    # no row yet. Neither case requires loading the successful
+                    # siblings again. Retain the producer for a later success.
+                    rows = File.all_objects.using(capture._state.db).filter(snapshot=capture, path__in=names)
+                    for name, size, mime, registered_file, owner, process in rows.values_list(
+                        "path",
+                        "size",
+                        "mimetype",
+                        "is_registered",
+                        "archiveresult_id",
+                        "process_id",
+                    ):
+                        if registered_file:
+                            known[name] = size, mime
+                        else:
+                            relative = name.removeprefix(prefix)
+                            owners[relative] = owner, {"mimetype": mime}
+                            processes[owner] = relative.partition("/")[0], process
                 else:
                     registered = register_snapshots(
                         [capture],

@@ -145,7 +145,7 @@ def register_inventory(snapshot, prefix, sizes, links, claim, live):
     # metadata. Reuse the same result projection for both inserts and repairs.
     results = list(
         snapshot.archiveresult_set.with_files()
-        .only("pk", "snapshot_id", "plugin", "output_size", "modified_at", "process_id")
+        .only("pk", "snapshot_id", "plugin", "output_size", "output_mimetypes", "output_path_filter", "modified_at", "process_id")
         .order_by(
             F("end_ts").desc(nulls_last=True),
             "-pk",

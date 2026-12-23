@@ -15,6 +15,11 @@ from django.db.backends.sqlite3.base import DatabaseWrapper as DjangoSQLiteDatab
 from django.db.backends.sqlite3.base import SQLiteCursorWrapper as DjangoSQLiteCursorWrapper
 
 
+def _path_contains_pairs(stored, required):
+    mask = int.from_bytes(required, "little")
+    return int.from_bytes(stored, "little") & mask == mask
+
+
 def _search_regex(text, pattern, ignore_case):
     # SQLite progress handlers cannot interrupt Python's re.search inside
     # a single SQL function. Bound each match, including in immediate rules.
@@ -268,6 +273,7 @@ class DatabaseWrapper(DjangoSQLiteDatabaseWrapper):
         conn.create_function("archivebox_domain_authority", 1, domain_authority_from_key, deterministic=True)
         conn.create_function("archivebox_domain_label", 1, domain_label_from_key, deterministic=True)
         conn.create_function("archivebox_reversed_domain", 1, domain_key_from_url, deterministic=True)
+        conn.create_function("archivebox_path_contains_pairs", 2, _path_contains_pairs, deterministic=True)
         conn.create_function("archivebox_search_regex", 3, _search_regex, deterministic=True)
         if self._idle_pool_key is not None:
             self._connection_file_identity = _database_file_identity(conn_params["database"])
