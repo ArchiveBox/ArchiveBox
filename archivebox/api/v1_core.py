@@ -785,7 +785,7 @@ class SnapshotSchema(Schema):
                 # Keep the list endpoint's page prefetch; applying select_related
                 # again clones its cached QuerySet and repeats one read per item.
                 if "archiveresult_set" not in getattr(value, "_prefetched_objects_cache", {}):
-                    results = _with_archiveresult_processes(results, nested=True)
+                    results = _with_archiveresult_processes(results.with_files(), nested=True)
                 # Serialization needs every row anyway. Use the same read for
                 # both fields so a concurrent capture cannot skew the total.
                 result_count = len(results)

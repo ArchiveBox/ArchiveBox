@@ -103,6 +103,7 @@ def render_archiveresults_list(archiveresults_qs, config=None, can_delete=False)
         # The snapshot admin prefetches only summary fields. Clear that
         # projection before joining the process and loading result details.
         archiveresults_qs.defer(None)
+        .with_files()
         .order_by("plugin")
         .select_related(
             "snapshot",

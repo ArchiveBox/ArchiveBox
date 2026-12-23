@@ -262,7 +262,9 @@ def test_add_interrupts_active_hook(initialized_archive, choice, plugins, blocki
 
     def navigation_result():
         with use_archivebox_db(initialized_archive):
-            return ArchiveResult.objects.filter(hook_name="on_Snapshot__30_chrome_navigate").values().get()
+            row = ArchiveResult.objects.with_files().filter(hook_name="on_Snapshot__30_chrome_navigate").values().get()
+            row["output_files"] = row.pop("_file_map")
+            return row
 
     try:
         result = run_archivebox_cmd(
