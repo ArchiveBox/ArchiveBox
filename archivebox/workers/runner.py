@@ -785,6 +785,11 @@ class CrawlRunner:
         if not self._initial_snapshot_admitted and await sync_to_async(defer_crawl_for_resources, thread_sensitive=True)(
             self.crawl,
             excluded_snapshot_ids=list(self.snapshot_tasks),
+            # Recheck the same capture count used for admission. Indexing
+            # still owns a lease but has already released its producer slot.
+            active_snapshots=self.algorithm.capacity(len(self.snapshot_tasks), self.max_concurrent_snapshots)[0]
+            if self.algorithm
+            else None,
             config_overrides=self.config_overrides,
             requeue=self._requeue_on_pressure,
         ):
@@ -2326,6 +2331,7 @@ def defer_crawl_for_resources(
     crawl,
     *,
     excluded_snapshot_ids=(),
+    active_snapshots: int | None = None,
     required_memory: int | None = None,
     config_overrides=None,
     claimed_snapshot: tuple[str, str, datetime] | None = None,
@@ -2346,7 +2352,7 @@ def defer_crawl_for_resources(
                 active=bool(excluded_snapshot_ids),
             )
         reason = resource_admission.resource_pressure(
-            active_snapshots=len(excluded_snapshot_ids),
+            active_snapshots=len(excluded_snapshot_ids) if active_snapshots is None else active_snapshots,
             required_memory=required_memory,
             minimum_free=int(get_config(crawl=crawl, overrides=config_overrides)["MEMORY_MIN_FREE"]),
         )

@@ -32,6 +32,11 @@ ZRAM_DEVICE_NAME = re.compile(r"zram\d+")
 
 
 def snapshot_pressure(reason: str | None, *, active: int, io_full_percent: float) -> str | None:
+    # CPU "some" means at least one runnable task waited. Shared services
+    # can keep it high even when the runner is idle. It constrains parallel
+    # work, while quota exhaustion and combined pressure still stop starts.
+    if reason == "cpu stalls" and active == 0:
+        return None
     # Replay shares the capture cgroup. It can keep PSI above the parallel
     # admission threshold indefinitely even when no snapshot is running.
     # Use the HTTP saturation limit for one capture only. Mixed pressure,
@@ -301,9 +306,9 @@ class ResourceAdmission:
         }
         return limit
 
-    def concurrency_limit(self, ceiling: int, *, pressure: bool, now: float, partial_io: bool = False, initial: int = 1) -> int:
-        if pressure and partial_io:
-            # One busy mount can stall every active task. Keep serial admission
+    def concurrency_limit(self, ceiling: int, *, pressure: bool, now: float, partial_pressure: bool = False, initial: int = 1) -> int:
+        if pressure and partial_pressure:
+            # Shared services can keep pressure high. Keep serial admission
             # until a fresh PSI sample clears, without restarting the growth
             # clock on each poll. A recent hard backoff still takes precedence.
             self._concurrency = 1
@@ -353,11 +358,12 @@ class ResourceAdmission:
         active_memory: int | None = None,
         initial: int = 1,
     ) -> tuple[int, str | None]:
-        # A partial I/O stall permits one capture. Keep the actual sample for
+        # Partial pressure permits one capture. Keep the actual sample for
         # diagnostics even when it only blocks the parallel slots.
         measured = self.resource_pressure()
         io_full_percent = self._pressure_percent.get("io", 100)
         pressure = snapshot_pressure(measured, active=active, io_full_percent=io_full_percent)
+        partial = measured is not None and snapshot_pressure(measured, active=0, io_full_percent=io_full_percent) is None
         # Both the hook and the parallel admission check need the same
         # estimate. Only count bytes still needed to fill the current window.
         cost = observed_cost or 0
@@ -365,8 +371,7 @@ class ResourceAdmission:
         headroom = self.memory_headroom(minimum_free=minimum_free, required_memory=required)
         if pressure or headroom <= 0:
             reason = pressure or f"memory headroom {headroom} bytes"
-            partial_io = headroom > 0 and measured == "io stalls" and io_full_percent < IO_SATURATION_PERCENT
-            self.concurrency_limit(configured, pressure=True, now=time.monotonic(), partial_io=partial_io)
+            self.concurrency_limit(configured, pressure=True, now=time.monotonic(), partial_pressure=partial and headroom > 0)
             io_stall = self.io_stall_diagnostic if "io stalls" in reason.split(", ") else ""
             logging.getLogger(__name__).warning(
                 "Capture admission deferred for crawl %s: %s (active=%s slots=0 adaptive=%s)",
@@ -384,9 +389,9 @@ class ResourceAdmission:
         slots = self.slots_for_headroom(configured, active, observed_cost, headroom, active_memory=active_memory)
         first_slot = int(active == 0)
         parallel_headroom = None
-        # Partial I/O pressure already rules out parallel work. Only sample
+        # Partial pressure already rules out parallel work. Only sample
         # the HTTP reserve when it can affect the admission decision.
-        if slots > first_slot and not self._io_stalled:
+        if slots > first_slot and not partial:
             # Cache reclaim and swap can let a capture run, but parallel
             # captures must leave the RAM that HTTP already reserves.
             parallel_headroom = self.http_memory_headroom(minimum_free=minimum_free, required_memory=required)
@@ -400,9 +405,9 @@ class ResourceAdmission:
             self._concurrency = min(self._concurrency, capacity)
         ceiling = self.concurrency_limit(
             capacity,
-            pressure=self._io_stalled,
+            pressure=partial,
             now=time.monotonic(),
-            partial_io=self._io_stalled,
+            partial_pressure=partial,
             initial=initial,
         )
         slots = max(0, ceiling - active)
