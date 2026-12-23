@@ -18,6 +18,33 @@ class RecordedOutput:
     st_mtime: float
 
 
+def recorded_replay_files(root):
+    """Resolve a document's dependencies against the same snapshot as its URL."""
+    from itertools import batched
+
+    from django.conf import settings
+
+    if "archive_remote" not in settings.STORAGES:
+        return None
+    storage = archive_storage()
+    if not root.is_relative_to(storage.location):
+        return None
+    prefix = root.relative_to(storage.location).as_posix() + "/"
+
+    def lookup(paths, *, restore=False):
+        # File keys are exact, including on SQLite. Don't stat every image or
+        # list the bucket just to decide which URLs can be rewritten.
+        keys = {prefix + path for path in paths if valid_name(path)}
+        rows = storage.recorded(prefix.rstrip("/"))
+        found = {key for batch in batched(keys, 500) for key in rows.filter(path__in=batch).values_list("path", flat=True)}
+        if restore:
+            for key in found:
+                storage.restore(key, recorded=False)
+        return {key[len(prefix) :] for key in found}
+
+    return lookup
+
+
 def fallback_files(rows, prefix, relative, case_sensitive):
     from django.db.models import BinaryField, F, Q
     from django.db.models.functions import Cast, Length, Substr

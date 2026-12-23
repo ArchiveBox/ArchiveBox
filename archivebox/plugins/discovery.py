@@ -604,11 +604,14 @@ def rewrite_plugin_replay_document(
     source_text: str | None = None,
 ) -> tuple[str, int]:
     """Transform a served/exported document without modifying captured bytes."""
+    from archivebox.storage.replay import recorded_replay_files
+
     content_type = content_type.partition(";")[0].strip().lower()
     count = 0
     # The existing slow-request stack sampler reads only this installed name
     # and whether provider resolution has completed, never the hook's inputs.
     _active_plugin = None
+
     matched = tuple(_matching_replay_document_hooks(rel_path, content_type))
     for name, hook in matched:
         _active_plugin = name
@@ -621,6 +624,7 @@ def rewrite_plugin_replay_document(
                 page_url=page_url,
                 replay_url=replay_url,
                 source_text=source_text,
+                recorded_files=recorded_replay_files(snapshot_root),
             )
         finally:
             _active_plugin = None

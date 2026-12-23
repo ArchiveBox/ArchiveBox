@@ -755,9 +755,11 @@ def test_concurrent_html_resource_parsers_keep_document_state_isolated(tmp_path)
         root, source, url, number = item
         barrier.wait(timeout=10)
         response = serve_static_with_byterange_support(RequestFactory().get("/dom/output.html"), "dom/output.html", document_root=root)
-        expected = source.replace(f'data-src="{url}"', f'data-src="../responses/image-{number}.png"').replace(
-            'src="data:image/png;base64,AA=="',
-            f'src="../responses/image-{number}.png"',
+        target = f"../responses/image-{number}.png"
+        expected = (
+            source.replace(f'data-src="{url}"', f'data-src="{target}"')
+            .replace('src="data:image/png;base64,AA=="', f'src="{target}"')
+            .replace(f'srcset="{url} 2x"', f'srcset="{target} 2x"')
         )
         assert response.content.decode() == expected
         assert (root / "dom/output.html").read_bytes() == source.encode()
