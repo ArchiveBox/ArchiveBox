@@ -17,7 +17,7 @@ pytestmark = pytest.mark.django_db
 
 @pytest.mark.parametrize(
     ("surface", "legacy_manifest", "expected_normalizations"),
-    [("raw", False, 1), ("preview", False, 1), ("card", False, 0), ("card", True, 1)],
+    [("raw", False, 1), ("preview", False, 1), ("card", False, 0), ("card", True, 0)],
     ids=["raw", "preview", "card", "legacy-card"],
 )
 def test_replay_uses_saved_manifest_and_reads_replaced_metadata(snapshot, client, surface, legacy_manifest, expected_normalizations):
@@ -31,8 +31,7 @@ def test_replay_uses_saved_manifest_and_reads_replaced_metadata(snapshot, client
             result.output_files = {filename: {"size": 28, "mimetype": "text/html"}}
             result.save(update_fields=["output_str", "output_files"])
         if legacy_manifest:
-            # Keep a historical JSON list in the DB instead of converting it
-            # to the mapping written for a new capture.
+            # Legacy lists are normalized once on import, before replay.
             ArchiveResult.objects.filter(pk=result.pk).update(output_files=list(result.output_files))
         profile = cProfile.Profile()
         with profile:

@@ -317,25 +317,15 @@ class SnapshotService(BaseService):
                 return
             if owner := self._active.get(event.snapshot_id):
                 from archivebox.config.constants import CONSTANTS
-                from archivebox.storage.inventory import manifest_files
                 from archivebox.storage.models import File
 
-                # On a retry, published files and unfinished hook reports can
-                # both predate this attempt. Seed once, never per hook.
-                known = self._known_outputs[event.snapshot_id]
+                # Seed once per attempt, including provisional paths left by
+                # an interrupted run. A retry must not claim a sibling's files.
                 prefix = owner.output_dir.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix() + "/"
-
-                # Deserializing old JSON reports can be expensive. Keep both
-                # the database cursor and path resolution off the event loop.
-                @sync_to_async
-                def seed():
-                    rows = File.objects.filter(snapshot_id=snapshot.pk, path__startswith=prefix).values_list("path", flat=True)
-                    known.update(path[len(prefix) :] for path in rows.iterator())
-                    reports = snapshot.archiveresult_set.exclude(output_files={}).values_list("pk", "plugin", "output_files")
-                    for report in reports.iterator(chunk_size=16):
-                        known.update(manifest_files([report]))
-
-                await seed()
+                rows = File.all_objects.filter(snapshot_id=snapshot.pk, path__startswith=prefix).values_list("path", flat=True)
+                known = self._known_outputs[event.snapshot_id]
+                async for path in rows.aiterator():
+                    known.add(path[len(prefix) :])
             retry_plugins = [str(name).strip() for name in (snapshot.config or {}).get("RETRY_PLUGINS", []) if str(name).strip()]
             async with self._ownership_lock:
                 self._run_ownership[str(event.snapshot_id)] = (str(event.event_id), snapshot.retry_at, retry_plugins, None)

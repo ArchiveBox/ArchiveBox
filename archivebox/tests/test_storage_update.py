@@ -545,14 +545,13 @@ def test_storage_delete_queued_and_scoped(snapshot, bucket, settings, expired, a
         status="succeeded",
         output_files={"title/title.txt": {"root_relative": True, "size": path.stat().st_size}},
     )
-    reader.refresh_from_db()
-    assert reader.output_file_path("title/title.txt") == "title/title.txt"
+    original = result.file_links.get().file_id
+    assert reader.file_links.get().file_id == original
     result.delete()
     drain_deletions(storages["archive"])
-    reader.refresh_from_db()
-    assert reader.output_file_path("title/title.txt") == "title/title.txt"
-    assert (path.exists(), remote.exists(), retained.exists()) == (True, True, True)
     assert remote.read_bytes() == path.read_bytes()
+    assert reader.file_links.get().file_id == original
+    # A retry reuses the same physical path after the consumer is gone.
     reader.delete()
     result = ArchiveResult.objects.create(
         snapshot=snapshot,
@@ -560,6 +559,7 @@ def test_storage_delete_queued_and_scoped(snapshot, bucket, settings, expired, a
         status="succeeded",
         output_files={"title.txt": {"size": path.stat().st_size}},
     )
+    assert result.file_links.get().file_id == original
     result.delete()
     assert remote.exists()
     drain_deletions(storages["archive"])
@@ -1733,15 +1733,16 @@ def test_capture_and_reimport_files(initialized_archive, browser_runtime, httpse
 
     root = initialized_archive
 
-    # screenshot.json is absent from stdout. It must be visible to later hooks
-    # before the final scan, alongside the explicitly reported screenshot.
+    # screenshot.json is a side file, absent from the stdout result. A later
+    # hook must be able to find it before the final inventory starts.
     with ThreadPoolExecutor(max_workers=1) as pool:
         capture = pool.submit(capture_replay_page, root, httpserver, browser_runtime, depth=1, max_urls=2)
         with use_archivebox_db(root):
-            live = ArchiveResult.objects.filter(
+            live = File.all_objects.filter(
                 snapshot__url=httpserver.url_for("/"),
-                plugin="screenshot",
-                output_files__has_keys=["screenshot.json", "screenshot.png"],
+                path__endswith="/screenshot/screenshot.json",
+                result_links__archiveresult__plugin="screenshot",
+                result_links__archiveresult__file_links__path="screenshot.png",
                 snapshot__archiveresult__status="started",
             )
             observed = None
@@ -1753,7 +1754,7 @@ def test_capture_and_reimport_files(initialized_archive, browser_runtime, httpse
         url, env, _ = capture.result()
     with use_archivebox_db(root):
         snapshot = Snapshot.objects.get(url=url, status="sealed")
-        assert observed and ArchiveResult.objects.filter(pk=observed, snapshot=snapshot).exists()
+        assert observed and File.objects.filter(pk=observed, snapshot=snapshot).exists()
         # Discovery must work with the primary HTML alone. Follow the
         # article's link through normal URL admission and a second capture.
         child = Snapshot.objects.get(crawl=snapshot.crawl, depth=1, status="sealed")

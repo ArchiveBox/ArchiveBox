@@ -157,10 +157,10 @@ def test_manifest_search_checks_each_required_plugin_once(crawl):
     sql, params = matches.query.sql_with_params()
     assert sql.count('FROM "core_archiveresult"') == 2, sql
     if connection.vendor == "sqlite":
-        # An escaped letter need not appear literally in the serialized key.
-        assert "%pdf%" in params and "GLOB" in sql
-        with connection.cursor() as cursor:
-            cursor.execute("UPDATE core_archiveresult SET output_files = %s WHERE id = %s", (r'{"paper.\u0050DF": {}}', result.pk.hex))
+        # Names are decoded on import. SQL must only inspect path rows.
+        assert "%pdf%" in params and "storage_archiveresultfile" in sql and "json_each" not in sql
+        result.output_files = json.loads(r'{"paper.\u0050DF": {}}')
+        result.save(update_fields=["output_files"])
     assert list(SnapshotSearch(scope, f"~({query})").stream()) == [other.pk]
     assert set(SnapshotSearch(scope, f"({query}) OR filetype:html").stream()) == {paper.pk, other.pk}
 

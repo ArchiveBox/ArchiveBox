@@ -5,6 +5,7 @@ from datetime import datetime
 from typing import Any, TypedDict
 
 import pytest
+from django.db.models import F
 from django.db import close_old_connections
 
 from archivebox.core.models import ArchiveResult, Snapshot
@@ -41,7 +42,8 @@ def _snapshot_state(cwd: Path, url: str) -> SnapshotState:
         results = list(
             ArchiveResult.objects.filter(snapshot=snapshot)
             .order_by("plugin", "hook_name")
-            .values("plugin", "hook_name", "status", "output_files", "output_size"),
+            .with_files()
+            .values("plugin", "hook_name", "status", "output_size", output_files=F("_file_map")),
         )
         return {
             "id": str(snapshot.id),

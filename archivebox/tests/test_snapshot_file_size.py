@@ -42,7 +42,9 @@ def test_file_browser_counts_distinct_saved_paths_without_descending(snapshot, c
     host = get_snapshot_host(str(snapshot.pk))
     with CaptureQueriesContext(connection) as queries:
         response = client.get("/", {"files": "1"}, HTTP_HOST=host)
-    manifest_queries = [query["sql"] for query in queries if '."output_size" > 0' in query["sql"] and '."output_files"' in query["sql"]]
+    manifest_queries = [
+        query["sql"] for query in queries if '."output_size" > 0' in query["sql"] and "storage_archiveresultfile" in query["sql"]
+    ]
     assert len(manifest_queries) == 1
     assert response.status_code == 200
     assert b'data-name="wget/" data-size="7500000000"' in response.content

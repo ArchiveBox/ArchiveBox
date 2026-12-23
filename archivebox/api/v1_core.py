@@ -300,7 +300,7 @@ def _with_archiveresult_processes(queryset, *, nested=False):
 def get_archiveresults(request: HttpRequest, filters: Query[ArchiveResultFilterSchema]):
     """List all ArchiveResult entries matching these filters."""
     queryset = filters.filter(
-        _with_archiveresult_processes(ArchiveResult.objects.all()).prefetch_related("snapshot__tags"),
+        _with_archiveresult_processes(ArchiveResult.objects.with_files()).prefetch_related("snapshot__tags"),
     )
     if filters.search or filters.snapshot_tag:
         return queryset.distinct()
@@ -329,7 +329,7 @@ def _uuid_ref_query(field_name: str, ref: str) -> Q:
 def get_archiveresult(request: HttpRequest, archiveresult_id: str):
     """Get a specific ArchiveResult by id."""
     return (
-        _with_archiveresult_processes(ArchiveResult.objects.all())
+        _with_archiveresult_processes(ArchiveResult.objects.with_files())
         .prefetch_related("snapshot__tags")
         .get(_uuid_ref_query("id", archiveresult_id))
     )
@@ -1000,7 +1000,7 @@ def get_snapshots(request: HttpRequest, response: HttpResponse, filters: Query[S
     queryset = queryset.prefetch_related("tags")
     if with_archiveresults:
         queryset = queryset.prefetch_related(
-            Prefetch("archiveresult_set", queryset=_with_archiveresult_processes(ArchiveResult.objects.all(), nested=True)),
+            Prefetch("archiveresult_set", queryset=_with_archiveresult_processes(ArchiveResult.objects.with_files(), nested=True)),
         )
     else:
         # Use the existing indexed scalar count, rather than loading result

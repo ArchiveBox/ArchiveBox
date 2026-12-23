@@ -2,13 +2,11 @@ from __future__ import annotations
 
 from typing import cast
 import atexit
-import json
 import os
 import sqlite3
 import threading
 import time
 from collections.abc import Mapping, Sequence
-from json import decoder
 import re
 
 from django.db.backends.base.schema import BaseDatabaseSchemaEditor
@@ -25,56 +23,6 @@ def _search_regex(text, pattern, ignore_case):
     if text is None:
         return None
     return regex.search(pattern, text, regex.I if ignore_case else 0, timeout=0.1) is not None
-
-
-def _has_saved_output(manifest):
-    """Match the icon EXISTS query without parsing unneeded manifest entries.
-
-    JSONField's database constraint already validates the complete JSON. Decode
-    keys and skip only excluded values; an opening brace establishes object
-    metadata for the first real file without decoding the rest of the document.
-    """
-    if manifest == "{}":
-        return None  # Legacy results may instead have only an output_str path.
-    if not manifest:
-        return False
-    index = 0
-    while manifest[index] in " \t\r\n":
-        index += 1
-    if manifest[index] != "{":
-        value = json.loads(manifest)
-        return isinstance(value, list) and any(isinstance(item, dict) for item in value)
-    index += 1
-    decode = None
-    while True:
-        while manifest[index] in " \t\r\n,":
-            index += 1
-        if manifest[index] == "}":
-            return False
-        # A key is always a string, so read it directly. Only excluded entries
-        # need a general JSON decoder to skip their values.
-        key, index = getattr(decoder, "scanstring")(manifest, index + 1)
-        while manifest[index] in " \t\r\n:":
-            index += 1
-        if manifest[index] == "{" and not key.lower().endswith((".pid", ".log", ".sh")):
-            return True
-        if decode is None:
-            decode = json.JSONDecoder().raw_decode
-        _value, index = decode(manifest, index)
-
-
-def _saved_output_prefix(connection, rowid):
-    # A responses manifest can occupy thousands of overflow pages. Read one
-    # bounded prefix in the same SQLite read transaction as the outer query.
-    # The JSON constraint guarantees a complete document, so a decisive first
-    # key is sufficient even when its metadata extends beyond this prefix.
-    try:
-        with connection.blobopen("core_archiveresult", "output_files", rowid, readonly=True) as source:
-            return _has_saved_output(source.read(1024).decode("utf-8"))
-    except (IndexError, ValueError, sqlite3.Error):
-        # A split key, UTF-8 character or long excluded entry is inconclusive.
-        # NULL asks SQLite to evaluate the full predicate for that row.
-        return None
 
 
 def _sqlite_lock_retry_timeout() -> float:
@@ -321,8 +269,6 @@ class DatabaseWrapper(DjangoSQLiteDatabaseWrapper):
         conn.create_function("archivebox_domain_label", 1, domain_label_from_key, deterministic=True)
         conn.create_function("archivebox_reversed_domain", 1, domain_key_from_url, deterministic=True)
         conn.create_function("archivebox_search_regex", 3, _search_regex, deterministic=True)
-        conn.create_function("archivebox_has_saved_output", 1, _has_saved_output, deterministic=True)
-        conn.create_function("archivebox_saved_output_prefix", 1, lambda rowid: _saved_output_prefix(conn, rowid))
         if self._idle_pool_key is not None:
             self._connection_file_identity = _database_file_identity(conn_params["database"])
         return conn

@@ -753,7 +753,7 @@ def test_add_view_depth_two_crawl_renders_outputs_over_server(tmp_path, recursiv
             crawl = (crawl_obj.max_depth, crawl_obj.tags_str, crawl_obj.notes, crawl_obj.config) if crawl_obj else None
             snapshot_rows = list(Snapshot.objects.order_by("depth", "url").values_list("url", "depth", "status", "parent_snapshot_id"))
             archive_results = list(
-                ArchiveResult.objects.order_by("plugin", "status").values_list("plugin", "status", "output_files", "output_size"),
+                ArchiveResult.objects.order_by("plugin", "status").with_files().values_list("plugin", "status", "_file_map", "output_size"),
             )
 
         assert crawl is not None

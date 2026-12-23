@@ -979,11 +979,11 @@ def _resolve_archiveresult_relpath(
     )
     if project_manifest:
         results_query = results_query.annotate(
-            _replay_primary_files=_LinkManifest("output_files", "plugin", "output_str", requested_paths=(plugin_relpath, rel_path)),
+            _replay_primary_files=_LinkManifest("pk", "plugin", "output_str", requested_paths=(plugin_relpath, rel_path)),
         )
-    results = list(
-        results_query.only("plugin", "output_str", "modified_at", *(() if project_manifest else ("output_files",))),
-    )
+    else:
+        results_query = results_query.with_files()
+    results = list(results_query.only("plugin", "output_str", "modified_at"))
     if len(results) > 1:
         # A later publication can replace the same path. Break ties by UUID
         # without asking the database to sort potentially large manifests.
@@ -1547,10 +1547,11 @@ def _build_snapshot_replay_response(request: HttpRequest, snapshot: Snapshot, pa
         hashes_result = (
             snapshot.archiveresult_set.filter(plugin="hashes", status="succeeded")
             .order_by("-modified_at", "-pk")
-            .values("id", "modified_at", "output_files")
+            .with_files()
+            .values("id", "modified_at", "_file_map")
             .first()
         )
-    hashes_files = hashes_result["output_files"] if hashes_result else None
+    hashes_files = hashes_result["_file_map"] if hashes_result else None
     has_hashes = isinstance(hashes_files, dict) and any(
         isinstance(hashes_files.get(path), dict) for path in ("hashes.json", "hashes/hashes.json")
     )
@@ -1751,7 +1752,7 @@ def _serve_original_domain_replay(request: HttpRequest, domain: str, path: str =
         query = ""
     exact = [item for item in snapshots if (urlsplit(item.url).path or "/") == f"/{path}" and urlsplit(item.url).query == query]
     for snapshot in exact:
-        results = list(snapshot.archiveresult_set.filter(status=ArchiveResult.StatusChoices.SUCCEEDED))
+        results = list(snapshot.archiveresult_set.with_files().filter(status=ArchiveResult.StatusChoices.SUCCEEDED))
         for output_path in get_snapshot_role_paths(snapshot, results, "html_replay"):
             if Path(output_path).suffix.lower() in {".html", ".htm"}:
                 try:

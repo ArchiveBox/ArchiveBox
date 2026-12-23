@@ -5,6 +5,7 @@ from pathlib import Path
 from threading import Event, Thread
 
 import pytest
+from django.db.models import F
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
@@ -42,7 +43,8 @@ def _snapshot_state(cwd: Path, url: str) -> dict[str, Any]:
         results = list(
             ArchiveResult.objects.filter(snapshot=snapshot)
             .order_by("plugin", "hook_name")
-            .values("plugin", "hook_name", "status", "output_files", "output_size"),
+            .with_files()
+            .values("plugin", "hook_name", "status", "output_size", output_files=F("_file_map")),
         )
         return {
             "id": str(snapshot.id),

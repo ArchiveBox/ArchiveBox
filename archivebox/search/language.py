@@ -4,7 +4,6 @@ from typing import Any, cast
 import json
 import logging
 import re
-import sys
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache, reduce
@@ -675,15 +674,9 @@ def article_results():
     return ArchiveResult.objects.filter(
         plugin__in=providers,
         status=ArchiveResult.StatusChoices.SUCCEEDED,
-        # JSON strings and SQLite's JSON null sort above numbers. Limit both
-        # bounds to file sizes so unknown sizes cannot count as article text.
-        **{
-            "output_files__content.html__size__gt": 0,
-            "output_files__content.html__size__lte": sys.maxsize,
-            "output_files__content.txt__size__gte": 500,
-            "output_files__content.txt__size__lte": sys.maxsize,
-        },
-    )
+        file_links__path="content.html",
+        file_links__file__size__gt=0,
+    ).filter(file_links__path="content.txt", file_links__file__size__gte=500)
 
 
 COLLECTION_FILETYPES = {"music", "podcast", "paper"}
@@ -740,25 +733,14 @@ class MatchingOutputFiles(Func):
         self.filetype = filetype
         self.exists = exists
         expressions = [audio_source()] if filetype in ("music", "podcast") else []
-        super().__init__("output_files", *expressions, output_field=BooleanField() if exists else JSONField())
+        super().__init__("pk", *expressions, output_field=BooleanField() if exists else JSONField())
 
-    def as_sql(self, compiler, connection, function=None, template=None, arg_joiner=None, **extra_context) -> tuple[str, tuple[Any, ...]]:
-        column, params = compiler.compile(self.source_expressions[0])
-        # A response manifest can have thousands of paths. Stop at the first
-        # match for search and transfer just the requested files for rendering.
-        if connection.vendor == "postgresql":
-            entries = f"jsonb_each(CASE WHEN jsonb_typeof({column}) = 'object' THEN {column} ELSE '{{}}'::jsonb END)"
-            params = (*params, *params)
-            aggregate = "jsonb_object_agg(f.key, f.value)"
-            valid = "jsonb_typeof(f.value) = 'object'"
-            size, mime = "f.value ->> 'size'", "f.value ->> 'mimetype'"
-            match = "f.key ~* %s"
-        else:
-            entries = f"json_each({column})"
-            aggregate = "json_group_object(f.key, json(f.value))"
-            valid = "typeof(f.key) = 'text' AND f.type = 'object'"
-            size, mime = "json_extract(f.value, '$.size')", "json_extract(f.value, '$.mimetype')"
-            match = "f.key REGEXP %s"
+    def as_sql(self, compiler, connection, function=None, template=None, arg_joiner=None, **extra_context):
+        from archivebox.storage.models import FileMap
+
+        result, params = compiler.compile(self.source_expressions[0])
+        size, mime = "stored.size", "stored.mimetype"
+        match = "link.path ~* %s" if connection.vendor == "postgresql" else "link.path REGEXP %s"
         # MIME types cover extensionless responses. Older captures may have
         # only filenames. Keep absent sizes distinct from known empty files.
         kind = {"music": "audio", "podcast": "audio", "paper": "pdf"}.get(self.filetype, self.filetype)
@@ -767,13 +749,13 @@ class MatchingOutputFiles(Func):
         if connection.vendor == "postgresql":
             # Paths in response manifests can be very long. Only compare the
             # final extension, without running a regex over the whole path.
-            suffix = "(strpos(f.key, '.') > 0 AND lower(split_part(f.key, '.', -1)) = ANY(%s))"
+            suffix = "(strpos(link.path, '.') > 0 AND lower(split_part(link.path, '.', -1)) = ANY(%s))"
             params = (*params, mime_pattern, sorted(ext[1:] for ext in extensions))
         else:
             suffix = match
             pattern = "|".join(map(re.escape, sorted(extensions)))
             params = (*params, mime_pattern, rf"(?i)(?:{pattern})\Z")
-        conditions = [f"COALESCE(CAST({size} AS TEXT), '1') <> '0'", f"(lower({mime}) LIKE %s OR {suffix})"]
+        conditions = [f"({size} IS NULL OR {size} > 0)", f"(lower({mime}) LIKE %s OR {suffix})"]
         if self.filetype in COLLECTION_FILETYPES:
             conditions.append(f"COALESCE(lower({mime}), '') NOT LIKE 'text/%%'")
         if self.filetype in ("music", "podcast"):
@@ -784,50 +766,44 @@ class MatchingOutputFiles(Func):
             params += (*source_params, "(?i)" + PODCAST_TITLE, self.filetype == "podcast")
             if self.filetype == "music":
                 # Test the audio bytes alone. The snapshot can include a large video.
-                if connection.vendor == "postgresql":
-                    conditions.append(f"CASE WHEN ({size}) ~ '^[0-9]+$' THEN ({size})::numeric > %s ELSE FALSE END")
-                else:
-                    conditions.append(f"CAST({size} AS INTEGER) > %s")
+                conditions.append(f"{size} > %s")
                 params += (150_000,)
-        predicate = f"CASE WHEN {valid} THEN {' AND '.join(conditions)} ELSE FALSE END"
-        select = "1" if self.exists else aggregate
-        sql = f"(SELECT {select} FROM {entries} AS f WHERE {predicate})"
+        select = "1" if self.exists else FileMap.aggregate(connection)
+        sql = f"""(SELECT {select} FROM storage_archiveresultfile link
+            JOIN storage_file stored ON stored.id = link.file_id
+            WHERE link.archiveresult_id = {result} AND {" AND ".join(conditions)})"""
         return ("EXISTS " + sql if self.exists else sql), params
 
 
 class OutputPathExists(Func):
-    """Apply a text predicate to recorded paths, which are JSON keys, never metadata values."""
+    """Read only names for this result, stopping at the first match."""
 
-    # Enumerating JSON keys has the same scheduling cost as enumerating values.
+    output_field = BooleanField()
     sql_cost = (1, 0, 0)
 
-    def __init__(self, field, predicate, *, needles=(), match_case=False):
-        self.needles = needles
-        self.match_case = match_case
-        super().__init__(field, predicate, output_field=BooleanField())
-
     def as_sql(self, compiler, connection, function=None, template=None, arg_joiner=None, **extra_context):
-        column, params = compiler.compile(self.source_expressions[0])
+        result, params = compiler.compile(self.source_expressions[0])
         predicate, values = compiler.compile(self.source_expressions[1])
-        if connection.vendor == "postgresql":
-            keys = f"jsonb_object_keys(CASE WHEN jsonb_typeof({column}) = 'object' THEN {column} ELSE '{{}}'::jsonb END) AS j(key)"
-            params = (*params, *params)
-        else:
-            keys = f"json_each({column}) AS j"
-            predicate = f"typeof(j.key) = 'text' AND ({predicate})"
-            if guard := json_substring_guard(column, params, self.needles, match_case=self.match_case, keys_only=True):
-                return f"(CASE WHEN {guard[0]} THEN EXISTS (SELECT 1 FROM {keys} WHERE {predicate}) ELSE 0 END)", (
-                    *guard[1],
-                    *params,
-                    *values,
-                )
-        return f"EXISTS (SELECT 1 FROM {keys} WHERE {predicate})", (*params, *values)
+        return f"EXISTS (SELECT 1 FROM storage_archiveresultfile j WHERE j.archiveresult_id = {result} AND ({predicate}))", (
+            *params,
+            *values,
+        )
+
+
+def reported_file_predicate(lookup, value, db):
+    if lookup == "has_key":
+        return OutputPathExists("pk", Exact(RawSQL("j.path", (), output_field=TextField()), Value(value)))
+    if lookup == "exact" and connections[db].vendor == "sqlite":
+        # json_group_object emits compact JSON. SQLite compares its text
+        # directly, including whitespace, so compact the operand as well.
+        value = Func(Value(value, output_field=JSONField()), function="json", output_field=JSONField())
+    return Q(**{f"_file_map__{lookup}": value})
 
 
 def recorded_path_contains(value):
-    key = RawSQL("j.key", (), output_field=TextField())
+    key = RawSQL("j.path", (), output_field=TextField())
     results = ArchiveResult.objects.filter(snapshot_id=OuterRef("pk")).filter(
-        OutputPathExists("output_files", substring(key, value), needles=(value,), match_case=has_uppercase(value)),
+        OutputPathExists("pk", substring(key, value)),
     )
     return Q(Exists(results))
 
@@ -882,11 +858,9 @@ def filetype_predicate(filetype, db):
     results = article_results() if filetype == "article" else filter_output_plugins(ArchiveResult.objects.all(), filetype)
     if filetype != "article":
         results = results.filter(MatchingOutputFiles(filetype, exists=True))
-    # Most results are empty. Avoid running a set-returning function for
-    # each one, even when a snapshot has dozens of attempted plugins.
     postgres = connections[db].vendor == "postgresql"
     if postgres:
-        results = results.order_by().exclude(output_files={})
+        results = results.order_by()
     point = result_exists(results.filter(snapshot_id=OuterRef("pk")), db)
     if not postgres or filetype not in ("music", "podcast"):
         return point
@@ -1017,7 +991,7 @@ def sql_leaf(term, db, *, rules=None, stack=(), public=False):
             return grouped | Q(pk__in=[])
         pattern = rf"\.[^./]*(?:{'|'.join(map(re.escape, extensions))})[^./]*\Z"
         lookup = Regex if match_case else IRegex
-        path = RawSQL("j.key", (), output_field=TextField())
+        path = RawSQL("j.path", (), output_field=TextField())
         keys = Q(lookup(path, Value(pattern)))
         if connections[db].vendor == "sqlite" and all(part.isascii() for part in extensions):
             # SQLite runs LIKE natively but calls Python for REGEXP. Most paths
@@ -1027,7 +1001,7 @@ def sql_leaf(term, db, *, rules=None, stack=(), public=False):
             path_hint = reduce(or_, (Q(IContains(path, part)) for part in extensions))
             unicode_path = Q(GreaterThan(Length(Cast(path, BinaryField())), Length(path)))
             keys = (path_hint | unicode_path) & keys
-        return grouped | Q(Exists(results.filter(OutputPathExists("output_files", keys, needles=extensions, match_case=match_case))))
+        return grouped | Q(Exists(results.filter(OutputPathExists("pk", keys))))
     if f == "meta":
         fields = (
             "url",
