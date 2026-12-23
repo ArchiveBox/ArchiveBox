@@ -1259,7 +1259,14 @@ async function prepareDomain(page, adminBaseUrl, homeUrl) {
   await fill('#id_timeout_minutes', '30');
   await page.click('#siteclone-form .url-filter-patterns > summary');
   const escapeRegex = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  await fill('#id_url_filters_allowlist', `^(?:${[homeUrl, nextUrl].map(escapeRegex).join('|')})$`);
+  // The submitted allowlist is hidden. Edit its Regex tab so the native
+  // composer updates both the submitted value and the More options link.
+  const allowlist = `^(?:${[homeUrl, nextUrl].map(escapeRegex).join('|')})$`;
+  await page.click('#id_url_filters_allowlist_regex_tab');
+  await fill('#id_url_filters_allowlist_regex [data-rule-regex]', allowlist);
+  if (await page.$eval('#id_url_filters_allowlist', input => input.value) !== allowlist) {
+    throw new Error('Site clone allowlist was not synchronized with the regex editor.');
+  }
   for (const tag of ['replay-contract', 'site-clone', 'screenshot-gallery']) {
     await page.type('#id_tags_input', tag);
     await page.keyboard.press('Enter');
