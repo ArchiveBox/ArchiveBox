@@ -943,6 +943,7 @@ def test_cache_reclaims_uploaded_sealed_outputs_without_remote_io(snapshot, sett
 
     # A worker can restart before the scan reaches the crawl directories.
     # Reclaim verified outputs as soon as the scanned subset exceeds budget.
+    snapshot.crawl.output_dir.mkdir(parents=True, exist_ok=True)
     with CaptureQueriesContext(connection) as queries:
         reconcile(storage, {}, max_bytes=1, min_age=0)
     assert not output.exists()
@@ -1786,6 +1787,8 @@ def test_storage_pages_past_pending_plugin_retries(crawl):
         ],
     )
     ordered = sorted(pages, key=lambda page: page.pk)
+    for page in ordered:
+        page.output_dir.mkdir(parents=True, exist_ok=True)
     Snapshot.objects.filter(pk__in=[page.pk for page in ordered[3:]]).update(config={"RETRY_PLUGINS": ["title"]})
     Snapshot.objects.filter(pk=ordered[1].pk).update(config={"RETRY_PLUGINS": []})
     Snapshot.objects.filter(pk=ordered[2].pk).update(retry_at=timezone.now())
@@ -1802,6 +1805,35 @@ def test_storage_pages_past_pending_plugin_retries(crawl):
         assert "RETRY_PLUGINS" not in query["sql"].partition(" WHERE ")[2]
     retry = {(Snapshot, page.pk) for page in ordered}
     assert [row.pk for row in sealed_captures(timezone.now(), retry) if isinstance(row, Snapshot)] == expected
+
+
+def test_periodic_upload_only_loads_local_captures(crawl):
+    from uuid import UUID
+
+    from archivebox.core.models import Snapshot
+    from archivebox.storage.workers import sealed_captures
+
+    pages = Snapshot.objects.bulk_create(
+        [
+            Snapshot(
+                crawl=crawl,
+                url=f"https://news.ycombinator.com/item?id={45700000 + i}",
+                timestamp=str(1923400000 + i),
+                status="sealed",
+                retry_at=None,
+            )
+            for i in range(4)
+        ],
+    )
+    local, legacy, dashed, peer = pages
+    local.output_dir.mkdir(parents=True)
+    (CONSTANTS.ARCHIVE_DIR / legacy.timestamp).mkdir()
+    dashed.output_dir.with_name(str(UUID(str(dashed.pk)))).mkdir(parents=True)
+    # An interrupted migration can leave more than one spelling on disk.
+    (CONSTANTS.ARCHIVE_DIR / local.timestamp).mkdir()
+    found = [row.pk for row in sealed_captures(None, set()) if isinstance(row, Snapshot)]
+    assert peer.pk not in found
+    assert sorted(found) == sorted(page.pk for page in (local, legacy, dashed))
 
 
 @pytest.mark.parametrize("kind", ["crawl", "snapshot"])
