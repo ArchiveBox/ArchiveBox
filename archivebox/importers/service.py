@@ -137,6 +137,12 @@ def _importer_env(source, config):
 
     payload = config.model_dump(mode="json")
     if source.persona is not None:
+        from archivebox.storage.inputs import refresh_persona
+
+        # A peer can claim this import immediately after extension sync, before
+        # its background worker refreshes the local files used by the importer.
+        with source.persona.lock_runtime_for_crawl():
+            refresh_persona(source.persona)
         payload.update(source.persona.get_derived_config())
         payload.update(
             AUTH_STORAGE_FILE=source.persona.AUTH_STORAGE_FILE,

@@ -1003,6 +1003,23 @@ def test_extension_refreshes_stale_persona_copies(snapshot, bucket, settings, cl
         assert (runtime / "cookies.txt").read_text() == jar
         state = json.loads((runtime / "auth.json").read_bytes())
         assert state["cookies"] == update["cookies"] and state["origins"] == []
+        # An importer can be claimed on another node before its next persona sync.
+        from archivebox.config.common import get_config
+        from archivebox.importers.models import ImporterSource
+        from archivebox.importers.service import _importer_env
+
+        source = ImporterSource.objects.create(
+            name="Bookmarks",
+            plugin="importers_browser",
+            feed="x_bookmarks",
+            persona=p,
+            created_by=crawl.created_by,
+        )
+        cookies.write_bytes(first[0])
+        auth.unlink()
+        env = _importer_env(source, get_config(persona=p))
+        assert Path(env["COOKIES_FILE"]).read_text() == jar
+        assert json.loads(Path(env["AUTH_STORAGE_FILE"]).read_bytes())["cookies"] == update["cookies"]
         before = (runtime / "cookies.txt").stat().st_mtime_ns
         sync(cookies_txt=jar, auth_json=dict(update, captured_at="2026-12-21"))
         admit(str(snapshot.pk))
