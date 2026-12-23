@@ -17,6 +17,8 @@
     {% if cl.has_filters %}<button type="button" role="menuitem" data-selection="filters"><svg class="folder-menu-icon" viewBox="0 0 24 24"><path d="M4 6h16M7 12h10m-7 6h4"/></svg><span>Advanced filters…</span></button>{% endif %}
   </span>
   {% endif %}
+  {# Streamed search updates the loaded row count even when no actions are available. #}
+  <span class="action-counter hidden" data-actions-icnt="{{ cl.result_list|length }}" style="display: none !important;" aria-hidden="true">{{ selection_note }}</span>
   {% if action_form %}
   <span class="action-selected-count">
     <span class="action-selected-current">0</span>
@@ -24,7 +26,6 @@
     <a class="action-page-select" href="#" title="{% translate "Select all rows on this page" %}">{{ cl.result_list|length|intcomma }}</a>
     selected
   </span>
-  <span class="action-counter hidden" data-actions-icnt="{{ cl.result_list|length }}" style="display: none !important;" aria-hidden="true">{{ selection_note }}</span>
   <span class="action-total-count">
     {% if cl.display_result_count != None %}
       <a class="action-match-count-static action-total-select" href="#" title="{% translate "Select all matching rows across all pages" %}">{% if cl.result_count_cached %}≈{% endif %}{{ cl.display_result_count|intcomma }}{% if not cl.result_count_exact and not cl.result_count_cached %}+{% endif %}</a> total
@@ -48,6 +49,6 @@
   {% endif %}
   {% if cl.opts.model_name == 'snapshot' %}</span>{% endif %}
   {% else %}
-  <span class="action-total-count">{{ cl.display_result_count|default_if_none:cl.result_count|intcomma }} total</span>
+  <span class="action-total-count"><span class="action-match-count-static">{% if cl.result_count_cached %}≈{% endif %}{{ cl.display_result_count|default_if_none:cl.result_count|intcomma }}{% if not cl.result_count_exact and not cl.result_count_cached %}+{% endif %}</span> total</span>
   {% endif %}
 </span>
