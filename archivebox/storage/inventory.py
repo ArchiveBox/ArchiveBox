@@ -166,9 +166,11 @@ def file_processes(results):
     # side files can still be attributed without inventing an ArchiveResult.
     processes = {}
     for result in results:
+        # An identified hook with no process (e.g. a portable import)
+        # must not borrow another invocation from the same directory.
+        processes[result.pk] = (result.plugin, result.process_id)
         if result.process_id:
             processes.setdefault(result.plugin, result.process_id)
-            processes[result.pk] = (result.plugin, result.process_id)
     return processes
 
 
@@ -178,6 +180,15 @@ def file_process_id(processes, relative, owner):
     if result_plugin != plugin:
         return processes.get(plugin, process)
     return process
+
+
+def backfill_file_processes(rows, missing):
+    # Fill the nullable FK during the existing reconciliation, keeping old
+    # IDs and stronger at-write attribution. One capture can have thousands
+    # of responses belonging to a single invocation, so group the writes.
+    for process_id, paths in missing.items():
+        for batch in batched(paths, 500):
+            rows.filter(process_id__isnull=True, path__in=batch).update(process_id=process_id)
 
 
 def file_record(snapshot_id, path, relative, size, owners, processes):
@@ -299,8 +310,19 @@ def register_snapshots(snapshots, result_model, file_model, using, *, known=None
     if known is not None and (len(ids) != 1 or known):
         raise ValueError("Expected one snapshot and an empty upload catalog")
 
+    unattributed = set()
+
     def read_catalog():
-        return ((name, (size, mime)) for name, size, mime in catalog.values_list("path", "size", "mimetype"))
+        # The upload worker already gets producer IDs from the result batch.
+        # Don't select another UUID per remote object just to test for NULL.
+        if owners is not None:
+            for name, size, mime in catalog.values_list("path", "size", "mimetype"):
+                yield name, (size, mime)
+            return
+        for name, size, mime, missing_process in catalog.values_list("path", "size", "mimetype", models.Q(process_id__isnull=True)):
+            if missing_process:
+                unattributed.add(name)
+            yield name, (size, mime)
 
     if len(ids) == 1:
         # An upload consumes both projections in full. Avoid PostgreSQL's
@@ -321,7 +343,11 @@ def register_snapshots(snapshots, result_model, file_model, using, *, known=None
         # Stream backfill pages so the ORM does not cache a second copy.
         for result in rows.only("snapshot_id", "plugin", "output_files", "modified_at", "process_id").iterator():
             results[result.snapshot_id].append(result)
-        for snapshot_id, name, size, mime in catalog.values_list("snapshot_id", "path", "size", "mimetype").iterator():
+        for snapshot_id, name, size, mime, missing_process in catalog.values_list(
+            "snapshot_id", "path", "size", "mimetype", models.Q(process_id__isnull=True)
+        ).iterator():
+            if missing_process:
+                unattributed.add(name)
             existing[snapshot_id][name] = (size, mime)
 
     # The upload worker needs the state before publishing rows, including
@@ -348,6 +374,7 @@ def register_snapshots(snapshots, result_model, file_model, using, *, known=None
             if processes is not None:
                 processes.update(producers)
             observed = {}
+            missing_processes = defaultdict(list)
             for fields in snapshot_files(
                 snapshot,
                 ((r.pk, r.plugin, r.output_files) for r in reports),
@@ -358,6 +385,8 @@ def register_snapshots(snapshots, result_model, file_model, using, *, known=None
                 processes=producers,
             ):
                 previous = paths.get(fields["path"])
+                if fields.get("process_id") and fields["path"] in unattributed:
+                    missing_processes[fields["process_id"]].append(fields["path"])
                 if previous is None:
                     yield fields
                 elif previous != (fields["size"], fields["mimetype"]):
@@ -371,6 +400,8 @@ def register_snapshots(snapshots, result_model, file_model, using, *, known=None
                         size=fields["size"],
                         mimetype=fields["mimetype"],
                     )
+            if missing_processes:
+                backfill_file_processes(catalog.filter(snapshot=snapshot), missing_processes)
             if observed and reconcile_result_files(reports, observed=observed, complete="archive_remote" not in settings.STORAGES):
                 ArchiveResult.refresh_snapshot_output_sizes({snapshot.pk})
 
