@@ -256,6 +256,16 @@ def snapshot_list(context, page):
     return mark_safe(html)
 
 
+@register.simple_tag(takes_context=True, name="snapshot_related_files")
+def snapshot_related_files_tag(context, page, plugins):
+    """Keep one row per snapshot, including captures without structured files."""
+    from archivebox.core.list_results_util import snapshot_related_files
+
+    snapshots = list(page.result_list)
+    links = snapshot_related_files(snapshots, plugins.split(","), context, media=True)
+    return [{"snapshot": obj, "related_files": json.dumps(links.get(obj.pk, {}))} for obj in snapshots]
+
+
 @register.simple_tag(takes_context=True)
 def snapshot_files(context, page, *, filetype=None, order_by="path", per_snapshot=None, related=""):
     """Batch metadata once, retaining native search order and deterministic ties."""

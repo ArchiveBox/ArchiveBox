@@ -23,6 +23,7 @@ telegram.org reddit.com redd.it news.ycombinator.com youtube.com youtu.be tiktok
 tumblr.com pinterest.com snapchat.com discord.com discord.gg twitch.tv quora.com stackoverflow.com stackexchange.com lemmy.world
 lobste.rs slashdot.org metafilter.com digg.com meetup.com nextdoor.com medium.com substack.com flickr.com imgur.com
 weibo.com wechat.com qq.com vk.com douyin.com bilibili.com zhihu.com line.me kakaotalk.com dev.to
+telegram.me telegram.dog pin.it bsky.social vimeo.com discourse.org
 """
 
 
@@ -43,6 +44,13 @@ def create_default_folders(apps, schema_editor):
 
     folders.create(name="⭐️ Favorites", position=1, rules={"field": "tags__name", "lookup": "icontains", "value": "⭐"})
 
+    def viewer_rules(viewer, fallback):
+        from archivebox.plugins.discovery import get_snapshot_list_views
+
+        # An older plugin bundle may lack a viewer. Keep the folder searchable
+        # there, without pinning a second filter when the viewer is installed.
+        return {"viewer": viewer} if viewer in get_snapshot_list_views() else {"viewer": viewer, "query": fallback}
+
     def group(name, position, children):
         parent = folders.create(name=name, position=position, rules={"field": "folder", "lookup": "in_children", "value": "self"})
         folders.bulk_create([Folder(parent=parent, position=i, name=label, rules=rules) for i, (label, rules) in enumerate(children)])
@@ -59,7 +67,14 @@ def create_default_folders(apps, schema_editor):
             ("🎙️ Podcasts", {"viewer": "podcastlist"}),
             ("📄 PDFs", {"viewer": "pdfgrid"}),
             ("📖 Articles", {"viewer": "articlegrid"}),
-            ("💬 Social Media", {"query": domains(SOCIAL)}),
+            (
+                "💬 Social Media",
+                viewer_rules(
+                    "sociallist",
+                    domains(SOCIAL)
+                    + " OR plugins:forumdl OR plugins:telegram OR plugins:whatsapp OR plugins:pinterest OR plugins:gallerydl",
+                ),
+            ),
             ("✉️ Email & Calendar", {"query": "domain:mail OR plugins:email OR plugins:calendar OR url:calendar"}),
             (
                 "👾 Developer",

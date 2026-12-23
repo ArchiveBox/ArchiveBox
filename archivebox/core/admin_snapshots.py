@@ -1332,7 +1332,7 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
             .only("plugin", "output_files", "output_str")
             .order_by("id")
         )
-        from archivebox.core.list_results_util import is_preview_metadata
+        from archivebox.core.list_results_util import is_preview_metadata, preview_metadata_reader
         from archivebox.plugins.discovery import get_screenshot_filenames
 
         metadata = request.GET.get("metadata") == "1"
@@ -1378,7 +1378,9 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
                             data = stream.read(limit + 1)
                         if len(data) > limit:
                             raise Http404("Preview metadata too large")
-                        response = JsonResponse(json.loads(data), safe=False, json_dumps_params={"allow_nan": False})
+                        reader = preview_metadata_reader(plugin, filename)
+                        value = reader(data, snapshot.url) if reader else json.loads(data)
+                        response = JsonResponse(value, safe=False, json_dumps_params={"allow_nan": False})
                     except (OSError, ValueError, RecursionError) as exc:
                         raise Http404("Preview metadata unavailable") from exc
                     break

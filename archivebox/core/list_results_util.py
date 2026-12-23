@@ -26,6 +26,8 @@ from __future__ import annotations
 import json
 from collections import Counter
 from dataclasses import dataclass, field
+from fnmatch import fnmatchcase
+from functools import lru_cache
 from operator import attrgetter
 from typing import TYPE_CHECKING, Any
 
@@ -229,6 +231,24 @@ def snapshot_output_files(snapshots, *, filetype=None, plugins=None, succeeded_o
     return [(snapshot, files[snapshot.pk]) for snapshot in snapshots]
 
 
+@lru_cache(maxsize=1)
+def _preview_metadata_readers():
+    from archivebox.plugins.discovery import get_plugin_presentation_modules
+
+    # Like the other presentation hooks, a reader is trusted plugin code.
+    # A snapshot can supply data but cannot select an arbitrary module or file.
+    return tuple(
+        (pattern, reader)
+        for module in get_plugin_presentation_modules()
+        for pattern, reader in getattr(module, "snapshot_preview_metadata", {}).items()
+    )
+
+
+def preview_metadata_reader(plugin, name):
+    path = f"{plugin}/{name}"
+    return next((read for pattern, read in _preview_metadata_readers() if fnmatchcase(path, pattern)), None)
+
+
 def is_preview_metadata(plugin, name):
     # Only these producers supply JSON for cards. Keep arbitrary captured
     # responses off the authenticated admin origin.
@@ -236,10 +256,11 @@ def is_preview_metadata(plugin, name):
         (plugin in ("ytdlp", "podcast_archiver") and name.endswith(".info.json"))
         or (plugin == "citationgraph" and name == "works.json")
         or (plugin == "seo" and name in ("seo.json", "jsonld.json"))
+        or preview_metadata_reader(plugin, name) is not None
     )
 
 
-def snapshot_related_files(snapshots, plugins, context):
+def snapshot_related_files(snapshots, plugins, context, *, media=False):
     """Batch links to saved artwork and metadata without reading the archive."""
     from django.urls import reverse
 
@@ -255,6 +276,11 @@ def snapshot_related_files(snapshots, plugins, context):
                 continue
             if is_preview_metadata(plugin, name):
                 query = {"metadata": 1}
+            elif media and file["mimetype"].startswith(("image/", "video/", "audio/")):
+                # Play original media on the isolated snapshot origin, including
+                # range requests. Only data previews need the admin origin.
+                urls[path] = file["raw_url"]
+                continue
             elif file["mimetype"].startswith("image/"):
                 query = {"thumbnail": 1}
             else:

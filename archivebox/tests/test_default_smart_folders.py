@@ -75,7 +75,7 @@ def test_default_smart_folders(admin_user):
         set(),
         set(),
         set(),
-        {discussion, video},
+        {discussion, video, small},
         {mail, small},
         {code, reader, video},
     ]
@@ -121,6 +121,27 @@ def test_media_folders_open_their_viewers(admin_client, crawl):
         assert page.context["cl"].snapshot_view == viewer
         assert page.context["cl"].query == ""
         assert page.context["cl"].result_list == [snapshot]
+
+
+@pytest.mark.django_db
+def test_social_media_folder(admin_client, crawl):
+    from archivebox.plugins.discovery import get_snapshot_list_views
+
+    folder = Folder.objects.get(name="💬 Social Media")
+    assert folder.rules["viewer"] == "sociallist"
+    snapshot = Snapshot.objects.create(
+        crawl=crawl,
+        url="https://arstechnica.com/civis/threads/watch-militarized-microbes-use-some-sophisticated-weapons-to-snare-prey.1380035/",
+    )
+    ArchiveResult.objects.create(snapshot=snapshot, plugin="forumdl", status="succeeded", output_files={"forum.jsonl": {"size": 3400}})
+    Snapshot.objects.create(crawl=crawl, url="https://arstechnica.com/")
+    page = admin_client.get(reverse("admin:core_snapshot_changelist"), {"folder": folder.pk}, HTTP_HOST=ADMIN_TEST_HOST)
+    assert page.status_code == 200
+    installed = "sociallist" in get_snapshot_list_views()
+    assert ("query" in folder.rules) == (not installed)
+    assert page.context["cl"].snapshot_view == ("sociallist" if installed else "list")
+    assert page.context["cl"].query == ""
+    assert page.context["cl"].result_list == [snapshot]
 
 
 def test_init_preserves_deleted_and_edited_folders(initialized_archive):
