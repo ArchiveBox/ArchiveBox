@@ -878,11 +878,7 @@ def record_files(results, using, *, creating=False, verified=False):
                     changed[row.pk] = row
         metadata = {k: v for k, v in info.items() if k not in ("size", "mimetype")}
         if creating:
-            written[result.pk][key] = {
-                **metadata,
-                **({"size": row.size} if row.size is not None else {}),
-                **({"mimetype": row.mimetype} if row.mimetype is not None else {}),
-            }
+            written[result.pk][key] = (metadata, row)
         link = previous.pop((result.pk, key), None)
         if link is None:
             new_links.append(ArchiveResultFile(archiveresult_id=result.pk, file_id=row.pk, path=key, metadata=metadata))
@@ -902,4 +898,13 @@ def record_files(results, using, *, creating=False, verified=False):
         result.__dict__.pop("_pending_files", None)
         result.__dict__.pop("_file_map", None)
         if creating:
-            result._file_map = written[result.pk]
+            # A later report in this batch may correct the same File. Only
+            # copy its final values once every writer has been accounted for.
+            result._file_map = {
+                key: {
+                    **metadata,
+                    **({"size": row.size} if row.size is not None else {}),
+                    **({"mimetype": row.mimetype} if row.mimetype is not None else {}),
+                }
+                for key, (metadata, row) in written[result.pk].items()
+            }

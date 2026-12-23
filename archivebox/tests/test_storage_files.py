@@ -53,7 +53,7 @@ def test_truncated_wget_name_matches_catalog_at_seal(snapshot):
     assert row["archiveresult_id"] == result.pk
 
 
-@pytest.mark.parametrize("stage", ["seal", "backfill"])
+@pytest.mark.parametrize("stage", ["seal", "backfill", "bulk"])
 def test_shared_output_metadata_matches_final_bytes(snapshot, stage):
     from archivebox.storage.maintenance import update_storage
 
@@ -61,7 +61,7 @@ def test_shared_output_metadata_matches_final_bytes(snapshot, stage):
     loads = root / "chrome/frame_loads.json"
     loads.parent.mkdir(parents=True, exist_ok=True)
     loads.write_text("[]")
-    early = ArchiveResult.objects.create(
+    early = ArchiveResult(
         snapshot=snapshot,
         plugin="chrome",
         hook_name="on_Snapshot__01_chrome_tab.daemon.bg",
@@ -69,9 +69,11 @@ def test_shared_output_metadata_matches_final_bytes(snapshot, stage):
         output_files={loads.name: {"size": loads.stat().st_size, "mimetype": "application/json"}},
         output_size=loads.stat().st_size,
     )
+    if stage != "bulk":
+        early.save()
     loads.write_text(json.dumps([{"url": snapshot.url}]))
     size = loads.stat().st_size
-    late = ArchiveResult.objects.create(
+    late = ArchiveResult(
         snapshot=snapshot,
         plugin="chrome",
         hook_name="on_Snapshot__30_chrome_navigate",
@@ -79,6 +81,14 @@ def test_shared_output_metadata_matches_final_bytes(snapshot, stage):
         output_files={"chrome/frame_loads.json": {"size": size, "mimetype": "application/json"}},
         output_size=size,
     )
+    if stage == "bulk":
+        # Importers can render the returned objects immediately. Both reports
+        # must already agree before a reload or final filesystem inventory.
+        early, late = ArchiveResult.objects.bulk_create([early, late])
+        assert early.output_files[loads.name] == late.output_files["chrome/frame_loads.json"]
+        assert early.output_files[loads.name]["size"] == size
+    else:
+        late.save()
     # Both hooks refer to one growing file even before the seal pass.
     shared = early.file_links.get().file
     assert shared.pk == late.file_links.get().file_id
