@@ -1501,9 +1501,15 @@ def test_capture_and_reimport_files(initialized_archive, browser_runtime, httpse
     from archivebox.tests.test_orm_helpers import use_archivebox_db
 
     root = initialized_archive
-    url, env, _ = capture_replay_page(root, httpserver, browser_runtime)
+    url, env, _ = capture_replay_page(root, httpserver, browser_runtime, depth=1, max_urls=2)
     with use_archivebox_db(root):
         snapshot = Snapshot.objects.get(url=url, status="sealed")
+        # Discovery must work with the primary HTML alone. Follow the
+        # article's link through normal URL admission and a second capture.
+        child = Snapshot.objects.get(crawl=snapshot.crawl, depth=1, status="sealed")
+        assert child.url == httpserver.url_for("/notes.html")
+        assert child.created_at < snapshot.downloaded_at
+        assert File.objects.filter(snapshot=child, archiveresult__plugin="screenshot").exists()
         results = ArchiveResult.objects.filter(snapshot=snapshot)
         assert results.filter(plugin="screenshot", status="succeeded").exists()
         assert results.filter(plugin="chrome", status="succeeded").exists()
