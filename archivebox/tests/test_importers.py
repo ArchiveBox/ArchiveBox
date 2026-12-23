@@ -642,6 +642,38 @@ def test_importer_brands_and_setup_assets(admin_client):
         assert b"".join(response.streaming_content).startswith(b"\x89PNG")
 
 
+def test_prefer_previous_importer_machine_for_one_poll(admin_client, import_site):
+    from datetime import timedelta
+    from django.utils import timezone
+    from archivebox.importers.models import ImporterSource
+    from archivebox.importers.service import run_next_importer
+    from archivebox.uuid_compat import uuid7
+
+    _, url = import_site
+    response = admin_client.post(
+        "/admin/importers/new/importer_rss/feed/",
+        {"setting_IMPORTER_RSS_URL": f"{url}/feed.xml"},
+        HTTP_HOST=ADMIN_TEST_HOST,
+    )
+    assert response.status_code == 302
+    source = ImporterSource.objects.get()
+    preview = f"/admin/importers/{source.pk}/preview/"
+    assert admin_client.post(preview, HTTP_HOST=ADMIN_TEST_HOST).status_code == 302
+    assert run_next_importer()
+    first = source.runs.get()
+    assert first.status == "succeeded" and first.items
+    assert admin_client.post(preview, HTTP_HOST=ADMIN_TEST_HOST).status_code == 302
+    peer_id = uuid7()
+    assert not run_next_importer(daemon_machine_id=peer_id)
+    assert run_next_importer(daemon_machine_id=first.owner.machine_id)
+    assert source.runs.filter(status="succeeded").count() == 2
+    assert admin_client.post(preview, HTTP_HOST=ADMIN_TEST_HOST).status_code == 302
+    # If the preferred worker is down, the next poll can claim the same row.
+    assert source.runs.filter(status="queued").update(created_at=timezone.now() - timedelta(minutes=1)) == 1
+    assert run_next_importer(daemon_machine_id=peer_id)
+    assert source.runs.filter(status="succeeded").count() == 3
+
+
 def test_importer_minimal_setup_uses_defaults(admin_client, import_site):
     from archivebox.importers.models import ImporterSource
 

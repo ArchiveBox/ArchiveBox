@@ -6,12 +6,13 @@ import shutil
 import subprocess
 import threading
 import time
+from datetime import timedelta
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from abx_plugins.plugins.base.importers import read_records
 from django.db import IntegrityError, transaction
-from django.db.models import Case, F, Value, When
+from django.db.models import Case, F, OuterRef, Q, Subquery, Value, When
 from django.utils import timezone
 
 from archivebox.config.common import build_crawl_config_snapshot, get_config
@@ -26,6 +27,7 @@ from .catalog import get_importer
 from .models import ImporterRun, ImporterSource
 
 logger = logging.getLogger(__name__)
+POLL_INTERVAL = 2
 ACTIVE_STATUSES = (ImporterRun.Status.QUEUED, ImporterRun.Status.RUNNING)
 WORKER_INTERRUPTED_MESSAGE = "The importer worker stopped. Progress was not advanced; run it again to resume."
 
@@ -295,11 +297,25 @@ def _finish(run, items, result):
             ImporterSource.objects.filter(pk=source.pk).update(enabled=False, next_run_at=None)
 
 
-def run_next_importer(stop_event=None, *, run_id=None) -> bool:
+def run_next_importer(stop_event=None, *, run_id=None, daemon_machine_id=None) -> bool:
     """Claim one queued run, optionally the exact run selected by a CLI caller."""
     queued = ImporterRun.objects.filter(status=ImporterRun.Status.QUEUED)
     if run_id is not None:
         queued = queued.filter(pk=run_id)
+    elif daemon_machine_id is not None:
+        # Learned workflows live on the node that validated them. Give that
+        # node one normal poll to reuse its work. Busy or offline peers never
+        # own the queue, and an unrelated source can still be claimed now.
+        previous = (
+            ImporterRun.objects.filter(source_id=OuterRef("source_id"), status=ImporterRun.Status.SUCCEEDED)
+            .order_by("-finished_at")
+            .values("owner__machine_id")[:1]
+        )
+        queued = queued.alias(previous_machine=Subquery(previous)).filter(
+            Q(created_at__lte=timezone.now() - timedelta(seconds=POLL_INTERVAL))
+            | Q(previous_machine__isnull=True)
+            | Q(previous_machine=daemon_machine_id),
+        )
     run = queued.select_related("source__persona", "source__created_by").order_by("created_at").first()
     if run is None:
         return False
@@ -405,6 +421,7 @@ def _background_run():
 
     config = normalize_runtime_config(get_config())
     attributes = current_process_attributes()
+    machine_id = Process.current().machine_id
     try:
         while not _stop.is_set():
             # This independent thread outlives any scheduler pass that started
@@ -417,13 +434,13 @@ def _background_run():
                     connection.close()
                 recover_interrupted()
                 enqueue_due()
-                worked = run_next_importer(_stop)
+                worked = run_next_importer(_stop, daemon_machine_id=machine_id)
                 # Keep the existing connection boundary after real work and
                 # return SQLite connections to the local pool between polls.
                 if worked or connection.vendor != "postgresql":
                     connections.close_all()
             if not worked:
-                _stop.wait(2)
+                _stop.wait(POLL_INTERVAL)
     finally:
         connections.close_all()
 
