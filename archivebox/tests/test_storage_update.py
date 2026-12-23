@@ -1542,7 +1542,18 @@ def test_capture_and_reimport_files(initialized_archive, browser_runtime, httpse
                 for path, metadata in result.output_files.items():
                     file = directory / "chrome" / path.removeprefix("chrome/")
                     assert file.stat().st_size == metadata["size"]
-        assert File.objects.filter(snapshot=snapshot, archiveresult__plugin="screenshot").exists()
+        screenshot = results.get(plugin="screenshot", status="succeeded")
+        assert screenshot.process_id
+        assert File.objects.filter(snapshot=snapshot, archiveresult=screenshot, process_id=screenshot.process_id).exists()
+        assert not File.objects.filter(snapshot=snapshot, archiveresult=screenshot).exclude(process_id=screenshot.process_id).exists()
+        # The migration leaves existing files in place. A backfill must
+        # populate the producer even if size and MIME already match.
+        captured = File.objects.filter(snapshot=snapshot, archiveresult=screenshot)
+        captured_ids = set(captured.values_list("pk", flat=True))
+        captured.update(process_id=None)
+    run_archivebox_cmd(["update", "--storage", "backfill"], cwd=root, env=env, check=True)
+    with use_archivebox_db(root):
+        assert set(captured.filter(process_id=screenshot.process_id).values_list("pk", flat=True)) == captured_ids
 
     restored = root / "restored"
     restored.mkdir()
@@ -1555,6 +1566,17 @@ def test_capture_and_reimport_files(initialized_archive, browser_runtime, httpse
         with use_archivebox_db(restored):
             results = ArchiveResult.objects.filter(snapshot_id=snapshot.pk)
             assert {str(r.pk) for r in results} == canonical
+            # A fresh collection has no matching machine process. Keep the
+            # original Process receipt in JSONL without inventing a local run.
+            imported = results.get(pk=screenshot.pk)
+            imported_files = File.objects.filter(archiveresult=imported)
+            assert imported_files.count() == len(captured_ids)
+            assert imported.process_id is None
+            assert not imported_files.exclude(process_id=None).exists()
+            restored_index = restored / index.relative_to(root)
+            records = [json.loads(line) for line in restored_index.read_text().split("\n") if line]
+            assert any(r.get("id") == str(screenshot.pk) and r.get("process_id") == str(screenshot.process_id) for r in records)
+            assert any(r.get("type") == "Process" and r.get("id") == str(screenshot.process_id) for r in records)
             files = {
                 name: (pk, size, mime)
                 for name, pk, size, mime in File.objects.filter(snapshot_id=snapshot.pk).values_list("path", "pk", "size", "mimetype")

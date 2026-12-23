@@ -1,6 +1,7 @@
 """Catalog reconciliation and explicit storage operations for archivebox update."""
 
 import logging
+from collections import defaultdict
 from itertools import batched
 
 import click
@@ -11,7 +12,18 @@ from archivebox.config.constants import CONSTANTS
 from archivebox.misc.db import sqlite_immediate_transaction_mode
 
 from .backends import archive_storage, valid_name
-from .inventory import insert_files, manifest_files, move_file_rows, output_mimetype, reconcile_result_files, snapshot_roots
+from .inventory import (
+    backfill_file_processes,
+    file_process_id,
+    file_processes,
+    file_record,
+    insert_files,
+    manifest_files,
+    move_file_rows,
+    output_mimetype,
+    reconcile_result_files,
+    snapshot_roots,
+)
 from .models import File
 
 logger = logging.getLogger(__name__)
@@ -132,11 +144,12 @@ def register_inventory(snapshot, prefix, sizes, links, claim, live):
     # A prior migration can already have registered every key with stale
     # metadata. Reuse the same result projection for both inserts and repairs.
     results = list(
-        snapshot.archiveresult_set.only("pk", "plugin", "output_files", "output_size", "modified_at").order_by(
+        snapshot.archiveresult_set.only("pk", "plugin", "output_files", "output_size", "modified_at", "process_id").order_by(
             F("end_ts").desc(nulls_last=True),
             "-pk",
         ),
     )
+    processes = file_processes(results)
     owners = manifest_files((r.pk, r.plugin, r.output_files) for r in results)
     owners.pop(CONSTANTS.JSONL_INDEX_FILENAME, None)
     observed = {}
@@ -148,18 +161,21 @@ def register_inventory(snapshot, prefix, sizes, links, claim, live):
     changes = []
     # Links verify a path, but their stored size describes the link itself.
     move_file_rows(snapshot, sizes.keys() | links, claim=claim)
-    for pk, name, previous, mime in rows.values_list("pk", "path", "size", "mimetype").iterator():
+    missing_processes = defaultdict(list)
+    for pk, name, previous, mime, process in rows.values_list("pk", "path", "size", "mimetype", "process_id").iterator():
         if name in sizes:
             seen.add(name)
-            metadata = observed.get(name[len(prefix) :], (sizes[name], mime))
+            relative = name[len(prefix) :]
+            if process is None and (producer := file_process_id(processes, relative, owners.get(relative, (None,))[0])):
+                missing_processes[producer].append(name)
+            metadata = observed.get(relative, (sizes[name], mime))
             if metadata != (previous, mime):
                 changes.append((pk, name, *metadata))
         elif name in links:
             recorded_links.add(name)
     for name, size in sizes.items():
         if name not in seen:
-            relative = name[len(prefix) :]
-            changes.append((None, name, size, output_mimetype(relative, owners.get(relative, (None, {}))[1])))
+            changes.append((None, name, size, ""))
     changes.sort(key=lambda change: change[1] == index)
 
     using = rows.db
@@ -167,15 +183,7 @@ def register_inventory(snapshot, prefix, sizes, links, claim, live):
     for batch in batched(changes, 500):
         updates = [(size, mime, pk) for pk, name, size, mime in batch if pk is not None]
         missing = {
-            name: dict(
-                snapshot_id=snapshot.pk,
-                archiveresult_id=owners.get(name[len(prefix) :], (None,))[0],
-                path=name,
-                size=size,
-                mimetype=mime,
-            )
-            for pk, name, size, mime in batch
-            if pk is None
+            name: file_record(snapshot.pk, name, name[len(prefix) :], size, owners, processes) for pk, name, size, _ in batch if pk is None
         }
         with sqlite_immediate_transaction_mode(using), transaction.atomic(using=using):
             if claim.is_set() or not live.select_for_update().exists():
@@ -196,10 +204,11 @@ def register_inventory(snapshot, prefix, sizes, links, claim, live):
                     )
             elif updates:
                 rows.bulk_update([File(pk=pk, size=size, mimetype=mime) for size, mime, pk in updates], ["size", "mimetype"])
-    if observed:
+    if observed or missing_processes:
         if claim.is_set() or not live.exists():
             raise OSError(f"Snapshot {snapshot.pk} changed during file reconciliation")
-        if reconcile_result_files(results, observed=observed, complete=True):
+        backfill_file_processes(rows, missing_processes)
+        if observed and reconcile_result_files(results, observed=observed, complete=True):
             files, unattributed = ArchiveResult.recorded_output_sizes(results)
             if not live.update(output_size=sum(files.values()) + unattributed):
                 raise OSError(f"Snapshot {snapshot.pk} changed during file reconciliation")

@@ -394,7 +394,7 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
     from archivebox.core.models import ArchiveResult, Snapshot
     from archivebox.crawls.models import Crawl
     from archivebox.storage.cleanup import queue_peer_cleanup
-    from archivebox.storage.inventory import output_mimetype, register_files, register_snapshots, storage_name
+    from archivebox.storage.inventory import file_process_id, file_record, output_mimetype, register_files, register_snapshots, storage_name
     from archivebox.storage.models import File
     from archivebox.storage.s3 import ArchiveS3Storage
 
@@ -461,6 +461,7 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
     catalog = File.objects.using(capture._state.db)
     known = None
     owners = {}
+    processes = {}
     reruns = {}
     existing = None
     new = False
@@ -501,6 +502,7 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
                         if replacement is not None:
                             replaced.append(name)
                             fields["archiveresult_id"] = replacement[0]
+                            fields["process_id"] = file_process_id(processes, relative, replacement[0])
                         catalog.filter(snapshot=capture, path=name).update(**fields)
                 completed[relative] = [*signature, digest]
                 checkpoint_changed = True
@@ -633,7 +635,15 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
                 # retries of an otherwise fully inventoried batch.
                 if not known or any(name != index and name not in known for name, _, _ in batch):
                     known = {}
-                    registered = register_snapshots([capture], ArchiveResult, File, capture._state.db, known=known, owners=owners)
+                    registered = register_snapshots(
+                        [capture],
+                        ArchiveResult,
+                        File,
+                        capture._state.db,
+                        known=known,
+                        owners=owners,
+                        processes=processes,
+                    )
                     new = (
                         not completed
                         and not upgrading
@@ -673,13 +683,7 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
                     continue
             prior = register_files(
                 [
-                    dict(
-                        snapshot_id=capture.pk,
-                        archiveresult_id=owners.get(name.removeprefix(prefix), (None,))[0],
-                        path=name,
-                        size=signature[2],
-                        mimetype=output_mimetype(name.removeprefix(prefix), owners.get(name.removeprefix(prefix), (None, {}))[1]),
-                    )
+                    file_record(capture.pk, name, name.removeprefix(prefix), signature[2], owners, processes)
                     for name, signature, _ in batch
                     if name != index and name not in known
                 ],

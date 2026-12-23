@@ -17,7 +17,14 @@ class File(models.Model):
     archiveresult_id: UUID | None
     archiveresult = models.ForeignKey("core.ArchiveResult", on_delete=models.SET_NULL, null=True, blank=True)
 
+    # A result can be removed independently, and later readers can reference
+    # the same bytes. Keep the original producer available for both cases.
+    process_id: UUID | None
+    process = models.ForeignKey("machine.Process", on_delete=models.SET_NULL, null=True, blank=True)
+
     def save(self, *args, **kwargs):
+        if self._state.adding and self.archiveresult_id and not self.process_id:
+            self.process_id = self.archiveresult.process_id
         # FileField.save() commits the bytes before calling the model's save().
         # Manifest imports use bulk_create, so they never touch file contents.
         if self.path and self.path.name and (kwargs.get("update_fields") is None or "path" in kwargs["update_fields"]):

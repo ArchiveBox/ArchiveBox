@@ -41,7 +41,7 @@ def finalize_output_files(snapshot, root, *, shared_file=None, cancelled=False):
     # no hook reported, once, to its most recent producer. Never promote a
     # skipped result merely because another hook in that directory succeeded.
     results = list(
-        snapshot.archiveresult_set.only("plugin", "status", "output_files", "output_size", "modified_at").order_by(
+        snapshot.archiveresult_set.only("process_id", "plugin", "status", "output_files", "output_size", "modified_at").order_by(
             F("end_ts").desc(nulls_last=True),
             "-pk",
         ),
@@ -224,6 +224,49 @@ def manifest_files(results, *, shared=None):
     return files
 
 
+def file_processes(results):
+    # Results arrive newest first. Prefer the producer in the file's own
+    # directory to a consumer referencing it from another plugin. Unreported
+    # side files can still be attributed without inventing an ArchiveResult.
+    processes = {}
+    for result in results:
+        # An identified hook with no process (e.g. a portable import)
+        # must not borrow another invocation from the same directory.
+        processes[result.pk] = (result.plugin, result.process_id)
+        if result.process_id:
+            processes.setdefault(result.plugin, result.process_id)
+    return processes
+
+
+def file_process_id(processes, relative, owner):
+    plugin, _, _ = relative.partition("/")
+    result_plugin, process = processes.get(owner, (None, None))
+    if result_plugin != plugin:
+        return processes.get(plugin, process)
+    return process
+
+
+def backfill_file_processes(rows, missing):
+    # Fill the nullable FK during the existing reconciliation, keeping old
+    # IDs and stronger at-write attribution. One capture can have thousands
+    # of responses belonging to a single invocation, so group the writes.
+    for process_id, paths in missing.items():
+        for batch in batched(paths, 500):
+            rows.filter(process_id__isnull=True, path__in=batch).update(process_id=process_id)
+
+
+def file_record(snapshot_id, path, relative, size, owners, processes):
+    owner, info = owners.get(relative, (None, {}))
+    return {
+        "snapshot_id": snapshot_id,
+        "archiveresult_id": owner,
+        "process_id": file_process_id(processes, relative, owner),
+        "path": path,
+        "size": size,
+        "mimetype": output_mimetype(relative, info),
+    }
+
+
 def snapshot_roots(snapshot):
     """Only migration needs the historical spellings, even on a cold peer."""
     from uuid import UUID
@@ -265,7 +308,7 @@ def migrate_local(snapshot, *, automatic=False):
     return root
 
 
-def snapshot_files(snapshot, results, *, registered=(), missing_indexes=None, owners=None, observed=None, file_sizes=None):
+def snapshot_files(snapshot, results, *, registered=(), missing_indexes=None, owners=None, observed=None, processes=None, file_sizes=None):
     """Only bytes in the current layout establish presence. Hooks supply ownership."""
     from .workers import local_outputs
 
@@ -312,17 +355,10 @@ def snapshot_files(snapshot, results, *, registered=(), missing_indexes=None, ow
         if name == key:
             continue
         relative = name[len(prefix) + 1 :]
-        owner, info = files.get(relative, (None, {}))
-        mime = output_mimetype(relative, info)
-        if observed is not None and owner is not None:
-            observed[relative] = (length, mime)
-        yield {
-            "path": storage_name(name),
-            "snapshot_id": snapshot.pk,
-            "archiveresult_id": owner,
-            "size": length,
-            "mimetype": mime,
-        }
+        fields = file_record(snapshot.pk, storage_name(name), relative, length, files, processes or {})
+        if observed is not None and fields["archiveresult_id"] is not None:
+            observed[relative] = (length, fields["mimetype"])
+        yield fields
 
 
 def register_local_snapshot(snapshot, *, inventory=None):
@@ -334,7 +370,18 @@ def register_local_snapshot(snapshot, *, inventory=None):
         register_snapshots([snapshot], ArchiveResult, File, snapshot._state.db, inventory=inventory)
 
 
-def register_snapshots(snapshots, result_model, file_model, using, *, known=None, missing_indexes=None, owners=None, inventory=None):
+def register_snapshots(
+    snapshots,
+    result_model,
+    file_model,
+    using,
+    *,
+    known=None,
+    missing_indexes=None,
+    owners=None,
+    processes=None,
+    inventory=None,
+):
     """Register a page and return the snapshot IDs already in the catalog."""
     ids = [snapshot.pk for snapshot in snapshots]
     results = defaultdict(list)
@@ -344,8 +391,19 @@ def register_snapshots(snapshots, result_model, file_model, using, *, known=None
     if known is not None and (len(ids) != 1 or known):
         raise ValueError("Expected one snapshot and an empty upload catalog")
 
+    unattributed = set()
+
     def read_catalog():
-        return ((name, (size, mime)) for name, size, mime in catalog.values_list("path", "size", "mimetype"))
+        # The upload worker already gets producer IDs from the result batch.
+        # Don't select another UUID per remote object just to test for NULL.
+        if owners is not None:
+            for name, size, mime in catalog.values_list("path", "size", "mimetype"):
+                yield name, (size, mime)
+            return
+        for name, size, mime, missing_process in catalog.values_list("path", "size", "mimetype", models.Q(process_id__isnull=True)):
+            if missing_process:
+                unattributed.add(name)
+            yield name, (size, mime)
 
     file_sizes = None
     if len(ids) == 1:
@@ -356,11 +414,8 @@ def register_snapshots(snapshots, result_model, file_model, using, *, known=None
             # Local publication just reconciled these same results. Avoid
             # fetching and decoding every response manifest again.
             results[pk], file_sizes = inventory
-        elif owners is not None:
-            # Upload preflight needs only the path to result mapping.
-            results[pk] = list(rows.values_list("pk", "plugin", "output_files"))
         else:
-            results[pk] = list(rows.only("pk", "plugin", "output_files", "modified_at"))
+            results[pk] = list(rows.only("pk", "plugin", "output_files", "modified_at", "process_id"))
         # Uploads need sizes and MIME types to update metadata after successful
         # PUTs. Reuse this projection when a preview or previous attempt already
         # registered the whole snapshot, including on repeated conflicts.
@@ -373,9 +428,17 @@ def register_snapshots(snapshots, result_model, file_model, using, *, known=None
             existing[pk] = paths
     else:
         # Stream backfill pages so the ORM does not cache a second copy.
-        for result in rows.only("snapshot_id", "plugin", "output_files", "modified_at").iterator():
+        for result in rows.only("snapshot_id", "plugin", "output_files", "modified_at", "process_id").iterator():
             results[result.snapshot_id].append(result)
-        for snapshot_id, name, size, mime in catalog.values_list("snapshot_id", "path", "size", "mimetype").iterator():
+        for snapshot_id, name, size, mime, missing_process in catalog.values_list(
+            "snapshot_id",
+            "path",
+            "size",
+            "mimetype",
+            models.Q(process_id__isnull=True),
+        ).iterator():
+            if missing_process:
+                unattributed.add(name)
             existing[snapshot_id][name] = (size, mime)
 
     # The upload worker needs the state before publishing rows, including
@@ -385,9 +448,9 @@ def register_snapshots(snapshots, result_model, file_model, using, *, known=None
     def missing():
         for snapshot in snapshots:
             paths = existing[snapshot.pk]
+            root = snapshot.get_storage_path_for_version(snapshot._fs_current_version())
+            prefix = root.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix() + "/"
             if paths:
-                root = snapshot.get_storage_path_for_version(snapshot._fs_current_version())
-                prefix = root.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix() + "/"
                 if not snapshot.fs_migration_needed and any(not path.startswith(prefix) for path in paths):
                     from .workers import local_outputs
 
@@ -398,17 +461,24 @@ def register_snapshots(snapshots, result_model, file_model, using, *, known=None
                         for name, size, mime in catalog.filter(snapshot_id=snapshot.pk).values_list("path", "size", "mimetype")
                     }
             reports = results.pop(snapshot.pk, ())
+            producers = file_processes(reports)
+            if processes is not None:
+                processes.update(producers)
             observed = {}
+            missing_processes = defaultdict(list)
             for fields in snapshot_files(
                 snapshot,
-                reports if owners is not None else ((r.pk, r.plugin, r.output_files) for r in reports),
+                ((r.pk, r.plugin, r.output_files) for r in reports),
                 registered=paths,
                 missing_indexes=missing_indexes,
                 owners=owners,
                 observed=observed if file_sizes is None else None,
                 file_sizes=file_sizes,
+                processes=producers,
             ):
                 previous = paths.get(fields["path"])
+                if fields.get("process_id") and fields["path"] in unattributed:
+                    missing_processes[fields["process_id"]].append(fields["path"])
                 if previous is None:
                     yield fields
                 elif previous != (fields["size"], fields["mimetype"]):
@@ -422,6 +492,8 @@ def register_snapshots(snapshots, result_model, file_model, using, *, known=None
                         size=fields["size"],
                         mimetype=fields["mimetype"],
                     )
+            if missing_processes:
+                backfill_file_processes(catalog.filter(snapshot=snapshot), missing_processes)
             if observed and reconcile_result_files(reports, observed=observed, complete="archive_remote" not in settings.STORAGES):
                 ArchiveResult.refresh_snapshot_output_sizes({snapshot.pk})
 
@@ -496,12 +568,13 @@ def insert_files(manager, file_model, using, batch):
             item["size"],
             item["snapshot_id"].hex,
             item["archiveresult_id"].hex if item["archiveresult_id"] else None,
+            item["process_id"].hex if item.get("process_id") else None,
         )
         for item in batch
     ]
     with connection.cursor() as cursor:
         cursor.executemany(
-            "INSERT INTO storage_file (id, path, mimetype, size, snapshot_id, archiveresult_id) VALUES (%s,%s,%s,%s,%s,%s)",
+            "INSERT INTO storage_file (id, path, mimetype, size, snapshot_id, archiveresult_id, process_id) VALUES (%s,%s,%s,%s,%s,%s,%s)",
             rows,
         )
 
