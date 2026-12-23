@@ -2,11 +2,12 @@ import json
 from datetime import UTC, datetime
 
 import pytest
+from django.urls import reverse
 from django.utils import timezone
 
 from archivebox.core.models import ArchiveResult, Folder, Snapshot, Tag
 from archivebox.crawls.models import Crawl
-from archivebox.tests.conftest import run_archivebox_cmd
+from archivebox.tests.conftest import ADMIN_TEST_HOST, run_archivebox_cmd
 
 
 @pytest.mark.django_db
@@ -18,6 +19,10 @@ def test_default_smart_folders(admin_user):
     assert list(media.children.values_list("name", flat=True)) == [
         "📰 News",
         "🎥 Videos",
+        "🎵 Music",
+        "🎙️ Podcasts",
+        "📄 PDFs",
+        "📖 Articles",
         "💬 Social Media",
         "✉️ Email & Calendar",
         "👾 Developer",
@@ -50,7 +55,8 @@ def test_default_smart_folders(admin_user):
     ArchiveResult.objects.bulk_create(
         [
             ArchiveResult(snapshot=other, plugin="readability", status="succeeded"),
-            ArchiveResult(snapshot=article, plugin="ytdlp", status="succeeded"),
+            ArchiveResult(snapshot=article, plugin="ytdlp", status="succeeded", output_files={"report.mp4": {"size": 1000000}}),
+            ArchiveResult(snapshot=video, plugin="ytdlp", status="succeeded", output_files={"zoo.mp4": {"size": 2000000}}),
             ArchiveResult(snapshot=discussion, plugin="ytdlp", status="failed"),
             ArchiveResult(snapshot=small, plugin="calendar", status="succeeded"),
             ArchiveResult(snapshot=video, plugin="packageregistry", status="succeeded"),
@@ -65,6 +71,10 @@ def test_default_smart_folders(admin_user):
     assert [matches(folder) for folder in media.children.all()] == [
         {discussion, article, other},
         {video, article},
+        set(),
+        set(),
+        set(),
+        set(),
         {discussion, video},
         {mail, small},
         {code, reader, video},
@@ -79,6 +89,38 @@ def test_default_smart_folders(admin_user):
     ]
     assert matches(years.children.get(name=str(year - 4))) == {discussion}
     assert matches(years) == set(Snapshot.objects.all()) - {article}
+
+
+@pytest.mark.django_db
+def test_media_folders_open_their_viewers(admin_client, crawl):
+    media = Folder.objects.get(name="🗂️ Media Types")
+    cases = [
+        ("🎥 Videos", "vidgrid", "https://media.w3.org/2010/05/bunny/trailer.mp4", "staticfile", {"trailer.mp4": {"size": 820000}}),
+        ("🎵 Music", "musiclist", "https://tycho.bandcamp.com/album/awake", "ytdlp", {"Awake.flac": {"size": 210000}}),
+        ("🎙️ Podcasts", "podcastlist", "https://feeds.npr.org/510289/podcast.xml", "podcast_archiver", {"show.mp3": {"size": 10219572}}),
+        ("📄 PDFs", "pdfgrid", "https://arxiv.org/pdf/1706.03762", "papersdl", {"paper.pdf": {"size": 124000}}),
+        (
+            "📖 Articles",
+            "articlegrid",
+            "https://www.w3.org/TR/WCAG22/",
+            "defuddle",
+            {"content.html": {"size": 9000}, "content.txt": {"size": 5200}},
+        ),
+    ]
+    expected = {}
+    for name, viewer, url, plugin, files in cases:
+        snapshot = Snapshot.objects.create(crawl=crawl, url=url)
+        ArchiveResult.objects.create(snapshot=snapshot, plugin=plugin, status="succeeded", output_files=files)
+        expected[name] = viewer, snapshot
+
+    for name, (viewer, snapshot) in expected.items():
+        folder = media.children.get(name=name)
+        assert folder.rules == {"viewer": viewer}
+        page = admin_client.get(reverse("admin:core_snapshot_changelist"), {"folder": folder.pk}, HTTP_HOST=ADMIN_TEST_HOST)
+        assert page.status_code == 200
+        assert page.context["cl"].snapshot_view == viewer
+        assert page.context["cl"].query == ""
+        assert page.context["cl"].result_list == [snapshot]
 
 
 def test_init_preserves_deleted_and_edited_folders(initialized_archive):
