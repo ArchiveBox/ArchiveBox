@@ -33,7 +33,7 @@ _CHROME_SESSION_FILES = frozenset(
 )
 
 
-def finalize_output_files(snapshot, root, *, shared_file=None):
+def finalize_output_files(snapshot, root, *, shared_file=None, cancelled=False):
     """Collect one final inventory for JSONL, byte accounting and File rows."""
     from abx_dl.output_files import iter_output_paths, scan_output_files
 
@@ -79,7 +79,10 @@ def finalize_output_files(snapshot, root, *, shared_file=None):
             name = f"{plugin}/{output.path}" if plugin else output.path
             owner, info = owners.get(name, (None, {}))
             mime = output_mimetype(name, info, fallback=output.mimetype)
-            if owner is None and plugin in plugins:
+            # A stopped writer can leave partial files beside an earlier
+            # successful hook's outputs. Keep those bytes in the File catalog
+            # without assigning them to the last hook that finished.
+            if not cancelled and owner is None and plugin in plugins:
                 extras[plugins[plugin]][output.path] = {"extension": output.extension, "mimetype": mime, "size": output.size}
             observed[name] = output.size, mime
     # The screen and URL parsers can use the primary file during capture.

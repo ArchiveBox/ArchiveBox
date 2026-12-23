@@ -1936,7 +1936,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         # Untouched bulk queue entries have nothing to reconcile. In
         # particular, cancellation must not stat/glob remote archive paths.
         if not never_started:
-            self.finalize_output_metadata()
+            self.finalize_output_metadata(cancelled=True)
         self.seal()
 
     def get_delete_after_config_value(self):
@@ -4093,13 +4093,13 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         self.remove_tag_ids(existing_tag_ids - tag_ids)
         self.add_tag_ids(tag_ids - existing_tag_ids)
 
-    def finalize_output_metadata(self, *, shared_file=None):
+    def finalize_output_metadata(self, *, shared_file=None, cancelled=False):
         """Settle late and shared outputs once after all snapshot writers exit."""
         from archivebox.storage.inventory import finalize_output_files
 
         root = Path(self.output_dir)
         if root.is_dir():
-            return finalize_output_files(self, root, shared_file=shared_file)
+            return finalize_output_files(self, root, shared_file=shared_file, cancelled=cancelled)
 
     SERIALIZED_FIELDS: ClassVar[dict[str, str]] = {
         "id": "id",
