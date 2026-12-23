@@ -98,7 +98,7 @@ def sidebar_search_placeholder(request, *, entries=(), folder_tree=None, public=
             # Full pages already have the folder tree. Toolbar-only search
             # responses do not render that tree and need just the selected row.
             if folder_tree is None and public:
-                folder_tree = Folder.tree(public=True)
+                folder_tree = Folder.tree(public=True, request=request)
             if folder_tree is None:
                 name = Folder.objects.filter(pk=value).values_list("name", flat=True).first()
             else:
@@ -325,7 +325,7 @@ def sidebar_page(request, *, mode, public=False, folder_tree=None, adapters=None
         # Reuse a page's already-loaded picker/breadcrumb tree. Standalone
         # admin sidebar requests still fetch only the indexed sibling page.
         if public and folder_tree is None:
-            folder_tree = Folder.tree(public=True)
+            folder_tree = Folder.tree(public=True, request=request)
         loaded_by_id = {folder.pk: folder for folder in folder_tree} if folder_tree is not None else None
         if folder_tree is not None:
             candidates = [

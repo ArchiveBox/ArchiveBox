@@ -2214,7 +2214,7 @@ class PublicIndexView(ListView):
     def folder_tree(self):
         # Autocomplete and stream requests reuse the list queryset without
         # rendering its sidebar. Only pay for public witnesses if needed.
-        return Folder.tree(public=True)
+        return Folder.tree(public=True, request=self.request)
 
     def get_queryset(self, **kwargs):
         self.selected_folder = self.request.GET.get("folder", "")

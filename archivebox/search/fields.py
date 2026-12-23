@@ -72,7 +72,7 @@ def suggestions(request):
         if is_admin_user(request):
             values = [choice["name"] for choice in Folder.objects.matching_name(prefix).picker_page(limit=20)]
         else:
-            folders = Folder.tree(public=True, path_pattern=literal_pattern(prefix))
+            folders = Folder.tree(public=True, path_pattern=literal_pattern(prefix), request=request)
             values = [folder.path_label for folder in folders[:20]]
     elif key == "plugins":
         names = [name for name in snapshot_plugin_choices() if literal_pattern(prefix).search(name)]
