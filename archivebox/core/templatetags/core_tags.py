@@ -40,6 +40,7 @@ from archivebox.plugins.discovery import (
     get_plugin_icon,
     get_plugin_icon_sprite,
     get_plugin_name,
+    get_plugin_presentation_module,
     get_plugin_template,
     plugin_card_is_interactive,
     plugin_has_custom_full_response,
@@ -153,12 +154,19 @@ def folder_display_name(name: str) -> tuple[str, str]:
 
 
 @register.filter
-def plugin_has_full_preview(result) -> bool:
-    """Match the generic preview route's installed full-template selection."""
+def plugin_has_full_preview(result, path: str) -> bool:
+    """Match the installed full viewer for this exact card output."""
     if not result or result.status != "succeeded":
         return False
     plugin = get_plugin_name(result.plugin)
-    return bool(get_plugin_template(plugin, "full", fallback=False)) and not plugin_has_custom_full_response(plugin)
+    if not get_plugin_template(plugin, "full", fallback=False):
+        return False
+    if plugin_has_custom_full_response(plugin):
+        # Custom renderers select individual outputs. Only declare the installed
+        # viewer for a matching path, never raw files from the same plugin.
+        matches = getattr(get_plugin_presentation_module(plugin), "is_replay_target", None)
+        return callable(matches) and matches(path)
+    return True
 
 
 # Preview cards are clipped windows onto their content, never scroll areas.

@@ -16,6 +16,7 @@ from archivebox.tests.conftest import localhost_session
 @pytest.mark.parametrize("mode", ["safe-subdomains-fullreplay", "safe-onedomain-nojsreplay"])
 def test_wacz_preview_uses_served_mount_and_portable_replay_base(snapshot, client, browser_runtime, tmp_path, mode):
     from urllib.parse import urlsplit
+    from lxml import html
     from django.core.management import call_command
     from archivebox.core.routes_util import build_snapshot_url
     from archivebox.machine.models import Machine
@@ -48,6 +49,15 @@ def test_wacz_preview_uses_served_mount_and_portable_replay_base(snapshot, clien
         output_str=output.name,
         output_files={output.name: {"size": output.stat().st_size, "root_relative": True}},
     )
+    # The isolated full viewer can contain Chrome's native PDF viewer.
+    # It must be identified before the snapshot stack opens its iframe.
+    details = client.get(
+        snapshot.get_absolute_url(),
+        HTTP_HOST="web.archivebox.localhost" if mode == "safe-subdomains-fullreplay" else "archivebox.localhost",
+    )
+    assert details.status_code == 200
+    (card,) = html.fromstring(details.content).xpath('//div[@data-plugin-name="archivewebpage"]')
+    assert card.get("data-full-preview") == "1"
     route = urlsplit(build_snapshot_url(str(snapshot.id), output.name))
     response = client.get(route.path + "?preview=1", HTTP_HOST=route.netloc)
     assert response.status_code == 200
