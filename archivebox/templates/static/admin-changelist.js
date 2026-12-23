@@ -333,7 +333,7 @@ function setupActionSummary() {
         mobileMenu.hidePopover()
         update()
     })
-    new MutationObserver(update).observe(counter, { childList: true, characterData: true, subtree: true })
+    if (counter) new MutationObserver(update).observe(counter, { childList: true, characterData: true, subtree: true })
     document.querySelector('#changelist-form')?.addEventListener('change', function() {
         window.setTimeout(update, 0)
     })
