@@ -420,7 +420,7 @@ from django.db import connection
 from django.test import Client
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
-from archivebox.core.models import ArchiveResult, Snapshot
+from archivebox.core.models import ArchiveResult, Folder, Snapshot
 from archivebox.crawls.models import Crawl
 from archivebox.misc.paginators import snapshot_page
 from archivebox.search.interpreter import SnapshotSearch
@@ -466,6 +466,20 @@ assert second.status_code == 200, second.status_code
 assert b'data-snapshot-rows' in second.content and b'id="changelist-form"' not in second.content
 assert [row.pk for row in second.context_data["cl"].result_list] == [song]
 assert b'aria-current="page">2<' in second.content
+music = Folder.objects.get(name="🎵 Music", parent__name="🗂️ Media Types")
+shortcut = {"folder": str(music.pk), "folder_label": music.name}
+page = client.get(url, shortcut).context_data["cl"]
+assert page.snapshot_view == "musiclist" and not page.query
+assert [row.pk for row in page.result_list] == [mix]
+assert page.snapshot_page_key
+assert client.get(url, shortcut).context_data["cl"].snapshot_cached_rows is not None
+more = client.get(url, dict(shortcut, p=2), headers={"X-ArchiveBox-Search-Rows": "0", "X-ArchiveBox-Search-Fragment": "rows"})
+assert [row.pk for row in more.context_data["cl"].result_list] == [song]
+music.rules = {"viewer": "musiclist", "query": "domain:open.spotify.com"}
+music.save()
+filtered = client.get(url, shortcut).context_data["cl"]
+assert filtered.snapshot_page_key is None
+assert [row.pk for row in filtered.result_list] == [song]
 Snapshot.objects.filter(pk=mix).update(title="New playlist title", modified_at=timezone.now())
 assert b"New playlist title" in client.get(url, params).content
 searched = client.get(url, dict(params, q="filetype:music domain:open.spotify.com"))

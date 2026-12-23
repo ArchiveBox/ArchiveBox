@@ -52,7 +52,13 @@ def create_default_folders(apps, schema_editor):
         2,
         [
             ("📰 News", {"query": f"domain:news,journal,times OR plugins:readability OR {domains(NEWS)}"}),
-            ("🎥 Videos", {"query": "(domain:*.youtube.com,*.youtu.be,*.vimeo.com OR plugins:ytdlp) AND output_size__gte:50MB"}),
+            # The viewer supplies its own filetype filter. Saving a second
+            # query here would keep filtering by the old type after a switch.
+            ("🎥 Videos", {"viewer": "vidgrid"}),
+            ("🎵 Music", {"viewer": "musiclist"}),
+            ("🎙️ Podcasts", {"viewer": "podcastlist"}),
+            ("📄 PDFs", {"viewer": "pdfgrid"}),
+            ("📖 Articles", {"viewer": "articlegrid"}),
             ("💬 Social Media", {"query": domains(SOCIAL)}),
             ("✉️ Email & Calendar", {"query": "domain:mail OR plugins:email OR plugins:calendar OR url:calendar"}),
             (

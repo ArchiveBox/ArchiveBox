@@ -498,6 +498,7 @@ class SnapshotChangeList(SearchResultsChangeList):
     def get_results(self, request):
         if getattr(request, "_archivebox_search_filter_only", False):
             return
+        from django.db import connections
         from archivebox.progressmonitor.collection import snapshot_list_count
 
         # An expired/in-flight search cannot validate a later page yet. Keep
@@ -559,15 +560,29 @@ class SnapshotChangeList(SearchResultsChangeList):
 
         self.snapshot_page_key = None
         self.snapshot_cached_rows = None
-        # Only the unedited preset has a fixed scope. A user search, a stream
-        # cursor or a folder may change membership independently of the files.
+        # A viewer-only folder compiles the same predicate as the dropdown,
+        # but leaves q empty. A saved search, sort or limit changes its scope.
+        folder = getattr(request, "_archivebox_viewer_folder", None)
+        viewer_query = self.snapshot_views[self.snapshot_view_plugin]["query"] if self.snapshot_view_plugin else ""
+        if folder:
+            unedited = (
+                folder.rules == {"viewer": self.snapshot_view_plugin}
+                and not self.query
+                and viewer_query.startswith("filetype:")
+                and set(request.GET) <= {"folder", "folder_label", "p", "o"}
+                and connections[queryset_ids.db].vendor == "postgresql"
+            )
+        else:
+            unedited = (
+                self.query == viewer_query
+                and getattr(queryset_ids.query, "_archivebox_direct_page", False)
+                and set(request.GET) <= {"view", "q", "p", "o"}
+            )
         preset = (
             request.method == "GET"
             and self.snapshot_view_plugin
-            and self.query == self.snapshot_views[self.snapshot_view_plugin]["query"]
-            and getattr(queryset_ids.query, "_archivebox_direct_page", False)
+            and unedited
             and self.snapshot_views[self.snapshot_view_plugin]["template"].is_relative_to(BUILTIN_PLUGINS_DIR)
-            and set(request.GET) <= {"view", "q", "p", "o"}
             and not (pending or sql_search or search_ranks or streamed_ids is not None)
             and request.headers.get("X-ArchiveBox-Search-Rows") in (None, "0")
             and request.headers.get("X-ArchiveBox-Search-Fragment") in (None, "rows")
@@ -579,7 +594,7 @@ class SnapshotChangeList(SearchResultsChangeList):
             key = snapshot_list_key(request, queryset_ids.db, size, query=queryset_ids.query, plugin=self.snapshot_view_plugin)
             if key:
                 self.snapshot_page_key = f"{key}:{start}"
-                if self.query in ("filetype:music", "filetype:podcast"):
+                if viewer_query in ("filetype:music", "filetype:podcast"):
                     audio_key = key
         cached = read_snapshot_list(self.snapshot_page_key)
 
@@ -596,6 +611,10 @@ class SnapshotChangeList(SearchResultsChangeList):
                     ids = list(queryset_ids[first : first + window + 1])
                     save_snapshot_list(key, ids)
                 return ids[offset - first : offset - first + limit]
+            if preset:
+                # Folder rules retain the SQL predicate but not the search
+                # queryset's direct-page hint. Avoid repeated manifest scans.
+                return list(queryset_ids[offset : offset + limit])
             if streamed_ids is not None:
                 return streamed_ids[offset : offset + limit]
             if sql_search:
@@ -703,7 +722,6 @@ class SnapshotChangeList(SearchResultsChangeList):
         if not self.result_count_exact and not self.queryset.query.where:
             from archivebox.misc.db import approximate_row_counts
             from archivebox.progressmonitor.collection import collection_summary
-            from django.db import connections
 
             # A cold exact count reads the whole index even when a display
             # total is already available. Avoid competing with page reads.
