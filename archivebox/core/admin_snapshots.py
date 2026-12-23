@@ -865,7 +865,7 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
                 "dropdown": True,
                 "post_url": reverse("admin:core_snapshot_changelist"),
                 "items": [
-                    {"label": "Snapshot Again", "action": "resnapshot_snapshot"},
+                    *([{"label": "Snapshot Again", "action": "resnapshot_snapshot"}] if self.has_add_permission(request) else []),
                     {
                         "label": "Retry Failed Extractors",
                         "post_url": reverse("admin:core_snapshot_redo_failed", args=[obj.pk]),

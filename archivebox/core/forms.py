@@ -115,7 +115,7 @@ class URLFiltersField(forms.Field):
 
 class SnapshotEditForm(forms.Form):
     title = forms.CharField(required=False, max_length=512, widget=forms.TextInput(attrs={"class": "form-control"}))
-    permissions = forms.ChoiceField(choices=PERMISSIONS_CHOICES, widget=forms.Select(attrs={"class": "form-select"}))
+    permissions = forms.ChoiceField(choices=PERMISSIONS_CHOICES, widget=forms.Select(attrs={"class": "form-control"}))
     shared_with = forms.CharField(label="Share with usernames", required=False, widget=forms.TextInput(attrs={"class": "form-control"}))
 
     def __init__(self, *args, snapshot, user, **kwargs):
