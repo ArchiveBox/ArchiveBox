@@ -18,12 +18,12 @@ from archivebox.uuid_compat import uuid7
 from .backends import valid_name
 
 
-def output_mimetype(name, info):
+def output_mimetype(name, info, *, fallback=""):
     # .ots is also an OpenDocument spreadsheet template. Only the proof
     # produced by OpenTimestamps has a known type independent of the host.
     if name.startswith("opentimestamps/") and name.endswith("/hashes.json.ots"):
         return "application/vnd.opentimestamps.ots"
-    return info.get("mimetype") or guess_mimetype(name)
+    return info.get("mimetype") or fallback or guess_mimetype(name)
 
 
 # Chrome's getChromeSessionArtifactPaths() is deliberately cleaned up when
@@ -33,7 +33,65 @@ _CHROME_SESSION_FILES = frozenset(
 )
 
 
-def reconcile_result_files(results, *, root=None, observed=None, complete=False):
+def finalize_output_files(snapshot, root, *, shared_file=None):
+    """Collect one final inventory for JSONL, byte accounting and File rows."""
+    from abx_dl.output_files import iter_output_paths, scan_output_files
+
+    # Every hook can run in a shared directory. Attribute only files that
+    # no hook reported, once, to its most recent producer. Never promote a
+    # skipped result merely because another hook in that directory succeeded.
+    results = list(
+        snapshot.archiveresult_set.only("plugin", "status", "output_files", "output_size", "modified_at").order_by(
+            F("end_ts").desc(nulls_last=True),
+            "-pk",
+        ),
+    )
+    owners = manifest_files((r.pk, r.plugin, r.output_files) for r in results)
+    plugins = {}
+    for result in results:
+        if result.status in ("succeeded", "failed", "noresults"):
+            plugins.setdefault(result.plugin, result.pk)
+
+    paths = defaultdict(list)
+    for path in iter_output_paths(root):
+        relative = path.relative_to(root)
+        if not valid_name(relative.as_posix()) or path.name.startswith(".archivebox-"):
+            continue
+        if path.match("*.pid"):
+            path.unlink(missing_ok=True)
+            continue
+        # Include root-level files and process logs in the local catalog,
+        # even though they are not attributed to an extractor.
+        paths[relative.parts[0] if len(relative.parts) > 1 else ""].append(path)
+
+    observed = {}
+    extras = defaultdict(dict)
+    file_sizes = {}
+    for plugin, entries in paths.items():
+        outputs = scan_output_files(
+            root / plugin,
+            file_paths=entries,
+            containment_root=root,
+            shared_file=shared_file,
+            file_sizes=file_sizes,
+        )
+        for output in outputs:
+            name = f"{plugin}/{output.path}" if plugin else output.path
+            owner, info = owners.get(name, (None, {}))
+            mime = output_mimetype(name, info, fallback=output.mimetype)
+            if owner is None and plugin in plugins:
+                extras[plugins[plugin]][output.path] = {"extension": output.extension, "mimetype": mime, "size": output.size}
+            observed[name] = output.size, mime
+    # The screen and URL parsers can use the primary file during capture.
+    # Once writers stop, correct every reference before serializing the
+    # snapshot, including files that changed without another stdout event.
+    reconcile_result_files(results, observed=observed, complete=True, extras=extras)
+    files, unattributed = ArchiveResult.recorded_output_sizes(results)
+    Snapshot.objects.filter(pk=snapshot.pk).update(output_size=sum(files.values()) + unattributed, modified_at=timezone.now())
+    return results, file_sizes
+
+
+def reconcile_result_files(results, *, root=None, observed=None, complete=False, extras=None):
     """Reconcile reported references, never add files from another hook."""
     from abx_plugins.plugins.base.filesystem import resolve_contained_file
 
@@ -59,7 +117,10 @@ def reconcile_result_files(results, *, root=None, observed=None, complete=False)
         files = result.output_files
         if not isinstance(files, dict):
             continue
-        dirty = False
+        added = extras.get(result.pk) if extras else None
+        if added:
+            files.update(added)
+        dirty = bool(added)
         removed = []
         for key, info in files.items():
             if not isinstance(info, dict) or info.get("is_dir") or info.get("mimetype") == "inode/directory":
@@ -201,7 +262,7 @@ def migrate_local(snapshot, *, automatic=False):
     return root
 
 
-def snapshot_files(snapshot, results, *, registered=(), missing_indexes=None, owners=None, observed=None):
+def snapshot_files(snapshot, results, *, registered=(), missing_indexes=None, owners=None, observed=None, file_sizes=None):
     """Only bytes in the current layout establish presence. Hooks supply ownership."""
     from .workers import local_outputs
 
@@ -238,33 +299,39 @@ def snapshot_files(snapshot, results, *, registered=(), missing_indexes=None, ow
         yield {"path": key, "snapshot_id": snapshot.pk, "archiveresult_id": None, "size": size, "mimetype": guess_mimetype(index)}
     if not root.is_dir():
         return
-    for name, stat in local_outputs(root, base):
+    # Publication has already validated every directory entry. Only
+    # explicit backfill and import need to enumerate an existing archive.
+    if file_sizes is None:
+        entries = ((name, stat.st_size) for name, stat in local_outputs(root, base))
+    else:
+        entries = ((path.relative_to(base).as_posix(), length) for path, length in file_sizes.items())
+    for name, length in entries:
         if name == key:
             continue
         relative = name[len(prefix) + 1 :]
         owner, info = files.get(relative, (None, {}))
         mime = output_mimetype(relative, info)
         if observed is not None and owner is not None:
-            observed[relative] = (stat.st_size, mime)
+            observed[relative] = (length, mime)
         yield {
             "path": storage_name(name),
             "snapshot_id": snapshot.pk,
             "archiveresult_id": owner,
-            "size": stat.st_size,
+            "size": length,
             "mimetype": mime,
         }
 
 
-def register_local_snapshot(snapshot):
+def register_local_snapshot(snapshot, *, inventory=None):
     from .models import File
 
     # A remote catalog currently doubles as the upload receipt. The storage
     # worker registers those files after the PUT, never before it.
     if "archive_remote" not in settings.STORAGES:
-        register_snapshots([snapshot], ArchiveResult, File, snapshot._state.db)
+        register_snapshots([snapshot], ArchiveResult, File, snapshot._state.db, inventory=inventory)
 
 
-def register_snapshots(snapshots, result_model, file_model, using, *, known=None, missing_indexes=None, owners=None):
+def register_snapshots(snapshots, result_model, file_model, using, *, known=None, missing_indexes=None, owners=None, inventory=None):
     """Register a page and return the snapshot IDs already in the catalog."""
     ids = [snapshot.pk for snapshot in snapshots]
     results = defaultdict(list)
@@ -277,11 +344,16 @@ def register_snapshots(snapshots, result_model, file_model, using, *, known=None
     def read_catalog():
         return ((name, (size, mime)) for name, size, mime in catalog.values_list("path", "size", "mimetype"))
 
+    file_sizes = None
     if len(ids) == 1:
         # An upload consumes both projections in full. Avoid PostgreSQL's
         # DECLARE/FETCH/CLOSE round trips and sending the same UUID per file.
         pk = ids[0]
-        if owners is not None:
+        if inventory is not None:
+            # Local publication just reconciled these same results. Avoid
+            # fetching and decoding every response manifest again.
+            results[pk], file_sizes = inventory
+        elif owners is not None:
             # Upload preflight needs only the path to result mapping.
             results[pk] = list(rows.values_list("pk", "plugin", "output_files"))
         else:
@@ -330,7 +402,8 @@ def register_snapshots(snapshots, result_model, file_model, using, *, known=None
                 registered=paths,
                 missing_indexes=missing_indexes,
                 owners=owners,
-                observed=observed,
+                observed=observed if file_sizes is None else None,
+                file_sizes=file_sizes,
             ):
                 previous = paths.get(fields["path"])
                 if previous is None:

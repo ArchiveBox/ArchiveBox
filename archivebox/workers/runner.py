@@ -2020,6 +2020,10 @@ class CrawlRunner:
                 abort_requested=snapshot_abort_requested,
             )
 
+            # The publisher validates all retained files after cleanup.
+            # Hook events need only new input markers and explicitly named
+            # outputs for live progress and early discovery.
+            snapshot_service.defer_output_scan = True
             self.snapshot_service.attach(snapshot_service, prepare_snapshot)
             snapshot_event = None
             projected = False
