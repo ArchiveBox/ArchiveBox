@@ -24,15 +24,19 @@ from archivebox.misc.progress import current_progress, track
 def _directories(parent: Path):
     # Names encode dates / UUIDv7 creation time. Newest first within each
     # subtree, with bounded memory and no traversal into plugin payloads.
-    with os.scandir(parent) as entries:
-        paths = [Path(entry.path) for entry in entries if entry.is_dir(follow_symlinks=False)]
+    try:
+        with os.scandir(parent) as entries:
+            paths = [Path(entry.path) for entry in entries if entry.is_dir(follow_symlinks=False)]
+    except FileNotFoundError:
+        # A move or eviction can remove a parent after it was enumerated.
+        return
     yield from sorted(paths, key=lambda path: path.name, reverse=True)
 
 
-def _snapshot_directories(reverse=False):
+def capture_directories(kind, reverse=False):
     dates = []
     for user in _directories(CONSTANTS.USERS_DIR):
-        root = user / CONSTANTS.SNAPSHOTS_DIR_NAME
+        root = user / kind
         if root.is_symlink() or not root.is_dir():
             continue
         dates.extend(_directories(root))
@@ -332,7 +336,7 @@ def rescan_snapshots(wait_for_turn=None, reverse=False, scan_legacy=None):
                 print(f"[yellow]    Unresolved legacy snapshot: {err}[/yellow]")
         # Count directories as they stream past, without walking storage again.
         label = "Checking" if existing else "Finding orphans in"
-        for directory in track(_snapshot_directories(reverse=reverse), label, unit="folders"):
+        for directory in track(capture_directories(CONSTANTS.SNAPSHOTS_DIR_NAME, reverse=reverse), label, unit="folders"):
             if (directory.name.replace("-", "") in known) != existing:
                 continue
             if wait_for_turn:

@@ -691,11 +691,23 @@ class TestProcessModel:
         ):
             process = Process(machine=self.machine, cmd=[command], env={"PYTHON_BINARY": configured})
             with CaptureQueriesContext(connection) as queries:
-                match = process.hydrate_binary_from_context(plugin_name="python", hook_path=script)
-            assert match == expected
+                prior, subscribed = process.prepare_hook_start(plugin_name="python", hook_path=script)
+            assert prior is None and not subscribed
+            assert process.binary == expected
             assert process.binary_id == (expected.pk if expected else None)
             lookups = [q for q in queries if 'FROM "machine_binary"' in q["sql"]]
             assert len(lookups) == 1
+            assert len(queries) == 1
+            assert 'FROM "machine_process"' in lookups[0]["sql"]
+
+        process.pid = os.getpid()
+        process.started_at = timezone.now()
+        process.save()
+        prior, _ = process.prepare_hook_start(plugin_name="python", hook_path=script)
+        assert prior == process.pk
+        process.started_at += timedelta(seconds=1)
+        prior, _ = process.prepare_hook_start(plugin_name="python", hook_path=script)
+        assert prior is None
 
     def test_process_creation(self):
         """Process should be created with default values."""

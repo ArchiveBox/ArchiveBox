@@ -76,7 +76,7 @@ def test_password_reset_from_machine_settings(initialized_archive, browser_runti
         if allauth:
             expect(page.locator(".errorlist.nonfield")).to_contain_text("The username and/or password you specified are not correct.")
         else:
-            expect(page.locator(".errornote")).to_contain_text("Please enter the correct username and password")
+            expect(page.locator(".errornote")).to_contain_text("Please enter a correct username and password.")
 
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
