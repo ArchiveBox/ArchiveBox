@@ -341,7 +341,17 @@ class SnapshotService(BaseService):
                 # the entire attempt restartable; a handled IO failure reaches
                 # the owner's terminal error through this cleanup consumer.
                 snapshot = prepared
-                snapshot.finalize_output_metadata()
+                from functools import partial
+                from archivebox.workers.runner import _shared_download
+
+                # The final scan runs after the hook processes exit, but it
+                # must enforce the same owner and cache rules as those hooks.
+                service = self._active.get(event.snapshot_id)
+                shared_file = None
+                if service and "CACHE_CANDIDATES" in service.config.user:
+                    env = {"DATA_DIR": str(service.config.user.DATA_DIR), "CACHE_CANDIDATES": service.config.user["CACHE_CANDIDATES"]}
+                    shared_file = partial(_shared_download, env)
+                inventory = snapshot.finalize_output_metadata(shared_file=shared_file)
                 snapshot.refresh_from_db()
                 record = snapshot.to_json()
                 record["status"] = snapshot.StatusChoices.SEALED
@@ -352,7 +362,7 @@ class SnapshotService(BaseService):
                 # here, outside the lease lock, before announcing completion.
                 from archivebox.storage.inventory import register_local_snapshot
 
-                register_local_snapshot(snapshot)
+                register_local_snapshot(snapshot, inventory=inventory)
                 return snapshot.modified_at
             finally:
                 close_old_connections()
