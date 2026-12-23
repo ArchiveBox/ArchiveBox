@@ -1,0 +1,21 @@
+archivebox/storage/workers.py
+  s_3edee46b0f31d6::t_687c1a90c1c42c 812,819-824,1029-1033,1087
+archivebox/tests/test_storage_files.py
+  s_3edee46b0f31d6::t_8cb94988147e7b 1929,1937,1949-1950,1959-1967
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "9b3f0bcb6cb4902d911540104d3e2d50499f292d",
+  "prompts": {},
+  "sessions": {
+    "s_3edee46b0f31d6": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28380-f9c0-78b0-892c-7fe6b1158a07",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
