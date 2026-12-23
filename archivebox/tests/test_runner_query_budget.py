@@ -10,6 +10,24 @@ from django.utils import timezone
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
+def test_full_seed_batch_does_not_reread_the_url_queue_on_completion(admin_user):
+    from archivebox.crawls.models import Crawl
+    from archivebox.services.snapshot_service import _crawl_limit_stop_reason
+
+    urls = ["https://www.postgresql.org/", "https://www.djangoproject.com/"]
+    crawl = Crawl.objects.create(
+        urls="\n".join(urls),
+        created_by=admin_user,
+        config={"CRAWL_MAX_URLS": len(urls), "CRAWL_MAX_SIZE": 0, "CRAWL_TIMEOUT": 0},
+    )
+    assert len(crawl.create_discovered_snapshots(None, [{"url": url} for url in urls], depth=0)) == len(urls)
+    assert crawl.limit_stop_reason() == "crawl_max_urls"
+    with CaptureQueriesContext(connection) as queries:
+        reason = _crawl_limit_stop_reason(crawl)
+    assert not any('FROM "core_snapshot"' in query["sql"] for query in queries)
+    assert reason == ""
+
+
 def test_seed_batch_inherits_crawl_defaults_in_one_insert(admin_user):
     from archivebox.core.models import Snapshot
     from archivebox.crawls.models import Crawl

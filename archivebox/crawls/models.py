@@ -1046,6 +1046,7 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
         first_snapshot_at: datetime | None = None,
         total_output_size: int | None = None,
         verify_output_size: bool = False,
+        check_url_limit: bool = True,
     ) -> str:
         from abx_dl.limits import parse_filesize_to_bytes
 
@@ -1076,6 +1077,11 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
             if total_output_size >= max_size and (not verify_output_size or self._crawl_output_size_from_results() >= max_size):
                 return "crawl_max_size"
 
+        # URL capacity controls adding new snapshots, never capturing those
+        # already admitted. Recounting all URLs at both ends of each capture
+        # makes a full import transfer its entire queue twice per URL.
+        if not check_url_limit:
+            return ""
         max_urls = int(self._config_value(config, "CRAWL_MAX_URLS", 0) or 0)
         if num_snapshots is None:
             num_snapshots = self.snapshot_set.count()

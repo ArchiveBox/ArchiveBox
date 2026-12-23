@@ -1940,6 +1940,7 @@ class CrawlRunner:
             limit_stop_reason = await sync_to_async(snapshot["_snapshot"].crawl.limit_stop_reason, thread_sensitive=True)(
                 config=config,
                 verify_output_size=True,
+                check_url_limit=False,
             )
             if limit_stop_reason in ("crawl_max_size", "crawl_timeout"):
                 await sync_to_async(self.seal_snapshot_due_to_limit, thread_sensitive=True)(snapshot_id)

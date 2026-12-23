@@ -63,7 +63,7 @@ def _project_discovered_snapshots(context, output) -> list:
     if not discovered_urls:
         return []
     crawl = snapshot.crawl
-    if crawl.limit_stop_reason(config=config, verify_output_size=True) in ("crawl_max_size", "crawl_timeout"):
+    if crawl.limit_stop_reason(config=config, verify_output_size=True, check_url_limit=False):
         return []
     return crawl.create_discovered_snapshots(snapshot, discovered_urls, depth=snapshot.depth + 1)
 
@@ -216,7 +216,7 @@ def finalize_completed_snapshot(
 def _crawl_limit_stop_reason(crawl) -> str:
     from archivebox.config.common import get_config
 
-    return crawl.limit_stop_reason(config=get_config(crawl=crawl), verify_output_size=True)
+    return crawl.limit_stop_reason(config=get_config(crawl=crawl), verify_output_size=True, check_url_limit=False)
 
 
 class SnapshotService(BaseService):
