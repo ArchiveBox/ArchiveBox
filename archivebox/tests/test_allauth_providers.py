@@ -213,7 +213,17 @@ def test_real_provider_login(keycloak, initialized_archive, browser_runtime, pro
     }
     migrated = run_archivebox_cmd(["manage", "migrate", "--noinput"], cwd=initialized_archive, env=env, default_cli_env=True)
     assert migrated.returncode == 0, migrated.stderr
-    if mode in {"collision", "connect"}:
+    # Complete first-admin setup before exercising allauth's admin login.
+    # Neither an open signup nor a pending approval creates an administrator.
+    if mode in {"open", "approval"}:
+        result = run_archivebox_cmd(
+            ["manage", "createsuperuser", "--noinput", "--username=owner", "--email=owner@example.com"],
+            cwd=initialized_archive,
+            env={**env, "DJANGO_SUPERUSER_PASSWORD": secrets.token_urlsafe(24)},
+            default_cli_env=True,
+        )
+        assert result.returncode == 0, result.stderr
+    elif mode in {"collision", "connect"}:
         result = run_archivebox_cmd(
             [
                 "manage",
