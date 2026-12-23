@@ -1843,3 +1843,44 @@ def test_index_conflict_does_not_repeat_on_each_snapshot_seal(kind, request, set
     reconcile(storage, verified, retry=retry)
     assert read_checkpoint(checkpoint)["index.jsonl"][-1] == hashlib.sha256(published.encode()).hexdigest()
     assert remote.read_text() == published
+
+
+def test_published_manifest_conflict_rechecks_only_the_index(snapshot, settings, tmp_path, caplog):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+    from archivebox.storage.workers import checkpoint_path, read_checkpoint, reconcile, upload_capture
+
+    bucket = tmp_path / "bucket"
+    settings.STORAGES = {
+        **settings.STORAGES,
+        "archive_remote": {"BACKEND": "django.core.files.storage.FileSystemStorage", "OPTIONS": {"location": bucket}},
+    }
+    storage = storages["archive"]
+    output = snapshot.output_dir / "title/title.txt"
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text("Published")
+    ArchiveResult.objects.create(snapshot=snapshot, plugin="title", status="succeeded", output_files={"title.txt": {"size": 9}})
+    snapshot.write_index_jsonl()
+    assert snapshot.seal()
+    reconcile(storage, {})
+    local = snapshot.output_dir / "index.jsonl"
+    name = local.relative_to(CONSTANTS.ARCHIVE_DIR)
+    published = (bucket / name).read_bytes()
+    checkpoint = checkpoint_path(storage, snapshot)
+    assert read_checkpoint(checkpoint)["title/title.txt"][-1] == hashlib.sha256(output.read_bytes()).hexdigest()
+
+    # A layout migration used to regenerate the local manifest after publication.
+    changed = published + b"\n"
+    local.write_bytes(changed)
+    with CaptureQueriesContext(connection) as queries:
+        reconcile(storage, {})
+    assert "FileExistsError" in caplog.text
+    assert "index.jsonl" not in read_checkpoint(checkpoint)
+    assert local.read_bytes() == changed and (bucket / name).read_bytes() == published
+    assert File.objects.get(snapshot=snapshot, path=str(name)).size == len(published)
+    assert not any('"core_archiveresult"."output_files"' in query["sql"] for query in queries)
+    with pytest.raises(FileExistsError):
+        upload_capture(snapshot, storage)
+    local.write_bytes(published)
+    reconcile(storage, {})
+    assert read_checkpoint(checkpoint)["index.jsonl"][-1] == hashlib.sha256(published).hexdigest()

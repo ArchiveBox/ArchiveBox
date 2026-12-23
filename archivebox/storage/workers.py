@@ -180,7 +180,8 @@ def replace_output(remote, name, source, existing, started):
         return
     obj = existing.get(name) if existing else None
     # Never replace a materialized alias or an object that was
-    # published after this hook began. If-Match protects the LIST/PUT gap.
+    # published after this hook began. Pass the listed ETag to the backend
+    # for its final version check under the capture's upload claim.
     if not obj or not obj.get("ETag") or obj["LastModified"].timestamp() > started:
         return compare_remote(remote, name, source)
     if remote.replace(name, File(source, name=name), obj["ETag"]) != name:
@@ -605,16 +606,19 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
                 # another host with no local checkpoint must reconcile that
                 # prefix. Legacy paths may already contain stored aliases.
                 known = {}
+                # The root manifest has no hook owner. Checking it alone needs
+                # its live catalog row and remote bytes, even on a full pass,
+                # but never the output_files or File rows of its siblings.
+                index_only = automatic and not upgrading and len(batch) == 1 and batch[0][0] == index
+                resume = permitted is None and bool(completed) and not started
                 # After a takeover, a handful of conflicting files can outlive
                 # thousands of successful uploads. Recheck those keys against
                 # live metadata without transferring every sibling on each pass.
                 # A short batch exhausted the walk. New paths, new results and
                 # explicit reruns still need the complete inventory and owners.
-                if (
+                if (resume and index_only) or (
                     retry_since is not None
-                    and permitted is None
-                    and completed
-                    and not started
+                    and resume
                     and len(batch) < batch_size
                     and capture.modified_at < retry_since
                     # An already registered path can still be a new local
