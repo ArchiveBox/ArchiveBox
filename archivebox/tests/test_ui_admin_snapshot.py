@@ -3116,6 +3116,8 @@ def test_mobile_view_only_staff_keep_filters(configured_snapshot_admin, browser_
         page.locator('input[type="submit"]').click()
         page.goto(f"{configured_snapshot_admin.url}/admin/core/snapshot/")
         page.locator(".snapshot-count-toggle").click()
+        expect(page.locator("#snapshot-count-menu [data-selection=matches]")).to_have_count(0)
+        expect(page.locator("#changelist-form select[name=action]")).to_have_count(0)
         page.get_by_role("menuitem", name="Advanced filters…").click()
         expect(page.locator("#changelist-filter")).to_be_visible()
         expect(page.locator(".snapshot-mobile-mode")).to_be_visible()
