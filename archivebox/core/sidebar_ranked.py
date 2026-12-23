@@ -49,10 +49,12 @@ def _rank(entries, order, cursor, limit):
     return rows[:limit], list(order(rows[limit - 1])) if len(rows) > limit else None
 
 
-def ranked_tags_page(tags, *, public, sort, cursor, limit):
+def ranked_tags_page(tags, *, public, sort, cursor, limit, scope=None):
     def collect():
         memberships = SnapshotTag.objects.using(tags.db).order_by()
-        if public:
+        if scope is not None:
+            memberships = memberships.filter(snapshot__in=scope)
+        elif public:
             memberships = memberships.filter(snapshot__permissions="public")
         aggregates = memberships.values("tag_id").annotate(
             total=Count("*"),
@@ -60,8 +62,12 @@ def ranked_tags_page(tags, *, public, sort, cursor, limit):
         )
         return {int(row["tag_id"]): (row["total"], row["metric"]) for row in aggregates if row["tag_id"] is not None}
 
-    stats = _totals(("tags", public, sort), tags.db, collect)
-    if public:
+    # A member's result set can change on every membership edit. Only
+    # collection-wide and anonymous totals belong in the shared cache.
+    stats = collect() if scope is not None else _totals(("tags", public, sort), tags.db, collect)
+    if scope is not None:
+        tags = tags.filter(Exists(_tag_snapshot_memberships().filter(snapshot__in=scope)))
+    elif public:
         # Cache age must not make a tag with no remaining public captures visible.
         tags = tags.filter(Exists(_tag_snapshot_memberships().filter(snapshot__permissions="public")))
     entries = ((pk, name, *stats.get(pk, (0, None))) for pk, name in tags.order_by().values_list("pk", "name"))
@@ -74,7 +80,7 @@ def ranked_tags_page(tags, *, public, sort, cursor, limit):
     return [SimpleNamespace(pk=pk, name=name, has_snapshots=bool(total)) for pk, name, total, _ in rows], next_key
 
 
-def ranked_domains_page(snapshots, term, *, public, sort, cursor, limit):
+def ranked_domains_page(snapshots, term, *, public, sort, cursor, limit, member=False):
     def collect():
         groups = {}
         hosts = snapshots.filter(reversed_domain__gt="").order_by().values("reversed_domain")
@@ -94,7 +100,7 @@ def ranked_domains_page(snapshots, term, *, public, sort, cursor, limit):
             groups[name] = (scope, key, metric)
         return groups
 
-    groups = _totals(("domains", public, sort), snapshots.db, collect)
+    groups = collect() if member else _totals(("domains", public, sort), snapshots.db, collect)
     needle = domain_search_term(term)
     entries = ((name, *row) for name, row in groups.items() if needle in name.casefold())
     if sort == "name":

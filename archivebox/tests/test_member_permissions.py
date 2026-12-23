@@ -60,13 +60,19 @@ def test_member_autocomplete_uses_visible_snapshots(member, admin_user, library)
 
     own = capture(member, "https://www.python.org/")
     other = capture(admin_user, "https://www.djangoproject.com/")
+    from archivebox.core.models import Folder
+
+    folder = Folder.objects.create(name="Programming guides")
+    Snapshot.objects.filter(pk__in=[own.pk, other.pk]).update(folder=folder)
+    assert library.get("/public/", {"folder": str(folder.pk)}).status_code == 404
     tag = Tag.objects.create(name="Programming")
     own.tags.add(tag)
     other.tags.add(tag)
-    url = "/api/v1/core/tags/autocomplete/?q=Programm"
+    url = "/api/v1/core/tags/autocomplete/?q=Program"
     assert library.get(url, HTTP_HOST=API_TEST_HOST).json()["tags"] == []
     grant(member, "core.view_snapshot")
     assert library.get(url, HTTP_HOST=API_TEST_HOST).json()["tags"] == [{"id": tag.pk, "name": tag.name, "num_snapshots": 1}]
+    assert library.get("/public/", {"folder": str(folder.pk)}).context["object_list"] == [own]
 
 
 def test_member_add_uses_only_public_personas(member, library):

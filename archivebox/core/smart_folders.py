@@ -165,6 +165,32 @@ NEGATIVE_LOOKUPS = {"not_exact": "exact", "not_contains": "icontains", "not_in":
 
 
 class RuleQuery:
+    @staticmethod
+    def viewer_only(rules):
+        return isinstance(rules, dict) and "viewer" in rules and not rules.keys() & {"query", "field", "op"}
+
+    @staticmethod
+    def viewer_query(rules, viewer=None):
+        from archivebox.plugins.discovery import get_snapshot_list_views
+
+        if viewer is None:
+            viewer = rules.get("viewer") if isinstance(rules, dict) else None
+        if not isinstance(viewer, str):
+            return ""
+        return get_snapshot_list_views().get(viewer, {}).get("query", "")
+
+    @classmethod
+    def filter_viewer(cls, queryset, rules, viewer=None):
+        from archivebox.search.interpreter import sql_snapshot_search
+
+        # Layer the viewer over the folder's own (possibly limited) selection.
+        # Never splice it into the editable expression or its nested OR groups.
+        query = cls.viewer_query(rules, viewer)
+        if not query or query == rules.get("query") or cls.viewer_only(rules):
+            return queryset
+        filtered = sql_snapshot_search(queryset, query)
+        return filtered if filtered is not None else queryset.none()
+
     def __init__(self, folders=None, *, validate=False, freeze_limits=False):
         self._folders = folders
         self.validate = validate
@@ -454,4 +480,13 @@ class RuleQuery:
                     result = Q(**{f"{name}__{lookup}": value})
             return ~result if negative else result
 
+        # A viewer can be the only condition on a new folder. Never interpret
+        # a missing plugin or an empty draft as a match for the whole library.
+        if self.viewer_only(rules):
+            if viewer_query := self.viewer_query(rules):
+                return build({"query": viewer_query})
+            from archivebox.plugins.discovery import get_snapshot_list_views
+
+            if isinstance(rules["viewer"], str) and rules["viewer"] not in get_snapshot_list_views():
+                return Q(pk__in=[])
         return build(rules)

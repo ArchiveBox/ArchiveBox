@@ -18,6 +18,7 @@ from django.urls import path
 from archivebox.core.models import Folder, Snapshot
 from archivebox.core.widgets import FolderPicker
 from archivebox.misc.db import preview_query_budget, preview_timed_out
+from archivebox.plugins.discovery import get_snapshot_list_views
 from archivebox.uuid_compat import compact_uuid
 
 
@@ -88,6 +89,18 @@ class FolderForm(forms.ModelForm):
     class Meta:
         model = Folder
         fields = ("name", "parent", "rules")
+
+    def clean_rules(self):
+        rules = self.cleaned_data["rules"]
+        if isinstance(rules, dict) and "viewer" in rules:
+            viewer = rules["viewer"]
+            # A plugin can be uninstalled after the folder was saved. Allow
+            # an unchanged choice on moves, but only offer registered views.
+            if not isinstance(viewer, str) or (
+                viewer not in get_snapshot_list_views() and viewer != (self.instance.rules or {}).get("viewer")
+            ):
+                raise ValidationError("Choose an available viewer.")
+        return rules
 
 
 class FolderAdmin(admin.ModelAdmin):
@@ -326,6 +339,7 @@ class FolderAdmin(admin.ModelAdmin):
                 "related_selected": selected,
                 "related_fields": relations,
                 "sort_fields": RuleQuery.sort_fields(),
+                "viewers": {name: {"title": view["title"], "query": view["query"]} for name, view in get_snapshot_list_views().items()},
                 "operators": OPERATORS,
                 "parent_choice": Folder.picker_choices([current.parent])[0] if current and current.parent_id else None,
                 "rules": current.rules if current else None,
@@ -378,13 +392,14 @@ class FolderAdmin(admin.ModelAdmin):
                 validator = RuleQuery(folders.values(), validate=True)
                 validator.folder(folder.pk)
                 ordering = RuleQuery.ordering(folder)
-                # A top-six preview never needs to evaluate the proposed larger
-                # limit. Keep referenced folders' limits and ordering intact.
                 size = min(rules.get("limit", 6), 6) - len(shown)
-                folder.rules = {key: value for key, value in rules.items() if key != "limit"}
+                # Only a viewer filtering the limited selection needs the
+                # original boundary. Otherwise the top six matches suffice.
+                if not RuleQuery.viewer_query(rules):
+                    folder.rules = {key: value for key, value in rules.items() if key != "limit"}
                 compiler = RuleQuery(folders.values())
                 base = Snapshot.objects.using(using)
-                matches = base.filter(compiler.folder(folder.pk))
+                matches = RuleQuery.filter_viewer(base.filter(compiler.folder(folder.pk)), rules)
             ids, window = _preview_page(base, matches, ordering, size, window, shown)
             rows = base.only("id", "title", "url", "created_at").in_bulk(ids)
         except (TypeError, ValidationError) as error:

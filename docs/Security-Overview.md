@@ -16,7 +16,7 @@ Owners with `core.view_snapshot` use **Manage** to edit the title and visibility
 
 With `ALLAUTH_ENABLED=True`, enable SSO registration with `REGISTRATION_ENABLED=True`. Also set `ACCOUNT_SIGNUP_ENABLED=True` for password signup. New users start without grants. `REGISTRATION_MODE=open` activates them immediately. For `approval`, filter **Users** by **Active → No** and enable **Active** to approve each account.
 
-Superusers invite active, non-staff members with password authentication disabled. Select the accounts in **Users**, choose **Create invitation links** and send each member their one-time link.
+Superusers can invite active users with **Staff status**, **Superuser status** and password authentication disabled. Select the accounts in **Users**, choose **Create invitation links** and send each member their one-time link.
 
 Assign permissions in **Admin → Users → User permissions**. [Set up authentication](https://github.com/ArchiveBox/ArchiveBox/wiki/Setting-up-Authentication).
 
