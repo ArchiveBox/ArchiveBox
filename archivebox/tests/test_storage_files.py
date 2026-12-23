@@ -1946,6 +1946,18 @@ def test_restart_publishes_interrupted_snapshots_before_rechecking_completed_one
         snap.write_index_jsonl()
         assert snap.seal()
         pages.append(snap)
+        if i == 0:
+            # A large crawl can fill an entire page of newer local directories
+            # before the oldest snapshot finishes uploading. Even unsealed
+            # directories count towards the discovery batch size.
+            newer = Snapshot.objects.bulk_create(
+                [
+                    Snapshot(crawl=crawl, url=f"https://news.ycombinator.com/item?id={45701000 + j}", timestamp=str(1923401000 + j))
+                    for j in range(256)
+                ],
+            )
+            for pending in newer:
+                pending.output_dir.mkdir(parents=True)
     interrupted, later, untouched, complete = pages
     assert upload_capture(later, storage, previews=True)
     assert upload_capture(interrupted, storage, previews=True)

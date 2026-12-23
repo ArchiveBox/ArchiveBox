@@ -809,20 +809,20 @@ def local_capture_pages(rows):
     snapshots = rows.model is Snapshot
     kind = CONSTANTS.SNAPSHOTS_DIR_NAME if snapshots else CONSTANTS.CRAWLS_DIR_NAME
     if snapshots:
-        from django.db.models import Case, Exists, F, OuterRef, When
+        from django.db.models import Exists, F, OuterRef
         from .maintenance import root_indexes
         from .models import File
 
-        # Seal notifications don't survive a restart. UUID order reflects
-        # admission, not completion. Within each local page resume interrupted
-        # uploads before rechecking already published trees and their caches.
+        # A restart loses seal notifications. Discover interrupted uploads
+        # across local pages before revisiting completed trees. UUID order is
+        # admission order, so the oldest unfinished seal can be many pages back.
         files = File.objects.filter(snapshot_id=OuterRef("pk"))
-        partial = Exists(files) & ~Exists(root_indexes(files))
-        rows = rows.annotate(resume_from=Case(When(partial, then="modified_at"))).order_by(
-            F("resume_from").asc(nulls_last=True),
-            "-pk",
-        )
-    seen = set()
+        # The root manifest is published without an ArchiveResult. Exclude
+        # plugin output before evaluating the path suffix on large captures.
+        manifests = root_indexes(files.filter(archiveresult_id=None))
+        partial = rows.filter(Exists(files), ~Exists(manifests)).order_by()
+    seen = {}
+    interrupted = {}
     for batch in batched(capture_directories(kind), 256):
         ids = set()
         for path in batch:
@@ -831,9 +831,19 @@ def local_capture_pages(rows):
             except ValueError:
                 continue
         ids.difference_update(seen)
-        seen.update(ids)
-        yield rows.filter(pk__in=ids)
+        seen.update(dict.fromkeys(ids))
+        if snapshots:
+            interrupted.update(partial.filter(pk__in=ids).values_list("pk", "modified_at"))
+        else:
+            yield rows.filter(pk__in=ids)
     if snapshots:
+        # Keep only IDs between queries. Recheck eligibility when loading the
+        # page because another worker may have requeued a capture meanwhile.
+        for batch in batched(sorted(interrupted, key=interrupted.__getitem__), 256):
+            yield rows.filter(pk__in=batch).annotate(resume_from=F("modified_at")).order_by("modified_at", "-pk")
+        for batch in batched((pk for pk in seen if pk not in interrupted), 256):
+            yield rows.filter(pk__in=batch)
+
         # A move can leave both paths behind. Process the snapshot once
         # so its bytes are counted only once toward cache eviction.
         timestamps = (p.name for p in _directories(CONSTANTS.ARCHIVE_DIR) if p.name.replace(".", "", 1).isdigit())
