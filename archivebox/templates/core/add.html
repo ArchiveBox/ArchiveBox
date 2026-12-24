@@ -68,7 +68,7 @@
                             <pre>{{ form.url.field.widget.attrs.placeholder }}</pre>
                             <p>Tags will be applied to all snapshots created by this crawl.</p>
                             <p><strong>Persona</strong> (logins &amp; configuration profile) selects authentication and configuration settings for saving URLs (cookies, user agent, resolution, timeouts, etc.)</p>
-                            <p><strong>Permissions</strong> control access to snapshots. Public lists snapshots. Unlisted allows access by direct link. Private requires admin login.</p>
+                            <p><strong>Permissions</strong> control access to snapshots. Public lists snapshots. Unlisted allows access by direct link. Private limits access to owners and people with permission.</p>
                         </div>
                     </details>
                 </div>
@@ -79,6 +79,14 @@
                         <label for="{{ form.persona.id_for_label }}">Persona<small> (logins &amp; configuration profile)</small>:</label>
                     </div>
                     {{ form.persona }}
+                    {% if form.organization %}
+                    <div class="field-label-with-icon">
+                        <svg class="add-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 21h18M5 21V4h10v17M15 10h4v11M9 8h2M9 12h2M9 16h2"/></svg>
+                        {{ form.organization.label_tag }}
+                    </div>
+                    {{ form.organization }}
+                    {% if form.organization.errors %}<div class="error">{{ form.organization.errors }}</div>{% endif %}
+                    {% endif %}
                     {% if form.persona.errors %}
                         <div class="error">{{ form.persona.errors }}</div>
                     {% endif %}

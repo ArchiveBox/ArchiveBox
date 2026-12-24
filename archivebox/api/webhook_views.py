@@ -15,7 +15,7 @@ from django.views.decorators.http import require_GET, require_POST, require_safe
 from signal_webhooks.utils import model_from_reference
 
 from archivebox.core.admin_site import archivebox_admin
-from archivebox.core.models import Folder, Tag
+from archivebox.core.models import Folder, Organization, Tag
 from archivebox.core.widgets import TagEditorWidget
 from archivebox.plugins.discovery import get_plugin_catalog
 
@@ -58,6 +58,7 @@ def webhook_data(hook, tag_names=None):
     return {
         "id": str(hook.pk),
         "name": hook.name,
+        "organization_id": hook.organization_id,
         "ref": hook.ref,
         "signal": hook.signal,
         "updated": hook.updated.isoformat(),
@@ -91,6 +92,7 @@ def editor_data():
     fields = configurable_fields()
     return {
         "hooks": hooks,
+        "organizations": list(Organization.objects.order_by("name").values("id", "name")),
         "models": event_catalog(),
         "signal_labels": dict(signal_choices()),
         "folders": Folder.picker_choices(Folder.objects.filter(pk__in=folder_ids).only("name", "parent")),
@@ -157,6 +159,11 @@ def submitted_rule(request):
     if "auth_token" in payload and not isinstance(payload["auth_token"], str):
         raise ValidationError("auth_token must be a string.")
     hook = get_object_or_404(Rule, pk=payload["id"]) if payload.get("id") else Rule(created_by=request.user)
+    if "organization_id" in payload:
+        pk = payload["organization_id"]
+        if pk is not None and (type(pk) is not int or pk <= 0):
+            raise ValidationError("Choose an organization.")
+        hook.organization_id = pk
     previous_signal = hook.signal
     for field in editable:
         if field in payload:

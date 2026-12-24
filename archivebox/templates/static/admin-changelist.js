@@ -697,6 +697,9 @@ if ($) {
 }
 
 // Use delegated events so newly added Django inline forms behave like existing members.
+document.addEventListener('keydown', event => {
+    if (event.key === 'Enter' && event.target.matches('.permission-list input[type=search]')) event.preventDefault()
+})
 document.addEventListener('input', event => {
     if (!event.target.matches('.permission-list input[type=search]')) return
     const term = event.target.value.trim().toLowerCase()

@@ -29,6 +29,7 @@ from django.template.loader import render_to_string
 from django.contrib.admin.helpers import ActionForm
 from django.contrib.admin.options import ActionLocation
 
+from archivebox.core.permissions import scoped_records
 from archivebox.config.common import get_config
 from archivebox.misc.util import htmldecode, urldecode
 from archivebox.misc.paginators import AcceleratedPaginator, field_has_index, indexed_order_field, snapshot_page, snapshot_page_count
@@ -1036,7 +1037,7 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
             folder_tree = (
                 None
                 if not embedded_changelist and request.GET.get("sidebar") in OBJECT_SIDEBAR_MODES and not extra_context["selected_folder"]
-                else Folder.tree()
+                else Folder.tree(folders=scoped_records(request.user, Folder.objects.all()))
             )
             extra_context["folder_tree"] = folder_tree or []
             if not embedded_changelist:
@@ -1193,7 +1194,7 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
         if not self.has_change_permission(request):
             raise PermissionDenied
         folder_id = request.POST.get("folder_destination")
-        folder = get_object_or_404(Folder, pk=folder_id) if folder_id else None
+        folder = get_object_or_404(scoped_records(request.user, Folder.objects.all()), pk=folder_id) if folder_id else None
         count = Folder.move_snapshots(queryset, folder.pk if folder else None)
         self.message_user(request, f"Moved {count} snapshot(s) to {folder.name if folder else 'No folder'}.")
 
@@ -1202,17 +1203,21 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
 
         # Modern storage paths use the crawl owner's username. Loading the
         # whole crawl here would reread every seed URL for every thumbnail.
-        snapshots = Snapshot.objects.select_related("crawl__created_by").only(
-            "id",
-            "url",
-            "timestamp",
-            "created_at",
-            "modified_at",
-            "bookmarked_at",
-            "fs_version",
-            "status",
-            "permissions",
-            "crawl__created_by__username",
+        snapshots = (
+            scoped_records(request.user, Snapshot.objects.all())
+            .select_related("crawl__created_by")
+            .only(
+                "id",
+                "url",
+                "timestamp",
+                "created_at",
+                "modified_at",
+                "bookmarked_at",
+                "fs_version",
+                "status",
+                "permissions",
+                "crawl__created_by__username",
+            )
         )
         snapshot = get_object_or_404(snapshots, pk=object_id)
         if not self.has_view_or_change_permission(request, snapshot):

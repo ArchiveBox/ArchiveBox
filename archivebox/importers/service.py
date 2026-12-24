@@ -250,6 +250,7 @@ def _finish(run, items, result):
             persona=source.persona,
             folder_id=folder_id,
             created_by=source.created_by,
+            organization_id=source.organization_id,
             label=source.name[:64],
             tags_str=source.tags,
             max_depth=0,
@@ -457,13 +458,18 @@ def save_source(source, values):
     settings = values.get("settings", source.settings)
     if not isinstance(settings, dict):
         raise ValueError("Settings must be a JSON object.")
-    if any(value is None and key not in {"persona_id", "folder_id"} for key, value in values.items()):
-        raise ValueError("Only persona_id and folder_id can be cleared with null.")
+    if any(value is None and key not in {"persona_id", "folder_id", "organization_id"} for key, value in values.items()):
+        raise ValueError("Only persona_id, folder_id and organization_id can be cleared with null.")
     unknown = set(settings) - set(definition.fields)
     if unknown:
         raise ValueError(f"Unknown importer settings: {', '.join(sorted(unknown))}")
-    data = {key: values.get(key, getattr(source, key)) for key in ImporterSourceForm._meta.fields if key not in {"persona", "folder"}}
+    data = {
+        key: values.get(key, getattr(source, key))
+        for key in ImporterSourceForm._meta.fields
+        if key not in {"persona", "folder", "organization"}
+    }
     data["persona"] = values.get("persona_id", source.persona_id)
+    data["organization"] = values.get("organization_id", source.organization_id)
     data["folder"] = values.get("folder_id", source.folder_id)
     data.update({f"setting_{key}": settings.get(key, spec.get("default", "")) for key, spec in definition.fields.items()})
     form = ImporterSourceForm(data, instance=source, definition=definition)

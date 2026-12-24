@@ -7,24 +7,25 @@
 | Visitor | Public index when `PUBLIC_INDEX=True`, public and unlisted links | `PUBLIC_ADD_VIEW=True` | None |
 | Active user | Public Snapshots and unlisted links | `crawls.add_crawl` with a public Persona | None |
 | Active user with `core.view_snapshot` | Also sees owned and shared Snapshots | `crawls.add_crawl` with a public Persona | None |
-| Normal user (staff) | All Snapshots | `crawls.add_crawl` with a public Persona | Assigned Django permissions |
-| Administrator (superuser) | All Snapshots | All Personas and capture settings | Full collection access, Personas, Machine settings and the AI agent |
+| Normal user (staff) | Public, owned and shared Snapshots, plus unlisted links | `crawls.add_crawl` with an available Persona | Assigned Django permissions |
+| Administrator (superuser) | All Snapshots | All Personas and capture settings | Full collection access, Personas, Machine settings and the optional AI agent |
 
-Set `PERMISSIONS` to choose the default for new Snapshots. Public Snapshots appear in the index. Unlisted Snapshots open by direct link. Private Snapshots are visible to owners, named recipients, selected group members and staff.
+Set `PERMISSIONS` to choose the default for new Snapshots. Public Snapshots appear in the index. Unlisted Snapshots open by direct link. Private Snapshots are visible to authorized owners, recipients, group members, organization members and superusers.
 
 Staff with `core.add_organization` create organizations in **Admin → Organizations**. Owners with the corresponding Django permissions add, edit and remove members inline.
 
 Click the permission icon in the Snapshot or Folder list to set visibility. Owners and superusers can choose a staff user or organization in **Owner**.
 
-| Organization permission | Access to organization records |
+| Organization records | Member permissions |
 | --- | --- |
-| View Snapshot | Library, search and replay |
-| Change Snapshot | Edit the title and visibility |
-| Delete Snapshot | Delete the Snapshot and files |
-| View Folder | Open private Folders |
-| Change Folder | Set a Folder to public or private |
+| Snapshots and Folders | View, add, edit and delete |
+| Crawl jobs and Scheduled Crawls | View, add, edit and delete |
+| Archive results | View, add, edit and delete within the parent Snapshot’s organization |
+| Personas | View and select for capture |
 
-Change and Delete require View in the same organization. Admin actions also require the corresponding Django model permission. Removing a member revokes their organization grants. A transfer preserves the creator, archived files, visibility and explicit shares.
+Edit and Delete require View. Admin actions require the corresponding Django model permission. Removing a member revokes their organization grants. Transfers preserve creators, archived files, visibility and explicit shares.
+
+Choose **Personal** or an organization in **Add URLs**. Scheduled Crawls and importers pass their organization to new Crawls. New Snapshots inherit the Crawl’s organization. Superusers manage Personas, importers and Rules. Selecting an organization on a Rule limits its matches to that organization.
 
 Staff edit Snapshots in **Admin → Snapshots**. Django permissions control viewing, adding, editing and deleting records.
 
@@ -36,7 +37,7 @@ Superusers grant read access under **Sharing** on a Snapshot. Recipients need `c
 
 Tag assignments follow Snapshot visibility. The sidebar counts only Snapshots you can open from the Library. Tags with the same name are shared across the collection.
 
-Public Folders appear in the Library even when empty. Private Folders are visible to their owner and staff. A hidden parent hides its subtree. Each Snapshot keeps its own visibility.
+Public Folders appear in the Library even when empty. Private Folders are visible to their owner, authorized organization members and superusers. A hidden parent hides its subtree. Each Snapshot keeps its own visibility.
 
 Staff need View or Change on Crawls for the Crawls sidebar. Scheduled Crawls require View or Change on both Crawls and Scheduled Crawls. Superusers manage Importers, Personas and Machine settings.
 

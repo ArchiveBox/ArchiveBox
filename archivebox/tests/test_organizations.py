@@ -2,7 +2,7 @@ import pytest
 from django.contrib.auth.models import Permission, User
 from django.test import Client
 
-from archivebox.core.models import Folder, Snapshot
+from archivebox.core.models import ArchiveResult, Folder, Snapshot
 from archivebox.crawls.models import Crawl
 from archivebox.tests.conftest import ADMIN_TEST_HOST, WEB_TEST_HOST, set_machine_config
 
@@ -125,7 +125,7 @@ def test_multiple_organizations_keep_grants_separate():
                 "add_organizationmembership",
                 "change_organizationmembership",
                 "delete_organizationmembership",
-            ]
+            ],
         ),
     )
     key = APIToken.objects.create(created_by=alice, restricted=True)
@@ -185,3 +185,130 @@ def test_multiple_organizations_keep_grants_separate():
     assert reader.get("/public/").context["object_list"] == [private[1]]
     assert creator.post(edits[0], {"owner": f"user:{alice.pk}"}).json()["owner"] == f"user:{alice.pk}"
     assert token.get(api).status_code == 200
+
+
+def test_organization_ownership_and_staff_scope(admin_client, admin_user):
+    from archivebox.core.models import Organization
+    from archivebox.crawls.models import CrawlSchedule
+
+    member = User.objects.create_user("curator", password="library-password", is_staff=True)
+    editor = Client(HTTP_HOST=ADMIN_TEST_HOST)
+    assert editor.login(username=member.username, password="library-password")
+    org = Organization.objects.create(name="library", owner=admin_user)
+    grants = Permission.objects.filter(
+        codename__in=["view_crawl", "view_crawlschedule", "view_archiveresult", "view_snapshot", "change_crawl", "change_snapshot"],
+    )
+    member.user_permissions.add(*grants)
+    template = Crawl.objects.create(created_by=admin_user, organization=org, urls="https://www.loc.gov/")
+    schedule = CrawlSchedule.objects.create(created_by=admin_user, organization=org, template=template, schedule="daily")
+    crawl = schedule.enqueue()
+    capture = Snapshot.objects.create(crawl=crawl, url=template.urls, config={"PERMISSIONS": "private"})
+    assert crawl.organization == capture.organization == org
+    result = ArchiveResult.objects.create(snapshot=capture, plugin="title", status="succeeded", output_str="Library of Congress")
+    personal = Crawl.objects.create(created_by=member, urls="https://www.loc.gov/maps/")
+    other = Snapshot.objects.create(crawl=personal, url=personal.urls, config={"PERMISSIONS": "private"})
+    home = f"/admin/core/organization/{org.pk}/change/"
+    edit = f"/admin/crawls/crawl/{crawl.pk}/set-permissions/"
+
+    def records(model):
+        response = editor.get(f"/admin/{model}/")
+        assert response.status_code == 200
+        return {row.pk for row in response.context["cl"].result_list}
+
+    assert records("core/snapshot") == {other.pk}
+    assert records("core/archiveresult") == set()
+    assert records("crawls/crawl") == {personal.pk}
+    assert records("crawls/crawlschedule") == set()
+    assert editor.post(edit, {"permissions": "public"}).status_code == 403
+    view = grants.filter(codename__startswith="view_")
+    assert (
+        admin_client.post(
+            home,
+            membership_data(org, member, list(view.values_list("pk", flat=True))),
+            HTTP_HOST=ADMIN_TEST_HOST,
+        ).status_code
+        == 302
+    )
+    assert records("core/snapshot") == {capture.pk, other.pk}
+    assert records("core/archiveresult") == {result.pk}
+    assert records("crawls/crawl") == {personal.pk, crawl.pk, template.pk}
+    assert records("crawls/crawlschedule") == {schedule.pk}
+    assert editor.post(edit, {"permissions": "public"}).status_code == 403
+    assert (
+        admin_client.post(
+            home,
+            membership_data(org, member, list(grants.values_list("pk", flat=True))),
+            HTTP_HOST=ADMIN_TEST_HOST,
+        ).status_code
+        == 302
+    )
+    assert editor.post(edit, {"permissions": "public"}).status_code == 200
+    assert editor.post(edit, {"permissions": "private"}).status_code == 200
+    batch = {"action": "set_snapshot_permissions", "_selected_action": [str(capture.pk)], "permissions": "unlisted", "index": 0}
+    assert editor.post("/admin/core/snapshot/", batch).status_code == 302
+    capture.refresh_from_db()
+    assert capture.permissions == "unlisted"
+    assert editor.post("/admin/core/snapshot/", {**batch, "permissions": "private"}).status_code == 302
+    capture.refresh_from_db()
+    assert capture.permissions == "private"
+    member.user_permissions.add(Permission.objects.get(codename="view_tag"))
+    capture.save_tags(["Reading"])
+    other.save_tags(["Reading"])
+    tag_url = f"/admin/core/tag/{capture.tags.get().pk}/change/"
+    assert b"View all 2 tagged snapshots" in editor.get(tag_url).content
+    assert admin_client.post(home, membership_data(org, member, [], remove=True), HTTP_HOST=ADMIN_TEST_HOST).status_code == 302
+    assert records("core/snapshot") == {other.pk}
+    assert records("core/archiveresult") == set()
+    assert records("crawls/crawl") == {personal.pk}
+    page = editor.get(tag_url)
+    assert b"View all 1 tagged snapshots" in page.content
+    assert str(capture.pk).encode() not in page.content
+
+
+def test_rule_preview_uses_the_saved_organization(admin_client, admin_user):
+    from archivebox.core.models import Organization
+
+    org = Organization.objects.create(name="library", owner=admin_user)
+    url = "https://www.loc.gov/"
+    crawl = Crawl.objects.create(created_by=admin_user, organization=org, urls=url)
+    owned = Snapshot.objects.create(crawl=crawl, url=url)
+    personal = Crawl.objects.create(created_by=admin_user, urls=url + "maps/")
+    Snapshot.objects.create(crawl=personal, url=personal.urls)
+    data = {
+        "name": "Catalogued",
+        "ref": "archivebox.core.models.Snapshot",
+        "signal": "CREATE",
+        "enabled": False,
+        "organization_id": org.pk,
+        "actions": [{"type": "add_tags", "add_tags": "Reviewed"}],
+    }
+    response = admin_client.post("/admin/rules/save/", data, content_type="application/json", HTTP_HOST=ADMIN_TEST_HOST)
+    assert response.status_code == 200, response.content
+    saved = response.json()["hook"]
+    assert saved["organization_id"] == org.pk
+    preview = admin_client.post("/admin/rules/preview/", {"id": saved["id"]}, content_type="application/json", HTTP_HOST=ADMIN_TEST_HOST)
+    assert preview.status_code == 200, preview.content
+    assert [row["id"] for row in preview.json()["objects"]] == [str(owned.pk)]
+
+
+def test_staff_add_to_organization_requires_add_crawl(admin_user):
+    from archivebox.core.models import Organization
+    from archivebox.personas.models import Persona
+    from archivebox.tests.test_ui_add_view import ADD_FORM_DEFAULTS
+
+    staff = User.objects.create_user("archivist", password="library-password", is_staff=True)
+    org = Organization.objects.create(name="history", owner=admin_user)
+    persona = Persona.objects.create(name="Reader", config={"PERMISSIONS": "public"})
+    add = Permission.objects.get(content_type__app_label="crawls", codename="add_crawl")
+    staff.user_permissions.add(add)
+    member = org.memberships.create(user=staff)
+    editor = Client(HTTP_HOST=ADMIN_TEST_HOST)
+    assert editor.login(username=staff.username, password="library-password")
+    data = {**ADD_FORM_DEFAULTS, "url": "https://www.computerhistory.org/", "persona": persona.name, "organization": org.pk}
+    response = editor.post("/add/", data)
+    assert "organization" in response.context["form"].errors
+    assert not Crawl.objects.filter(created_by=staff).exists()
+    member.permissions.add(add)
+    response = editor.post("/add/", data)
+    assert response.status_code == 302
+    assert Crawl.objects.get(created_by=staff).organization == org

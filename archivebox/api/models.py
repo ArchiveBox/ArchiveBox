@@ -59,6 +59,7 @@ class Rule(WebhookBase, ModelWithHealthStats):
     emoji: str = "🪝"
     id = CompactUUIDField(primary_key=True, default=uuid7, editable=False, unique=True)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, default=get_or_create_system_user_pk, null=False)
+    organization = models.ForeignKey("core.Organization", on_delete=models.PROTECT, null=True, blank=True)
     created_at = models.DateTimeField(default=timezone.now, db_index=True)
     modified_at = models.DateTimeField(auto_now=True)
     # Retain endpoint/token fields for existing HTTP subscriptions. New sequences
@@ -90,6 +91,19 @@ class Rule(WebhookBase, ModelWithHealthStats):
         if self.actions and self.actions[0]["type"] == "search":
             return self.actions[0]["query"]
         return ""
+
+    def scope_queryset(self, rows):
+        # Event delivery, preview and backfill must agree on which records
+        # belong to a Rule. Existing installation-wide Rules keep their scope.
+        if self.organization_id is None:
+            return rows
+        if hasattr(rows.model, "organization_id"):
+            return rows.filter(organization_id=self.organization_id)
+        if rows.model._meta.label_lower in {"core.archiveresult", "core.snapshottag", "storage.file"}:
+            return rows.filter(snapshot__organization_id=self.organization_id)
+        if rows.model._meta.label_lower == "importers.importerrun":
+            return rows.filter(source__organization_id=self.organization_id)
+        return rows.none()
 
     def clean(self):
         super().clean()

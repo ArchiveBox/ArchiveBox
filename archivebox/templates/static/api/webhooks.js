@@ -475,6 +475,7 @@
       ? "Edit rule"
       : "New rule";
     $("name").value = current.name;
+    if ($("organization")) $("organization").value = current.organization_id ?? "";
     $("object-type").value = current.ref;
     $("enabled").setAttribute("aria-checked", current.enabled);
     $("stop").checked = !!current.stop_processing;
@@ -543,6 +544,12 @@
   $("filter").onchange = renderList;
   $("new-hook").onclick = () => openEditor(null);
   $("close-editor").onclick = closeEditor;
+  if ($("organization")) {
+    $("organization").onchange = () => {
+      current.organization_id = Number($("organization").value) || null;
+      setDirty();
+    };
+  }
   $("name").oninput = () => {
     current.name = $("name").value;
     $("name").setCustomValidity("");
@@ -943,6 +950,7 @@
       : [];
     return {
       id: webhook.id,
+      organization_id: webhook.organization_id ?? null,
       auth_token: webhook.auth_token || "",
       clear_auth_token: !!webhook.clear_auth_token,
       keep_last_response: !!webhook.keep_last_response,

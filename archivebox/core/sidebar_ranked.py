@@ -116,14 +116,15 @@ def ranked_domains_page(snapshots, term, *, public, sort, cursor, limit, member=
     return {name: (scope, key) for name, scope, key, _ in rows}, next_key
 
 
-def annotate_snapshot_metric(objects, scope, sort):
+def annotate_snapshot_metric(objects, scope, sort, *, user=None):
+    from archivebox.core.permissions import scoped_records
     from archivebox.core.models import Snapshot
     from archivebox.crawls.models import Crawl
     from archivebox.importers.models import ImporterRun
 
     empty = datetime(1, 1, 1, tzinfo=timezone.utc) if sort == "newest" else 0
     field = DateTimeField() if sort == "newest" else BigIntegerField()
-    if scope == "persona":
+    if scope == "persona" and (user is None or user.is_superuser):
 
         def collect():
             # Older collections lack a persona_id index. Read the crawl mapping
@@ -165,8 +166,10 @@ def annotate_snapshot_metric(objects, scope, sort):
         crawls = ImporterRun.objects.filter(source_id=OuterRef(OuterRef("pk")), action=ImporterRun.Action.IMPORT).values("crawl_id")
         snapshots = Snapshot.objects.using(objects.db).filter(crawl_id__in=crawls)
     else:
-        relation = {"crawl_schedule": "crawl__schedule_id", "crawl": "crawl_id"}[scope]
+        relation = {"crawl_schedule": "crawl__schedule_id", "crawl": "crawl_id", "persona": "crawl__persona_id"}[scope]
         snapshots = Snapshot.objects.using(objects.db).filter(**{relation: OuterRef("pk")})
+    if user is not None:
+        snapshots = scoped_records(user, snapshots)
     # COUNT(*) can use the existing crawl_id covering index. Counting UUIDs
     # instead forces SQLite to fetch every potentially large snapshot row.
     metric = {"count": Count("*"), "size": Sum("output_size"), "newest": Max("created_at")}[sort]

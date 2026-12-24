@@ -74,16 +74,20 @@ def test_validated_form_cannot_undo_a_concurrent_pause(client, api_headers, impo
 
 
 @pytest.mark.parametrize("surface", ["ui", "api"])
-def test_source_edit_preserves_progress_and_paused_schedule(admin_client, client, api_headers, import_site, surface):
+def test_source_edit_preserves_progress_and_paused_schedule(admin_client, admin_user, client, api_headers, import_site, surface):
     _, origin = import_site
     from archivebox.core.models import Folder
     from archivebox.personas.models import Persona
 
-    folder = Folder.objects.create(name="Imported links")
+    from archivebox.core.models import Organization
+
+    org = Organization.objects.create(name="library", owner=admin_user)
+    folder = Folder.objects.create(name="Imported links", organization=org)
     persona = Persona.get_or_create_named("Source settings")
     settings = {"IMPORTER_RSS_URL": f"{origin}/feed.xml"}
     values = {
         "name": "Reading",
+        "organization_id": org.pk,
         "settings": settings,
         "folder_id": str(folder.pk),
         "persona_id": str(persona.pk),
@@ -102,7 +106,7 @@ def test_source_edit_preserves_progress_and_paused_schedule(admin_client, client
         else:
             path = f"/admin/importers/{source.pk}/edit/" if source else "/admin/importers/new/importer_rss/feed/"
             payload = {key: value for key, value in values.items() if key not in {"settings", "folder_id", "persona_id"}}
-            payload.update(folder=values["folder_id"], persona=values["persona_id"])
+            payload.update(folder=values["folder_id"], persona=values["persona_id"], organization=payload.pop("organization_id"))
             payload.update({f"setting_{key}": value for key, value in values["settings"].items()})
             response = admin_client.post(path, payload, HTTP_HOST=ADMIN_TEST_HOST)
             assert response.status_code == expected, response.content
@@ -113,6 +117,7 @@ def test_source_edit_preserves_progress_and_paused_schedule(admin_client, client
     assert source.next_run_at and source.schedule == "0 0 * * *"
     assert source.folder_id == folder.pk and source.persona_id == persona.pk
     assert source.limit == 25 and source.tags == "Manual"
+    assert source.organization == org
     assert client.post(f"/api/v1/importers/source/{source.pk}/import", **api_headers).status_code == 200
     assert run_next_importer()
     source.refresh_from_db()
@@ -131,5 +136,7 @@ def test_source_edit_preserves_progress_and_paused_schedule(admin_client, client
     save(changed, expected=200 if surface == "api" else 302)
     source.refresh_from_db()
     assert source.name == "Renamed" and not source.enabled and source.next_run_at is None
+    assert source.organization == org
+    assert source.runs.get().crawl.organization == org
     assert source.folder_id == folder.pk and source.persona_id == persona.pk
     assert source.settings == settings and source.checkpoint == checkpoint

@@ -61,12 +61,12 @@ def can_read_snapshots(user) -> bool:
     return user.is_active and user.has_perm("core.view_snapshot")
 
 
-def organization_ids(user, permission):
+def organization_ids(user, permission, *, app_label="core"):
     from archivebox.core.models import Organization, OrganizationMembership
 
     grants = OrganizationMembership.objects.filter(
         user=user,
-        permissions__content_type__app_label="core",
+        permissions__content_type__app_label=app_label,
         permissions__codename=permission,
     )
     if not user.is_active:
@@ -103,9 +103,43 @@ def snapshot_access(user, permission="view_snapshot") -> Q:
     return access | Q(pk__in=direct.values("snapshot_id")) | Q(pk__in=groups.values("snapshot_id"))
 
 
+def scoped_records(user, queryset, action="view"):
+    """Scope Django admin rows after the model permission check."""
+    if user.is_active and user.is_superuser:
+        return queryset
+    if not user.is_active:
+        return queryset.none()
+    opts = queryset.model._meta
+    model = opts.model_name
+    if model == "snapshot":
+        access = snapshot_access(user, f"{action}_snapshot")
+        if action == "view":
+            access |= Q(permissions=PERMISSIONS_PUBLIC)
+        return queryset.filter(access)
+
+    # Related rows use their parent directly. This also makes revocation and
+    # transfers effective without rewriting child rows or maintaining a cache.
+    prefix = "snapshot__" if model == "archiveresult" else ""
+    org = f"{prefix}organization_id"
+    grants = organization_ids(user, f"{action}_{model}", app_label=opts.app_label)
+    access = Q(**{f"{org}__in": grants})
+    if action in {"change", "delete"}:
+        view = organization_ids(user, f"view_{model}", app_label=opts.app_label)
+        access &= Q(**{f"{org}__in": view})
+    if model == "archiveresult":
+        personal = Q(snapshot__owner=user) | Q(snapshot__owner__isnull=True, snapshot__crawl__created_by=user)
+    elif model == "folder":
+        personal = Q(owner=user) | Q(owner__isnull=True, created_by=user)
+    else:
+        personal = Q(created_by=user)
+    if action == "view" and model in {"folder", "persona"}:
+        access |= Q(permissions=PERMISSIONS_PUBLIC)
+    return queryset.filter(access | (Q(**{f"{org}__isnull": True}) & personal))
+
+
 def can_read_private_snapshot(user, snapshot) -> bool:
-    if not user.is_active or user.is_staff:
-        return user.is_active and user.is_staff
+    if not user.is_active or user.is_superuser:
+        return user.is_active and user.is_superuser
     return type(snapshot).objects.filter(snapshot_access(user), pk=snapshot.pk).exists()
 
 
@@ -150,7 +184,7 @@ def public_snapshots_queryset(queryset: QuerySet) -> QuerySet:
 def discoverable_snapshots_queryset(request: HttpRequest | None, queryset: QuerySet) -> QuerySet:
     # Incomplete references and URL lookups must not reveal unlisted/private captures.
     # Local exports have no request and retain captures of every permission level.
-    if request is None or is_admin_user(request):
+    if request is None or (request.user.is_active and request.user.is_superuser):
         return queryset
     if request.user.is_active:
         return queryset.filter(Q(permissions=PERMISSIONS_PUBLIC) | snapshot_access(request.user))
@@ -158,7 +192,7 @@ def discoverable_snapshots_queryset(request: HttpRequest | None, queryset: Query
 
 
 def direct_snapshots_queryset(request: HttpRequest, queryset: QuerySet) -> QuerySet:
-    if is_admin_user(request):
+    if request.user.is_active and request.user.is_superuser:
         return queryset
     if request.user.is_active:
         return queryset.filter(Q(permissions__in=[PERMISSIONS_PUBLIC, PERMISSIONS_UNLISTED]) | snapshot_access(request.user))

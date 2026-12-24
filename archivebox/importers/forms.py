@@ -26,7 +26,7 @@ class ImporterPersonaSelect(forms.Select):
 class ImporterSourceForm(forms.ModelForm):
     class Meta:
         model = ImporterSource
-        fields = ("name", "persona", "folder", "limit", "tags", "schedule")
+        fields = ("name", "organization", "persona", "folder", "limit", "tags", "schedule")
         widgets = {"tags": TagEditorWidget(), "schedule": ScheduleWidget(), "folder": FolderPicker(destination=True)}
         help_texts: ClassVar = {
             "limit": "Items per batch (1–500). Each import continues until the source is exhausted.",
@@ -95,6 +95,7 @@ class ImporterSourceForm(forms.ModelForm):
     def advanced_names(self):
         return {
             "name",
+            "organization",
             "folder",
             "limit",
             "tags",

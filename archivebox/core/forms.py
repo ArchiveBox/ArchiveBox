@@ -7,8 +7,14 @@ from django import forms
 
 from archivebox.base_models.admin import KeyValueWidget
 from archivebox.config.common import get_config, get_request_config, host_config_keys, parse_delete_after
-from archivebox.core.permissions import PERMISSIONS_CHOICES, PERMISSIONS_PUBLIC, filter_personas_by_permissions
-from archivebox.core.models import Folder
+from archivebox.core.permissions import (
+    PERMISSIONS_CHOICES,
+    PERMISSIONS_PUBLIC,
+    filter_personas_by_permissions,
+    scoped_records,
+    organization_ids,
+)
+from archivebox.core.models import Folder, Organization
 from archivebox.core.widgets import FolderPicker, ScheduleWidget, TagEditorWidget, URLFiltersWidget
 from archivebox.crawls.schedule_util import validate_schedule
 from archivebox.misc.util import URL_REGEX, find_all_urls, parse_filesize_to_bytes, validate_url
@@ -360,6 +366,13 @@ class AddLinkForm(PluginConfigFormMixin, forms.Form):
             self.can_override_crawl_config = bool(user.is_authenticated and user.is_active and user.is_superuser)
         super().__init__(*args, **kwargs)
 
+        if self.request and self.request.user.is_staff:
+            organizations = Organization.objects.order_by("name")
+            if not self.request.user.is_superuser:
+                organizations = organizations.filter(pk__in=organization_ids(user, "add_crawl", app_label="crawls"))
+            if organizations.exists() or self.data.get("organization"):
+                self.fields["organization"] = forms.ModelChoiceField(queryset=organizations, required=False, empty_label="Personal")
+
         if self.can_override_crawl_config:
             self.fields["folder"].queryset = Folder.objects.destinations()
         else:
@@ -370,7 +383,10 @@ class AddLinkForm(PluginConfigFormMixin, forms.Form):
         # Persona creation belongs to init/server startup, never a GET of /add/.
         persona_queryset = Persona.objects.order_by("name")
         if not self.can_override_crawl_config:
-            persona_queryset = filter_personas_by_permissions(persona_queryset, {PERMISSIONS_PUBLIC})
+            if self.request and self.request.user.has_perm("personas.view_persona"):
+                persona_queryset = scoped_records(self.request.user, persona_queryset)
+            else:
+                persona_queryset = filter_personas_by_permissions(persona_queryset, {PERMISSIONS_PUBLIC})
         self.fields["persona"].queryset = persona_queryset
 
         default_name = "Default"

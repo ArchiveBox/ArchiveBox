@@ -785,7 +785,7 @@ def test_visibility_menu_keeps_shared_icons_after_saving(live_server, browser_ru
                 else:
                     expect(link).to_be_visible()
                     assert link.input_value() == wrapper.locator("xpath=ancestor::tr").locator(".snapshot-title-detail-hitbox").evaluate(
-                        "a => a.href"
+                        "a => a.href",
                     )
                     expect(wrapper.get_by_role("button", name="Copy link")).to_be_visible()
             page.reload()

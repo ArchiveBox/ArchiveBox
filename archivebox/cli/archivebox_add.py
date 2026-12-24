@@ -80,6 +80,7 @@ def add(
     bg: bool = False,
     created_by_id: int | None = None,
     config: dict[str, Any] | None = None,
+    organization_id: int | None = None,
     folder_id: UUID | None = None,
     label: str = "",
 ) -> tuple[Crawl, QuerySet[Snapshot]]:
@@ -210,6 +211,7 @@ def add(
             urls=source_text,
             max_depth=depth,
             tags_str=tag,
+            organization_id=organization_id,
             folder_id=folder_id,
             persona_id=persona_obj.id,
             label=label or f"{USER}@{HOSTNAME} $ {cmd_str} [{timestamp}]"[:64],

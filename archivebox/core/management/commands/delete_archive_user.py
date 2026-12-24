@@ -43,6 +43,10 @@ def delete_archive_user(user_id: int, actor_id: int, admin_site: AdminSite) -> N
     collector.collect([user])
 
     for model, instance in collector.instances_with_model():
+        # Memberships can be removed. Data retained by the organization
+        # still references its creator, including the archive storage prefix.
+        if getattr(instance, "organization_id", None) and hasattr(model, "created_by_id"):
+            raise CommandError(f"Transfer the organization's {model._meta.verbose_name_plural} before deleting this account.")
         if admin_site.is_registered(model) and not admin_site.get_model_admin(model).has_delete_permission(request, instance):
             raise PermissionDenied(f"Missing permission to delete {model._meta.verbose_name}.")
 

@@ -44,6 +44,7 @@ class CrawlSchedule(ModelWithUUID, ModelWithNotes):
     id = CompactUUIDField(primary_key=True, default=uuid7, editable=False, unique=True)
     created_at = models.DateTimeField(default=timezone.now, db_index=True)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, default=get_or_create_system_user_pk, null=False)
+    organization = models.ForeignKey("core.Organization", on_delete=models.PROTECT, null=True, blank=True)
     modified_at = models.DateTimeField(auto_now=True)
 
     template: "Crawl" = models.ForeignKey("Crawl", on_delete=models.CASCADE, null=False, blank=False)  # type: ignore
@@ -168,6 +169,7 @@ class CrawlSchedule(ModelWithUUID, ModelWithNotes):
             status=Crawl.StatusChoices.QUEUED,
             retry_at=queued_at,
             created_by=template.created_by,
+            organization_id=self.organization_id,
         )
         # A dispatch changes this schedule even within the current pass.
         self.__dict__.pop("_last_run_created_at", None)
@@ -194,6 +196,7 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
     id = CompactUUIDField(primary_key=True, default=uuid7, editable=False, unique=True)
     created_at = models.DateTimeField(default=timezone.now, db_index=True)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, default=get_or_create_system_user_pk, null=False)
+    organization = models.ForeignKey("core.Organization", on_delete=models.PROTECT, null=True, blank=True)
     modified_at = models.DateTimeField(auto_now=True)
 
     urls = models.TextField(blank=False, null=False, help_text="Newline-separated list of URLs to crawl")
@@ -451,7 +454,7 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
         updated = 0
         queryset = self.snapshot_set.filter(
             Q(permissions=old_permissions) | Q(permissions__isnull=True),
-            organization=None,
+            organization_id=self.organization_id,
             owner=None,
         ).only("id", "config", "url")
         for snapshot in queryset.order_by("pk").paged_iterator(chunk_size=500):
@@ -1476,6 +1479,7 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
                     )
                     or None,
                     crawl=self,
+                    organization_id=self.organization_id,
                     parent_snapshot=parent_snapshot,
                     depth=depth,
                     status=Snapshot.StatusChoices.QUEUED,

@@ -150,6 +150,18 @@ def deliver_webhooks(instance, data, method, *, metadata=None, subscriptions=Non
             hooks = selected
     else:
         hooks = subscriptions
+    if any(rule.organization_id is not None for rule in hooks):
+        # Delete events can run after their row is gone. Use the instance
+        # from the event, including its parent for inherited ownership.
+        parent = {
+            "core.archiveresult": "snapshot",
+            "core.snapshottag": "snapshot",
+            "storage.file": "snapshot",
+            "importers.importerrun": "source",
+        }.get(instance._meta.label_lower)
+        record = getattr(instance, parent, None) if parent else instance
+        org_id = getattr(record, "organization_id", None)
+        hooks = [rule for rule in hooks if rule.organization_id is None or rule.organization_id == org_id]
     if not hooks:
         return True
     token = executing_webhook.set(True)

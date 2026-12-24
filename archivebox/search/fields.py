@@ -12,6 +12,7 @@ from django.shortcuts import render
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET
 
+from archivebox.core.permissions import scoped_records
 from archivebox.config.common import get_request_config
 from archivebox.core.domain_grouping import domain_authority_from_key
 from archivebox.core.models import ArchiveResult, Folder, Snapshot, Tag
@@ -75,7 +76,7 @@ def suggestions(request):
         values = choices(Tag.objects.filter(Exists(scope.filter(tags=OuterRef("pk")))), "name")
     elif key == "folder":
         if is_admin_user(request):
-            values = [choice["name"] for choice in Folder.objects.matching_name(prefix).picker_page(limit=20)]
+            values = [choice["name"] for choice in scoped_records(request.user, Folder.objects.matching_name(prefix)).picker_page(limit=20)]
         else:
             folders = Folder.tree(public=True, path_pattern=literal_pattern(prefix), request=request)
             values = [folder.path_label for folder in folders[:20]]

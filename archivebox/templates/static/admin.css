@@ -4982,7 +4982,8 @@ body.model-tag.change-list #content #changelist #toolbar .changelist-toolbar-row
 #content .permission-model { font-weight: 600; overflow-wrap: anywhere; }
 #content .permission-model small { display: block; color: #61738b; font-size: 11px; font-weight: 400; }
 #content .permission-actions { display: flex; flex-wrap: wrap; gap: 4px; flex-shrink: 0; }
-#content .permission-list[data-membership] .permission-actions { width: 224px; }
+#content .permission-list[data-membership] { max-width: none; }
+#content .permission-list[data-membership] .permission-actions { width: 300px; }
 #content form .permission-list .permission-actions label {
     position: relative;
     display: block;
@@ -5015,7 +5016,6 @@ body.model-tag.change-list #content #changelist #toolbar .changelist-toolbar-row
     #content .permission-list .permission-row:not([hidden]) { align-items: stretch; flex-direction: column; }
     #content .permission-list[data-membership] .permission-actions { width: 100%; }
     #content .permission-actions { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
-    #content [data-membership] .permission-actions { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     #content .permission-actions span { min-width: 0; padding: 0 2px; height: 36px; }
     #content .permission-model small { display: inline; margin-left: 8px; }
 }

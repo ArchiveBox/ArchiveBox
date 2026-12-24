@@ -15,6 +15,7 @@ from django.shortcuts import get_object_or_404
 from django.template.loader import render_to_string
 from django.urls import path
 
+from archivebox.core.permissions import scoped_records
 from archivebox.core.admin_permissions import PermissionsAdminMixin
 from archivebox.core.models import Folder, Snapshot
 from archivebox.core.widgets import FolderPicker
@@ -118,6 +119,8 @@ class FolderAdmin(PermissionsAdminMixin, admin.ModelAdmin):
     def save_model(self, request, obj, form, change):
         if not change:
             obj.created_by = request.user
+            if obj.parent_id:
+                obj.organization_id = obj.parent.organization_id
         super().save_model(request, obj, form, change)
 
     def get_urls(self):
@@ -304,7 +307,7 @@ class FolderAdmin(PermissionsAdminMixin, admin.ModelAdmin):
         current = None
         if folder_id := request.GET.get("folder_id"):
             try:
-                current = Folder.objects.select_related("parent").filter(pk=compact_uuid(folder_id)).first()
+                current = self.get_queryset(request).select_related("parent").filter(pk=compact_uuid(folder_id)).first()
             except ValueError:
                 return JsonResponse({"error": "Invalid folder."}, status=400)
         if current and not self.has_view_or_change_permission(request, current):
@@ -400,7 +403,7 @@ class FolderAdmin(PermissionsAdminMixin, admin.ModelAdmin):
                 if not RuleQuery.viewer_query(rules):
                     folder.rules = {key: value for key, value in rules.items() if key != "limit"}
                 compiler = RuleQuery(folders.values())
-                base = Snapshot.objects.using(using)
+                base = scoped_records(request.user, Snapshot.objects.using(using))
                 matches = RuleQuery.filter_viewer(base.filter(compiler.folder(folder.pk)), rules)
             ids, window = _preview_page(base, matches, ordering, size, window, shown)
             rows = base.only("id", "title", "url", "created_at").in_bulk(ids)
@@ -437,8 +440,8 @@ class FolderAdmin(PermissionsAdminMixin, admin.ModelAdmin):
         if placement not in {"inside", "before", "after"}:
             return JsonResponse({"error": "Invalid folder move."}, status=400)
         with transaction.atomic():
-            folder = get_object_or_404(Folder.objects, pk=folder_id)
-            target = get_object_or_404(Folder, pk=target_id) if target_id else None
+            folder = get_object_or_404(scoped_records(request.user, Folder.objects.all(), "change"), pk=folder_id)
+            target = get_object_or_404(scoped_records(request.user, Folder.objects.all(), "change"), pk=target_id) if target_id else None
             if target == folder or (not target and placement != "inside"):
                 return JsonResponse({"error": "Choose another folder."}, status=400)
             folder.parent = target if placement == "inside" else target.parent
@@ -446,7 +449,7 @@ class FolderAdmin(PermissionsAdminMixin, admin.ModelAdmin):
                 folder.full_clean()
             except ValidationError as error:
                 return JsonResponse({"error": " ".join(error.messages)}, status=400)
-            siblings = list(Folder.objects.filter(parent=folder.parent).exclude(pk=folder.pk))
+            siblings = list(scoped_records(request.user, Folder.objects.all(), "change").filter(parent=folder.parent).exclude(pk=folder.pk))
             index = len(siblings) if placement == "inside" else next(i for i, sibling in enumerate(siblings) if sibling.pk == target.pk)
             if placement == "after":
                 index += 1
@@ -492,6 +495,7 @@ class FolderAdmin(PermissionsAdminMixin, admin.ModelAdmin):
                 return JsonResponse({"error": "Choose a folder to rename."}, status=400)
             return self.rename_folder(request, folder)
         form = FolderForm(request.POST, instance=folder)
+        form.fields["parent"].queryset = self.get_queryset(request)
         if not form.is_valid():
             return JsonResponse({"error": " ".join(error for errors in form.errors.values() for error in errors)}, status=400)
         folder = form.save(commit=False)
@@ -507,7 +511,7 @@ class FolderAdmin(PermissionsAdminMixin, admin.ModelAdmin):
             page_request.GET = request.GET.copy()
             page_request.GET["folder"] = str(folder.pk)
             page_request.GET.pop("cursor", None)
-            page = sidebar_page(page_request, mode="folders", folder_tree=Folder.tree())
+            page = sidebar_page(page_request, mode="folders", folder_tree=Folder.tree(folders=self.get_queryset(request)))
             result["folder_html"] = render_to_string(
                 "core/folder_tree.html",
                 {"folder_tree": page["sidebar_folder_tree"], "selected_folder": request.GET.get("folder", "")},

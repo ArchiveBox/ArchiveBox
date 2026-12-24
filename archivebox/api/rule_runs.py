@@ -32,6 +32,7 @@ BATCH_SIZE = 1024
 
 def matching_objects(rule, candidates, compiler, *, chunk_size=BATCH_SIZE):
     """One input per event, including the concrete scope of a wildcard."""
+    candidates = rule.scope_queryset(candidates)
     model, event = candidates.model, rule.signal
     statuses = [name for name, value in getattr(model, "webhook_status_events", {}).items() if value == event]
     if statuses:
@@ -88,15 +89,20 @@ def preview_objects(rule):
     # a full scan. Small cursor fetches let sparse searches return early.
     matches = []
     count = 0
+    preview_size = 5
     complete = False
     deadline = monotonic() + 0.1
     try:
         with preview_query_budget("default", 100):
-            for match in matching_objects(rule, model._default_manager.all(), RuleQuery(), chunk_size=5):
+            for match in matching_objects(rule, model._default_manager.all(), RuleQuery(), chunk_size=preview_size):
                 count += 1
-                if count <= 5:
+                if count <= preview_size:
                     matches.append(match)
-                if count >= BATCH_SIZE or monotonic() >= deadline:
+                # A short final fetch already proves the exact total. Consume
+                # those buffered rows before deciding whether to fetch again.
+                # Multi-query events can start new SQL at any row boundary.
+                fetch_boundary = count % preview_size == 0 or rule.signal in {"FOLDER_ENTERED", "M2M_ADD"}
+                if count >= BATCH_SIZE or (fetch_boundary and monotonic() >= deadline):
                     break
             else:
                 complete = True
@@ -251,7 +257,7 @@ def run(process_id):
         rule = Rule.objects.get(pk=state["rule_id"])
         model = cast(type[Model], model_from_reference(rule.ref))
         compiler = RuleQuery()
-        candidates = model._default_manager.order_by("pk")
+        candidates = rule.scope_queryset(model._default_manager.order_by("pk"))
         if state["until"] is not None:
             candidates = candidates.filter(pk__lte=state["until"])
         if any(f.name == "created_at" for f in model._meta.concrete_fields):

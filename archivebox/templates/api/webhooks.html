@@ -18,6 +18,10 @@
 </main>
 <aside class="editor" id="editor" hidden aria-label="Rule editor"><div class="editor-heading"><svg class="icon" style="color:var(--accent)"><use href="#bolt"/></svg><h2 id="editor-title">Edit rule</h2><label class="state">Enabled <button type="button" class="switch" role="switch" id="enabled" aria-label="Rule enabled" aria-checked="true"></button></label><button class="icon-btn" id="close-editor" aria-label="Close editor"><svg class="icon"><use href="#close"/></svg></button></div>
 <div class="editor-body"><div class="field"><label for="name">Name</label><input id="name" autocomplete="off"></div>
+{% if webhook_editor.organizations %}
+<div class="field"><label for="organization">Organization</label>
+<select id="organization"><option value="">All</option>{% for org in webhook_editor.organizations %}<option value="{{ org.id }}">{{ org.name }}</option>{% endfor %}</select></div>
+{% endif %}
 <div class="field"><label for="object-type">Object type</label><select id="object-type"></select></div>
 <fieldset class="event-fieldset"><legend>Event</legend><div id="event-timeline" class="event-timeline"></div></fieldset>
 <div class="event-arguments">

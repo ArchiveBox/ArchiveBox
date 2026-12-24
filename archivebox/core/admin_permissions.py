@@ -1,5 +1,6 @@
 from django import forms
 from django.contrib import admin
+from django.contrib.admin.options import ActionLocation
 from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied
 from django.http import HttpResponseBadRequest, HttpResponseNotAllowed, JsonResponse
@@ -16,18 +17,98 @@ from archivebox.core.permissions import (
     normalize_permissions,
     organization_ids,
     render_permission_icon,
+    scoped_records,
 )
 
 
-class PermissionsAdminMixin:
-    permission_choices = PERMISSIONS_CHOICES
+class OrganizationAdminMixin:
+    def get_queryset(self, request):
+        return scoped_records(request.user, super().get_queryset(request))
+
+    def _allowed(self, request, obj, action):
+        if obj is None or request.user.is_superuser:
+            return True
+        return scoped_records(request.user, self.model.objects.filter(pk=obj.pk), action).exists()
+
+    def has_view_permission(self, request, obj=None):
+        return super().has_view_permission(request, obj) and self._allowed(request, obj, "view")
 
     def has_change_permission(self, request, obj=None):
-        if not super().has_change_permission(request, obj):
-            return False
-        if obj is None or request.user.is_superuser or not obj.organization_id:
-            return True
-        return obj.organization_id in organization_ids(request.user, f"change_{self.opts.model_name}")
+        return super().has_change_permission(request, obj) and self._allowed(request, obj, "change")
+
+    def has_delete_permission(self, request, obj=None):
+        return super().has_delete_permission(request, obj) and self._allowed(request, obj, "delete")
+
+    def response_action(self, request, queryset, action_location=ActionLocation.CHANGE_LIST):
+        # Django checks permissions on the model for bulk actions. Intersect
+        # the selected rows once in SQL instead of checking each object.
+        if not request.user.is_superuser:
+            actions = request.POST.getlist("action")
+            try:
+                name = actions[int(request.POST.get("index", 0))]
+            except (IndexError, ValueError):
+                raise PermissionDenied
+            action = self.get_action(name, action_location)
+            permissions = getattr(action.func, "allowed_permissions", ()) if action else ()
+            if "view" not in permissions:
+                required = "delete" if "delete" in permissions else "change"
+                if not request.user.has_perm(f"{self.opts.app_label}.{required}_{self.opts.model_name}"):
+                    raise PermissionDenied
+                queryset = scoped_records(request.user, queryset, required)
+        return super().response_action(request, queryset, action_location=action_location)
+
+    def get_readonly_fields(self, request, obj=None):
+        fields = super().get_readonly_fields(request, obj)
+        if obj and not request.user.is_superuser:
+            if self.opts.model_name in {"crawl", "crawlschedule"}:
+                return (*fields, "organization", "created_by")
+            if self.opts.model_name == "archiveresult":
+                # The parent determines access. Editing output metadata must
+                # never reassign an existing result to another owner.
+                return (*fields, "snapshot")
+        return fields
+
+    def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        if not request.user.is_superuser:
+            related = db_field.related_model
+            if db_field.name == "created_by":
+                kwargs["queryset"] = related.objects.filter(pk=request.user.pk)
+            elif db_field.name == "organization":
+                ids = organization_ids(request.user, f"add_{self.opts.model_name}", app_label=self.opts.app_label)
+                kwargs["queryset"] = related.objects.filter(pk__in=ids)
+            elif related._meta.model_name in {"snapshot", "folder", "crawl", "crawlschedule", "persona"}:
+                rows = kwargs.get("queryset", related.objects.all())
+                if related._meta.model_name == "persona" and not request.user.has_perm("personas.view_persona"):
+                    kwargs["queryset"] = rows.filter(permissions="public")
+                else:
+                    kwargs["queryset"] = scoped_records(request.user, rows)
+        return super().formfield_for_foreignkey(db_field, request, **kwargs)
+
+    def save_model(self, request, obj, form, change):
+        if not request.user.is_superuser:
+            if change and not self.has_change_permission(request, obj):
+                raise PermissionDenied
+            if not change:
+                if hasattr(obj, "created_by_id"):
+                    obj.created_by = request.user
+                if self.opts.model_name == "snapshot":
+                    org = obj.crawl.organization_id
+                elif self.opts.model_name == "archiveresult":
+                    org = obj.snapshot.organization_id
+                else:
+                    org = obj.organization_id
+                if (
+                    org
+                    and not organization_ids(request.user, f"add_{self.opts.model_name}", app_label=self.opts.app_label)
+                    .filter(pk=org)
+                    .exists()
+                ):
+                    raise PermissionDenied
+        super().save_model(request, obj, form, change)
+
+
+class PermissionsAdminMixin(OrganizationAdminMixin):
+    permission_choices = PERMISSIONS_CHOICES
 
     def get_urls(self):
         return [
@@ -69,7 +150,7 @@ class PermissionsAdminMixin:
                 "fg": fg,
                 "bg": bg,
                 "url": self.share_url(request, record, permissions),
-            }
+            },
         )
 
     def share_url(self, request, record, permissions):
@@ -99,7 +180,7 @@ class PermissionsAdminMixin:
             choices=[
                 ("Users", [(f"user:{pk}", name) for pk, name in users.values_list("pk", "username")]),
                 ("Organizations", [(f"org:{pk}", name) for pk, name in organizations.values_list("pk", "name")]),
-            ]
+            ],
         )
         if request.method == "GET":
             value = f"org:{record.organization_id}" if record.organization_id else f"user:{owner_id}"
@@ -109,7 +190,7 @@ class PermissionsAdminMixin:
                     "choices": choices.choices,
                     "label": str(record.organization or record.owner or record.created_by or "—"),
                     "url": self.share_url(request, record, record.permissions),
-                }
+                },
             )
         try:
             target = choices.clean(request.POST["owner"])

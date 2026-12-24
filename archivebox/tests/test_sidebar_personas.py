@@ -85,6 +85,12 @@ def test_persona_sidebar_matches_existing_native_admin_permissions(rf, django_us
     staff.user_permissions.add(view_persona)
     request.user = django_user_model.objects.get(pk=staff.pk)
     assert persona_sidebar_allowed(request)
+    from archivebox.core.models import Organization
+
+    assert _personas_page(request) == ([], None)
+    org = Organization.objects.create(name="research", owner=admin_user)
+    Persona.objects.filter(pk=persona.pk).update(organization=org)
+    org.memberships.create(user=staff).permissions.add(view_persona)
     entries, next_key = _personas_page(request)
     assert next_key is None
     assert entries == [

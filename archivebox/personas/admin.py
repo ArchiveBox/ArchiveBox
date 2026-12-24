@@ -13,6 +13,7 @@ from django.urls import path, reverse
 from django.utils.html import format_html
 from django.views.decorators.http import require_POST
 
+from archivebox.core.admin_permissions import OrganizationAdminMixin
 from archivebox.base_models.admin import BaseModelAdmin, ConfigEditorMixin
 from archivebox.personas.forms import PersonaAdminForm
 from archivebox.personas.models import Persona
@@ -37,7 +38,7 @@ class PersonaSnapshotDomainListFilter(admin.SimpleListFilter):
         return queryset
 
 
-class PersonaAdmin(ConfigEditorMixin, BaseModelAdmin):
+class PersonaAdmin(OrganizationAdminMixin, ConfigEditorMixin, BaseModelAdmin):
     # Editing host configuration or browser state requires machine administrator access.
     def has_add_permission(self, request):
         return request.user.is_superuser
@@ -63,7 +64,7 @@ class PersonaAdmin(ConfigEditorMixin, BaseModelAdmin):
         (
             "Persona",
             {
-                "fields": (("name", "created_by", "permissions"),),
+                "fields": (("name", "created_by", "organization", "permissions"),),
                 "classes": ("card", "wide", "persona-card-primary"),
             },
         ),
@@ -243,10 +244,13 @@ class PersonaAdmin(ConfigEditorMixin, BaseModelAdmin):
         return JsonResponse({"errors": form.errors.get_json_data()}, status=400)
 
     def duplicate_settings_view(self, request, object_id):
+        # Duplicating settings creates a Persona and copies capture configuration.
+        if not self.has_add_permission(request):
+            raise PermissionDenied
         source = self.get_object(request, str(object_id))
         if source is None:
             raise Http404
-        if not self.has_view_or_change_permission(request, source) or not self.has_add_permission(request):
+        if not self.has_view_or_change_permission(request, source):
             raise PermissionDenied
 
         from archivebox.config.common import is_sensitive_config_key

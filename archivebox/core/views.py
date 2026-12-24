@@ -76,6 +76,7 @@ from archivebox.core.permissions import (
     direct_snapshots_queryset,
     discoverable_snapshots_queryset,
     is_admin_user,
+    scoped_records,
     can_read_private_snapshot,
     can_add_crawl,
 )
@@ -2332,7 +2333,11 @@ class AddView(UserPassesTestMixin, FormView):
         can_override = self._can_override_crawl_config()
         personas = Persona.objects.filter(name=request.GET["persona_config"])
         if not can_override:
-            personas = personas.filter(permissions=PERMISSIONS_PUBLIC)
+            personas = (
+                scoped_records(request.user, personas)
+                if request.user.has_perm("personas.view_persona")
+                else personas.filter(permissions=PERMISSIONS_PUBLIC)
+            )
         persona = personas.first()
         if persona is None:
             response = JsonResponse({}, status=404)
@@ -2760,6 +2765,7 @@ class AddView(UserPassesTestMixin, FormView):
             persona=persona.name if persona else "Default",
             bg=True,
             created_by_id=created_by_id,
+            organization_id=getattr(form.cleaned_data.get("organization"), "pk", None),
             folder_id=form.cleaned_data["folder"].pk if form.cleaned_data.get("folder") else None,
             config=config,
         )
@@ -2790,6 +2796,7 @@ class AddView(UserPassesTestMixin, FormView):
                 schedule_config["CRAWL_MAX_CONCURRENT_SNAPSHOTS"] = crawl_max_concurrent_snapshots
             crawl_schedule = CrawlSchedule.objects.create(
                 template=crawl,
+                organization_id=crawl.organization_id,
                 schedule=schedule,
                 is_enabled=True,
                 config={**schedule_config, **config},

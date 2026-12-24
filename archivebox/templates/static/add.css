@@ -571,6 +571,12 @@
   color: var(--abx-accent);
   font-size: 12px;
 }
+.persona-field:has(#id_organization) label small { display: none; }
+@media (max-width: 820px) {
+  .persona-field:has(#id_organization) { display: grid; grid-template-columns: max-content minmax(0, 1fr); }
+  .persona-field:has(#id_organization) select { width: 100%; min-width: 0; }
+  .persona-field:has(#id_organization) > :not(select, .field-label-with-icon) { grid-column: 1 / -1; }
+}
 .persona-field label small { font-weight: 400; color: var(--abx-muted); }
 .folder-field .record-picker { width: 100%; }
 /* WebKit's native picker ignores the shared control height. */

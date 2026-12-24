@@ -10,6 +10,7 @@ from django.contrib import admin, messages
 from django.contrib.admin.views.main import ChangeList
 from django.core.paginator import Paginator
 from django.db import transaction
+from django.contrib.admin.options import ActionLocation
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db.models import Case, Count, F, IntegerField, OuterRef, Prefetch, Q, Subquery, Value, When
 from django.db.models.functions import Coalesce
@@ -22,6 +23,8 @@ from django.utils.html import escape, format_html, format_html_join
 from django.utils.safestring import mark_safe
 from django_object_actions import action
 
+from archivebox.core.admin_permissions import OrganizationAdminMixin
+from archivebox.core.permissions import organization_ids
 from archivebox.base_models.admin import BaseModelAdmin, ConfigEditorMixin, related_preview, restore_masked_config_values
 from archivebox.core.models import ArchiveResult, Folder, Snapshot
 from archivebox.core.permissions import (
@@ -699,7 +702,7 @@ class CrawlChangeList(ChangeList):
         return self.model_admin.get_ordering(request)
 
 
-class CrawlAdmin(ConfigEditorMixin, BaseModelAdmin):
+class CrawlAdmin(OrganizationAdminMixin, ConfigEditorMixin, BaseModelAdmin):
     form = CrawlAdminForm
     change_form_template = "admin/crawls/crawl/change_form.html"
     list_select_related = ()
@@ -748,7 +751,7 @@ class CrawlAdmin(ConfigEditorMixin, BaseModelAdmin):
                 "fields": (
                     ("label", "status", "retry_at"),
                     ("max_depth", "folder", "schedule"),
-                    ("created_by", "created_at", "modified_at"),
+                    ("created_by", "organization", "created_at", "modified_at"),
                     ("notes", "tags_editor"),
                 ),
                 "classes": ("card", "wide", "crawl-admin-overview"),
@@ -770,7 +773,7 @@ class CrawlAdmin(ConfigEditorMixin, BaseModelAdmin):
             {
                 "fields": (
                     ("label", "status", "retry_at"),
-                    ("max_depth", "folder", "schedule", "created_by"),
+                    ("max_depth", "folder", "schedule", "created_by", "organization"),
                     ("notes", "tags_editor"),
                 ),
                 "classes": ("card", "wide", "crawl-admin-overview"),
@@ -947,20 +950,24 @@ class CrawlAdmin(ConfigEditorMixin, BaseModelAdmin):
             return redirect("admin:machine_process_change", process.pk)
         return JsonResponse({"process_id": str(process.pk), "status": process.status}, status=202)
 
-    def get_actions(self, request):
-        actions = super().get_actions(request)
+    def get_actions(self, request, action_location=ActionLocation.CHANGE_LIST):
+        actions = super().get_actions(request, action_location=action_location)
         actions.pop("delete_selected", None)
         return actions
 
-    @admin.action(description="Delete")
+    @admin.action(description="Delete", permissions=["delete"])
     def delete_selected_batched(self, request, queryset):
         """Delete crawls in a single transaction to avoid SQLite concurrency issues."""
         from django.db import transaction
 
-        total = queryset.count()
+        # A Crawl may have captures that have since changed hands. Django's
+        # cascade collector checks their permissions on the normal delete form.
+        if not request.user.is_superuser:
+            from django.contrib.admin.actions import delete_selected
 
-        # Get list of IDs to delete first (outside transaction)
+            return delete_selected(self, request, queryset)
         ids_to_delete = list(queryset.values_list("pk", flat=True))
+        total = len(ids_to_delete)
 
         # Delete everything in a single atomic transaction
         with transaction.atomic():
@@ -968,7 +975,7 @@ class CrawlAdmin(ConfigEditorMixin, BaseModelAdmin):
 
         messages.success(request, f"Successfully deleted {total} crawls ({deleted_count} total objects including related records).")
 
-    @admin.action(description="Pause")
+    @admin.action(description="Pause", permissions=["change"])
     def pause_selected_crawls(self, request, queryset):
         # Admin changelist actions must stay set-based. Calling crawl.pause()
         # here fans out into per-crawl and per-snapshot writes and can
@@ -985,7 +992,7 @@ class CrawlAdmin(ConfigEditorMixin, BaseModelAdmin):
         else:
             messages.warning(request, "No active crawls were selected to pause.")
 
-    @admin.action(description="Resume")
+    @admin.action(description="Resume", permissions=["change"])
     def resume_selected_crawls(self, request, queryset):
         now = timezone.now()
         # Requeue paused children before changing their parents' eligibility.
@@ -1010,7 +1017,7 @@ class CrawlAdmin(ConfigEditorMixin, BaseModelAdmin):
         else:
             messages.warning(request, "No paused or sealed crawls were selected to resume.")
 
-    @admin.action(description="Seal")
+    @admin.action(description="Seal", permissions=["change"])
     def seal_selected_crawls(self, request, queryset):
         now = timezone.now()
         crawl_ids = list(queryset.exclude(status=Crawl.StatusChoices.SEALED).values_list("pk", flat=True))
@@ -1038,7 +1045,7 @@ class CrawlAdmin(ConfigEditorMixin, BaseModelAdmin):
         )
         messages.success(request, f"Sealed {sealed} crawl(s). The runner will finish cleanup on the next sweep.")
 
-    @admin.action(description="Permissions ▾")
+    @admin.action(description="Permissions ▾", permissions=["change"])
     def set_crawl_permissions(self, request, queryset):
         permissions = (request.POST.get("permissions") or "").strip().lower()
         if permissions not in PERMISSIONS_VALUES:
@@ -1052,7 +1059,7 @@ class CrawlAdmin(ConfigEditorMixin, BaseModelAdmin):
         updated = 0
         batch = []
         crawls_to_update = []
-        for crawl in queryset.only("id", "config", "permissions").order_by("pk").paged_iterator(chunk_size=500):
+        for crawl in queryset.only("id", "config", "permissions", "organization_id").order_by("pk").paged_iterator(chunk_size=500):
             old_permissions = crawl.permissions
             config = dict(crawl.config or {})
             config["PERMISSIONS"] = permissions
@@ -1080,7 +1087,16 @@ class CrawlAdmin(ConfigEditorMixin, BaseModelAdmin):
             messages.error(request, "Cannot recrawl: original crawl has no URLs.")
             return redirect("admin:crawls_crawl_change", obj.id)
 
+        if not self.has_add_permission(request) or not self.has_view_permission(request, obj):
+            raise PermissionDenied
+        if (
+            obj.organization_id
+            and not request.user.is_superuser
+            and not organization_ids(request.user, "add_crawl", app_label="crawls").filter(pk=obj.organization_id).exists()
+        ):
+            raise PermissionDenied
         new_crawl = Crawl.create_scheduler_row(
+            organization_id=obj.organization_id,
             urls=obj.urls,
             folder_id=obj.folder_id,
             max_depth=obj.max_depth,
@@ -1245,6 +1261,11 @@ class CrawlAdmin(ConfigEditorMixin, BaseModelAdmin):
         crawl = get_object_or_404(Crawl, pk=object_id)
         snapshot = get_object_or_404(Snapshot, pk=snapshot_id, crawl=crawl)
 
+        if not self.has_change_permission(request, crawl) or not self.admin_site.get_model_admin(Snapshot).has_delete_permission(
+            request,
+            snapshot,
+        ):
+            raise PermissionDenied
         if snapshot.status == Snapshot.StatusChoices.STARTED:
             snapshot.cancel_running_hooks()
 
@@ -1264,6 +1285,11 @@ class CrawlAdmin(ConfigEditorMixin, BaseModelAdmin):
 
         crawl = get_object_or_404(Crawl, pk=object_id)
         snapshot = get_object_or_404(Snapshot, pk=snapshot_id, crawl=crawl)
+        if not self.has_change_permission(request, crawl) or not self.admin_site.get_model_admin(Snapshot).has_change_permission(
+            request,
+            snapshot,
+        ):
+            raise PermissionDenied
         result = crawl.exclude_domain(snapshot.url)
         return JsonResponse(
             {
@@ -1281,6 +1307,8 @@ class CrawlAdmin(ConfigEditorMixin, BaseModelAdmin):
             return HttpResponseBadRequest("Invalid permissions value")
 
         crawl = get_object_or_404(Crawl, pk=object_id)
+        if not self.has_change_permission(request, crawl):
+            raise PermissionDenied
         self.update_crawl_permissions(Crawl.objects.filter(pk=crawl.pk), permissions)
         icon, label, fg, bg = PERMISSIONS_META[permissions]
         return JsonResponse({"permissions": permissions, "icon": icon, "label": label, "fg": fg, "bg": bg})
@@ -1336,7 +1364,7 @@ class CrawlScheduleAdminForm(forms.ModelForm):
         widgets = {"schedule": ScheduleWidget()}
 
 
-class CrawlScheduleAdmin(BaseModelAdmin):
+class CrawlScheduleAdmin(OrganizationAdminMixin, BaseModelAdmin):
     diagram_lookups = ("template__persona_id",)
     form = CrawlScheduleAdminForm
     list_display = ("id", "created_at", "created_by", "label", "notes", "template_str", "crawls", "num_crawls", "num_snapshots")
@@ -1364,7 +1392,7 @@ class CrawlScheduleAdmin(BaseModelAdmin):
         (
             "Metadata",
             {
-                "fields": ("created_by", "created_at", "modified_at"),
+                "fields": ("created_by", "organization", "created_at", "modified_at"),
                 "classes": ("card",),
             },
         ),

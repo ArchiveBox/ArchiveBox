@@ -138,6 +138,13 @@ def test_schedule_sidebar_keeps_native_admin_permissions(django_user_model, admi
 
     staff.user_permissions.add(Permission.objects.get(codename="view_crawl"))
     request.user = django_user_model.objects.get(pk=staff.pk)
+    from archivebox.core.models import Organization
+
+    assert _page(request) == ([], None)
+    org = Organization.objects.create(name="letters", owner=admin_user)
+    Crawl.objects.filter(pk=schedule.template_id).update(organization=org)
+    CrawlSchedule.objects.filter(pk=schedule.pk).update(organization=org)
+    org.memberships.create(user=staff).permissions.set(staff.user_permissions.all())
     rows, _ = _page(request)
     assert len(rows) == 1
     assert rows[0]["actions"] == [{"label": "View", "url": reverse("admin:crawls_crawlschedule_change", args=[str(schedule.pk)])}]

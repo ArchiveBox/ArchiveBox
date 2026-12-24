@@ -9,6 +9,7 @@ from django.db.models.functions import Substr, TruncDay
 from django.urls import reverse
 from django.utils import timezone
 
+from archivebox.core.permissions import scoped_records
 from archivebox.core.sidebar import _sidebar_sort
 from archivebox.core.sidebar_ranked import _rank, annotate_snapshot_metric, sidebar_cursor_filter, sidebar_cursor_key
 from archivebox.core.sidebar_schedules import crawl_actions
@@ -69,7 +70,7 @@ def crawl_entries_page(request, *, term, parent, cursor, limit):
     tz = timezone.get_current_timezone()
     if isinstance(tz, fixed_timezone):
         tz = fixed_timezone(tz.utcoffset(None))
-    rows = Crawl.objects.all()
+    rows = scoped_records(request.user, Crawl.objects.all())
     if parent:
         rows = rows.filter(**crawl_date_filters(parent))
     try:
@@ -109,7 +110,7 @@ def crawl_entries_page(request, *, term, parent, cursor, limit):
         order = ("-sort_metric", "-created_at", "-pk")
         if term:
             order = ("-day", *order)
-        rows = annotate_snapshot_metric(rows, "crawl", sort)
+        rows = annotate_snapshot_metric(rows, "crawl", sort, user=request.user)
         if cursor:
             rows = rows.filter(sidebar_cursor_filter(order, cursor))
         page = list(rows.order_by(*order)[: limit + 1])

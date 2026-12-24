@@ -28,6 +28,7 @@ class SourceSchema(Schema):
     created_at: str
     persona_id: str | None
     persona_name: str | None
+    organization_id: int | None
     folder_id: str | None
     folder_name: str | None
     settings: dict
@@ -63,6 +64,7 @@ class SourceCreate(Schema):
     feed: str
     name: str = ""
     persona_id: UUID | None = None
+    organization_id: int | None = None
     folder_id: UUID | None = None
     settings: dict = Field(default_factory=dict)
     limit: int = Field(default=100, ge=1, le=500)
@@ -74,6 +76,7 @@ class SourceCreate(Schema):
 class SourceUpdate(Schema):
     name: str | None = None
     persona_id: UUID | None = None
+    organization_id: int | None = None
     folder_id: UUID | None = None
     settings: dict | None = None
     limit: int | None = Field(default=None, ge=1, le=500)
@@ -114,8 +117,8 @@ def get_source(request, source_id: UUID):
 def update_source(request, source_id: UUID, data: SourceUpdate):
     source = get_object_or_404(ImporterSource, pk=source_id)
     values = data.model_dump(exclude_unset=True)
-    if any(value is None and key not in {"persona_id", "folder_id"} for key, value in values.items()):
-        raise HttpError(400, "Only persona_id and folder_id can be cleared with null.")
+    if any(value is None and key not in {"persona_id", "folder_id", "organization_id"} for key, value in values.items()):
+        raise HttpError(400, "Only persona_id, folder_id and organization_id can be cleared with null.")
     try:
         return save_source(source, values).to_json()
     except (ValidationError, ValueError) as error:

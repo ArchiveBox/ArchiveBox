@@ -90,10 +90,13 @@ class OrganizationMembership(models.Model):
         "auth.Permission",
         blank=True,
         related_name="+",
-        limit_choices_to={
-            "content_type__app_label": "core",
-            "codename__in": ("view_snapshot", "change_snapshot", "delete_snapshot", "view_folder", "change_folder"),
-        },
+        # Only actions with an organization-scoped handler belong here.
+        # Persona changes, Rule execution and importer settings control host resources.
+        limit_choices_to=(
+            Q(content_type__app_label="core", content_type__model__in=("snapshot", "folder", "archiveresult"))
+            | Q(content_type__app_label="crawls", content_type__model__in=("crawl", "crawlschedule"))
+            | Q(content_type__app_label="personas", codename="view_persona")
+        ),
     )
 
     def __str__(self):
@@ -368,7 +371,7 @@ class Folder(models.Model):
                     if folder.organization_id
                     else (folder.owner_id or folder.created_by_id) == request.user.pk
                 )
-                if not authorized and not (member and request.user.is_staff):
+                if not authorized and not (member and request.user.is_superuser):
                     continue
             children.setdefault(folder.parent_id, []).append(folder)
         for siblings in children.values():
@@ -2056,8 +2059,16 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
 
         with track_membership([self.pk]):
             creating = self._state.adding
-            if creating and self.folder_id is None:
-                self.folder_id = Crawl.objects.filter(pk=self.crawl_id).values_list("folder_id", flat=True).first()
+            if creating:
+                # Copy the defaults once. Later transfers of individual captures
+                # must survive edits to the parent Crawl and to the Snapshot.
+                crawl = self._state.fields_cache.get("crawl")
+                if crawl is None:
+                    crawl = Crawl.objects.only("folder_id", "organization_id").get(pk=self.crawl_id)
+                if self.folder_id is None:
+                    self.folder_id = crawl.folder_id
+                if self.owner_id is None and self.organization_id is None:
+                    self.organization_id = crawl.organization_id
             update_fields = kwargs.get("update_fields")
             if self.folder_id and (creating or update_fields is None or {"folder", "folder_id"}.intersection(update_fields)):
                 self.folder_id = Folder.destination(self.folder_id)

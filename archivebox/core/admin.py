@@ -42,9 +42,10 @@ class MembershipForm(forms.ModelForm):
     def clean_permissions(self):
         grants = self.cleaned_data["permissions"]
         codes = {grant.codename for grant in grants}
-        for model in ("snapshot", "folder"):
-            if codes.intersection({f"change_{model}", f"delete_{model}"}) and f"view_{model}" not in codes:
-                raise forms.ValidationError(f"Include View for {model}s.")
+        for grant in grants:
+            model = grant.content_type.model
+            if grant.codename in {f"change_{model}", f"delete_{model}"} and f"view_{model}" not in codes:
+                raise forms.ValidationError(f"Include View for {grant.content_type.name}.")
         return grants
 
 

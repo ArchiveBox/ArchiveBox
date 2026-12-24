@@ -42,6 +42,7 @@ def rule_search(rule):
 
 
 def matching_snapshots(rule, candidates, compiler=None):
+    candidates = rule.scope_queryset(candidates)
     if rule.signal == "CAPTURE_COMPLETED" and rule.ref == "archivebox.core.models.Snapshot":
         candidates = candidates.filter(status=Snapshot.StatusChoices.SEALED, retry_at=None)
     if rule.query:

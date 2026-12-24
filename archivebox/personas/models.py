@@ -86,6 +86,7 @@ class Persona(ModelWithConfig):
     name = models.CharField(max_length=64, unique=True)
     created_at = models.DateTimeField(default=timezone.now, db_index=True)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, default=get_or_create_system_user_pk)
+    organization = models.ForeignKey("core.Organization", on_delete=models.PROTECT, null=True, blank=True)
     permissions = models.GeneratedField(
         expression=KT("config__PERMISSIONS"),
         output_field=models.CharField(max_length=16, null=True),

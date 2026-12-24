@@ -24,6 +24,7 @@ class ImporterSource(models.Model):
     id = CompactUUIDField(primary_key=True, default=uuid7, editable=False)
     created_at = models.DateTimeField(default=timezone.now)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    organization = models.ForeignKey("core.Organization", on_delete=models.PROTECT, null=True, blank=True)
     name = models.CharField(max_length=200)
     plugin = models.CharField(max_length=100)
     feed = models.CharField(max_length=100)
@@ -52,6 +53,7 @@ class ImporterSource(models.Model):
             "plugin": self.plugin,
             "feed": self.feed,
             "created_by_id": self.created_by_id,
+            "organization_id": self.organization_id,
             "created_by_username": self.created_by.username,
             "created_at": self.created_at.isoformat(),
             "folder_id": str(self.folder_id) if self.folder_id else None,
