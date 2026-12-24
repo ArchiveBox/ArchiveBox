@@ -30,6 +30,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 def test_live_progress_keeps_surviving_snapshot_cards_after_adjacent_rows_finish(live_server, browser_runtime, admin_user, crawl, tmp_path):
     from concurrent.futures import ThreadPoolExecutor
+    from threading import enumerate as threads
     from urllib.parse import urlsplit
 
     from django.core.cache import caches
@@ -39,6 +40,7 @@ def test_live_progress_keeps_surviving_snapshot_cards_after_adjacent_rows_finish
     from archivebox.core.models import ArchiveResult, Snapshot
     from archivebox.crawls.models import Crawl
     from archivebox.machine.models import Machine
+    from archivebox.progressmonitor.collection import crawl_summary
 
     port = urlsplit(live_server.url).port
     origin = f"http://admin.archivebox.localhost:{port}"
@@ -62,15 +64,24 @@ def test_live_progress_keeps_surviving_snapshot_cards_after_adjacent_rows_finish
     deleted = [snapshot.id for snapshot in snapshots[1:3]]
     surviving = [str(snapshot.id) for snapshot in snapshots[:1] + snapshots[3:]]
 
+    # Start with a sampled failure. Otherwise the initial zero and the
+    # two newly sealed cards race the independent tree and totals refreshes.
+    failed = Snapshot.objects.create(crawl=crawl, url="https://www.postgresql.org/docs/", status="sealed", downloaded_at=now)
+    navigation = ArchiveResult.objects.create(
+        snapshot=failed,
+        plugin="chrome",
+        hook_name="on_Snapshot__30_chrome_navigate",
+        status="failed",
+    )
+    crawl_summary(crawl.pk, completed=1)
+    for thread in threads():
+        if thread.name == "crawl-summary":
+            thread.join(timeout=10)
+    assert crawl_summary(crawl.pk)["failed"] == 1
+
     def seal_finished_snapshots():
         try:
-            ArchiveResult.objects.create(
-                snapshot_id=deleted[0],
-                plugin="chrome",
-                hook_name="on_Snapshot__30_chrome_navigate",
-                status="failed",
-            )
-            return Snapshot.objects.filter(pk__in=deleted).update(status=Snapshot.StatusChoices.SEALED, retry_at=None, downloaded_at=now)
+            return Snapshot.objects.filter(pk__in=deleted).update(status=Snapshot.StatusChoices.SEALED, retry_at=None)
         finally:
             connections.close_all()
 
@@ -118,7 +129,7 @@ def test_live_progress_keeps_surviving_snapshot_cards_after_adjacent_rows_finish
 
         def finish_retry():
             try:
-                return ArchiveResult.objects.filter(snapshot_id=deleted[0], plugin="chrome").update(status="succeeded")
+                return ArchiveResult.objects.filter(pk=navigation.pk).update(status="succeeded")
             finally:
                 connections.close_all()
 
