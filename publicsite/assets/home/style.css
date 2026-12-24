@@ -249,7 +249,7 @@ figure { position: relative }
   .abx-header .abx-nav .abx-cta { padding: 4px 8px; font-size: 12px }
   .abx-header .abx-language-flag { display: none }
   .abx-header .abx-language summary { min-width: 22px }
-  main > section, .features, .examples, #plugins, #snapshots { grid-template-columns: 1fr; gap: 36px }
+  main > section, .features, .examples, #plugins { grid-template-columns: 1fr; gap: 36px }
   /* Keep the first capture close to the title on narrow screens, ahead
      of the longer descriptions and lists of platform links. */
   #top { padding-block: 14px 24px; grid-template-columns: 1fr; gap: 15px }
@@ -259,9 +259,6 @@ figure { position: relative }
   #screens { grid-row: 3; margin-top: 5px }
   #top .actions { margin: 3px 0 0; grid-row: 4 }
   #top p { max-width: none }
-  #snapshots { position: relative; padding-block: 30px }
-  #snapshots figure { position: absolute; width: min(24vw,112px); inset-inline-end: var(--gutter); top: 0 }
-  #snapshots h2 { max-width: 70%; font-size: min(11.5vw,58px) }
   .examples { gap: 32px }
   main h2 { font-size: min(13vw,64px) }
   :is(:lang(zh), :lang(ru), :lang(ar)) #top h1 { font-size: 8.8vw }
@@ -300,6 +297,13 @@ figure { position: relative }
   .examples article { display: grid; grid-template-columns: 44% 1fr; column-gap: 4% }
   .examples video { grid-row: 1 / 3; align-self: center; margin: 0 }
   .examples h3 { align-self: end }
+}
+/* Keep the globe in its own column on tablets, where a single-line
+   heading leaves too little room for it above the description. */
+@media (max-width: 599px) {
+  #snapshots { position: relative; grid-template-columns: 1fr; padding-block: 30px }
+  #snapshots figure { position: absolute; width: min(24vw,112px); inset-inline-end: var(--gutter); top: 0 }
+  #snapshots h2 { max-width: 70%; font-size: min(11.5vw,58px) }
 }
 @media (max-width: 480px) {
   .abx-header .abx-brand { font-size: 16px }
