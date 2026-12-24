@@ -67,15 +67,6 @@ jobs:
             exit 0
           fi
           VERSION="$(sed -nE 's/^version = "([^"]+)".*/\1/p' pyproject.toml | head -n 1)"
-          # A push with no package changes can pass CI without preparing a
-          # version. Only the commit reserved by the coordinator may auto-publish.
-          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch ]]; then
-            TARGET="$(git ls-remote origin "refs/tags/release-candidate/$VERSION" | cut -f1)"
-            if [[ "$TARGET" != "$RELEASE_SHA" ]]; then
-              echo 'ready=false' >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-          fi
           if [[ "$RELEASE_BRANCH" == main ]]; then
             [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
               echo "Refusing to publish non-stable version $VERSION as a main release" >&2
@@ -100,7 +91,8 @@ jobs:
             echo 'ready=false' >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          echo 'ready=true' >> "$GITHUB_OUTPUT"
+          TARGET="$(git ls-remote origin "refs/tags/release-candidate/$VERSION" | awk '{print $1}')"
+          [[ "$TARGET" == "$RELEASE_SHA" ]] && echo 'ready=true' >> "$GITHUB_OUTPUT" || echo 'ready=false' >> "$GITHUB_OUTPUT"
 
       - name: Require successful full CI for this commit
         id: verified

@@ -25,26 +25,6 @@ jobs:
           submodules: true
           token: ${{ github.event_name == 'push' && secrets.RELEASE_GH_TOKEN || github.token }}
 
-      - id: changes
-        name: Check for changes to the stable package or image
-        if: github.event_name == 'push' && github.ref_name == 'main'
-        env:
-          BEFORE: ${{ github.event.before }}
-        shell: bash
-        run: |
-          set -Eeuo pipefail
-          # Compare the entire push, including merges and deletions. Version
-          # bumps change the package files and must still run full CI.
-          files="$(git diff --no-renames --name-only "$BEFORE" "$GITHUB_SHA" -- \
-            archivebox/ etc/ pyproject.toml uv.lock pdm_build.py Dockerfile .dockerignore \
-            bin/docker_entrypoint.sh bin/docker_healthcheck.py \
-            ':!**/tests/**' ':!*.md' ':!archivebox/.flake8')"
-          if [[ -n "$files" ]]; then
-            echo 'release=true' >> "$GITHUB_OUTPUT"
-          else
-            echo 'No stable package or image changes. Keeping the current version.'
-          fi
-
       - name: Keep synchronized stable branches on the released version
         id: channel
         if: github.event_name == 'push'
@@ -66,9 +46,7 @@ jobs:
           fi
 
       - id: version
-        if: >-
-          github.event_name == 'push' && steps.channel.outputs.stable != 'true' &&
-          (github.ref_name != 'main' || steps.changes.outputs.release == 'true')
+        if: github.event_name == 'push' && steps.channel.outputs.stable != 'true'
         uses: ArchiveBox/monorepo/.github/actions/prepare-release-version@main
         with:
           package: archivebox
