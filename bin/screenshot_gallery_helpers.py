@@ -515,7 +515,8 @@ def select_gallery_snapshots(snapshots, urls, evidence):
         )
         replay_url = url
         final_url = navigation.get("finalUrl") if browser_ok else None
-        if usable and isinstance(final_url, str) and final_url != url:
+        recorded_text = 0
+        if usable:
             # A recorded HTTP redirect changes the replay frame and its deep
             # link. Accept only the settled URL retained in this same WACZ.
             with zipfile.ZipFile(snapshot.output_dir / paths["wacz"]) as recording:
@@ -524,14 +525,19 @@ def select_gallery_snapshots(snapshots, urls, evidence):
                         continue
                     with recording.open(name) as pages:
                         for line in pages:
-                            if json.loads(line).get("url") == final_url:
+                            page = json.loads(line)
+                            if isinstance(final_url, str) and page.get("url") == final_url:
                                 replay_url = final_url
+                            if page.get("url") == replay_url:
+                                recorded_text = len((page.get("text") or "").strip())
         records.append(
             {
                 "url": url,
                 "snapshot_id": str(snapshot.pk),
                 "browser_status": status,
                 "replay_url": replay_url,
+                "recorded_text": recorded_text,
+                "wacz_bytes": (snapshot.output_dir / paths["wacz"]).stat().st_size if usable else 0,
                 "eligible": usable,
                 "results": {result.plugin: result.status for result in results},
             },
@@ -661,10 +667,13 @@ def native_library_source(crawl, snapshots, urls, evidence):
     featured = select_gallery_snapshots(snapshots, urls, evidence)
     records = json.loads((evidence / "hacker-news-captures.json").read_text())
     replay_urls = {record["url"]: record["replay_url"] for record in records if record["eligible"]}
+    # The top HN link can be a live feed. For the standalone replay screenshot
+    # prefer a compact recording with article text, keeping the library in HN order.
+    rank = {r["url"]: (r["recorded_text"] <= 80, r["wacz_bytes"]) for r in records}
     return featured, {
         "crawl_id": str(crawl.pk),
         "homepage": featured[0].url,
-        "stories": [snapshot.url for snapshot in featured[1:]],
+        "stories": sorted((snapshot.url for snapshot in featured[1:]), key=rank.__getitem__),
         "replay_urls": replay_urls,
         "homepage_selector": "#hnmain",
         "title": "Hacker News",
