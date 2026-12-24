@@ -315,6 +315,49 @@ def test_snapshot_tag_id_lookup_keeps_django_policy(admin_client, admin_user, rf
         assert model_admin.lookup_allowed(lookup, value, request) == ModelAdmin.lookup_allowed(model_admin, lookup, value, request)
 
 
+def test_viewer_waits_for_scroll_between_pages(live_server, browser_runtime, admin_user, crawl):
+    from playwright.sync_api import expect, sync_playwright
+
+    from archivebox.core.models import Folder, Snapshot
+    from archivebox.machine.models import Machine
+
+    port = urlsplit(live_server.url).port
+    machine = Machine.current()
+    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}", "SNAPSHOTS_PER_PAGE": 2}
+    machine.save(update_fields=["config"])
+    folder = Folder.objects.create(name="Discussions", rules={"viewer": "sociallist"})
+    for item in (1, 2, 3, 4, 5, 6):
+        Snapshot.objects.create(crawl=crawl, url=f"https://news.ycombinator.com/item?id={item}", title=f"Discussion {item}")
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
+        page = browser.new_page(viewport={"width": 1400, "height": 1000})
+        url = f"http://admin.archivebox.localhost:{port}/admin/core/snapshot/"
+        page.goto(f"http://admin.archivebox.localhost:{port}/admin/login/?next=/admin/core/snapshot/")
+        page.locator("#id_username").fill(admin_user.username)
+        page.locator("#id_password").fill("testpassword")
+        page.get_by_role("button", name="Log in", exact=True).click()
+        page.goto(f"{url}?folder={folder.pk}&o=4")
+        rows = page.locator("[data-snapshot-rows] > [data-snapshot-id]")
+        expect(rows.first).to_be_visible()
+        link = page.locator(f'[data-folder-id="{folder.pk}"] a.folder-link')
+        link.hover()
+        page.mouse.wheel(0, 240)
+        page.wait_for_load_state("networkidle")
+        expect(rows).to_have_count(2)
+        assert link.evaluate("a => getComputedStyle(a.parentElement).cursor") == "pointer"
+        # A short page has no scrollbar. A wheel gesture over the visible
+        # rows should still load one more page, with the same folder and sort.
+        rows.first.hover()
+        with page.expect_request(lambda r: parse_qs(urlsplit(r.url).query).get("p") == ["2"]) as more:
+            page.mouse.wheel(0, 240)
+        assert parse_qs(urlsplit(more.value.url).query) == {"folder": [str(folder.pk)], "o": ["4"], "p": ["2"]}
+        expect(rows).to_have_count(4)
+        page.wait_for_load_state("networkidle")
+        expect(rows).to_have_count(4)
+        browser.close()
+
+
 @pytest.mark.parametrize("scope", [None, "folder", "tag", "tags__id__exact"])
 def test_snapshot_page_links_navigate_real_rows(live_server, browser_runtime, admin_user, crawl, paginated_snapshots, scope):
     from playwright.sync_api import expect, sync_playwright

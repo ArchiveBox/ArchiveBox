@@ -22,8 +22,10 @@
       const summary = form.querySelector('.action-summary');
       const seen = new Set(Array.from(rows.children, row => row.dataset.snapshotId));
       footer.classList.add('infinite-scroll');
+      let watching = false;
       function observeNext() {
-        if (!nav.querySelector('a[rel="next"]')) return;
+        if (watching || !nav.querySelector('a[rel="next"]')) return;
+        watching = true;
         // Album grouping runs on the next frame. Measure after the plugin
         // has rendered those tracks, not while only the hidden inputs exist.
         requestAnimationFrame(() => {
@@ -39,6 +41,12 @@
       const observer = new IntersectionObserver(async entries => {
         if (!entries.some(entry => entry.isIntersecting) || controller.signal.aborted) return;
         observer.disconnect();
+        // A hidden viewer leaves the footer in view indefinitely. Never walk
+        // the collection when none of the requested rows can be displayed.
+        if (getComputedStyle(rows).display === 'none') {
+          watching = false;
+          return;
+        }
         const link = nav.querySelector('a[rel="next"]');
         if (!link) return;
         footer.setAttribute('aria-busy', 'true');
@@ -80,7 +88,7 @@
             form.dispatchEvent(new Event('change', {bubbles: true}));
           }
           nav = next;
-          observeNext();
+          watching = false;
         } catch (error) {
           if (controller.signal.aborted || !form.isConnected) return;
           // Retain a working manual Next link when automatic loading fails.
@@ -90,8 +98,24 @@
           footer.removeAttribute('aria-busy');
         }
       }, {rootMargin: '0px 0px 360px'});
+      const options = {passive: true, signal: controller.signal};
       controller.signal.addEventListener('abort', () => observer.disconnect(), {once: true});
-      observeNext();
+      // IntersectionObserver reports the initial layout, even without user
+      // input. Arm it once per scroll, ignoring the sidebar and filter pane.
+      document.addEventListener('scroll', event => {
+        const pane = event.target === document ? document.scrollingElement : event.target;
+        if (pane?.contains(rows) && pane.scrollTop > 0) observeNext();
+      }, {...options, capture: true});
+      // A short first page can't produce a scroll event. A downward wheel
+      // gesture or upward swipe over the results still requests the next page.
+      form.addEventListener('wheel', event => {
+        if (event.deltaY > 0) observeNext();
+      }, options);
+      let touchY;
+      form.addEventListener('touchstart', event => { touchY = event.touches[0].clientY; }, options);
+      form.addEventListener('touchmove', event => {
+        if (event.touches[0].clientY < touchY) observeNext();
+      }, options);
     }
     {% endif %}
 

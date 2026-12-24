@@ -225,6 +225,11 @@ body.model-snapshot.change-list .snapshot-library #changelist #changelist-form>.
 .folder-tree{padding:0 8px;overflow:auto;overscroll-behavior:contain}
 .folder-row{position:relative;display:flex;align-items:center;min-width:0;min-height:var(--library-row-height);padding-left:calc(var(--folder-depth)*var(--folder-indent));border-radius:4px}
 .folder-row[hidden]{display:none}
+/* Keep the hand across the full hit area while hover reveals the menu and
+   shifts the label. Inline rename fields keep their text cursor. */
+.folder-sidebar :is(a.library-link, a.library-root-link, button.folder-link),
+.folder-row:has(> .folder-link:is(a, button):not([hidden])),
+.folder-row > .folder-row-actions { cursor: pointer; }
 .folder-sidebar .folder-row .folder-link{flex:1;gap:8px;padding:6px 4px}
 .folder-row>a.folder-link[hidden]{display:none}
 .folder-sidebar .folder-inline-name{field-sizing:content;box-sizing:border-box;width:auto;min-width:5ch;max-width:100%;padding:0 2px;border:1px solid var(--border-color,#d0d5dd);border-radius:4px;background:var(--body-bg,#fff);color:var(--body-fg,#1d2939);font:inherit}
