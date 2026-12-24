@@ -218,13 +218,18 @@ def test_defaults_upgrade_populated_collection(initialized_archive):
         # fixture migration, including a folder that owns an existing snapshot.
         expected_rules = set(Rule.objects.values_list("name", flat=True))
         expected_media = list(Folder.objects.filter(parent__name="🗂️ Media Types").values_list("name", "rules"))
-        MigrationExecutor(connection).migrate([("core", "0068_repair_snapshot_tag_id"), ("personas", "0004_hydrate_persona_permissions")])
-        Folder.objects.all().delete()
+        # The collection predates folder permissions and snapshot ownership.
+        targets = [("core", "0068_repair_snapshot_tag_id"), ("personas", "0004_hydrate_persona_permissions")]
+        executor = MigrationExecutor(connection)
+        executor.migrate(targets)
+        apps = executor.loader.project_state(targets).apps
+        OldFolder = apps.get_model("core", "Folder")
+        OldFolder.objects.all().delete()
         Persona.objects.filter(name="Anonymous").delete()
         assert not Rule.objects.exists()
-        saved = Folder.objects.create(name="Sizes", position=8)
-        crawl = Crawl.objects.create(urls="https://news.ycombinator.com/")
-        snapshot = Snapshot.objects.create(url=crawl.urls, crawl=crawl, folder=saved)
+        saved = OldFolder.objects.create(name="Sizes", position=8)
+        crawl = apps.get_model("crawls", "Crawl").objects.create(urls="https://news.ycombinator.com/")
+        snapshot = apps.get_model("core", "Snapshot").objects.create(url=crawl.urls, crawl=crawl, folder=saved, timestamp="1735690000")
         executor = MigrationExecutor(connection)
         executor.migrate(executor.loader.graph.leaf_nodes())
 
@@ -248,7 +253,9 @@ def test_upgrade_after_original_smart_folder_migration(initialized_archive):
     from archivebox.tests.test_orm_helpers import use_archivebox_db
 
     with use_archivebox_db(initialized_archive):
-        MigrationExecutor(connection).migrate([("core", "0069_default_smart_folders")])
+        # Compare the same historical fields on both sides of the upgrade.
+        state = MigrationExecutor(connection).migrate([("core", "0069_default_smart_folders")])
+        Folder = state.apps.get_model("core", "Folder")
         media = Folder.objects.get(name="🗂️ Media Types")
         media.rules["limit"] = 50
         media.save()

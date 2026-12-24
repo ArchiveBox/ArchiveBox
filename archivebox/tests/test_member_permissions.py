@@ -44,7 +44,10 @@ def test_crawl_visibility_requires_ownership(role, member, library, admin_user):
     folder = Folder.objects.create(name="Public records", created_by=admin_user)
     (folder.shared_with if role == "viewer" else folder.editors).add(member)
     crawl = Crawl.objects.create(
-        created_by=member if role == "owner" else admin_user, folder=folder, urls="https://archives.gov/", config={"PERMISSIONS": "private"}
+        created_by=member if role == "owner" else admin_user,
+        folder=folder,
+        urls="https://archives.gov/",
+        config={"PERMISSIONS": "private"},
     )
     snapshot = Snapshot.objects.create(crawl=crawl, url=crawl.urls, config={"PERMISSIONS": "private"})
     index = library.get("/admin/crawls/crawl/")

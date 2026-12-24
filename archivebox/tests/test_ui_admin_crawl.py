@@ -805,7 +805,7 @@ def test_visibility_menu_keeps_shared_icons_after_saving(
                 expect(wrapper.locator(".snapshot-owner")).to_contain_text(admin_user.username)
                 expect(wrapper.get_by_label("Add person")).to_have_count(0)
                 expect(wrapper.locator(".snapshot-permissions-menu-item small")).to_have_text(
-                    ["Show in public index", "Anyone with the link", "Owner only"]
+                    ["Show in public index", "Anyone with the link", "Owner only"],
                 )
                 edit = wrapper.get_by_role("link", name="Edit individual snapshot permissions")
                 expect(edit).to_be_visible()
@@ -822,7 +822,7 @@ def test_visibility_menu_keeps_shared_icons_after_saving(
                     if permission == "unlisted":
                         expect(role.locator('option[value="remove"]')).to_have_text("Remove direct access")
                         with page.expect_response(
-                            lambda response: permissions_url in response.url and response.request.method == "POST"
+                            lambda response: permissions_url in response.url and response.request.method == "POST",
                         ) as removed:
                             role.select_option("remove")
                         assert removed.value.ok
@@ -859,7 +859,8 @@ def test_visibility_menu_keeps_shared_icons_after_saving(
             rows = page.locator("#result_list tbody tr")
             expect(rows).to_have_count(1)
             expect(rows.locator(".snapshot-permissions-quick")).to_have_attribute(
-                "data-permissions-url", reverse("admin:core_snapshot_set_permissions", args=[snapshot.pk])
+                "data-permissions-url",
+                reverse("admin:core_snapshot_set_permissions", args=[snapshot.pk]),
             )
             rows.locator(".snapshot-permissions-button").click()
             expect(rows.locator(".share-heading")).to_have_text(f"Share: {snapshot.url}")

@@ -22,6 +22,8 @@ def test_snapshot_reversed_domain_migration(tmp_path):
         return columns, indexes
 
     run("init")
+    with closing(sqlite3.connect(tmp_path / "index.sqlite3")) as db:
+        current_schema = schema(db)
     run("snapshot", "create", "https://maps.google.co.uk:8080/search")
     run("manage", "migrate", "core", "0066", "--noinput")
     with closing(sqlite3.connect(tmp_path / "index.sqlite3")) as db:
@@ -31,9 +33,14 @@ def test_snapshot_reversed_domain_migration(tmp_path):
         assert "reversed_domain" not in columns
         assert "snapshot_reversed_domain_idx" not in indexes
 
-    run("init")
+    # Check the exact delta at 0067 before later migrations add snapshot ownership.
+    run("manage", "migrate", "core", "0067", "--noinput")
     with closing(sqlite3.connect(tmp_path / "index.sqlite3")) as db:
         assert schema(db) == ({**columns, "reversed_domain": 3}, {*indexes, "snapshot_reversed_domain_idx"})
+
+    run("init")
+    with closing(sqlite3.connect(tmp_path / "index.sqlite3")) as db:
+        assert schema(db) == current_schema
         assert db.execute("SELECT id, url, permissions, reversed_domain FROM core_snapshot").fetchall() == [
             (*snapshots[0], "8080:uk.co.google.maps"),
         ]

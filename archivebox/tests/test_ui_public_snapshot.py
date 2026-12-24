@@ -157,9 +157,10 @@ def test_replay_security_upgrade_revokes_existing_sessions_once(tmp_path):
     finally:
         stop_archivebox_process(server)
 
-    # Reverse only this no-op rollback so the upgrade can be exercised with
-    # a real session minted by a real login before the revocation migration.
-    for target in ("0058_snapshot_deleting_status", "0059_revoke_exposed_replay_sessions"):
+    # Roll back to the squash boundary first. Otherwise Django switches to
+    # the original migration graph while rebuilding SQLite's snapshot table
+    # and drops the indexes that later rollbacks still need to remove.
+    for target in ("0001_squashed_0062_snapshot_folders", "0058_snapshot_deleting_status", "0059_revoke_exposed_replay_sessions"):
         migrated = run_archivebox_cmd(["manage", "migrate", "core", target, "--noinput"], cwd=tmp_path, env=env)
         assert migrated.returncode == 0, migrated.stderr
 

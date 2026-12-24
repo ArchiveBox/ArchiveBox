@@ -724,6 +724,8 @@ def test_browser_drag_single_and_checked_snapshots(live_server, admin_user, brow
         expect(page.locator(f'.folder-row[data-folder-id="{child.pk}"]')).to_have_attribute("data-parent-id", "")
         page.locator(f'.folder-row[data-folder-id="{parent.pk}"]').hover()
         page.get_by_role("button", name="Actions for Research", exact=True).click()
+        # The sidebar checks for matching snapshots only after the user requests deletion.
+        menu.get_by_role("menuitem", name="Delete…", exact=True).click()
         menu.get_by_role("menuitem", name="Delete snapshots", exact=True).click()
         expect(page.locator('input[name="post"][value="yes"]')).to_have_count(1)
         confirmation = page.get_by_role("main", name="Confirm snapshot deletion", exact=True)
