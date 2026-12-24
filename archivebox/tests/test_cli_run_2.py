@@ -81,7 +81,7 @@ class TestRecoverOrchestratorState:
                 queued.refresh_from_db()
                 started.refresh_from_db()
                 assert queued.status == "queued" and queued.retry_at is not None
-                assert started.status == "started" and started.retry_at is not None
+                assert started.status == "queued" and started.retry_at is not None
                 transaction.set_rollback(True)
         finally:
             if connection.vendor == "sqlite":
@@ -143,8 +143,29 @@ class TestRecoverOrchestratorState:
 
         crawl.refresh_from_db()
         assert recovered["crawls_started_with_due_snapshots"] == 1
-        assert crawl.status == Crawl.StatusChoices.STARTED
+        assert crawl.status == Crawl.StatusChoices.QUEUED
         assert crawl.retry_at is not None
+
+    def test_recovery_requeues_overdue_crawl_with_machine_reservation(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        from archivebox.core.models import Snapshot
+        from archivebox.core.recovery_util import recover_orchestrator_state
+        from archivebox.crawls.locks import owned_crawl_ids, queue_crawl_on_machine
+        from archivebox.crawls.models import Crawl
+        from archivebox.tests.test_ui_admin_links import _create_machine
+
+        old = timezone.now() - timedelta(minutes=5)
+        crawl = Crawl.objects.create(urls="https://www.sqlite.org/", status="started", retry_at=old)
+        Snapshot.objects.create(crawl=crawl, url=crawl.urls, status="queued", retry_at=old)
+        queue_crawl_on_machine(crawl.pk.hex, _create_machine().pk)
+
+        assert recover_orchestrator_state()["crawls_started_with_due_snapshots"] == 1
+        crawl.refresh_from_db()
+        assert crawl.status == Crawl.StatusChoices.QUEUED
+        assert crawl.retry_at <= timezone.now()
+        assert owned_crawl_ids().filter(crawl_id=crawl.pk).exists()
+        assert recover_orchestrator_state()["crawls_started_with_due_snapshots"] == 0
 
     def test_recover_orchestrator_state_unlocks_started_crawl_with_finished_snapshots_for_runner(self):
         from archivebox.base_models.models import get_or_create_system_user_pk
@@ -171,7 +192,7 @@ class TestRecoverOrchestratorState:
         crawl.refresh_from_db()
         assert "sealed_crawls" not in recovered
         assert recovered["crawls_started_without_active_snapshots"] == 1
-        assert crawl.status == Crawl.StatusChoices.STARTED
+        assert crawl.status == Crawl.StatusChoices.QUEUED
         assert crawl.retry_at is not None
 
         assert run_due_crawl(crawl, lock_seconds=60) is True
@@ -567,7 +588,7 @@ class TestRecoverOrchestratorState:
 
         assert recovered["snapshots_started_without_running_results"] == 1
         assert recovered["crawls_started_with_due_snapshots"] == 1
-        assert crawl.status == Crawl.StatusChoices.STARTED
+        assert crawl.status == Crawl.StatusChoices.QUEUED
         # Never resumed: the interrupted capture starts over as a fresh one.
         assert snapshot.status == Snapshot.StatusChoices.QUEUED
         assert crawl.retry_at is not None
@@ -796,7 +817,7 @@ class TestRecoverOrchestratorState:
         assert recovered["snapshots_sealed_with_extension_uploads_only"] == 1
         assert snapshot.status == Snapshot.StatusChoices.QUEUED
         assert snapshot.retry_at is not None
-        assert crawl.status == Crawl.StatusChoices.STARTED
+        assert crawl.status == Crawl.StatusChoices.QUEUED
         assert crawl.retry_at is not None
 
         assert run_due_snapshot(snapshot, lock_seconds=60) is True

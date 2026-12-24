@@ -149,7 +149,7 @@ def test_run_crawl_interrupts_active_hook(initialized_archive, choice, target):
             if choice == "daemon-term":
                 # A supervisor stop displaces this runner; the user's crawl
                 # and snapshot remain resumable for the next owner.
-                assert crawl_after.status == Crawl.StatusChoices.STARTED
+                assert crawl_after.status == Crawl.StatusChoices.QUEUED
                 assert snapshot_after.status == Snapshot.StatusChoices.STARTED
                 assert crawl_after.retry_at is not None and snapshot_after.retry_at is not None
             else:

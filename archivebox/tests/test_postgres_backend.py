@@ -1058,6 +1058,8 @@ with crawl_lifecycle_lock(str(first.id)):
     # The next runner will have both a backlog and an interrupted capture.
     backlog = Crawl.objects.create(urls='https://www.postgresql.org/docs/17/')
     Snapshot.objects.create(crawl=backlog, url=backlog.urls)
+first.refresh_from_db()
+assert first.status == Crawl.StatusChoices.QUEUED, first.status
 """
     running = run_archivebox_cmd(["manage", "shell", "-c", owner], cwd=tmp_path, env=env, wait=False, stdin=subprocess.PIPE)
     try:
@@ -1065,7 +1067,9 @@ with crawl_lifecycle_lock(str(first.id)):
         contender = """
 from archivebox.crawls.locks import crawl_lifecycle_lock
 from archivebox.crawls.models import Crawl
+from archivebox.core.recovery_util import recover_orchestrator_state
 from uuid import UUID
+recover_orchestrator_state()
 key = Crawl.objects.get(status='started').pk
 with crawl_lifecycle_lock(str(UUID(hex=key.hex)), blocking=False) as claimed:
     assert not claimed

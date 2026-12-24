@@ -1390,9 +1390,8 @@ class CrawlRunner:
         return created
 
     def finalize_run_state(self) -> None:
-        from archivebox.crawls.base_algorithm import deferred_crawls
         from archivebox.crawls.models import Crawl
-        from archivebox.core.models import ArchiveResult, Snapshot
+        from archivebox.core.models import Snapshot
 
         if self.runtime_persona:
             self.runtime_persona.cleanup_runtime_for_crawl(self.crawl)
@@ -1414,49 +1413,14 @@ class CrawlRunner:
                         retry_at=None,
                     )
             return
-        active_snapshots = crawl.snapshot_set.filter(
-            status__in=[
-                Snapshot.StatusChoices.QUEUED,
-                Snapshot.StatusChoices.STARTED,
-                Snapshot.StatusChoices.PAUSED,
-            ],
-        )
-        next_snapshot_retry = active_snapshots.order_by("retry_at", "created_at").values_list("retry_at", flat=True).first()
-        # A rate-limited batch can finish without admitting another URL.
-        # Shared runners keep per-IP delays local so a peer can still take
-        # due work. A future retry alone may be a processing lease, so only
-        # treat a matching server Retry-After as a domain delay.
-        if (
-            next_snapshot_retry
-            and (
-                deferred_crawls.get(crawl.pk, 0) > time.time()
-                or (
-                    next_snapshot_retry > timezone.now()
-                    and ArchiveResult.objects.filter(
-                        snapshot__crawl_id=crawl.pk,
-                        snapshot__retry_at=next_snapshot_retry,
-                        retry_at=next_snapshot_retry,
-                        status=ArchiveResult.StatusChoices.FAILED,
-                        output_json__has_key="retry_at",
-                    ).exists()
-                )
-            )
-            and not active_snapshots.exclude(status=Snapshot.StatusChoices.QUEUED).exists()
-        ):
-            crawl.safe_update(
-                {"status": Crawl.StatusChoices.QUEUED, "retry_at": next_snapshot_retry},
-                extra_filter={"status": crawl.status, "retry_at": crawl.retry_at},
-                refresh=False,
-            )
-            return
-        if crawl.status != Crawl.StatusChoices.STARTED:
-            crawl.update_and_requeue(
-                status=Crawl.StatusChoices.STARTED,
-                retry_at=crawl.retry_at or next_snapshot_retry or timezone.now(),
-            )
-            return
-        crawl.update_and_requeue(
-            retry_at=crawl.retry_at or next_snapshot_retry or timezone.now(),
+        # This attempt is over. Keep the next child's deadline, including
+        # server cooldowns, instead of leaving the parent's processing lease.
+        remaining = crawl.snapshot_set.filter(status__in=Snapshot.OPEN_STATES)
+        next_retry = remaining.order_by("retry_at").values_list("retry_at", flat=True).first()
+        crawl.safe_update(
+            {"status": Crawl.StatusChoices.QUEUED, "retry_at": next_retry or timezone.now()},
+            extra_filter={"status": crawl.status, "retry_at": crawl.retry_at},
+            refresh=False,
         )
 
     def _create_live_ui(self) -> LiveBusUI | None:
@@ -2886,9 +2850,8 @@ def run_install(*, plugin_names: list[str] | None = None) -> None:
 # content goes down or expires.
 # - Newest-first gives immediate feedback on new submissions. Additional
 #   shared runners prefer oldest or random crawls (see preferred_crawl_id).
-# - Shared queues also admit unowned started crawls by their newest due
-#   child. Recovery requeues an interrupted snapshot at the current time,
-#   so it can compete with new submissions without reopening its parent.
+# - Recovery requeues interrupted captures at the current time so they
+#   can compete with new submissions.
 # - The remaining passes drain oldest-first. An interrupted snapshot always
 #   runs from scratch and plugins overwrite their own outputs in place.
 # - Within one crawl, snapshots run FIFO breadth-first by (depth, created_at,
@@ -2934,9 +2897,8 @@ def _first_due_id(queryset, *, newest_first: bool = False):
 def _next_snapshot_crawl_id(active_snapshots, *, scoped=False):
     from archivebox.crawls.models import Crawl
 
-    # Recovery requeues interrupted snapshots at "now" but leaves their crawl
-    # STARTED. On shared queues the live owner exclusion in _first_due_id is
-    # what distinguishes busy crawls from work another node can pick up.
+    # A remote owner can disappear between recovery passes. Shared queues
+    # check the current claim again in _first_due_id before admission.
     admissions = active_snapshots
     if not uses_crawl_claims():
         if not Crawl.objects.filter(status=Crawl.StatusChoices.QUEUED).exists():

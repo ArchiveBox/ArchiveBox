@@ -123,7 +123,7 @@ def _queued_crawls():
     )
 
 
-def owned_crawl_ids():
+def owned_crawl_ids(*, live_only=False):
     """Exclude whole crawls in SQL before ordering or limiting either queue."""
     from django.db.models import UUIDField
     from django.db.models.fields.json import KT
@@ -131,12 +131,18 @@ def owned_crawl_ids():
 
     from archivebox.machine.models import Machine, Process
 
-    # Only a machine reservation can be resumed by another local PID.
-    # Temporary requests belong to a live operation, including on this host.
-    owners = _crawl_owners() | _queued_crawls().exclude(machine_id=Machine.current().pk, parent_id__isnull=True)
+    # A reservation pins the next attempt to a machine. Only an executing
+    # process or a temporary operation keeps the crawl STARTED.
+    queued = _queued_crawls()
+    if live_only:
+        queued = queued.filter(parent_id__isnull=False)
+    else:
+        # Another local PID can resume this machine's reservation.
+        queued = queued.exclude(machine_id=Machine.current().pk, parent_id__isnull=True)
+    owners = _crawl_owners() | queued
     owners = owners.filter(retry_at__gt=Now(), env__CRAWL_ID__regex=r"^[a-f0-9]{32}$")
     # API deletion settles the cancelled children from inside its own claim.
-    if lifecycle_locks_held() and (current := Process.current_readonly()):
+    if not live_only and lifecycle_locks_held() and (current := Process.current_readonly()):
         owners = owners.exclude(pk=current.pk).exclude(parent_id=current.pk, status=Process.StatusChoices.QUEUED)
     return owners.annotate(crawl_id=Cast(KT("env__CRAWL_ID"), UUIDField())).values("crawl_id")
 
@@ -447,18 +453,25 @@ def crawl_lifecycle_lock(crawl_id: str, *, blocking: bool = True) -> Iterator[bo
                     _claim_lost.reset(token)
         finally:
             from django.db import transaction
+            from django.db.models.functions import Coalesce, Now
 
-            if temporary:
-                with sqlite_immediate_transaction_mode("default"):
+            # Serialize release with a successor's claim. A stale runner can
+            # unwind after losing its lease, so check for a replacement too.
+            with sqlite_immediate_transaction_mode("default"), transaction.atomic():
+                crawl = Crawl.objects.filter(pk=key)
+                status = crawl.select_for_update(no_key=True).values_list("status", flat=True).first()
+                if temporary:
                     owner.delete()
-            else:
-                with sqlite_immediate_transaction_mode("default"), transaction.atomic():
-                    # Release only the live process between attempts. The queued
-                    # run belongs to this machine until completion or abandonment.
-                    status = Crawl.objects.select_for_update(no_key=True).filter(pk=key).values_list("status", flat=True).first()
+                else:
                     if status is None or status == Crawl.StatusChoices.SEALED:
                         _queued_crawls().filter(env__CRAWL_ID=key).delete()
                     Process.objects.filter(pk=process.pk, env__CRAWL_ID=key).update(env=previous_env, retry_at=previous_retry)
+                if status == Crawl.StatusChoices.STARTED:
+                    crawl.exclude(pk__in=owned_crawl_ids(live_only=True)).update(
+                        status=Crawl.StatusChoices.QUEUED,
+                        retry_at=Coalesce("retry_at", Now()),
+                        modified_at=Now(),
+                    )
     finally:
         with _registry_lock:
             state.depth = 0

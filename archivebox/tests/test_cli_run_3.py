@@ -221,7 +221,7 @@ class TestRunRecovery:
         with use_archivebox_db(initialized_archive):
             crawl = Crawl.objects.get(id=crawl_id)
             snapshot = Snapshot.objects.get(id=snapshot_id)
-            assert crawl.status == Crawl.StatusChoices.STARTED
+            assert crawl.status == Crawl.StatusChoices.QUEUED
             assert crawl.retry_at is not None
             assert snapshot.status == Snapshot.StatusChoices.QUEUED
             assert snapshot.retry_at is not None
@@ -779,7 +779,7 @@ class TestRunDueCrawlState:
         assert run_due_crawl(crawl, lock_seconds=10) is True
 
         crawl.refresh_from_db()
-        assert crawl.status == Crawl.StatusChoices.STARTED
+        assert crawl.status == Crawl.StatusChoices.QUEUED
         assert crawl.retry_at == future
 
     def test_run_due_crawl_preserves_next_future_started_snapshot_lease(self):
@@ -809,7 +809,7 @@ class TestRunDueCrawlState:
         assert run_due_crawl(crawl, lock_seconds=10) is True
 
         crawl.refresh_from_db()
-        assert crawl.status == Crawl.StatusChoices.STARTED
+        assert crawl.status == Crawl.StatusChoices.QUEUED
         assert crawl.retry_at == future
 
     def test_run_due_crawl_unlocks_null_retry_queued_snapshot(self):
@@ -837,7 +837,7 @@ class TestRunDueCrawlState:
 
         crawl.refresh_from_db()
         snapshot.refresh_from_db()
-        assert crawl.status == Crawl.StatusChoices.STARTED
+        assert crawl.status == Crawl.StatusChoices.QUEUED
         assert crawl.retry_at is not None
         assert snapshot.retry_at is not None
 
@@ -1042,7 +1042,7 @@ class TestRecoverOrchestratorStateRedFailureModes:
         recover_orchestrator_state()
 
         crawl.refresh_from_db()
-        assert crawl.status == Crawl.StatusChoices.STARTED
+        assert crawl.status == Crawl.StatusChoices.QUEUED
         assert crawl.retry_at == future
 
     def test_recovery_preserves_interrupted_result_and_requeues_parent_snapshot(self):
@@ -1258,7 +1258,7 @@ class TestRecoverOrchestratorStateRedFailureModes:
         runner.finalize_run_state()
 
         crawl.refresh_from_db()
-        assert crawl.status == Crawl.StatusChoices.STARTED
+        assert crawl.status == Crawl.StatusChoices.QUEUED
         assert crawl.retry_at == future
 
     def test_due_started_crawl_yields_to_due_child_snapshot(self):
@@ -1287,7 +1287,7 @@ class TestRecoverOrchestratorStateRedFailureModes:
 
         crawl.refresh_from_db()
         snapshot.refresh_from_db()
-        assert crawl.status == Crawl.StatusChoices.STARTED
+        assert crawl.status == Crawl.StatusChoices.QUEUED
         assert crawl.retry_at is not None
         assert crawl.retry_at > timezone.now()
         assert snapshot.status == Snapshot.StatusChoices.STARTED

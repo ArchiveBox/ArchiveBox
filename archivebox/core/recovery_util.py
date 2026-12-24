@@ -34,8 +34,9 @@ def recover_orchestrator_state(*, include_plugins: bool = False, crawl_id: str |
     # A new local runner proves nothing about live owners on other nodes.
     # Keep the exclusion in SQL so each repair checks current ownership.
     recover_expired_crawl_processes()
-    crawls = Crawl.objects.exclude(pk__in=owned_crawl_ids())
-    snapshots = Snapshot.objects.exclude(crawl_id__in=owned_crawl_ids())
+    owners = owned_crawl_ids(live_only=True)
+    crawls = Crawl.objects.exclude(pk__in=owners)
+    snapshots = Snapshot.objects.exclude(crawl_id__in=owners)
     cleaned = {
         "processes_stale_running": 0 if crawl_id else Process.cleanup_stale_running(),
         "processes_orphaned_workers": 0 if crawl_id else Process.cleanup_orphaned_workers(),
@@ -148,7 +149,7 @@ def recover_orchestrator_state(*, include_plugins: bool = False, crawl_id: str |
     crawls.filter(
         id__in=Subquery(extension_only_snapshots.values("crawl_id")),
         status=Crawl.StatusChoices.SEALED,
-    ).update(status=Crawl.StatusChoices.STARTED, retry_at=now, modified_at=now)
+    ).update(status=Crawl.StatusChoices.QUEUED, retry_at=now, modified_at=now)
     cleaned["snapshots_sealed_with_extension_uploads_only"] = extension_only_snapshots.update(
         status=Snapshot.StatusChoices.QUEUED,
         retry_at=now,
@@ -191,33 +192,26 @@ def recover_orchestrator_state(*, include_plugins: bool = False, crawl_id: str |
         .values("id"),
     ).update(retry_at=now, modified_at=now)
 
-    # Broken lock repair: STARTED + retry_at=NULL is an orphaned ownership
-    # lease. Recovery only unlocks scheduling; the runner owns any subsequent
-    # lifecycle transition, including sealing rows whose children/results
-    # are already final.
-    # Earlier extension recovery may have reopened a crawl in this same pass.
-    # Check now, rather than reusing a status sample taken before those writes.
+    # A dead runner can leave a past, future or missing deadline. Requeue
+    # every unowned STARTED parent, letting the runner seal completed work.
     if Crawl.objects.filter(status=Crawl.StatusChoices.STARTED, **crawl_filter).exists():
         started_crawls = crawls.filter(status=Crawl.StatusChoices.STARTED, **crawl_filter)
-        recoverable_started_crawls = started_crawls.filter(
-            Q(retry_at__isnull=True) | Q(retry_at__gt=now),
-        )
-
-        due_started_crawls = recoverable_started_crawls.annotate(has_due_child=Exists(due_child_snapshots)).filter(has_due_child=True)
-        cleaned["crawls_started_with_due_snapshots"] = due_started_crawls.update(retry_at=now, modified_at=now)
-        future_started_crawls = recoverable_started_crawls.annotate(
+        requeue = {"status": Crawl.StatusChoices.QUEUED, "modified_at": now}
+        due_started_crawls = started_crawls.annotate(has_due_child=Exists(due_child_snapshots)).filter(has_due_child=True)
+        cleaned["crawls_started_with_due_snapshots"] = due_started_crawls.update(retry_at=now, **requeue)
+        future_started_crawls = started_crawls.annotate(
             has_active_child=Exists(active_child_snapshots),
             has_due_child=Exists(due_child_snapshots),
             next_child_retry=next_future_child_retry,
         ).filter(has_active_child=True, has_due_child=False)
         cleaned["crawls_started_waiting_on_future_snapshots"] = future_started_crawls.update(
             retry_at=Coalesce("next_child_retry", Value(now)),
-            modified_at=now,
+            **requeue,
         )
-        finished_started_crawls = recoverable_started_crawls.annotate(has_active_child=Exists(active_child_snapshots)).filter(
+        finished_started_crawls = started_crawls.annotate(has_active_child=Exists(active_child_snapshots)).filter(
             has_active_child=False,
         )
-        cleaned["crawls_started_without_active_snapshots"] = finished_started_crawls.update(retry_at=now, modified_at=now)
+        cleaned["crawls_started_without_active_snapshots"] = finished_started_crawls.update(retry_at=now, **requeue)
 
     repair_messages = {
         "processes_stale_running": (
