@@ -23,7 +23,6 @@ from archivebox.core.views import (
     SnapshotReplayAuthView,
     OriginalDomainReplayView,
     PublicIndexView,
-    edit_snapshot,
     AddView,
     WebAddView,
 )
@@ -63,7 +62,6 @@ urlpatterns = [
     path("public/search-field/", field_page, name="search-field"),
     path("public/search-suggestions/", suggestions, name="search-suggestions"),
     path("public/search-stream/", public_snapshot_search_stream_view, name="public-search-stream"),
-    re_path(r"^public/snapshot/(?P<snapshot_id>[0-9a-fA-F]{32})/$", edit_snapshot, name="edit-snapshot"),
     path("public/", PublicIndexView.as_view(), name="public-index"),
     path("public.html", RedirectView.as_view(url="/public/"), name="public-index-html"),
     path("archive/", RedirectView.as_view(url="/")),
