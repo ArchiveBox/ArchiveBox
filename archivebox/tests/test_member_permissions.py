@@ -95,3 +95,87 @@ def test_member_add_uses_only_public_personas(member, library):
     assert response.status_code == 302 and response.url == crawl.admin_change_url
     assert crawl.permissions == "private" and crawl.persona == reader
     assert crawl.config.get("TIMEOUT") != 98
+
+
+def test_public_library_has_no_management_routes(member, library):
+    own = capture(member, "https://www.djangoproject.com/start/")
+    grant(member, "core.view_snapshot", "core.change_snapshot", "core.delete_snapshot")
+    html = library.get("/public/").content
+    assert b">Manage</a>" not in html
+    assert b"/public/snapshot/" not in html
+    assert library.get("/public/organizations/").status_code == 404
+    assert library.post("/public/organizations/", {"name": "history"}).status_code == 404
+    for path in (f"/public/snapshot/{own.pk}/", f"/public/folder/{own.pk}/"):
+        # ArchiveBox's username/domain catch-all still resolves these paths as replay URLs.
+        assert library.get(path).resolver_match.url_name == "snapshot-path-nodate"
+        assert library.post(path, {"action": "delete"}).resolver_match.url_name == "snapshot-path-nodate"
+    for path in ("change", "delete", "set-permissions"):
+        url = f"/admin/core/snapshot/{own.pk}/{path}/"
+        result = library.post(url, {"permissions": "public"})
+        assert result.status_code == 302 and "/admin/login/" in result.url
+    own.refresh_from_db()
+    assert own.permissions == "private" and own.status != Snapshot.DELETING_STATE
+
+
+def test_staff_owner_edits_and_queues_deletion_in_admin(member, library):
+    member.is_staff = True
+    member.save(update_fields=["is_staff"])
+    grant(member, "core.view_snapshot", "core.change_snapshot", "core.delete_snapshot", "crawls.view_crawl")
+    own = capture(member, "https://docs.djangoproject.com/en/6.0/topics/auth/default/")
+    url = "/admin/core/snapshot/"
+    response = library.post(
+        f"{url}{own.pk}/change/",
+        {
+            "url": own.url,
+            "title": "Django authentication",
+            "permissions_config": "private",
+            "status": own.status,
+            "retry_at": "",
+            "bookmarked_at_0": own.bookmarked_at.date().isoformat(),
+            "bookmarked_at_1": own.bookmarked_at.time().isoformat(),
+            "crawl": str(own.crawl_id),
+            "config": '{"PERMISSIONS": "private"}',
+            "_save": "Save",
+        },
+    )
+    assert response.status_code == 302, response.context and response.context["adminform"].form.errors
+    own.refresh_from_db()
+    assert own.title == "Django authentication"
+    selection = {"action": "delete_selected", "_selected_action": str(own.pk)}
+    assert library.post(url, selection).status_code == 200
+    own.refresh_from_db()
+    assert own.status != Snapshot.DELETING_STATE
+    assert library.post(url, {**selection, "post": "yes"}).status_code == 302
+    own.refresh_from_db()
+    assert own.status == Snapshot.DELETING_STATE
+
+
+def test_staff_permissions_keep_persona_and_machine_writes_with_superusers(member, admin_user):
+    from archivebox.machine.models import Machine
+    from archivebox.personas.models import Persona
+
+    editor = Client(HTTP_HOST=ADMIN_TEST_HOST)
+    member.is_staff = True
+    member.save(update_fields=["is_staff"])
+    grant(member, "core.view_snapshot", "personas.add_persona", "machine.change_machine")
+    assert editor.login(username=member.username, password="archive-login-392")
+    assert editor.get("/admin/").status_code == 200
+    own = capture(member, "https://docs.djangoproject.com/en/6.0/topics/auth/default/")
+    url = f"/admin/core/snapshot/{own.pk}/set-permissions/"
+    assert editor.post(url, {"permissions": "unlisted"}).status_code == 403
+    grant(member, "core.change_snapshot")
+    assert editor.post(url, {"permissions": "unlisted"}).json()["permissions"] == "unlisted"
+    own.refresh_from_db()
+    assert own.permissions == "unlisted"
+    assert editor.post("/admin/personas/persona/add/", {"name": "Work"}).status_code == 403
+    assert not Persona.objects.filter(name="Work").exists()
+    machine = Machine.current()
+    config = machine.config
+    assert editor.post(f"/admin/machine/machine/{machine.pk}/change/", {"config": "{}"}).status_code == 403
+    machine.refresh_from_db()
+    assert machine.config == config
+    member.is_staff = False
+    member.save(update_fields=["is_staff"])
+    assert "/admin/login/" in editor.post(url, {"permissions": "public"}).url
+    own.refresh_from_db()
+    assert own.permissions == "unlisted"

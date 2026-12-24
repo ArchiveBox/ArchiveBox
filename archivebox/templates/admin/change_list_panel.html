@@ -37,7 +37,12 @@
       {% endif %}
 
       {% partialdef changelist_results %}
-      {% if action_form and actions_on_top and cl.show_admin_actions %}{% admin_actions %}{% endif %}
+      {% if action_form and actions_on_top and cl.show_admin_actions %}
+        {% admin_actions %}
+      {% elif not action_form and cl.opts.model_name == "snapshot" and not embedded_changelist %}
+        {# Django omits the action form for view-only staff. The mobile filter menu still needs the count. #}
+        <div class="actions actions-top"><div class="actions-left">{% include "admin/action_summary.html" %}</div></div>
+      {% endif %}
       {% if cl.opts.model_name == "snapshot" and not embedded_changelist and not cl.defer_viewer %}<span id="snapshot-library-toolbar-ready" class="snapshot-library-toolbar-ready" hidden></span>{% endif %}
       {% if cl.opts.model_name == "snapshot" and not embedded_changelist and not cl.result_count and not cl.show_search_index_hint and not cl.snapshot_view_plugin %}
         <div class="results library-empty"><h2>No snapshots here yet</h2><p>Adjust your search or <a href="{{ cl.clear_all_filters_qs }}">clear filters</a>.</p><a href="{% url 'admin:core_snapshot_changelist' %}">Browse all snapshots →</a></div>

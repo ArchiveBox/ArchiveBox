@@ -4853,3 +4853,68 @@ body.model-tag.change-list #content #changelist #toolbar .changelist-toolbar-row
         }
     }
 }
+
+#content .permission-list {
+    width: 100%;
+    max-width: 680px;
+    min-width: 0;
+    container-type: inline-size;
+    font: 500 13px/1.35 var(--font-family-primary);
+    color: #26364c;
+}
+#content .permission-list input[type=search] {
+    box-sizing: border-box;
+    width: 100%;
+    margin: 0 0 10px;
+    padding: 6px 10px;
+    height: 34px;
+    font-size: 13px;
+    border: 1px solid #d8e0e9;
+    border-radius: 8px;
+}
+#content .permission-list .permission-row:not([hidden]) {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    align-items: center;
+    padding: 10px 0;
+    border-bottom: 1px solid #e8edf3;
+}
+#content .permission-list .permission-row:last-child { border: 0; }
+#content .permission-model { font-weight: 600; overflow-wrap: anywhere; }
+#content .permission-model small { display: block; color: #61738b; font-size: 11px; font-weight: 400; }
+#content .permission-actions { display: flex; flex-wrap: wrap; gap: 4px; flex-shrink: 0; }
+#content form .permission-list .permission-actions label {
+    position: relative;
+    display: block;
+    width: auto;
+    margin: 0;
+    padding: 0;
+    cursor: pointer;
+}
+#content .permission-actions input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+#content .permission-actions span {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    min-width: 72px;
+    padding: 0 6px;
+    height: 32px;
+    border: 1px solid #d7e0eb;
+    border-radius: 8px;
+    background: white;
+    color: #42536a;
+    font: 500 12px/1 var(--font-family-primary);
+}
+#content .permission-actions svg { display: none; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; margin-right: 3px; }
+#content .permission-actions input:hover + span { border-color: #9e5470; }
+#content .permission-actions input:checked + span { background: #f9edf1; border-color: #e4bdcc; color: #851e46; font-weight: 600; }
+#content .permission-actions input:checked + span svg { display: block; }
+#content .permission-actions input:focus-visible + span { outline: 2px solid #862447; outline-offset: 1px; }
+@container (max-width: 450px) {
+    #content .permission-list .permission-row:not([hidden]) { align-items: stretch; flex-direction: column; }
+    #content .permission-actions { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    #content .permission-actions span { min-width: 0; padding: 0 2px; height: 36px; }
+    #content .permission-model small { display: inline; margin-left: 8px; }
+}

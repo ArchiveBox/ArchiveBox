@@ -928,7 +928,7 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
                 "dropdown": True,
                 "post_url": reverse("admin:core_snapshot_changelist"),
                 "items": [
-                    {"label": "Snapshot Again", "action": "resnapshot_snapshot"},
+                    *([{"label": "Snapshot Again", "action": "resnapshot_snapshot"}] if self.has_add_permission(request) else []),
                     {
                         "label": "Retry Failed Extractors",
                         "post_url": reverse("admin:core_snapshot_redo_failed", args=[obj.pk]),
@@ -1465,6 +1465,8 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
             return HttpResponseBadRequest("Invalid permissions value")
 
         snapshot = get_object_or_404(Snapshot, pk=object_id)
+        if not self.has_change_permission(request, snapshot):
+            raise PermissionDenied
         config = dict(snapshot.config or {})
         config["PERMISSIONS"] = permissions
 
@@ -1479,7 +1481,7 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
         icon, label, fg, bg = SNAPSHOT_PERMISSION_META[permissions]
         return JsonResponse({"permissions": permissions, "icon": icon, "label": label, "fg": fg, "bg": bg})
 
-    @admin.action(description="Permissions ▾")
+    @admin.action(description="Permissions ▾", permissions=["change"])
     def set_snapshot_permissions(self, request, queryset):
         permissions = (request.POST.get("permissions") or "").strip().lower()
         if permissions not in dict(PERMISSIONS_CHOICES):
@@ -2202,6 +2204,7 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
 
     @admin.action(
         description="🔁 Redo Failed",
+        permissions=["change"],
     )
     def update_snapshots(self, request, queryset):
         queued = sum(snapshot.retry_failed_archiveresults() for snapshot in queryset)
@@ -2277,6 +2280,7 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
 
     @admin.action(
         description="🆕 Archive Now",
+        permissions=["add"],
     )
     def resnapshot_snapshot(self, request, queryset):
         snapshots = list(queryset)
@@ -2310,6 +2314,7 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
 
     @admin.action(
         description="🔄 Redo",
+        permissions=["change"],
     )
     def overwrite_snapshots(self, request, queryset):
         queued = sum(snapshot.archive(overwrite=True) for snapshot in queryset)
@@ -2438,6 +2443,7 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
 
     @admin.action(
         description="+",
+        permissions=["change"],
     )
     def add_tags(self, request, queryset):
         from archivebox.api.webhook_events import snapshot_tag_rules
@@ -2483,6 +2489,7 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
 
     @admin.action(
         description="–",
+        permissions=["change"],
     )
     def remove_tags(self, request, queryset):
         from archivebox.api.webhook_membership import track_membership

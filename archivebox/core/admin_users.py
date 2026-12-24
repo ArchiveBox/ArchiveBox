@@ -18,6 +18,7 @@ from django.urls import reverse
 
 from archivebox.core.routes_util import build_snapshot_export_urls
 from archivebox.workers.archive_jobs import enqueue_archive_user_delete
+from archivebox.core.widgets import PermissionWidget
 
 
 class CustomUserAdmin(UserAdmin):
@@ -31,9 +32,27 @@ class CustomUserAdmin(UserAdmin):
     add_fieldsets = UserAdmin.add_fieldsets
 
     # Extend fieldsets for change form only (not user creation)
-    fieldsets = [*(UserAdmin.fieldsets or ()), ("Data", {"fields": readonly_fields})]
+    fieldsets = [
+        (title, {**options, "fields": tuple(field for field in options["fields"] if field != "groups")})
+        for title, options in UserAdmin.fieldsets
+    ] + [("Data", {"fields": readonly_fields})]
+    filter_horizontal = ()
 
     actions = ("delete_selected",)
+
+    def formfield_for_manytomany(self, db_field, request, **kwargs):
+        if db_field.name == "user_permissions":
+            kwargs["widget"] = PermissionWidget
+            kwargs["queryset"] = db_field.remote_field.model.objects.exclude(content_type__app_label="auth", content_type__model="group")
+        return super().formfield_for_manytomany(db_field, request, **kwargs)
+
+    # The Django account editor includes staff status and permission assignments.
+    def has_change_permission(self, request, obj=None):
+        return request.user.is_superuser
+
+    def has_add_permission(self, request):
+        return request.user.is_superuser
+
     delete_confirmation_template = "admin/auth/user/queue_deletion_confirmation.html"
     delete_selected_confirmation_template = "admin/auth/user/queue_bulk_deletion_confirmation.html"
 

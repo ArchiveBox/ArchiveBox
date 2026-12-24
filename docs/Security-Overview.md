@@ -15,6 +15,12 @@ Public library | Setup | Add URLs
 --- | --- | ---
 [![Public library](screenshots/permissions/public-library-mobile.png)](screenshots/permissions/public-library-desktop.png) | [![Setup](screenshots/permissions/setup-mobile.png)](screenshots/permissions/setup-desktop.png) | [![Add URLs](screenshots/permissions/add-urls-mobile.png)](screenshots/permissions/add-urls-desktop.png)
 
+**Admin → Users** assigns View, Add, Change and Delete per model. Staff with Add Crawl can save URLs using a public Persona.
+
+User permissions | Snapshot list | Snapshot detail
+--- | --- | ---
+[![User permissions](screenshots/permissions/user-permissions-mobile.png)](screenshots/permissions/user-permissions-desktop.png) | [![Snapshot list](screenshots/permissions/snapshot-list-mobile.png)](screenshots/permissions/snapshot-list-desktop.png) | [![Snapshot detail](screenshots/permissions/snapshot-detail-mobile.png)](screenshots/permissions/snapshot-detail-desktop.png)
+
 <br/>
 
 ## ArchiveBox Use-Cases
