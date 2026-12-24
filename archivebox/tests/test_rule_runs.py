@@ -85,8 +85,13 @@ def test_plugin_rule_ownership(editor):
     response = editor.get(BASE + "data/", HTTP_HOST=HOST)
     assert response.status_code == 200
     owners = {row["id"]: row["plugin"] for row in response.json()["hooks"]}
-    assert owners[str(custom.pk)] is None
-    assert owners[str(rule.pk)] == ("github" if "github" in apps else None)
+    assert custom.plugin is None and owners[str(custom.pk)] is None
+    assert rule.plugin == owners[str(rule.pk)] == ("github" if "github" in apps else None)
+    page = editor.get(BASE, HTTP_HOST=HOST).content.decode()
+    assert 'id="sort-plugin"' in page
+    for plugin in set(owners.values()) - {None}:
+        assert f'href="https://plugins.archivebox.io/#{plugin}"' in page
+        assert f"abx-output-icon--{plugin}" in page
     assert sorted(owner for owner in owners.values() if owner) == sorted(
         plugin for plugin in ("github", "github", "papersdl", "papersdl", "twocaptcha", "twocaptcha", "twocaptcha") if plugin in apps
     )

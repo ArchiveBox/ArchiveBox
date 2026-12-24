@@ -78,6 +78,13 @@ class Rule(WebhookBase, ModelWithHealthStats):
         constraints = []
 
     @property
+    def plugin(self) -> str | None:
+        """The installed plugin that supplied this rule, even after a rename."""
+        from archivebox.plugins.discovery import get_rule_plugins
+
+        return get_rule_plugins().get(self.pk)
+
+    @property
     def query(self):
         if self.actions and self.actions[0]["type"] == "search":
             return self.actions[0]["query"]

@@ -157,6 +157,15 @@
         ($("filter").value === "all" ||
           h.actions.some((a) => a.type === "http_request")),
     );
+    // Sort the filtered copy so clearing the sort restores the original
+    // rule order. Unowned rows stay last in either direction.
+    const order = $("sort-plugin").closest("th").ariaSort;
+    if (order !== "none") {
+      visible.sort((a, b) => {
+        if (!a.plugin || !b.plugin) return Number(!!b.plugin) - Number(!!a.plugin);
+        return a.plugin.localeCompare(b.plugin) * (order === "ascending" ? 1 : -1);
+      });
+    }
     $("hook-rows").innerHTML = visible
       .map((h) => {
         const e = eventOf(h),
@@ -177,7 +186,9 @@
             : tag || relationship
               ? icons("plus") + esc(tag || relationship.name)
               : ""
-        }${h.plugin ? `<span class="badge" title="Plugin">${esc(h.plugin)}</span>` : ""}</span></td><td class="event-cell">${esc(e.label)}</td><td class="delivery-column delivery">${
+        }</span></td><td class="plugin-column">${
+          h.plugin ? $("rule-plugin-" + h.plugin).innerHTML : ""
+        }</td><td class="event-cell">${esc(e.label)}</td><td class="delivery-column delivery">${
           h.actions.length
         } action${h.actions.length === 1 ? "" : "s"}${
           h.actions.some((a) => a.type === "http_request") ? " · HTTP" : ""
@@ -519,6 +530,7 @@
     )
     .join("");
   $("hook-rows").onclick = async (e) => {
+    if (e.target.closest("a")) return;
     const toggle = e.target.closest(".row-switch");
     if (toggle) {
       const h = hooks.find((h) => h.id === toggle.dataset.id);
@@ -538,6 +550,11 @@
     }
     const row = e.target.closest("tr[data-id]");
     if (row) openEditor(row.dataset.id);
+  };
+  $("sort-plugin").onclick = (event) => {
+    const column = event.currentTarget.closest("th");
+    column.ariaSort = { none: "ascending", ascending: "descending", descending: "none" }[column.ariaSort];
+    renderList();
   };
   $("search").oninput = renderList;
   $("filter").onchange = renderList;

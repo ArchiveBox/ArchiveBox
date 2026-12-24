@@ -18,6 +18,7 @@ from archivebox.core.admin_site import archivebox_admin
 from archivebox.core.models import Folder, Tag
 from archivebox.core.widgets import TagEditorWidget
 from archivebox.plugins.discovery import get_plugin_catalog, get_rule_plugins
+from archivebox.plugins.documentation import get_plugin_documentation
 
 from . import rule_runs
 from .models import Rule
@@ -58,8 +59,7 @@ def webhook_data(hook, tag_names=None):
     return {
         "id": str(hook.pk),
         "name": hook.name,
-        # A rename keeps the original owner. A copy gets its own UUID.
-        "plugin": get_rule_plugins().get(hook.pk),
+        "plugin": hook.plugin,
         "ref": hook.ref,
         "signal": hook.signal,
         "updated": hook.updated.isoformat(),
@@ -110,7 +110,12 @@ def index(request):
     return render(
         request,
         "api/webhooks.html",
-        {**archivebox_admin.each_context(request), "title": "Rules", "webhook_editor": editor_data()},
+        {
+            **archivebox_admin.each_context(request),
+            "title": "Rules",
+            "webhook_editor": editor_data(),
+            "rule_plugins": {name: get_plugin_documentation(name)["docs_url"] for name in set(get_rule_plugins().values())},
+        },
     )
 
 
