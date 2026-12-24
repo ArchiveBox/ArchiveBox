@@ -124,7 +124,7 @@
     }
     importURLs.addEventListener('click', () => showImport(true));
     savePages.addEventListener('click', () => showImport(false));
-    document.getElementById('follow-links').addEventListener('click', () => {
+    document.getElementById('crawl-follow-links').addEventListener('click', () => {
         showImport(false);
         if (wholeDomain.ariaPressed === 'true') {
             crawlLimits.open = true;

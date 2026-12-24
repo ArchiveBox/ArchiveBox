@@ -156,7 +156,8 @@
   </a>
   <hr>
   {% if bulk_import %}
-  <button type="button" id="follow-links" aria-controls="crawl-fields">
+  {# Fanboy's social filters hide the unqualified follow-links ID. #}
+  <button type="button" id="crawl-follow-links" aria-controls="crawl-fields">
     <svg class="folder-menu-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8v4m-7 4v-4h14v4"/><rect x="9" y="3" width="6" height="5" rx="1"/><rect x="2" y="16" width="6" height="5" rx="1"/><rect x="16" y="16" width="6" height="5" rx="1"/></svg>
     <span class="folder-menu-label">Follow links from a starting page</span>
   </button>
