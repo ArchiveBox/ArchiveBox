@@ -1,5 +1,3 @@
-import secrets
-
 import pytest
 from django.contrib.auth.models import Permission, User
 from django.test import Client
@@ -96,29 +94,55 @@ def test_member_add_uses_only_public_personas(member, library):
     assert crawl.config.get("TIMEOUT") != 98
 
 
-def test_member_snapshot_edits_require_ownership_and_each_grant(member, library, admin_user):
+def test_public_library_has_no_management_routes(member, library):
     own = capture(member, "https://www.djangoproject.com/start/")
-    other = capture(admin_user, "https://www.djangoproject.com/start/", "public")
-    url = f"/public/snapshot/{own.pk}/"
-    other_url = f"/public/snapshot/{other.pk}/"
-    grant(member, "core.view_snapshot")
-    data = {"title": "Django introduction", "permissions": "unlisted", "action": "save"}
-    assert library.post(url, data).status_code == 403
+    grant(member, "core.view_snapshot", "core.change_snapshot", "core.delete_snapshot")
+    html = library.get("/public/").content
+    assert b">Manage</a>" not in html
+    assert b"/public/snapshot/" not in html
+    assert library.get("/public/organizations/").status_code == 404
+    assert library.post("/public/organizations/", {"name": "history"}).status_code == 404
+    for path in (f"/public/snapshot/{own.pk}/", f"/public/folder/{own.pk}/"):
+        # ArchiveBox's username/domain catch-all still resolves these paths as replay URLs.
+        assert library.get(path).resolver_match.url_name == "snapshot-path-nodate"
+        assert library.post(path, {"action": "delete"}).resolver_match.url_name == "snapshot-path-nodate"
+    for path in ("change", "delete", "set-permissions"):
+        url = f"/admin/core/snapshot/{own.pk}/{path}/"
+        result = library.post(url, {"permissions": "public"})
+        assert result.status_code == 302 and "/admin/login/" in result.url
+    own.refresh_from_db()
+    assert own.permissions == "private" and own.status != Snapshot.DELETING_STATE
+
+
+def test_staff_permissions_keep_persona_and_machine_writes_with_superusers(member, admin_user):
+    from archivebox.machine.models import Machine
+    from archivebox.personas.models import Persona
+
+    editor = Client(HTTP_HOST=ADMIN_TEST_HOST)
+    member.is_staff = True
+    member.save(update_fields=["is_staff"])
+    grant(member, "core.view_snapshot", "personas.add_persona", "machine.change_machine")
+    assert editor.login(username=member.username, password="archive-login-392")
+    assert editor.get("/admin/").status_code == 200
+    own = capture(member, "https://docs.djangoproject.com/en/6.0/topics/auth/default/")
+    url = f"/admin/core/snapshot/{own.pk}/set-permissions/"
+    assert editor.post(url, {"permissions": "unlisted"}).status_code == 403
     grant(member, "core.change_snapshot")
-    assert url.encode() in library.get("/public/").content
-    assert library.get(url).status_code == 200
-    assert library.post(other_url, data).status_code == 404
-    assert library.post(url, data).status_code == 302
+    assert editor.post(url, {"permissions": "unlisted"}).json()["permissions"] == "unlisted"
     own.refresh_from_db()
-    assert own.title == data["title"] and own.permissions == "unlisted"
-    assert library.post(url, {"action": "delete"}).status_code == 403
-    grant(member, "core.delete_snapshot")
-    assert library.post(other_url, {"action": "delete"}).status_code == 404
-    assert library.post(url, {"action": "delete"}).status_code == 302
+    assert own.permissions == "unlisted"
+    assert editor.post("/admin/personas/persona/add/", {"name": "Work"}).status_code == 403
+    assert not Persona.objects.filter(name="Work").exists()
+    machine = Machine.current()
+    config = machine.config
+    assert editor.post(f"/admin/machine/machine/{machine.pk}/change/", {"config": "{}"}).status_code == 403
+    machine.refresh_from_db()
+    assert machine.config == config
+    member.is_staff = False
+    member.save(update_fields=["is_staff"])
+    assert "/admin/login/" in editor.post(url, {"permissions": "public"}).url
     own.refresh_from_db()
-    other.refresh_from_db()
-    assert own.status == Snapshot.DELETING_STATE
-    assert other.status != Snapshot.DELETING_STATE and other.permissions == "public"
+    assert own.permissions == "unlisted"
 
 
 def test_invitation_is_single_use_and_limited_to_passwordless_members(admin_client, member, admin_user):
@@ -185,31 +209,46 @@ def test_restricted_keys_intersect_grants_and_ownership(member, admin_user):
     assert client.get("/api/v1/core/snapshots/export/jsonl").status_code == 401
 
 
-def test_sharing_changes_read_scope_without_transferring_ownership(member, library):
+def test_sharing_changes_read_scope_without_transferring_ownership(member, library, admin_user, admin_client):
     from django.contrib.auth.models import Group
 
-    password = secrets.token_urlsafe(24)
-    owner = User.objects.create_user("grace", password=password)
-    grant(owner, "core.view_snapshot", "core.change_snapshot")
     team = Group.objects.create(name="Historians")
-    team.permissions.add(*owner.user_permissions.all())
-    team.user_set.add(owner, member)
-    own = capture(owner, "https://www.computerhistory.org/")
-    url = f"/public/snapshot/{own.pk}/"
-    editor = Client(HTTP_HOST=ADMIN_TEST_HOST)
-    assert editor.login(username=owner.username, password=password)
-    data = {"permissions": "private", "action": "save", "shared_with": member.username, "shared_with_groups": [team.pk]}
-    assert editor.post(url, data).status_code == 302
+    grant(member, "core.view_snapshot")
+    team.user_set.add(member)
+    own = capture(admin_user, "https://www.computerhistory.org/")
+
+    def share(users, groups):
+        response = admin_client.post(
+            f"/admin/core/snapshot/{own.pk}/change/",
+            {
+                "url": own.url,
+                "title": "Computer History Museum",
+                "permissions_config": "private",
+                "status": own.status,
+                "config": '{"PERMISSIONS": "private"}',
+                "bookmarked_at_0": own.bookmarked_at.date().isoformat(),
+                "bookmarked_at_1": own.bookmarked_at.time().isoformat(),
+                "crawl": str(own.crawl_id),
+                "shared_with": users,
+                "shared_with_groups": groups,
+                "_save": "Save",
+            },
+            HTTP_HOST=ADMIN_TEST_HOST,
+        )
+        assert response.status_code == 302, response.context and response.context["adminform"].form.errors
+        own.refresh_from_db()
+        assert own.title == "Computer History Museum" and own.permissions == "private"
+
+    share([member.pk], [team.pk])
     assert library.get("/public/").context["object_list"] == [own]
-    assert library.post(url, data).status_code == 404
     auth = "/admin/core/snapshot/replay-auth/"
     assert library.get(auth, {"snapshot": own.pk}).status_code == 302
-    assert editor.post(url, {**data, "shared_with": ""}).status_code == 302
+    share([], [team.pk])
     assert library.get(auth, {"snapshot": own.pk}).status_code == 302
-    grant(member, "core.view_snapshot")
     team.user_set.remove(member)
     assert library.get(auth, {"snapshot": own.pk}).status_code == 404
     assert not library.get("/public/").context["object_list"]
-    assert editor.post(url, {**data, "shared_with_groups": []}).status_code == 302
+    share([member.pk], [])
     assert library.get(auth, {"snapshot": own.pk}).status_code == 302
     assert not own.shared_with_groups.exists()
+    assert own.created_by == admin_user
