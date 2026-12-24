@@ -98,7 +98,7 @@ main h1, main h2 {
 }
 main h2 { font-size: clamp(52px,5.5vw,80px); line-height: 1; text-wrap: balance }
 main h3 { margin: 0 0 .5em; font: 500 clamp(22px,1.8vw,28px)/1.14 "Helvetica Neue", Helvetica, Arial, sans-serif; letter-spacing: -.028em; text-wrap: balance }
-main b { font-weight: inherit; color: var(--abx-accent) }
+main :is(h1, h2) b { font-weight: inherit; color: var(--abx-accent) }
 main p { color: #51473e; font-size: clamp(16px,1.2vw,18px); line-height: 1.54; text-wrap: pretty }
 main p a, .outputs a { display: inline; color: var(--ink); text-decoration: underline; text-underline-offset: .2em; text-decoration-color: #9d8672 }
 .copy p { max-width: 31em; font-size: clamp(17px,1.36vw,20px) }
