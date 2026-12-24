@@ -61,7 +61,8 @@ DEFAULTS = dict(
 
 def create_rule(apps, schema_editor):
     rules = apps.get_model("api", "Rule").objects.using(schema_editor.connection.alias)
-    # Respect renamed fixtures and independent rules with the same display name.
+    # Upgrades and fresh installs both get this rule once. Respect renamed
+    # fixtures and same-name rules here, and leave later deletions alone.
     if not rules.filter(pk=PK).exists():
         rules.get_or_create(name=NAME, defaults={"pk": PK, **DEFAULTS})
 

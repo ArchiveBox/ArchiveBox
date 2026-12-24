@@ -144,6 +144,68 @@ def test_social_media_folder(admin_client, crawl):
     assert page.context["cl"].result_list == [snapshot]
 
 
+@pytest.mark.django_db(transaction=True)
+def test_defaults_upgrade_populated_collection(initialized_archive):
+    from django.db import connection
+    from django.db.migrations.executor import MigrationExecutor
+
+    from archivebox.api.models import Rule
+    from archivebox.personas.models import Persona
+    from archivebox.tests.test_orm_helpers import use_archivebox_db
+
+    with use_archivebox_db(initialized_archive):
+        # Exercise the actual upgrade path with data present before the first
+        # fixture migration, including a folder that owns an existing snapshot.
+        expected_rules = set(Rule.objects.values_list("name", flat=True))
+        expected_media = list(Folder.objects.filter(parent__name="🗂️ Media Types").values_list("name", "rules"))
+        MigrationExecutor(connection).migrate([("core", "0068_repair_snapshot_tag_id"), ("personas", "0004_hydrate_persona_permissions")])
+        Folder.objects.all().delete()
+        Persona.objects.filter(name="Anonymous").delete()
+        assert not Rule.objects.exists()
+        saved = Folder.objects.create(name="Sizes", position=8)
+        crawl = Crawl.objects.create(urls="https://news.ycombinator.com/")
+        snapshot = Snapshot.objects.create(url=crawl.urls, crawl=crawl, folder=saved)
+        executor = MigrationExecutor(connection)
+        executor.migrate(executor.loader.graph.leaf_nodes())
+
+        assert Snapshot.objects.get(pk=snapshot.pk).folder_id == saved.pk
+        assert Folder.objects.get(pk=saved.pk).position == 8
+        assert list(Folder.objects.filter(parent__name="🗂️ Media Types").values_list("name", "rules")) == expected_media
+        assert not saved.children.exists()
+        assert Folder.objects.filter(parent__name="Sizes (smart)").count() == 5
+        assert Folder.objects.filter(parent__name="Years").count() == 5
+        assert Folder.objects.get(name="⭐️ Favorites").rules["value"] == "⭐"
+        assert set(Rule.objects.filter(enabled=True).values_list("name", flat=True)) == expected_rules
+        assert Tag.objects.get(name="depth=1")
+        assert Persona.objects.get(name="Anonymous").config["URL_DENYLIST"].startswith("preset:login\n")
+
+
+@pytest.mark.django_db(transaction=True)
+def test_upgrade_after_original_smart_folder_migration(initialized_archive):
+    from django.db import connection
+    from django.db.migrations.executor import MigrationExecutor
+
+    from archivebox.tests.test_orm_helpers import use_archivebox_db
+
+    with use_archivebox_db(initialized_archive):
+        MigrationExecutor(connection).migrate([("core", "0069_default_smart_folders")])
+        media = Folder.objects.get(name="🗂️ Media Types")
+        media.rules["limit"] = 50
+        media.save()
+        media.children.exclude(name="🎵 Music").delete()
+        music = media.children.get()
+        music.rules = {"query": "domain:*.bandcamp.com"}
+        music.position = 42
+        music.save()
+        before = list(Folder.objects.values())
+        executor = MigrationExecutor(connection)
+        executor.migrate(executor.loader.graph.leaf_nodes())
+        assert media.children.get(name="💬 Social Media").rules["viewer"] == "sociallist"
+        assert media.children.count() == 9
+        assert not Folder.objects.filter(name="🗂️ Media Types (smart)").exists()
+        assert list(Folder.objects.filter(pk__in=[row["id"] for row in before]).values()) == before
+
+
 def test_init_preserves_deleted_and_edited_folders(initialized_archive):
     def run(*args):
         return run_archivebox_cmd(list(args), cwd=initialized_archive, check=True).stdout

@@ -1,4 +1,4 @@
-"""Seed the sidebar once, while a new collection still has only Inbox."""
+"""Install editable smart folders once for new and existing collections."""
 
 from django.db import migrations
 from django.utils import timezone
@@ -35,14 +35,14 @@ def create_default_folders(apps, schema_editor):
     alias = schema_editor.connection.alias
     Folder = apps.get_model("core", "Folder")
     folders = Folder.objects.using(alias)
-    # Folders are collection-wide. Do not add anything on login or disturb
-    # an existing archive, including one whose owner removed or renamed Inbox.
-    if apps.get_model("core", "Snapshot").objects.using(alias).exists():
-        return
-    if list(folders.values_list("name", flat=True)[:2]) != ["📥 Inbox"]:
-        return
-
-    folders.create(name="⭐️ Favorites", position=1, rules={"field": "tags__name", "lookup": "icontains", "value": "⭐"})
+    # All collections get the fixtures on upgrade, regardless of their contents.
+    # Match by path and set defaults only on insert. Neither startup nor login
+    # should undo an owner's later edits, reordering or deletions.
+    folders.get_or_create(
+        parent=None,
+        name="⭐️ Favorites",
+        defaults={"position": 1, "rules": {"field": "tags__name", "lookup": "icontains", "value": "⭐"}},
+    )
 
     def viewer_rules(viewer, fallback):
         from archivebox.plugins.discovery import get_snapshot_list_views
@@ -52,8 +52,24 @@ def create_default_folders(apps, schema_editor):
         return {"viewer": viewer} if viewer in get_snapshot_list_views() else {"viewer": viewer, "query": fallback}
 
     def group(name, position, children):
-        parent = folders.create(name=name, position=position, rules={"field": "folder", "lookup": "in_children", "value": "self"})
-        folders.bulk_create([Folder(parent=parent, position=i, name=label, rules=rules) for i, (label, rules) in enumerate(children)])
+        container = {"field": "folder", "lookup": "in_children", "value": "self"}
+        # A manual folder can own captures. Giving it children would change
+        # its meaning, so follow the Inbox migration's naming convention.
+        for label in (name, f"{name} (smart)"):
+            parent, _ = folders.get_or_create(parent=None, name=label, defaults={"position": position, "rules": container})
+            # A container can also have its own viewer, order or limit.
+            if parent.rules and all(parent.rules.get(key) == value for key, value in container.items()):
+                break
+        else:
+            return
+        existing = set(folders.filter(parent=parent, name__in=[label for label, _ in children]).values_list("name", flat=True))
+        folders.bulk_create(
+            [
+                Folder(parent=parent, position=i, name=label, rules=rules)
+                for i, (label, rules) in enumerate(children)
+                if label not in existing
+            ],
+        )
 
     group(
         "🗂️ Media Types",
@@ -102,6 +118,12 @@ def create_default_folders(apps, schema_editor):
     )
     year = timezone.now().year
     group("Years", 4, [(str(y), {"query": f"bookmarked:{y}"}) for y in range(year, year - 5, -1)])
+
+    if schema_editor.connection.vendor == "sqlite":
+        # Only Folder rows can acquire new foreign keys. A collection-wide
+        # check would scan every capture and result while holding the writer.
+        schema_editor.connection.check_constraints(table_names=[Folder._meta.db_table])
+        schema_editor.checked_foreign_keys = True
 
 
 class Migration(migrations.Migration):

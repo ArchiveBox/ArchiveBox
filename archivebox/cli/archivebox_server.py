@@ -296,9 +296,10 @@ def server(
 
     from archivebox.personas.models import Persona
 
-    # Older collections deferred this until /add/. Reconcile before serving any
-    # requests, and report ambiguous profile names before Chrome can use them.
-    Persona.get_or_create_default().ensure_dirs()
+    # Validate local profile paths before Chrome uses them. Startup must not
+    # recreate a fixture the owner removed after the migration.
+    if persona := Persona.find_named("Default"):
+        persona.ensure_dirs()
 
     if not User.objects.filter(is_superuser=True).exclude(username="system").exists():
         from archivebox.core.routes_util import build_admin_url

@@ -21,6 +21,8 @@ RULES = {
 
 
 def create_rules(apps, schema_editor, *, reverse=False):
+    # Apply once to every collection. Only insert missing rules here, since
+    # recreating them at startup would undo the owner's discovery settings.
     rules = apps.get_model("api", "Rule").objects.using(schema_editor.connection.alias)
     for label, pattern in RULES.items():
         name = f"🚫 Exclude-{label}"
