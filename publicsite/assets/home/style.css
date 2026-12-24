@@ -128,10 +128,9 @@ figure { position: relative }
 
 #snapshots {
   padding-block: 40px;
-  grid-template-columns: min(18vw,235px) 1fr;
+  grid-template-columns: 1fr min(18vw,235px);
   background: #e6f1ec;
 }
-#snapshots figure { grid-area: 1/1 }
 #snapshots p { max-width: 44em }
 #snapshots h2 { font-size: min(5vw,72px) }
 #top .copy p { font-size: clamp(16px,1.26vw,18px) }
@@ -302,7 +301,7 @@ figure { position: relative }
    heading leaves too little room for it above the description. */
 @media (max-width: 599px) {
   #snapshots { position: relative; grid-template-columns: 1fr; padding-block: 30px }
-  #snapshots figure { position: absolute; width: min(24vw,112px); inset-inline-end: var(--gutter); top: 0 }
+  #snapshots figure { position: absolute; width: min(24vw,112px); inset-inline-end: var(--gutter); top: 30px }
   #snapshots h2 { max-width: 70%; font-size: min(11.5vw,58px) }
 }
 @media (max-width: 480px) {
