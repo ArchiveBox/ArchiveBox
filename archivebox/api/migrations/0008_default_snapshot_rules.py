@@ -6,6 +6,8 @@ from django.db import migrations
 
 
 def create_rules(apps, schema_editor, *, reverse=False):
+    # Existing archives need the same rules as new ones. Seed in a migration
+    # so later edits, disabling and deletion survive every init and restart.
     db = schema_editor.connection.alias
     rules = apps.get_model("api", "Rule").objects.using(db)
     tags = apps.get_model("core", "Tag").objects.using(db)

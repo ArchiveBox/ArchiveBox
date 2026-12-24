@@ -3,6 +3,8 @@ from archivebox.uuid_compat import uuid7
 
 
 def create_inbox(apps, schema_editor):
+    # Every collection needs Inbox at upgrade time. Creating it in a data
+    # migration lets the owner rename or remove it without startup undoing it.
     Folder = apps.get_model("core", "Folder")
     name = "📥 Inbox"
     if Folder.objects.filter(parent=None, name=name).exists():

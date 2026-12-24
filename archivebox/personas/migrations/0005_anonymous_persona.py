@@ -5,6 +5,7 @@ from django.db import migrations
 
 def create_anonymous_persona(apps, schema_editor):
     personas = apps.get_model("personas", "Persona").objects.using(schema_editor.connection.alias)
+    # Seed once for every collection so deleting Anonymous survives restarts.
     # Different spellings can share a browser profile on disk. Keep the owner's
     # existing Persona and its permissions, even when the spelling differs.
     if not personas.filter(name__iexact="Anonymous").exists():
