@@ -360,7 +360,7 @@ archivebox = "archivebox.cli:main"
 
 
 [project.urls]
-Homepage = "https://github.com/ArchiveBox/ArchiveBox"
+Homepage = "https://archivebox.io/"
 Source = "https://github.com/ArchiveBox/ArchiveBox"
 Documentation = "https://github.com/ArchiveBox/ArchiveBox/wiki"
 "Bug Tracker" = "https://github.com/ArchiveBox/ArchiveBox/issues"

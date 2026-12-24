@@ -125,6 +125,57 @@ def omit_unavailable_feature_shots(text, unavailable):
     return FEATURE_SHOT.sub(feature_shot, text)
 
 
+def render_homepage_metadata(output, config):
+    # Each app has its own canonical URL. A common publisher ID connects them
+    # without merging the apps or their translations into the main homepage.
+    base = config["url"]
+    organization = {
+        "@type": "Organization",
+        "@id": "https://archivebox.io/#organization",
+        "name": "ArchiveBox",
+        "url": "https://archivebox.io/",
+        "logo": "https://archivebox.io/assets/icon.png",
+        "sameAs": ["https://github.com/ArchiveBox", "https://x.com/ArchiveBoxApp", "https://www.linkedin.com/company/archivebox/"],
+    }
+    publisher = {"@id": organization["@id"]}
+    website = {"@type": "WebSite", "@id": base + "#website", "url": base, "name": "ArchiveBox", "publisher": publisher}
+    for path in (output / "index.html", *sorted(output.glob("??/index.html"))):
+        text = path.read_text()
+        # Keep the search and social titles in sync with the existing translation.
+        title = "ArchiveBox — " + re.search(r'<p class="eyebrow">([^<]+)</p>', text)[1]
+        text = text.replace("<title>ArchiveBox</title>", f"<title>{title}</title>")
+        text = re.sub(r'((?:property="og:title"|name="twitter:title") content=")ArchiveBox"', rf'\g<1>{title}"', text)
+        text = re.sub(r'content="ArchiveBox" (property="og:title"|name="twitter:title")', rf'content="{title}" \1', text)
+        page = Page()
+        page.feed(text)
+        name = re.split(r" [·|] ", page.metadata["og:title"])[0]
+        product = {"@type": "SoftwareApplication", "name": name}
+        # Preserve any software-specific fields from the source, and replace
+        # Jekyll's generic website block with the local page's metadata.
+        for block in re.finditer(r'<script type="application/ld\+json">(.*?)</script>', text, re.DOTALL):
+            data = json.loads(block[1])
+            if data.get("@graph", [{}])[0].get("@id") == organization["@id"]:
+                data = data["@graph"][-1]
+            if data.get("@type") == "SoftwareApplication":
+                data.pop("@context", None)
+                product.update(data)
+            elif data.get("@type") != "WebSite":
+                continue
+            text = text.replace(block[0], "", 1)
+        product.update(
+            {
+                "@id": base + "#application",
+                "publisher": publisher,
+                "url": page.canonical,
+                "inLanguage": "en" if path.parent == output else path.parent.name,
+                "description": page.metadata["description"],
+            },
+        )
+        graph = {"@context": "https://schema.org", "@graph": [organization, website, product]}
+        payload = json.dumps(graph, ensure_ascii=False).replace("<", "\\u003c")
+        path.write_text(text.replace("</head>", f'<script type="application/ld+json">{payload}</script>\n</head>', 1))
+
+
 def render(output, source=None, baseurl=""):
     config = json.loads((HERE / "site.json").read_text())
     output = output.resolve()
@@ -168,6 +219,7 @@ def render(output, source=None, baseurl=""):
             text = text.replace("</head>", "<!-- ARCHIVEBOX:ASSETS -->\n</head>", 1)
         text = replace_block(text, "ASSETS", resources)
         page.write_text(text)
+    render_homepage_metadata(output, config)
     # Site build provenance is independent of all original screenshot manifests.
     provenance_path = output / "build.json"
     provenance = json.loads(provenance_path.read_text()) if provenance_path.exists() else {}
