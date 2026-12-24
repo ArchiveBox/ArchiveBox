@@ -1,0 +1,21 @@
+archivebox/tests/test_bandwidth_limits.py
+  s_c79a5146029f3e::t_dc55024f0960f5 95-96,104-105
+archivebox/workers/runner.py
+  s_c79a5146029f3e::t_d2da3c602868f8 1393,1425-1438
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "0fc9fb470e1fe021397faaaa6fd42cece17dc46b",
+  "prompts": {},
+  "sessions": {
+    "s_c79a5146029f3e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a57f-99e7-7720-bc63-47a157dc5e47",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
