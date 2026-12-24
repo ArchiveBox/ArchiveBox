@@ -163,7 +163,7 @@ class TestRecoverOrchestratorState:
         assert recover_orchestrator_state()["crawls_started_with_due_snapshots"] == 1
         crawl.refresh_from_db()
         assert crawl.status == Crawl.StatusChoices.QUEUED
-        assert crawl.retry_at <= timezone.now()
+        assert crawl.retry_at == old
         assert owned_crawl_ids().filter(crawl_id=crawl.pk).exists()
         assert recover_orchestrator_state()["crawls_started_with_due_snapshots"] == 0
 
