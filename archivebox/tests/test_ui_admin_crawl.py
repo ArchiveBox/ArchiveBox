@@ -795,6 +795,9 @@ def test_visibility_menu_keeps_shared_icons_after_saving(
             button.click()
             choice = wrapper.locator(f'.snapshot-permissions-menu-item[data-permissions="{permission}"]')
             expect(choice).to_have_role("menuitemradio")
+            name = "example.com" if surface == "crawl" else snapshot.url
+            expect(wrapper.locator(".share-heading")).to_have_text(f"Share: {name}")
+            expect(wrapper.locator(".share-heading > span svg")).to_be_visible()
             if surface == "crawl":
                 expect(wrapper.get_by_label("Owner")).to_have_count(0)
                 expect(wrapper.get_by_label("Add person")).to_have_count(0)

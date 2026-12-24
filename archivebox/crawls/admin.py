@@ -1153,8 +1153,10 @@ class CrawlAdmin(PermissionsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
 
     @admin.display(description="ID", ordering="id")
     def short_id(self, obj):
-        short_id = str(obj.pk)[-8:]
-        return format_html('<a href="{}">{}</a>', obj.admin_change_url, short_id)
+        from archivebox.core.sidebar_crawls import _crawl_name
+
+        name = _crawl_name({"pk": obj.pk, "label": obj.label, "seed": obj.urls[:512]})
+        return format_html('<a href="{}" data-crawl-name="{}">{}</a>', obj.admin_change_url, name, str(obj.pk)[-8:])
 
     @admin.display(description="Owner", ordering="created_by")
     def owner(self, obj):

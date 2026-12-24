@@ -508,7 +508,7 @@ function setupSnapshotPermissionsQuickEdit() {
                 menu.querySelector('[data-permissions="private"] small').textContent = alone ? 'Owner only' : 'Only the users below'
             }
             if (data.folder && !menu.matches(':popover-open')) {
-                shareHeading(menu, 'folders', data.folder.name)
+                state.folderName = data.folder.name
                 const caption = menu.querySelector('.share-scope')
                 if (caption && data.folder.is_container) caption.textContent = 'Includes child folders and snapshots stored in them. Smart folders show only matches each person can view.'
                 else caption?.remove()
@@ -581,13 +581,22 @@ function setupSnapshotPermissionsQuickEdit() {
         while (active) closeMenu()
         openShare(event.target, event.detail.share, event.detail.link)
     })
-    function shareHeading(menu, mode, name) {
+    function shareHeading({menu, wrapper, anchor, folderName}) {
+        // An embedded snapshot belongs to the clicked row, even on another record's change page.
+        const row = wrapper.matches('.snapshot-permissions-quick') ? wrapper.closest('tr') : null
+        const snapshot = row?.querySelector('.field-title_str a[title]')?.title
+        const crawl = row?.querySelector('[data-crawl-name]')?.dataset.crawlName
+        const mode = anchor?.closest('#folder-sidebar').dataset.mode || (snapshot ? 'snapshots' : crawl ? 'crawls' : 'folders')
+        const name = folderName || anchor?.querySelector('[data-folder-label]')?.textContent || anchor?.title ||
+            snapshot || crawl || wrapper.dataset.parentName || row?.querySelector('.field-name')?.textContent.trim()
         const heading = menu.querySelector('.share-heading > span')
         const icon = mode === 'folders' ? '<path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v10H3Z"/>'
             : mode === 'tags' ? '<use href="#library-tag"/>'
+            : mode === 'snapshots' ? '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M7 6.5h.1m3 0h.1"/>'
             : '<circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/>'
-        heading.insertAdjacentHTML('beforeend', ': <svg aria-hidden="true" viewBox="0 0 24 24">' + icon + '</svg> ')
-        heading.append(Object.assign(document.createElement('span'), {textContent: name}))
+        heading.insertAdjacentHTML('beforeend', ' <svg aria-hidden="true" viewBox="0 0 24 24">' + icon + '</svg> ')
+        heading.append(Object.assign(document.createElement('span'), {textContent: name, title: name}))
+        menu.setAttribute('aria-label', 'Share: ' + name)
     }
     async function openShare(toggle, wrapper, link, previous, focus = true) {
         const sidebar = link || previous
@@ -607,8 +616,6 @@ function setupSnapshotPermissionsQuickEdit() {
             toggle.setAttribute('aria-expanded', 'true')
         }
         if (!wrapper.dataset.permissionsUrl) {
-            // A nested folder's title is its path. Use the sidebar's short label.
-            shareHeading(menu, link.closest('#folder-sidebar').dataset.mode, link.querySelector('[data-folder-label]')?.textContent || link.title)
             menu.querySelector('[role=menu]').remove()
             menu.querySelector('.share-email')?.remove()
             menu.querySelector('.share-scope').textContent = 'Only signed in users can see this view'
@@ -619,6 +626,7 @@ function setupSnapshotPermissionsQuickEdit() {
             await update(state)
         } else markSelection(menu, wrapper.dataset.currentPermissions)
         if (active !== state) return
+        shareHeading(state)
         menu.showPopover()
         positionMenu()
         if (focus) menu.querySelector('.is-active, [data-copy-link]')?.focus({preventScroll:true})

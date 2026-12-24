@@ -1,6 +1,6 @@
       <span class="snapshot-permissions-menu" role="dialog" aria-label="Share" popover="manual" data-snapshot-permissions-menu>
         {% if sidebar_share %}<span class="share-body">{% endif %}
-        <span class="share-heading"><span>Share</span> <button type="button" aria-label="Close" data-share-close><svg viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg></button></span>
+        <span class="share-heading"><span>Share:</span> <button type="button" aria-label="Close" data-share-close><svg viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg></button></span>
         {% if sidebar_share or cl.opts.model_name == "folder" %}<span class="share-scope"></span>{% endif %}
         <span role="menu" aria-label="Visibility">
           {% for value, label, icon in cl.model_admin.snapshot_permissions_choices %}
@@ -50,7 +50,7 @@
     {% for person in people %}
       <label><span>{% partial person %}{{ person.username }}</span>
         {% if person.source %}
-          <button type="button" data-permissions-url="{{ person.source.url }}" title="Inherited from {{ person.source.name|default:'parent folder' }}" aria-label="Inherited from {{ person.source.name|default:'parent folder' }}"{% if not person.source.url %} disabled{% endif %}>
+          <button type="button" data-parent-name="{{ person.source.name }}" data-permissions-url="{{ person.source.url }}" title="Inherited from {{ person.source.name|default:'parent folder' }}" aria-label="Inherited from {{ person.source.name|default:'parent folder' }}"{% if not person.source.url %} disabled{% endif %}>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13"/></svg>
           </button>
         {% endif %}
