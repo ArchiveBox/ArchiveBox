@@ -368,8 +368,13 @@ def test_folder_sharing_inherits_and_revokes(member, library, admin_user, admin_
     share("write")
     folder.shared_with.add(member)
     child = f"/admin/core/folder/{folder.pk}/set-permissions/"
-    inherited = admin_client.get(child, HTTP_HOST=ADMIN_TEST_HOST).json()["inherited"][str(member.pk)]
-    assert inherited == {"access": "write", "name": root.name, "url": endpoint}
+    from lxml.html import fromstring
+
+    controls = fromstring(admin_client.get(child, HTTP_HOST=ADMIN_TEST_HOST).json()["html"])
+    row = controls.xpath('//select[@aria-label="Access for audrey"]/..')[0]
+    assert row.xpath(".//option[@selected]/@value") == ["write"]
+    assert row.xpath(".//button/@title") == [f"Inherited from {root.name}"]
+    assert row.xpath(".//button/@data-permissions-url") == [endpoint]
     form = library.get(url).context["adminform"].form
     assert "title" in form.fields
     assert {"permissions_config", "config", "crawl", "folder"}.isdisjoint(form.fields)

@@ -10,6 +10,7 @@ from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied
 from django.http import HttpResponseBadRequest, HttpResponseNotAllowed, JsonResponse
 from django.shortcuts import get_object_or_404
+from django.template.loader import render_to_string
 from django.urls import path, reverse
 from django.utils import timezone
 from django.utils.html import format_html
@@ -19,6 +20,8 @@ from archivebox.core.routes_util import build_admin_url, build_snapshot_detail_u
 from archivebox.core.permissions import (
     PERMISSIONS_CHOICES,
     PERMISSIONS_META,
+    can_manage_sharing,
+    sharing_owner,
     normalize_permissions,
     render_permission_icon,
     scoped_records,
@@ -113,7 +116,7 @@ class ScopedAdminMixin(admin.ModelAdmin):
                     obj.created_by = request.user
                 if (
                     getattr(obj, "folder_id", None)
-                    and not scoped_records(request.user, type(obj.folder).objects.all(), "change").filter(pk=obj.folder_id).exists()
+                    and not scoped_records(request.user, Folder.objects.all(), "change").filter(pk=obj.folder_id).exists()
                 ):
                     raise PermissionDenied
         super().save_model(request, obj, form, change)
@@ -124,13 +127,9 @@ class PermissionsAdminMixin(ScopedAdminMixin):
 
     def get_readonly_fields(self, request, obj=None):
         fields = super().get_readonly_fields(request, obj)
-        if obj and not request.user.is_superuser:
-            creator = obj.crawl.created_by_id if isinstance(obj, Snapshot) else obj.created_by_id
-            if (obj.owner_id or creator) != request.user.pk:
-                # Changing the parent or publication settings also changes the audience.
-                if isinstance(obj, Snapshot):
-                    return (*fields, "folder", "permissions", "config", "crawl")
-                return (*fields, "parent", "permissions")
+        # Changing the parent or publication settings also changes the audience.
+        if isinstance(obj, (Folder, Snapshot)) and not can_manage_sharing(obj, request.user):
+            return (*fields, "parent", "permissions") if isinstance(obj, Folder) else (*fields, "folder", "permissions", "config", "crawl")
         return fields
 
     def get_urls(self):
@@ -138,36 +137,29 @@ class PermissionsAdminMixin(ScopedAdminMixin):
             path(
                 "<path:object_id>/set-permissions/",
                 self.admin_site.admin_view(self.set_permissions_view),
-                name=f"core_{self.opts.model_name}_set_permissions",
+                name=f"{self.opts.app_label}_{self.opts.model_name}_set_permissions",
             ),
             *super().get_urls(),
         ]
 
     def set_permissions_view(self, request, object_id):
-        if request.method not in ("GET", "POST"):
-            return HttpResponseNotAllowed(["GET", "POST"])
+        # Crawls use the same visibility picker, but retain their own propagation and ownership rules.
+        crawl = self.opts.model_name == "crawl"
+        methods = ["POST"] if crawl else ["GET", "POST"]
+        if request.method not in methods:
+            return HttpResponseNotAllowed(methods)
         record = get_object_or_404(self.model, pk=object_id)
-        if not self.has_change_permission(request, record):
+        if not self.has_change_permission(request, record) or (not crawl and not can_manage_sharing(record, request.user)):
             raise PermissionDenied
-        creator_id = record.crawl.created_by_id if isinstance(record, Snapshot) else record.created_by_id
-        if not request.user.is_superuser and (record.owner_id or creator_id) != request.user.pk:
-            raise PermissionDenied
-        if "email" in request.POST:
-            return self.email_share(request, record)
-        if "cancel_invitation" in request.POST:
-            try:
-                pk = forms.IntegerField(min_value=1, max_value=2**63 - 1).clean(request.POST["cancel_invitation"])
-            except forms.ValidationError:
-                return HttpResponseBadRequest("Invalid invitation")
-            self.invitations(record).filter(pk=pk).delete()
-            return JsonResponse({"cancelled": True})
-        if request.method == "GET" or "owner" in request.POST or "recipient" in request.POST:
-            return self.edit_sharing(request, record, creator_id)
+        if not crawl and "permissions" not in request.POST:
+            return self.edit_sharing(request, record)
 
-        permissions = (request.POST.get("permissions") or "").strip().lower()
+        permissions = request.POST.get("permissions", "").strip().lower()
         if permissions not in dict(self.permission_choices):
             return HttpResponseBadRequest("Invalid permissions value")
-        if isinstance(record, Snapshot):
+        if crawl:
+            self.update_crawl_permissions(self.model.objects.filter(pk=record.pk), permissions)
+        elif isinstance(record, Snapshot):
             record.config = {**record.config, "PERMISSIONS": permissions}
             record.ensure_permissions_config()
             if not record.safe_update({"config": record.config, "modified_at": timezone.now()}, refresh=False):
@@ -176,20 +168,14 @@ class PermissionsAdminMixin(ScopedAdminMixin):
         else:
             record.permissions = permissions
             record.save(update_fields=["permissions"])
-        # A later return to private must never revive old invitations.
-        if permissions != "private":
-            self.invitations(record).delete()
         icon, label, fg, bg = PERMISSIONS_META[permissions]
-        return JsonResponse(
-            {
-                "permissions": permissions,
-                "icon": icon,
-                "label": label,
-                "fg": fg,
-                "bg": bg,
-                "url": self.share_url(request, record, permissions),
-            },
-        )
+        result = {"permissions": permissions, "icon": icon, "label": label, "fg": fg, "bg": bg}
+        if not crawl:
+            # A later return to private must never revive old invitations.
+            if permissions != "private":
+                self.invitations(record).delete()
+            result["url"] = self.share_url(request, record, permissions)
+        return JsonResponse(result)
 
     def share_url(self, request, record, permissions):
         if permissions == "private":
@@ -235,64 +221,99 @@ class PermissionsAdminMixin(ScopedAdminMixin):
         if invitation:
             # A failed resend must leave the last delivered link usable.
             self.invitations(record).filter(email__iexact=email, pk__lt=invitation.pk).delete()
-        return JsonResponse({"sent": True, "invitation": invitation.pk if invitation else None})
+        return self.sharing_controls(request, record, sent=True, invitation=invitation.pk if invitation else None)
 
-    def edit_sharing(self, request, record, creator_id):
-        # Load the user list only for the open popup, never for each result row.
-        users = get_user_model().objects.filter(is_active=True)
-        owner_id = record.owner_id or creator_id
-        if not owner_id:
-            # Seeded folders and folders whose creator was deleted have no creator.
-            # Use an existing administrator without creating accounts on a GET.
-            admins = users.filter(is_staff=True, is_superuser=True).order_by("pk").values_list("pk", flat=True)
-            owner_id = admins.filter(username="system").first() or admins.first()
-        if request.method == "GET":
-            from archivebox.core.templatetags.core_tags import folder_display_name
+    def sharing_controls(self, request, record, **result):
+        from archivebox.core.templatetags.core_tags import folder_display_name
 
-            # Keep an inactive owner visible without offering them as a new recipient.
-            users = get_user_model().objects.filter(Q(is_active=True) | Q(pk=owner_id)).order_by("username")
-            # Only stored membership conveys access. Walk nearest first so equal grants point to the closest source.
-            folder = record.folder if isinstance(record, Snapshot) else record.parent
-            inherited = {}
-            ancestors = Folder.ancestor_map([folder]) if folder else {}
-            sources = Folder.objects.only("name", "owner", "created_by").prefetch_related("editors", "shared_with").in_bulk(ancestors)
-            for key in ancestors:
-                if key not in sources:
+        # Only the open popup needs the user list. Never resolve smart-folder matches here.
+        owner = self.sharing_owner_id(record)
+        folder = record if isinstance(record, Folder) else None
+        parent = record.parent if folder else record.folder
+        inherited = {}
+        if parent:
+            # Strongest grant wins, with the nearest ancestor breaking ties.
+            chain = Folder.ancestor_map([parent])
+            sources = Folder.objects.only("name", "owner", "created_by").prefetch_related("editors", "shared_with").in_bulk(chain)
+            for pk in reversed(chain):
+                if not (source := sources.get(pk)):
                     continue
-                parent = sources[key]
-                owner = parent.owner_id or parent.created_by_id
-                manage = request.user.is_superuser or (owner == request.user.pk and request.user.has_perm("core.change_folder"))
-                url = reverse("admin:core_folder_set_permissions", args=[key]) if manage else ""
-                editors = {owner, *(user.pk for user in parent.editors.all())}
-                for pk in editors.union(user.pk for user in parent.shared_with.all()):
-                    if pk and (pk not in inherited or (pk in editors and inherited[pk]["access"] == "read")):
-                        inherited[pk] = {"access": "write" if pk in editors else "read", "name": parent.name if manage else "", "url": url}
-            return JsonResponse(
-                {
-                    "inherited": inherited,
-                    "permissions": record.permissions,
-                    "owner": str(owner_id),
-                    "users": list(users.values("id", "username", "is_staff")),
-                    "invitations": list(self.invitations(record).values("id", "email")) if request.archivebox_config.EMAIL_HOST else [],
-                    "read": list(record.shared_with.values_list("pk", flat=True)),
-                    "write": list(record.editors.values_list("pk", flat=True)),
-                    "url": self.share_url(request, record, record.permissions),
-                    "folder": None
-                    if isinstance(record, Snapshot)
-                    else {
-                        "name": folder_display_name(record.name)[1] or record.name,
-                        "is_container": record.is_container,
-                        "url": reverse("admin:core_snapshot_changelist", query={"folder": record.pk}),
-                    },
-                },
-            )
+                manage = can_manage_sharing(source, request.user)
+                url = reverse("admin:core_folder_set_permissions", args=[pk]) if manage else ""
+                editors = {sharing_owner(source), *(u.pk for u in source.editors.all())}
+                for uid in editors.union(u.pk for u in source.shared_with.all()):
+                    if uid in editors or uid not in inherited or not inherited[uid]["write"]:
+                        inherited[uid] = {"write": uid in editors, "name": source.name if manage else "", "url": url}
+
+        readers = set(record.shared_with.values_list("pk", flat=True))
+        editors = set(record.editors.values_list("pk", flat=True))
+        # Keep a deactivated owner visible, without offering them to other records.
+        users = list(
+            get_user_model().objects.filter(Q(is_active=True) | Q(pk=owner)).order_by("username").values("id", "username", "is_staff")
+        )
+        people, available = [], []
+        for user in users:
+            uid = user["id"]
+            if uid == owner:
+                continue
+            source = inherited.get(uid)
+            direct = uid in readers or uid in editors
+            if not direct and not source:
+                available.append(user)
+                continue
+            write = user["is_staff"] and (uid in editors or source and source["write"])
+            # Removing a direct grant must never demote the inherited role.
+            options = {}
+            if not write or not source or not source["write"]:
+                options["read"] = "Viewer"
+            if user["is_staff"]:
+                options["write"] = "Editor"
+            if direct and not (source and not source["write"] and write):
+                options["remove"] = "Remove direct access" if source else "Remove"
+            people.append(dict(user, source=source, options=options, access="write" if write else "read"))
+
+        smtp = bool(request.archivebox_config.EMAIL_HOST)
+        invitations = self.invitations(record).values("id", "email") if smtp else []
+        context = dict(users=users, owner=owner, people=people, available=available, smtp=smtp, invitations=invitations)
+        result.update(html=render_to_string("admin/share.html#people", context), owner=str(owner), permissions=record.permissions)
+        result["url"] = self.share_url(request, record, record.permissions)
+        if folder:
+            result["folder"] = {
+                "name": folder_display_name(folder.name)[1] or folder.name,
+                "is_container": folder.is_container,
+                "url": reverse("admin:core_snapshot_changelist", query={"folder": folder.pk}),
+            }
+        return JsonResponse(result)
+
+    def sharing_owner_id(self, record):
+        if owner := sharing_owner(record):
+            return owner
+        # Seeded folders and deleted creators have no attribution. Never create accounts on GET.
+        admins = (
+            get_user_model().objects.filter(is_active=True, is_staff=True, is_superuser=True).order_by("pk").values_list("pk", flat=True)
+        )
+        return admins.filter(username="system").first() or admins.first()
+
+    def edit_sharing(self, request, record):
+        if request.method == "GET":
+            return self.sharing_controls(request, record)
+        if "email" in request.POST:
+            return self.email_share(request, record)
+        if "cancel_invitation" in request.POST:
+            try:
+                pk = forms.IntegerField(min_value=1, max_value=2**63 - 1).clean(request.POST["cancel_invitation"])
+            except forms.ValidationError:
+                return HttpResponseBadRequest("Invalid invitation")
+            self.invitations(record).filter(pk=pk).delete()
+            return self.sharing_controls(request, record, cancelled=True)
+        users = get_user_model().objects.filter(is_active=True)
         target = request.POST.get("owner", request.POST.get("recipient", ""))
         if not target.isdecimal() or len(target) > 18:
             return HttpResponseBadRequest("Invalid user")
         pk = int(target)
         if "recipient" in request.POST:
             access = request.POST.get("access")
-            if access not in {"read", "write", "remove"} or pk == owner_id:
+            if access not in {"read", "write", "remove"} or pk == self.sharing_owner_id(record):
                 return HttpResponseBadRequest("Invalid access")
             if access != "remove" and not users.filter(pk=pk, **({"is_staff": True} if access == "write" else {})).exists():
                 return HttpResponseBadRequest("Invalid recipient")
@@ -305,11 +326,12 @@ class PermissionsAdminMixin(ScopedAdminMixin):
                     else:
                         relation.remove(pk)
                 self.log_change(request, record, f"User {pk}: {access}")
-            return JsonResponse({"access": access})
+            return self.sharing_controls(request, record, access=access)
         if not users.filter(pk=pk, is_staff=True).exists():
             return HttpResponseBadRequest("Invalid owner")
         # A concurrent transfer must invalidate this operation.
         rows = self.model.objects.filter(pk=record.pk, owner_id=record.owner_id)
+        creator_id = record.crawl.created_by_id if isinstance(record, Snapshot) else record.created_by_id
         changes = {"owner_id": pk if pk != creator_id else None}
         if isinstance(record, Snapshot):
             rows = rows.filter(crawl__created_by_id=creator_id, modified_at=record.modified_at)
@@ -341,7 +363,7 @@ class PermissionsAdminMixin(ScopedAdminMixin):
             '<span class="snapshot-permissions-icon" aria-hidden="true">{}</span>'
             "</button></span>",
             permissions,
-            reverse(f"{self.admin_site.name}:core_{self.opts.model_name}_set_permissions", args=[obj.pk]),
+            reverse(f"{self.admin_site.name}:{self.opts.app_label}_{self.opts.model_name}_set_permissions", args=[obj.pk]),
             permissions,
             label,
             self.opts.model_name,

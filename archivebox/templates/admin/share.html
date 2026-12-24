@@ -6,13 +6,13 @@
           {% for value, label, icon in cl.model_admin.snapshot_permissions_choices %}
             <button type="button" class="snapshot-permissions-menu-item" data-permissions="{{ value }}" role="menuitemradio" aria-checked="false">
               {{ icon }}<span>{{ label }}</span>
-              <small>{% if value == "public" %}Show in public index{% elif value == "unlisted" %}Anyone with the link{% else %}Only the users below{% endif %}</small>
+              {% if cl.opts.model_name != "crawl" %}<small>{% if value == "public" %}Show in public index{% elif value == "unlisted" %}Anyone with the link{% else %}Only the users below{% endif %}</small>{% endif %}
               <svg class="share-radio" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="8"/><circle cx="10" cy="10" r="4.5"/></svg>
             </button>
           {% endfor %}
         </span>
-        <span class="snapshot-owner" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="9" r="4"/><path d="M4 22a8 8 0 0 1 16 0"/><path class="share-crown" d="M6 0l3.5 2L12-2l2.5 4L18 0l-1.5 5h-9Z"/></svg>Owner<select aria-label="Owner"></select></span>
-        <span class="share-people"></span>
+        {% if cl.opts.model_name != "crawl" %}
+        <span data-share-people></span>
         {% if request.archivebox_config.EMAIL_HOST %}
           <span class="share-email" hidden>
             <input type="email" autocomplete="email" placeholder="Email address" aria-label="Email address" maxlength="254">
@@ -24,6 +24,7 @@
           <input readonly aria-label="Share URL" type="text">
           <button type="button" data-copy-link><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-2 2M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l2-2"/></svg><span>Copy link</span></button>
         </span>
+        {% endif %}
         <span role="status"></span>
         {% if perms.core.change_snapshot %}
           {% if sidebar_share or cl.opts.model_name == "folder" %}
@@ -32,3 +33,41 @@
         {% endif %}
         {% if sidebar_share %}</span>{% endif %}
       </span>
+
+{% partialdef person %}
+  <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="9" r="4"/><path d="M4 22a8 8 0 0 1 16 0"/>{% if crown %}<path class="share-crown" d="M6 0l3.5 2L12-2l2.5 4L18 0l-1.5 5h-9Z"/>{% endif %}</svg>
+{% endpartialdef %}
+
+{% partialdef people %}
+  <span class="snapshot-owner">{% with crown=True %}{% partial person %}{% endwith %}Owner
+    <select aria-label="Owner">
+      {% for user in users %}{% if user.is_staff or user.id == owner %}
+        <option value="{{ user.id }}"{% if user.id == owner %} selected{% endif %}>{{ user.username }}</option>
+      {% endif %}{% endfor %}
+    </select>
+  </span>
+  {% if people or invitations %}<span class="share-people">
+    {% for person in people %}
+      <label><span>{% partial person %}{{ person.username }}</span>
+        {% if person.source %}
+          <button type="button" data-permissions-url="{{ person.source.url }}" title="Inherited from {{ person.source.name|default:'parent folder' }}" aria-label="Inherited from {{ person.source.name|default:'parent folder' }}"{% if not person.source.url %} disabled{% endif %}>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13"/></svg>
+          </button>
+        {% endif %}
+        <select aria-label="Access for {{ person.username }}" data-recipient="{{ person.id }}"{% if person.options|length == 1 %} disabled{% endif %}>
+          {% for value, label in person.options.items %}<option value="{{ value }}"{% if value == person.access %} selected{% endif %}>{{ label }}</option>{% endfor %}
+        </select>
+      </label>
+    {% endfor %}
+    {% for invitation in invitations %}
+      <label><span title="{{ invitation.email }}">{{ invitation.email }}</span><button type="button" data-revoke="{{ invitation.id }}" aria-label="Revoke invitation for {{ invitation.email }}">Revoke</button></label>
+    {% endfor %}
+  </span>{% endif %}
+  {% if available or smtp %}
+    <select class="share-add" aria-label="Add person">
+      <option value="">+ Add person</option>
+      {% if smtp %}<option value="email">Email…</option>{% endif %}
+      {% for user in available %}<option value="{{ user.id }}">{{ user.username }}</option>{% endfor %}
+    </select>
+  {% endif %}
+{% endpartialdef %}

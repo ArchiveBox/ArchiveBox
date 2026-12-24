@@ -50,7 +50,9 @@ def test_share_defaults_to_creator_or_system_and_preserves_transfers(admin_clien
     creator.save(update_fields=["is_active"])
     data = admin_client.get(endpoint, **HOST).json()
     assert data["owner"] == str(creator.pk)
-    assert any(user["id"] == creator.pk for user in data["users"])
+    from lxml.html import fromstring
+
+    assert fromstring(data["html"]).xpath('//select[@aria-label="Owner"]/option[@selected]/@value') == [str(creator.pk)]
 
 
 def test_admin_folder_add_records_creator(admin_client, admin_user):

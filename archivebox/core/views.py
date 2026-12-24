@@ -73,7 +73,6 @@ from archivebox.core.permissions import (
     PERMISSIONS_PUBLIC,
     PERMISSIONS_UNLISTED,
     can_view_snapshot,
-    direct_snapshots_queryset,
     discoverable_snapshots_queryset,
     is_admin_user,
     can_read_private_snapshot,
@@ -479,7 +478,7 @@ class SnapshotView(View):
         except ValueError:
             # Incomplete IDs discover captures; they are not unlisted links.
             return discoverable_snapshots_queryset(request, snapshots)
-        return direct_snapshots_queryset(request, snapshots)
+        return discoverable_snapshots_queryset(request, snapshots, direct=True)
 
     @staticmethod
     def render_live_index(request, snapshot):

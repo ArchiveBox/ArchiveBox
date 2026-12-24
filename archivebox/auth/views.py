@@ -44,6 +44,7 @@ def shared_folder(request, pk):
 @require_http_methods(["GET", "POST"])
 def accept_share(request, token):
     from archivebox.core.models import ShareInvitation
+    from archivebox.core.permissions import can_manage_sharing
     from archivebox.core.routes_util import build_snapshot_detail_url
 
     try:
@@ -52,14 +53,7 @@ def accept_share(request, token):
         raise Http404 from None
     invite = get_object_or_404(ShareInvitation.objects.select_related("created_by", "snapshot__crawl", "folder"), pk=pk)
     record = invite.snapshot or invite.folder
-    sender = invite.created_by
-    owner = record.owner_id or (record.crawl.created_by_id if invite.snapshot_id else record.created_by_id)
-    if (
-        record.permissions != "private"
-        or not sender.is_active
-        or not sender.is_staff
-        or not (sender.is_superuser or (sender.pk == owner and sender.has_perm(f"core.change_{record._meta.model_name}")))
-    ):
+    if record.permissions != "private" or not can_manage_sharing(record, invite.created_by):
         raise Http404
 
     # Email addresses are not unique in Django. Receiving the email alone

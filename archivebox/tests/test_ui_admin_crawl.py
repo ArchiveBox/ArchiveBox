@@ -789,9 +789,15 @@ def test_visibility_menu_keeps_shared_icons_after_saving(
         page.goto(live_server.url + reverse(f"admin:{route}_changelist"))
         wrapper = page.locator(f'.snapshot-permissions-quick[data-permissions-url="{permissions_url}"]')
         button = wrapper.locator(".snapshot-permissions-button")
+        expect(page.locator("template[data-snapshot-permissions-menu]")).to_have_count(1)
+        expect(page.locator(".snapshot-permissions-menu")).to_have_count(0)
         for permission in ("unlisted", "private", "public"):
             button.click()
             choice = wrapper.locator(f'.snapshot-permissions-menu-item[data-permissions="{permission}"]')
+            expect(choice).to_have_role("menuitemradio")
+            if surface == "crawl":
+                expect(wrapper.get_by_label("Owner")).to_have_count(0)
+                expect(wrapper.get_by_label("Add person")).to_have_count(0)
             if surface == "snapshot":
                 if alone:
                     expect(wrapper.get_by_role("menuitemradio", name="Private")).to_contain_text("Owner only")

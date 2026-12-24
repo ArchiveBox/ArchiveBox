@@ -13,7 +13,7 @@
 {% else %}
     <div class="module{% if cl.has_filters %} filtered{% endif %}" id="changelist">
 {% endif %}
-  {% if cl.opts.model_name == "folder" and perms.core.change_folder or cl.opts.model_name == "snapshot" and perms.core.change_snapshot and not cl.snapshot_is_grid_view and not cl.snapshot_view_plugin %}
+  {% if cl.opts.model_name == "crawl" and perms.crawls.change_crawl or cl.opts.model_name == "folder" and perms.core.change_folder or cl.opts.model_name == "snapshot" and perms.core.change_snapshot and not cl.snapshot_is_grid_view and not cl.snapshot_view_plugin %}
     {# One inert menu also covers rows added by streamed search. #}
     <template data-snapshot-permissions-menu>
       {% include "admin/share.html" %}

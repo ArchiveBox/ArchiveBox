@@ -64,10 +64,7 @@ class CustomUserAdmin(UserAdmin):
     def has_add_permission(self, request):
         return request.user.is_superuser
 
-    def has_invite_permission(self, request):
-        return request.user.is_superuser
-
-    @admin.action(permissions=["invite"], description="Create invitation links")
+    @admin.action(permissions=["change"], description="Create invitation links")
     def invite(self, request, queryset):
         from django.template.response import TemplateResponse
         from archivebox.auth.views import InvitationView

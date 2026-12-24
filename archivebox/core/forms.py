@@ -7,7 +7,7 @@ from django import forms
 
 from archivebox.base_models.admin import KeyValueWidget
 from archivebox.config.common import get_config, get_request_config, host_config_keys, parse_delete_after
-from archivebox.core.permissions import PERMISSIONS_CHOICES, PERMISSIONS_PUBLIC, filter_personas_by_permissions
+from archivebox.core.permissions import PERMISSIONS_CHOICES, PERMISSIONS_PUBLIC
 from archivebox.core.models import Folder
 from archivebox.core.widgets import FolderPicker, ScheduleWidget, TagEditorWidget, URLFiltersWidget
 from archivebox.crawls.schedule_util import validate_schedule
@@ -375,7 +375,7 @@ class AddLinkForm(PluginConfigFormMixin, forms.Form):
         # Persona creation belongs to init/server startup, never a GET of /add/.
         persona_queryset = Persona.objects.order_by("name")
         if not self.can_override_crawl_config:
-            persona_queryset = filter_personas_by_permissions(persona_queryset, {PERMISSIONS_PUBLIC})
+            persona_queryset = persona_queryset.filter(permissions=PERMISSIONS_PUBLIC)
         self.fields["persona"].queryset = persona_queryset
 
         default_name = "Default"

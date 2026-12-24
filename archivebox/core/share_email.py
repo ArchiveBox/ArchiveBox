@@ -17,7 +17,6 @@ from django.utils.text import Truncator
 from archivebox.core.list_results_util import load_snapshot_list_results, snapshot_favicon_paths
 from archivebox.core.models import Snapshot
 from archivebox.core.permissions import discoverable_snapshots_queryset, folder_descendants
-from archivebox.core.smart_folders import RuleQuery
 from archivebox.misc.db import preview_query_budget, preview_timed_out
 from archivebox.misc.paginators import snapshot_page_count
 from archivebox.misc.serve_static import _open_archive_path
@@ -37,24 +36,17 @@ def folder_preview(request, folder):
                 ids = folder_descendants({folder.pk}) if folder.is_container else [folder.pk]
                 visible |= Q(folder_id__in=ids)
             if folder.is_smart:
-                snapshots = snapshots.filter(RuleQuery().folder(folder.pk)).order_by(*RuleQuery.ordering(folder))
+                snapshots = snapshots.in_folder(folder.pk)
             else:
                 snapshots = snapshots.filter(folder=folder).order_by("-bookmarked_at", "-created_at", "id")
-            snapshots = snapshots.filter(visible)
-            # Look ahead once. Only a fourth row can justify a separate total.
-            rows = list(
-                snapshots.select_related("crawl__created_by").only(
-                    "id",
-                    "status",
-                    "title",
-                    "url",
-                    "fs_version",
-                    "bookmarked_at",
-                    "created_at",
-                    "timestamp",
-                    "crawl__created_by__username",
-                )[:4],
+            # Storage paths need the creator, never the crawl's full list of seed URLs.
+            snapshots = (
+                snapshots.filter(visible)
+                .select_related("crawl__created_by")
+                .only("url", "status", "title", "timestamp", "created_at", "bookmarked_at", "fs_version", "crawl__created_by__username")
             )
+            # Only a fourth row can justify a separate total.
+            rows = list(snapshots[:4])
         count = len(rows) if len(rows) <= 3 else snapshot_page_count(snapshots, milliseconds=75)
     except DatabaseError as error:
         if not preview_timed_out(error):
@@ -67,7 +59,7 @@ def folder_preview(request, folder):
 
 
 def inline_image(request, snapshot, path, *, icon=False):
-    from PIL import Image
+    from PIL import Image, ImageOps
 
     # Only embed locally available, re-encoded pixels. Never load a live site,
     # restore an evicted capture, or send a raw archived file to a mail client.
@@ -88,10 +80,7 @@ def inline_image(request, snapshot, path, *, icon=False):
                 else:
                     # Keep the top of a full-page screenshot in the same frame
                     # as a viewport capture, without stretching the page.
-                    width = min(image.width, image.height * 8 // 5)
-                    height = max(1, width * 5 // 8)
-                    left = (image.width - width) // 2
-                    resized = image.resize((320, 200), Image.Resampling.BILINEAR, box=(left, 0, left + width, height)).convert("RGB")
+                    resized = ImageOps.fit(image, (320, 200), method=Image.Resampling.BILINEAR, centering=(0.5, 0)).convert("RGB")
                 output = BytesIO()
                 resized.save(output, "PNG" if icon else "JPEG", quality=80)
     except (OSError, ValueError, SyntaxError, Http404, SuspiciousFileOperation, Image.DecompressionBombError):
@@ -144,22 +133,18 @@ def share_message(request, record, email, url):
     if private:
         lines.extend([f"Sign in or create an account with {email}.", ""])
     lines.extend([action, url])
-    html = render_to_string(
-        "registration/share_email.html",
-        {
-            "subject": subject,
-            "title": title,
-            "snapshot": record if single else None,
-            "items": items,
-            "count": count,
-            "has_more": has_more,
-            "recipient": email if private else None,
-            "action": action,
-            "url": url,
-        },
+    context = {"subject": subject, "title": title, "items": items, "count": count, "has_more": has_more, "action": action, "url": url}
+    if single:
+        context["snapshot"] = record
+    if private:
+        context["recipient"] = email
+    html = render_to_string("registration/share_email.html", context)
+    message = EmailMultiAlternatives(
+        f"{subject} on ArchiveBox",
+        "\n".join(lines),
+        request.archivebox_config.DEFAULT_FROM_EMAIL,
+        [email],
+        attachments=attachments,
     )
-    message = EmailMultiAlternatives(f"{subject} on ArchiveBox", "\n".join(lines), request.archivebox_config.DEFAULT_FROM_EMAIL, [email])
     message.attach_alternative(html, "text/html")
-    for part in attachments:
-        message.attach(part)
     return message

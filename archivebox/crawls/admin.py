@@ -23,15 +23,13 @@ from django.utils.html import escape, format_html, format_html_join
 from django.utils.safestring import mark_safe
 from django_object_actions import action
 
-from archivebox.core.admin_permissions import ScopedAdminMixin
+from archivebox.core.admin_permissions import PermissionsAdminMixin, ScopedAdminMixin
 from archivebox.base_models.admin import BaseModelAdmin, ConfigEditorMixin, related_preview, restore_masked_config_values
 from archivebox.core.models import ArchiveResult, Folder, Snapshot
 from archivebox.core.permissions import (
-    PERMISSIONS_CHOICES,
     PERMISSIONS_META,
     PERMISSIONS_PRIVATE,
     PERMISSIONS_VALUES,
-    normalize_permissions,
     render_permission_icon,
 )
 from archivebox.core.routes_util import build_snapshot_detail_url, build_snapshot_export_urls, build_snapshot_role_output_url
@@ -701,7 +699,7 @@ class CrawlChangeList(ChangeList):
         return self.model_admin.get_ordering(request)
 
 
-class CrawlAdmin(ScopedAdminMixin, ConfigEditorMixin, BaseModelAdmin):
+class CrawlAdmin(PermissionsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
     form = CrawlAdminForm
     change_form_template = "admin/crawls/crawl/change_form.html"
     list_select_related = ()
@@ -902,11 +900,6 @@ class CrawlAdmin(ScopedAdminMixin, ConfigEditorMixin, BaseModelAdmin):
                 "<path:object_id>/snapshot/<path:snapshot_id>/exclude-domain/",
                 self.admin_site.admin_view(self.exclude_domain_view),
                 name="crawls_crawl_snapshot_exclude_domain",
-            ),
-            path(
-                "<path:object_id>/set-permissions/",
-                self.admin_site.admin_view(self.set_permissions_view),
-                name="crawls_crawl_set_permissions",
             ),
         ]
         custom_urls.append(
@@ -1171,52 +1164,6 @@ class CrawlAdmin(ScopedAdminMixin, ConfigEditorMixin, BaseModelAdmin):
     def depth(self, obj):
         return obj.max_depth
 
-    @admin.display(
-        description=format_html('<span title="Visibility">{}</span>', render_permission_icon(PERMISSIONS_PRIVATE)),
-        ordering="permissions",
-    )
-    def permissions_badge(self, obj):
-        permissions = normalize_permissions(obj.permissions)
-        icon, label, fg, bg = PERMISSIONS_META[permissions]
-        menu_items = format_html_join(
-            "",
-            (
-                '<button type="button" class="snapshot-permissions-menu-item{}" data-permissions="{}">'
-                '<span class="snapshot-permissions-icon" aria-hidden="true" style="color:{}; background:{};">{}</span>'
-                "<span>{}</span>"
-                "</button>"
-            ),
-            (
-                (
-                    " is-active" if choice_value == permissions else "",
-                    choice_value,
-                    choice_fg,
-                    choice_bg,
-                    choice_icon,
-                    choice_label,
-                )
-                for choice_value, choice_label in PERMISSIONS_CHOICES
-                for choice_icon, _choice_title, choice_fg, choice_bg in [PERMISSIONS_META[choice_value]]
-            ),
-        )
-        return format_html(
-            '<span class="snapshot-permissions-quick" data-current-permissions="{}" data-permissions-url="{}">'
-            '<button type="button" class="snapshot-permissions-button snapshot-permissions-{}" title="{}" aria-label="Change crawl permissions: {}" aria-expanded="false">'
-            '<span class="snapshot-permissions-icon" aria-hidden="true" style="color:{}; background:{};">{}</span>'
-            "</button>"
-            '<span class="snapshot-permissions-menu" role="menu" hidden>{}</span>'
-            "</span>",
-            permissions,
-            reverse(f"{self.admin_site.name}:crawls_crawl_set_permissions", args=[obj.pk]),
-            permissions,
-            label,
-            label,
-            fg,
-            bg,
-            icon,
-            menu_items,
-        )
-
     @admin.display(description="Pause")
     def pause_resume_control(self, obj):
         if obj.is_paused or obj.status == Crawl.StatusChoices.SEALED:
@@ -1291,21 +1238,6 @@ class CrawlAdmin(ScopedAdminMixin, ConfigEditorMixin, BaseModelAdmin):
                 **result,
             },
         )
-
-    def set_permissions_view(self, request: HttpRequest, object_id: str):
-        if request.method != "POST":
-            return HttpResponseNotAllowed(["POST"])
-
-        permissions = (request.POST.get("permissions") or "").strip().lower()
-        if permissions not in PERMISSIONS_VALUES:
-            return HttpResponseBadRequest("Invalid permissions value")
-
-        crawl = get_object_or_404(Crawl, pk=object_id)
-        if not self.has_change_permission(request, crawl):
-            raise PermissionDenied
-        self.update_crawl_permissions(Crawl.objects.filter(pk=crawl.pk), permissions)
-        icon, label, fg, bg = PERMISSIONS_META[permissions]
-        return JsonResponse({"permissions": permissions, "icon": icon, "label": label, "fg": fg, "bg": bg})
 
     @admin.display(description="Schedule", ordering="schedule")
     def schedule_str(self, obj):

@@ -433,21 +433,18 @@ function setupSnapshotPermissionsQuickEdit() {
         if (!active) return
         const {wrapper, menu, toggle, previous, pending} = active
         active = previous
-        if (menu.hasAttribute('popover')) menu.remove()
-        else menu.hidden = true
+        menu.remove()
         if (previous) {
             previous.menu.inert = false
             previous.menu.querySelector('[data-share-close]').focus({preventScroll:true})
-            // Escape can close the parent while its grant is still being saved.
-            const refresh = () => loadSharing(previous.wrapper, previous.menu)
-            return Promise.resolve(pending).then(refresh, refresh).catch(() => { if (active === previous) closeMenu(true) })
+            return Promise.resolve(pending).then(() => { if (active === previous) return update(previous) })
         }
         wrapper.classList.remove('is-open')
         toggle.setAttribute('aria-expanded', 'false')
         if (restoreFocus) toggle.focus({preventScroll: true})
     }
     function positionMenu() {
-        if (!active?.menu.hasAttribute('popover')) return
+        if (!active?.menu.matches(':popover-open')) return
         const {menu, toggle} = active
         const r = toggle.getBoundingClientRect()
         if (!r.width || r.bottom < 0 || r.top > innerHeight) return closeMenu()
@@ -482,204 +479,94 @@ function setupSnapshotPermissionsQuickEdit() {
         link.querySelector('button span').textContent = 'Copy link'
         positionMenu()
     }
-    async function save(wrapper, fields) {
-        const csrf = document.querySelector('input[name="csrfmiddlewaretoken"]').value
-        const response = await fetch(wrapper.dataset.permissionsUrl, {
-            method: 'POST', redirect: 'error', headers: {'X-CSRFToken': csrf},
-            body: new URLSearchParams({...fields, csrfmiddlewaretoken: csrf}),
-        })
-        if (!response.ok) throw new Error()
-        return response.json()
-    }
-    // Display the choices and the people they refer to together, including on slow connections.
-    async function showSharing(wrapper, menu, focus) {
+    async function update(state, fields) {
+        const {wrapper, menu, anchor} = state
+        const url = wrapper.dataset.permissionsUrl
+        const status = menu.querySelector('[role=status]')
+        const people = menu.querySelector('[data-share-people]')
+        const email = menu.querySelector('.share-email')
+        const csrf = document.querySelector('input[name="csrfmiddlewaretoken"]')?.value
+        status.textContent = fields?.email ? 'Sending…' : ''
         try {
-            await loadSharing(wrapper, menu)
+            const response = await fetch(url, {redirect: 'error', ...(fields && {
+                method: 'POST', headers: {'X-CSRFToken': csrf}, body: new URLSearchParams(fields),
+            })})
+            if (!response.ok) throw new Error()
+            const data = await response.json()
+            if (fields?.permissions) updateBadge(wrapper, data)
+            if (active !== state) return
+            if (fields?.owner || (fields?.permissions && !data.url)) return closeMenu(true)
+            if (data.html) {
+                // Django computes effective access once, including grants inherited through the folder tree.
+                people.innerHTML = data.html
+                if (fields?.email) {
+                    toggleEmail(menu, false)
+                    status.textContent = data.invitation ? 'Invitation sent' : 'Link sent'
+                }
+                if (email && !email.hidden && people.querySelector('.share-add')) people.querySelector('.share-add').hidden = true
+                const alone = !people.querySelector('.share-people, .share-add') && !email
+                menu.querySelector('[data-permissions="private"] small').textContent = alone ? 'Owner only' : 'Only the users below'
+            }
+            if (data.folder && !menu.matches(':popover-open')) {
+                shareHeading(menu, 'folders', data.folder.name)
+                const caption = menu.querySelector('.share-scope')
+                if (caption && data.folder.is_container) caption.textContent = 'Includes child folders and snapshots stored in them. Smart folders show only matches each person can view.'
+                else caption?.remove()
+                menu.querySelector('.share-edit-snapshots')?.setAttribute('href', anchor?.href || data.folder.url)
+            }
+            if (fields?.permissions && data.permissions !== 'private') {
+                for (const button of menu.querySelectorAll('[data-revoke]')) button.closest('label').remove()
+            }
+            wrapper.dataset.currentPermissions = data.permissions
+            showLink(menu, data.url)
+            markSelection(menu, data.permissions)
         } catch {
-            menu.querySelector('[role=menu]').remove()
-            menu.querySelector('[role=status]').textContent = 'Could not load sharing settings.'
+            if (!fields) {
+                if (menu.matches(':popover-open')) return closeMenu(true)
+                menu.querySelector('[role=menu]').remove()
+                status.textContent = 'Could not load sharing settings.'
+            } else {
+                for (const select of menu.querySelectorAll('select')) select.selectedIndex = Array.from(select.options).findIndex(o => o.defaultSelected)
+                status.textContent = fields.email ? 'Could not send email.' : 'Could not save sharing settings.'
+            }
+        } finally {
+            if (active === state) positionMenu()
         }
-        if (menu !== active?.menu) return
-        menu.showPopover()
-        positionMenu()
-        if (focus) menu.querySelector('.is-active')?.focus({preventScroll:true})
     }
-    async function loadSharing(wrapper, menu) {
-        const response = await fetch(wrapper.dataset.permissionsUrl, {redirect: 'error'})
-        if (!response.ok) throw new Error()
-        const data = await response.json()
-        if (menu !== active?.menu) return
-        // Refresh only the inherited roles when returning, preserving the child's draft email and controls.
-        if (active.renderPeople) return active.renderPeople(data.inherited)
-        wrapper.dataset.currentPermissions = data.permissions
-        markSelection(menu, data.permissions)
-        showLink(menu, data.url)
-        const caption = menu.querySelector('.share-scope')
-        if (data.folder && caption) {
-            shareHeading(menu, 'folders', data.folder.name)
-            if (data.folder.is_container) caption.textContent = 'Includes child folders and snapshots stored in them. Smart folders show only matches each person can view.'
-            else caption.remove()
-            menu.querySelector('.share-edit-snapshots')?.setAttribute('href', active.anchor?.href || data.folder.url)
-        }
-        const select = menu.querySelector('.snapshot-owner select')
-        for (const user of data.users) if (user.is_staff || String(user.id) === data.owner) select.append(new Option(user.username, user.id))
-        const people = menu.querySelector('.share-people')
-        const add = Object.assign(document.createElement('select'), {className:'share-add', ariaLabel:'Add person'})
-        function renderPeople(inherited = data.inherited) {
-            data.inherited = inherited
-            people.replaceChildren()
-            add.remove()
-            add.replaceChildren(new Option('+ Add person', ''))
-            if (emailRow) add.append(new Option('Email…', 'email'))
-            for (const user of data.users) {
-                if (String(user.id) === data.owner) continue
-                const source = data.inherited[user.id]
-                const direct = data.write.includes(user.id) ? 'write' : data.read.includes(user.id) ? 'read' : ''
-                if (!source && !direct) {
-                    add.append(new Option(user.username, user.id))
-                    continue
-                }
-                const row = document.createElement('label')
-                const name = document.createElement('span')
-                name.append(menu.querySelector('.snapshot-owner svg').cloneNode(true), user.username)
-                const role = Object.assign(document.createElement('select'), {ariaLabel:'Access for ' + user.username})
-                // An inherited role is a floor. A direct grant can still be removed even when the parent outranks it.
-                if (!user.is_staff || source?.access !== 'write') role.append(new Option('Viewer', 'read'))
-                if (user.is_staff) role.append(new Option('Editor', 'write'))
-                role.value = user.is_staff && (direct === 'write' || source?.access === 'write') ? 'write' : 'read'
-                if (direct && !(source?.access === 'read' && role.value === 'write')) role.append(new Option(source ? 'Remove direct access' : 'Remove', 'remove'))
-                role.onchange = () => changeAccess(user.id, source && role.value === 'read' ? 'remove' : role.value)
-                row.append(name, role)
-                if (source) {
-                    role.disabled = role.length === 1
-                    const arrow = Object.assign(document.createElement('button'), {type:'button', disabled:!source.url})
-                    arrow.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13"/></svg>'
-                    arrow.ariaLabel = arrow.title = 'Inherited from ' + (source.name || 'parent folder')
-                    arrow.dataset.permissionsUrl = source.url
-                    arrow.onclick = event => {
-                        event.stopPropagation()
-                        menu.inert = true
-                        openShare(active.toggle, arrow.cloneNode(), null, active)
-                    }
-                    role.before(arrow)
-                }
-                people.append(row)
-            }
-            add.onchange = () => {
-                if (add.value === 'email') {
-                    add.remove()
-                    emailRow.hidden = false
-                    menu.querySelector('[role=status]').textContent = ''
-                    positionMenu()
-                    emailRow.querySelector('input').focus()
-                } else if (add.value) changeAccess(Number(add.value), 'read')
-            }
-            if (wrapper.dataset.currentPermissions !== 'private') data.invitations = []
-            for (const invitation of data.invitations) {
-                const row = document.createElement('label')
-                const email = Object.assign(document.createElement('span'), {textContent: invitation.email, title: invitation.email})
-                const cancel = Object.assign(document.createElement('button'), {type:'button', textContent:'Revoke'})
-                cancel.setAttribute('aria-label', 'Revoke invitation for ' + invitation.email)
-                cancel.onclick = async () => {
-                    cancel.disabled = true
-                    try {
-                        await save(wrapper, {cancel_invitation: invitation.id})
-                        data.invitations = data.invitations.filter(item => item.id !== invitation.id)
-                        menu.querySelector('[role=status]').textContent = ''
-                        renderPeople()
-                    } catch {
-                        cancel.disabled = false
-                        menu.querySelector('[role=status]').textContent = 'Could not revoke invitation.'
-                    }
-                }
-                row.append(email, cancel)
-                people.append(row)
-            }
-            if (add.options.length > 1 && (!emailRow || emailRow.hidden)) people.after(add)
-            const alone = !people.childElementCount && add.options.length === 1
-            menu.querySelector('[data-permissions="private"] small').textContent = alone ? 'Owner only' : 'Only the users below'
-            positionMenu()
-        }
-        async function changeAccess(recipient, access) {
-            const status = menu.querySelector('[role=status]')
-            status.textContent = ''
-            for (const control of [add, ...people.querySelectorAll('select, button')]) control.disabled = true
-            try {
-                active.pending = save(wrapper, {recipient, access})
-                await active.pending
-                for (const role of ['read', 'write']) {
-                    data[role] = data[role].filter(id => id !== recipient)
-                    if (role === access) data[role].push(recipient)
-                }
-            } catch {
-                status.textContent = 'Could not save access.'
-            }
-            add.disabled = false
-            renderPeople()
-        }
-        const emailRow = menu.querySelector('.share-email')
-        if (emailRow) {
-            const send = emailRow.querySelector('[data-send-email]')
-            const cancel = emailRow.querySelector('[data-cancel-email]')
-            const address = emailRow.querySelector('input')
-            function closeEmail() {
-                address.value = ''
-                emailRow.hidden = true
-                renderPeople()
-                add.focus()
-            }
-            cancel.onclick = closeEmail
-            const status = menu.querySelector('[role=status]')
-            address.onkeydown = event => {
-                if (event.key === 'Enter') {
-                    event.preventDefault()
-                    send.click()
-                }
-            }
-            send.onclick = async () => {
-                address.required = true
-                if (!address.reportValidity()) return
-                const email = address.value.trim()
-                cancel.disabled = send.disabled = address.disabled = true
-                status.textContent = 'Sending…'
-                try {
-                    const result = await save(wrapper, {email})
-                    if (result.invitation) {
-                        data.invitations = data.invitations.filter(item => item.email.toLowerCase() !== email.toLowerCase())
-                        data.invitations.push({id: result.invitation, email})
-                    }
-                    status.textContent = result.invitation ? 'Invitation sent' : 'Link sent'
-                    closeEmail()
-                } catch {
-                    status.textContent = 'Could not send email.'
-                } finally {
-                    cancel.disabled = send.disabled = address.disabled = false
-                    positionMenu()
-                }
-            }
-        }
-        active.renderPeople = renderPeople
-        renderPeople()
-        select.value = data.owner
-        select.closest('.snapshot-owner').hidden = false
-        select.addEventListener('change', async () => {
-            const target = select.selectedOptions[0]
-            if (!target || select.value === data.owner) return
-            if (!window.confirm('Transfer ownership to ' + target.text + '?')) {
-                select.value = data.owner
-                return
-            }
-            select.disabled = true
-            try {
-                const saved = await save(wrapper, {owner: select.value})
-                if (saved.owner !== select.value) throw new Error()
-                if (active?.menu === menu) closeMenu(true)
-            } catch {
-                select.value = data.owner
-                select.disabled = false
-                menu.querySelector('[role=status]').textContent = 'Could not transfer ownership.'
-            }
+    function toggleEmail(menu, show) {
+        const add = menu.querySelector('.share-add')
+        const address = menu.querySelector('input[type=email]')
+        add.hidden = show
+        address.parentNode.hidden = !show
+        address.required = show
+        address.value = ''
+        menu.querySelector('[role=status]').textContent = ''
+        positionMenu()
+        const control = show ? address : add
+        control.focus()
+    }
+    function save(fields) {
+        const state = active
+        if (state.pending) return
+        // Escape may dismiss a parent before its POST completes. Refresh the child only after it settles.
+        const controls = state.menu.querySelectorAll('select:enabled, input:enabled, button:enabled:not([data-share-close])')
+        for (const control of controls) control.disabled = true
+        state.pending = update(state, fields).finally(() => {
+            for (const control of controls) control.disabled = false
+            state.pending = null
         })
+    }
+    function updateBadge(wrapper, data) {
+        wrapper.dataset.currentPermissions = data.permissions
+        const button = wrapper.querySelector('.snapshot-permissions-button')
+        if (!button) return
+        const compact = wrapper.closest('tr')?.querySelector('.snapshot-row-permission')
+        button.querySelector('.snapshot-permissions-icon').innerHTML = data.icon
+        if (compact) compact.innerHTML = data.icon
+        if (compact) compact.setAttribute('aria-label', compact.title = data.label)
+        button.className = 'snapshot-permissions-button snapshot-permissions-' + data.permissions
+        button.title = data.label
+        button.setAttribute('aria-label', button.getAttribute('aria-label').split(':')[0] + ': ' + data.label)
     }
     function markSelection(menu, permissions) {
         const send = menu.querySelector('[data-send-email]')
@@ -702,29 +589,58 @@ function setupSnapshotPermissionsQuickEdit() {
         heading.insertAdjacentHTML('beforeend', ': <svg aria-hidden="true" viewBox="0 0 24 24">' + icon + '</svg> ')
         heading.append(Object.assign(document.createElement('span'), {textContent: name}))
     }
-    function openShare(toggle, wrapper, link, previous) {
-        const template = document.querySelector('template[data-sidebar-share-menu]') || document.querySelector('template[data-snapshot-permissions-menu]')
+    async function openShare(toggle, wrapper, link, previous, focus = true) {
+        const sidebar = link || previous
+        const template = sidebar && document.querySelector('template[data-sidebar-share-menu]') ||
+            toggle.closest('#changelist')?.querySelector('template[data-snapshot-permissions-menu]')
+        if (!template) return
         const menu = template.content.firstElementChild.cloneNode(true)
-        // Keep the row's :has(:popover-open) styling after the actions
-        // menu closes so the trigger stays visible when the pointer moves.
-        const host = previous?.menu || toggle.closest('.folder-row-actions')
-        host.after(menu)
-        active = {toggle, wrapper, menu, anchor: link, previous}
-        if (wrapper.dataset.permissionsUrl) {
-            menu.querySelector('[data-permissions="unlisted"]')?.remove()
-            return showSharing(wrapper, menu, true)
+        const state = active = {toggle, wrapper, menu, anchor: link, previous}
+        if (previous) {
+            previous.menu.inert = true
+            previous.menu.after(menu)
+        } else if (link) toggle.closest('.folder-row-actions').after(menu)
+        else {
+            const host = toggle.matches('.snapshot-row-permission') ? toggle.closest('th, td') : wrapper
+            host.append(menu)
+            wrapper.classList.add('is-open')
+            toggle.setAttribute('aria-expanded', 'true')
         }
-        // A nested folder's title is its path. Show the same short label as the sidebar.
-        shareHeading(menu, link.closest('#folder-sidebar').dataset.mode, link.querySelector('[data-folder-label]')?.textContent || link.title)
-        // A filter shares a view with the recipient's existing Django permissions.
-        menu.querySelector('[role=menu]').remove()
-        menu.querySelector('.share-email')?.remove()
-        menu.querySelector('.share-scope').textContent = 'Only signed in users can see this view'
-        menu.querySelector('.share-edit-snapshots')?.setAttribute('href', link.href)
+        if (!wrapper.dataset.permissionsUrl) {
+            // A nested folder's title is its path. Use the sidebar's short label.
+            shareHeading(menu, link.closest('#folder-sidebar').dataset.mode, link.querySelector('[data-folder-label]')?.textContent || link.title)
+            menu.querySelector('[role=menu]').remove()
+            menu.querySelector('.share-email')?.remove()
+            menu.querySelector('.share-scope').textContent = 'Only signed in users can see this view'
+            menu.querySelector('.share-edit-snapshots')?.setAttribute('href', link.href)
+            showLink(menu, link.href)
+        } else if (menu.querySelector('[data-share-people]')) {
+            if (sidebar) menu.querySelector('[data-permissions="unlisted"]')?.remove()
+            await update(state)
+        } else markSelection(menu, wrapper.dataset.currentPermissions)
+        if (active !== state) return
         menu.showPopover()
-        showLink(menu, link.href)
-        menu.querySelector('[data-copy-link]').focus({preventScroll:true})
+        positionMenu()
+        if (focus) menu.querySelector('.is-active, [data-copy-link]')?.focus({preventScroll:true})
     }
+    document.addEventListener('change', event => {
+        const select = event.target
+        if (!active?.menu.contains(select) || !select.matches('select')) return
+        const {menu} = active
+        const value = select.value
+        if (select.closest('.snapshot-owner')) {
+            if (confirm('Transfer ownership to ' + select.selectedOptions[0].text + '?')) save({owner:value})
+            else select.value = select.querySelector('[selected]').value
+        } else if (value === 'email') {
+            select.value = ''
+            toggleEmail(menu, true)
+        } else if (value) {
+            const recipient = select.dataset.recipient
+            const inherited = select.parentNode.querySelector('[data-permissions-url]')
+            const access = !recipient ? 'read' : inherited && value === 'read' ? 'remove' : value
+            save({recipient:recipient || value, access})
+        }
+    })
     window.addEventListener('resize', positionMenu)
     document.addEventListener('scroll', positionMenu, true)
     document.addEventListener('keydown', event => {
@@ -734,6 +650,10 @@ function setupSnapshotPermissionsQuickEdit() {
             return
         }
         if (!active) return
+        if (event.key === 'Enter' && event.target.matches('.share-email input')) {
+            event.preventDefault()
+            return active.menu.querySelector('[data-send-email]').click()
+        }
         if (event.key === 'Escape' && !active.menu.querySelector('select:open')) {
             event.preventDefault()
             closeMenu(true)
@@ -760,25 +680,22 @@ function setupSnapshotPermissionsQuickEdit() {
             if (!wrapper) return
             event.preventDefault()
             if (same) return
-            let menu = wrapper.querySelector('.snapshot-permissions-menu')
-            if (!menu) {
-                const template = wrapper.closest('#changelist')?.querySelector(':scope > template[data-snapshot-permissions-menu]')
-                menu = template?.content.firstElementChild?.cloneNode(true)
-                if (!menu) return
-                const host = compact ? toggle.closest('th, td') : wrapper
-                host.append(menu)
-            }
-            active = {toggle, wrapper, menu}
-            wrapper.classList.add('is-open')
-            toggle.setAttribute('aria-expanded', 'true')
-            menu.hidden = false
-            if (menu.hasAttribute('popover')) showSharing(wrapper, menu, !event.detail)
-            return
+            return openShare(toggle, wrapper, null, null, !event.detail)
         }
         if (!active) return
-        const {wrapper, menu} = active
+        const {menu} = active
         if (!menu.contains(event.target)) return closeMenu()
         if (event.target.closest('[data-share-close]')) return closeMenu(true)
+        const parent = event.target.closest('button[data-permissions-url]')
+        if (parent) return openShare(active.toggle, parent, null, active)
+        const revoke = event.target.closest('[data-revoke]')
+        if (revoke) return save({cancel_invitation:revoke.dataset.revoke})
+        if (event.target.closest('[data-cancel-email]')) return toggleEmail(menu, false)
+        if (event.target.closest('[data-send-email]')) {
+            const address = menu.querySelector('input[type=email]')
+            if (address.reportValidity()) save({email:address.value.trim()})
+            return
+        }
         const copy = event.target.closest('[data-copy-link]')
         if (copy) {
             const field = menu.querySelector('.share-link input')
@@ -793,40 +710,7 @@ function setupSnapshotPermissionsQuickEdit() {
         }
         if (event.target.matches('.share-link input')) event.target.select()
         const item = event.target.closest('.snapshot-permissions-menu-item')
-        if (!item || wrapper.dataset.saving) return
-        event.preventDefault()
-        wrapper.dataset.saving = '1'
-        try {
-            const data = await save(wrapper, {permissions: item.dataset.permissions})
-            wrapper.dataset.currentPermissions = data.permissions
-            markSelection(menu, data.permissions)
-            const svg = menu.querySelector('.is-active svg')
-            const button = wrapper.querySelector('.snapshot-permissions-button')
-            const compactIcon = wrapper.closest('tr')?.querySelector('.snapshot-row-permission')
-            for (const icon of [button?.querySelector('.snapshot-permissions-icon'), compactIcon]) {
-                if (icon && svg) icon.replaceChildren(svg.cloneNode(true))
-            }
-            if (compactIcon) {
-                compactIcon.title = data.label
-                compactIcon.setAttribute('aria-label', data.label)
-            }
-            if (button) {
-                button.className = 'snapshot-permissions-button snapshot-permissions-' + data.permissions
-                button.title = data.label
-                button.setAttribute('aria-label', button.getAttribute('aria-label').split(':')[0] + ': ' + data.label)
-            }
-            if (active?.menu !== menu) return
-            if (data.url && menu.hasAttribute('popover')) {
-                showLink(menu, data.url)
-                active.renderPeople?.()
-            } else closeMenu(menu.contains(document.activeElement))
-        } catch {
-            const status = menu.querySelector('[role=status]')
-            if (status) status.textContent = 'Could not update visibility.'
-            else window.alert('Could not update visibility.')
-        } finally {
-            delete wrapper.dataset.saving
-        }
+        if (item) save({permissions:item.dataset.permissions})
     })
 }
 function setupChangelistFormHandlers() {
