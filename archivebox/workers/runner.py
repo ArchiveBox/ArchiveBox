@@ -13,7 +13,7 @@ import sys
 import threading
 import time
 from collections.abc import Awaitable, Callable
-from contextlib import nullcontext
+from contextlib import asynccontextmanager, nullcontext
 from datetime import datetime, timedelta
 from functools import partial
 from itertools import batched
@@ -234,6 +234,27 @@ def _runner_task_context() -> contextvars.Context:
     context.run(EventBus.current_handler_id_context.set, None)
     context.run(EventBus.current_eventbus_context.set, None)
     return context
+
+
+@asynccontextmanager
+async def _snapshot_db_context():
+    from asgiref.sync import AsyncToSync, ThreadSensitiveContext
+    from django.db import connection, connections
+
+    # Django otherwise serializes every capture behind a single executor.
+    # PostgreSQL can write independent snapshots concurrently. SQLite has
+    # one writer, and an enclosing synchronous caller owns its own connection.
+    if connection.vendor != "postgresql" or getattr(AsyncToSync.executors, "current", None):
+        yield
+        return
+    async with ThreadSensitiveContext() as context:
+        try:
+            yield
+        finally:
+            # A nested context borrows its caller's thread. Close only the
+            # connections created on the thread we're about to release.
+            if context.token:
+                await sync_to_async(connections.close_all)()
 
 
 def _is_external_task_cancelled(error: asyncio.CancelledError) -> bool:
@@ -1881,7 +1902,7 @@ class CrawlRunner:
         from abxbus.event_bus import get_current_event
         from archivebox.core.models import Snapshot
 
-        async with self.snapshot_semaphore:
+        async with self.snapshot_semaphore, _snapshot_db_context():
             parent_event = crawl_start_event or get_current_event()
             if not isinstance(parent_event, CrawlStartEvent):
                 raise RuntimeError("Snapshot events must be emitted from a CrawlStartEvent handler")
