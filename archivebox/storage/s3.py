@@ -29,6 +29,7 @@ from storages.backends.s3 import S3Storage
 from storages.utils import clean_name
 
 from archivebox.config.constants import CONSTANTS
+from . import UPLOAD_BATCH_SIZE
 from .backends import valid_name
 
 # Multipart and small-file transfers run on many SDK threads. Share one
@@ -95,7 +96,9 @@ class ArchiveS3Storage(S3Storage):
             "client_config",
             Config(
                 s3={"addressing_style": options.get("addressing_style", "auto")},
-                max_pool_connections=24,
+                # Reuse the TLS connections across upload pages, with room
+                # for the concurrent large transfers and control requests.
+                max_pool_connections=UPLOAD_BATCH_SIZE + 8,
                 connect_timeout=3,
                 read_timeout=20,
                 retries={"total_max_attempts": 2},

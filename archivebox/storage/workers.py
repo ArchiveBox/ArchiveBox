@@ -15,6 +15,8 @@ from datetime import timedelta
 from itertools import batched, chain
 from pathlib import Path
 
+from archivebox.storage import UPLOAD_BATCH_SIZE
+
 logger = logging.getLogger(__name__)
 
 
@@ -271,10 +273,10 @@ def save_checkpoint(path, completed):
 
 # Reuse connections across captures. Only the supervising thread touches the ORM.
 _uploads = ThreadPoolExecutor(max_workers=4, thread_name_prefix="archive-upload")
-# An S3 capture can include thousands of small response bodies. Their PUT
-# latency dominates wall time, while multipart transfers already parallelize
-# internally and need substantially more buffer space per file.
-_small_s3_uploads = ThreadPoolExecutor(max_workers=16, thread_name_prefix="archive-s3")
+# A page of small response bodies used to wait through four waves of PUTs.
+# Send one page concurrently (at most 16 MiB of small object bodies), while
+# multipart transfers keep their separate pool and internal parallelism.
+_small_s3_uploads = ThreadPoolExecutor(max_workers=UPLOAD_BATCH_SIZE, thread_name_prefix="archive-s3")
 
 
 class UploadBusy(RuntimeError):
@@ -580,7 +582,7 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
 
     # Batch after checkpoint filtering so a few late files scattered among
     # thousands of unchanged siblings share one lease check before transfer.
-    batch_size = 64
+    batch_size = UPLOAD_BATCH_SIZE
     for batch in batched(pending_files(), batch_size):
         # A page can take time to drain. A plugin rerun may now hold the lease.
         if not settled(type(capture)).filter(pk=capture.pk).exists():
