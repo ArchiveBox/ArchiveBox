@@ -452,6 +452,12 @@ jobs:
 
       - name: Build UI screenshot gallery
         run: |
+          # A partial capture keeps existing PNGs. Package only this run's
+          # files so a checked-in screenshot cannot stand in for a failed recipe.
+          if [[ "$UI_SCREENSHOT_SPLIT_PUBLIC" == 1 ]]; then
+            export UI_SCREENSHOT_OUTPUT_DIR="$RUNNER_TEMP/base-docs/screenshots"
+            export UI_SCREENSHOT_PUBLIC_OUTPUT_DIR="$RUNNER_TEMP/base-png"
+          fi
           xvfb-run -a bin/collect_ui_screenshots.sh
         env:
           # The already-running gallery supervisor, not just the later
@@ -477,7 +483,7 @@ jobs:
         if: inputs.plugin_revision == '' && inputs.plugins == ''
         run: |
           uv run --no-sync python bin/screenshot_gallery_helpers.py pack base \
-            "$RUNNER_TEMP/base-capture.jsonl" publicsite/screenshots "$RUNNER_TEMP/base-bundle" --unavailable "$RUNNER_TEMP/base-unavailable.txt"
+            "$RUNNER_TEMP/base-capture.jsonl" "$RUNNER_TEMP/base-png" "$RUNNER_TEMP/base-bundle" --unavailable "$RUNNER_TEMP/base-unavailable.txt"
 
       - name: Upload native base capture shard
         if: inputs.plugin_revision == '' && inputs.plugins == ''
