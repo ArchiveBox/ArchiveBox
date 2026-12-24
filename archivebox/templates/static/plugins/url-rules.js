@@ -169,7 +169,7 @@
         });
     }
 
-    function setup(panel, raw, {urlPresets, defaultInclusions, defaultExclusions}) {
+    function setup(panel, raw, {urlPresets, presetSources, defaultInclusions, defaultExclusions}) {
         const defaults = raw.dataset.configKey === 'URL_ALLOWLIST' ? defaultInclusions : defaultExclusions;
         const list = panel.querySelector('.config-preset-list');
         const search = panel.querySelector('input');
@@ -217,26 +217,36 @@
             button.type = 'button';
             button.setAttribute('role', 'switch');
             button.setAttribute('aria-label', title);
-            const name = document.createElement('span');
-            name.textContent = title;
-            const preview = document.createElement('small');
+            button.textContent = title;
+            // Keep the source link outside the switch so inspecting a list
+            // never changes which URLs will be archived.
+            const row = document.createElement('div');
+            const preview = document.createElement('a');
+            preview.href = presetSources[key];
+            preview.target = '_blank';
+            preview.rel = 'noopener noreferrer';
+            preview.title = title + ' · GitHub';
+            const count = new Set(rules.flatMap(rule => rule.hosts)).size;
+            if (count > 1) preview.append(count + ' sites · ');
             // Never put the hashed list in tooltips, search or accessible text.
             if (rules.some(rule => rule.hasHashes)) {
-                preview.className = 'config-preset-private';
-                preview.setAttribute('aria-hidden', 'true');
-                preview.textContent = '•••••••••• ••••••••••• •••••••';
+                const mask = document.createElement('span');
+                mask.className = 'config-preset-private';
+                mask.setAttribute('aria-hidden', 'true');
+                mask.textContent = '•••••••••• ••••••••••• •••••••';
+                preview.append(mask);
             } else {
                 const patterns = rules.map(rule => {
                     const sites = rule.hosts.map(host => (rule.subdomains ? '*.' : '') + host).join(', ');
                     return [sites, rule.route?.source.replaceAll('\\/', '/')].filter(Boolean).join('  ');
                 });
-                preview.textContent = examples[key] || patterns.join(' · ').slice(0, 150);
+                preview.append(examples[key] || patterns.join(' · ').slice(0, 150));
                 button.title = patterns.join('\n');
             }
-            button.append(name, preview);
+            row.append(button, preview);
             button.addEventListener('click', () => toggle([key], button.getAttribute('aria-checked') !== 'true'));
             buttons.set(key, button);
-            list.append(button);
+            list.append(row);
         }
         const empty = document.createElement('span');
         empty.textContent = 'No matching presets';
@@ -244,8 +254,11 @@
         list.append(empty);
         search.addEventListener('input', () => {
             const query = search.value.trim().toLowerCase();
-            for (const button of buttons.values()) button.hidden = !(button.textContent + ' ' + button.title).toLowerCase().includes(query);
-            empty.hidden = !!list.querySelector('button:not([hidden])');
+            for (const button of buttons.values()) {
+                const row = button.parentElement;
+                row.hidden = !(row.textContent + ' ' + button.title).toLowerCase().includes(query);
+            }
+            empty.hidden = !!list.querySelector('div:not([hidden])');
             list.scrollTop = 0;
         });
         search.addEventListener('keydown', event => {

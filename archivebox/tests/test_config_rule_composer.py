@@ -271,8 +271,23 @@ def test_add_rule_composer_and_concurrency_save_existing_values(initialized_arch
             expect(deny.locator('[role="switch"][aria-checked="true"]')).to_have_count(16)
             expect(deny.get_by_role("switch", name="Banking & payments")).to_be_checked()
             search = deny.get_by_role("searchbox")
+            expect(deny.locator('.config-preset-list a[target="_blank"]')).to_have_count(31)
             search.fill("mail.google.com")
+            source = deny.locator(".config-preset-list a:visible")
+            expect(source).to_have_count(1)
+            expect(source).to_contain_text("4 sites · mail.google.com")
+            expect(source).to_have_attribute(
+                "href",
+                re.compile(r"^https://github\.com/ArchiveBox/archivebox-browser-extension/blob/[^/]+/src/lib/urlPresets\.ts#L\d+"),
+            )
             expect(deny.get_by_role("switch", name="Gmail")).to_be_visible()
+            source.hover()
+            expect(source).to_have_css("text-decoration-line", "underline")
+            search.click()
+            page.keyboard.press("Tab")
+            page.keyboard.press("Tab")
+            expect(source).to_be_focused()
+            expect(source).to_have_css("text-decoration-line", "none")
             search.fill("")
             allow.locator(":scope > summary").click()
             allow.get_by_role("button", name="Use defaults (4)").click()

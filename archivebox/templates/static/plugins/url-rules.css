@@ -69,23 +69,31 @@
     border-radius: 5px; border: 1px solid #d5d6dc; color: #36383d; background: #fff; font-size: 12px;
 }
 .config-preset-list { max-height: 205px; overflow-y: auto; overscroll-behavior: contain; font-size: 12px; }
-.config-preset-list > button:not([hidden]) {
-    box-sizing: border-box; width: 100%; display: grid; align-items: center;
-    grid-template-columns: minmax(0, 1fr) 28px; gap: 2px 7px; min-height: 48px;
-    padding: 6px; border: 0; border-radius: 5px; cursor: pointer; text-align: left;
-    background: white; color: #36383d; white-space: normal; letter-spacing: normal; font: inherit;
+.config-preset-list > div {
+    position: relative; display: grid; align-content: center; gap: 2px; min-height: 48px;
+    box-sizing: border-box; padding: 6px 41px 6px 6px; border-radius: 5px;
 }
-.config-preset-list button span { font-weight: 600; }
-.config-preset-list button small { grid-area: 2/1; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; color: #686c75; font: 11px/1.35 ui-monospace, monospace; }
+.config-preset-list button {
+    padding: 0; border: 0; cursor: pointer; text-align: left; background: none;
+    color: #36383d; white-space: normal; letter-spacing: normal; font: inherit; font-weight: 600;
+}
+.config-preset-list a {
+    white-space: nowrap; text-overflow: ellipsis; overflow: hidden;
+    color: #686c75; font: 11px/1.35 ui-monospace, monospace;
+}
+/* Django admin's default link underline uses ID selectors. */
+.config-preset-list a:not(:hover) { text-decoration: none !important; }
+.config-preset-list a:hover { text-decoration: underline; }
 .config-preset-list button::after {
-    content: ""; grid-area: 1/2/3; width: 28px; height: 16px; border-radius: 9px;
+    content: ""; position: absolute; right: 6px; top: calc(50% - 8px); width: 28px; height: 16px; border-radius: 9px;
     background: radial-gradient(circle at 8px center, white 5px, transparent 6px) #90969f;
 }
 .config-preset-list button[aria-checked=true]::after {
     background: radial-gradient(circle at 20px center, white 5px, transparent 6px) var(--preset-accent);
 }
-.config-preset-list button:is(:hover, [aria-checked=true]) { background: var(--preset-tint); color: var(--preset-accent); }
-.config-preset-list button:focus-visible { outline: 2px solid var(--preset-accent); outline-offset: -2px; }
+.config-preset-list > div:has(button:is(:hover, [aria-checked=true])) { background: var(--preset-tint); }
+.config-preset-list button:is(:hover, [aria-checked=true]) { color: var(--preset-accent); }
+.config-preset-list :is(button, a):focus-visible { outline: 2px solid var(--preset-accent); outline-offset: -2px; }
 .config-preset-private { filter: blur(4px); user-select: none; pointer-events: none; }
 @container (min-width: 540px) {
     .config-rule-presets { width: clamp(215px, 34cqi, 325px); box-sizing: border-box; }

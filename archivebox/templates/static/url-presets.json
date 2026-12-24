@@ -1,5 +1,5 @@
 {
-  "source": "https://github.com/ArchiveBox/archivebox-browser-extension/blob/main/src/lib/urlPresets.ts",
+  "source": "https://github.com/ArchiveBox/archivebox-browser-extension/blob/d0ca8284a177948fc602ec464613a5c28426a72a/src/lib/urlPresets.ts",
   "license": "Selected server domains from FediDB, Servers CSV (20 December 2026).\nhttps://fedidb.com/datasets\nFiltered by software and activity, sorted by hostname.\n\nSelected forum and webmail origins from the Google Chrome UX Report (November 2026).\nhttps://developer.chrome.com/docs/crux/methodology\nhttps://github.com/zakird/crux-top-lists\nFiltered by hostname and rank bucket, deduplicated and sorted.\n\nBoth datasets are licensed under Creative Commons Attribution 4.0 International.\nhttps://creativecommons.org/licenses/by/4.0/\n",
   "defaultInclusions": [
     "wikipedia",
@@ -214,6 +214,39 @@
     "google.vu",
     "google.ws"
   ],
+  "presetSources": {
+    "wikipedia": "https://github.com/ArchiveBox/archivebox-browser-extension/blob/d0ca8284a177948fc602ec464613a5c28426a72a/src/lib/urlPresets.ts#L45",
+    "github": "https://github.com/ArchiveBox/archivebox-browser-extension/blob/d0ca8284a177948fc602ec464613a5c28426a72a/src/lib/urlPresets.ts#L46",
+    "hackerNews": "https://github.com/ArchiveBox/archivebox-browser-extension/blob/d0ca8284a177948fc602ec464613a5c28426a72a/src/lib/urlPresets.ts#L47",
+    "archive": "https://github.com/ArchiveBox/archivebox-browser-extension/blob/d0ca8284a177948fc602ec464613a5c28426a72a/src/lib/urlPresets.ts#L48",
+    "social": "https://github.com/ArchiveBox/archivebox-browser-extension/blob/d0ca8284a177948fc602ec464613a5c28426a72a/src/lib/urlPresets.ts#L49",
+    "forums": "https://github.com/ArchiveBox/archivebox-browser-extension/blob/d0ca8284a177948fc602ec464613a5c28426a72a/src/lib/urlPresets.ts#L77",
+    "research": "https://github.com/ArchiveBox/archivebox-browser-extension/blob/d0ca8284a177948fc602ec464613a5c28426a72a/src/lib/urlPresets.ts#L104",
+    "login": "https://github.com/ArchiveBox/archivebox-browser-extension/blob/d0ca8284a177948fc602ec464613a5c28426a72a/src/lib/urlPresets.ts#L136",
+    "passwords": "https://github.com/ArchiveBox/archivebox-browser-extension/blob/d0ca8284a177948fc602ec464613a5c28426a72a/src/lib/urlPresets.ts#L143",
+    "gmail": "https://github.com/ArchiveBox/archivebox-browser-extension/blob/d0ca8284a177948fc602ec464613a5c28426a72a/src/lib/urlPresets.ts#L147",
+    "checkout": "https://github.com/ArchiveBox/archivebox-browser-extension/blob/d0ca8284a177948fc602ec464613a5c28426a72a/src/lib/urlPresets.ts#L151",
+    "messages": "https://github.com/ArchiveBox/archivebox-browser-extension/blob/d0ca8284a177948fc602ec464613a5c28426a72a/src/lib/urlPresets.ts#L155",
+    "email": "https://github.com/ArchiveBox/archivebox-browser-extension/blob/d0ca8284a177948fc602ec464613a5c28426a72a/src/lib/urlPresets.ts#L181",
+    "documents": "https://github.com/ArchiveBox/archivebox-browser-extension/blob/d0ca8284a177948fc602ec464613a5c28426a72a/src/lib/urlPresets.ts#L196",
+    "government": "https://github.com/ArchiveBox/archivebox-browser-extension/blob/d0ca8284a177948fc602ec464613a5c28426a72a/src/lib/urlPresets.ts#L213",
+    "personal": "https://github.com/ArchiveBox/archivebox-browser-extension/blob/d0ca8284a177948fc602ec464613a5c28426a72a/src/lib/urlPresets.ts#L247",
+    "payroll": "https://github.com/ArchiveBox/archivebox-browser-extension/blob/d0ca8284a177948fc602ec464613a5c28426a72a/src/lib/urlPresets.ts#L259",
+    "banking": "https://github.com/ArchiveBox/archivebox-browser-extension/blob/d0ca8284a177948fc602ec464613a5c28426a72a/src/lib/urlPresets.ts#L272",
+    "health": "https://github.com/ArchiveBox/archivebox-browser-extension/blob/d0ca8284a177948fc602ec464613a5c28426a72a/src/lib/urlPresets.ts#L287",
+    "cloud": "https://github.com/ArchiveBox/archivebox-browser-extension/blob/d0ca8284a177948fc602ec464613a5c28426a72a/src/lib/urlPresets.ts#L299",
+    "calendar": "https://github.com/ArchiveBox/archivebox-browser-extension/blob/d0ca8284a177948fc602ec464613a5c28426a72a/src/lib/urlPresets.ts#L310",
+    "accounts": "https://github.com/ArchiveBox/archivebox-browser-extension/blob/d0ca8284a177948fc602ec464613a5c28426a72a/src/lib/urlPresets.ts#L317",
+    "ai": "https://github.com/ArchiveBox/archivebox-browser-extension/blob/d0ca8284a177948fc602ec464613a5c28426a72a/src/lib/urlPresets.ts#L333",
+    "nsfw": "https://github.com/ArchiveBox/archivebox-browser-extension/blob/d0ca8284a177948fc602ec464613a5c28426a72a/src/lib/urlPresetDomains.ts#L671",
+    "news": "https://github.com/ArchiveBox/archivebox-browser-extension/blob/d0ca8284a177948fc602ec464613a5c28426a72a/src/lib/urlPresets.ts#L344",
+    "docs": "https://github.com/ArchiveBox/archivebox-browser-extension/blob/d0ca8284a177948fc602ec464613a5c28426a72a/src/lib/urlPresets.ts#L358",
+    "code": "https://github.com/ArchiveBox/archivebox-browser-extension/blob/d0ca8284a177948fc602ec464613a5c28426a72a/src/lib/urlPresets.ts#L370",
+    "videos": "https://github.com/ArchiveBox/archivebox-browser-extension/blob/d0ca8284a177948fc602ec464613a5c28426a72a/src/lib/urlPresets.ts#L380",
+    "reference": "https://github.com/ArchiveBox/archivebox-browser-extension/blob/d0ca8284a177948fc602ec464613a5c28426a72a/src/lib/urlPresets.ts#L390",
+    "recipes": "https://github.com/ArchiveBox/archivebox-browser-extension/blob/d0ca8284a177948fc602ec464613a5c28426a72a/src/lib/urlPresets.ts#L398",
+    "shopping": "https://github.com/ArchiveBox/archivebox-browser-extension/blob/d0ca8284a177948fc602ec464613a5c28426a72a/src/lib/urlPresets.ts#L406"
+  },
   "urlPresets": {
     "wikipedia": {
       "title": "Wikipedia",
