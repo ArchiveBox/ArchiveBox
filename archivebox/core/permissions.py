@@ -69,7 +69,12 @@ def organization_ids(user, permission):
         permissions__content_type__app_label="core",
         permissions__codename=permission,
     )
-    return Organization.objects.filter(Q(owner=user) | Q(pk__in=grants.values("organization_id"))).values_list("pk", flat=True)
+    if not user.is_active:
+        return Organization.objects.none().values_list("pk", flat=True)
+    access = Q(pk__in=grants.values("organization_id"))
+    if user.is_staff:
+        access |= Q(owner=user)
+    return Organization.objects.filter(access).values_list("pk", flat=True)
 
 
 def personal_snapshots(user):

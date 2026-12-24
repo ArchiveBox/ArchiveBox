@@ -23,6 +23,7 @@ from archivebox.core.models import Snapshot
 from archivebox.core.routes_util import build_snapshot_export_urls
 from archivebox.misc.db import preview_query_budget, preview_timed_out
 from archivebox.workers.archive_jobs import enqueue_archive_user_delete
+from archivebox.core.widgets import PermissionWidget
 
 
 def _recent_records(queryset):
@@ -45,6 +46,11 @@ class CustomUserAdmin(UserAdmin):
     fieldsets = [*(UserAdmin.fieldsets or ()), ("Data", {"fields": readonly_fields})]
 
     actions = ("delete_selected", "invite")
+
+    def formfield_for_manytomany(self, db_field, request, **kwargs):
+        if db_field.name == "user_permissions":
+            kwargs["widget"] = PermissionWidget
+        return super().formfield_for_manytomany(db_field, request, **kwargs)
 
     def has_invite_permission(self, request):
         return request.user.is_superuser

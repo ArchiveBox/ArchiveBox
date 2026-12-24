@@ -428,113 +428,196 @@ function setupEmbeddedChangelistSearch() {
 function setupSnapshotPermissionsQuickEdit() {
     if (document.body.dataset.snapshotPermissionsReady) return
     document.body.dataset.snapshotPermissionsReady = '1'
-    function closeMenu(wrapper, restoreFocus) {
+    let active
+    function closeMenu(restoreFocus = false) {
+        if (!active) return
+        const {wrapper, menu, toggle} = active
+        active = null
         wrapper.classList.remove('is-open')
-        const toggle = wrapper.querySelector('.snapshot-permissions-button')
-        toggle?.setAttribute('aria-expanded', 'false')
-        const menu = wrapper.querySelector('.snapshot-permissions-menu')
-        if (menu?.hasAttribute('data-snapshot-permissions-menu')) menu.remove()
-        else if (menu) menu.hidden = true
-        if (restoreFocus) toggle?.focus()
+        toggle.setAttribute('aria-expanded', 'false')
+        if (menu.hasAttribute('popover')) menu.remove()
+        else menu.hidden = true
+        if (restoreFocus) toggle.focus({preventScroll: true})
     }
-    document.addEventListener('keydown', function(event) {
-        const wrapper = event.target.closest('.snapshot-permissions-quick.is-open')
-        if (!wrapper) return
-        if (event.key === 'Escape') {
+    function positionMenu() {
+        if (!active?.menu.hasAttribute('popover')) return
+        const {menu, toggle} = active
+        const r = toggle.getBoundingClientRect()
+        if (!r.width || r.bottom < 0 || r.top > innerHeight) return closeMenu()
+        const top = r.bottom + 6 + menu.offsetHeight <= innerHeight ? r.bottom + 6 : r.top - menu.offsetHeight - 6
+        menu.style.top = Math.max(6, top) + 'px'
+        menu.style.left = Math.max(6, Math.min(r.left, innerWidth - menu.offsetWidth - 6)) + 'px'
+    }
+    function showLink(menu, url) {
+        const link = menu.querySelector('.share-link')
+        link.hidden = !url
+        link.querySelector('input').value = url ? new URL(url, location.href).href : ''
+        link.querySelector('button span').textContent = 'Copy link'
+        positionMenu()
+    }
+    async function save(wrapper, fields) {
+        const csrf = document.querySelector('input[name="csrfmiddlewaretoken"]').value
+        const response = await fetch(wrapper.dataset.permissionsUrl, {
+            method: 'POST', redirect: 'error', headers: {'X-CSRFToken': csrf},
+            body: new URLSearchParams({...fields, csrfmiddlewaretoken: csrf}),
+        })
+        if (!response.ok) throw new Error()
+        return response.json()
+    }
+    async function loadOwner(wrapper, menu) {
+        const response = await fetch(wrapper.dataset.permissionsUrl, {redirect: 'error'})
+        if (!response.ok) throw new Error()
+        const data = await response.json()
+        if (menu !== active?.menu) return
+        // A visibility save may finish before the initial request returns.
+        if (!menu.dataset.changed) showLink(menu, data.url)
+        if (!data.choices) return
+        const select = menu.querySelector('select')
+        for (const [name, choices] of data.choices) {
+            if (!choices.length) continue
+            const group = document.createElement('optgroup')
+            group.label = name
+            for (const [value, text] of choices) group.append(new Option(text, value))
+            select.append(group)
+        }
+        if (![...select.options].some(option => option.value === data.owner)) select.prepend(new Option(data.label, data.owner))
+        select.value = data.owner
+        select.closest('.snapshot-owner').hidden = false
+        select.addEventListener('change', async () => {
+            const target = select.selectedOptions[0]
+            if (!target || select.value === data.owner) return
+            if (!window.confirm('Transfer ownership to ' + target.text + '?')) {
+                select.value = data.owner
+                return
+            }
+            select.disabled = true
+            try {
+                const saved = await save(wrapper, {owner: select.value})
+                if (saved.owner !== select.value) throw new Error()
+                if (active?.menu === menu) closeMenu(true)
+            } catch {
+                select.value = data.owner
+                select.disabled = false
+                menu.querySelector('[role=status]').textContent = 'Could not transfer ownership.'
+            }
+        })
+        positionMenu()
+    }
+    function markSelection(menu, permissions) {
+        for (const button of menu.querySelectorAll('.snapshot-permissions-menu-item')) {
+            const selected = button.dataset.permissions === permissions
+            button.classList.toggle('is-active', selected)
+            button.setAttribute('aria-checked', selected)
+        }
+    }
+    window.addEventListener('resize', positionMenu)
+    document.addEventListener('scroll', positionMenu, true)
+    document.addEventListener('keydown', event => {
+        if (event.target.matches('.snapshot-row-permission') && ['Enter', ' '].includes(event.key)) {
             event.preventDefault()
-            closeMenu(wrapper, true)
+            event.target.click()
             return
         }
-        if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return
-        const menu = wrapper.querySelector('.snapshot-permissions-menu[data-snapshot-permissions-menu]')
-        if (!menu) return
+        if (!active) return
+        if (event.key === 'Escape') {
+            event.preventDefault()
+            closeMenu(true)
+            return
+        }
+        if (!event.target.matches('.snapshot-permissions-menu-item') || !['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return
         event.preventDefault()
-        const items = Array.from(menu.querySelectorAll('.snapshot-permissions-menu-item'))
+        const items = Array.from(active.menu.querySelectorAll('.snapshot-permissions-menu-item'))
         const index = items.indexOf(event.target)
         if (event.key === 'Home') items[0].focus()
         else if (event.key === 'End') items[items.length - 1].focus()
         else if (event.key === 'ArrowDown') items[(index + 1) % items.length].focus()
         else items[index > 0 ? index - 1 : items.length - 1].focus()
     })
-    document.addEventListener('click', function(event) {
-        const toggle = event.target.closest('.snapshot-permissions-button')
-        const item = event.target.closest('.snapshot-permissions-menu-item')
-        document.querySelectorAll('.snapshot-permissions-quick.is-open').forEach(function(openMenu) {
-            if (!openMenu.contains(event.target)) closeMenu(openMenu)
-        })
+    document.addEventListener('click', async event => {
+        const toggle = event.target.closest('.snapshot-permissions-button, .snapshot-row-permission')
         if (toggle) {
-            event.preventDefault()
-            const wrapper = toggle.closest('.snapshot-permissions-quick')
+            const same = active?.toggle === toggle
+            closeMenu()
+            // Compact rows already have a permission icon inside the date link.
+            // Anchor to that icon without changing the size or position of the date.
+            const compact = toggle.matches('.snapshot-row-permission')
+            const wrapper = compact ? toggle.closest('tr')?.querySelector('.snapshot-permissions-quick') : toggle.closest('.snapshot-permissions-quick')
             if (!wrapper) return
-            if (wrapper.classList.contains('is-open')) {
-                closeMenu(wrapper)
-                return
-            }
+            event.preventDefault()
+            if (same) return
             let menu = wrapper.querySelector('.snapshot-permissions-menu')
             if (!menu) {
-                // Resolve the current panel so streamed rows use its template too.
                 const template = wrapper.closest('#changelist')?.querySelector(':scope > template[data-snapshot-permissions-menu]')
                 menu = template?.content.firstElementChild?.cloneNode(true)
                 if (!menu) return
-                for (const button of menu.querySelectorAll('.snapshot-permissions-menu-item')) {
-                    const selected = button.dataset.permissions === wrapper.dataset.currentPermissions
-                    button.classList.toggle('is-active', selected)
-                    button.setAttribute('aria-checked', selected)
-                }
-                wrapper.append(menu)
+                markSelection(menu, wrapper.dataset.currentPermissions)
+                const host = compact ? toggle.closest('th, td') : wrapper
+                host.append(menu)
+                menu.showPopover()
             }
+            active = {toggle, wrapper, menu}
             wrapper.classList.add('is-open')
             toggle.setAttribute('aria-expanded', 'true')
             menu.hidden = false
-            if (!event.detail && menu.hasAttribute('data-snapshot-permissions-menu')) {
-                (menu.querySelector('.is-active') || menu.firstElementChild).focus()
+            if (menu.hasAttribute('popover')) {
+                positionMenu()
+                loadOwner(wrapper, menu).catch(() => {
+                    menu.querySelector('[role=status]').textContent = 'Could not load sharing settings.'
+                })
+                if (!event.detail) menu.querySelector('.is-active')?.focus()
             }
             return
         }
-        if (!item) return
-        event.preventDefault()
-        const wrapper = item.closest('.snapshot-permissions-quick')
-        const permissions = item.dataset.permissions
-        const csrf = document.querySelector('input[name="csrfmiddlewaretoken"]')?.value
-        if (!wrapper || !permissions || !csrf || wrapper.dataset.saving === '1') return
-        wrapper.dataset.saving = '1'
-        const body = new URLSearchParams({permissions: permissions, csrfmiddlewaretoken: csrf})
-        fetch(wrapper.dataset.permissionsUrl, {
-            method: 'POST',
-            headers: {'X-CSRFToken': csrf, 'Content-Type': 'application/x-www-form-urlencoded'},
-            body: body.toString(),
-        }).then(function(response) {
-            if (!response.ok) throw new Error('Failed to update permissions')
-            return response.json()
-        }).then(function(data) {
-            wrapper.dataset.currentPermissions = data.permissions
-            wrapper.querySelectorAll('.snapshot-permissions-menu-item').forEach(function(button) {
-                button.classList.toggle('is-active', button.dataset.permissions === data.permissions)
-            })
-            const icon = wrapper.querySelector('.snapshot-permissions-icon')
-            const selectedIcon = item.querySelector('svg')
-            if (icon && selectedIcon) {
-                icon.replaceChildren(selectedIcon.cloneNode(true))
+        if (!active) return
+        const {wrapper, menu} = active
+        if (!menu.contains(event.target)) return closeMenu()
+        if (event.target.closest('[data-share-close]')) return closeMenu(true)
+        const copy = event.target.closest('[data-copy-link]')
+        if (copy) {
+            const field = menu.querySelector('.share-link input')
+            try {
+                await navigator.clipboard.writeText(field.value)
+                copy.querySelector('span').textContent = 'Copied'
+            } catch {
+                field.select()
+                if (document.execCommand('copy')) copy.querySelector('span').textContent = 'Copied'
             }
+            return
+        }
+        if (event.target.matches('.share-link input')) event.target.select()
+        const item = event.target.closest('.snapshot-permissions-menu-item')
+        if (!item || wrapper.dataset.saving) return
+        event.preventDefault()
+        wrapper.dataset.saving = '1'
+        try {
+            const data = await save(wrapper, {permissions: item.dataset.permissions})
+            wrapper.dataset.currentPermissions = data.permissions
+            markSelection(menu, data.permissions)
+            const svg = menu.querySelector('.is-active svg')
+            const button = wrapper.querySelector('.snapshot-permissions-button')
             const compactIcon = wrapper.closest('tr')?.querySelector('.snapshot-row-permission')
-            if (compactIcon && selectedIcon) {
-                compactIcon.replaceChildren(selectedIcon.cloneNode(true))
+            for (const icon of [button.querySelector('.snapshot-permissions-icon'), compactIcon]) {
+                if (icon && svg) icon.replaceChildren(svg.cloneNode(true))
+            }
+            if (compactIcon) {
                 compactIcon.title = data.label
                 compactIcon.setAttribute('aria-label', data.label)
             }
-            const toggle = wrapper.querySelector('.snapshot-permissions-button')
-            if (toggle) {
-                toggle.className = 'snapshot-permissions-button snapshot-permissions-' + data.permissions
-                toggle.title = data.label
-                toggle.setAttribute('aria-label', toggle.getAttribute('aria-label').split(':')[0] + ': ' + data.label)
-            }
-            const menu = wrapper.querySelector('.snapshot-permissions-menu')
-            closeMenu(wrapper, menu?.contains(document.activeElement))
-        }).catch(function(error) {
-            window.alert(error.message)
-        }).finally(function() {
-            wrapper.dataset.saving = ''
-        })
+            button.className = 'snapshot-permissions-button snapshot-permissions-' + data.permissions
+            button.title = data.label
+            button.setAttribute('aria-label', button.getAttribute('aria-label').split(':')[0] + ': ' + data.label)
+            if (active?.menu !== menu) return
+            if (data.url && menu.hasAttribute('popover')) {
+                menu.dataset.changed = '1'
+                showLink(menu, data.url)
+            } else closeMenu(menu.contains(document.activeElement))
+        } catch {
+            const status = menu.querySelector('[role=status]')
+            if (status) status.textContent = 'Could not update visibility.'
+            else window.alert('Could not update visibility.')
+        } finally {
+            delete wrapper.dataset.saving
+        }
     })
 }
 function setupChangelistFormHandlers() {
@@ -612,3 +695,22 @@ if ($) {
         setTimeOffset()
     })
 }
+
+// Use delegated events so newly added Django inline forms behave like existing members.
+document.addEventListener('input', event => {
+    if (!event.target.matches('.permission-list input[type=search]')) return
+    const term = event.target.value.trim().toLowerCase()
+    for (const row of event.target.closest('.permission-list').querySelectorAll('.permission-row')) {
+        row.hidden = !row.textContent.toLowerCase().includes(term)
+    }
+})
+document.addEventListener('change', event => {
+    const box = event.target
+    if (!box.matches('.permission-list[data-membership] input[data-action]')) return
+    const row = box.closest('.permission-row')
+    const view = row.querySelector('[data-action=view]')
+    if (view && box.checked && ['change', 'delete'].includes(box.dataset.action)) view.checked = true
+    if (box === view && !box.checked) {
+        for (const other of row.querySelectorAll('[data-action=change],[data-action=delete]')) other.checked = false
+    }
+})

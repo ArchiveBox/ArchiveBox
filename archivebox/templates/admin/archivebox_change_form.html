@@ -204,10 +204,6 @@ independent POSTs, while Save uses the main form via its form attribute.
   {% endif %}
   {% endif %}
   {% if original %}
-    {% if request.user.is_superuser and opts.app_label == 'core' %}
-      {% if opts.model_name == 'snapshot' %}<a class="ab-btn" href="{% url 'edit-snapshot' original.pk %}">Ownership</a>{% endif %}
-      {% if opts.model_name == 'folder' %}<a class="ab-btn" href="{% url 'edit-folder' original.pk %}">Ownership</a>{% endif %}
-    {% endif %}
     {% url opts|admin_urlname:'history' original.pk|admin_urlquote as history_url %}
     <a class="ab-btn" role="button" href="{{ history_url }}" title="{% translate 'View change history' %}">{% include "admin/action_icon.html" with action="history" %}<span class="ab-action-label">{% translate 'History' %}</span></a>
   {% endif %}

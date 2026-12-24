@@ -1225,19 +1225,13 @@ def snapshot_index_row(context, link, files=None) -> str:
     else:
         favicon_html = '<span class="link-favicon link-favicon-empty" aria-hidden="true"></span>'
 
-    from django.urls import reverse
-
-    manage = ""
-    if link.pk in context.get("manageable_snapshots", ()):
-        manage = format_html('<a href="{}">Manage</a>', reverse("edit-snapshot", args=[link.pk]))
-
     html = f"""
 <tr class="snapshot-row status-{escape(status)}" data-snapshot-id="{escape(str(getattr(link, "pk", timestamp)))}">
     <td class="snapshot-time" title="{escape(title_time)}" data-sort="{escape(sort_value)}">
         <a href="{escape(detail_url)}">
             <span>{escape(date_text)}</span>
             <small>{escape(time_text)}</small>
-        </a>{manage}
+        </a>
     </td>
     <td class="snapshot-preview-cell">
         <a href="{escape(detail_url)}" title="Open archived snapshot" aria-label="Open archived snapshot: {escape(title_text)}">

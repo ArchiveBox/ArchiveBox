@@ -12,7 +12,7 @@ from django.core.exceptions import EmptyResultSet, PermissionDenied, ValidationE
 from django.core.paginator import InvalidPage
 from django.urls import path, re_path, reverse
 from django.shortcuts import get_object_or_404, redirect, render
-from django.http import HttpResponse, JsonResponse, HttpResponseBadRequest, HttpResponseNotAllowed, Http404
+from django.http import HttpResponse, JsonResponse, HttpResponseBadRequest, Http404
 from django.utils import timezone
 from django.utils.dateformat import DateFormat
 from django.utils.html import format_html
@@ -74,12 +74,12 @@ from archivebox.core.admin_timing import timed_admin_view
 from archivebox.core.snapshot_list_cache import read_snapshot_list, save_snapshot_list, snapshot_list_key
 from archivebox.core.admin_archiveresults import render_archiveresults_list
 from archivebox.progressmonitor.views import progress_endpoint
+from archivebox.core.admin_permissions import PermissionsAdminMixin
 from archivebox.core.permissions import (
     PERMISSIONS_CHOICES,
     PERMISSIONS_META,
     get_snapshot_permissions,
     normalize_permissions,
-    render_permission_icon,
 )
 from archivebox.core.widgets import FolderPicker, TagEditorWidget, InlineTagEditorWidget
 
@@ -730,7 +730,7 @@ class SnapshotAdminForm(forms.ModelForm):
         return instance
 
 
-class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
+class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
     diagram_lookups = ("crawl__persona_id", "crawl__schedule_id")
     change_list_template = "admin/core/snapshot/change_list.html"
     form = SnapshotAdminForm
@@ -884,7 +884,7 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
         permissions = normalize_permissions(obj.__dict__.get("snapshot_permissions", obj.permissions))
         permission_icon, permission_label, _, _ = SNAPSHOT_PERMISSION_META[permissions]
         return format_html(
-            '<span class="snapshot-created-at{}"><span class="snapshot-row-permission" role="img" title="{}" aria-label="{}">{}</span>'
+            '<span class="snapshot-created-at{}"><span class="snapshot-row-permission" role="button" tabindex="0" aria-haspopup="dialog" title="{}" aria-label="{}">{}</span>'
             '<span class="snapshot-created-at__date">{}</span><span class="snapshot-created-at__time">{}</span>'
             '<span class="snapshot-created-at__relative" title="{}">{}</span></span>',
             " snapshot-created-at--today" if created_at.date() == timezone.localdate(now) else "",
@@ -1175,11 +1175,6 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
                 name="core_snapshot_preview",
             ),
             path("<path:object_id>/redo-failed/", self.admin_site.admin_view(self.redo_failed_view), name="core_snapshot_redo_failed"),
-            path(
-                "<path:object_id>/set-permissions/",
-                self.admin_site.admin_view(self.set_permissions_view),
-                name="core_snapshot_set_permissions",
-            ),
         ]
         return custom_urls + urls
 
@@ -1333,31 +1328,6 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
     def search_stream_view(self, request):
         return admin_snapshot_search_stream_view(self, request)
 
-    def set_permissions_view(self, request, object_id):
-        if request.method != "POST":
-            return HttpResponseNotAllowed(["POST"])
-
-        permissions = (request.POST.get("permissions") or "").strip().lower()
-        if permissions not in dict(PERMISSIONS_CHOICES):
-            return HttpResponseBadRequest("Invalid permissions value")
-
-        snapshot = get_object_or_404(Snapshot, pk=object_id)
-        if not self.has_change_permission(request, snapshot):
-            raise PermissionDenied
-        config = dict(snapshot.config or {})
-        config["PERMISSIONS"] = permissions
-
-        # Keep the quick-edit write to one targeted UPDATE so SQLite only holds
-        # the write lock for the permission/config change itself. safe_update()
-        # keeps this from overwriting a concurrent admin/runner edit to the
-        # same Snapshot after the row was loaded above.
-        snapshot.config = config
-        snapshot.ensure_permissions_config()
-        snapshot.safe_update({"config": snapshot.config, "modified_at": timezone.now()}, refresh=False)
-        permissions = snapshot.config["PERMISSIONS"]
-        icon, label, fg, bg = SNAPSHOT_PERMISSION_META[permissions]
-        return JsonResponse({"permissions": permissions, "icon": icon, "label": label, "fg": fg, "bg": bg})
-
     @admin.action(description="Permissions ▾", permissions=["change"])
     def set_snapshot_permissions(self, request, queryset):
         permissions = (request.POST.get("permissions") or "").strip().lower()
@@ -1494,32 +1464,6 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
             qs = qs.annotate(tag_count=Subquery(links.annotate(total=Count("*")).values("total")))
 
         return qs
-
-    def snapshot_permissions_choices(self):
-        return [(value, label, SNAPSHOT_PERMISSION_META[value][0]) for value, label in PERMISSIONS_CHOICES]
-
-    @admin.display(
-        description=format_html('<span title="Visibility" aria-label="Visibility">{}</span>', render_permission_icon("private")),
-        ordering="permissions",
-    )
-    def permissions_badge(self, obj):
-        permissions = obj.__dict__.get("snapshot_permissions")
-        if permissions is None:
-            permissions = obj.permissions
-        permissions = normalize_permissions(permissions)
-        icon, label, _, _ = SNAPSHOT_PERMISSION_META[permissions]
-        return format_html(
-            '<span class="snapshot-permissions-quick" data-current-permissions="{}" data-permissions-url="{}">'
-            '<button type="button" class="snapshot-permissions-button snapshot-permissions-{}" title="{}" aria-label="Change snapshot permissions: {}" aria-haspopup="menu" aria-expanded="false">'
-            '<span class="snapshot-permissions-icon" aria-hidden="true">{}</span>'
-            "</button></span>",
-            permissions,
-            reverse(f"{self.admin_site.name}:core_snapshot_set_permissions", args=[obj.pk]),
-            permissions,
-            label,
-            label,
-            icon,
-        )
 
     @admin.display(description="Imported Timestamp")
     def imported_timestamp(self, obj):

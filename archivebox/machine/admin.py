@@ -144,6 +144,16 @@ class MachineModelAdmin(BaseModelAdmin):
 
 
 class MachineAdmin(ConfigEditorMixin, MachineModelAdmin):
+    # Editing host configuration or browser state requires machine administrator access.
+    def has_add_permission(self, request):
+        return request.user.is_superuser
+
+    def has_change_permission(self, request, obj=None):
+        return request.user.is_superuser
+
+    def has_delete_permission(self, request, obj=None):
+        return request.user.is_superuser
+
     def change_view(self, request, object_id, form_url="", extra_context=None):
         if request.method == "GET" and not getattr(request, "migration_warning", "") and self.has_change_permission(request):
             from archivebox.config.collection import sync_machine_and_file

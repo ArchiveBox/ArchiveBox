@@ -13,7 +13,6 @@ from archivebox.core.admin_site import archivebox_admin
 from archivebox.auth.views import InvitationView
 from archivebox.api.webhook_views import legacy_model_redirect
 from archivebox.core.sidebar import sidebar_view
-from archivebox.core.organizations import edit_folder, organization, organizations
 from archivebox.core.staticfiles import admin_js_catalog, plugin_icon
 from archivebox.core.health import HealthCheckView
 from archivebox.core.views import (
@@ -24,7 +23,6 @@ from archivebox.core.views import (
     SnapshotReplayAuthView,
     OriginalDomainReplayView,
     PublicIndexView,
-    edit_snapshot,
     AddView,
     WebAddView,
 )
@@ -61,13 +59,9 @@ urlpatterns = [
     re_path(r"^admin/api/outboundwebhook(?:/(?P<suffix>.*))?$", legacy_model_redirect),
     re_path(r"^admin/webhooks/(?P<suffix>.*)$", legacy_rules_redirect),
     path("admin/domains/", include("archivebox.domains.urls")),
-    path("public/organizations/", organizations, name="organizations"),
-    path("public/organizations/<int:pk>/", organization, name="organization"),
-    re_path(r"^public/folder/(?P<folder_id>[0-9a-fA-F]{32})/$", edit_folder, name="edit-folder"),
     path("public/search-field/", field_page, name="search-field"),
     path("public/search-suggestions/", suggestions, name="search-suggestions"),
     path("public/search-stream/", public_snapshot_search_stream_view, name="public-search-stream"),
-    re_path(r"^public/snapshot/(?P<snapshot_id>[0-9a-fA-F]{32})/$", edit_snapshot, name="edit-snapshot"),
     path("public/", PublicIndexView.as_view(), name="public-index"),
     path("public.html", RedirectView.as_view(url="/public/"), name="public-index-html"),
     path("archive/", RedirectView.as_view(url="/")),

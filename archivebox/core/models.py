@@ -96,6 +96,9 @@ class OrganizationMembership(models.Model):
         },
     )
 
+    def __str__(self):
+        return str(self.user)
+
     class Meta:
         constraints = [models.UniqueConstraint(fields=["organization", "user"], name="unique_organization_member")]
 
@@ -343,17 +346,6 @@ class Folder(models.Model):
     @classmethod
     def select_snapshots(cls, queryset, folder_id):
         return queryset.in_folder(folder_id)
-
-    def can_change(self, user):
-        from archivebox.core.permissions import organization_ids
-
-        if not user.is_active:
-            return False
-        if user.is_superuser:
-            return True
-        if self.organization_id:
-            return self.organization_id in organization_ids(user, "change_folder")
-        return (self.owner_id or self.created_by_id) == user.pk and user.has_perm("core.change_folder")
 
     @classmethod
     def tree(cls, *, public=False, path_pattern=None, request=None, folders=None):

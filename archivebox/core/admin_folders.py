@@ -15,6 +15,7 @@ from django.shortcuts import get_object_or_404
 from django.template.loader import render_to_string
 from django.urls import path
 
+from archivebox.core.admin_permissions import PermissionsAdminMixin
 from archivebox.core.models import Folder, Snapshot
 from archivebox.core.widgets import FolderPicker
 from archivebox.misc.db import preview_query_budget, preview_timed_out
@@ -103,10 +104,11 @@ class FolderForm(forms.ModelForm):
         return rules
 
 
-class FolderAdmin(admin.ModelAdmin):
+class FolderAdmin(PermissionsAdminMixin, admin.ModelAdmin):
+    permission_choices = Folder._meta.get_field("permissions").choices
     change_form_template = "admin/archivebox_change_form.html"
     change_list_template = "admin/core/folder/change_list.html"
-    list_display = ("name", "parent", "position", "created_by")
+    list_display = ("name", "permissions_badge", "parent", "position", "created_by")
     list_select_related = ("parent", "created_by")
     list_editable = ("position",)
     search_fields = ("name",)
