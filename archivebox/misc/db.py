@@ -39,7 +39,7 @@ def preview_timed_out(error):
 
 
 @contextmanager
-def preview_query_budget(using, milliseconds=200, *, cancelled=None):
+def preview_query_budget(using, milliseconds=200):
     """Do not let a typed predicate or an unindexed sort monopolize the DB."""
     from django.db import connections, transaction
 
@@ -48,7 +48,7 @@ def preview_query_budget(using, milliseconds=200, *, cancelled=None):
         connection.ensure_connection()
         raw = connection.connection
         deadline = time.monotonic() + milliseconds / 1000
-        raw.set_progress_handler(lambda: int(time.monotonic() >= deadline or (cancelled is not None and cancelled())), 1_000)
+        raw.set_progress_handler(lambda: int(time.monotonic() >= deadline), 1_000)
         try:
             yield
         finally:

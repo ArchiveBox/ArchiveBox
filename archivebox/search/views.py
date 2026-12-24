@@ -22,7 +22,6 @@ from django.http import HttpResponse, HttpResponseBadRequest, HttpResponseForbid
 
 from archivebox.search.progress import SearchProgress
 from archivebox.search.config import get_search_mode, get_search_mode_base
-from archivebox.misc.paginators import snapshot_page_count
 from archivebox.misc.util import equivalent_urls
 from archivebox.search.language import sql_predicate_cost, url_prefix_upper_bound
 from archivebox.search.query import MAX_SEARCH_RANK_IDS, crawl_config_values_search_wave, iter_query_search_ids, url_search_q
@@ -668,13 +667,11 @@ def snapshot_search_stream_response(
                         progress.mark_first_result("scoped_id_queued")
                     emit(snapshot_id)
                     if ranked_query is not None and len(seen) == page_size + 1:
-                        # The browser will request its footer separately.
-                        # Numeric stream clients still expect a final total,
-                        # but a slow count must not stall a completed page.
-                        if not stream_fragments:
-                            count = snapshot_page_count(ranked_query, cancelled=stop_event.is_set)
-                            if count is not None:
-                                emit(count)
+                        # Browser totals are optional and budgeted by the footer.
+                        # Numeric clients explicitly request an exact result count.
+                        # Preserve their contract and the worker's cancellation handler.
+                        if not stream_fragments and not stop_event.is_set():
+                            emit(ranked_query.order_by().values("pk").count())
                         break
             except BaseException as err:
                 emit(err)

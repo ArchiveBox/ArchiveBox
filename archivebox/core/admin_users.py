@@ -128,7 +128,9 @@ class CustomUserAdmin(UserAdmin):
             counts = Snapshot.objects.filter(crawl__created_by_id__in=[user.pk for user in users]).order_by()
             try:
                 with preview_query_budget(counts.db):
-                    totals = dict(counts.values_list("crawl__created_by_id").annotate(total=Count("*")))
+                    totals = dict(
+                        counts.values("crawl__created_by_id").annotate(total=Count("*")).values_list("crawl__created_by_id", "total"),
+                    )
             except DatabaseError as error:
                 if not preview_timed_out(error):
                     raise

@@ -6,12 +6,12 @@ from django.db.models import Exists, F, OrderBy, OuterRef, QuerySet
 from django.utils.functional import cached_property
 
 
-def snapshot_page_count(queryset, *, cancelled=None):
+def snapshot_page_count(queryset, *, milliseconds=200):
     """A slow display total must leave the existing Previous/Next links usable."""
     from archivebox.misc.db import preview_query_budget, preview_timed_out
 
     try:
-        with preview_query_budget(queryset.db, cancelled=cancelled):
+        with preview_query_budget(queryset.db, milliseconds):
             return queryset.order_by().values("pk").count()
     except DatabaseError as error:
         if not preview_timed_out(error):

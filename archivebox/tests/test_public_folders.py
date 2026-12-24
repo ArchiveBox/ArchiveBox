@@ -53,6 +53,14 @@ def test_public_sidebar_filters_paths_and_paginated_snapshots(client, public_fol
     assert response.status_code == 200
     tree = response.context["folder_tree"]
     assert {f.pk for f in tree} == set(Folder.objects.values_list("pk", flat=True))
+    assert [f.pk for f in tree if f in (parent, child, private, unlisted, empty, other)] == [
+        empty.pk,
+        other.pk,
+        parent.pk,
+        private.pk,
+        child.pk,
+        unlisted.pk,
+    ]
     assert [f.path_label for f in tree if f.parent_id == parent.pk] == [
         "Public parent / Private-only folder",
         "Public parent / Public child",

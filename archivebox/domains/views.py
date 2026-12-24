@@ -280,7 +280,8 @@ def index(request):
                 except ValueError:
                     # Match the legacy-host fallback used by domain_page_summary.
                     matches = snapshots.filter(reversed_domain=domain_key_from_url(root.url))
-                total = snapshot_page_count(matches) if monotonic() < deadline else None
+                remaining = int((deadline - monotonic()) * 1000)
+                total = snapshot_page_count(matches, milliseconds=remaining) if remaining > 0 else None
                 if total is not None:
                     row["snapshot_count"] = total
                 elif nested or row.get("totals_limited"):
