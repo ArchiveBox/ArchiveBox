@@ -114,6 +114,39 @@ def test_public_library_has_no_management_routes(member, library):
     assert own.permissions == "private" and own.status != Snapshot.DELETING_STATE
 
 
+def test_staff_owner_edits_and_queues_deletion_in_admin(member, library):
+    member.is_staff = True
+    member.save(update_fields=["is_staff"])
+    grant(member, "core.view_snapshot", "core.change_snapshot", "core.delete_snapshot", "crawls.view_crawl")
+    own = capture(member, "https://docs.djangoproject.com/en/6.0/topics/auth/default/")
+    url = "/admin/core/snapshot/"
+    response = library.post(
+        f"{url}{own.pk}/change/",
+        {
+            "url": own.url,
+            "title": "Django authentication",
+            "permissions_config": "private",
+            "status": own.status,
+            "retry_at": "",
+            "bookmarked_at_0": own.bookmarked_at.date().isoformat(),
+            "bookmarked_at_1": own.bookmarked_at.time().isoformat(),
+            "crawl": str(own.crawl_id),
+            "config": '{"PERMISSIONS": "private"}',
+            "_save": "Save",
+        },
+    )
+    assert response.status_code == 302, response.context and response.context["adminform"].form.errors
+    own.refresh_from_db()
+    assert own.title == "Django authentication"
+    selection = {"action": "delete_selected", "_selected_action": str(own.pk)}
+    assert library.post(url, selection).status_code == 200
+    own.refresh_from_db()
+    assert own.status != Snapshot.DELETING_STATE
+    assert library.post(url, {**selection, "post": "yes"}).status_code == 302
+    own.refresh_from_db()
+    assert own.status == Snapshot.DELETING_STATE
+
+
 def test_staff_permissions_keep_persona_and_machine_writes_with_superusers(member, admin_user):
     from archivebox.machine.models import Machine
     from archivebox.personas.models import Persona
