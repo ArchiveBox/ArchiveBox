@@ -714,7 +714,8 @@ def test_crawl_admin_resume_toolbar_browser(admin_user, crawl, live_server, brow
             response = page.goto(change_url)
             assert response is not None and response.status == 200
             timings["paused_get"] = response.request.timing
-            resume = page.get_by_role("button", name="Resume", exact=False)
+            # Live Progress also has a per-row "Resume crawl …" control.
+            resume = page.get_by_role("button", name="Resume", exact=True)
             expect(resume).to_be_visible()
             page.screenshot(path=str(tmp_path / "paused.png"))
             with page.expect_response(lambda response: response.request.method == "POST") as resume_post:
@@ -727,8 +728,8 @@ def test_crawl_admin_resume_toolbar_browser(admin_user, crawl, live_server, brow
             response = page.goto(change_url)
             assert response is not None and response.status == 200
             timings["resumed_get"] = response.request.timing
-            expect(page.get_by_role("button", name="Pause", exact=False)).to_be_visible()
-            expect(page.get_by_role("button", name="Resume", exact=False)).to_have_count(0)
+            expect(page.get_by_role("button", name="Pause", exact=True)).to_be_visible()
+            expect(page.get_by_role("button", name="Resume", exact=True)).to_have_count(0)
             page.screenshot(path=str(tmp_path / "resumed.png"))
         finally:
             browser.close()
