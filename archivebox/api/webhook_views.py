@@ -60,6 +60,7 @@ def webhook_data(hook, tag_names=None):
         "id": str(hook.pk),
         "name": hook.name,
         "plugin": hook.plugin,
+        "is_default": hook.is_default,
         "ref": hook.ref,
         "signal": hook.signal,
         "updated": hook.updated.isoformat(),

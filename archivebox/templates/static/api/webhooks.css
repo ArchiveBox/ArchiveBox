@@ -736,8 +736,12 @@
   .webhooks .webhooks-table th.plugin-column {
     width: 72px;
   }
-  .webhooks .rule-plugin .plugin-name {
+  .webhooks a.rule-plugin .plugin-name,
+  .webhooks .rule-plugin img {
     display: none;
+  }
+  .webhooks .rule-plugin {
+    font-size: 11px;
   }
   .webhooks .webhooks-table :is(.webhook-name, .scope-label, .event-cell) {
     white-space: normal;

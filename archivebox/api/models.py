@@ -2,6 +2,7 @@ __package__ = "archivebox.api"
 
 import secrets
 from typing import TYPE_CHECKING
+from uuid import NAMESPACE_URL, uuid5
 from archivebox.uuid_compat import CompactUUIDField, uuid7
 
 from django.conf import settings
@@ -47,6 +48,25 @@ class APIToken(models.Model):
         return not self.expires or self.expires >= (for_date or timezone.now())
 
 
+# The original names in api.0008–0010 determine the UUIDs. Neither the
+# current name nor the creator can distinguish renamed defaults from copies.
+DEFAULT_RULE_IDS = frozenset(
+    uuid5(NAMESPACE_URL, f"https://archivebox.io/admin/rules/{name}")
+    for name in (
+        "🛑 Stalled-snapshot-cleanup",
+        "↻ Auto-retry-failed-snapshots",
+        "🏷️ Set-depth-via-tags",
+        "🏷️ Tag-blocked-snapshots",
+        "🚫 Exclude-Amazon-ads",
+        "🚫 Exclude-Amazon-recommendations",
+        "🚫 Exclude-GitHub-Actions-job-logs",
+        "🚫 Exclude-GitHub-comparisons",
+        "🚫 Exclude-citation-redirects",
+        "🚫 Exclude-Google-Scholar-lookups",
+    )
+)
+
+
 class Rule(WebhookBase, ModelWithHealthStats):
     emoji: str = "🪝"
     id = CompactUUIDField(primary_key=True, default=uuid7, editable=False, unique=True)
@@ -83,6 +103,10 @@ class Rule(WebhookBase, ModelWithHealthStats):
         from archivebox.plugins.discovery import get_rule_plugins
 
         return get_rule_plugins().get(self.pk)
+
+    @property
+    def is_default(self) -> bool:
+        return self.pk in DEFAULT_RULE_IDS or self.plugin is not None
 
     @property
     def query(self):

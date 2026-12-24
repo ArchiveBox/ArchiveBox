@@ -8,6 +8,7 @@
 <div class="webhooks" id="webhooks" data-url="{% url 'rules:index' %}" data-api-url="/api/v1/openapi.json">
 {% csrf_token %}
 {{ webhook_editor|json_script:"webhook-editor-data" }}
+<template id="rule-default"><span class="rule-plugin" title="ArchiveBox defaults"><img src="{% static 'favicon.ico' %}" width="16" height="16" alt=""><span class="plugin-name">Defaults</span></span></template>
 {% for plugin, url in rule_plugins.items %}
 <template id="rule-plugin-{{ plugin }}">
   {% if url %}<a href="{{ url }}" target="_blank" rel="noopener noreferrer" class="rule-plugin" aria-label="{{ plugin }}">{% else %}<span class="rule-plugin">{% endif %}

@@ -149,11 +149,12 @@
     clearTimeout(window.toastTimer);
     window.toastTimer = setTimeout(() => ($("toast").hidden = true), 2400);
   }
+  const pluginLabel = (hook) => hook.plugin || (hook.is_default ? "Defaults" : "");
   function renderList() {
     const term = $("search").value.toLowerCase();
     const visible = hooks.filter(
       (h) =>
-        `${h.name} ${h.plugin || ""}`.toLowerCase().includes(term) &&
+        `${h.name} ${pluginLabel(h)}`.toLowerCase().includes(term) &&
         ($("filter").value === "all" ||
           h.actions.some((a) => a.type === "http_request")),
     );
@@ -162,8 +163,9 @@
     const order = $("sort-plugin").closest("th").ariaSort;
     if (order !== "none") {
       visible.sort((a, b) => {
-        if (!a.plugin || !b.plugin) return Number(!!b.plugin) - Number(!!a.plugin);
-        return a.plugin.localeCompare(b.plugin) * (order === "ascending" ? 1 : -1);
+        const left = pluginLabel(a), right = pluginLabel(b);
+        if (!left || !right) return Number(!!right) - Number(!!left);
+        return left.localeCompare(right) * (order === "ascending" ? 1 : -1);
       });
     }
     $("hook-rows").innerHTML = visible
@@ -187,7 +189,7 @@
               ? icons("plus") + esc(tag || relationship.name)
               : ""
         }</span></td><td class="plugin-column">${
-          h.plugin ? $("rule-plugin-" + h.plugin).innerHTML : ""
+          h.plugin ? $("rule-plugin-" + h.plugin).innerHTML : h.is_default ? $("rule-default").innerHTML : ""
         }</td><td class="event-cell">${esc(e.label)}</td><td class="delivery-column delivery">${
           h.actions.length
         } action${h.actions.length === 1 ? "" : "s"}${

@@ -82,9 +82,16 @@ def test_plugin_rule_ownership(editor):
     rule.enabled = False
     rule.save()
     custom = Rule.objects.create(name=name, ref=rule.ref, signal=rule.signal, actions=rule.actions)
+    default = Rule.objects.get(name="🏷️ Tag-blocked-snapshots")
+    default.name = "Review blocked pages"
+    default.save()
     response = editor.get(BASE + "data/", HTTP_HOST=HOST)
     assert response.status_code == 200
     owners = {row["id"]: row["plugin"] for row in response.json()["hooks"]}
+    defaults = {row["id"] for row in response.json()["hooks"] if row["is_default"] and not row["plugin"]}
+    assert default.is_default and str(default.pk) in defaults
+    assert not custom.is_default and str(custom.pk) not in defaults
+    assert len(defaults) == 10 - sum(2 for plugin in ("github", "papersdl") if plugin in apps)
     assert custom.plugin is None and owners[str(custom.pk)] is None
     assert rule.plugin == owners[str(rule.pk)] == ("github" if "github" in apps else None)
     page = editor.get(BASE, HTTP_HOST=HOST).content.decode()
