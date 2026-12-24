@@ -17,6 +17,14 @@ PROOF_FIXTURE = Path(__file__).parent / "fixtures" / "tlsnotary" / "hacker-news"
 LEGACY_PROOF_FIXTURE = Path(__file__).parent / "fixtures" / "legacy_proofs"
 
 
+@pytest.fixture
+def tlsnotary_verifier_key():
+    # The two real captures share a verifier. Keep its independently published
+    # public key with the fixture data, outside both archived outputs, so key
+    # rotation doesn't change which signatures the offline viewer can verify.
+    return (PROOF_FIXTURE.parent / "verifier.pub").read_text().strip()
+
+
 def run_plugin(name: str, snap: Path, **config: str):
     from abx_plugins.plugins.base.testing import get_hook_script, run_hook_and_parse
 
@@ -33,14 +41,25 @@ def run_plugin(name: str, snap: Path, **config: str):
     )
 
 
-def test_tlsnotary_preview_verifies_saved_evidence_without_remote_requests(snapshot, client, live_server, tmp_path, browser_runtime):
+def test_tlsnotary_preview_verifies_saved_evidence_without_remote_requests(
+    snapshot,
+    client,
+    live_server,
+    tmp_path,
+    browser_runtime,
+    tlsnotary_verifier_key,
+):
     from archivebox.core.models import ArchiveResult
     from archivebox.core.routes_util import get_snapshot_host
     from archivebox.machine.models import Machine
 
     port = urlsplit(live_server.url).port
     machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
+    machine.config = {
+        **machine.config,
+        "BASE_URL": f"http://archivebox.localhost:{port}",
+        "TLSNOTARY_TRUSTED_KEY": tlsnotary_verifier_key,
+    }
     machine.save(update_fields=["config"])
     evidence = snapshot.output_dir / "tlsnotary"
     fixture = PROOF_FIXTURE
@@ -219,7 +238,14 @@ def test_opentimestamps_preview_reads_raw_proof_generation(snapshot, client, liv
 
 
 @pytest.mark.parametrize("mode", ["safe-subdomains-fullreplay", "safe-onedomain-nojsreplay"])
-def test_legacy_proof_cards_and_viewers_on_canonical_snapshot_origin(snapshot, live_server, client, mode, browser_runtime):
+def test_legacy_proof_cards_and_viewers_on_canonical_snapshot_origin(
+    snapshot,
+    live_server,
+    client,
+    mode,
+    browser_runtime,
+    tlsnotary_verifier_key,
+):
     from archivebox.core.models import ArchiveResult, Snapshot
     from archivebox.core.routes_util import get_snapshot_host
     from archivebox.machine.models import Machine
@@ -231,6 +257,7 @@ def test_legacy_proof_cards_and_viewers_on_canonical_snapshot_origin(snapshot, l
         **machine.config,
         "BASE_URL": f"http://archivebox.localhost:{port}",
         "SERVER_SECURITY_MODE": mode,
+        "TLSNOTARY_TRUSTED_KEY": tlsnotary_verifier_key,
     }
     machine.save(update_fields=["config"])
     snapshot.permissions = "public"

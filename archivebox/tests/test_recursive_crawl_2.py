@@ -45,6 +45,9 @@ def assert_explained_serial_admission(stderr, crawl_id, starts):
             re.M,
         )
     ]
+    # A slot check can find an empty queue, even twice in the same second
+    # as the last launch. Use the runner's interleaved hook starts to keep
+    # only the last check before each launch and discard trailing polls.
     decisions = [
         (
             datetime.fromisoformat(stamp).replace(tzinfo=timezone.utc),
@@ -56,14 +59,15 @@ def assert_explained_serial_admission(stderr, crawl_id, starts):
             parallel,
             io_avg,
         )
+        for before_hook in re.split(r"^\[STARTED\] Snapshot ", stderr, flags=re.M)[:-1]
         for stamp, adaptive, active, slots, cost, available, parallel, io_avg in re.findall(
             r"\[([^]\n]+)\] INFO archivebox.workers.resource_admission Snapshot admission decision: "
             r"configured=3 adaptive=(\d+) active=(\d+) slots=(\d+) observed_cost=(\d+) available=(\d+) "
             r"active_memory=(?:None|\d+) parallel_available=(None|\d+) pressure=(?:none|"
             rf"io stalls {io_scope} io_full_avg10=(\d+\.\d+){io_interval})$",
-            stderr,
+            before_hook,
             re.M,
-        )
+        )[-1:]
         # A refill poll can run in the same second as a new capture.
         # A zero-slot decision cannot have launched any of its hooks.
         if int(slots) > 0
@@ -164,7 +168,8 @@ def test_direct_url_crawl_measures_first_snapshot_before_parallel_admission(
         # for two after reserving RAM for HTTP. The scheduler-yield test
         # separately requires overlap; unexplained serialization fails here.
         starts = [min(start for sid, start, _end in later_intervals if sid == snapshot.id) for snapshot in snapshots[1:]]
-        assert_explained_serial_admission(result.stderr, str(crawl.id), starts)
+        (runner_log,) = (initialized_archive / "logs").glob("worker_runner_add_*.log")
+        assert_explained_serial_admission(runner_log.read_text(), str(crawl.id), starts)
 
 
 @pytest.mark.django_db(transaction=True)

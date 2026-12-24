@@ -23,6 +23,7 @@ from django.utils import timezone
 from archivebox.tests.conftest import ADMIN_TEST_HOST
 from archivebox.tests.conftest import cli_env, resolve_abxpkg_binary_env, resolve_abxpkg_chrome_env, run_archivebox_cmd
 from archivebox.tests.test_archive_result_service import _run_shipped_snapshot_hook
+from archivebox.tests.test_crawl_memory_admission import fresh_memory_history as fresh_memory_history
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -1289,6 +1290,7 @@ class TestLiveProgressView:
 
     def test_live_progress_keeps_concurrent_snapshot_frames_separate(
         self,
+        fresh_memory_history,
         client,
         live_server,
         browser_runtime,
@@ -1300,7 +1302,6 @@ class TestLiveProgressView:
     ):
         import hashlib
 
-        import psutil
         from PIL import Image
         from playwright.sync_api import expect, sync_playwright
         from urllib.parse import urlsplit
@@ -1341,7 +1342,9 @@ class TestLiveProgressView:
             )
             for index, url in enumerate(urls)
         ]
-        # The first capture must finish even if the runner starts out serial.
+        # Start with fresh memory history so capture 0 finishes alone. With a
+        # prior estimate, capture 1 can win their shared host lock and wait
+        # for capture 2 while capture 0 still occupies the other slot.
         # The remaining two hold their load events at the HTTP server so
         # neither can finish while CI is still starting the other.
         frames = [
@@ -1378,9 +1381,9 @@ class TestLiveProgressView:
                 assert not errors, errors
                 time.sleep(0.1)
             assert both_captures_are_waiting()
-            # Each producer atomically replaces latest.jpg. Pause both real
-            # writers so the response and the later path read observe the same
-            # frame, rather than two valid frames from one live capture.
+            # The HTTP barrier holds two static surfaces. Keep both writers
+            # running: stopping a subprocess can block asyncio's child watcher
+            # in waitpid on macOS until that subprocess exits.
             for snapshot, frame in active:
                 process = Process.objects.get(
                     pwd=str(Path(snapshot.output_dir) / "chrome_screencast"),
@@ -1391,13 +1394,10 @@ class TestLiveProgressView:
                 assert writer is not None
                 assert any("chrome_screencast" in arg for arg in writer.cmdline())
                 writers.append(writer)
-                writer.suspend()
             assert len({writer.pid for writer in writers}) == 2
-            while time.monotonic() < deadline and any(writer.status() != psutil.STATUS_STOPPED for writer in writers):
-                assert not errors, errors
-                time.sleep(0.1)
-            assert all(writer.status() == psutil.STATUS_STOPPED for writer in writers)
-            assert all(frame.read_bytes().startswith(b"\xff\xd8\xff") for _, frame in active)
+            expected = {frame: frame.read_bytes() for _, frame in active}
+            assert all(data.startswith(b"\xff\xd8\xff") for data in expected.values())
+            assert len(set(expected.values())) == 2
             client.force_login(admin_user)
             response = client.get("/progress.json", HTTP_HOST=f"admin.archivebox.localhost:{port}")
             assert response.status_code == 200, response.content
@@ -1411,8 +1411,9 @@ class TestLiveProgressView:
                 assert url.split("?")[0] == f"/api/v1/core/snapshot/{snapshot.pk}/screencast.jpg"
                 image = client.get(url, HTTP_HOST=f"admin.archivebox.localhost:{port}")
                 assert image.status_code == 200
-                assert b"".join(image.streaming_content) == frame.read_bytes()
+                assert b"".join(image.streaming_content) == expected[frame] == frame.read_bytes()
                 urls.append(url)
+            assert all(writer.is_running() for writer in writers)
             assert len(set(urls)) == 2
             assert active_crawl["screencast_url"] in urls
             # Both tabs have frames, but neither has completed navigation.
@@ -1446,15 +1447,8 @@ class TestLiveProgressView:
                 assert str(snapshots[2].pk) in pane.locator(".viewport img").get_attribute("src")
                 browser.close()
         finally:
-            try:
-                for writer in writers:
-                    try:
-                        writer.resume()
-                    except psutil.NoSuchProcess:
-                        pass
-            finally:
-                painted_http_server.release_images.set()
-                runner.join(timeout=120)
+            painted_http_server.release_images.set()
+            runner.join(timeout=120)
         assert not runner.is_alive()
         assert not errors, errors
         assert not any(frame.exists() for frame in frames)
