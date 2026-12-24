@@ -802,7 +802,13 @@ def test_visibility_menu_keeps_shared_icons_after_saving(
                     expect(role).to_have_value("write")
                     if permission == "unlisted":
                         expect(role.locator('option[value="remove"]')).to_have_text("Remove direct access")
-                        role.select_option("remove")
+                        with page.expect_response(
+                            lambda response: permissions_url in response.url and response.request.method == "POST"
+                        ) as removed:
+                            role.select_option("remove")
+                        assert removed.value.ok
+                    # The control also disables during the POST. Only the new row lacks the direct grant.
+                    expect(role.locator('option[value="remove"]')).to_have_count(0)
                     expect(role).to_be_disabled()
                     expect(wrapper.get_by_role("button", name="Inherited from Research")).to_be_visible()
                     expect(wrapper.locator(".snapshot-permissions-menu-item small")).to_have_text(
