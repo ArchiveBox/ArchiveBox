@@ -1,0 +1,19 @@
+.github/.readthedocs.yaml
+  s_70f035f9884125::t_b93ff905f4db45 14,29-31
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "f18aeb41372b3ffe27ed01d654c946eac4ca21fc",
+  "prompts": {},
+  "sessions": {
+    "s_70f035f9884125": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a555-d1d7-7282-8757-dc6e8e57b3e1",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
