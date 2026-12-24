@@ -19,7 +19,7 @@ from abx_dl.events import ArchiveResultEvent, ProcessCompletedEvent, ProcessStar
 from abx_dl.output_files import OutputManifest
 from abx_dl.services.base import BaseService
 
-from .process_service import parse_event_datetime
+from .process_service import parse_event_datetime, save_hook_event
 
 if TYPE_CHECKING:
     from archivebox.core.models import Snapshot
@@ -404,7 +404,7 @@ class ArchiveResultService(BaseService):
             # before propagating cancellation, or snapshot cleanup will see
             # STARTED and mark a completed capture as failed.
             write = asyncio.create_task(
-                sync_to_async(_save_archiveresult_event_to_db, thread_sensitive=True)(event, process_started, self.retries),
+                save_hook_event(_save_archiveresult_event_to_db, event, process_started, self.retries),
             )
             try:
                 snapshot = await asyncio.shield(write)
