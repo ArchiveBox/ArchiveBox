@@ -382,7 +382,7 @@
     }
 
     function canFollowTabs() {
-        return (!expandedCrawl || expandedCrawl === 'auto') && !reducedMotion.matches
+        return !pinnedTab && (!expandedCrawl || expandedCrawl === 'auto') && !reducedMotion.matches
             && !screencastPanel.matches(':hover, :focus-within');
     }
 
@@ -622,7 +622,7 @@
         showPlaceholder(target?.title || 'Waiting for browser', finished);
     }
 
-    function selectCrawl(id, tabId) {
+    function selectCrawl(id, tabId, fromTree = false) {
         if (focusSnapshot !== tabId) focusSnapshot = '';
         pinnedTab = tabId;
         const changed = id !== expandedCrawl;
@@ -632,10 +632,12 @@
             settingsCrawl = '';
             expandedSnapshotBucket = '';
             expansionFocus = null;
-            renderTree(latestTree);
-            fetchProgress();
         }
-        if (tabId) {
+        if (changed || fromTree) renderTree(latestTree);
+        if (changed) fetchProgress();
+        // Keep the clicked row in place. Only the browser needs to scroll
+        // the tree to a different crawl when selection starts on the right.
+        if (tabId && !fromTree) {
             const card = crawlTree.querySelector('[data-crawl-id="' + id + '"]');
             if (card) treeContainer.scrollTop += card.getBoundingClientRect().top - treeContainer.getBoundingClientRect().top;
         }
@@ -1583,15 +1585,21 @@
         if (tab) {
             const id = tab.parentNode.dataset.targetId;
             expandedSnapshot = focusSnapshot = id;
-            selectCrawl(tab.closest('.crawl-item').dataset.crawlId, id);
+            selectCrawl(tab.closest('.crawl-item').dataset.crawlId, id, true);
             return;
         }
+        const plainClick = event.button === 0 && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey;
         const snapshotToggle = event.target.closest('.snapshot-toggle');
-        if (snapshotToggle) {
-            const id = snapshotToggle.closest('.snapshot-item').dataset.snapshotId;
-            expandedSnapshot = expandedSnapshot === id ? '' : id;
-            renderTree(latestTree);
-            snapshotToggle.focus({preventScroll: true});
+        const snapshotLink = plainClick && event.target.closest('.snapshot-header-link');
+        if (snapshotToggle || snapshotLink) {
+            const id = event.target.closest('.snapshot-item').dataset.snapshotId;
+            const hasTab = latestTree.screencasts?.some(item => item.id === id);
+            if (snapshotLink && !hasTab) return;
+            event.preventDefault();
+            if (snapshotToggle) expandedSnapshot = expandedSnapshot === id ? '' : id;
+            if (hasTab) selectCrawl(event.target.closest('.crawl-item').dataset.crawlId, id, true);
+            else renderTree(latestTree);
+            snapshotToggle?.focus({preventScroll: true});
             return;
         }
         const header = event.target.closest('.crawl-header');
@@ -1603,14 +1611,22 @@
             settings.setAttribute('aria-expanded', String(settingsCrawl === id));
             return;
         }
-        if (header && !event.target.closest('a, button:not(.crawl-toggle)')) {
+        const title = plainClick && event.target.closest('.crawl-title-link');
+        if (header && (title || !event.target.closest('a, button:not(.crawl-toggle)'))) {
             const id = header.closest('.crawl-item').dataset.crawlId;
-            const opening = header.querySelector('.crawl-toggle').getAttribute('aria-expanded') === 'false';
-            selectCrawl(opening ? id : '');
+            const opening = title || header.querySelector('.crawl-toggle').getAttribute('aria-expanded') === 'false';
+            // Prefer a live tab over a saved screenshot, even if all tabs
+            // for this crawl have been hidden in the browser.
+            const matches = latestTree.screencasts?.filter(item => item.crawl_id === id) || [];
+            if (title && !matches.length) return;
+            event.preventDefault();
+            const live = matches.find(item => item.active && item.id === selectedTab?.id)
+                || matches.find(item => item.active) || matches[0];
+            selectCrawl(opening ? id : '', opening ? live?.id : undefined, true);
             return;
         }
         const expansion = event.target.closest('a[data-expand-progress-snapshots]');
-        if (expansion && event.button === 0 && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+        if (expansion && plainClick) {
             event.preventDefault();
             expandedSnapshotBucket = expansion.dataset.expandProgressSnapshots;
             expansionFocus = {

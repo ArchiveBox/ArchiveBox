@@ -1515,6 +1515,23 @@ class TestLiveProgressView:
                 expect(second_tab.locator("svg")).to_be_visible()
                 writer_pool.submit(finish_icon).result(timeout=10)
                 expect(first_tab.locator("img")).to_have_attribute("src", re.compile(f"/{snapshots[1].pk}/preview/favicon/"))
+                # An explicit choice on the left wins even while this tab's
+                # first frame is blank and a sibling is already painting.
+                tree = page.locator("#crawl-tree")
+                tree.locator(f'[data-snapshot-id="{snapshots[1].pk}"] .snapshot-toggle').click()
+                expect(first_tab).to_have_attribute("aria-selected", "true")
+                expect(pane.locator(".omnibox")).to_have_text(snapshots[1].url)
+                tree.locator(f'[data-snapshot-id="{snapshots[2].pk}"] .snapshot-toggle').click()
+                expect(second_tab).to_have_attribute("aria-selected", "true")
+                expect(pane.locator(".omnibox")).to_have_text(snapshots[2].url)
+                expect(pane.locator(".viewport img")).to_have_attribute("src", re.compile(str(snapshots[2].pk)))
+                tree.locator(".crawl-toggle").click()
+                pane.locator(".preview-tab:visible .close-preview").first.click()
+                pane.locator(".preview-tab:visible .close-preview").click()
+                expect(pane.locator(".preview-tab:visible")).to_have_count(0)
+                tree.locator(".crawl-title-link").click()
+                expect(tree.locator(".crawl-toggle")).to_have_attribute("aria-expanded", "true")
+                expect(pane.locator('.preview-tab:visible [aria-selected="true"]')).to_have_count(1)
                 browser.close()
         finally:
             painted_http_server.release_images.set()
