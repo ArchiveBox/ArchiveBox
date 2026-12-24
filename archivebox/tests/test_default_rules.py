@@ -526,14 +526,22 @@ def test_blocked_snapshots(initialized_archive):
     assert doi.tags.filter(name="blocked").exists()
     for code in (200, 429, 503):
         capture(f"https://httpbingo.org/status/{code}", code in (429, 503), plugin="headers", output="headers/headers.json", metadata={"status": code})
-    # Chrome preserves the server status when Retry-After defers a navigation.
-    # After exhaustion, both responses must enter the same default retry path.
-    for code in (429, 503):
-        url = f"https://httpbingo.org/response-headers?status={code}"
+    # Saving a title and screenshot of a throttle page is common. A plain
+    # 503 should still use the ordinary plugin-count thresholds.
+    for code, hint in ((429, True), (503, True), (429, False), (503, False)):
+        url = f"https://httpbingo.org/status/{code}?hint={int(hint)}"
         past = timezone.now() - timedelta(days=5)
-        limited = capture(url, True, output="Server cooldown", metadata={"status": code, "retry_at": past.isoformat()})
+        metadata = {"status": code, "retry_at": past.isoformat()} if hint else None
+        limited = capture(url, True, output="Server cooldown" if hint else f"HTTP {code}: document request failed",
+                          rendered="Try again later", metadata=metadata)
+        ArchiveResult.objects.create(snapshot=limited, plugin="screenshot", status="succeeded", output_size=42000)
+        tick(set(), active_ids=[limited.pk])
+        assert not Snapshot.objects.filter(url=url, status="queued").exists()
         Snapshot.objects.filter(pk=limited.pk).update(modified_at=past, downloaded_at=past)
         tick(set(), active_ids=[limited.pk])
+        if code == 503 and not hint:
+            assert not Snapshot.objects.filter(url=url, status="queued").exists()
+            continue
         retry = Snapshot.objects.get(url=url, status="queued")
         assert set(retry.tags.values_list("name", flat=True)) == {"research", "retry", "retries=1"}
         assert retry.retry_at == past + timedelta(days=4)
@@ -570,9 +578,9 @@ def test_blocked_snapshots(initialized_archive):
     rule.refresh_from_db()
     # Only matches should incur the cost of a native tag action. Nonmatches
     # and retries must not launch an interpreter for classification.
-    assert rule.num_uses_succeeded == 42 and rule.num_uses_failed == 0, (rule.num_uses_succeeded, rule.last_response)
+    assert rule.num_uses_succeeded == 44 and rule.num_uses_failed == 0, (rule.num_uses_succeeded, rule.last_response)
     actions = Process.objects.filter(worker_type="rule", env__ARCHIVEBOX_RULE_ID=str(rule.pk))
-    assert actions.count() == 42 and not actions.exclude(cmd__3="add_tags").exists()
+    assert actions.count() == 44 and not actions.exclude(cmd__3="add_tags").exists()
     assert matching_snapshots(rule, Snapshot.objects.filter(pk=old.pk)).exists()
     rule.actions[0]["query"] = rule.query.replace("human verification", "custom verification")
     rule.full_clean()
