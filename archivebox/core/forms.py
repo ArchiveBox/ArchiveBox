@@ -113,34 +113,6 @@ class URLFiltersField(forms.Field):
         }
 
 
-class SnapshotEditForm(forms.Form):
-    title = forms.CharField(required=False, max_length=512, widget=forms.TextInput(attrs={"class": "form-control"}))
-    permissions = forms.ChoiceField(choices=PERMISSIONS_CHOICES, widget=forms.Select(attrs={"class": "form-control"}))
-    shared_with = forms.CharField(label="Share with usernames", required=False, widget=forms.TextInput(attrs={"class": "form-control"}))
-
-    def __init__(self, *args, snapshot, user, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.initial["shared_with"] = ", ".join(snapshot.shared_with.values_list("username", flat=True))
-        groups = user.groups.all()
-        if groups:
-            self.fields["shared_with_groups"] = forms.ModelMultipleChoiceField(
-                queryset=groups,
-                label="Share with groups",
-                required=False,
-                widget=forms.CheckboxSelectMultiple,
-            )
-            self.initial["shared_with_groups"] = snapshot.shared_with_groups.all()
-
-    def clean_shared_with(self):
-        from django.contrib.auth import get_user_model
-
-        names = {part.strip() for part in self.cleaned_data["shared_with"].split(",") if part.strip()}
-        users = list(get_user_model().objects.filter(username__in=names))
-        if len(users) != len(names):
-            raise forms.ValidationError("Enter existing usernames separated by commas.")
-        return users
-
-
 class AddLinkForm(PluginConfigFormMixin, forms.Form):
     allow_crawl_execution_config_fields = False
 
