@@ -73,7 +73,10 @@ def test_redirected_image_replays_in_article_card_and_full_view(snapshot, live_s
         page.screenshot(path=str(tmp_path / "redirected-image-cards.png"))
         image.scroll_into_view_if_needed()
         page.screenshot(path=str(tmp_path / "redirected-image-full.png"))
-        content_frame = next(frame for frame in page.frames if frame.locator('img[alt="Baidu Inc."]').count())
+        # An unloaded preview frame can block locator.count() indefinitely.
+        # Use the full article we just verified, even if its card loads first.
+        content_frame = image.element_handle().owner_frame()
+        assert content_frame is not None
         (tmp_path / "redirected-image-timing.json").write_text(
             json.dumps(
                 content_frame.evaluate("""() => {

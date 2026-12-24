@@ -304,17 +304,17 @@ def test_dynamic_resource_alias_renders_in_full_replay(snapshot, live_server, br
                 wait_until="domcontentloaded",
             )
             full = page.frame_locator("#main-frame").frame_locator("#document")
+            chapter = full.locator("#content")
             full.get_by_text("Captured chapter loaded from the archive", exact=True).wait_for()
             # Cards intentionally disable scripts; the saved static preview
             # remains readable without granting scripts access to the UI.
             card = page.locator('iframe[title="wget card"]').first.content_frame.frame_locator("iframe")
             card.get_by_text("Saved article preview", exact=True).wait_for()
             assert card.locator("#content").inner_text() == "Saved article preview"
-            content_frame = next(
-                frame
-                for frame in page.frames
-                if frame.locator("#content").count() and frame.locator("#content").inner_text().startswith("Captured chapter")
-            )
+            # Avoid querying unrelated preview frames that haven't navigated yet.
+            assert chapter.inner_text().startswith("Captured chapter")
+            content_frame = chapter.element_handle().owner_frame()
+            assert content_frame is not None
             resource_url = f"{urlsplit(content_frame.url).scheme}://{urlsplit(content_frame.url).netloc}/assets/chunk.js"
             with localhost_session() as http:
                 resource = http.get(resource_url, timeout=10)
