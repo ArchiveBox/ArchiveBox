@@ -89,7 +89,7 @@ main > section {
 }
 main > section > *, main article > * { min-width: 0 }
 main h1, main h2 {
-  font: 400 min(10vw,144px)/.89 "Instrument Serif", "Times New Roman", serif;
+  font: 400 min(9vw,128px)/.89 "Instrument Serif", "Times New Roman", serif;
   margin: .18em 0 .21em -.027em;
   letter-spacing: -.022em;
 }
@@ -98,7 +98,7 @@ main h3 { margin: 0 0 .5em; font: 500 clamp(22px,1.8vw,28px)/1.14 "Helvetica Neu
 main b { font-weight: inherit; color: var(--orange) }
 main p { color: #c9c7c5; font-size: clamp(16px,1.2vw,18px); line-height: 1.54; text-wrap: pretty }
 main p a, .outputs a { display: inline; color: var(--paper); text-decoration: underline; text-underline-offset: .2em; text-decoration-color: #fff5 }
-.copy p { max-width: 30em; font-size: clamp(17px,1.36vw,20px) }
+.copy p { max-width: 31em; font-size: clamp(17px,1.36vw,20px) }
 .actions { flex-wrap: wrap; gap: 20px 30px; margin-top: 26px }
 .actions, .key, .more { font-size: clamp(15px,1.18vw,20px); font-weight: 500 }
 .key {
@@ -116,7 +116,7 @@ main p a, .outputs a { display: inline; color: var(--paper); text-decoration: un
 .more { color: #ff956d; margin-top: 22px; margin-inline-end: 18px }
 .more:hover { color: #fff }
 .art { display: block; width: 100%; aspect-ratio: 1; object-fit: contain; mix-blend-mode: screen }
-#top { border: none; padding-block: 28px 48px; background: radial-gradient(ellipse at 74% 47%, #131931, transparent 46%) }
+#top { border: none; padding-block: 20px 40px; grid-template-columns: 1.12fr 1fr; background: radial-gradient(ellipse at 74% 47%, #131931, transparent 46%) }
 .hero-platforms { margin-top: 24px; display: flex; flex-wrap: wrap; gap: 4px 17px; color: #cccac7 }
 .platform { min-height: 32px; font-size: 14px }
 .platform svg { fill: currentColor; stroke: none }
@@ -205,8 +205,8 @@ figure { position: relative }
 @media (max-width: 980px) {
   .storage article { display: block }
   .storage .art { width: 45%; margin: 0 auto 18px }
-  .outputs li { width: 76% }
-  .outputs .art { opacity: .65 }
+  .outputs li { width: 72% }
+  .outputs .art { opacity: .55 }
 }
 @media (max-width: 800px) {
   .abx-header { padding: 0 4vw; height: 65px }
@@ -214,20 +214,37 @@ figure { position: relative }
   .abx-header .abx-language-flag { display: none }
   .abx-header .abx-language summary { min-width: 22px }
   main > section, .features, .examples, #plugins, #snapshots { grid-template-columns: 1fr; gap: 36px }
-  #top { padding-block: 26px; gap: 8px }
-  main h1 { font-size: min(21vw,110px) }
+  /* Share the first row with the illustration so the install links and
+     the start of the snapshot example stay close on small screens. */
+  #top { padding-block: 24px 30px; grid-template-columns: 54% 46%; gap: 12px 0 }
+  #top .copy { display: contents }
+  #top .copy > :not(h1) { grid-column: 1 / -1 }
+  #top h1 { grid-area: 2/1; font-size: 14vw; margin-block: 0 }
+  :lang(en) #top h1 { font-size: 16vw }
+  #top figure { grid-area: 2/2; margin: 0 }
+  #motion { width: 34px; height: 34px; background: #0b0d15 }
+  #top .actions { margin-top: 8px }
+  #top p { max-width: none }
   main h2 { font-size: min(13vw,64px) }
-  :is(:lang(zh), :lang(ru), :lang(ar)) .copy h1 { font-size: min(14vw,80px) }
+  :is(:lang(zh), :lang(ru), :lang(ar)) #top h1 { font-size: 8.8vw }
   :is(:lang(zh), :lang(ru), :lang(ar)) .copy h2 { font-size: min(9vw,54px) }
   .label { font-size: 11px; letter-spacing: .06em }
   .actions { gap: 15px }
   .key { padding: .9em 1em; gap: .5em }
-  .hero-platforms { margin-top: 18px; gap: 2px 15px }
-  figure { width: min(84%,380px); margin: auto }
+  .hero-platforms { margin-top: 4px; gap: 2px 15px }
+  :lang(ru) #top h1 { font-size: 8.2vw }
   #screens { grid-area: auto }
   .switches button { padding: 10px; font-size: 13px }
-  .features .art, .storage .art { float: left; width: 31%; margin: 0 5% 8px 0 }
-  :lang(ar) :is(.features,.storage) .art { float: right; margin: 0 0 8px 5% }
+  .features article, .storage article { position: relative; padding-inline-start: 33% }
+  .features .art, .storage .art {
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline-start: 0;
+    width: 28%;
+    margin: 0;
+  }
+  .storage .plugin-stack { margin-top: 15px }
+  .storage .plugin-stack li { width: 6.5vw }
   .keys a { width: min(15vw,72px); gap: .4em }
   .plugin-stack li { width: min(7.4vw,42px) }
   .examples .art { width: 20% }
@@ -242,6 +259,10 @@ figure { position: relative }
   .abx-header .abx-language summary { font-size: 11px }
   .abx-header .abx-nav a { min-height: 30px }
   .actions { font-size: 14px }
+  .hero-platforms { display: grid; grid-template-columns: repeat(3, 1fr) }
+  .platform { justify-content: start }
+  #top p { font-size: 16px }
+  .features p, .storage p { font-size: 15px }
   .switches { gap: 4px }
   .switches button { padding-inline: 8px }
 }
