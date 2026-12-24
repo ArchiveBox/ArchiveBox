@@ -843,21 +843,27 @@ def snapshots_with_matching_tags(names):
     )
 
 
+def result_exists(results, db):
+    if connections[db].vendor != "postgresql":
+        return Q(Exists(results))
+    # In an OR PostgreSQL can hash all matching results before reading
+    # even the first snapshot. Keep the lookup on its snapshot_id index.
+    # Coalesce preserves EXISTS semantics under negation when no row matches.
+    hits = results.order_by().annotate(hit=Value(True))
+    return Q(Coalesce(Subquery(hits.values("hit")[:1]), False))
+
+
 def filetype_predicate(filetype, db):
     results = article_results() if filetype == "article" else filter_output_plugins(ArchiveResult.objects.all(), filetype)
     if filetype != "article":
         results = results.filter(MatchingOutputFiles(filetype, exists=True))
-    if connections[db].vendor != "postgresql":
-        return Q(Exists(results.filter(snapshot_id=OuterRef("pk"))))
-
     # Most results are empty. Avoid running a set-returning function for
     # each one, even when a snapshot has dozens of attempted plugins.
-    results = results.order_by().exclude(output_files={})
-    # A scalar LIMIT keeps PostgreSQL on the per-snapshot index instead of
-    # hashing every matching manifest before reading the first ordered row.
-    hits = results.filter(snapshot_id=OuterRef("pk")).annotate(hit=Value(True))
-    point = Q(Coalesce(Subquery(hits.values("hit")[:1]), False))
-    if filetype not in ("music", "podcast"):
+    postgres = connections[db].vendor == "postgresql"
+    if postgres:
+        results = results.order_by().exclude(output_files={})
+    point = result_exists(results.filter(snapshot_id=OuterRef("pk")), db)
+    if not postgres or filetype not in ("music", "podcast"):
         return point
 
     # IN already ignores duplicate IDs. DISTINCT forces a full aggregation
@@ -972,17 +978,7 @@ def sql_leaf(term, db, *, rules=None, stack=(), public=False):
         if f == "plugins":
             return reduce(
                 and_,
-                (
-                    Q(
-                        Exists(
-                            results.filter(
-                                substring("plugin", s, match_case=match_case),
-                                status="succeeded",
-                            ),
-                        ),
-                    )
-                    for s in parts
-                ),
+                (result_exists(results.filter(substring("plugin", s, match_case=match_case), status="succeeded"), db) for s in parts),
             )
         grouped = Q()
         manifest_types = FILETYPE_EXTENSIONS.keys() | COLLECTION_FILETYPES | {"article"}

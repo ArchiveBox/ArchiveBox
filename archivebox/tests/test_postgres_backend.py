@@ -472,6 +472,15 @@ for kind, expected in (("music", [mix, song]), ("podcast", [mix, feed, episode])
     bounded.query._archivebox_candidate_row = True
     assert list(bounded) == [pk for pk in expected if pk not in (feed, mix)]
 
+# A plugin OR alongside domains must probe only the current candidate.
+# PostgreSQL can turn EXISTS into a full hash of every ArchiveResult.
+plugins = "plugins:static OR plugins:responses OR domain:*.w3.org"
+matches = scope.filter(RuleQuery().compile({"query": plugins}))
+assert list(matches) == [article, video, paper]
+assert list(matches[:1]) == [article]
+assert "EXISTS" not in str(matches.query), matches.query
+assert list(matches.filter(RuleQuery().compile({"query": "~plugins:static"}))) == [article, video]
+
 client = Client(HTTP_HOST="admin.archivebox.localhost:8000")
 client.force_login(owner)
 url = "/admin/core/snapshot/"
