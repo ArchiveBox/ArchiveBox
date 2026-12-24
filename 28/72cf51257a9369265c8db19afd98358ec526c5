@@ -1,0 +1,29 @@
+.github/.readthedocs.yaml
+  s_3edee46b0f31d6::t_8bd39e92175b96 11-13
+.github/scripts/docs_search.py
+  s_70f035f9884125::t_ad89e387dd1855 1-52
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "2872cf51257a9369265c8db19afd98358ec526c5",
+  "prompts": {},
+  "sessions": {
+    "s_3edee46b0f31d6": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28380-f9c0-78b0-892c-7fe6b1158a07",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    },
+    "s_70f035f9884125": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a555-d1d7-7282-8757-dc6e8e57b3e1",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
