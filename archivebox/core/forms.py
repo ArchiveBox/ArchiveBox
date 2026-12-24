@@ -364,6 +364,8 @@ class AddLinkForm(PluginConfigFormMixin, forms.Form):
             self.fields["folder"].queryset = Folder.objects.destinations()
         else:
             self.fields.pop("folder")
+            # A missing Persona would otherwise select Default in the CLI.
+            self.fields["persona"].required = True
 
         # Persona creation belongs to init/server startup, never a GET of /add/.
         persona_queryset = Persona.objects.order_by("name")

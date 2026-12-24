@@ -312,10 +312,11 @@ class Folder(models.Model):
         return queryset.in_folder(folder_id)
 
     @classmethod
-    def tree(cls, *, public=False, path_pattern=None):
+    def tree(cls, *, public=False, path_pattern=None, request=None):
         from archivebox.core.smart_folders import RuleQuery
-        from archivebox.core.permissions import PERMISSIONS_PUBLIC, public_snapshots_queryset
+        from archivebox.core.permissions import PERMISSIONS_PUBLIC, discoverable_snapshots_queryset, public_snapshots_queryset
 
+        member = public and request is not None and request.user.is_authenticated
         if public:
             # Equal bounds keep the existence probe on the existing
             # (folder, permissions) index even when SQLite's statistics make
@@ -325,6 +326,8 @@ class Folder(models.Model):
                 permissions__gte=PERMISSIONS_PUBLIC,
                 permissions__lte=PERMISSIONS_PUBLIC,
             )
+            if member:
+                visible = discoverable_snapshots_queryset(request, Snapshot.objects.filter(folder_id=models.OuterRef("pk")))
             folders = list(cls.objects.annotate(has_public_snapshots=models.Exists(visible)))
         else:
             folders = list(cls.objects.all())
@@ -379,6 +382,11 @@ class Folder(models.Model):
             for group in batched(groups.items(), 24):
                 checks = []
                 for predicate, members in group:
+                    if member:
+                        # Membership can change independently of cached collection counts.
+                        matches = discoverable_snapshots_queryset(request, Snapshot.objects.filter(predicate))
+                        checks.append(When(pk=members[0].pk, then=models.Exists(matches)))
+                        continue
                     matches = public_snapshots_queryset(Snapshot.objects.filter(predicate))
                     summary = snapshot_list_count(matches, first_match=True)
                     witness = summary.get("snapshot_id") if summary else None

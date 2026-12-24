@@ -1645,10 +1645,11 @@ def test_responsive_header_and_expanded_stack_scroll_with_page(
             )
             assert bounds["bottom"] <= bounds["pageHeight"] + 1, bounds
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-            # Return to the stack before clicking its small close button. Auto-scrolling
-            # it from the preview while its iframe resizes can move it under the pointer.
-            article.scroll_into_view_if_needed()
-            page.get_by_role("button", name="Collapse stack", exact=True).click()
+            # Anchor the actual button away from the viewport edge. The preview
+            # iframe can resize between scrolling the article and pressing close.
+            close = page.get_by_role("button", name="Collapse stack", exact=True)
+            close.evaluate("e => e.scrollIntoView({block: 'center', behavior: 'instant'})")
+            close.click()
             assert article.get_attribute("aria-expanded") == "false", width
 
         # Keep the populated tray open while rotating a phone and resizing into

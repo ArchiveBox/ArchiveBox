@@ -109,7 +109,6 @@ if settings.ALLAUTH_ENABLED:
 else:
     urlpatterns[:0] = [
         path("accounts/login/", RedirectView.as_view(url="/admin/login/", query_string=True)),
-        path("accounts/logout/", RedirectView.as_view(url="/admin/logout/", query_string=True)),
         path("accounts/", include("django.contrib.auth.urls")),
     ]
 

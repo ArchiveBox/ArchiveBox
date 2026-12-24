@@ -3033,6 +3033,10 @@ def test_mobile_selection_menu_preserves_django_scope(configured_snapshot_admin,
         menu = page.locator("#snapshot-count-menu")
         boxes = page.locator("#changelist-form input.action-select")
         expect(boxes).to_have_count(50)
+        # The deferred count can replace the lookahead between clicks. Verify
+        # the actual filtered total before comparing selection labels against it.
+        expect(summary).to_have_attribute("data-display-count", "53")
+        display_count = "53"
         expect(count).to_have_text(display_count)
         expect(page.locator(".action-buttons")).not_to_be_visible()
         count.click()

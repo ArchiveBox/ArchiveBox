@@ -1,5 +1,6 @@
 """Exercise settings navigation and saving against the real admin/server forms."""
 
+from archivebox.plugins.discovery import discover_plugin_configs
 from playwright.sync_api import expect, sync_playwright
 
 from .conftest import (
@@ -190,8 +191,13 @@ def test_settings_keyboard_validation_and_persona_state(initialized_archive, bro
                 assert quantity.locator(".config-quantity-value").evaluate("input => input.validity.valid")
             received_bytes = page.locator('[name="plugin_config__tlsnotary__TLSNOTARY_MAX_RECV_BYTES"]')
             received_amount = page.locator(".config-quantity").filter(has=received_bytes).locator(".config-quantity-value")
-            received_amount.fill("257")
-            assert not received_amount.evaluate("input => input.validity.valid"), "The schema maximum is 256 KiB"
+            # TLSNotary sets this boundary in its installed schema.
+            maximum = discover_plugin_configs()["tlsnotary"]["properties"]["TLSNOTARY_MAX_RECV_BYTES"]["maximum"]
+            received_amount.fill(str(maximum // 1024))
+            assert received_amount.evaluate("input => input.validity.valid")
+            expect(received_bytes).to_have_value(str(maximum))
+            received_amount.fill(str(maximum // 1024 + 1))
+            assert not received_amount.evaluate("input => input.validity.valid")
             received_amount.fill("192")
             expect(received_bytes).to_have_value("196608")
             # A saved value must remain text when an unopened tab reveals its Details.

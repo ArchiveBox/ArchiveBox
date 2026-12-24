@@ -35,23 +35,30 @@ def _run_savepagenow_script(
 
         client = Client(enforce_csrf_checks=True)
         if {login!r}:
-            user = get_user_model().objects.create_user(username='tester', password='pw')
+            from django.contrib.auth.models import Permission
+            user = get_user_model().objects.create_user(username='tester', password='pw', is_staff=True)
+            user.user_permissions.add(Permission.objects.get(content_type__app_label='crawls', codename='add_crawl'))
             client.force_login(user)
 
         if {public_add_view!r} and not {login!r}:
             from archivebox.crawls.models import Crawl
 
-            # Automatic /web/ submits directly without opening the Add editor.
+            # The replay host redirects to staff sign-in without starting a capture.
             for blocked in ("https://github.com/login", "https://mail.google.com/mail/u/0/"):
                 denied = client.get('/web/' + blocked, HTTP_HOST={host!r}, secure=False,
                     HTTP_SEC_FETCH_SITE='none', HTTP_SEC_FETCH_MODE='navigate', HTTP_SEC_FETCH_DEST='document', HTTP_SEC_FETCH_USER='?1')
-                assert denied.status_code == 403, (blocked, denied.status_code)
+                assert denied.status_code == 302, (blocked, denied.status_code)
             assert not Crawl.objects.exists() and not Snapshot.objects.exists()
 
         target_url = {request_url!r}
 
         resp = client.get('/web/' + target_url, HTTP_HOST={host!r}, secure=False,
             HTTP_SEC_FETCH_SITE='none', HTTP_SEC_FETCH_MODE='navigate', HTTP_SEC_FETCH_DEST='document', HTTP_SEC_FETCH_USER='?1')
+        if not {login!r}:
+            assert resp.status_code == 302
+            assert resp["Location"].startswith("http://{ADMIN_HOST}/web/")
+            assert not Crawl.objects.exists() and not Snapshot.objects.exists()
+            raise SystemExit(0)
         if {login!r}:
             from lxml.html import fromstring
             from archivebox.crawls.models import Crawl
@@ -271,7 +278,9 @@ def _run_savepagenow_via_web_host_redirect_script(initialized_archive: Path, req
         from archivebox.core.models import Snapshot
 
         client = Client(enforce_csrf_checks=True)
-        user = get_user_model().objects.create_user(username='tester', password='pw')
+        from django.contrib.auth.models import Permission
+        user = get_user_model().objects.create_user(username='tester', password='pw', is_staff=True)
+        user.user_permissions.add(Permission.objects.get(content_type__app_label='crawls', codename='add_crawl'))
         client.force_login(user)
 
         target_url = {request_url!r}
@@ -360,8 +369,8 @@ def test_web_add_creates_and_reuses_snapshot_logged_in(initialized_archive):
     assert result.returncode == 0, f"SavePageNow shortcut (logged-in) test failed.\nstdout:\n{result.stdout}\nstderr:\n{result.stderr}"
 
 
-def test_web_add_creates_and_reuses_snapshot_public(initialized_archive):
-    """/web/https://... should work when PUBLIC_ADD_VIEW is enabled without login."""
+def test_web_add_redirects_guests_to_sign_in(initialized_archive):
+    """/web/https://... requires staff even when PUBLIC_ADD_VIEW is enabled."""
     url = create_test_url(domain="example.com", path="savepagenow-public")
     request_url = url
     result = _run_savepagenow_script(

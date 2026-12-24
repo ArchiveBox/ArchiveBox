@@ -372,6 +372,7 @@ print("stopped")
 @pytest.mark.timeout(240)
 def test_public_add_view_depth_one_crawl_skips_unreadable_persona_profile_entries(tmp_path, recursive_test_site):
     init_archive(tmp_path)
+    create_admin_and_token(tmp_path)
 
     chrome_profile = tmp_path / "personas" / "Default" / "chrome_profile"
     default_profile = chrome_profile / "Default"
@@ -403,15 +404,16 @@ def test_public_add_view_depth_one_crawl_skips_unreadable_persona_profile_entrie
 
     try:
         start_archivebox_server(tmp_path, env=env, port=port)
-        add_page = get_http_response(port, host=f"web.archivebox.localhost:{port}", path="/add/")
+        session, add_page, csrf_token = _login_to_add_view(port)
         assert add_page.status_code == 200
         assert 'name="depth"' in add_page.text
         _stop_worker(tmp_path, "worker_runner")
 
-        response = requests.post(
+        response = session.post(
             f"http://127.0.0.1:{port}/add/",
-            headers={"Host": f"web.archivebox.localhost:{port}", "Referer": f"http://web.archivebox.localhost:{port}/add/"},
+            headers={"Host": f"admin.archivebox.localhost:{port}", "Referer": f"http://admin.archivebox.localhost:{port}/add/"},
             data={
+                "csrfmiddlewaretoken": csrf_token,
                 "url": recursive_test_site["root_url"],
                 "depth": "1",
                 "max_urls": "10",
@@ -493,7 +495,7 @@ def test_public_add_view_import_text_formats_preserve_metadata_and_resume_withou
 
     try:
         start_archivebox_server(tmp_path, env=env, port=port)
-        add_page = get_http_response(port, host=f"web.archivebox.localhost:{port}", path="/add/")
+        session, add_page, csrf_token = _login_to_add_view(port)
         assert add_page.status_code == 200
         assert 'name="url"' in add_page.text
         _stop_worker(tmp_path, "worker_runner")
@@ -501,10 +503,11 @@ def test_public_add_view_import_text_formats_preserve_metadata_and_resume_withou
         crawl_ids = []
         for import_path in import_files.values():
             source_text = import_path.read_text(encoding="utf-8")
-            response = requests.post(
+            response = session.post(
                 f"http://127.0.0.1:{port}/add/",
-                headers={"Host": f"web.archivebox.localhost:{port}", "Referer": f"http://web.archivebox.localhost:{port}/add/"},
+                headers={"Host": f"admin.archivebox.localhost:{port}", "Referer": f"http://admin.archivebox.localhost:{port}/add/"},
                 data={
+                    "csrfmiddlewaretoken": csrf_token,
                     "url": source_text,
                     "depth": "1",
                     "max_urls": str(len(expected_urls)),
@@ -612,14 +615,15 @@ def test_public_add_view_rejects_file_path_and_shell_injection_payloads(tmp_path
 
     try:
         start_archivebox_server(tmp_path, env=env, port=port)
-        add_page = get_http_response(port, host=f"web.archivebox.localhost:{port}", path="/add/")
+        session, add_page, csrf_token = _login_to_add_view(port)
         assert add_page.status_code == 200
         _stop_worker(tmp_path, "worker_runner")
 
-        response = requests.post(
+        response = session.post(
             f"http://127.0.0.1:{port}/add/",
-            headers={"Host": f"web.archivebox.localhost:{port}", "Referer": f"http://web.archivebox.localhost:{port}/add/"},
+            headers={"Host": f"admin.archivebox.localhost:{port}", "Referer": f"http://admin.archivebox.localhost:{port}/add/"},
             data={
+                "csrfmiddlewaretoken": csrf_token,
                 "url": "\n".join(inputs),
                 "depth": "0",
                 "max_urls": "0",

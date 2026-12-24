@@ -543,7 +543,7 @@ def HostRoutingMiddleware(get_response):
             # Keep it on the replay path instead of cycling through the admin host.
             and not SNAPSHOT_PATH_RE.match(request.path)
         ):
-            add_should_redirect = not config.PUBLIC_ADD_VIEW and (request.path == "/add" or request.path.startswith("/add/"))
+            add_should_redirect = request.path == "/add" or request.path.startswith("/add/")
             if (
                 request.path == "/admin"
                 or request.path.startswith("/admin/")

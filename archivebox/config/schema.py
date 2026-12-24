@@ -150,7 +150,7 @@ class ServerConfig(BaseConfigSet):
     )
     PUBLIC_ADD_VIEW: bool = Field(
         default=False,
-        description="Let visitors submit URLs for your server to archive without signing in, so others can contribute to your collection.",
+        description="Offer sign-in to save missing URLs.",
     )
     REWRITE_ARCHIVED_LINKS: bool = Field(
         default=False,

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from django.db.models import QuerySet
+from django.db.models import Q, QuerySet
 from django.http import HttpRequest
 from django.utils.html import format_html
 
@@ -57,6 +57,20 @@ def is_admin_user(request: HttpRequest) -> bool:
     return bool(user.is_authenticated and user.is_active and user.is_staff)
 
 
+def can_read_owned_snapshots(user) -> bool:
+    return user.is_active and user.has_perm("core.view_snapshot")
+
+
+def can_read_private_snapshot(user, snapshot) -> bool:
+    # The replay host resolves the live user from a server-side session.
+    # Re-evaluate grants here too so revoking view access invalidates old grants.
+    return user.is_active and (user.is_staff or (can_read_owned_snapshots(user) and snapshot.crawl.created_by_id == user.pk))
+
+
+def can_add_crawl(request: HttpRequest) -> bool:
+    return is_admin_user(request) and request.user.has_perm("crawls.add_crawl")
+
+
 def get_snapshot_permissions(snapshot) -> str:
     return normalize_permissions(snapshot.permissions)
 
@@ -64,7 +78,7 @@ def get_snapshot_permissions(snapshot) -> str:
 def can_view_snapshot(request: HttpRequest, snapshot) -> bool:
     permissions = get_snapshot_permissions(snapshot)
     unlisted_ok = permissions == PERMISSIONS_UNLISTED and not getattr(snapshot, "matched_by_prefix", False)
-    return permissions == PERMISSIONS_PUBLIC or unlisted_ok or is_admin_user(request)
+    return permissions == PERMISSIONS_PUBLIC or unlisted_ok or can_read_private_snapshot(request.user, snapshot)
 
 
 def _persona_ids_for_permissions(allowed_permissions: set[str]) -> list[str]:
@@ -90,8 +104,16 @@ def public_snapshots_queryset(queryset: QuerySet) -> QuerySet:
 def discoverable_snapshots_queryset(request: HttpRequest | None, queryset: QuerySet) -> QuerySet:
     # Incomplete references and URL lookups must not reveal unlisted/private captures.
     # Local exports have no request and retain captures of every permission level.
-    return queryset if request is None or is_admin_user(request) else public_snapshots_queryset(queryset)
+    if request is None or is_admin_user(request):
+        return queryset
+    if can_read_owned_snapshots(request.user):
+        return queryset.filter(Q(permissions=PERMISSIONS_PUBLIC) | Q(crawl__created_by=request.user))
+    return public_snapshots_queryset(queryset)
 
 
 def direct_snapshots_queryset(request: HttpRequest, queryset: QuerySet) -> QuerySet:
-    return queryset if is_admin_user(request) else filter_snapshots_by_permissions(queryset, direct=True)
+    if is_admin_user(request):
+        return queryset
+    if can_read_owned_snapshots(request.user):
+        return queryset.filter(Q(permissions__in=[PERMISSIONS_PUBLIC, PERMISSIONS_UNLISTED]) | Q(crawl__created_by=request.user))
+    return filter_snapshots_by_permissions(queryset, direct=True)
