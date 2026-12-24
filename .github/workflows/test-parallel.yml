@@ -310,6 +310,14 @@ jobs:
             ln -sT "$UV_PROJECT_ENVIRONMENT" .venv
           fi
 
+      # The CLI test deliberately fails yt-dlp. Install its healthy system
+      # dependency before timing the CLI so apt and needrestart finish first.
+      - name: Prepare FFmpeg for the missing yt-dlp test
+        if: contains(matrix.test.paths_arg, 'test_cli_dependency_failure.py')
+        run: |
+          uv run --no-sync abxpkg env --install --binproviders=env,apt --lib="$ABXPKG_LIB_DIR" ffmpeg
+          "$ABXPKG_LIB_DIR/env/bin/ffmpeg" -version
+
       - name: Run ${{ matrix.test.name }}
         env:
           TEST_PATHS: ${{ matrix.test.paths_arg }}
