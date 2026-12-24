@@ -35,6 +35,7 @@ ArchiveBox is primarily distributed as a Python package installed with `uv`, but
 
 ## Supported Systems
 
+<img src="https://cdn.jsdelivr.net/gh/devicons/devicon@v2.17.0/icons/windows11/windows11-original.svg" width="5%" align="right" alt="Windows"/>
 <img src="https://assets.ubuntu.com/v1/c5cb0f8e-picto-ubuntu.svg" width="5%" align="right"/>
 <img src="https://imgur.zervice.io/Ue9BI7n.png" width="5%" align="right"/>
 
@@ -45,9 +46,8 @@ ArchiveBox is primarily distributed as a Python package installed with `uv`, but
 
 * [**macOS:**](#macos) >=13 on Intel or Apple Silicon (with `uv` or Homebrew)
 * [**Ubuntu:**](#ubuntudebian-based-systems) on `amd64` or `arm64` (with `apt`, `uv`, or Homebrew)
+* [**Windows x64**](https://windows.archivebox.io/#get-started) via `ArchiveBox.exe`, which includes the server and its Linux environment
 * **Docker:** on `amd64` or `arm64` Linux/macOS
-
-Other operating systems are not tested or supported for this release.
 
 <br/>
 
