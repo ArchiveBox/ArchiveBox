@@ -92,6 +92,27 @@ def test_default_smart_folders(admin_user):
 
 
 @pytest.mark.django_db
+def test_email_and_calendar_matches_providers_and_successful_captures(crawl):
+    folder = Folder.objects.get(name="✉️ Email & Calendar")
+    gmail = Snapshot.objects.create(crawl=crawl, url="https://mail.google.com/mail/u/0/")
+    webmail = Snapshot.objects.create(crawl=crawl, url="https://mail.archive.org/")
+    calendar = Snapshot.objects.create(crawl=crawl, url="https://calendar.google.com/calendar/u/0/r")
+    message = Snapshot.objects.create(crawl=crawl, url="https://www.w3.org/mid/example.eml")
+    ArchiveResult.objects.create(snapshot=message, plugin="email", status="succeeded")
+    for url in (
+        "https://www.theglobeandmail.com/canada/",
+        "https://www.dailymail.co.uk/",
+        "https://stackoverflow.com/questions/31036746/add-calendar-event-using-python-caldav",
+        "https://www.moma.org/calendar/exhibitions/5439",
+        "https://agent.email/skill.md",
+    ):
+        other = Snapshot.objects.create(crawl=crawl, url=url)
+        ArchiveResult.objects.create(snapshot=other, plugin="calendar", status="failed")
+        ArchiveResult.objects.create(snapshot=other, plugin="email_extractor", status="succeeded")
+    assert set(Folder.select_snapshots(Snapshot.objects.all(), folder.pk)) == {gmail, webmail, calendar, message}
+
+
+@pytest.mark.django_db
 def test_media_folders_open_their_viewers(admin_client, crawl):
     media = Folder.objects.get(name="🗂️ Media Types")
     cases = [
@@ -192,16 +213,22 @@ def test_upgrade_after_original_smart_folder_migration(initialized_archive):
         media = Folder.objects.get(name="🗂️ Media Types")
         media.rules["limit"] = 50
         media.save()
-        media.children.exclude(name="🎵 Music").delete()
-        music = media.children.get()
+        media.children.exclude(name__in=["🎵 Music", "✉️ Email & Calendar"]).delete()
+        email = media.children.get(name="✉️ Email & Calendar")
+        new_rule = email.rules
+        email.rules = {"query": "domain:mail OR plugins:email OR plugins:calendar OR url:calendar"}
+        email.save()
+        music = media.children.get(name="🎵 Music")
         music.rules = {"query": "domain:*.bandcamp.com"}
         music.position = 42
         music.save()
-        before = list(Folder.objects.values())
+        before = list(Folder.objects.exclude(pk=email.pk).values())
         executor = MigrationExecutor(connection)
         executor.migrate(executor.loader.graph.leaf_nodes())
         assert media.children.get(name="💬 Social Media").rules["viewer"] == "sociallist"
         assert media.children.count() == 9
+        email.refresh_from_db()
+        assert email.rules == new_rule
         assert not Folder.objects.filter(name="🗂️ Media Types (smart)").exists()
         assert list(Folder.objects.filter(pk__in=[row["id"] for row in before]).values()) == before
 

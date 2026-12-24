@@ -31,6 +31,16 @@ def domains(hosts):
     return "domain:" + ",".join(f"*.{host}" for host in hosts.split())
 
 
+# Bare "mail" and "calendar" also match newspapers and event listings.
+# Scope other hosts to successful captures by the specific plugin.
+EMAIL_AND_CALENDAR = {
+    "query": (
+        "domain__istartswith:mail. OR domain__istartswith:calendar. "
+        "OR archiveresult__email__status__exact:succeeded OR archiveresult__calendar__status__exact:succeeded"
+    ),
+}
+
+
 def create_default_folders(apps, schema_editor):
     alias = schema_editor.connection.alias
     Folder = apps.get_model("core", "Folder")
@@ -91,7 +101,7 @@ def create_default_folders(apps, schema_editor):
                     + " OR plugins:forumdl OR plugins:telegram OR plugins:whatsapp OR plugins:pinterest OR plugins:gallerydl",
                 ),
             ),
-            ("✉️ Email & Calendar", {"query": "domain:mail OR plugins:email OR plugins:calendar OR url:calendar"}),
+            ("✉️ Email & Calendar", EMAIL_AND_CALENDAR),
             (
                 "👾 Developer",
                 {
