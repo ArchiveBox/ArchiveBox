@@ -35,6 +35,10 @@ def delete_archive_user(user_id: int, actor_id: int, admin_site: AdminSite) -> N
     user = users.objects.using(using).filter(pk=user_id).first()
     if user is None:
         raise CommandError("The selected user no longer exists.")
+    # Transferred captures still live under their creator’s storage prefix.
+    # Refuse account cleanup before the worker unlinks any archived bytes.
+    if Snapshot.objects.using(using).filter(crawl__created_by=user).exclude(organization=None, owner=None).exists():
+        raise CommandError("Transfer the saved Snapshots back before deleting this account.")
     collector = Collector(using=using, origin=user)
     collector.collect([user])
 

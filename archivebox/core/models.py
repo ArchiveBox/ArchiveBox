@@ -72,6 +72,34 @@ if TYPE_CHECKING:
     from archivebox.config.common import ArchiveBoxBaseConfig
 
 
+class Organization(models.Model):
+    name = models.SlugField(max_length=100, unique=True)
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="owned_organizations")
+    members = models.ManyToManyField(settings.AUTH_USER_MODEL, through="OrganizationMembership", related_name="organizations")
+
+    def __str__(self):
+        return self.name
+
+
+class OrganizationMembership(models.Model):
+    organization = models.ForeignKey(Organization, on_delete=models.CASCADE, related_name="memberships")
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    # Assign Django permissions to this membership. Adding them to the user
+    # or a Django Group would grant authority in every organization.
+    permissions = models.ManyToManyField(
+        "auth.Permission",
+        blank=True,
+        related_name="+",
+        limit_choices_to={
+            "content_type__app_label": "core",
+            "codename__in": ("view_snapshot", "change_snapshot", "delete_snapshot", "view_folder", "change_folder"),
+        },
+    )
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["organization", "user"], name="unique_organization_member")]
+
+
 class FolderQuerySet(models.QuerySet):
     def matching_name(self, term):
         if not term:
@@ -154,6 +182,10 @@ class Folder(models.Model):
 
     id = CompactUUIDField(primary_key=True, default=uuid7, editable=False, unique=True)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="folder_set")
+    # Transfers preserve the creator and the existing archive path. An unset
+    # override inherits the original owner without rewriting existing rows.
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name="+", editable=False)
+    organization = models.ForeignKey(Organization, on_delete=models.PROTECT, null=True, blank=True, editable=False)
     permissions = models.CharField(max_length=16, choices=[("public", "Public"), ("private", "Private")], default="public")
     name = models.CharField(max_length=100)
     parent = models.ForeignKey("self", null=True, blank=True, on_delete=models.SET_NULL, related_name="children")
@@ -312,21 +344,39 @@ class Folder(models.Model):
     def select_snapshots(cls, queryset, folder_id):
         return queryset.in_folder(folder_id)
 
+    def can_change(self, user):
+        from archivebox.core.permissions import organization_ids
+
+        if not user.is_active:
+            return False
+        if user.is_superuser:
+            return True
+        if self.organization_id:
+            return self.organization_id in organization_ids(user, "change_folder")
+        return (self.owner_id or self.created_by_id) == user.pk and user.has_perm("core.change_folder")
+
     @classmethod
     def tree(cls, *, public=False, path_pattern=None, request=None, folders=None):
-        from archivebox.core.permissions import PERMISSIONS_PUBLIC
+        from archivebox.core.permissions import PERMISSIONS_PUBLIC, organization_ids
 
         # Folder names belong to the folder and its ancestors. Reading the
         # sidebar must never execute the saved searches behind those names.
         member = public and request is not None and request.user.is_authenticated
         if folders is None:
             folders = cls.objects.order_by()
-        children, by_id = {}, {folder.pk: folder for folder in folders}
-        for folder in folders:
+        by_id = {folder.pk: folder for folder in folders}
+        children = {}
+        orgs = set(organization_ids(request.user, "view_folder")) if member and any(f.organization_id for f in by_id.values()) else set()
+        for folder in by_id.values():
             # Prune the branch before building breadcrumbs and child counts.
             # A public child cannot disclose another member's private parent.
             if public and folder.permissions != PERMISSIONS_PUBLIC:
-                if not member or not (request.user.is_staff or folder.created_by_id == request.user.pk):
+                authorized = member and (
+                    folder.organization_id in orgs
+                    if folder.organization_id
+                    else (folder.owner_id or folder.created_by_id) == request.user.pk
+                )
+                if not authorized and not (member and request.user.is_staff):
                     continue
             children.setdefault(folder.parent_id, []).append(folder)
         for siblings in children.values():
@@ -1405,6 +1455,10 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
     notes = models.TextField(blank=True, null=False, default="")
     # output_dir is computed via @cached_property from fs_version and get_storage_path_for_version()
 
+    # Transfers preserve the creator and the existing archive path. An unset
+    # override inherits the original owner without rewriting existing rows.
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name="+", editable=False)
+    organization = models.ForeignKey(Organization, on_delete=models.PROTECT, null=True, blank=True, editable=False)
     shared_with = models.ManyToManyField(settings.AUTH_USER_MODEL, blank=True, related_name="+")
     shared_with_groups = models.ManyToManyField("auth.Group", blank=True, related_name="+")
     folder = models.ForeignKey(Folder, null=True, blank=True, on_delete=models.SET_NULL, related_name="snapshots")

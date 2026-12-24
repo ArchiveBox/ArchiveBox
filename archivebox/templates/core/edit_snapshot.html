@@ -1,8 +1,9 @@
 {% extends "base.html" %}
 {% block body %}
 <section class="container py-4" style="max-width:42rem">
-    <h1>Manage Snapshot</h1>
-    <p class="text-break">{{ snapshot.url }}</p>
+    <h1>Manage {% if folder %}Folder{% else %}Snapshot{% endif %}</h1>
+    <p class="text-break">{% firstof folder.path_label snapshot.url %}</p>
+    {% if transfer %}<p>Owner <strong>{% firstof snapshot.organization snapshot.owner snapshot.created_by folder.organization folder.owner folder.created_by %}</strong></p>{% endif %}
     {% if change %}
         <form method="post">
             {% csrf_token %}
@@ -10,6 +11,16 @@
             <button class="btn btn-primary" name="action" value="save">Save</button>
             <a class="btn" href="{% url 'public-index' %}">Cancel</a>
         </form>
+    {% endif %}
+    {% if transfer %}
+        <details class="mt-4"{% if transfer.errors %} open{% endif %}>
+            <summary>Transfer ownership</summary>
+            <form method="post" class="mt-2">
+                {% csrf_token %}
+                {{ transfer.as_p }}
+                <button class="btn btn-primary" name="action" value="transfer">Transfer ownership</button>
+            </form>
+        </details>
     {% endif %}
     {% if delete %}
         <details class="mt-4">

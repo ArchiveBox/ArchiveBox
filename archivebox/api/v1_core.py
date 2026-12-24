@@ -34,7 +34,7 @@ from ninja.security import django_auth_is_staff
 from pydantic import field_serializer, model_validator
 
 from archivebox.core.models import Folder, Snapshot, ArchiveResult, Tag
-from archivebox.core.permissions import discoverable_snapshots_queryset
+from archivebox.core.permissions import discoverable_snapshots_queryset, personal_snapshots
 from archivebox.api.auth import API_AUTH_METHODS, authenticated_user_from_request, snapshot_token_auth
 from archivebox.config.common import get_config
 from archivebox.core.routes_util import build_snapshot_detail_path, build_web_url, get_snapshot_base_url
@@ -441,7 +441,7 @@ def _get_snapshot_by_ref(snapshot_id: str, *, owner=None):
     # crawl intake. Keep polling an individual snapshot independent of its size.
     queryset = Snapshot.objects.select_related("crawl__created_by", "crawl__persona", "folder").defer("crawl__urls")
     if owner is not None:
-        queryset = queryset.filter(crawl__created_by=owner)
+        queryset = queryset.filter(personal_snapshots(owner))
     try:
         try:
             full_id = UUID(snapshot_id)
@@ -992,7 +992,7 @@ def get_snapshots(request: HttpRequest, response: HttpResponse, filters: Query[S
     except ValueError as err:
         raise HttpError(400, str(err)) from err
     if request._api_token.restricted:
-        queryset = queryset.filter(crawl__created_by=request.user)
+        queryset = queryset.filter(personal_snapshots(request.user))
     # Prefetch only the paginated snapshots. Without this, serialization reads
     # tags and result counts once per item on every client metadata poll.
     queryset = queryset.prefetch_related("tags")
@@ -1288,7 +1288,7 @@ def delete_snapshot(request: HttpRequest, snapshot_id: str):
     # and removing archive files belongs to the runner, never the HTTP request.
     selected = Snapshot.objects.filter(pk=snapshot.pk)
     if request._api_token.restricted:
-        selected = selected.filter(crawl__created_by=request.user)
+        selected = selected.filter(personal_snapshots(request.user))
     queued_count = selected.request_delete()
     return {
         "success": True,

@@ -1227,15 +1227,8 @@ def snapshot_index_row(context, link, files=None) -> str:
 
     from django.urls import reverse
 
-    user = getattr(context.get("request"), "user", None)
     manage = ""
-    if (
-        user is not None
-        and user.is_authenticated
-        and user.has_perm("core.view_snapshot")
-        and (user.has_perm("core.change_snapshot") or user.has_perm("core.delete_snapshot"))
-        and link.crawl.created_by_id == user.pk
-    ):
+    if link.pk in context.get("manageable_snapshots", ()):
         manage = format_html('<a href="{}">Manage</a>', reverse("edit-snapshot", args=[link.pk]))
 
     html = f"""

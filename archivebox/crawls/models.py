@@ -449,7 +449,11 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
         now = timezone.now()
         batch = []
         updated = 0
-        queryset = self.snapshot_set.filter(Q(permissions=old_permissions) | Q(permissions__isnull=True)).only("id", "config", "url")
+        queryset = self.snapshot_set.filter(
+            Q(permissions=old_permissions) | Q(permissions__isnull=True),
+            organization=None,
+            owner=None,
+        ).only("id", "config", "url")
         for snapshot in queryset.order_by("pk").paged_iterator(chunk_size=500):
             config = dict(snapshot.config or {})
             config["PERMISSIONS"] = normalized_new_permissions

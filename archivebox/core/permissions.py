@@ -61,24 +61,47 @@ def can_read_snapshots(user) -> bool:
     return user.is_active and user.has_perm("core.view_snapshot")
 
 
-def snapshot_access(user) -> Q:
+def organization_ids(user, permission):
+    from archivebox.core.models import Organization, OrganizationMembership
+
+    grants = OrganizationMembership.objects.filter(
+        user=user,
+        permissions__content_type__app_label="core",
+        permissions__codename=permission,
+    )
+    return Organization.objects.filter(Q(owner=user) | Q(pk__in=grants.values("organization_id"))).values_list("pk", flat=True)
+
+
+def personal_snapshots(user):
+    # A transfer changes access without relabeling the original capture or
+    # moving its files. Restricted API keys remain personal after transfers.
+    return Q(organization__isnull=True) & (Q(owner=user) | Q(owner__isnull=True, crawl__created_by=user))
+
+
+def snapshot_access(user, permission="view_snapshot") -> Q:
     from archivebox.core.models import Snapshot
 
-    # A single Snapshot can match the user and several Groups. Subqueries
-    # preserve row counts, stable pagination and revocation on membership edits.
+    if not user.is_active:
+        return Q(pk__in=[])
+    access = Q(organization_id__in=organization_ids(user, permission))
+    if permission != "view_snapshot":
+        access &= Q(organization_id__in=organization_ids(user, "view_snapshot"))
+    if not (can_read_snapshots(user) and user.has_perm(f"core.{permission}")):
+        return access
+    access |= personal_snapshots(user)
+    if permission != "view_snapshot":
+        return access
+    # Shares are read-only. Subqueries keep overlapping grants from
+    # duplicating the same Snapshot in counts or on consecutive pages.
     direct = Snapshot.shared_with.through.objects.filter(user_id=user.pk)
     groups = Snapshot.shared_with_groups.through.objects.filter(group_id__in=user.groups.values("pk"))
-    return Q(crawl__created_by=user) | Q(pk__in=direct.values("snapshot_id")) | Q(pk__in=groups.values("snapshot_id"))
+    return access | Q(pk__in=direct.values("snapshot_id")) | Q(pk__in=groups.values("snapshot_id"))
 
 
 def can_read_private_snapshot(user, snapshot) -> bool:
-    # The replay host resolves the live user from a server-side session.
-    # Re-evaluate grants here too so revoking view access invalidates old grants.
     if not user.is_active or user.is_staff:
         return user.is_active and user.is_staff
-    return can_read_snapshots(user) and (
-        snapshot.crawl.created_by_id == user.pk or type(snapshot).objects.filter(snapshot_access(user), pk=snapshot.pk).exists()
-    )
+    return type(snapshot).objects.filter(snapshot_access(user), pk=snapshot.pk).exists()
 
 
 def can_add_crawl(request: HttpRequest) -> bool:
@@ -124,7 +147,7 @@ def discoverable_snapshots_queryset(request: HttpRequest | None, queryset: Query
     # Local exports have no request and retain captures of every permission level.
     if request is None or is_admin_user(request):
         return queryset
-    if can_read_snapshots(request.user):
+    if request.user.is_active:
         return queryset.filter(Q(permissions=PERMISSIONS_PUBLIC) | snapshot_access(request.user))
     return public_snapshots_queryset(queryset)
 
@@ -132,6 +155,6 @@ def discoverable_snapshots_queryset(request: HttpRequest | None, queryset: Query
 def direct_snapshots_queryset(request: HttpRequest, queryset: QuerySet) -> QuerySet:
     if is_admin_user(request):
         return queryset
-    if can_read_snapshots(request.user):
+    if request.user.is_active:
         return queryset.filter(Q(permissions__in=[PERMISSIONS_PUBLIC, PERMISSIONS_UNLISTED]) | snapshot_access(request.user))
     return filter_snapshots_by_permissions(queryset, direct=True)

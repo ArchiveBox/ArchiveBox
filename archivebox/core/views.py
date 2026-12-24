@@ -1838,28 +1838,50 @@ def edit_snapshot(request, snapshot_id):
 
     from archivebox.core.forms import SnapshotEditForm
 
+    from archivebox.core.organizations import TransferForm
+    from archivebox.core.permissions import personal_snapshots, snapshot_access
+
     user = request.user
-    if not user.has_perm("core.view_snapshot"):
+    if not user.is_active:
         return HttpResponseForbidden()
-    # Public and shared read access never confers write access. Reapply
-    # ownership on the actual write in case a Crawl has changed hands.
-    owned = Snapshot.objects.filter(crawl__created_by=user)
+    # Keep read-only shares out of the editor, including public captures.
+    owned = Snapshot.objects.select_related("crawl__created_by", "organization", "owner").defer(
+        "crawl__urls",
+        "crawl__config",
+        "crawl__notes",
+    )
+    if not user.is_superuser:
+        owned = owned.filter(personal_snapshots(user) | Q(organization__owner=user) | Q(organization__in=user.organizations.all()))
     snapshot = get_object_or_404(owned, pk=snapshot_id)
-    change = user.has_perm("core.change_snapshot")
-    delete = user.has_perm("core.delete_snapshot")
+    changeable = Snapshot.objects.filter(pk=snapshot.pk)
+    deletable = changeable
+    if not user.is_superuser:
+        changeable = changeable.filter(snapshot_access(user, "change_snapshot"))
+        deletable = deletable.filter(snapshot_access(user, "delete_snapshot"))
+    change = user.is_superuser or changeable.exists()
+    delete = user.is_superuser or deletable.exists()
     if not (change or delete):
         return HttpResponseForbidden()
+    transferring = request.POST.get("action") == "transfer"
+    can_transfer = change and (user.is_superuser or not snapshot.organization_id or snapshot.organization.owner_id == user.pk)
+    transfer = TransferForm(request.POST if transferring else None, record=snapshot, user=user) if can_transfer else None
+    if transferring:
+        if not transfer:
+            return HttpResponseForbidden()
+        if transfer.is_valid():
+            transfer.transfer()
+            return redirect("public-index")
 
     form = SnapshotEditForm(
-        request.POST if request.method == "POST" else None,
+        request.POST if request.method == "POST" and not transferring else None,
         snapshot=snapshot,
         user=user,
         initial={"title": snapshot.title, "permissions": snapshot.permissions},
     )
-    if request.method == "POST":
+    if request.method == "POST" and not transferring:
         action = request.POST.get("action")
         if action == "delete" and delete:
-            if not owned.filter(pk=snapshot.pk).request_delete():
+            if not deletable.request_delete():
                 raise Http404
             return redirect("public-index")
         if action != "save" or not change:
@@ -1874,7 +1896,7 @@ def edit_snapshot(request, snapshot_id):
             with transaction.atomic():
                 if snapshot.safe_update(
                     {"title": title or None, "config": snapshot.config},
-                    extra_filter={"crawl__created_by": user, "modified_at": snapshot.modified_at},
+                    extra_filter={"pk__in": changeable.values("pk"), "modified_at": snapshot.modified_at},
                 ):
                     if "shared_with" in request.POST:
                         snapshot.shared_with.set(form.cleaned_data["shared_with"])
@@ -1884,7 +1906,11 @@ def edit_snapshot(request, snapshot_id):
                         snapshot.shared_with_groups.set([*existing, *form.cleaned_data["shared_with_groups"]])
                     return redirect("public-index")
             form.add_error(None, "This Snapshot changed. Reload the page and try again.")
-    return render(request, "core/edit_snapshot.html", {"snapshot": snapshot, "form": form, "change": change, "delete": delete})
+    return render(
+        request,
+        "core/edit_snapshot.html",
+        {"snapshot": snapshot, "form": form, "change": change, "delete": delete, "transfer": transfer},
+    )
 
 
 class PublicIndexView(ListView):
@@ -2144,6 +2170,19 @@ class PublicIndexView(ListView):
                 folder_tree=context["folder_tree"],
                 public=True,
             )
+        user = self.request.user
+        if user.is_active and snapshots:
+            from archivebox.core.permissions import snapshot_access
+
+            # Compute Manage links once for this page, never per rendered row.
+            context["manageable_snapshots"] = set(
+                Snapshot.objects.filter(
+                    snapshot_access(user, "change_snapshot") | snapshot_access(user, "delete_snapshot"),
+                    pk__in=[snapshot.pk for snapshot in snapshots],
+                ).values_list("pk", flat=True),
+            )
+        if not self.search_fragment and self.folder_breadcrumbs and self.folder_breadcrumbs[-1].can_change(user):
+            context["editable_folder"] = self.folder_breadcrumbs[-1]
         tag_names_by_snapshot: dict[str, list[str]] = {str(snapshot.id): [] for snapshot in snapshots}
         if snapshots:
             for snapshot_id, tag_name in (

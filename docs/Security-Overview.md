@@ -12,6 +12,18 @@
 
 Set `PERMISSIONS` to choose the default for new Snapshots. Public Snapshots appear in the index. Unlisted Snapshots open by direct link. Private Snapshots are visible to owners, named recipients, selected group members and staff.
 
+Users with `core.add_organization` create organizations from **Account → Organizations**. Organization owners manage membership, grant permissions and transfer ownership.
+
+| Organization permission | Access to organization records |
+| --- | --- |
+| View Snapshot | Library, search and replay |
+| Change Snapshot | Edit the title, visibility and sharing |
+| Delete Snapshot | Delete the Snapshot and files |
+| View Folder | Open private Folders |
+| Change Folder | Set a Folder to public or private |
+
+Change and Delete require View in the same organization. Removing a member revokes their organization grants. A transfer preserves the creator, archived files, visibility and explicit shares.
+
 Owners with `core.view_snapshot` use **Manage** to edit the title and visibility with `core.change_snapshot` or delete the Snapshot and files with `core.delete_snapshot`.
 
 With `ALLAUTH_ENABLED=True`, enable SSO registration with `REGISTRATION_ENABLED=True`. Also set `ACCOUNT_SIGNUP_ENABLED=True` for password signup. New users start without grants. `REGISTRATION_MODE=open` activates them immediately. For `approval`, filter **Users** by **Active → No** and enable **Active** to approve each account.

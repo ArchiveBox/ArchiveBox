@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block body %}
+<section class="container py-4" style="max-width:42rem">
+    <h1>Organizations</h1>
+    <div class="list-group my-4">
+        {% for org in organizations %}
+            <a class="list-group-item list-group-item-action" href="{% url 'organization' org.pk %}">{{ org.name }}</a>
+        {% empty %}<p>No organizations yet.</p>{% endfor %}
+    </div>
+    {% if form %}
+        <form method="post">
+            {% csrf_token %}
+            {{ form.as_p }}
+            <button class="btn btn-primary">Create organization</button>
+        </form>
+    {% endif %}
+</section>
+{% endblock %}
