@@ -20,11 +20,11 @@
   <link rel="apple-touch-icon" href="../assets/apple-touch-icon.png">
   <!-- ARCHIVEBOX:ASSETS -->
   <link rel="preload" href="../assets/home/instrument-serif-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="../assets/home/style.css">
-  <link rel="stylesheet" href="../assets/home/preview.css">
-  <script src="../assets/home/particles.js" defer></script>
-  <script src="../assets/home/archive.js" defer></script>
-  <script src="../assets/home/preview.js" defer></script>
+  <link rel="stylesheet" href="../assets/home/style.css?v=__SITE_REVISION__">
+  <link rel="stylesheet" href="../assets/home/preview.css?v=__SITE_REVISION__">
+  <script src="../assets/home/particles.js?v=__SITE_REVISION__" defer></script>
+  <script src="../assets/home/archive.js?v=__SITE_REVISION__" defer></script>
+  <script src="../assets/home/preview.js?v=__SITE_REVISION__" defer></script>
   <script type="application/ld+json">
   {
   "@context": "https://schema.org",
@@ -157,18 +157,18 @@
 
     <section id="screens">
       <div class="devices">
-        <a class="desktop" href="../screenshots/snapshots-table-desktop.png">
-          <img src="../screenshots/snapshots-table-desktop.png" alt="快照" loading="lazy">
+        <a class="desktop" href="../assets/home/webb-desktop.webp">
+          <img src="../assets/home/webb-desktop.webp" alt="NASA" loading="lazy">
         </a>
-        <a class="phone" href="../screenshots/snapshot-view-singlefile-mobile.png">
-          <img src="../screenshots/snapshot-view-singlefile-mobile.png" alt="Ars Technica" loading="lazy">
+        <a class="phone" href="../assets/home/webb-mobile.webp">
+          <img src="../assets/home/webb-mobile.webp" alt="NASA" loading="lazy">
         </a>
         <video hidden controls muted playsinline preload="none" poster="../assets/archivebox.jpg"></video>
       </div>
       <div class="switches">
-        <button aria-pressed="true" data-screen="snapshots-table" data-phone="snapshot-view-singlefile">快照</button>
-        <button aria-pressed="false" data-screen="snapshot-admin-detail" data-phone="public-snapshot-list">Ars Technica</button>
-        <button aria-pressed="false" data-screen="public-snapshot-list" data-phone="snapshot-admin-detail">NASA</button>
+        <button aria-pressed="true" data-screen="../assets/home/webb-desktop.webp" data-phone="../assets/home/webb-mobile.webp">NASA</button>
+        <button aria-pressed="false" data-screen="../screenshots/snapshots-table-desktop.png" data-phone="../assets/home/hubble-mobile.webp">快照</button>
+        <button aria-pressed="false" data-screen="../screenshots/snapshot-admin-detail-desktop.png" data-phone="../screenshots/snapshot-view-singlefile-mobile.png">Ars Technica</button>
         <button aria-pressed="false" data-video="archivebox">▶ ArchiveBox</button>
         <button aria-pressed="false" data-video="plugins">▶ 插件</button>
         <button aria-pressed="false" data-video="evidence">▶ 证据</button>

@@ -153,7 +153,6 @@
   const video = find('#screens video');
   const screens = find('.switches');
   const desktop = find('.desktop'), phone = find('.phone');
-  const galleryURL = new URL('.', desktop.href);
   const assetsURL = new URL('.', video.poster);
   screens.addEventListener('click', event => {
     const choice = event.target.closest('button');
@@ -168,9 +167,9 @@
       video.src = new URL(clip + '.mp4', assetsURL);
       video.play().catch(() => video.focus());
     } else {
-      // Reuse the restored gallery rather than pinning a second copy of any capture.
-      for (const [frame, file] of [[desktop, screen + '-desktop'], [phone, mobile + '-mobile']]) {
-        frame.href = new URL(file + '.png', galleryURL);
+      // NASA captures live alongside the artwork. The admin views follow the restored gallery.
+      for (const [frame, file] of [[desktop, screen], [phone, mobile]]) {
+        frame.href = file;
         frame.firstElementChild.src = frame.href;
         frame.firstElementChild.alt = choice.textContent;
       }
@@ -198,6 +197,62 @@
     x: Math.random(), y: Math.random(), z: Math.random(), phase: Math.random() * 6.28
   }));
   let time = 0;
+  // A golden-angle spiral avoids a visible tile seam. Travelling waves turn
+  // the same points through nested stars and polygons, like a print rosette.
+  const shapes = [3,4,5,6,7].map(sides => {
+    const shape = new Path2D();
+    for (let k = 0; k < sides*2; k++) {
+      const a = k * Math.PI / sides;
+      const r = k % 2 ? (sides === 3 ? .5 : .57) : 1;
+      shape.lineTo(r * Math.cos(a), r * Math.sin(a));
+    }
+    shape.closePath();
+    return shape;
+  });
+  let cursor;
+  window.addEventListener('pointermove', event => {
+    if (event.pointerType === 'mouse') cursor = {x:event.clientX, y:event.clientY, time};
+  }, {passive:true});
+
+  function texture() {
+    const small = innerWidth < 740;
+    const count = small ? 96 : 216;
+    const radius = Math.min(innerWidth * (small ? .52 : .32), innerHeight * .53, 680);
+    const scale = radius / Math.sqrt(count);
+    const clock = time / 2100;
+    ctx.save();
+    // Keep the strongest contrast outside the reading area and the print.
+    ctx.strokeStyle = ctx.fillStyle = ['#c3d3ff','#ffc8a8','#66371d','#e6cdff','#ffebad'][current];
+    for (const mirror of [1,-1]) {
+      const cx = mirror === 1 ? 0 : innerWidth;
+      const cy = mirror === 1 ? innerHeight : 0;
+      for (let n=1; n<=count; n++) {
+        const d = Math.sqrt(n/count);
+        const angle = (n * 2.39996323 % (Math.PI/2)) + Math.sin(clock*.45 + 4*d)*.085;
+        const wave = Math.sin(d*14-clock*2 + Math.sin(3*angle+clock));
+        const x = cx + mirror * Math.abs(Math.cos(angle)) * d * radius;
+        const y = cy - mirror * Math.abs(Math.sin(angle)) * d * radius;
+        const touch = cursor && !paused ? Math.max(0,1-(time-cursor.time)/1800) *
+          Math.max(0,1-Math.hypot(cursor.x-x,cursor.y-y)/135) : 0;
+        const r = scale * (.23 + .07*wave + .12*touch);
+        const shape = shapes[n % shapes.length];
+        ctx.save();
+        ctx.translate(x,y);
+        ctx.rotate(angle + wave*.8 + mirror*clock*.5 + touch*2);
+        ctx.scale(r,r);
+        ctx.lineWidth = 1/r;
+        ctx.globalAlpha = ((1-d*d)**2 * (.125 + .054*wave) + .25*touch) * (small ? .77 : 1);
+        ctx.stroke(shape);
+        const inset = .48 + .28*Math.cos(13*d + clock*2.5);
+        ctx.scale(inset,inset);
+        if (wave > .28) ctx.fill(shape);
+        else ctx.stroke(shape);
+        ctx.restore();
+      }
+    }
+    ctx.restore();
+  }
+
   function dust() {
     for (const star of stars) {
       const x = (star.x * innerWidth + time * star.z * .002) % innerWidth;
@@ -216,8 +271,6 @@
   }
 
 
-  // Native scrolling owns the timeline. Use actual section bounds because a
-  // narrow device, large type or short landscape screen can exceed one viewport.
   // Place light on the actual glass and contact points in each print. The
   // highlights stay registered while the artwork moves and the window resizes.
   const highlights = {
@@ -263,6 +316,8 @@
     }
     ctx.restore();
   }
+  // Native scrolling owns the timeline. Use actual section bounds because a
+  // narrow device, large type or short landscape screen can exceed one viewport.
   function draw(now) {
     request = null;
     // Limit the idle film grain to cinema cadence on high refresh rate displays.
@@ -284,6 +339,7 @@
     }
     reel.style.setProperty('--time', (elapsed/110) + '%');
     ctx.clearRect(0,0,innerWidth,innerHeight);
+    texture();
     if (current !== 2) dust();
     const cloud = [];
     for (const [i,img] of art.entries()) {
