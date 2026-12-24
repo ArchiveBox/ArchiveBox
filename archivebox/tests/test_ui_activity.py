@@ -53,24 +53,51 @@ def test_activity_expands_without_changing_desktop_preference(admin_user, live_s
         assert page.locator("#header").count() == 0
         # An empty poll follows a separate rendering path from a populated tree.
         expect(page.locator("#idle-message")).to_contain_text("No active crawls")
+        headers = {
+            "X-ArchiveBox-API-Key": page.evaluate("window.ARCHIVEBOX_API_KEY"),
+            "X-CSRFToken": page.locator("[name=csrfmiddlewaretoken]").first.input_value(),
+            "Referer": page.url,
+        }
         created = page.request.post(
             f"{origin}/api/v1/crawls/crawls",
-            headers={
-                "X-ArchiveBox-API-Key": page.evaluate("window.ARCHIVEBOX_API_KEY"),
-                "X-CSRFToken": page.locator("[name=csrfmiddlewaretoken]").first.input_value(),
-                "Referer": page.url,
-            },
+            headers=headers,
             data={"urls": ["https://www.python.org/community/"]},
         )
         assert created.ok, created.text()
         crawl_id = created.json()["id"]
-        expect(page.get_by_title("Pause crawl")).to_be_visible()
+        start = page.get_by_title("Start crawl now")
+        expect(start).to_have_text("▶")
+        expect(page.get_by_title("Pause crawl")).to_have_count(0)
         expect(page.locator("#idle-message")).to_be_hidden()
+        with page.expect_response(
+            lambda response: response.request.method == "PATCH" and f"/api/v1/crawls/crawl/{crawl_id}" in response.url,
+        ) as promoted:
+            start.click()
+        assert promoted.value.ok
+        assert promoted.value.json()["retry_at"] > created.json()["retry_at"]
+
+        # The test server has no runner. Check the switch back to Pause once the crawl starts.
+        started = page.request.patch(f"{origin}/api/v1/crawls/crawl/{crawl_id}", headers=headers, data={"status": "started"})
+        assert started.ok, started.text()
+        expect(page.get_by_title("Pause crawl")).to_be_visible()
         with page.expect_response(
             lambda response: response.request.method == "PATCH" and f"/api/v1/crawls/crawl/{crawl_id}" in response.url,
         ) as paused:
             page.get_by_title("Pause crawl").click()
         assert paused.value.ok
+
+        # The paused card leaves two regular slots for queued jobs. Those
+        # two still count toward the five newest above the separator.
+        for module in "os sys pathlib time re json asyncio ssl socket csv math".split():
+            submitted = page.request.post(
+                f"{origin}/api/v1/crawls/crawls",
+                headers=headers,
+                data={"urls": [f"https://docs.python.org/3/library/{module}.html"]},
+            )
+            assert submitted.ok, submitted.text()
+        expect(page.locator("#crawl-tree > .progress-overflow-note")).to_have_text("Show 1 more queued crawl")
+        expect(page.locator("#crawl-tree > .crawl-item.queued")).to_have_count(10)
+        expect(page.locator("#crawl-tree > .progress-overflow-note ~ .crawl-item.queued")).to_have_count(5)
 
         page.set_viewport_size({"width": 1200, "height": 800})
         page.goto(f"{origin}/admin/")
@@ -89,6 +116,7 @@ def test_parallel_crawls_start_compact_and_keep_selection(admin_user, live_serve
     from archivebox.machine.models import Machine
 
     port = urlsplit(live_server.url).port
+    origin = f"http://admin.archivebox.localhost:{port}"
     machine = Machine.current()
     machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
     machine.save(update_fields=["config"])
@@ -99,7 +127,7 @@ def test_parallel_crawls_start_compact_and_keep_selection(admin_user, live_serve
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
         page = browser.new_page(viewport={"width": 1440, "height": 900})
-        page.goto(f"http://admin.archivebox.localhost:{port}/admin/login/?next=/admin/activity/")
+        page.goto(f"{origin}/admin/login/?next=/admin/activity/")
         page.locator("#id_username").fill(admin_user.username)
         page.locator("#id_password").fill("testpassword")
         page.locator('input[type="submit"]').click()
@@ -134,4 +162,35 @@ def test_parallel_crawls_start_compact_and_keep_selection(admin_user, live_serve
         expect(cards.last.locator(".snapshot-item")).to_be_visible()
         cards.last.locator(".crawl-toggle").press("Enter")
         expect(cards.locator(".snapshot-item")).to_have_count(0)
+
+        # Leave all running cards in place so Play and Pause share a column.
+        headers = {"X-ArchiveBox-API-Key": page.evaluate("window.ARCHIVEBOX_API_KEY")}
+        for domain in ("www.sqlite.org", "go.dev", "www.postgresql.org", "developer.mozilla.org"):
+            submitted = page.request.post(f"{origin}/api/v1/crawls/crawls", headers=headers, data={"urls": [f"https://{domain}/"]})
+            assert submitted.ok, submitted.text()
+        queued = page.locator(".crawl-item.queued")
+        expect(queued).to_have_count(4)
+        expect(queued.last.locator(".crawl-title-link")).to_have_text("Crawl Job: sqlite.org (from API)")
+        expect(queued.locator("time[datetime]")).to_have_count(4)
+        assert queued.last.locator("time").evaluate("""el => {
+            const date = new Date(el.dateTime);
+            const exact = new Intl.DateTimeFormat(undefined, {dateStyle: 'medium', timeStyle: 'medium'});
+            const relative = new Intl.RelativeTimeFormat(undefined, {numeric: 'auto', style: 'short'});
+            return el.title === exact.format(date)
+                && Array.from({length: 60}, (_, s) => relative.format(-s, 'second')).includes(el.textContent);
+        }""")
+        for width in (390, 1440):
+            page.set_viewport_size({"width": width, "height": 900})
+            assert cards.evaluate_all("""cards => {
+                const positions = cards.map(c => c.querySelector('.crawl-action-btn').getBoundingClientRect().left);
+                const height = cards[0].getBoundingClientRect().height;
+                return Math.max(...positions) - Math.min(...positions) < 1
+                    && cards.every(c => c.getBoundingClientRect().height === height
+                        && c.querySelector('.crawl-title-link strong').innerText.startsWith('Crawl')
+                        && c.querySelector('.crawl-progress .progress-bar'));
+            }""")
+        queued.last.locator(".crawl-toggle").click()
+        expect(queued.last.locator(".crawl-queued")).to_contain_text("https://www.sqlite.org/")
+        queued.last.locator(".crawl-toggle").click()
+        expect(queued.locator(".crawl-queued")).to_have_count(0)
         browser.close()

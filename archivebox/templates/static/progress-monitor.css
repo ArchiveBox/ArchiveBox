@@ -246,6 +246,10 @@
     border-top: 1px solid #d5dde6;
 }
 
+#progress-monitor .crawl-item.queued + .progress-overflow-note { padding: 3px; }
+#progress-monitor .crawl-item.queued + .progress-overflow-note::before,
+#progress-monitor .crawl-item.queued + .progress-overflow-note::after { content: '…'; margin-inline: 8px; }
+
 /* Tree Container */
 #progress-monitor .tree-container {
     flex: 1 1 auto;
@@ -601,7 +605,25 @@
 #progress-monitor .crawl-stats .done { color: #117357; }
 #progress-monitor .crawl-stats .failed { color: #985409; }
 #progress-monitor .crawl-stats :is(.done, .failed) svg { stroke-width: 2.2; opacity: 1; }
-#progress-monitor .crawl-info:has(.crawl-tabs) .crawl-title-link { flex: 0 1 auto; max-width: 44%; }
+/* Split the available space evenly regardless of title length. Reserve
+   the same stats columns across running rows, including missing values. */
+#progress-monitor .crawl-info:has(.crawl-tabs) .crawl-title-link { flex: 1 1 0; }
+#progress-monitor #crawl-tree:has(.compact.started .machine) { --machine-width: 12ch; }
+@container (min-width: 601px) {
+    #progress-monitor .compact.started .crawl-stats {
+        display: grid;
+        /* Each counter needs room for its icon, gap and trailing space. */
+        grid-template-columns: var(--machine-width, 0px) calc(var(--done-width) + 28px) var(--failed-width) minmax(13ch, auto);
+        gap: 0;
+        flex: none;
+    }
+    #progress-monitor .compact.started .machine { grid-column: 1; margin-right: 8px; }
+    #progress-monitor .compact.started .machine span { overflow: hidden; text-overflow: ellipsis; }
+    #progress-monitor .compact.started .done { grid-column: 2; padding-right: 8px; }
+    #progress-monitor .compact.started .failed { grid-column: 3; }
+    #progress-monitor .compact.started .duration-badge { grid-column: 4; }
+    #progress-monitor .compact .duration-badge { min-width: 13ch; box-sizing: border-box; text-align: right; }
+}
 #progress-monitor .crawl-tabs {
     display: flex;
     flex: 1 1 0;
@@ -648,6 +670,24 @@
 #progress-monitor :is(.crawl-toggle, .snapshot-toggle)[aria-expanded=true]::before { transform: rotate(45deg); }
 #progress-monitor .crawl-toggle:hover { background: #e1ebf5; }
 #progress-monitor .compact .crawl-header { align-items: center; padding-block: 6px; }
+/* Let queued cards recede behind the running work. Keep controls at full
+   contrast on hover and keyboard focus, including when a card is expanded. */
+#progress-monitor .crawl-item.queued {
+    background: transparent;
+    border-color: #e1e6eb;
+}
+#progress-monitor .crawl-item.queued > .crawl-header {
+    background: transparent;
+    box-shadow: none;
+}
+#progress-monitor .crawl-item.queued > .crawl-header:not(:hover, :focus-within) { opacity: .78; }
+#progress-monitor .crawl-item.queued .crawl-title-link strong { color: #405061; }
+#progress-monitor .crawl-item.queued .crawl-stats .crawl-badge { color: #526171; }
+#progress-monitor .crawl-item.queued .progress-bar.crawl { background: #8998a7; }
+#progress-monitor .crawl-item.queued.compact { margin-bottom: 0; }
+#progress-monitor .compact.queued .crawl-stats { flex: none; flex-wrap: nowrap; }
+#progress-monitor .compact.queued .status-badge { min-width: 15ch; }
+#progress-monitor .crawl-item.queued.compact + .crawl-item.expanded { margin-top: 8px; }
 #progress-monitor .compact .crawl-progress { padding: 0; border: 0; }
 #progress-monitor .compact .progress-bar-container { height: 2px; }
 @container (max-width: 799px) {
@@ -665,6 +705,20 @@
     #progress-monitor .crawl-title-link span,
     #progress-monitor .crawl-stats :is(.machine, .status-badge, .duration-badge) { display: none; }
     #progress-monitor .crawl-stats { flex: none; }
+    /* Stack the title and queue metadata within the normal control height
+       so long localized dates cannot squeeze the domain out of view. */
+    #progress-monitor .queued .crawl-info {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        row-gap: 0;
+        line-height: 1;
+    }
+    #progress-monitor .queued .crawl-actions { grid-area: 1 / 2 / 3 / 3; }
+    #progress-monitor .queued .crawl-title-link strong { font-size: 13px; }
+    #progress-monitor .queued .crawl-title-link strong span { display: inline; }
+    #progress-monitor .queued .crawl-stats { margin: 0; font-size: 11px; }
+    #progress-monitor .queued .crawl-stats .status-badge.queued { display: inline-flex; font-size: inherit; min-width: 16ch; }
+    #progress-monitor .queued .crawl-stats time.duration-badge { display: block; font-size: inherit; padding-inline-start: 6px; }
     #progress-monitor .crawl-tabs .preview-tab { min-width: 28px; }
     #progress-monitor .crawl-tabs .tab { gap: 3px; padding-inline: 4px; }
 }
@@ -1106,7 +1160,6 @@ span[data-rate-limited-until] {
     color: #576678;
 }
 /* Keep the status text alongside the dot so color is never the only cue. */
-#progress-monitor .status-badge.queued { color: #875607; }
 #progress-monitor .status-badge {
     display: inline-flex;
     background: transparent;

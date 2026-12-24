@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 from django.conf import settings
 from django.core.cache import cache, caches
 from django.db import DatabaseError
-from django.db.models import CharField, Count, Max, Q
+from django.db.models import Case, CharField, Count, Exists, Max, OuterRef, Q, Value, When
 from django.db.models.functions import Cast, Substr
 from django.http import HttpResponse, JsonResponse
 from django.urls import reverse
@@ -611,8 +611,7 @@ def live_progress_view(request, *, authorized_snapshot=None):
         indexing_active = indexing_status_counts.get(ArchiveResult.StatusChoices.STARTED, 0)
 
         # Build hierarchical active crawls with nested snapshots and archive results.
-        # Show a small, active-first window; everything else is one "more" link
-        # to the matching admin list. Rows cost per-second CPU in every viewer.
+        # Keep extra queued rows out of the window that loads snapshot and hook details.
         max_displayed_crawls = 3
         max_displayed_snapshots = 20
         # One explicitly opened bucket may show one additional window. Other
@@ -674,6 +673,7 @@ def live_progress_view(request, *, authorized_snapshot=None):
         header_fields = ("id", "created_at", "created_by_id", "created_by__username", "status", "label", "schedule_id", "seed")
         active_crawls_list = []
         hidden_crawls = []
+        queued_crawls = []
         for status, section_scope, section_total in crawl_sections if include_tree else ():
             limit = max(0, max_displayed_crawls - len(active_crawls_list))
             if expanded_crawl is not None:
@@ -685,15 +685,62 @@ def live_progress_view(request, *, authorized_snapshot=None):
                 active_crawls_list.extend(section_scope.values(*header_fields).order_by("id"))
                 continue
             fields = header_fields if expanded_crawl is not None else active_crawl_fields
-            rows = list(section_scope.values(*fields).order_by("-modified_at")[:limit]) if limit else []
+            if status == Crawl.StatusChoices.QUEUED and expanded_crawl is not None and is_admin:
+                # Limit IDs before reading seeds or probing history. Editing a job
+                # changes modified_at, but shouldn't move it between the two ends.
+                queue_ids = section_scope.order_by("-created_at", "-id").values_list("id", flat=True)
+                # The normal cards take their slots from the same ten queued
+                # jobs. Only the split between detailed and sparse data varies.
+                window = list(queue_ids[:11])
+                # A cached header count can lag the tree. Look ahead one ID so
+                # short queues need neither a second slice nor a "more" link.
+                if len(window) > 10:
+                    newest = window[:5]
+                    oldest = list(queue_ids.reverse().exclude(id__in=newest)[:5])
+                    window = newest + oldest[::-1]
+                    if detail_key:
+                        section_total = section_scope.count()
+                else:
+                    section_total = len(window)
+                # Submission may create queued snapshots before any work starts.
+                # Recovery can put them back in that state after a hook ran.
+                children = Snapshot.objects.filter(crawl_id=OuterRef("pk"))
+                started_children = children.filter(status__in=[Snapshot.StatusChoices.STARTED, Snapshot.StatusChoices.SEALED])
+                interrupted = children.filter(Q(downloaded_at__isnull=False) | Q(archiveresult__start_ts__isnull=False))
+                # Short-circuit on the (crawl, status) index before considering
+                # hook history, even for a very large partially finished import.
+                headers = section_scope.filter(pk__in=window).annotate(
+                    has_started=Case(When(Exists(started_children), then=Value(True)), default=Exists(interrupted)),
+                )
+                by_id = {row["id"]: row for row in headers.values(*fields, "has_started")}
+                ordered = [by_id[pk] for pk in window if pk in by_id]
+                rows = ordered[:limit]
+                # Keep the preview in its original slot. Only the selected
+                # row joins the detail query, without consuming another slot.
+                active_crawls_list.extend(row for row in ordered[limit:] if str(row["id"]) == expanded_crawl)
+                queued_crawls = [
+                    {
+                        "id": str(row["id"]),
+                        "domains": _crawl_domains(row["seed"]),
+                        "source": _crawl_source(row),
+                        "created_by": row["created_by__username"],
+                        "started": row["created_at"].isoformat(),
+                        "has_started": row["has_started"],
+                    }
+                    for row in ordered[limit:]
+                ]
+            else:
+                rows = list(section_scope.values(*fields).order_by("-modified_at")[:limit]) if limit else []
             active_crawls_list.extend(rows)
-            if len(rows) == limit:
+            if len(rows) == limit and not crawl_id_filter and not scoped_snapshot:
                 # Paused crawls have no stored count, and counting them scans every
                 # due snapshot; the "N hidden" note may trail by a few seconds.
                 if section_total is None:
                     scope_key = f"{request.user.pk}:{is_admin}:{crawl_id_filter}:{scoped_snapshot.pk if scoped_snapshot else ''}"
                     section_total = cache.get_or_set(f"progress-paused-crawls:{scope_key}", section_scope.count, timeout=10)
                 hidden = section_total - len(rows)
+                if status == Crawl.StatusChoices.QUEUED:
+                    hidden -= len(queued_crawls)
                 if hidden > 0:
                     hidden_crawls.append(
                         {"status": status, "count": hidden, "url": f"/admin/crawls/crawl/?status__exact={status}{owner_filter}"},
@@ -1125,6 +1172,8 @@ def live_progress_view(request, *, authorized_snapshot=None):
             if is_admin:
                 header["domains"] = _crawl_domains(crawl["seed"] if "seed" in crawl else crawl["urls"])
                 header["source"] = _crawl_source(crawl)
+                if "has_started" in crawl:
+                    header["has_started"] = crawl["has_started"]
             if "config" not in crawl:
                 active_crawls.append({**header, "collapsed": True, "active_snapshots": []})
                 continue
@@ -1532,6 +1581,8 @@ def live_progress_view(request, *, authorized_snapshot=None):
                 payload["badge_icons"] = badge_icons
             payload["active_crawls"] = active_crawls
             payload["hidden_crawls"] = hidden_crawls
+            if queued_crawls:
+                payload["queued_crawls"] = queued_crawls
             # A saved screenshot often outlives the Chrome tab. Keep the most
             # recent one between batches, but never scan a crawl's history or
             # open image files on the polling path.

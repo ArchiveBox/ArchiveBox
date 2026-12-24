@@ -154,6 +154,40 @@ def test_create_crawl_preserves_explicit_parser(client, api_headers):
     assert Crawl.objects.get().config["PARSER"] == "txt"
 
 
+def test_start_queued_crawl_prioritizes_pending_work(client, api_admin_user, api_headers):
+    from archivebox.workers.runner import _next_queued_crawl_snapshot_id
+
+    later = timezone.now() + timedelta(hours=1)
+    crawl = Crawl.objects.create(urls="https://www.python.org/", created_by=api_admin_user, retry_at=later)
+    done = Snapshot.objects.create(crawl=crawl, url=crawl.urls, status="sealed", retry_at=None)
+    pending = Snapshot.objects.create(crawl=crawl, url="https://www.python.org/about/", retry_at=later)
+    other = Crawl.objects.create(urls="https://go.dev/", created_by=api_admin_user)
+    Snapshot.objects.create(crawl=other, url=other.urls)
+
+    def start(job):
+        return client.patch(f"/api/v1/crawls/crawl/{job.pk}", data={"action": "start"}, content_type="application/json", **api_headers)
+
+    response = start(crawl)
+    assert response.status_code == 200, response.content
+    crawl.refresh_from_db()
+    pending.refresh_from_db()
+    done.refresh_from_db()
+    assert crawl.status == "queued" and crawl.retry_at == pending.retry_at <= timezone.now()
+    assert done.status == "sealed" and done.retry_at is None
+    due = Snapshot.objects.filter(status="queued", retry_at__lte=timezone.now())
+    assert _next_queued_crawl_snapshot_id(due) == pending.pk
+
+    fresh = Crawl.objects.create(urls="https://www.djangoproject.com/", created_by=api_admin_user, retry_at=later)
+    assert start(fresh).status_code == 200
+    fresh.refresh_from_db()
+    assert pending.retry_at < fresh.retry_at <= timezone.now()
+    assert _next_queued_crawl_snapshot_id(due) is None  # runner takes the unparsed parent first
+    assert fresh.pause()
+    assert start(fresh).status_code == 409
+    fresh.refresh_from_db()
+    assert fresh.status == "paused"
+
+
 def test_crawl_pause_wins_over_concurrent_runner_lease(api_admin_user):
     crawl = Crawl.objects.create(urls="https://example.com/crawl-pause-race", created_by=api_admin_user)
     claimed_until = timezone.now() + timedelta(seconds=60)

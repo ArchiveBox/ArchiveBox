@@ -277,6 +277,23 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
                 snapshot.pause()
         return paused
 
+    def start_now(self) -> bool:
+        """Give a queued crawl the same priority as a new submission."""
+        from archivebox.core.models import Snapshot
+
+        # The runner compares parent deadlines for unparsed submissions and
+        # child deadlines for parsed ones. Promote just one pending child so
+        # even a large import needs only two writes. Leave claims to the runner.
+        queued = self.snapshot_set.filter(status=Snapshot.StatusChoices.QUEUED)
+        pending = queued.order_by("depth", "created_at", "pk").values("pk", "retry_at").first()
+        now = timezone.now()
+        with transaction.atomic():
+            if not self.safe_update({"retry_at": now}, extra_filter={"status": self.StatusChoices.QUEUED, "retry_at": self.retry_at}):
+                return False
+            if pending:
+                queued.filter(**pending).update(retry_at=now, modified_at=now)
+        return True
+
     def resume(self, *, when=None, save: bool = True) -> bool:
         if not save:
             return super().resume(when=when, save=False)

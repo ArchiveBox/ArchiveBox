@@ -244,6 +244,10 @@ def patch_crawl(request: HttpRequest, crawl_id: str, data: CrawlUpdateSchema):
 
     action = payload.pop("action", None)
     if action:
+        if action == "start":
+            if not crawl.start_now():
+                raise HttpError(409, "Crawl is no longer queued")
+            return crawl
         if action == "pause":
             crawl.pause()
             return crawl

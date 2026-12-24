@@ -2429,6 +2429,56 @@ class TestLiveProgressDisplayWindow:
             assert job["domains"] == "python.org, djangoproject.com, …"
             assert job["source"] == "Browser Extension"
 
+    def test_live_progress_previews_both_ends_of_the_queue(self, client, admin_user):
+        from datetime import timedelta
+        from archivebox.core.models import ArchiveResult, Snapshot
+        from archivebox.crawls.models import Crawl
+
+        now = timezone.now()
+        jobs = [
+            Crawl.objects.create(
+                urls=f"https://docs.python.org/3/library/{module}.html",
+                created_by=admin_user,
+                created_at=now - timedelta(minutes=i),
+            )
+            for i, module in enumerate("os sys pathlib time re json asyncio ssl socket csv math uuid zipfile io abc types".split())
+        ]
+        # Editing an old crawl must not move it into the newest group.
+        Crawl.objects.filter(pk=jobs[-1].pk).update(modified_at=now + timedelta(minutes=1))
+        Snapshot.objects.create(crawl=jobs[3], url=jobs[3].urls)
+        interrupted = Snapshot.objects.create(crawl=jobs[4], url=jobs[4].urls)
+        ArchiveResult.objects.create(snapshot=interrupted, plugin="wget", status="started", start_ts=now)
+        Snapshot.objects.create(crawl=jobs[-1], url=jobs[-1].urls, status="sealed", downloaded_at=now)
+        client.force_login(admin_user)
+
+        def tree(**params):
+            response = client.get(reverse("live_progress"), {"expanded_crawl": "", **params}, HTTP_HOST=ADMIN_TEST_HOST)
+            assert response.status_code == 200, response.content
+            return response.json()
+
+        payload = tree()
+        assert [row["id"] for row in payload["active_crawls"]] == [str(job.pk) for job in jobs[:3]]
+        preview = payload["queued_crawls"]
+        assert [row["id"] for row in preview] == [str(job.pk) for job in jobs[3:5] + jobs[-5:]]
+        assert [row["id"] for row in preview if row["has_started"]] == [str(jobs[4].pk), str(jobs[-1].pk)]
+        assert all(row["domains"] == "docs.python.org" and "active_snapshots" not in row for row in preview)
+        visible = payload["active_crawls"] + preview
+        assert [row["id"] for row in visible] == [str(job.pk) for job in jobs[:5] + jobs[-5:]]
+        assert payload["hidden_crawls"] == [{"status": "queued", "count": 6, "url": "/admin/crawls/crawl/?status__exact=queued"}]
+        # Selecting a sparse row must load only that job's details and leave
+        # the two ends of the queue in place.
+        opened = tree(expanded_crawl=str(jobs[4].pk))
+        assert [row["id"] for row in opened["active_crawls"] if not row.get("collapsed")] == [str(jobs[4].pk)]
+        assert opened["queued_crawls"] == preview
+        assert opened["hidden_crawls"] == payload["hidden_crawls"]
+        assert not tree(crawl_id=str(jobs[0].pk)).get("queued_crawls")
+        assert not tree(tree="0").get("queued_crawls")
+
+        Crawl.objects.filter(pk__in=[job.pk for job in jobs[10:]]).update(status="sealed")
+        payload = tree()
+        assert [row["id"] for row in payload["queued_crawls"]] == [str(job.pk) for job in jobs[3:10]]
+        assert payload["hidden_crawls"] == []
+
     def test_live_progress_shows_three_crawls_started_then_paused_then_queued(self, client, admin_user):
         from datetime import timedelta
         from django.contrib.auth import get_user_model

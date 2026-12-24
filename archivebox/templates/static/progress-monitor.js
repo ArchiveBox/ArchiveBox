@@ -244,6 +244,19 @@
         return `<span class="status-badge ${escapeAttr(status)}">${escapeHtml(status)}</span>`;
     }
 
+    const relativeDate = new Intl.RelativeTimeFormat(undefined, {numeric: 'auto', style: 'short'});
+    const localDate = new Intl.DateTimeFormat(undefined, {dateStyle: 'medium', timeStyle: 'medium'});
+    const dateUnits = [
+        ['year', 365 * 86400], ['month', 30 * 86400], ['week', 7 * 86400],
+        ['day', 86400], ['hour', 3600], ['minute', 60], ['second', 1],
+    ];
+
+    function relativeCreatedAt(createdMs) {
+        const seconds = (createdMs - serverNowMs()) / 1000;
+        const [unit, size] = dateUnits.find(([, size]) => Math.abs(seconds) >= size) || dateUnits.at(-1);
+        return relativeDate.format(Math.trunc(seconds / size), unit);
+    }
+
     function renderDurationBadge(startedAt) {
         const text = durationText(startedAt);
         if (!text) return '';
@@ -311,6 +324,10 @@
     }
 
     function updateDurationBadges() {
+        for (const date of crawlTree.querySelectorAll('time[data-created-ms]')) {
+            const text = relativeCreatedAt(Number(date.dataset.createdMs));
+            if (date.textContent !== text) date.textContent = text;
+        }
         document.querySelectorAll('#progress-monitor .duration-badge[data-started-at]').forEach((badge) => {
             const text = durationText(badge.dataset.startedAt);
             if (text) badge.textContent = text;
@@ -885,6 +902,16 @@
         `;
     }
 
+    function crawlAction(crawl) {
+        const paused = crawl.status === 'paused' || crawl.is_paused;
+        const action = paused ? 'resume' : crawl.status === 'started' ? 'pause' : 'start';
+        const icon = action === 'pause' ? 'Ⅱ' : '▶';
+        const title = paused ? 'Resume crawl' : action === 'pause' ? 'Pause crawl'
+            : crawl.has_started ? 'Resume crawl now' : 'Start crawl now';
+        return `<button type="button" class="crawl-action-btn pause-item-btn" data-crawl-action="${action}" data-crawl-id="${crawl.id}"
+            data-label="${icon}" title="${title}" aria-label="${escapeAttr(title + crawlJob(crawl))}">${icon}</button>`;
+    }
+
     function renderCrawl(crawl, crawlTabs) {
         const expanded = expandedCrawl === 'auto' ? !crawl.collapsed : expandedCrawl === crawl.id;
         const adminUrl = `/admin/crawls/crawl/${crawl.id || 'unknown'}/change/`;
@@ -893,23 +920,33 @@
             const tag = href ? 'a' : 'span';
             const hrefAttr = href ? ` href="${escapeAttr(href)}"` : '';
             return `<${tag} class="crawl-badge ${style}"${hrefAttr} title="${escapeAttr(title)}" aria-label="${escapeAttr(title + ': ' + value)}">
-                <svg viewBox="0 0 24 24" aria-hidden="true">${icon}</svg>${escapeHtml(value)}</${tag}>`;
+                <svg viewBox="0 0 24 24" aria-hidden="true">${icon}</svg><span>${escapeHtml(value)}</span></${tag}>`;
         };
         const crawlId = (crawl.id || 'unknown').toString();
         const crawlShortId = crawlId === 'unknown' ? 'unknown' : crawlId.slice(-8);
-        const startedDate = crawl.started ? crawl.started.slice(0, 10) : 'unknown date';
+        // Crawl headers use the submission date, including time spent queued.
+        // Snapshot and hook timers below measure actual execution durations.
+        const createdMs = Date.parse(crawl.started);
+        const createdDate = Number.isFinite(createdMs) ? localDate.format(createdMs) : '';
+        const createdHtml = createdDate
+            ? `<time class="duration-badge" datetime="${escapeAttr(crawl.started)}" data-created-ms="${createdMs}" title="${escapeAttr(createdDate)}">${escapeHtml(relativeCreatedAt(createdMs))}</time>`
+            : '';
         const canCancel = crawl.status === 'queued' || crawl.status === 'started' || crawl.status === 'paused';
-        const canPause = (crawl.status === 'queued' || crawl.status === 'started') && !crawl.is_paused;
-        const canResume = crawl.status === 'paused' || crawl.is_paused;
-        const pauseBtn = canPause
-            ? `<button class="crawl-action-btn pause-item-btn" data-crawl-action="pause" data-crawl-id="${crawl.id}" data-label="Ⅱ" title="Pause crawl">Ⅱ</button>`
-            : canResume
-                ? `<button class="crawl-action-btn pause-item-btn" data-crawl-action="resume" data-crawl-id="${crawl.id}" data-label="▶" title="Resume crawl">▶</button>`
-                : '';
         const cancelBtn = canCancel
             ? `<button class="cancel-item-btn" data-cancel-type="crawl" data-crawl-id="${crawl.id}" data-label="✕" title="Cancel crawl">✕</button>`
             : '';
-        const crawlDurationHtml = renderDurationBadge(crawl.started);
+        const actions = canCancel ? crawlAction(crawl) + cancelBtn : '';
+        const queued = crawl.status === 'queued';
+        const status = queued && crawl.rate_limited_until > serverNowMs()
+            ? `<span class="status-badge queued" data-rate-limited-until="${Number(crawl.rate_limited_until)}">${rateLimitLabel(crawl.rate_limited_until)}</span>`
+            : queued && 'has_started' in crawl
+                ? `<span class="status-badge queued">Queued · ${crawl.has_started ? 'Resume' : 'New'}</span>`
+                : renderStatusBadge(crawl.is_paused ? 'paused' : crawl.status);
+        const job = crawlJob(crawl);
+        const source = crawl.source ? ` (from ${crawl.source})` : '';
+        const name = escapeAttr('Crawl' + job + source);
+        const toggle = `<button type="button" class="crawl-toggle" aria-expanded="${expanded}" aria-label="${expanded ? 'Collapse' : 'Expand'} ${name}"></button>`;
+
 
         let snapshotsHtml = '';
         if (expanded && crawl.active_snapshots && crawl.active_snapshots.length > 0) {
@@ -970,7 +1007,8 @@
             : timeout % 3600 === 0 ? `${timeout / 3600}hr`
             : timeout % 60 === 0 ? `${timeout / 60}m` : `${timeout}s`;
         const snapshotSizeLimitText = `${crawl.avg_snapshot_size_display || '0 B'} / ${crawl.max_snapshot_size_display || 'unlimited'}`;
-        const crawlBadges = [
+        const hasSettings = expanded && !crawl.collapsed;
+        const crawlBadges = hasSettings ? [
             // Public snapshot viewers get no persona: it names a private login.
             crawl.persona ? crawlBadge('<circle cx="12" cy="7" r="4"/><path d="M4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2"/>', crawl.persona, crawl.persona_admin_url, 'Edit persona config') : '',
             crawlBadge('<path d="M12 3 2 8l10 5 10-5zM2 12l10 5 10-5M2 16l10 5 10-5"/>', `Depth ${crawl.max_depth || 0}`, adminFieldUrl('max_depth'), 'Edit crawl depth'),
@@ -979,21 +1017,19 @@
             crawlBadge('<path d="M5 3h14M5 21h14M7 3v4l10 10v4M17 3v4L7 17v4"/>', crawlTimeoutText, adminFieldUrl('crawl_timeout'), 'Edit max crawl time'),
             crawlBadge('<path d="M5 3h9l5 5v13H5zM14 3v6h5M9 13h6M9 17h4"/>', `Avg ${snapshotSizeLimitText}`, adminFieldUrl('snapshot_max_size'), 'Edit max snapshot size'),
             crawl.tags?.length ? crawlBadge('<path d="M3 3h9l10 10-9 9L3 12z"/><circle cx="8" cy="8" r="1.4"/>', crawl.tags.join(', '), adminFieldUrl('tags_editor'), 'Edit crawl tags') : '',
-        ].join('');
+        ].join('') : '';
         const done = crawl.completed_snapshots || 0;
         const host = (crawl.hostname || '').replace(/\.local\.?$/i, '');
-        const statsHtml = [
+        // Queued previews omit snapshot counts. Show those on expansion
+        // so a missing count never appears as 0/0 in the queue.
+        const statsHtml = queued && !expanded ? '' : [
             host ? crawlBadge('<rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M6 6.5h2M6 17.5h2"/>', host, '', 'Machine', 'machine') : '',
             crawlBadge('<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>', `${done}/${currentUrlCount}`, '', 'Finished snapshots', 'done'),
             crawl.failed_snapshots ? crawlBadge('<path d="M10 4 2 19q-1 2 2 2h16q3 0 2-2L14 4q-2-4-4 0Z M12 9v5m0 3v.3"/>',
                 String(crawl.failed_snapshots), '', 'Pages the browser failed to load', 'failed') : '',
         ].join('');
-        const hasSettings = expanded && !crawl.collapsed;
         const showTabs = !expanded && crawlTabs?.length;
-        const job = crawlJob(crawl);
-        const source = crawl.source ? ` (from ${crawl.source})` : '';
-        const name = escapeAttr('Crawl' + job + source);
-        const details = escapeAttr(`Crawl #${crawlShortId} · ${startedDate} · ${crawl.created_by || 'unknown'}`);
+        const details = escapeAttr(`Crawl #${crawlShortId} · ${createdDate} · ${crawl.created_by || 'unknown'}`);
         // Reuse the browser's rendered icon and title, without a second
         // preview loader or a close control that could hide a running tab.
         const strip = showTabs ? `<div class="tabs crawl-tabs" role="tablist" aria-label="${name} tabs">
@@ -1004,26 +1040,23 @@
         </div>` : '';
 
         return `
-            <div class="crawl-item ${expanded ? 'expanded' : 'compact'}" data-crawl-id="${crawl.id || 'unknown'}">
+            <div class="crawl-item ${expanded ? 'expanded' : 'compact'} ${escapeAttr(crawl.status)}" data-crawl-id="${crawl.id || 'unknown'}">
                 <div class="crawl-header">
-                    <button type="button" class="crawl-toggle" aria-expanded="${expanded}" aria-label="${expanded ? 'Collapse' : 'Expand'} ${name}"></button>
+                    ${toggle}
                     <div class="crawl-header-link">
                         <div class="crawl-info">
                             <a class="crawl-label crawl-title-link" href="${escapeAttr(adminUrl)}" title="${name}&#10;${details}" aria-label="${name}"><strong>Crawl<span>${escapeHtml(job)}</span></strong><span>${escapeHtml(source)}</span></a>
                             ${strip}
                             <div class="crawl-stats">
-                                ${crawl.status === 'queued' && crawl.rate_limited_until > serverNowMs()
-                                    ? `<span class="status-badge queued" data-rate-limited-until="${Number(crawl.rate_limited_until)}">${rateLimitLabel(crawl.rate_limited_until)}</span>`
-                                    : renderStatusBadge(crawl.is_paused ? 'paused' : crawl.status)}
+                                ${status}
                                 ${statsHtml}
-                                ${crawlDurationHtml}
+                                ${createdHtml}
                             </div>
                             <div class="crawl-actions">
                                 ${hasSettings ? `<button type="button" class="crawl-settings" aria-label="Crawl settings" title="Crawl settings" aria-expanded="${settingsCrawl === crawlId}">
                                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h3m6 0h9M3 17h9m6 0h3"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></svg>
                                 </button>` : ''}
-                                ${pauseBtn}
-                                ${cancelBtn}
+                                ${actions}
                             </div>
                         </div>
                         ${hasSettings ? `<div class="crawl-badges">${crawlBadges}</div>` : ''}
@@ -1285,7 +1318,33 @@
     function renderTree(data) {
         if (data.active_crawls.length > 0) {
             idleMessage.style.display = 'none';
-            const queuedCrawlsNote = renderOverflowNotes(data.hidden_crawls, 'crawl');
+            const hidden = data.hidden_crawls || [];
+            // Replace the selected preview with its details in place, even
+            // when all three regular slots are occupied by running crawls.
+            const previews = new Map((data.queued_crawls || []).map(c => [c.id, {...c, status: 'queued', collapsed: true}]));
+            const cards = [];
+            for (const crawl of data.active_crawls) {
+                if (previews.has(crawl.id)) previews.set(crawl.id, crawl);
+                else cards.push(crawl);
+            }
+            // Tabular digits let all rows reserve the widest counters without
+            // measuring the DOM on each poll or padding small jobs for 5-digit totals.
+            let doneChars = 0;
+            let failedChars = 0;
+            for (const crawl of cards) {
+                if (crawl.status !== 'started') continue;
+                const total = Math.max(crawl.total_snapshots || 0, crawl.urls_count || 0);
+                doneChars = Math.max(doneChars, `${crawl.completed_snapshots || 0}/${total}`.length);
+                if (crawl.failed_snapshots) failedChars = Math.max(failedChars, String(crawl.failed_snapshots).length);
+            }
+            crawlTree.style.setProperty('--done-width', `${doneChars}ch`);
+            crawlTree.style.setProperty('--failed-width', failedChars ? `calc(${failedChars}ch + 28px)` : '0px');
+            const queue = Array.from(previews.values(), crawl => renderCrawl(crawl));
+            const more = hidden.filter(item => item.status === 'queued');
+            // Some newest jobs already appear in cards. The five oldest
+            // always end the queue, regardless of how many crawls are running.
+            if (more.length) queue.splice(-5, 0, renderOverflowNotes(more, 'crawl'));
+            const overflow = renderOverflowNotes(hidden.filter(item => item.status !== 'queued'), 'crawl');
             const byCrawl = new Map();
             const active = new Map((data.screencasts || []).filter(tab => tab.active).map(tab => [tab.id, tab.crawl_id]));
             for (const button of tabs.querySelectorAll('.tab')) {
@@ -1294,7 +1353,7 @@
                 if (!byCrawl.has(id)) byCrawl.set(id, []);
                 byCrawl.get(id).push(button);
             }
-            replaceCrawlTree(data.active_crawls.map(c => renderCrawl(c, byCrawl.get(c.id))).join('') + queuedCrawlsNote);
+            replaceCrawlTree(cards.map(c => renderCrawl(c, byCrawl.get(c.id))).join('') + overflow + queue.join(''));
             if (focusSnapshot) {
                 const toggle = crawlTree.querySelector(`[data-snapshot-id="${focusSnapshot}"] .snapshot-toggle`);
                 if (toggle) {
