@@ -1392,7 +1392,7 @@ class CrawlRunner:
     def finalize_run_state(self) -> None:
         from archivebox.crawls.base_algorithm import deferred_crawls
         from archivebox.crawls.models import Crawl
-        from archivebox.core.models import Snapshot
+        from archivebox.core.models import ArchiveResult, Snapshot
 
         if self.runtime_persona:
             self.runtime_persona.cleanup_runtime_for_crawl(self.crawl)
@@ -1424,10 +1424,23 @@ class CrawlRunner:
         next_snapshot_retry = active_snapshots.order_by("retry_at", "created_at").values_list("retry_at", flat=True).first()
         # A rate-limited batch can finish without admitting another URL.
         # Shared runners keep per-IP delays local so a peer can still take
-        # due work. Only the children's own deadlines belong in retry_at.
+        # due work. A future retry alone may be a processing lease, so only
+        # treat a matching server Retry-After as a domain delay.
         if (
             next_snapshot_retry
-            and (next_snapshot_retry > timezone.now() or deferred_crawls.get(crawl.pk, 0) > time.time())
+            and (
+                deferred_crawls.get(crawl.pk, 0) > time.time()
+                or (
+                    next_snapshot_retry > timezone.now()
+                    and ArchiveResult.objects.filter(
+                        snapshot__crawl_id=crawl.pk,
+                        snapshot__retry_at=next_snapshot_retry,
+                        retry_at=next_snapshot_retry,
+                        status=ArchiveResult.StatusChoices.FAILED,
+                        output_json__has_key="retry_at",
+                    ).exists()
+                )
+            )
             and not active_snapshots.exclude(status=Snapshot.StatusChoices.QUEUED).exists()
         ):
             crawl.safe_update(
