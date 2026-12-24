@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 56">
+  <path fill="#d9cbb4" d="M3 49h57v4H3z"/>
+  <path fill="#f8edda" stroke="#695848" stroke-linejoin="round" d="M3 15 12 4h40l9 11v32H3z"/>
+  <path fill="#d9cbb4" d="M53 6l6 9H5l2-3h46z"/>
+  <g id="drive">
+    <rect x="3" y="14" width="58" height="17" rx="3" fill="#ebddc6" stroke="#57483a" stroke-width="1.5"/>
+    <path fill="none" stroke="#fffaf0" stroke-width="2" d="M5 27V16h54"/>
+    <path fill="#b8a991" d="M5 27h54v3H5z"/>
+    <rect x="9" y="19" width="32" height="5" rx="1" fill="#51473e"/>
+    <path fill="#9b2854" d="M13 20h15v5H13z"/>
+    <circle cx="53" cy="22" r="2.5" fill="#9b2854"/>
+    <circle cx="52.5" cy="21.2" r=".8" fill="#ffe1ca"/>
+  </g>
+  <use href="#drive" y="17"/>
+  <path fill="none" stroke="#998b77" stroke-width="1.5" d="M15 8h14M13 11h16"/>
+</svg>

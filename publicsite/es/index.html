@@ -127,6 +127,32 @@
         <h3>Motor de captura avanzado en el que confían abogados y periodistas</h3>
         <p>Los equipos de investigación usan ArchiveBox para preservar sitios web y publicaciones en redes sociales para procesos judiciales. Nuestra <a href="https://tlsnotary.archivebox.io/">integración con TLSNotary</a>, pionera en el sector, genera un hash, una firma y un sello de tiempo para cada archivo.</p>
       </article>
+      <details id="system-requirements">
+        <summary>
+          <strong>Rapidez incluso con millones de capturas en un solo servidor</strong>
+          <span class="label">Requisitos del sistema</span>
+          <span class="performance">Con 4 núcleos y 8&nbsp;GB de RAM, un servidor guarda URLs en &lt;1&nbsp;min y responde a la mayoría de las acciones en &lt;100&nbsp;ms, incluso con más de 10 TB en S3.</span>
+        </summary>
+        <div class="requirements">
+          <div>
+            <h3>Un solo servidor <span>CLI, interfaz web y API</span></h3>
+            <dl>
+              <div><dt>Rendimiento reducido</dt><dd>2 núcleos · 2 GB de RAM</dd><dd>Archivado ligero sin Chrome</dd></div>
+              <div><dt>Mínimo</dt><dd>4 núcleos · 4 GB de RAM</dd><dd>1 captura a la vez, una cada 110 segundos aproximadamente</dd></div>
+              <div><dt><strong>Recomendado</strong></dt><dd>4 núcleos · 8 GB de RAM</dd><dd>2 capturas a la vez, una cada 60 segundos</dd></div>
+            </dl>
+          </div>
+          <div>
+            <h3>Alto rendimiento</h3>
+            <p>Un clúster multimaestro de pgBattery de 3 nodos permite consultar capturas de forma continua en la interfaz web mientras archiva unas 8 capturas en paralelo por nodo, con más de 600 URLs por hora en total.</p>
+            <ul>
+              <li><strong>Nodo primario de pgBattery</strong>8 núcleos · 16 GB de RAM<br>Almacenamiento B2 o S3</li>
+              <li><strong>Réplica de pgBattery</strong>8 núcleos · 16 GB de RAM<br>Almacenamiento B2 o S3</li>
+              <li><strong>Réplica de pgBattery</strong>8 núcleos · 16 GB de RAM<br>Almacenamiento B2 o S3</li>
+            </ul>
+          </div>
+        </div>
+      </details>
     </section>
 
     <section id="snapshots">

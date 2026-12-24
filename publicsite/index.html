@@ -106,6 +106,32 @@
         <h3>Advanced capture engine trusted by lawyers and journalists</h3>
         <p>Research teams use ArchiveBox to preserve websites and social media for legal cases. All archives are hashed, signed, and timestamped using our industry-first <a href="https://tlsnotary.archivebox.io/">TLSNotary integration</a>.</p>
       </article>
+      <details id="system-requirements">
+        <summary>
+          <strong>Fast even with millions of snapshots on a single server</strong>
+          <span class="label">System requirements</span>
+          <span class="performance">A 4-core server with 8&nbsp;GB RAM saves URLs in &lt;1&nbsp;min and responds to most UI actions in &lt;100&nbsp;ms, even with 10&nbsp;TB+ in S3.</span>
+        </summary>
+        <div class="requirements">
+          <div>
+            <h3>Single server <span>CLI, Web UI &amp; API</span></h3>
+            <dl>
+              <div><dt>Degraded</dt><dd>2 cores · 2 GB RAM</dd><dd>Light archiving without Chrome</dd></div>
+              <div><dt>Minimum</dt><dd>4 cores · 4 GB RAM</dd><dd>1 capture at a time · 1 completed every ~110 seconds</dd></div>
+              <div><dt><strong>Recommended</strong></dt><dd>4 cores · 8 GB RAM</dd><dd>2 parallel captures · 1 completed every 60 seconds</dd></div>
+            </dl>
+          </div>
+          <div>
+            <h3>High performance</h3>
+            <p>A 3-node multi-master pgBattery cluster sustains Web UI replay traffic while archiving ~8 snapshots in parallel per node (&gt;600 URLs/hour total).</p>
+            <ul>
+              <li><strong>pgBattery primary</strong>8 cores · 16 GB RAM<br>B2 or S3 storage</li>
+              <li><strong>pgBattery replica</strong>8 cores · 16 GB RAM<br>B2 or S3 storage</li>
+              <li><strong>pgBattery replica</strong>8 cores · 16 GB RAM<br>B2 or S3 storage</li>
+            </ul>
+          </div>
+        </div>
+      </details>
     </section>
 
     <section id="snapshots">

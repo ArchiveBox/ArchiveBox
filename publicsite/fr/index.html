@@ -127,6 +127,32 @@
         <h3>Un moteur de capture avancé auquel les avocats et les journalistes font confiance</h3>
         <p>Les équipes de recherche utilisent ArchiveBox pour conserver des sites web et des publications sur les réseaux sociaux dans le cadre de procédures judiciaires. Grâce à notre <a href="https://tlsnotary.archivebox.io/">intégration de TLSNotary</a>, une première dans le secteur, chaque archive reçoit une empreinte numérique, une signature et un horodatage.</p>
       </article>
+      <details id="system-requirements">
+        <summary>
+          <strong>Rapide même avec des millions de captures sur un seul serveur</strong>
+          <span class="label">Configuration requise</span>
+          <span class="performance">Avec 4 cœurs et 8 Go de RAM, un serveur enregistre les URL en &lt;1&nbsp;min et répond à la plupart des actions en &lt;100&nbsp;ms, même avec plus de 10 To sur S3.</span>
+        </summary>
+        <div class="requirements">
+          <div>
+            <h3>Serveur unique <span>CLI, interface web et API</span></h3>
+            <dl>
+              <div><dt>Mode dégradé</dt><dd>2 cœurs · 2 Go de RAM</dd><dd>Archivage léger sans Chrome</dd></div>
+              <div><dt>Minimum</dt><dd>4 cœurs · 4 Go de RAM</dd><dd>1 capture à la fois, soit une toutes les 110 secondes environ</dd></div>
+              <div><dt><strong>Recommandé</strong></dt><dd>4 cœurs · 8 Go de RAM</dd><dd>2 captures à la fois, soit une toutes les 60 secondes</dd></div>
+            </dl>
+          </div>
+          <div>
+            <h3>Haute performance</h3>
+            <p>Un cluster pgBattery multi-maître à 3 nœuds assure la consultation continue des archives dans l’interface web tout en traitant environ 8 captures en parallèle par nœud, soit plus de 600 URL par heure au total.</p>
+            <ul>
+              <li><strong>Serveur principal pgBattery</strong>8 cœurs · 16 Go de RAM<br>Stockage B2 ou S3</li>
+              <li><strong>Réplique pgBattery</strong>8 cœurs · 16 Go de RAM<br>Stockage B2 ou S3</li>
+              <li><strong>Réplique pgBattery</strong>8 cœurs · 16 Go de RAM<br>Stockage B2 ou S3</li>
+            </ul>
+          </div>
+        </div>
+      </details>
     </section>
 
     <section id="snapshots">

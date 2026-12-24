@@ -189,6 +189,86 @@ figure { position: relative }
 .outputs li + li { border-top: 1px solid #241e1a24 }
 .examples video { display: block; width: 100%; aspect-ratio: 3 / 2; object-fit: contain; margin-bottom: 20px; background: #fffdf7; border-radius: 8px; box-shadow: 0 1px 4px #241e1a1a }
 .examples .art { float: right; width: 24%; margin-inline-start: 8px }
+#system-requirements {
+  grid-column: 1 / -1;
+  min-width: 0;
+  --inset: clamp(16px, 2vw, 28px);
+  --rule: 1px solid #241e1a24;
+  background: #fffcf4;
+  border: 1px solid #cdbda5;
+  border-radius: 8px;
+  font-variant-numeric: tabular-nums;
+}
+#system-requirements summary {
+  display: grid;
+  grid-template-columns: 60px 1fr auto;
+  gap: 4px 20px;
+  align-items: center;
+  padding: 20px var(--inset);
+  cursor: pointer;
+  list-style: none;
+}
+#system-requirements summary:focus-visible { outline-offset: -3px; outline-color: var(--abx-accent); border-radius: 8px }
+#system-requirements summary::-webkit-details-marker { display: none }
+#system-requirements summary::before {
+  content: "";
+  grid-row: 1 / 3;
+  height: 56px;
+  background: url(server.svg) center / contain no-repeat;
+}
+#system-requirements summary strong { font-size: clamp(20px, 1.65vw, 24px); line-height: 1.2; text-wrap: balance }
+#system-requirements .label { color: var(--abx-accent); font: inherit; font-size: 15px; font-weight: 600; gap: 12px }
+#system-requirements .label::after {
+  margin-inline-end: 4px;
+  content: "";
+  width: 8px;
+  height: 8px;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  transform: translateY(-2px) rotate(45deg);
+}
+#system-requirements[open] .label::after { transform: translateY(2px) rotate(225deg) }
+#system-requirements summary:hover .label { text-decoration: underline; text-underline-offset: .2em }
+.performance { grid-column: 2 / -1; color: #51473e; text-wrap: pretty }
+.requirements { padding: 0 var(--inset) }
+.requirements > div { border-top: var(--rule); padding-block: 20px }
+.requirements h3 { font-size: 20px; margin: 0 0 12px }
+.requirements h3 span { font: 14px var(--mono); margin-inline-start: 12px; color: #51473e }
+.requirements dl, .requirements dd, .requirements ul { margin: 0 }
+.requirements dl > div {
+  display: grid;
+  grid-template-columns: 20% 24% 1fr;
+  gap: 4px 16px;
+  padding: 12px;
+  align-items: baseline;
+}
+.requirements dl > div + div { border-top: var(--rule) }
+.requirements dl > div:last-child { background: #f9e8e5 }
+.requirements dt strong { color: var(--abx-accent) }
+.requirements p { font-size: inherit }
+.requirements ul { display: grid; grid-template-columns: repeat(3,1fr); list-style: none; padding: 0; margin-top: 16px }
+.requirements li { padding-inline: 20px; color: #51473e }
+.requirements li:first-child { padding-inline-start: 0 }
+.requirements li + li { border-inline-start: var(--rule) }
+.requirements li strong { display: block; color: var(--ink); margin-bottom: 4px }
+@media (max-width: 980px) {
+  /* Keep the summary readable when the hardware and timings wrap. */
+  #system-requirements summary { grid-template-columns: 48px 1fr; gap: 12px }
+  #system-requirements summary::before { grid-row: 1 }
+  #system-requirements .label, .performance { grid-column: 1 / -1 }
+  #system-requirements .label { grid-row: 3; justify-content: space-between }
+  .requirements dl > div { grid-template-columns: 1fr 1fr }
+  .requirements dd:last-child { grid-column: 1 / -1 }
+  .requirements li { padding-inline: 12px }
+}
+@media (max-width: 700px) {
+  #system-requirements { font-size: 15px }
+  .requirements h3 span { display: block; margin: 8px 0 0 }
+  .requirements dl > div, .requirements ul { grid-template-columns: 1fr }
+  .requirements dt { font-weight: 600 }
+  .requirements li { padding: 12px 0 }
+  .requirements li + li { border-inline-start: 0; border-top: var(--rule) }
+}
 .storage { align-items: start }
 .storage article { display: grid; grid-template-columns: 30% 1fr; gap: 5% }
 .integration-stack { margin-bottom: 12px }

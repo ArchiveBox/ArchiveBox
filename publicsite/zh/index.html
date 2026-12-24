@@ -127,6 +127,32 @@
         <h3>律师和记者信赖的先进网页采集引擎</h3>
         <p>研究团队使用 ArchiveBox 保存网站和社交媒体内容，用于诉讼。我们在业内率先<a href="https://tlsnotary.archivebox.io/">集成了 TLSNotary</a>，为所有归档计算哈希值、签名并加盖时间戳。</p>
       </article>
+      <details id="system-requirements">
+        <summary>
+          <strong>单台服务器存储数百万份快照，依然快速响应</strong>
+          <span class="label">系统要求</span>
+          <span class="performance">即使 S3 中存有超过 10 TB 的数据，一台 4 核、8&nbsp;GB 内存的服务器也能在 1 分钟内保存网页，大多数界面操作的响应时间低于 100 毫秒。</span>
+        </summary>
+        <div class="requirements">
+          <div>
+            <h3>单台服务器 <span>命令行、网页界面和 API</span></h3>
+            <dl>
+              <div><dt>降级配置</dt><dd>2 核 · 2 GB 内存</dd><dd>无需 Chrome，适合轻量归档</dd></div>
+              <div><dt>最低配置</dt><dd>4 核 · 4 GB 内存</dd><dd>每次采集 1 个网页，约每 110 秒完成 1 份快照</dd></div>
+              <div><dt><strong>推荐配置</strong></dt><dd>4 核 · 8 GB 内存</dd><dd>同时采集 2 个网页，每 60 秒完成 1 份快照</dd></div>
+            </dl>
+          </div>
+          <div>
+            <h3>高性能配置</h3>
+            <p>3 节点的 pgBattery 多主集群可以持续提供网页界面回放服务，同时每个节点可并行采集约 8 份快照，整个集群每小时可归档超过 600 个网址。</p>
+            <ul>
+              <li><strong>pgBattery 主节点</strong>8 核 · 16 GB 内存<br>B2 或 S3 存储</li>
+              <li><strong>pgBattery 副本节点</strong>8 核 · 16 GB 内存<br>B2 或 S3 存储</li>
+              <li><strong>pgBattery 副本节点</strong>8 核 · 16 GB 内存<br>B2 或 S3 存储</li>
+            </ul>
+          </div>
+        </div>
+      </details>
     </section>
 
     <section id="snapshots">
