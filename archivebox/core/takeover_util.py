@@ -158,6 +158,10 @@ def wait_for_foreground_update(*, data_dir: str | Path, timeout: float) -> None:
 
 def remote_runner_active() -> bool:
     """An offline collection operation also needs the other runners to stop."""
+    return remote_runner_machines().exists()
+
+
+def remote_runner_machines():
     from datetime import timedelta
 
     from django.db.models.functions import Now
@@ -175,7 +179,8 @@ def remote_runner_active() -> bool:
             modified_at__gt=Now() - timedelta(seconds=ACTIVE_STATE_LEASE_SECONDS),
         )
         .exclude(machine_id=Machine.current().pk)
-        .exists()
+        .values("machine_id")
+        .distinct()
     )
 
 

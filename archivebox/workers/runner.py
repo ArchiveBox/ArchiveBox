@@ -2884,8 +2884,8 @@ def run_install(*, plugin_names: list[str] | None = None) -> None:
 # Two forces are balanced: adding a URL is a human-guided UI action that must
 # respond instantly, while old backlog must still be captured before its
 # content goes down or expires.
-# - New submissions are admitted newest-first, so something a user just added
-#   shows progress immediately instead of waiting behind a huge older import.
+# - Newest-first gives immediate feedback on new submissions. Additional
+#   shared runners prefer oldest or random crawls (see _preferred_crawl_id).
 # - Shared queues also admit unowned started crawls by their newest due
 #   child. Recovery requeues an interrupted snapshot at the current time,
 #   so it can compete with new submissions without reopening its parent.
@@ -2969,8 +2969,26 @@ def _next_snapshot_crawl_id(active_snapshots, *, scoped=False):
     return newest["crawl_id"]
 
 
-def _next_queued_crawl_snapshot_id(active_snapshots, *, scoped=False):
-    crawl_id = _next_snapshot_crawl_id(active_snapshots, scoped=scoped)
+def _preferred_crawl_id(active_snapshots):
+    from archivebox.core.takeover_util import remote_runner_machines
+    from archivebox.crawls.base_algorithm import deferred_crawls
+    from archivebox.crawls.models import Crawl
+    from archivebox.machine.models import Machine
+
+    # Heartbeats only influence order. The existing claim still decides ownership.
+    rank = remote_runner_machines().filter(machine_id__lt=Machine.current().pk).count() % 3
+    if not rank:
+        return None  # keep normal newest-first priority, including retries
+    # Sample parents once each regardless of URL count, including unparsed adds.
+    unparsed = Crawl.objects.filter(status=Crawl.StatusChoices.QUEUED, retry_at__lte=timezone.now(), snapshot_set__isnull=True)
+    eligible = Crawl.objects.filter(Q(pk__in=active_snapshots.values("crawl_id")) | Q(pk__in=unparsed), status__in=Crawl.RUNNABLE_STATES)
+    delayed = [pk for pk, until in deferred_crawls.items() if until > time.time()]
+    eligible = eligible.exclude(pk__in=owned_crawl_ids()).exclude(pk__in=delayed)
+    return eligible.order_by("created_at" if rank == 1 else "?", "pk").values_list("pk", flat=True).first()
+
+
+def _next_queued_crawl_snapshot_id(active_snapshots, *, scoped=False, preferred=None):
+    crawl_id = preferred or _next_snapshot_crawl_id(active_snapshots, scoped=scoped)
     if crawl_id is None:
         return None
     # Same within-crawl order as CrawlRunner; see _first_due_id.
@@ -3018,6 +3036,7 @@ def _run_due_crawl_status(
     lock_seconds: int,
     interactive_interrupts: bool,
     newest_first: bool = False,
+    preferred=None,
     wait_for_resources: bool = True,
     foreground_runner_command: Process | None = None,
 ) -> bool:
@@ -3027,8 +3046,8 @@ def _run_due_crawl_status(
         retry_at__lte=timezone.now(),
         status=status,
     )
-    if crawl_id:
-        due_crawls = due_crawls.filter(id=crawl_id)
+    if crawl_id or preferred:
+        due_crawls = due_crawls.filter(id=crawl_id or preferred)
     due_crawl_id = _first_due_id(due_crawls, newest_first=newest_first)
     if due_crawl_id is None:
         return False
@@ -3293,11 +3312,10 @@ def run_pending_crawls(
                 )
                 if crawl_id:
                     active_snapshots = active_snapshots.filter(crawl_id=crawl_id)
-                # New submissions newest-first so they show progress before old
-                # backlog (policy above _first_due_id). Keep this pass order in
-                # sync with _higher_priority_crawl_waiting.
+                shared = daemon and not crawl_id and uses_crawl_claims()
+                preferred = _preferred_crawl_id(active_snapshots) if shared and (has_due_snapshots or has_due_crawls) else None
                 if has_due_snapshots and _run_due_snapshot_id(
-                    _next_queued_crawl_snapshot_id(active_snapshots, scoped=crawl_id is not None),
+                    _next_queued_crawl_snapshot_id(active_snapshots, scoped=crawl_id is not None, preferred=preferred),
                     lock_seconds=60,
                     interactive_interrupts=interactive_interrupts,
                     wait_for_resources=not daemon,
@@ -3306,8 +3324,7 @@ def run_pending_crawls(
                 ):
                     continue
 
-                # Same newest-first admission for queued crawls that have no due
-                # snapshot yet (policy above _first_due_id).
+                # Honor the same choice when the crawl still needs parsing.
                 if has_due_crawls and _run_due_crawl_status(
                     Crawl.StatusChoices.QUEUED,
                     crawl_id=crawl_id,
@@ -3315,6 +3332,7 @@ def run_pending_crawls(
                     interactive_interrupts=interactive_interrupts,
                     wait_for_resources=not daemon,
                     newest_first=True,
+                    preferred=preferred,
                     foreground_runner_command=foreground_runner_command,
                 ):
                     continue
