@@ -1,0 +1,19 @@
+publicsite/assets/home/style.css
+  s_f78eac51bc2e33::t_8a3efa78b5c13f 252,301-307
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "7c73eebb6f259ccf71e827087d653bea4f0f860f",
+  "prompts": {},
+  "sessions": {
+    "s_f78eac51bc2e33": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a7db-1f93-7eb3-a728-4ae5951ea8fc",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
