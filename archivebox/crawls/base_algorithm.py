@@ -104,7 +104,7 @@ def snapshot_admission(config, iface=None):
 def ready_snapshots(pending, busy, algorithm, slots, admit, crawl_id):
     from datetime import datetime, UTC
     from django.utils import timezone
-    from archivebox.core.domain_grouping import domain_label_from_key
+    from archivebox.core.domain_grouping import domain_authority_from_key, domain_label_from_key
     from archivebox.misc.db import uses_crawl_claims
 
     # A rate limit applies to a site, not a crawl. If a whole window is
@@ -118,7 +118,7 @@ def ready_snapshots(pending, busy, algorithm, slots, admit, crawl_id):
         remaining = pending.exclude(reversed_domain__in=blocked_hosts) if blocked_hosts else pending
         candidates = list(algorithm.pending_snapshots(remaining, busy, limit))
         for pk, key in candidates:
-            due = admit(domain_label_from_key(key), now) if key else None
+            due = admit(domain_label_from_key(key), now, authority=domain_authority_from_key(key)) if key else None
             if due:
                 blocked[pk] = due
                 blocked_hosts.add(key)

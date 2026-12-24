@@ -231,3 +231,50 @@ def test_only_retry_hints_set_server_deadline(crawl):
     result.retry_at = RETRY_AT_MAX
     result.save(update_fields=["output_json", "retry_at"])
     assert usage() == (1, 0)
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("algorithm", ["urls-one-by-one", "urls-all-at-once"])
+def test_retry_after_only_blocks_responding_host(crawl, algorithm):
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from archivebox.core.models import ArchiveResult, Snapshot
+    from archivebox.machine.models import Process
+    from archivebox.workers.runner import CrawlRunner
+
+    now = timezone.now()
+    deadline = now + timedelta(days=1)
+    original = Snapshot.objects.create(crawl=crawl, url="https://maps.cern.ch/", retry_at=deadline)
+    ArchiveResult.objects.create(
+        snapshot=original,
+        process=Process.current(),
+        plugin="chrome",
+        hook_name="chrome_navigate",
+        status="failed",
+        start_ts=now,
+        retry_at=deadline,
+        output_json={"status": 503, "retry_at": deadline.isoformat()},
+    )
+    blocked = Snapshot.objects.create(crawl=crawl, url="https://maps.cern.ch/map", retry_at=now)
+    sibling = Snapshot.objects.create(crawl=crawl, url="https://home.cern.ch/", retry_at=now)
+    runner = CrawlRunner(crawl, config_overrides={"CRAWL_ALGORITHM": algorithm})
+    try:
+        runner.load_run_state()
+        assert runner.admit_snapshot
+        # Wait for the background sample containing this response before
+        # testing admission. Earlier batches can predate this crawl.
+        until = time.monotonic() + 10
+        while time.monotonic() < until:
+            if runner.admit_snapshot("cern.ch", time.time(), authority="maps.cern.ch") == deadline.timestamp():
+                break
+            time.sleep(0.1)
+        else:
+            pytest.fail("Admission did not honor the server deadline")
+        assert runner.pending_snapshot_ids([], 2) == [sibling.pk]
+        assert runner.pending_snapshot_ids([sibling.pk], 1) == []
+        blocked.refresh_from_db()
+        assert blocked.retry_at == deadline
+    finally:
+        asyncio.run(runner.bus.destroy(clear=False))

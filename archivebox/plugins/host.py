@@ -716,7 +716,7 @@ class ArchiveBoxHost:
         from django.db.models import Count, Min, Max, Q
         from django.utils import timezone
         from archivebox.config.common import normalize_runtime_config
-        from archivebox.core.domain_grouping import domain_label_from_key
+        from archivebox.core.domain_grouping import domain_authority_from_key, domain_label_from_key
         from archivebox.core.models import ArchiveResult
         from archivebox.plugins.discovery import current_process_attributes, plugin_operation
 
@@ -764,6 +764,7 @@ class ArchiveBoxHost:
                 first.timestamp() if first else now.timestamp(),
                 until.timestamp() if until else 0,
                 *persona,
+                domain_authority_from_key(key) if until else None,
             )
             for ip, key, *persona, count, first, until in rows
             if key
