@@ -1784,19 +1784,25 @@ assert snapshot.seal()
 from archivebox.core.models import ArchiveResult
 from archivebox.storage.workers import prepare_rerun
 from django.utils import timezone
+import subprocess, sys
 snapshot = Snapshot.objects.get()
 entry = File.objects.get(path__endswith="/title/title.txt")
 prepare_rerun(snapshot)
 started = timezone.now()
 path = Path(entry.path.path)
-path.write_text(snapshot.url.upper())
+# Like a plugin, write in a child process. An immediate in-process rewrite
+# can receive a filesystem ctime earlier than the hook's start timestamp.
+subprocess.run([sys.executable, "-c", "from pathlib import Path; import sys; Path(sys.argv[1]).write_text(sys.argv[2])",
+    str(path), snapshot.url.upper()], check=True)
+assert started.timestamp() <= path.stat().st_ctime_ns / 1e9, (started, path.stat().st_ctime_ns)
 ArchiveResult.objects.create(snapshot=snapshot, plugin="title", status="succeeded", start_ts=started,
     end_ts=timezone.now(), output_files={"title.txt": {"size": path.stat().st_size}})
 upload("snapshot", snapshot.pk)
 assert (bucket / entry.path.name).read_text() == snapshot.url.upper()
 """
     )
-    run_archivebox_cmd(["manage", "shell", "-c", rerun], cwd=nodes[1][0], env=nodes[1][1], check=True)
+    result = run_archivebox_cmd(["manage", "shell", "-c", rerun], cwd=nodes[1][0], env=nodes[1][1])
+    assert result.returncode == 0, result.stderr
     refresh = (
         common
         + """
