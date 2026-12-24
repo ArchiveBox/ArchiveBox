@@ -13,17 +13,10 @@
 {% else %}
     <div class="module{% if cl.has_filters %} filtered{% endif %}" id="changelist">
 {% endif %}
-  {% if cl.opts.model_name == "snapshot" and not cl.snapshot_is_grid_view and not cl.snapshot_view_plugin %}
+  {% if cl.opts.model_name == "crawl" and perms.crawls.change_crawl or cl.opts.model_name == "folder" and perms.core.change_folder or cl.opts.model_name == "snapshot" and perms.core.change_snapshot and not cl.snapshot_is_grid_view and not cl.snapshot_view_plugin %}
     {# One inert menu also covers rows added by streamed search. #}
     <template data-snapshot-permissions-menu>
-      <span class="snapshot-permissions-menu" role="menu" data-snapshot-permissions-menu>
-        {% for value, label, icon in cl.model_admin.snapshot_permissions_choices %}
-          <button type="button" class="snapshot-permissions-menu-item" data-permissions="{{ value }}" role="menuitemradio" aria-checked="false">
-            <span class="snapshot-permissions-icon" aria-hidden="true">{{ icon }}</span>
-            <span>{{ label }}</span>
-          </button>
-        {% endfor %}
-      </span>
+      {% include "admin/share.html" %}
     </template>
   {% endif %}
   <div class="changelist-form-container">
@@ -37,7 +30,12 @@
       {% endif %}
 
       {% partialdef changelist_results %}
-      {% if action_form and actions_on_top and cl.show_admin_actions %}{% admin_actions %}{% endif %}
+      {% if action_form and actions_on_top and cl.show_admin_actions %}
+        {% admin_actions %}
+      {% elif not action_form and cl.opts.model_name == "snapshot" and not embedded_changelist %}
+        {# Django omits the action form for view-only staff. The mobile filter menu still needs the count. #}
+        <div class="actions actions-top"><div class="actions-left">{% include "admin/action_summary.html" %}</div></div>
+      {% endif %}
       {% if cl.opts.model_name == "snapshot" and not embedded_changelist and not cl.defer_viewer %}<span id="snapshot-library-toolbar-ready" class="snapshot-library-toolbar-ready" hidden></span>{% endif %}
       {% if cl.opts.model_name == "snapshot" and not embedded_changelist and not cl.result_count and not cl.show_search_index_hint and not cl.snapshot_view_plugin %}
         <div class="results library-empty"><h2>No snapshots here yet</h2><p>Adjust your search or <a href="{{ cl.clear_all_filters_qs }}">clear filters</a>.</p><a href="{% url 'admin:core_snapshot_changelist' %}">Browse all snapshots →</a></div>

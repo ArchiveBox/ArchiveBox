@@ -93,10 +93,14 @@ def preview_objects(rule):
     try:
         with preview_query_budget("default", 100):
             for match in matching_objects(rule, model._default_manager.all(), RuleQuery(), chunk_size=5):
+                # Keep the first cursor batch for the preview even if compiling
+                # the rule used the budget. SQL still has its own deadline.
+                if count >= 5 and monotonic() >= deadline:
+                    break
                 count += 1
                 if count <= 5:
                     matches.append(match)
-                if count >= BATCH_SIZE or monotonic() >= deadline:
+                if count >= BATCH_SIZE:
                     break
             else:
                 complete = True

@@ -1,5 +1,5 @@
 {% extends "admin/base_site.html" %}
-{% load i18n static allauth account socialaccount %}
+{% load i18n static allauth account socialaccount core_tags %}
 
 {% block title %}{% trans "Log in" %}{% endblock %}
 
@@ -64,6 +64,10 @@
 {% endif %}
 
 <nav class="auth-links" aria-label="{% trans 'Account help' %}">
+  {% password_signup_enabled request as signup_enabled %}
+  {% if signup_enabled and signup_url %}
+  <a href="{{ signup_url }}">{% trans "Create an account" %}</a>
+  {% endif %}
   {% if request.archivebox_config.EMAIL_HOST %}
   <a href="{% url 'account_reset_password' %}">{% trans "Forgot your password?" %}</a>
   {% else %}

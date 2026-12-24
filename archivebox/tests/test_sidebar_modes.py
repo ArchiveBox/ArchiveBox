@@ -120,7 +120,9 @@ def test_sidebar_names_are_display_only(admin_client, sidebar_data):
                     results.extend(second.context["object_list"])
             else:
                 results = response.context["cl"].queryset
-                assert response.context["cl"].display_result_count == len(expected)
+                assert response.context["cl"].pagination_pending
+                footer = browser.get(base, params, HTTP_HOST=host, HTTP_X_ARCHIVEBOX_SEARCH_FRAGMENT="pagination")
+                assert footer.status_code == 200 and footer.context["cl"].display_result_count == len(expected)
             assert {obj.pk for obj in results} == {obj.pk for obj in expected}
             assert name not in response.context["sidebar_root_query"]
             assert "ignored" not in html.fromstring(response.content).get_element_by_id("searchbar").get("placeholder", "")
@@ -313,7 +315,29 @@ def test_sidebar_modes_in_browser(live_server, admin_user, browser_runtime, tmp_
         assert tag_delete.evaluate("(button) => button.form.method") == "post"
         assert "tag=" in menu.get_by_role("menuitem", name="CSV", exact=True).get_attribute("href")
         page.screenshot(path=str(evidence / "tag-actions.png"))
-        page.keyboard.press("Escape")
+        menu.get_by_role("menuitem", name="Share", exact=True).click()
+        share = page.get_by_role("dialog", name="Share")
+        expect(share.locator(".share-heading")).to_have_text("Share: Tag python")
+        expect(share.locator(".share-heading use")).to_have_attribute("href", "#library-tag")
+        tag_link = share.get_by_label("Share URL").input_value()
+        trigger = sidebar.get_by_role("button", name="Actions for python", exact=True)
+        page.mouse.move(1, 1)
+        expect(trigger.locator("..")).to_have_css("opacity", "1")
+        anchor = trigger.bounding_box()
+        bubble = share.bounding_box()
+        caret = share.evaluate("el => parseFloat(getComputedStyle(el,'::before').left)")
+        assert bubble["x"] + caret == pytest.approx(anchor["x"] + anchor["width"] / 2, abs=2)
+        assert bubble["y"] == pytest.approx(anchor["y"] + anchor["height"] + 9, abs=2)
+        assert parse_qs(urlsplit(tag_link).query)["tag"] == [str(python_tag_id)]
+        assert tag_link == sidebar.get_by_role("link", name="python", exact=True).evaluate("link => link.href")
+        expect(share.locator(".share-scope")).to_have_text("Only signed in users can see this view")
+        edit_snapshots = share.get_by_role("link", name="Edit individual snapshot permissions")
+        expect(edit_snapshots).to_have_attribute("href", tag_link)
+        expect(share.get_by_label("Owner", exact=True)).to_be_hidden()
+        expect(share.get_by_label("Email address")).to_have_count(0)
+        edit_snapshots.click()
+        expect(page).to_have_url(tag_link)
+        expect(page.locator("#result_list tbody tr")).to_have_count(4)
         page.goto(f"{origin}/admin/core/snapshot/?sidebar=domains")
         expect(sidebar.locator(".library-entry")).to_have_count(9)
         sidebar.get_by_role("button", name="Find a domain", exact=True).click()
@@ -334,6 +358,11 @@ def test_sidebar_modes_in_browser(live_server, admin_user, browser_runtime, tmp_
             "docs.djangoproject.com",
         ]
         page.screenshot(path=str(evidence / "domain-sidebar-children.png"))
+        child_menu.get_by_role("menuitem", name="Share", exact=True).click()
+        expect(share.locator(".share-heading")).to_have_text("Share: Domain docs.djangoproject.com")
+        expect(share.locator(".share-heading circle")).to_have_count(1)
+        domain_link = share.get_by_label("Share URL").input_value()
+        assert parse_qs(urlsplit(domain_link).query)["domain"] == ["docs.djangoproject.com"]
         page.keyboard.press("Escape")
         sidebar.get_by_role("button", name="Collapse djangoproject.com", exact=True).click()
         expect(child).to_be_hidden()

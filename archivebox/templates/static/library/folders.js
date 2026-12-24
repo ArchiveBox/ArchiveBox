@@ -726,6 +726,28 @@ document.addEventListener('DOMContentLoaded', () => {
         [menu.querySelector('[data-entry-delete-tag]'), 'deleteTagUrl'],
         [menu.querySelector('[data-entry-delete-snapshots]'), 'deleteSnapshotsUrl'],
       ];
+      const share = menu.querySelector('[data-sidebar-share]');
+      share?.addEventListener('click', async event => {
+        // The same click must not dismiss the dialog it just opened.
+        event.stopPropagation();
+        // Tags and domains reuse one menu across dynamically loaded rows.
+        // Use its current trigger, never the active search or its result IDs.
+        const row = button.closest('.library-entry, .folder-row');
+        const link = row?.querySelector('a.library-link');
+        if (!link) return;
+        if (share.hasAttribute('data-copy-view')) {
+          const label = share.querySelector('.folder-menu-label');
+          try {
+            await navigator.clipboard.writeText(link.href);
+            label.textContent = 'Copied';
+          } catch {
+            window.prompt('Copy link', link.href);
+          }
+          return;
+        }
+        menu.hidePopover();
+        button.dispatchEvent(new CustomEvent('archivebox:share', {bubbles:true, detail:{share, link}}));
+      });
       const deleteSeparator = menu.querySelector('[data-entry-delete-separator]');
       function activate(trigger) {
         button.setAttribute('aria-expanded', 'false');
@@ -797,7 +819,14 @@ document.addEventListener('DOMContentLoaded', () => {
           if (generation === removalGeneration) removal.querySelector('.folder-menu-label').textContent = 'Could not check folder';
         }
       }
+      // Checking whether a smart folder can be deleted can run its whole
+      // saved search. Do that only when the user chooses removal.
       removal?.addEventListener('click', async event => {
+        if (!removal.dataset.action) {
+          event.preventDefault();
+          await refreshRemoval();
+          return;
+        }
         if (removal.dataset.action === 'snapshots') return;
         event.preventDefault();
         if (removal.dataset.action !== 'folder') return;
@@ -839,7 +868,11 @@ document.addEventListener('DOMContentLoaded', () => {
         button.setAttribute('aria-expanded', String(open));
         button.closest('.library-entry')?.classList.toggle('has-open-menu', open);
         if (open) {
-          refreshRemoval();
+          if (removal) {
+            removal.setAttribute('aria-disabled', 'false');
+            removal.querySelector('.folder-menu-label').textContent = 'Delete…';
+          }
+          if (share?.hasAttribute('data-copy-view')) share.querySelector('.folder-menu-label').textContent = 'Copy link';
           positionMenu();
           menu.setAttribute('data-positioned', '');
           // Keep the first focused item visible when a tall menu is reopened.
@@ -848,6 +881,12 @@ document.addEventListener('DOMContentLoaded', () => {
           window.addEventListener('resize', positionMenu);
           window.addEventListener('scroll', positionMenu, true);
         } else {
+          if (removal) {
+            removal.removeAttribute('href');
+            removal.dataset.action = '';
+            removal.setAttribute('aria-disabled', 'false');
+            removal.querySelector('.folder-menu-label').textContent = 'Delete…';
+          }
           removalGeneration++;
           window.removeEventListener('resize', positionMenu);
           window.removeEventListener('scroll', positionMenu, true);

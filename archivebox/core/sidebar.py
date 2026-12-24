@@ -19,7 +19,7 @@ from archivebox.core.domain_grouping import domain_row_data
 from archivebox.core.exports import normalize_export_query
 from archivebox.core.list_results_util import favicon_results, snapshot_favicon_data
 from archivebox.core.models import Folder, Snapshot, Tag
-from archivebox.core.permissions import public_snapshots_queryset
+from archivebox.core.permissions import discoverable_snapshots_queryset, public_snapshots_queryset, scoped_records
 from archivebox.core.routes_util import build_snapshot_export_urls
 from archivebox.core.sidebar_ranked import ranked_domains_page, ranked_tags_page
 from archivebox.core.tag_colors import tag_color_style
@@ -97,6 +97,8 @@ def sidebar_search_placeholder(request, *, entries=(), folder_tree=None, public=
                 return fallback
             # Full pages already have the folder tree. Toolbar-only search
             # responses do not render that tree and need just the selected row.
+            if folder_tree is None and public:
+                folder_tree = Folder.tree(public=True, request=request)
             if folder_tree is None:
                 name = Folder.objects.filter(pk=value).values_list("name", flat=True).first()
             else:
@@ -109,7 +111,8 @@ def sidebar_search_placeholder(request, *, entries=(), folder_tree=None, public=
                 if name is None and value.isdecimal():
                     tags = Tag.objects.filter(pk=value)
                     if public:
-                        membership = _tag_snapshot_memberships().filter(snapshot__permissions="public")
+                        scope_qs = discoverable_snapshots_queryset(request, Snapshot.objects.all())
+                        membership = _tag_snapshot_memberships().filter(snapshot__in=scope_qs)
                         tags = tags.filter(Exists(membership))
                     name = tags.values_list("name", flat=True).first()
             else:
@@ -197,7 +200,10 @@ def sidebar_page(request, *, mode, public=False, folder_tree=None, adapters=None
             raise ValueError("Cursor does not match this sidebar query")
         cursor = cursor[len(cursor_scope) :]
     entries, folders, next_key = [], [], None
+    member = request.user.is_authenticated and (public or not request.user.is_superuser)
     snapshots = public_snapshots_queryset(Snapshot.objects.all()) if public else Snapshot.objects.all()
+    if member:
+        snapshots = discoverable_snapshots_queryset(request, Snapshot.objects.all()) if public else scoped_records(request.user, snapshots)
     page_key = None
     if not public and mode in ("tags", "domains") and not (term or parent or cursor):
         # Switching scope only changes the selected entry. Reuse the bounded
@@ -237,10 +243,10 @@ def sidebar_page(request, *, mode, public=False, folder_tree=None, adapters=None
             tags = tags.filter(name__icontains=term)
         if sort == "name":
             membership = _tag_snapshot_memberships()
-            if public:
-                membership = membership.filter(snapshot__permissions="public")
+            if public or member:
+                membership = membership.filter(snapshot__in=snapshots) if member else membership.filter(snapshot__permissions="public")
             tags = tags.annotate(has_snapshots=Exists(membership), sort_name=Lower("name")).order_by("sort_name", "pk")
-            if public:
+            if public or member:
                 tags = tags.filter(has_snapshots=True)
             if cursor:
                 tags = tags.filter(Q(sort_name__gt=cursor[0]) | Q(sort_name=cursor[0], pk__gt=cursor[1]))
@@ -249,7 +255,14 @@ def sidebar_page(request, *, mode, public=False, folder_tree=None, adapters=None
                 last = rows[SIDEBAR_PAGE_SIZE - 1]
                 next_key = [last.sort_name, last.pk]
         else:
-            rows, next_key = ranked_tags_page(tags, public=public, sort=sort, cursor=cursor, limit=SIDEBAR_PAGE_SIZE)
+            rows, next_key = ranked_tags_page(
+                tags,
+                public=public,
+                sort=sort,
+                cursor=cursor,
+                limit=SIDEBAR_PAGE_SIZE,
+                scope=snapshots if member else None,
+            )
         for tag in rows[:SIDEBAR_PAGE_SIZE]:
             params = {"sidebar": mode, "tag": tag.pk, "tag_label": tag.name}
             if sort != "count":
@@ -286,6 +299,7 @@ def sidebar_page(request, *, mode, public=False, folder_tree=None, adapters=None
                 sort=sort,
                 cursor=cursor,
                 limit=DOMAIN_SIDEBAR_PAGE_SIZE,
+                member=member,
             )
         ids = snapshots.domain_representative_ids(key for scope, key in choices.values())
         roots = dict(snapshots.filter(pk__in=ids.values()).values_list("pk", "reversed_domain"))
@@ -316,8 +330,12 @@ def sidebar_page(request, *, mode, public=False, folder_tree=None, adapters=None
     else:
         # Reuse a page's already-loaded picker/breadcrumb tree. Standalone
         # admin sidebar requests still fetch only the indexed sibling page.
-        if public and folder_tree is None:
-            folder_tree = Folder.tree(public=True)
+        if folder_tree is None and (public or member):
+            folder_tree = (
+                Folder.tree(public=True, request=request)
+                if public
+                else Folder.tree(folders=scoped_records(request.user, Folder.objects.all()))
+            )
         loaded_by_id = {folder.pk: folder for folder in folder_tree} if folder_tree is not None else None
         if folder_tree is not None:
             candidates = [
@@ -444,7 +462,7 @@ def sidebar_page(request, *, mode, public=False, folder_tree=None, adapters=None
 @require_GET
 def sidebar_view(request, *, public=False):
     if public:
-        if not get_request_config(request).PUBLIC_INDEX:
+        if not request.user.is_authenticated and not get_request_config(request).PUBLIC_INDEX:
             raise PermissionDenied
     elif not request.user.has_perm("core.view_snapshot"):
         raise PermissionDenied

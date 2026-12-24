@@ -348,7 +348,8 @@ def test_unconfigured_superuser_banner_uses_browser_assisted_setup_wizard():
     assert "PUBLIC_SNAPSHOTS" not in html
     assert "PUBLIC_ADD_VIEW" in html
     assert "saved URLs may contain private share tokens or other secrets" in SETUP_WIZARD_JS
-    assert "Anonymous visitors can submit malicious or private/intranet URLs" in SETUP_WIZARD_JS
+    assert "Staff with Add Crawl permission can submit URLs." in SETUP_WIZARD_JS
+    assert "Anonymous submissions" not in SETUP_WIZARD_JS
     assert "PERMISSIONS" in html
     assert "/admin/machine/machine/current/change/" in html
     assert "setup_wizard.css" in html

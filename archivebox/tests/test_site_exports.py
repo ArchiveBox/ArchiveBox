@@ -666,6 +666,45 @@ def test_domain_metadata_export_uses_shared_native_selection(admin_client, saved
     assert not Process.objects.filter(worker_type="site-export").exists()
 
 
+def test_public_site_export_hides_private_metadata(saved_site, tmp_path):
+    from archivebox.core.models import Folder, Snapshot, Tag
+    from archivebox.domains.exports import export_snapshots_to_directory
+
+    snapshot = saved_site[0][0]
+    folder = Folder.objects.create(name="Editorial drafts", permissions="private")
+    Snapshot.objects.filter(pk=snapshot.pk).update(folder=folder, config={"PERMISSIONS": "public"})
+    snapshot.tags.add(Tag.objects.create(name="published"))
+    destination = tmp_path / "public"
+    export_snapshots_to_directory(Snapshot.objects.filter(pk=snapshot.pk), destination=destination, format="html", public_only=True)
+    manifest = (destination / "index.jsonl").read_text()
+    assert snapshot.url in manifest and "published" in manifest
+    for text in [
+        manifest,
+        (destination / snapshot.static_archive_path / "index.jsonl").read_text(),
+        (destination / "index.html").read_text(),
+        (destination / snapshot.static_archive_path / "index.html").read_text(),
+    ]:
+        assert "published" in text and "Editorial drafts" not in text and str(folder.pk) not in text
+
+
+def test_public_site_export_discards_revoked_files(saved_site, tmp_path):
+    from archivebox.core.models import Snapshot
+    from archivebox.domains.exports import export_snapshots_to_directory
+
+    snapshot = saved_site[0][0]
+    selection = Snapshot.objects.filter(pk=snapshot.pk)
+    selection.update(config={"PERMISSIONS": "public"})
+    destination = tmp_path / "revoked"
+
+    def revoke(state):
+        if state.get("bytes") and not state.get("error"):
+            selection.update(config={"PERMISSIONS": "private"})
+
+    with pytest.raises(ValueError, match="selected snapshots changed"):
+        export_snapshots_to_directory(selection, destination=destination, format="html", public_only=True, progress=revoke)
+    assert not destination.exists()
+
+
 def test_archive_digest_tracks_consumed_selection_when_folder_membership_changes(saved_site, tmp_path):
     from archivebox.core.exports import selection_digest
     from archivebox.core.models import Folder, Snapshot

@@ -198,12 +198,19 @@ def test_api_add_and_crawl_store_iri_and_credentials_as_submitted(client, api_he
 
 @pytest.mark.django_db
 def test_web_add_route_keeps_query_string_and_literal_escapes(admin_client, default_persona):
-    from archivebox.machine.models import Machine
+    from lxml.html import fromstring
 
-    Machine.from_json({"config": {"PUBLIC_ADD_VIEW": True}})
+    def save(path):
+        # The GET preserves the incoming URL in the confirmation form.
+        # Only submitting that form should create a new Snapshot.
+        page = admin_client.get(path, HTTP_HOST=ADMIN_HOST)
+        assert page.status_code == 200, page.content.decode()
+        form = fromstring(page.content).forms[0]
+        return admin_client.post(form.action, {**dict(form.form_values()), "save_as": "anonymous"}, HTTP_HOST=ADMIN_HOST)
+
     Persona.get_or_create_named("Anonymous", defaults={"config": {"PERMISSIONS": "public"}})
     # Browsers send the target percent-encoded; Django decodes the path once.
-    response = admin_client.get("/web/https://example.com/neu?x=%C3%BC&y=a%26b", HTTP_HOST=ADMIN_HOST)
+    response = save("/web/https://example.com/neu?x=%C3%BC&y=a%26b")
     assert response.status_code == 302, response.content.decode()
     snapshot = Snapshot.objects.get()
     assert snapshot.url == "https://example.com/neu?x=ü&y=a%26b"
@@ -215,7 +222,7 @@ def test_web_add_route_keeps_query_string_and_literal_escapes(admin_client, defa
     assert Snapshot.objects.count() == 1
 
     # %2520 is a literal "%20" in the target URL, not a second encoding layer.
-    admin_client.get("/web/https://example.com/pfad/a%2520b", HTTP_HOST=ADMIN_HOST)
+    assert save("/web/https://example.com/pfad/a%2520b").status_code == 302
     assert Snapshot.objects.filter(url="https://example.com/pfad/a%20b").exists()
 
 

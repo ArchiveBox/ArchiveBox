@@ -48,7 +48,7 @@ def persona_entries_page(request, *, term, parent, cursor, limit):
     sort = _sidebar_sort(request)
     order = ("sort_name", "pk")
     if sort != "name":
-        personas = annotate_snapshot_metric(personas, "persona", sort)
+        personas = annotate_snapshot_metric(personas, "persona", sort, user=request.user)
         order = ("-sort_metric", *order)
     personas = personas.order_by(*order)
     selected_id = _selected_persona(request) if not term and limit > 1 else None

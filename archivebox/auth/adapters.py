@@ -14,12 +14,12 @@ class ArchiveBoxAccountAdapter(DefaultAccountAdapter):
         return is_allowed_archivebox_redirect_url(url, request=self.request)
 
     def new_user(self, request):
-        # New SSO accounts are administrators. Existing-account login/linking
-        # never changes permissions; local signup is disabled.
+        # Registration controls activation. Only an administrator assigns
+        # privileges. Linking a provider leaves the existing account alone.
         user = cast(User, super().new_user(request))
         config = settings.CONFIG
         user.is_active = config.REGISTRATION_MODE != "approval"
-        user.is_staff = user.is_superuser = True
+        user.is_staff = user.is_superuser = False
         return user
 
 

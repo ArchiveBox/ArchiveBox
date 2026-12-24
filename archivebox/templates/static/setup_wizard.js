@@ -214,7 +214,7 @@
   }
 
   function updatePreview() {
-    section('permissions').dataset.status = publicAddInput.checked || permissionsInput.value !== 'private' ? 'warning' : 'ready';
+    section('permissions').dataset.status = permissionsInput.value !== 'private' ? 'warning' : 'ready';
     var parsed;
     try {
       parsed = new URL(baseUrlInput.value.trim());
@@ -279,9 +279,9 @@
       admin: controlPlaneEnabled ? 'Admin login required' : 'Disabled in this mode',
       api: controlPlaneEnabled ? 'Available; access-controlled' : 'Disabled in this mode',
       index: publicIndex ? 'Anonymous index enabled' : 'Sign-in required',
-      snapshot: permission === 'private' ? (controlPlaneEnabled ? 'Admin only by default' : 'Private content unavailable') : (permission === 'unlisted' ? 'Anyone with URL' : 'Anonymous and listed'),
-      save: controlPlaneEnabled ? (publicAddInput.checked ? 'Anonymous submissions' : 'Admin only') : 'Submissions disabled',
-      last: permission === 'private' ? (controlPlaneEnabled ? 'Admin only by default' : 'Private content unavailable') : 'Anonymous direct access',
+      snapshot: permission === 'private' ? (controlPlaneEnabled ? 'Owner and recipients' : 'Private content unavailable') : (permission === 'unlisted' ? 'Anyone with URL' : 'Anonymous and listed'),
+      save: controlPlaneEnabled ? (publicAddInput.checked ? 'Staff sign-in' : 'Staff only') : 'Submissions disabled',
+      last: permission === 'private' ? (controlPlaneEnabled ? 'Owner and recipients' : 'Private content unavailable') : 'Anonymous direct access',
     };
     document.getElementById('archivebox-preview-admin-status').textContent = '⏳ Testing · ' + routeSemantics.admin;
     document.getElementById('archivebox-preview-api-status').textContent = '⏳ Testing · ' + routeSemantics.api;
@@ -316,10 +316,10 @@
     }
     risks.push(!controlPlaneEnabled
       ? '✅ URL submission and other state-changing requests are disabled for everyone in this replay-only mode.'
-      : (publicAddInput.checked ? '⚠️ Anonymous visitors can submit malicious or private/intranet URLs. A filtering or per-crawl configuration bypass could expose internal content or threaten the server.' : '✅ Only signed-in admins can submit new URLs.'));
+      : '✅ Staff with Add Crawl permission can submit URLs.');
     risks.push(permission === 'public'
       ? '⚠️ New snapshots are listed and readable anonymously. Replayed pages, metadata, headers, cookies, PII, and API keys captured in an archive may become public.'
-      : (permission === 'unlisted' ? '⚠️ New snapshots are hidden from listings but remain readable by anyone who discovers or receives their URL.' : (controlPlaneEnabled ? '✅ New snapshots require an authenticated ArchiveBox admin by default.' : '⚠️ Private snapshots cannot be viewed while the replay-only mode disables authentication.')));
+      : (permission === 'unlisted' ? '⚠️ New snapshots are hidden from listings but remain readable by anyone who discovers or receives their URL.' : (controlPlaneEnabled ? '✅ Owners choose who can open private snapshots.' : '⚠️ Private snapshots cannot be viewed while the replay-only mode disables authentication.')));
     document.getElementById('archivebox-setup-risks').innerHTML = risks.map(function(risk) { return '<li>' + risk + '</li>'; }).join('');
 
     currentPreview = {

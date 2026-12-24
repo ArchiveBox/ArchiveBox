@@ -1492,11 +1492,11 @@ def test_responsive_header_and_expanded_stack_scroll_with_page(
         assert page.locator(".status-count-success").evaluate("e => getComputedStyle(e).backgroundColor") == "rgb(172, 212, 182)"
         assert page.locator(".status-count-failed").evaluate("e => getComputedStyle(e).backgroundColor") == "rgb(181, 42, 66)"
         assert actions.locator(".header-download-size").inner_text() == expected_size
-        assert actions.locator(".header-url-action").count() == 4
+        assert actions.locator(".header-url-edit").count() == 0
+        assert actions.locator(".header-url-action").count() == 3
         assert actions.locator(".header-url-action").evaluate_all("nodes => nodes.map(e => e.getAttribute('aria-label'))") == [
             "Public",
             "Search Archive.org",
-            "Edit snapshot",
             "Download snapshot ZIP",
         ]
         assert actions.locator(".header-permission svg").count() == 1
@@ -1645,10 +1645,11 @@ def test_responsive_header_and_expanded_stack_scroll_with_page(
             )
             assert bounds["bottom"] <= bounds["pageHeight"] + 1, bounds
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-            # Return to the stack before clicking its small close button. Auto-scrolling
-            # it from the preview while its iframe resizes can move it under the pointer.
-            article.scroll_into_view_if_needed()
-            page.get_by_role("button", name="Collapse stack", exact=True).click()
+            # Anchor the actual button away from the viewport edge. The preview
+            # iframe can resize between scrolling the article and pressing close.
+            close = page.get_by_role("button", name="Collapse stack", exact=True)
+            close.evaluate("e => e.scrollIntoView({block: 'center', behavior: 'instant'})")
+            close.click()
             assert article.get_attribute("aria-expanded") == "false", width
 
         # Keep the populated tray open while rotating a phone and resizing into

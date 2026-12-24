@@ -1,6 +1,6 @@
 # ci-runner: hosted
 # Mailpit needs Docker, which is unavailable on the stock NAS runners.
-"""Recover an admin account through the reset link delivered over SMTP."""
+"""Exercise password resets and private sharing through delivered SMTP links."""
 
 import secrets
 import subprocess
@@ -76,7 +76,7 @@ def test_password_reset_from_machine_settings(initialized_archive, browser_runti
         if allauth:
             expect(page.locator(".errorlist.nonfield")).to_contain_text("The username and/or password you specified are not correct.")
         else:
-            expect(page.locator(".errornote")).to_contain_text("Please enter the correct username and password")
+            expect(page.locator(".errornote")).to_contain_text("Please enter a correct username and password.")
 
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
@@ -217,3 +217,327 @@ def test_password_reset_from_machine_settings(initialized_archive, browser_runti
             browser.close()
         finally:
             stop_archivebox_process(server)
+
+
+def test_email_sharing_without_allauth(initialized_archive, mailpit):
+    from archivebox.tests.conftest import run_archivebox_cmd
+
+    port, password, inbox = mailpit
+    env = {
+        "ALLAUTH_ENABLED": "False",
+        "EMAIL_HOST": "127.0.0.1",
+        "EMAIL_PORT": str(port),
+        "EMAIL_HOST_USER": "archivebox",
+        "EMAIL_HOST_PASSWORD": password,
+        "EMAIL_USE_TLS": "False",
+        "BASE_URL": "http://testserver",
+        "SERVER_SECURITY_MODE": "safe-onedomain-nojsreplay",
+    }
+    script = """
+from urllib.parse import urlsplit
+import requests
+from lxml.html import fromstring
+from django.contrib.auth.models import User
+from django.test import Client
+from archivebox.core.models import Snapshot, ShareInvitation
+from archivebox.crawls.models import Crawl
+
+owner = User.objects.create_superuser('archivist', password='library-access-497')
+staff = Client()
+assert staff.login(username=owner.username, password='library-access-497')
+url = 'https://www.archives.gov/research'
+crawl = Crawl.objects.create(urls=url, created_by=owner)
+paper = Snapshot.objects.create(crawl=crawl, url=url, title='Research & <Collections>', config={'PERMISSIONS': 'private'})
+endpoint = f'/admin/core/snapshot/{paper.pk}/set-permissions/'
+assert b'data-send-email' in staff.get('/admin/core/snapshot/').content
+
+def send(email):
+    result = staff.post(endpoint, {'email':email})
+    assert result.status_code == 200, result.content
+    api = INBOX + '/api/v1/'
+    message = next(m for m in requests.get(api+'messages').json()['messages'] if m['To'][0]['Address'] == email)
+    assert message['MessageID'].endswith('@testserver'), message['MessageID']
+    delivered = requests.get(api+'message/'+message['ID']).json()
+    link = delivered['Text'].strip().splitlines()[-1]
+    content = fromstring(delivered['HTML'])
+    assert paper.title in content.text_content() and paper.title in delivered['Text']
+    assert content.xpath('//a/@href') == [link]
+    assert ('Accept invitation' if result.json()['invitation'] else 'View snapshot') in content.text_content()
+    assert urlsplit(link).netloc == 'testserver'
+    return urlsplit(link).path, result.json()['invitation']
+
+guest = Client()
+path, invitation = send('leah@history.example.org')
+assert invitation and guest.get(path).status_code == 200
+assert staff.post(endpoint, {'cancel_invitation': invitation}).status_code == 200
+assert guest.get(path).status_code == 404
+email = 'nora@history.example.org'
+path, invitation = send(email)
+assert b'Create your account' in guest.get(path).content
+assert not paper.shared_with.exists()
+credentials = {'username':'nora','password1':'researcher-L3af-928', 'password2':'researcher-L3af-928'}
+assert guest.post(path, credentials).status_code == 302
+user = User.objects.get(email=email)
+assert user.is_active and not user.is_staff and paper.shared_with.get() == user
+assert guest.get(path).status_code == 404
+assert guest.login(username='nora', password=credentials['password1'])
+assert guest.get('/admin/core/snapshot/').status_code == 302
+assert str(paper.pk) in guest.get('/public/').content.decode()
+assert staff.post(endpoint, {'permissions':'unlisted'}).status_code == 200
+assert not ShareInvitation.objects.exists()
+path, invitation = send('elena@history.example.org')
+assert invitation is None and str(paper.pk) in path, path
+assert Client().get(path, follow=True).status_code == 200
+""".replace("INBOX", repr(inbox))
+    result = run_archivebox_cmd(["manage", "shell", "-c", script], cwd=initialized_archive, env=env, default_cli_env=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize(
+    "model,scenario",
+    [("snapshot", "signup"), ("snapshot", "login"), ("folder", "signup"), ("folder", "login"), ("folder", "revoke")],
+)
+@pytest.mark.parametrize("mode", ["auto", "safe-onedomain-nojsreplay"])
+def test_private_email_invitation(live_server, browser_runtime, admin_user, settings, mailpit, model, scenario, mode):
+    from urllib.parse import parse_qs, urlsplit
+
+    import requests
+    from django.contrib.auth import get_user_model
+
+    from archivebox.config.common import get_config
+    from archivebox.core.models import Folder, Snapshot
+    from archivebox.crawls.models import Crawl
+    from archivebox.tests.conftest import set_machine_config
+    from archivebox.tests.test_snapshot_output_stacks import IMAGE_FIXTURE, save_response_image
+
+    port, password, inbox = mailpit
+    server_port = urlsplit(live_server.url).port
+    base = f"http://archivebox.localhost:{server_port}" if mode == "auto" else live_server.url
+    admin = f"http://admin.archivebox.localhost:{server_port}" if mode == "auto" else base
+    overrides = {"BASE_URL": base, "SERVER_SECURITY_MODE": mode}
+    settings.CONFIG = get_config(overrides=overrides)
+    set_machine_config(
+        **overrides,
+        EMAIL_HOST="127.0.0.1",
+        EMAIL_PORT=port,
+        EMAIL_HOST_USER="archivebox",
+        EMAIL_HOST_PASSWORD=password,
+        EMAIL_USE_TLS=False,
+    )
+    email = "leah@history.example.org"
+    guest_password = secrets.token_urlsafe(20)
+    if scenario == "login":
+        get_user_model().objects.create_user(username="leah", email=email, password=guest_password)
+    folder = (
+        Folder.objects.create(name="Smithsonian collections", created_by=admin_user, permissions="private") if model == "folder" else None
+    )
+    url = "https://www.si.edu/"
+    crawl = Crawl.objects.create(urls=url, created_by=admin_user)
+    snapshot = Snapshot.objects.create(
+        crawl=crawl,
+        folder=folder,
+        url=url,
+        title="Smithsonian Institution",
+        config={"PERMISSIONS": "private"},
+        status=Snapshot.StatusChoices.SEALED,
+    )
+    save_response_image(snapshot)
+    record = folder or snapshot
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
+        page = browser.new_context(base_url=admin, viewport={"width": 390, "height": 844}).new_page()
+        page.goto("/admin/login/")
+        page.locator("#id_username").fill(admin_user.username)
+        page.locator("#id_password").fill("testpassword")
+        page.locator('input[type="submit"]').click()
+
+        requests_seen = []
+        page.on("request", lambda request: requests_seen.append(request.url))
+
+        def open_share():
+            if folder and scenario != "revoke":
+                page.set_viewport_size({"width": 1280, "height": 900})
+                page.goto("/admin/core/snapshot/")
+                sidebar = page.locator("#folder-sidebar")
+                sidebar.get_by_role("link", name=folder.name, exact=True).hover()
+                sidebar.get_by_role("button", name=f"Actions for {folder.name}", exact=True).click()
+                sidebar.get_by_role("menuitem", name="Share", exact=True).click()
+            else:
+                page.goto(f"/admin/core/{record._meta.model_name}/")
+                row = page.locator("tbody tr").filter(has_text=folder.name if folder else snapshot.title)
+                row.locator(".snapshot-permissions-button:visible, .snapshot-row-permission:visible").first.click()
+
+        open_share()
+        add_person = page.get_by_role("combobox", name="Add person")
+        address = page.get_by_label("Email address")
+        expect(add_person).to_be_visible()
+        dialog = page.get_by_role("dialog", name="Share")
+        edit_snapshots = dialog.get_by_role("link", name="Edit individual snapshot permissions")
+        expect(dialog.locator(".share-scope")).to_have_count(0)
+        expect(dialog.get_by_label("Owner", exact=True)).to_have_value(str(admin_user.pk))
+        if folder:
+            expect(dialog.locator(".share-heading")).to_have_text(f"Share: Folder {folder.name}")
+            assert parse_qs(urlsplit(edit_snapshots.get_attribute("href")).query)["folder"] == [str(folder.pk)]
+        else:
+            expect(edit_snapshots).to_have_count(0)
+        expect(address).to_be_hidden()
+        add_person.select_option(label="Email…")
+        expect(address).to_be_focused()
+        page.get_by_role("button", name="Cancel email").click()
+        expect(address).to_be_hidden()
+        expect(add_person).to_be_focused()
+        add_person.select_option(label="Email…")
+        address.fill(email)
+        # Sharing must never run a potentially expensive check for an empty folder.
+        assert not any("intent=empty_only" in url for url in requests_seen)
+        if folder:
+            copied = page.get_by_label("Share URL").input_value(timeout=3000)
+            expect(page.get_by_role("button", name="Copy link", exact=True)).to_be_visible()
+            staff = page.context.new_page()
+            staff.goto(copied)
+            assert parse_qs(urlsplit(staff.url).query)["folder"] == [str(folder.pk)]
+            expect(staff.locator("#result_list")).to_contain_text(snapshot.title)
+            staff.close()
+        page.get_by_role("button", name="Invite", exact=True).click()
+        expect(page.get_by_text("Invitation sent")).to_be_visible()
+        expect(address).to_be_hidden()
+        expect(add_person).to_be_visible()
+        api = inbox + "/api/v1/"
+        (message,) = requests.get(api + "messages").json()["messages"]
+        assert message["To"][0]["Address"] == email
+        delivered = requests.get(api + "message/" + message["ID"]).json()
+        link = delivered["Text"].strip().splitlines()[-1]
+        visitor = browser.new_context().new_page()
+        visitor.goto(inbox + "/view/" + message["ID"] + ".html")
+        expect(visitor.get_by_role("heading")).to_have_text(folder.name if folder else snapshot.title)
+        expect(visitor.get_by_text(email, exact=True)).to_be_visible()
+        expect(visitor.get_by_text("…", exact=True)).to_have_count(0)
+        assert "…" not in delivered["Text"].splitlines()
+        action = visitor.get_by_role("link", name="Accept invitation")
+        expect(action).to_have_attribute("href", link)
+        action.click()
+        if scenario == "revoke":
+            expect(visitor.get_by_role("heading", name="Create your account")).to_be_visible()
+            revoke = page.get_by_role("button", name=f"Revoke invitation for {email}")
+            revoke.click()
+            expect(revoke).to_have_count(0)
+            assert visitor.reload().status == 404
+        else:
+            if scenario == "signup":
+                visitor.locator('[name="username"]').fill("leah")
+                visitor.locator('[name="password1"]').fill(guest_password)
+                visitor.locator('[name="password2"]').fill(guest_password)
+                visitor.get_by_role("button", name="Sign up").click()
+            visitor.locator('[name="username"]').fill("leah")
+            visitor.locator('[name="password"]').fill(guest_password)
+            visitor.locator('[name="password"]').press("Enter")
+            if scenario == "login":
+                visitor.get_by_role("button", name="Accept invitation").click()
+            if folder:
+                # A folder invitation lands in the selected folder. The recipient
+                # has no direct grant on the capture and must open it from the list.
+                folder_url = f"{admin}/public/?folder={folder.pk}"
+                expect(visitor).to_have_url(folder_url)
+                # A copied link can be used from another browser after signing in.
+                # Only the email invitation added the grant.
+                second = browser.new_page()
+                second.goto(copied)
+                second.locator('[name="username"]').fill("leah")
+                second.locator('[name="password"]').fill(guest_password)
+                second.locator('[name="password"]').press("Enter")
+                expect(second).to_have_url(folder_url)
+                expect(second.get_by_text(snapshot.title, exact=True).first).to_be_visible()
+                visitor.get_by_text(snapshot.title, exact=True).first.click()
+            expect(visitor.locator(".header-url-text")).to_have_attribute("href", url)
+            expect(visitor.locator(".header-url-edit")).to_have_count(0)
+            # The viewer and its stored output are separate authorized requests.
+            image = visitor.locator('a[href$="/responses/all/example.png"]').first.get_attribute("href")
+            probe = visitor.context.new_page()
+            response = probe.goto(image)
+            assert response.status == 200 and response.body() == IMAGE_FIXTURE.read_bytes()
+            assert probe.goto(link).status == 404
+            open_share()
+            access = page.get_by_label("Access for leah")
+            access.select_option("remove")
+            expect(access).to_have_count(0)
+            assert visitor.reload().status == 404
+            assert probe.goto(image).status == 404
+            if folder:
+                assert probe.goto(folder_url).status == 404
+                assert second.goto(copied).status == 404
+        browser.close()
+    assert not record.shared_with.exists()
+    assert not snapshot.shared_with.exists()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_folder_email_preview(admin_client, admin_user, mailpit):
+    import shutil
+    import requests
+    from lxml.html import fromstring
+
+    from archivebox.core.models import ArchiveResult, Folder, Snapshot
+    from archivebox.crawls.models import Crawl
+    from archivebox.tests.conftest import ADMIN_TEST_HOST, set_machine_config
+    from archivebox.tests.test_snapshot_output_stacks import IMAGE_FIXTURE
+
+    port, password, inbox = mailpit
+    set_machine_config(
+        EMAIL_HOST="127.0.0.1",
+        EMAIL_PORT=port,
+        EMAIL_HOST_USER="archivebox",
+        EMAIL_HOST_PASSWORD=password,
+        EMAIL_USE_TLS=False,
+    )
+    folder = Folder.objects.create(name="Museum collections", created_by=admin_user)
+    crawl = Crawl.objects.create(urls="https://www.si.edu/", created_by=admin_user)
+    for title in ["Collections", "Museums", "Research", "Exhibitions", "Private"]:
+        snapshot = Snapshot.objects.create(
+            crawl=crawl,
+            folder=folder,
+            title=title,
+            url=f"https://www.si.edu/{title.lower()}",
+            config={"PERMISSIONS": "private" if title == "Private" else "public"},
+        )
+        if title == "Exhibitions":
+            for plugin in ("screenshot", "favicon"):
+                filename = f"{plugin}.png"
+                path = snapshot.output_dir / plugin / filename
+                path.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(IMAGE_FIXTURE, path)
+                ArchiveResult.objects.create(
+                    snapshot=snapshot,
+                    plugin=plugin,
+                    status=ArchiveResult.StatusChoices.SUCCEEDED,
+                    output_str=filename,
+                    output_files={filename: {"size": path.stat().st_size, "mimetype": "image/png"}},
+                    output_size=path.stat().st_size,
+                )
+    smart = Folder.objects.create(
+        name="Smithsonian",
+        created_by=admin_user,
+        permissions="private",
+        rules={"field": "url", "lookup": "icontains", "value": "si.edu"},
+    )
+    for item in (folder, smart):
+        result = admin_client.post(
+            f"/admin/core/folder/{item.pk}/set-permissions/",
+            {"email": "jordan@example.org"},
+            HTTP_HOST=ADMIN_TEST_HOST,
+        )
+        assert result.status_code == 200, result.content
+        api = inbox + "/api/v1/"
+        latest = requests.get(api + "messages").json()["messages"][0]
+        message = requests.get(api + "message/" + latest["ID"]).json()
+        html = fromstring(message["HTML"])
+        for body in [html.text_content(), message["Text"]]:
+            assert "4 snapshots" in body
+            assert body.index("Exhibitions") < body.index("Research") < body.index("Museums")
+            assert "https://www.si.edu/exhibitions" in body
+            assert "https://www.si.edu/private" not in body and "https://www.si.edu/collections" not in body
+        sources = html.xpath("//img/@src")
+        assert len(sources) == 2 and all(src.startswith("cid:") for src in sources)
+        assert len(message["Inline"]) == 2
+        assert html.xpath('//div[normalize-space(.)="…"]') and "…" in message["Text"].splitlines()

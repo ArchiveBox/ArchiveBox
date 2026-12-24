@@ -116,7 +116,9 @@ def test_url_rule_composer_uses_crawl_filter_semantics(initialized_archive):
                 "manage",
                 "shell",
                 "-c",
-                "from django.contrib.auth import get_user_model; get_user_model().objects.create_user(username='rules-staff', password='rules-password', is_staff=True)",
+                "from django.contrib.auth.models import User, Permission; "
+                "user = User.objects.create_user(username='rules-staff', password='rules-password', is_staff=True); "
+                "user.user_permissions.add(Permission.objects.get(content_type__app_label='crawls', codename='add_crawl'))",
             ],
             cwd=root,
             timeout=60,
@@ -131,6 +133,7 @@ def test_url_rule_composer_uses_crawl_filter_semantics(initialized_archive):
         )
         assert logged_in.status_code == 302
         staff_page = anonymous.get(f"http://127.0.0.1:{port}/add/", headers={"Host": host}, timeout=10)
+        assert staff_page.status_code == 200
         staff_csrf = re.search(r'name="csrfmiddlewaretoken" value="([^"]+)"', staff_page.text).group(1)
         forbidden = anonymous.post(
             endpoint,

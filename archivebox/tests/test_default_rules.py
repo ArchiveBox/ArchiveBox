@@ -384,8 +384,13 @@ def test_rollback_preserves_edited_rules(initialized_archive, edit):
         assert edited and "status:started" in edited[0]
         if "auth_token" in edit:
             assert edited[2] and "webhook-editor-regression" not in edited[2]
+        # Compare the data-only rule migrations with their own schema.
+        # Rolling back 0011 also removes the API key grants and restricted flag.
+        run_archivebox_cmd(["manage", "migrate", "api", "0010", "--noinput"], cwd=initialized_archive, check=True)
+        rules_schema = schema(db)
+        assert rules_schema != before
         run_archivebox_cmd(["manage", "migrate", "api", "0007", "--noinput"], cwd=initialized_archive, check=True)
-        assert schema(db) == before
+        assert schema(db) == rules_schema
         assert db.execute(fields).fetchall() == [edited]
         run_archivebox_cmd(["manage", "migrate", "api", "--noinput"], cwd=initialized_archive, check=True)
         assert schema(db) == before

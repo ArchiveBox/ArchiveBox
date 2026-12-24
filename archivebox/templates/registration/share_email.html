@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>{{ subject }}</title>
+</head>
+<body style="margin:0;background:#f5f6f9;color:#17243a;font-family:Arial,Helvetica,sans-serif">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#f5f6f9">
+    <tr><td align="center" style="padding:28px 14px">
+      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:490px;background:#fff;border:1px solid #e1e5ec;border-radius:16px">
+        <tr><td style="padding:26px 26px 0">
+          <table role="presentation" cellspacing="0" cellpadding="0">
+            <tr>
+              <td align="center" width="32" height="32" style="border-radius:8px;background:#862447">
+                <div style="width:18px;background:#fff;height:4px;font-size:1px;line-height:4px">&nbsp;</div>
+                <div style="width:16px;background:#fff;height:11px;border-top:2px solid #862447;font-size:1px;line-height:4px"><div style="width:7px;border-bottom:2px solid #862447">&nbsp;</div></div>
+              </td>
+              <td style="padding-left:9px;color:#862447;font-size:19px;font-weight:bold;letter-spacing:-.5px">ArchiveBox</td>
+            </tr>
+          </table>
+          <p style="margin:24px 0 9px;font-size:16px;line-height:24px;color:#48576e;overflow-wrap:anywhere">{{ subject }}</p>
+          <h1 style="margin:0;font-size:25px;line-height:32px;letter-spacing:-.6px;overflow-wrap:anywhere">{{ title|truncatechars:160 }}</h1>
+          {% if count %}<p style="margin:5px 0 0;color:#637188;font-size:14px">{{ count }}</p>{% endif %}
+          {% for item in items %}
+            {% if snapshot and item.thumbnail %}
+              <img src="cid:{{ item.thumbnail }}" width="320" alt="" style="display:block;width:100%;max-width:320px;height:auto;margin-top:16px;border:1px solid #e3e7ed;border-radius:9px">
+            {% endif %}
+            <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="table-layout:fixed;{% if not snapshot %}border-top:1px solid #e9edf2;margin-top:12px{% endif %}">
+              <tr>
+                {% if not snapshot and item.thumbnail %}
+                  <td width="84" style="padding-top:12px"><img src="cid:{{ item.thumbnail }}" alt="" width="72" height="45" style="display:block;border-radius:6px;border:1px solid #e3e7ed"></td>
+                {% endif %}
+                <td style="padding-top:12px;overflow-wrap:anywhere">
+                  {% if not snapshot %}<div style="font-size:15px;line-height:20px;font-weight:bold;margin-bottom:3px">{{ item.title|truncatechars:58 }}</div>{% endif %}
+                  <div style="font-size:13px;line-height:19px;color:#586983;word-break:break-all">{% if item.icon %}<img src="cid:{{ item.icon }}" alt="" width="15" height="15" style="vertical-align:middle;margin-right:5px">{% endif %}{{ item.url|truncatechars:72 }}</div>
+                  {% if snapshot %}<div style="margin-top:4px;font-size:13px;color:#65728a">Saved {{ snapshot.bookmarked_at|date:"M j, Y" }}</div>{% endif %}
+                </td>
+              </tr>
+            </table>
+          {% endfor %}
+          {% if has_more %}
+            <div aria-label="More snapshots" style="margin-top:12px;padding:0 0 8px;border-top:1px solid #e9edf2;border-bottom:1px solid #e9edf2;text-align:center;color:#65728a;font-size:22px;line-height:22px;font-weight:bold;letter-spacing:3px">…</div>
+          {% endif %}
+          {% if recipient %}
+            <p style="margin:16px 0 0;color:#48576e;font-size:15px;line-height:22px">Sign in or create an account with <strong style="color:#17243a;overflow-wrap:anywhere">{{ recipient }}</strong>.</p>
+          {% endif %}
+        </td></tr>
+        <tr><td style="padding:24px 26px 28px">
+          <a href="{{ url }}" style="display:inline-block;padding:13px 20px;border-radius:9px;background:#862447;color:#fff;font-size:15px;line-height:20px;font-weight:bold;text-decoration:none">{{ action }} &nbsp;→</a>
+        </td></tr>
+      </table>
+    </td></tr>
+  </table>
+</body>
+</html>

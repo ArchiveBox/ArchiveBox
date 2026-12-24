@@ -40,7 +40,7 @@ from django.utils.safestring import mark_safe
 from django.utils import timezone
 from django.views import View
 from django.views.decorators.cache import never_cache
-from django.views.decorators.csrf import csrf_exempt, csrf_protect
+from django.views.decorators.csrf import csrf_protect
 from django.views.csrf import csrf_failure as django_csrf_failure
 from django.views.generic import FormView
 from django.views.generic.list import ListView
@@ -73,10 +73,10 @@ from archivebox.core.permissions import (
     PERMISSIONS_PUBLIC,
     PERMISSIONS_UNLISTED,
     can_view_snapshot,
-    direct_snapshots_queryset,
     discoverable_snapshots_queryset,
     is_admin_user,
-    public_snapshots_queryset,
+    can_read_private_snapshot,
+    can_add_crawl,
 )
 from archivebox.core.routes_util import (
     build_admin_url,
@@ -95,7 +95,7 @@ from archivebox.core.routes_util import (
 )
 from archivebox.core.replay_timing import mark_replay_phase, measure_replay_io, measure_replay_phase
 from archivebox.crawls.models import Crawl
-from archivebox.misc.paginators import AcceleratedPaginator, snapshot_page
+from archivebox.misc.paginators import AcceleratedPaginator, snapshot_page, snapshot_page_count
 from archivebox.misc.serve_static import (
     FAVICON_CACHE_CONTROL,
     _resolve_archive_path,
@@ -244,7 +244,7 @@ def _clean_replay_next(path: str | None) -> str:
     return path
 
 
-def _replay_payload_is_valid(payload: dict, snapshot: Snapshot) -> bool:
+def _replay_payload_is_valid(request, payload: dict, snapshot: Snapshot) -> bool:
     """A replay cookie is not its own auth source; it must point at a live admin session.
 
     Replayed pages can execute hostile JS, so admin cookies stay host-only on admin.*.
@@ -252,7 +252,7 @@ def _replay_payload_is_valid(payload: dict, snapshot: Snapshot) -> bool:
     That row contains no Django login fields, so its key cannot authenticate to
     admin. The original admin session key and auth hash never leave the server.
     Every request checks that both sessions are unexpired and the original admin
-    session still belongs to an active staff user.
+    session still authorizes this snapshot.
     Logout, session expiry, user deletion/deactivation, or password auth-hash rotation all
     make the replay cookie inert without needing admin.* to delete a cookie on snap-*.
     """
@@ -272,11 +272,15 @@ def _replay_payload_is_valid(payload: dict, snapshot: Snapshot) -> bool:
         user = get_user_model().objects.get(pk=user_id)
     except (Session.DoesNotExist, get_user_model().DoesNotExist, KeyError, TypeError, ValueError):
         return False
+    # A replay host has no Django user cookie. Carry the cache decision,
+    # never the admin identity, across the replay authorization boundary.
+    if not user.is_superuser:
+        request.archivebox_revalidate_replay = True
     return (
         str(replay.get("user_id")) == user_id
         and str(replay.get("auth_hash") or "") == auth_hash
         and user.is_active
-        and user.is_staff
+        and can_read_private_snapshot(user, snapshot)
         and auth_hash == user.get_session_auth_hash()
     )
 
@@ -289,7 +293,7 @@ def _has_replay_cookie(request: HttpRequest, snapshot: Snapshot) -> bool:
         payload = signing.loads(value, salt=REPLAY_AUTH_SALT, max_age=settings.SESSION_COOKIE_AGE)
     except signing.BadSignature:
         return False
-    return isinstance(payload, dict) and _replay_payload_is_valid(payload, snapshot)
+    return isinstance(payload, dict) and _replay_payload_is_valid(request, payload, snapshot)
 
 
 def _private_snapshot_auth_redirect(request: HttpRequest, snapshot: Snapshot, path: str = "", *, preserve_query: bool = True):
@@ -309,7 +313,7 @@ def _replay_auth_response(request: HttpRequest, snapshot: Snapshot):
     except signing.BadSignature:
         return _private_snapshot_auth_redirect(request, snapshot, "index.html", preserve_query=False)
 
-    if not isinstance(payload, dict) or not _replay_payload_is_valid(payload, snapshot):
+    if not isinstance(payload, dict) or not _replay_payload_is_valid(request, payload, snapshot):
         return _private_snapshot_auth_redirect(request, snapshot, "index.html", preserve_query=False)
 
     cookie_value = signing.dumps(payload, salt=REPLAY_AUTH_SALT)
@@ -326,7 +330,7 @@ def _replay_auth_response(request: HttpRequest, snapshot: Snapshot):
 
 
 class SnapshotReplayAuthView(View):
-    """Admin-only handoff that lets a snap host mint its own replay cookie.
+    """Session handoff that lets a snap host mint its own replay cookie.
 
     admin.* cannot set a host-only cookie for snap-* (browsers forbid that), and
     widening the real Django session cookie to *.archivebox.localhost would let XSS
@@ -335,11 +339,11 @@ class SnapshotReplayAuthView(View):
     """
 
     def get(self, request: HttpRequest):
-        if not is_admin_user(request):
+        if not request.user.is_authenticated:
             return redirect(f"{build_admin_url('/admin/login/', request=request)}?next={quote(request.get_full_path(), safe='')}")
 
         snapshot = _find_snapshot_by_ref(str(request.GET.get("snapshot") or ""), request=request)
-        if not snapshot:
+        if not snapshot or not can_read_private_snapshot(request.user, snapshot):
             raise Http404
 
         requested_domain = request.GET.get("original_domain")
@@ -386,6 +390,8 @@ class SnapshotReplayAuthView(View):
 class HomepageView(View):
     def get(self, request):
         request_config = get_request_config(request)
+        if request.user.is_authenticated and not request.user.is_staff and request_config.CONTROL_PLANE_ENABLED:
+            return redirect("public-index")
         if not request_config.BASE_URL:
             return _admin_login_redirect_or_forbidden(request)
 
@@ -472,7 +478,7 @@ class SnapshotView(View):
         except ValueError:
             # Incomplete IDs discover captures; they are not unlisted links.
             return discoverable_snapshots_queryset(request, snapshots)
-        return direct_snapshots_queryset(request, snapshots)
+        return discoverable_snapshots_queryset(request, snapshots, direct=True)
 
     @staticmethod
     def render_live_index(request, snapshot):
@@ -500,11 +506,15 @@ class SnapshotView(View):
             return response
         request.archivebox_cache_policy = "public" if snapshot.permissions == PERMISSIONS_PUBLIC else "private"
         with measure_replay_phase(request, "render"):
-            response = render(
-                template_name="core/snapshot.html",
-                request=request,
-                context=snapshot.get_html_details_context(request=request),
-            )
+            context = snapshot.get_html_details_context(request=request)
+            if is_admin_user(request):
+                from archivebox.core.admin_site import archivebox_admin
+
+                # Only the admin knows whether this user may change this row.
+                # Keep personalized controls out of shared replay caches.
+                request.archivebox_cache_policy = "private"
+                context["can_edit_snapshot"] = archivebox_admin.get_model_admin(Snapshot).has_change_permission(request, snapshot)
+            response = render(request, "core/snapshot.html", context)
         return add_memento_headers(request, snapshot, response)
 
     def get(self, request, path):
@@ -1275,7 +1285,7 @@ def _has_original_domain_replay_cookie(request: HttpRequest, domain: str) -> boo
         if not isinstance(payload, dict) or payload.get("original_domain") != domain:
             continue
         snapshot = _find_snapshot_by_ref(str(payload.get("snapshot_id") or ""), request=request)
-        if snapshot and urlsplit(snapshot.url).hostname == domain and _replay_payload_is_valid(payload, snapshot):
+        if snapshot and urlsplit(snapshot.url).hostname == domain and _replay_payload_is_valid(request, payload, snapshot):
             return True
     return False
 
@@ -1769,7 +1779,7 @@ def _serve_original_domain_replay(request: HttpRequest, domain: str, path: str =
         if snapshots:
             return SnapshotView.render_live_index(request, snapshots[0])
 
-    if request_config.PUBLIC_ADD_VIEW or request.user.is_authenticated:
+    if request_config.PUBLIC_ADD_VIEW or can_add_crawl(request):
         target_url = _original_request_url(domain, path, request.META.get("QUERY_STRING", ""))
         return redirect(build_web_url(f"/web/{quote(target_url, safe=':/')}"))
 
@@ -1939,59 +1949,24 @@ class PublicIndexView(ListView):
             .only(*self._base_public_snapshot_fields()),
         )
 
-    def _rank_public_page(self, paginator, page, objects, paginated):
-        if hasattr(self, "public_rank_scope"):
-            ids = ranked_page_ids(
-                self.public_rank_scope,
-                self.public_search_state["ids"],
-                start=(page.number - 1) * paginator.per_page,
-                size=paginator.per_page,
-            )
-            by_id = self.public_rank_scope.in_bulk(ids)
-            page.object_list = objects = [by_id[pk] for pk in ids if pk in by_id]
-        return paginator, page, objects, paginated
-
     def paginate_queryset(self, queryset, page_size):
         query = self.request.GET.get("q", default="").strip()
+        page_number = self.kwargs.get(self.page_kwarg) or self.request.GET.get(self.page_kwarg) or 1
+        state = self.__dict__.get("public_search_state")
         if query:
-            state = self.__dict__.get("public_search_state")
             mode = get_search_mode(self.request.GET.get("search_mode") or "query", config=self.request.archivebox_config)
             direct = mode == "url" or self.public_search_uses_sql
-            requested = self.kwargs.get(self.page_kwarg) or self.request.GET.get(self.page_kwarg) or "1"
-            if (sql_page := getattr(self.request, "_archivebox_sql_page", None)) is not None and not self.selected_folder:
-                ids, total = sql_page
-                paginator = self.get_paginator(range(total), page_size)
-                page = paginator.page(1)
-                rows = {obj.pk.hex: obj for obj in queryset.filter(pk__in=ids[:page_size]).order_by()}
-                page.object_list = [rows[pk] for pk in ids[:page_size] if pk in rows]
-                return paginator, page, page.object_list, page.has_other_pages()
-            if self.search_fragment == "preview" and str(requested) == "1" and hasattr(self, "public_rank_scope"):
-                # A first paint needs one visible row and one lookahead. The
-                # full refresh reconciles totals and paging. COUNT or in_bulk
-                # of a whole page here makes latency grow with the result set.
-                ids = ranked_page_ids(self.public_rank_scope, state["ids"], start=0, size=2)
-                paginator = self.get_paginator(range(len(ids)), page_size)
-                page = paginator.page(1)
-                rows = self.public_rank_scope.filter(pk__in=ids).in_bulk()
-                page.object_list = [rows[pk] for pk in ids if pk in rows]
-                return paginator, page, page.object_list, False
             if not direct and (state is None or not state.get("done")):
-                # An expired/in-flight search has not established its page count.
-                # Render a provisional first page without changing the requested
-                # URL; the stream settles that original page when complete.
-                if str(requested).isdigit() and int(requested) > 1:
-                    paginator = self.get_paginator(queryset, page_size, allow_empty_first_page=True)
-                    page = paginator.page(1)
-                    return self._rank_public_page(paginator, page, page.object_list, page.has_other_pages())
-            if not direct or requested == "last":
-                pagination = super().paginate_queryset(queryset, page_size)
-                if direct:
-                    self.public_snapshot_count = pagination[0].count
-                return self._rank_public_page(*pagination)
-
-        page_kwarg = self.kwargs.get(self.page_kwarg)
-        page_query = self.request.GET.get(self.page_kwarg)
-        page_number = page_kwarg or page_query or 1
+                # An in-flight search cannot validate a later page. Keep the
+                # bookmarked URL until the final fragment restores its offset.
+                if str(page_number).isdigit() and int(page_number) > 1:
+                    page_number = 1
+            if page_number == "last":
+                # Only this explicit request needs the total before slicing.
+                total = snapshot_page_count(queryset)
+                if total is None:
+                    raise InvalidPage("Last page unavailable")
+                page_number = max(1, (total + page_size - 1) // page_size)
 
         try:
             page_number = int(page_number)
@@ -2000,31 +1975,36 @@ class PublicIndexView(ListView):
         except (ValueError, TypeError) as err:
             raise Http404(f"Invalid page ({page_number}): {err}") from err
 
+        start = (page_number - 1) * page_size
+        preview = self.search_fragment == "preview" and not start
+        limit = 2 if preview else page_size + 1
         page_ids = streamed_page_ids(self.request) if query else None
-        if page_ids is None and self.public_search_uses_sql:
-            # Reuse the chronological index probe for broad metadata matches.
-            # SQLite can otherwise choose the visibility index and sort all
-            # qualifying rows for the first page. Fetch display fields afterward.
-            start = (page_number - 1) * page_size
+        hydration = queryset
+        if (sql_page := getattr(self.request, "_archivebox_sql_page", None)) is not None and not self.selected_folder:
+            page_ids = [UUID(pk) for pk in sql_page[:limit]]
+        elif hasattr(self, "public_rank_scope"):
+            # Intersect provider IDs only up to the first visible lookahead.
+            # Counting the full cached membership would repeat the search
+            # before the first row could be rendered.
+            hydration = self.public_rank_scope
+            page_ids = ranked_page_ids(hydration, state["ids"], start=start, size=limit)
+        elif page_ids is None and self.public_search_uses_sql:
+            # SQLite can otherwise sort every match before applying LIMIT.
             page_ids = snapshot_page(
                 queryset.values_list("pk", flat=True),
                 base_queryset=Snapshot.objects.values_list("pk", flat=True),
                 start=start,
-                size=page_size + 1,
+                size=limit,
             )
         if page_ids is not None:
-            # Recheck visibility and the complete expression on just these
-            # rows. Rebuilding all matching tag assignments delays even a
-            # one-row preview for a common tag.
-            hydration = queryset.filter(pk__in=page_ids).order_by()
+            # Recheck visibility and the complete expression on just these rows.
+            page_ids = page_ids[:limit]
+            hydration = hydration.filter(pk__in=page_ids).order_by()
             hydration.query._archivebox_candidate_row = True
             by_id = {snapshot.pk: snapshot for snapshot in hydration}
             snapshots = [by_id[pk] for pk in page_ids if pk in by_id]
-        elif query:
-            # URL searches need only the requested rows and one lookahead;
-            # counting all LIKE matches first scans the collection twice.
-            start = (page_number - 1) * page_size
-            snapshots = list(queryset[start : start + page_size + 1])
+        elif query or self.request.user.is_authenticated:
+            snapshots = list(queryset[start : start + limit])
         else:
             snapshots = self._ordered_public_page_from_order_index(page_number=page_number, page_size=page_size)
         if not snapshots and page_number > 1:
@@ -2033,10 +2013,16 @@ class PublicIndexView(ListView):
         # cost. Otherwise the lookahead is only a lower bound: an absent count
         # is preferable to an on-request scan or a cached total smaller than
         # the rows we just observed. Cached overestimates are acceptable here.
-        observed_count = (page_number - 1) * page_size + len(snapshots)
+        observed_count = start + len(snapshots)
         self.public_snapshot_count = observed_count
-        if len(snapshots) > page_size:
-            summary = collection_summary(self.request.user, public=True) if not query and self.folder_query is None else None
+        if preview:
+            self.public_snapshot_count = None
+        elif len(snapshots) > page_size:
+            summary = (
+                collection_summary(self.request.user, public=True)
+                if not query and self.folder_query is None and not self.request.user.is_authenticated
+                else None
+            )
             cached_count = summary["snapshots"] if summary is not None else None
             self.public_snapshot_count = cached_count if cached_count is not None and cached_count >= observed_count else None
 
@@ -2092,7 +2078,7 @@ class PublicIndexView(ListView):
             and search_mode_backend
             and context["paginator"].count == 0,
         )
-        context["public_snapshot_count"] = context["paginator"].count if uses_membership_cache else self.public_snapshot_count
+        context["public_snapshot_count"] = None if public_search_pending else self.public_snapshot_count
         count = context["public_snapshot_count"]
         context["public_page_count"] = (
             max(1, (count + context["paginator"].per_page - 1) // context["paginator"].per_page) if count is not None else None
@@ -2165,23 +2151,26 @@ class PublicIndexView(ListView):
 
     @cached_property
     def folder_tree(self):
-        # Autocomplete and stream requests reuse the list queryset without
-        # rendering its sidebar. Only pay for public witnesses if needed.
-        return Folder.tree(public=True)
+        # A selected folder may depend on rules outside the visible tree.
+        # Reuse the same Folder read for the compiler and the visible paths.
+        return Folder.tree(public=True, request=self.request, folders=self._folder_rules.folders.values() if self.selected_folder else None)
 
     def get_queryset(self, **kwargs):
         self.selected_folder = self.request.GET.get("folder", "")
         self.folder_query = None
         self.folder_breadcrumbs = []
+        folder_sort = False
         if self.selected_folder:
+            from archivebox.core.smart_folders import RuleQuery
+
+            self._folder_rules = RuleQuery()
             by_id = {str(folder.pk): folder for folder in self.folder_tree}
             selected = by_id.get(self.selected_folder)
             if selected is None:
                 raise Http404("Folder not found")
-            from archivebox.core.smart_folders import RuleQuery
-
-            self.folder_query = RuleQuery().folder(selected.pk)
-            if selected.is_smart:
+            self.folder_query = self._folder_rules.folder(selected.pk)
+            folder_sort = selected.is_smart
+            if folder_sort:
                 self.ordering = RuleQuery.ordering(selected)
             while selected:
                 self.folder_breadcrumbs.insert(0, selected)
@@ -2200,7 +2189,7 @@ class PublicIndexView(ListView):
         if tag or domain:
             self.folder_query = (self.folder_query if self.folder_query is not None else Q()) & scope
         qs = (
-            public_snapshots_queryset(super().get_queryset(**kwargs))
+            discoverable_snapshots_queryset(self.request, super().get_queryset(**kwargs))
             .select_related("crawl__created_by")
             .only(*self._base_public_snapshot_fields())
         )
@@ -2225,9 +2214,8 @@ class PublicIndexView(ListView):
         cached_state = get_cached_public_search_state(self.request)
         self.public_search_state = cached_state
         if cached_state is not None and cached_state.get("done") and search_mode in {"query", "meta"}:
-            folder_sort = self.selected_folder and any(f.is_smart and str(f.pk) == self.selected_folder for f in self.folder_tree)
             if search_mode == "meta":
-                filtered = metadata_queryset(qs, query, ranked=not folder_sort)
+                filtered = metadata_queryset(qs, query, ranked=not folder_sort, public=True)
             else:
                 filtered = sql_snapshot_search(qs, query, public=True, ranked=not folder_sort, settled=True)
             if filtered is not None:
@@ -2239,7 +2227,7 @@ class PublicIndexView(ListView):
             from archivebox.search.query import filter_search_ids
 
             filtered = filter_search_ids(qs, cached_ids)
-            if self.selected_folder and any(f.is_smart and str(f.pk) == self.selected_folder for f in self.folder_tree):
+            if folder_sort:
                 return filtered.order_by(*self.ordering)
             self.public_rank_scope = qs
             return filtered.order_by("pk")
@@ -2247,15 +2235,18 @@ class PublicIndexView(ListView):
         return qs.none()
 
     def get(self, *args, **kwargs):
-        if self.request.user.is_authenticated:
+        if is_admin_user(self.request):
             return redirect("/admin/core/snapshot/")
-        if get_request_config(self.request).PUBLIC_INDEX:
+        if self.request.user.is_authenticated or get_request_config(self.request).PUBLIC_INDEX:
             phase = self.request.headers.get("X-ArchiveBox-Search-Fragment")
             if phase == "pagination":
                 # Count only the public queryset. Never reuse an admin count or
                 # hydrate rows and manifests again just to finish the footer.
                 queryset = self.get_queryset()
-                total = queryset.order_by().values("pk").count()
+                total = snapshot_page_count(queryset)
+                if total is None:
+                    # The existing footer has working Previous / Next links.
+                    return HttpResponse(status=204, headers={"Cache-Control": "private, no-store"})
                 paginator = self.get_paginator(range(total), self.get_paginate_by(queryset))
                 try:
                     page = paginator.page(self.request.GET.get(self.page_kwarg, 1))
@@ -2268,11 +2259,17 @@ class PublicIndexView(ListView):
                 )
             else:
                 self.search_fragment = phase if phase in {"preview", "rows"} and self.request.GET.get("q") else None
-                response = super().get(*args, **kwargs)
+                try:
+                    response = super().get(*args, **kwargs)
+                except InvalidPage:
+                    # "last" cannot be resolved from a lower bound.
+                    return HttpResponse(status=503, headers={"Cache-Control": "private, no-store"})
             patch_vary_headers(
                 response,
                 ("X-ArchiveBox-Search-Fragment", "X-ArchiveBox-Search-Rows", "X-ArchiveBox-Search-Generation", "X-ArchiveBox-Search-Page"),
             )
+            if self.request.user.is_authenticated:
+                patch_cache_control(response, private=True, no_store=True)
             if hasattr(self, "row_cursor"):
                 response["X-ArchiveBox-Search-Rows"] = self.row_cursor
                 response["X-ArchiveBox-Search-Retained"] = str(self.retained_rows)
@@ -2287,9 +2284,6 @@ class PublicIndexView(ListView):
             return _admin_login_redirect_or_forbidden(self.request)
 
 
-# The public web host intentionally has no CSRF cookie. Authenticated POSTs are
-# re-protected in post(); integrations should use the token-authenticated API.
-@method_decorator(csrf_exempt, name="dispatch")
 class AddView(UserPassesTestMixin, FormView):
     template_name = "add.html"
     form_class = AddLinkForm
@@ -2348,7 +2342,7 @@ class AddView(UserPassesTestMixin, FormView):
         return kwargs
 
     def test_func(self):
-        return get_request_config(self.request).PUBLIC_ADD_VIEW or self.request.user.is_authenticated
+        return can_add_crawl(self.request)
 
     @timed_admin_view
     @method_decorator(never_cache)
@@ -2372,15 +2366,13 @@ class AddView(UserPassesTestMixin, FormView):
 
     def post(self, request: HttpRequest, *args: object, **kwargs: object):
         handler = self.preview_input if request.POST.get("preview") == "1" else super().post
-        if request.user.is_authenticated:
-            if "savepagenow" in request.POST:
-                return csrf_protect(self._save_page_now)(request, request.POST["savepagenow"])
-            return csrf_protect(handler)(request, *args, **kwargs)
+        if "savepagenow" in request.POST:
+            return self._save_page_now(request, request.POST["savepagenow"])
         return handler(request, *args, **kwargs)
 
     def _latest_snapshot_for_url(self, requested_url: str):
         return (
-            direct_snapshots_queryset(
+            discoverable_snapshots_queryset(
                 self.request,
                 SnapshotView.find_snapshots_for_url(requested_url),
             )
@@ -2740,12 +2732,8 @@ class AddView(UserPassesTestMixin, FormView):
             persona.ensure_dirs()
 
         if created_by_id is None:
-            if not anonymous and self.request.user.is_authenticated:
-                created_by_id = self.request.user.pk
-            else:
-                from archivebox.base_models.models import get_or_create_system_user_pk
-
-                created_by_id = get_or_create_system_user_pk()
+            # Anonymous is a capture Persona. The signed-in staff user owns the job.
+            created_by_id = self.request.user.pk
 
         config = {}
         effective_config = get_config(persona=persona) if persona else get_config()
@@ -2867,7 +2855,9 @@ class WebAddView(AddView):
     def test_func(self):
         # Guests may see choices on the login host even on a private instance.
         # This view's POST only remembers a selection, it never creates a crawl.
-        return super().test_func() or host_matches(self.request.get_host().lower(), get_admin_host(request=self.request))
+        return super().test_func() or (
+            not self.request.user.is_authenticated and host_matches(self.request.get_host().lower(), get_admin_host(request=self.request))
+        )
 
     @method_decorator(csrf_protect)
     def post(self, request, *args, **kwargs):
@@ -2919,7 +2909,7 @@ class WebAddView(AddView):
         admin_host = get_admin_host(config=request_config, request=request)
         is_web_host = host_matches(request_host, web_host)
         is_admin_host = host_matches(request_host, admin_host)
-        if not request_config.PUBLIC_ADD_VIEW and is_web_host and not is_admin_host:
+        if is_web_host and not is_admin_host:
             return redirect(build_admin_url(request.get_full_path(), request=request))
 
         if not self.test_func():
@@ -2952,7 +2942,7 @@ class WebAddView(AddView):
         admin_host = get_admin_host(config=config, request=request)
         on_admin_host = host_matches(request.get_host().lower(), admin_host)
         public_target = is_public_target(add_url)
-        if not on_admin_host and (not public_target or not config.PUBLIC_ADD_VIEW):
+        if not on_admin_host:
             return redirect(build_admin_url(request.get_full_path(), request=request))
 
         signed_in = request.user.is_authenticated and on_admin_host
@@ -2978,11 +2968,6 @@ class WebAddView(AddView):
         trusted = site == "none" or (site == "same-origin" and not config.IS_LOWER_SECURITY_MODE)
         if public_target and not returning and signed_in_click and trusted:
             return render(request, "core/savepagenow.html", {"url": add_url, "auto_submit": True})
-        # A signed-in user can follow a public link even with guest submissions
-        # disabled. An outside site never gets to use their signed-in Persona.
-        if public_target and not returning and (config.PUBLIC_ADD_VIEW or signed_in_click):
-            return self._save_page_now(request, add_url, anonymous=True)
-
         choose_url = "/add/?url=" + quote(add_url, safe="")
         if not signed_in:
             choose_url = "/admin/login/?next=" + quote(choose_url, safe="/")

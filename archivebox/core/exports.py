@@ -169,7 +169,7 @@ def get_export_queryset(query, *, user=None, public_only=True, config=None, requ
     from django.contrib.admin.utils import build_q_object_from_lookup_parameters, prepare_lookup_value
     from django.core.exceptions import FieldDoesNotExist, FieldError
     from django.db.models import Count, Subquery
-    from archivebox.core.models import ArchiveResult, Snapshot
+    from archivebox.core.models import ArchiveResult, Snapshot, Folder
     from archivebox.core.permissions import public_snapshots_queryset
     from archivebox.search.query import (
         SNAPSHOT_PROVENANCE_SCOPES,
@@ -227,6 +227,14 @@ def get_export_queryset(query, *, user=None, public_only=True, config=None, requ
         queryset = queryset.filter(created_at__lte=selection_before)
     if public_only:
         queryset = public_snapshots_queryset(queryset)
+        if params.get("folder") or params.get("folder_name"):
+            public_folders = Folder.tree(public=True)
+            if request is not None:
+                request._public_folder_ids = {f.pk for f in public_folders}
+            if params.get("folder") and params["folder"] not in {"unfiled", *(str(f.pk) for f in public_folders)}:
+                return queryset.none()
+            if params.get("folder_name"):
+                queryset = queryset.filter(folder_id__in=[f.pk for f in public_folders])
     # Selection stays lazy: constructing an export must not fetch admin pages,
     # run counts, or load list-card manifests before the writer consumes it.
     try:
@@ -424,7 +432,19 @@ def write_snapshot_metadata(snapshots, format, output, *, request=None):
     if writer:
         writer.writeheader()
     # Web exports drop these fields below; do not fetch or serialize them.
-    for record in iter_snapshot_json(snapshots, include_private_fields=request is None):
+    folders = None
+    if request is not None and (not request.user.is_staff or request.GET.get("public_only") == "1"):
+        from archivebox.core.models import Folder
+
+        reader = None if request.GET.get("public_only") == "1" else request
+        from django.utils.functional import SimpleLazyObject
+
+        # Unfiled rows carry no folder metadata. Reuse the public selection
+        # check when it has already loaded the permitted paths for this export.
+        folders = getattr(request, "_public_folder_ids", None)
+        if folders is None:
+            folders = SimpleLazyObject(lambda: {folder.pk for folder in Folder.tree(public=True, request=reader)})
+    for record in iter_snapshot_json(snapshots, include_private_fields=request is None, visible_folders=folders):
         row = {field: record[field] for field in EXPORT_FIELDS}
         if writer:
             writer.writerow(row)
@@ -492,6 +512,10 @@ def _principal(request, *, session_authorized=False):
         if user is None or not user.is_active:
             return None, HttpResponse(status=401)
     elif session_authorized:
+        # Member Library links explicitly request the public export. Keep
+        # the worker and its selection on the same public scope as visitors.
+        if not request.user.is_staff and request.GET.get("public_only") == "1":
+            return AnonymousUser(), None
         user = request.user
     else:
         return AnonymousUser(), None

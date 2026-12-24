@@ -742,8 +742,17 @@ def test_crawl_admin_resume_toolbar_browser(admin_user, crawl, live_server, brow
 
 
 @pytest.mark.django_db(transaction=True)
-@pytest.mark.parametrize("surface", ["crawl", "snapshot"])
-def test_visibility_menu_keeps_shared_icons_after_saving(live_server, browser_runtime, admin_user, crawl, snapshot, settings, surface):
+@pytest.mark.parametrize(("surface", "alone"), [("crawl", False), ("snapshot", False), ("snapshot", True)])
+def test_visibility_menu_keeps_shared_icons_after_saving(
+    live_server,
+    browser_runtime,
+    admin_user,
+    crawl,
+    snapshot,
+    settings,
+    surface,
+    alone,
+):
     from lxml.html import fromstring
     from playwright.sync_api import expect, sync_playwright
     from archivebox.config.common import get_config
@@ -754,6 +763,22 @@ def test_visibility_menu_keeps_shared_icons_after_saving(live_server, browser_ru
     machine = Machine.current()
     machine.config = {**machine.config, "BASE_URL": live_server.url, "SERVER_SECURITY_MODE": "safe-onedomain-nojsreplay"}
     machine.save(update_fields=["config"])
+    # The system account may already exist in the test collection.
+    if alone:
+        type(admin_user).objects.exclude(pk=admin_user.pk).update(is_active=False)
+    elif surface == "snapshot":
+        from archivebox.core.models import Folder
+
+        type(admin_user).objects.create_user(username="maya")
+        iris = type(admin_user).objects.create_user(username="iris", is_staff=True)
+        folder = Folder.objects.create(name="Research", created_by=admin_user)
+        folder.editors.add(iris)
+        snapshot.folder = folder
+        snapshot.save(update_fields=["folder"])
+        snapshot.shared_with.add(iris)
+    if surface == "crawl":
+        other = Crawl.objects.create(urls="https://www.loc.gov/", created_by=admin_user)
+        Snapshot.objects.create(crawl=other, url=other.urls)
     obj = crawl if surface == "crawl" else snapshot
     route = "crawls_crawl" if surface == "crawl" else "core_snapshot"
     permissions_url = reverse(f"admin:{route}_set_permissions", args=[obj.pk])
@@ -767,9 +792,47 @@ def test_visibility_menu_keeps_shared_icons_after_saving(live_server, browser_ru
         page.goto(live_server.url + reverse(f"admin:{route}_changelist"))
         wrapper = page.locator(f'.snapshot-permissions-quick[data-permissions-url="{permissions_url}"]')
         button = wrapper.locator(".snapshot-permissions-button")
+        expect(page.locator("template[data-snapshot-permissions-menu]")).to_have_count(1)
+        expect(page.locator(".snapshot-permissions-menu")).to_have_count(0)
         for permission in ("unlisted", "private", "public"):
             button.click()
             choice = wrapper.locator(f'.snapshot-permissions-menu-item[data-permissions="{permission}"]')
+            expect(choice).to_have_role("menuitemradio")
+            name = "Crawl example.com" if surface == "crawl" else snapshot.url
+            expect(wrapper.locator(".share-heading")).to_have_text(f"Share: {name}")
+            expect(wrapper.locator(".share-heading > span svg")).to_be_visible()
+            if surface == "crawl":
+                expect(wrapper.locator(".snapshot-owner")).to_contain_text(admin_user.username)
+                expect(wrapper.get_by_label("Add person")).to_have_count(0)
+                expect(wrapper.locator(".snapshot-permissions-menu-item small")).to_have_text(
+                    ["Show in public index", "Anyone with the link", "Owner only"]
+                )
+                edit = wrapper.get_by_role("link", name="Edit individual snapshot permissions")
+                expect(edit).to_be_visible()
+                assert edit.evaluate("a => a.href") == wrapper.get_by_label("Share URL").input_value()
+                assert f"crawl={crawl.pk}" in edit.get_attribute("href")
+            if surface == "snapshot":
+                if alone:
+                    expect(wrapper.get_by_role("menuitemradio", name="Private")).to_contain_text("Owner only")
+                    expect(wrapper.get_by_label("Add person")).to_have_count(0)
+                else:
+                    expect(wrapper.get_by_label("Add person")).to_be_visible()
+                    role = wrapper.get_by_label("Access for iris")
+                    expect(role).to_have_value("write")
+                    if permission == "unlisted":
+                        expect(role.locator('option[value="remove"]')).to_have_text("Remove direct access")
+                        with page.expect_response(
+                            lambda response: permissions_url in response.url and response.request.method == "POST"
+                        ) as removed:
+                            role.select_option("remove")
+                        assert removed.value.ok
+                    # The control also disables during the POST. Only the new row lacks the direct grant.
+                    expect(role.locator('option[value="remove"]')).to_have_count(0)
+                    expect(role).to_be_disabled()
+                    expect(wrapper.get_by_role("button", name="Inherited from Research")).to_be_visible()
+                    expect(wrapper.locator(".snapshot-permissions-menu-item small")).to_have_text(
+                        ["Show in public index", "Anyone with the link", "Only the users below"],
+                    )
             expected_path = fromstring(str(render_permission_icon(permission))).xpath(".//path/@d")[0]
             expect(choice.locator("svg path")).to_have_attribute("d", expected_path)
             with page.expect_response(lambda response: permissions_url in response.url and response.request.method == "POST") as saved:
@@ -778,9 +841,32 @@ def test_visibility_menu_keeps_shared_icons_after_saving(live_server, browser_ru
             expect(wrapper).to_have_attribute("data-current-permissions", permission)
             expect(button.locator("svg path")).to_have_attribute("d", expected_path)
             expect(button).to_have_attribute("aria-label", f"Change {surface} permissions: {permission.title()}")
+            if surface == "snapshot":
+                link = wrapper.get_by_role("textbox", name="Share URL")
+                if permission == "private":
+                    expect(link).to_be_hidden()
+                else:
+                    expect(link).to_be_visible()
+                    assert link.input_value() == wrapper.locator("xpath=ancestor::tr").locator(".snapshot-title-detail-hitbox").evaluate(
+                        "a => a.href",
+                    )
+                    expect(wrapper.get_by_role("button", name="Copy link")).to_be_visible()
             page.reload()
             expect(button.locator("svg path")).to_have_attribute("d", expected_path)
+        if surface == "crawl":
+            button.click()
+            wrapper.get_by_role("link", name="Edit individual snapshot permissions").click()
+            rows = page.locator("#result_list tbody tr")
+            expect(rows).to_have_count(1)
+            expect(rows.locator(".snapshot-permissions-quick")).to_have_attribute(
+                "data-permissions-url", reverse("admin:core_snapshot_set_permissions", args=[snapshot.pk])
+            )
+            rows.locator(".snapshot-permissions-button").click()
+            expect(rows.locator(".share-heading")).to_have_text(f"Share: {snapshot.url}")
         browser.close()
+    if surface == "snapshot" and not alone:
+        assert not snapshot.shared_with.filter(pk=iris.pk).exists()
+        assert folder.editors.filter(pk=iris.pk).exists()
     obj.refresh_from_db()
     assert obj.permissions == "public"
 
@@ -990,3 +1076,34 @@ def test_crawl_job_display_names_preserve_admin_routes(admin_client):
     schedule_list = admin_client.get(schedule_url, HTTP_HOST=ADMIN_TEST_HOST)
     assert schedule_list.status_code == 200
     assert schedule_list.context_data["title"] == "Select Scheduled Crawl to change"
+
+
+def test_schedule_page_only_hydrates_displayed_snapshots(admin_client, admin_user, crawl):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from archivebox.crawls.models import CrawlSchedule
+
+    schedule = CrawlSchedule.objects.create(template=crawl, created_by=admin_user, schedule="@daily")
+    Snapshot.objects.bulk_create(
+        [
+            Snapshot(crawl=crawl, title=f"Guide {i}", url=f"https://docs.python.org/3/library/{i}.html", timestamp=str(1900000000 + i))
+            for i in range(51)
+        ],
+    )
+    url = reverse("admin:crawls_crawlschedule_change", args=[schedule.pk])
+    with CaptureQueriesContext(connection) as queries:
+        first = admin_client.get(url, HTTP_HOST=ADMIN_TEST_HOST)
+    assert first.status_code == 200
+    assert b"schedule_snapshots_page=2" in first.content
+    assert not any(q["sql"].startswith("SELECT COUNT(") and 'FROM "core_snapshot"' in q["sql"] for q in queries)
+    second = admin_client.get(url, {"schedule_snapshots_page": "2"}, HTTP_HOST=ADMIN_TEST_HOST)
+    assert second.status_code == 200
+    assert b"51-51 of 51" in second.content and b"schedule_snapshots_page=1" in second.content
+    assert b"schedule_snapshots_page=3" not in second.content
+    stale = admin_client.get(url, {"schedule_snapshots_page": "999"}, HTTP_HOST=ADMIN_TEST_HOST)
+    assert stale.status_code == 200
+    assert b"51-51 of 51" in stale.content
+    filtered = admin_client.get(url, {"schedule_snapshots_q": "Guide 42"}, HTTP_HOST=ADMIN_TEST_HOST)
+    assert filtered.status_code == 200
+    assert b"1-1 of 1" in filtered.content and b"schedule_snapshots_page=2" not in filtered.content

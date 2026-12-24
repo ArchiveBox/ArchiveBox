@@ -350,7 +350,7 @@ class RuleQuery:
         from archivebox.search.language import literal_pattern
 
         by_id = {folder.pk: folder for folder in self.folders.values()}
-        candidates = Folder.tree(public=True) if public else by_id.values()
+        candidates = Folder.tree(public=True, folders=by_id.values()) if public else by_id.values()
         pattern = literal_pattern(value)
         result = Q(pk__in=[])
         for folder in candidates:

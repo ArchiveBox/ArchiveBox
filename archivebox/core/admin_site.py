@@ -1,6 +1,7 @@
 __package__ = "archivebox.core"
 
 from typing import TYPE_CHECKING, Any, cast
+from urllib.parse import urlsplit
 
 from admin_data_views.admin import (
     admin_data_index_view as adv_admin_data_index_view,
@@ -17,7 +18,7 @@ from django.contrib.auth import REDIRECT_FIELD_NAME, get_user_model, login as au
 from django.contrib.auth.decorators import login_not_required
 from django.contrib.auth.forms import UserCreationForm
 from django.contrib.auth.views import LoginView
-from django.db import DatabaseError, connection, transaction
+from django.db import connection, transaction
 from django.http import HttpResponseRedirect
 from django.template.response import TemplateResponse
 from django.urls import reverse
@@ -49,6 +50,15 @@ class FirstAdminForm(UserCreationForm):
 
 
 class ArchiveBoxLoginView(LoginView):
+    def get_success_url(self):
+        # Keep replay handoffs intact, but never send a member back into
+        # the staff login loop after following an admin bookmark.
+        target = super().get_success_url()
+        path = urlsplit(target).path
+        if not self.request.user.is_staff and path.startswith("/admin/") and not path.startswith("/admin/core/snapshot/replay-auth/"):
+            return "/public/"
+        return target
+
     def get_redirect_url(self, request: "HttpRequest | None" = None) -> str:
         request = request or self.request
         redirect_to = request.POST.get(
@@ -117,7 +127,7 @@ class ArchiveBoxAdmin(admin.AdminSite):
         if request.method == "GET" and self.has_permission(request):
             return HttpResponseRedirect(reverse("admin:index", current_app=self.name))
 
-        from django.contrib.admin.forms import AdminAuthenticationForm
+        from django.contrib.auth.forms import AuthenticationForm
 
         User = get_user_model()
         first_admin_setup = not User.objects.filter(is_superuser=True).exclude(username="system").exists()
@@ -183,7 +193,7 @@ class ArchiveBoxAdmin(admin.AdminSite):
             "HttpResponse",
             ArchiveBoxLoginView.as_view(
                 extra_context=context,
-                authentication_form=self.login_form or AdminAuthenticationForm,
+                authentication_form=self.login_form or AuthenticationForm,
                 template_name=self.login_template or "admin/login.html",
                 next_page=index_path,
             )(request),
@@ -218,17 +228,8 @@ class ArchiveBoxAdmin(admin.AdminSite):
                 count,
                 title=f"Approximate count from database stats: {count:,}",
             )
-            models_by_table.pop(table, None)
-
-        for table in list(models_by_table):
-            try:
-                with connection.cursor() as cursor:
-                    cursor.execute(f"SELECT COUNT(*) FROM {connection.ops.quote_name(table)}")
-                    count = int(cursor.fetchone()[0])
-            except DatabaseError:
-                continue
-            self._set_model_object_count(models_by_table, table, count)
-            models_by_table.pop(table, None)
+        # A missing planner estimate is normal on fresh collections. Never
+        # synchronously count every un-analyzed table for dashboard badges.
         return response
 
     def get_admin_data_urls(self) -> list["URLResolver | URLPattern"]:

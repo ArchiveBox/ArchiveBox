@@ -18,6 +18,7 @@ from django.utils.functional import SimpleLazyObject
 from django.utils.html import format_html
 from django_object_actions import action
 
+from archivebox.core.admin_permissions import SuperuserAdminMixin
 from archivebox.base_models.admin import BaseModelAdmin, ConfigEditorMixin, related_preview
 from archivebox.machine.env_util import env_to_dotenv_text
 from archivebox.machine.forms import MachineAdminForm
@@ -77,7 +78,7 @@ def _format_process_duration_seconds(started_at, ended_at) -> str:
     return f"{int(seconds)}s"
 
 
-class MachineModelAdmin(BaseModelAdmin):
+class MachineModelAdmin(SuperuserAdminMixin, BaseModelAdmin):
     def get_form(self, request, obj=None, change=False, **kwargs):
         form = super().get_form(request, obj, change=change, **kwargs)
         # Preserve Django's date/time parsing and calendar controls while
@@ -144,6 +145,7 @@ class MachineModelAdmin(BaseModelAdmin):
 
 
 class MachineAdmin(ConfigEditorMixin, MachineModelAdmin):
+    # Editing host configuration or browser state requires machine administrator access.
     def change_view(self, request, object_id, form_url="", extra_context=None):
         if request.method == "GET" and not getattr(request, "migration_warning", "") and self.has_change_permission(request):
             from archivebox.config.collection import sync_machine_and_file
@@ -320,7 +322,7 @@ class MachineAdmin(ConfigEditorMixin, MachineModelAdmin):
         )
 
 
-class NetworkInterfaceAdmin(BaseModelAdmin):
+class NetworkInterfaceAdmin(SuperuserAdminMixin, BaseModelAdmin):
     list_display = (
         "id",
         "created_at",

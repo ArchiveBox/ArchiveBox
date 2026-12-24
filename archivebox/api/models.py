@@ -31,6 +31,14 @@ class APIToken(models.Model):
     modified_at = models.DateTimeField(auto_now=True)
     token = models.CharField(max_length=32, default=generate_secret_token, unique=True)
     expires = models.DateTimeField(null=True, blank=True)
+    # Keep an empty allowlist distinct from a legacy administrator key.
+    restricted = models.BooleanField(default=False)
+    permissions = models.ManyToManyField(
+        "auth.Permission",
+        blank=True,
+        related_name="+",
+        limit_choices_to={"content_type__app_label": "core", "content_type__model": "snapshot"},
+    )
 
     class Meta(TypedModelMeta):
         app_label = "api"

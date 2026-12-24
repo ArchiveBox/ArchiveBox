@@ -132,7 +132,12 @@ def test_folder_state_preserves_snapshot_delete_authority(client, django_user_mo
     user = django_user_model.objects.create_user(username="scoped-folder-action", password="fixture-only", is_staff=True)
     user.user_permissions.add(*Permission.objects.filter(content_type__app_label="core", codename__in=permissions))
     client.force_login(user)
-    folder = Folder.objects.create(name="Scoped permissions")
+    if permissions == ["delete_folder"]:
+        other = Folder.objects.create(name="Another owner's folder")
+        assert state(client, other).status_code == 403
+        assert client.post(URL, {"folder_id": str(other.pk), "intent": "empty_only"}, **HOST).status_code == 403
+        assert Folder.objects.filter(pk=other.pk).exists()
+    folder = Folder.objects.create(name="Scoped permissions", created_by=user)
     with CaptureQueriesContext(connection) as queries:
         response = state(client, folder)
     assert response.status_code == get_status

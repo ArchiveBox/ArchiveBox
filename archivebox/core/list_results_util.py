@@ -328,7 +328,7 @@ def favicon_results():
     )
 
 
-def snapshot_favicon_data(snapshot_id, results, *, request):
+def snapshot_favicon_paths(results):
     icon_plugins = get_snapshot_role_names("list_icon")
     paths = {}
     for result in results:
@@ -342,7 +342,11 @@ def snapshot_favicon_data(snapshot_id, results, *, request):
             paths[output_path] = None
     # Different hooks can describe the same saved icon. On an image error,
     # trying that same path again adds a request, not another candidate.
-    urls = [build_snapshot_url(str(snapshot_id), path, request=request) for path in paths]
+    return paths
+
+
+def snapshot_favicon_data(snapshot_id, results, *, request):
+    urls = [build_snapshot_url(str(snapshot_id), path, request=request) for path in snapshot_favicon_paths(results)]
     return {"url": urls[0], "fallbacks": ",".join(urls[1:])} if urls else None
 
 
