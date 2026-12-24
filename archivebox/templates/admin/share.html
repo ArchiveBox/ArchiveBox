@@ -6,17 +6,17 @@
           {% for value, label, icon in cl.model_admin.snapshot_permissions_choices %}
             <button type="button" class="snapshot-permissions-menu-item" data-permissions="{{ value }}" role="menuitemradio" aria-checked="false">
               {{ icon }}<span>{{ label }}</span>
-              <small>{% if value == "public" %}Listed in public index{% elif value == "unlisted" %}Anyone with the link{% else %}Only the users below{% endif %}</small>
-              <svg class="share-check" viewBox="0 0 24 24" aria-hidden="true"><polyline points="5,12 9,16 19,6"/></svg>
+              <small>{% if value == "public" %}Show in public index{% elif value == "unlisted" %}Anyone with the link{% else %}Only the users below{% endif %}</small>
+              <svg class="share-radio" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="8"/><circle cx="10" cy="10" r="4.5"/></svg>
             </button>
           {% endfor %}
         </span>
-        <span class="snapshot-owner" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>Owner<select aria-label="Owner"></select></span>
+        <span class="snapshot-owner" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="9" r="4"/><path d="M4 22a8 8 0 0 1 16 0"/><path class="share-crown" d="M6 0l3.5 2L12-2l2.5 4L18 0l-1.5 5h-9Z"/></svg>Owner<select aria-label="Owner"></select></span>
         <span class="share-people"></span>
         {% if request.archivebox_config.EMAIL_HOST %}
           <span class="share-email" hidden>
-            <input type="email" disabled autocomplete="email" placeholder="Email address" aria-label="Email address" maxlength="254">
-            <button type="button" disabled data-send-email>Send</button>
+            <input type="email" autocomplete="email" placeholder="Email address" aria-label="Email address" maxlength="254">
+            <button type="button" data-send-email>Send</button>
             <button type="button" aria-label="Cancel email" data-cancel-email><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
           </span>
         {% endif %}

@@ -37,11 +37,15 @@ Invite user | Invitation | API key
 
 **Sharing** · Click the permission icon to change visibility, transfer ownership or add a person. **Viewer** grants read access. **Editor** lets staff apply their Django permissions. Owners and superusers manage sharing.
 
-In the sidebar, choose **… → Share**. Add a person, then **Copy link**. Private folders require sign-in. Folder access covers its Snapshots, Crawls and Scheduled Crawls. Parent folders pass access to their children. Saved searches show matches each person can view. Links to tags, domains, importers, Personas, Crawls and Scheduled Crawls use the recipient’s staff permissions. Choose **Edit individual snapshot permissions** to share a specific result. Tag assignments follow Snapshot visibility.
+In the sidebar, choose **… → Share**. Add a person, then **Copy link**. Private folders require sign-in. Folder access covers its Snapshots, Crawls and Scheduled Crawls. Parent folders pass access to their children. Choose **↗** beside a role to edit it in the parent folder. Close the popup to see the updated role. Saved searches show matches each person can view. Links to tags, domains, importers, Personas, Crawls and Scheduled Crawls use the recipient’s staff permissions. Choose **Edit individual snapshot permissions** to share a specific result. Tag assignments follow Snapshot visibility.
 
 Sidebar actions | Sidebar folder | Sidebar parent | Sidebar smart folder
 --- | --- | --- | ---
 [![Sidebar actions](screenshots/permissions/sidebar-actions-mobile.png)](screenshots/permissions/sidebar-actions-desktop.png) | [![Sidebar folder](screenshots/permissions/sidebar-folder-mobile.png)](screenshots/permissions/sidebar-folder-desktop.png) | [![Sidebar parent](screenshots/permissions/sidebar-parent-mobile.png)](screenshots/permissions/sidebar-parent-desktop.png) | [![Sidebar smart folder](screenshots/permissions/sidebar-smart-folder-mobile.png)](screenshots/permissions/sidebar-smart-folder-desktop.png)
+
+Inherited access | Parent folder | After removing access
+--- | --- | ---
+[![Inherited access](screenshots/permissions/inherited-access-mobile.png)](screenshots/permissions/inherited-access-desktop.png) | [![Parent folder](screenshots/permissions/inherited-parent-mobile.png)](screenshots/permissions/inherited-parent-desktop.png) | [![After removing access](screenshots/permissions/inherited-return-mobile.png)](screenshots/permissions/inherited-return-desktop.png)
 
 Sidebar tag | Sidebar domain | Sidebar importer
 --- | --- | ---

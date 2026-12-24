@@ -13,7 +13,7 @@ from django.urls import path, reverse
 from django.utils import timezone
 from django.utils.html import format_html
 
-from archivebox.core.models import ShareInvitation, Snapshot
+from archivebox.core.models import Folder, ShareInvitation, Snapshot
 from archivebox.core.routes_util import build_admin_url, build_snapshot_detail_url, build_web_url
 from archivebox.core.permissions import (
     PERMISSIONS_CHOICES,
@@ -240,8 +240,25 @@ class PermissionsAdminMixin(ScopedAdminMixin):
         # Load the user list only for the open popup, never for each result row.
         users = get_user_model().objects.filter(is_active=True).order_by("username")
         if request.method == "GET":
+            # Only stored membership conveys access. Walk nearest first so equal grants point to the closest source.
+            folder = record.folder if isinstance(record, Snapshot) else record.parent
+            inherited = {}
+            ancestors = Folder.ancestor_map([folder]) if folder else {}
+            sources = Folder.objects.only("name", "owner", "created_by").prefetch_related("editors", "shared_with").in_bulk(ancestors)
+            for key in ancestors:
+                if key not in sources:
+                    continue
+                parent = sources[key]
+                owner = parent.owner_id or parent.created_by_id
+                manage = request.user.is_superuser or (owner == request.user.pk and request.user.has_perm("core.change_folder"))
+                url = reverse("admin:core_folder_set_permissions", args=[key]) if manage else ""
+                editors = {owner, *(user.pk for user in parent.editors.all())}
+                for pk in editors.union(user.pk for user in parent.shared_with.all()):
+                    if pk and (pk not in inherited or (pk in editors and inherited[pk]["access"] == "read")):
+                        inherited[pk] = {"access": "write" if pk in editors else "read", "name": parent.name if manage else "", "url": url}
             return JsonResponse(
                 {
+                    "inherited": inherited,
                     "permissions": record.permissions,
                     "owner": str(record.owner_id or creator_id or ""),
                     "users": list(users.values("id", "username", "is_staff")),

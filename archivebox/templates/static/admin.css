@@ -4950,8 +4950,10 @@ body.model-tag.change-list #content #changelist #toolbar .changelist-toolbar-row
     font-weight: 400;
     text-align: right;
 }
-#content .snapshot-permissions-menu[popover] .share-check { stroke-width: 2.25; }
-#content .snapshot-permissions-menu[popover] button:not(.is-active) .share-check { visibility: hidden; }
+#content .snapshot-permissions-menu[popover] .share-radio { width: 16px; height: 16px; stroke-width: 1.6; }
+#content .snapshot-permissions-menu[popover] [aria-checked="false"] .share-radio { color: #9aa9bd; }
+#content .snapshot-permissions-menu .share-radio circle:last-child { stroke: none; }
+#content .snapshot-permissions-menu [aria-checked="true"] .share-radio circle:last-child { fill: currentColor; }
 #content .snapshot-permissions-menu[popover] .snapshot-owner,
 #content .snapshot-permissions-menu[popover] :is(.share-link, .share-email) {
     display: flex;
@@ -4979,6 +4981,14 @@ body.model-tag.change-list #content #changelist #toolbar .changelist-toolbar-row
     gap: 6px;
     color: inherit;
 }
+#content .snapshot-permissions-menu[inert] { filter: brightness(.95); translate: -5px 0; }
+#content .snapshot-permissions-menu .share-people label:has([data-permissions-url]) { grid-template-columns: minmax(0, 1fr) 30px 98px; }
+#content .snapshot-permissions-menu[popover] .share-people button[data-permissions-url] { height: 30px; border: 0; background: none; padding: 0; color: #862447; }
+#content .snapshot-permissions-menu .share-people button[data-permissions-url] svg { pointer-events: none; stroke-width: 2.25; }
+#content .snapshot-permissions-menu .snapshot-owner svg { overflow: visible; }
+#content .snapshot-permissions-menu .share-crown { fill: #862447; stroke: #862447; stroke-width: 1; }
+#content .snapshot-permissions-menu .share-people .share-crown { display: none; }
+#content .snapshot-permissions-menu .share-people label span svg { margin-right: 10px; vertical-align: -3px; }
 #content .snapshot-permissions-menu .share-people label span {
     overflow: hidden;
     text-overflow: ellipsis;
@@ -5074,7 +5084,12 @@ body.model-tag.change-list #content #changelist #toolbar .changelist-toolbar-row
 }
 
 #content .snapshot-permissions-menu[popover] .share-people select { width: 100%; }
-#content .snapshot-permissions-menu[popover] .share-people > select { color: #862447; font-weight: 600; }
+#content .snapshot-permissions-menu[popover] .share-add {
+    display: block; margin: 3px 0 0 auto; padding: 0 6px; width: 102px; height: 30px;
+    appearance: none; background: transparent; border: 0; box-shadow: none; cursor: pointer;
+    color: #667085; font: 500 12px var(--font-family-primary); text-align: right;
+}
+#content .snapshot-permissions-menu[popover] .share-add:is(:hover, :focus-visible) { color: #a51c50; }
 
 #content .snapshot-permissions-menu[popover] .share-email { gap: 5px; padding: 0 0 0 10px; border: 0; }
 #content .snapshot-permissions-menu[popover] .share-email [data-send-email] {

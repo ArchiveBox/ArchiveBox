@@ -742,8 +742,17 @@ def test_crawl_admin_resume_toolbar_browser(admin_user, crawl, live_server, brow
 
 
 @pytest.mark.django_db(transaction=True)
-@pytest.mark.parametrize("surface", ["crawl", "snapshot"])
-def test_visibility_menu_keeps_shared_icons_after_saving(live_server, browser_runtime, admin_user, crawl, snapshot, settings, surface):
+@pytest.mark.parametrize(("surface", "alone"), [("crawl", False), ("snapshot", False), ("snapshot", True)])
+def test_visibility_menu_keeps_shared_icons_after_saving(
+    live_server,
+    browser_runtime,
+    admin_user,
+    crawl,
+    snapshot,
+    settings,
+    surface,
+    alone,
+):
     from lxml.html import fromstring
     from playwright.sync_api import expect, sync_playwright
     from archivebox.config.common import get_config
@@ -754,6 +763,11 @@ def test_visibility_menu_keeps_shared_icons_after_saving(live_server, browser_ru
     machine = Machine.current()
     machine.config = {**machine.config, "BASE_URL": live_server.url, "SERVER_SECURITY_MODE": "safe-onedomain-nojsreplay"}
     machine.save(update_fields=["config"])
+    # The system account may already exist in the test collection.
+    if alone:
+        type(admin_user).objects.exclude(pk=admin_user.pk).update(is_active=False)
+    elif surface == "snapshot":
+        type(admin_user).objects.create_user(username="maya")
     obj = crawl if surface == "crawl" else snapshot
     route = "crawls_crawl" if surface == "crawl" else "core_snapshot"
     permissions_url = reverse(f"admin:{route}_set_permissions", args=[obj.pk])
@@ -771,9 +785,14 @@ def test_visibility_menu_keeps_shared_icons_after_saving(live_server, browser_ru
             button.click()
             choice = wrapper.locator(f'.snapshot-permissions-menu-item[data-permissions="{permission}"]')
             if surface == "snapshot":
-                expect(wrapper.locator(".snapshot-permissions-menu-item small")).to_have_text(
-                    ["Listed in public index", "Anyone with the link", "Only the users below"],
-                )
+                if alone:
+                    expect(wrapper.get_by_role("menuitemradio", name="Private")).to_contain_text("Owner only")
+                    expect(wrapper.get_by_label("Add person")).to_have_count(0)
+                else:
+                    expect(wrapper.get_by_label("Add person")).to_be_visible()
+                    expect(wrapper.locator(".snapshot-permissions-menu-item small")).to_have_text(
+                        ["Show in public index", "Anyone with the link", "Only the users below"],
+                    )
             expected_path = fromstring(str(render_permission_icon(permission))).xpath(".//path/@d")[0]
             expect(choice.locator("svg path")).to_have_attribute("d", expected_path)
             with page.expect_response(lambda response: permissions_url in response.url and response.request.method == "POST") as saved:

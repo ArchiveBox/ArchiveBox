@@ -431,12 +431,19 @@ function setupSnapshotPermissionsQuickEdit() {
     let active
     function closeMenu(restoreFocus = false) {
         if (!active) return
-        const {wrapper, menu, toggle} = active
-        active = null
-        wrapper.classList.remove('is-open')
-        toggle.setAttribute('aria-expanded', 'false')
+        const {wrapper, menu, toggle, previous, pending} = active
+        active = previous
         if (menu.hasAttribute('popover')) menu.remove()
         else menu.hidden = true
+        if (previous) {
+            previous.menu.inert = false
+            previous.menu.querySelector('[data-share-close]').focus({preventScroll:true})
+            // Escape can close the parent while its grant is still being saved.
+            const refresh = () => loadSharing(previous.wrapper, previous.menu)
+            return Promise.resolve(pending).then(refresh, refresh).catch(() => { if (active === previous) closeMenu(true) })
+        }
+        wrapper.classList.remove('is-open')
+        toggle.setAttribute('aria-expanded', 'false')
         if (restoreFocus) toggle.focus({preventScroll: true})
     }
     function positionMenu() {
@@ -444,6 +451,12 @@ function setupSnapshotPermissionsQuickEdit() {
         const {menu, toggle} = active
         const r = toggle.getBoundingClientRect()
         if (!r.width || r.bottom < 0 || r.top > innerHeight) return closeMenu()
+        if (active.previous) {
+            const child = active.previous.menu.getBoundingClientRect()
+            menu.style.top = Math.max(6, Math.min(child.top + 40, innerHeight - menu.offsetHeight - 6)) + 'px'
+            menu.style.left = Math.max(6, Math.min(child.left + 20, innerWidth - menu.offsetWidth - 6)) + 'px'
+            return
+        }
         if (active.anchor) {
             // The sidebar can be narrower than Share. Clamp the bubble to
             // the viewport but keep its caret centered on the action button.
@@ -478,19 +491,31 @@ function setupSnapshotPermissionsQuickEdit() {
         if (!response.ok) throw new Error()
         return response.json()
     }
+    // Display the choices and the people they refer to together, including on slow connections.
+    async function showSharing(wrapper, menu, focus) {
+        try {
+            await loadSharing(wrapper, menu)
+        } catch {
+            menu.querySelector('[role=menu]').remove()
+            menu.querySelector('[role=status]').textContent = 'Could not load sharing settings.'
+        }
+        if (menu !== active?.menu) return
+        menu.showPopover()
+        positionMenu()
+        if (focus) menu.querySelector('.is-active')?.focus({preventScroll:true})
+    }
     async function loadSharing(wrapper, menu) {
         const response = await fetch(wrapper.dataset.permissionsUrl, {redirect: 'error'})
         if (!response.ok) throw new Error()
         const data = await response.json()
         if (menu !== active?.menu) return
-        // A visibility save may finish before the initial request returns.
-        if (!menu.dataset.changed) {
-            wrapper.dataset.currentPermissions = data.permissions
-            markSelection(menu, data.permissions)
-            showLink(menu, data.url)
-        }
-        if (data.folder) {
-            const caption = menu.querySelector('.share-scope')
+        // Refresh only the inherited roles when returning, preserving the child's draft email and controls.
+        if (active.renderPeople) return active.renderPeople(data.inherited)
+        wrapper.dataset.currentPermissions = data.permissions
+        markSelection(menu, data.permissions)
+        showLink(menu, data.url)
+        const caption = menu.querySelector('.share-scope')
+        if (data.folder && caption) {
             // Parent folders use a smart rule too. Grants follow their actual
             // children, while ordinary saved searches only select visible rows.
             if (data.folder.is_container) caption.textContent = 'Includes child folders and snapshots stored in them. Smart folders show only matches each person can view.'
@@ -499,39 +524,48 @@ function setupSnapshotPermissionsQuickEdit() {
             menu.querySelector('.share-edit-snapshots')?.setAttribute('href', active.anchor?.href || data.folder.url)
         }
         const select = menu.querySelector('.snapshot-owner select')
-        if (!data.owner) {
-            const empty = new Option('Unassigned', '')
-            empty.disabled = true
-            select.append(empty)
-        }
-        for (const user of data.users) {
-            if (user.is_staff) select.append(new Option(user.username, user.id))
-        }
+        if (!data.owner) select.append(Object.assign(new Option('Unassigned', ''), {disabled: true}))
+        for (const user of data.users) if (user.is_staff) select.append(new Option(user.username, user.id))
         const people = menu.querySelector('.share-people')
-        function renderPeople() {
+        const add = Object.assign(document.createElement('select'), {className:'share-add', ariaLabel:'Add person'})
+        function renderPeople(inherited = data.inherited) {
+            data.inherited = inherited
             people.replaceChildren()
-            const add = document.createElement('select')
-            add.setAttribute('aria-label', 'Add person')
-            add.append(new Option('+ Add person', ''))
+            add.remove()
+            add.replaceChildren(new Option('+ Add person', ''))
             if (emailRow) add.append(new Option('Email…', 'email'))
             for (const user of data.users) {
                 if (String(user.id) === data.owner) continue
-                const level = data.write.includes(user.id) ? 'write' : data.read.includes(user.id) ? 'read' : ''
+                const source = data.inherited[user.id]
+                const level = data.write.includes(user.id) || source?.access === 'write' ? 'write' : source || data.read.includes(user.id) ? 'read' : ''
                 if (!level) {
                     add.append(new Option(user.username, user.id))
                     continue
                 }
                 const row = document.createElement('label')
                 const name = document.createElement('span')
-                name.textContent = user.username
-                const role = document.createElement('select')
-                role.setAttribute('aria-label', 'Access for ' + user.username)
+                name.append(menu.querySelector('.snapshot-owner svg').cloneNode(true), user.username)
+                const role = Object.assign(document.createElement('select'), {ariaLabel:'Access for ' + user.username})
                 role.append(new Option('Viewer', 'read'))
                 if (user.is_staff) role.append(new Option('Editor', 'write'))
-                role.append(new Option('Remove', 'remove'))
+                if (!source) role.append(new Option('Remove', 'remove'))
                 role.value = level
-                role.onchange = () => changeAccess(user.id, role.value)
+                role.onchange = () => changeAccess(user.id, source && role.value === 'read' ? 'remove' : role.value)
                 row.append(name, role)
+                if (source) {
+                    role.disabled = source.access === 'write' || !user.is_staff
+                    const arrow = Object.assign(document.createElement('button'), {type:'button', disabled:!source.url})
+                    arrow.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13"/></svg>'
+                    arrow.title = 'Inherited from ' + (source.name || 'parent folder')
+                    arrow.setAttribute('aria-label', arrow.title)
+                    arrow.dataset.permissionsUrl = source.url
+                    arrow.onclick = event => {
+                        event.stopPropagation()
+                        menu.inert = true
+                        openShare(active.toggle, arrow.cloneNode(), {title:source.name}, active)
+                    }
+                    role.before(arrow)
+                }
                 people.append(row)
             }
             add.onchange = () => {
@@ -546,12 +580,8 @@ function setupSnapshotPermissionsQuickEdit() {
             if (wrapper.dataset.currentPermissions !== 'private') data.invitations = []
             for (const invitation of data.invitations) {
                 const row = document.createElement('label')
-                const email = document.createElement('span')
-                email.textContent = invitation.email
-                email.title = invitation.email
-                const cancel = document.createElement('button')
-                cancel.type = 'button'
-                cancel.textContent = 'Revoke'
+                const email = Object.assign(document.createElement('span'), {textContent: invitation.email, title: invitation.email})
+                const cancel = Object.assign(document.createElement('button'), {type:'button', textContent:'Revoke'})
                 cancel.setAttribute('aria-label', 'Revoke invitation for ' + invitation.email)
                 cancel.onclick = async () => {
                     cancel.disabled = true
@@ -568,15 +598,18 @@ function setupSnapshotPermissionsQuickEdit() {
                 row.append(email, cancel)
                 people.append(row)
             }
-            if (add.options.length > 1 && (!emailRow || emailRow.hidden)) people.append(add)
+            if (add.options.length > 1 && (!emailRow || emailRow.hidden)) people.after(add)
+            const alone = !people.childElementCount && add.options.length === 1
+            menu.querySelector('[data-permissions="private"] small').textContent = alone ? (data.owner ? 'Owner only' : 'Administrators only') : 'Only the users below'
             positionMenu()
         }
         async function changeAccess(recipient, access) {
             const status = menu.querySelector('[role=status]')
             status.textContent = ''
-            for (const control of people.querySelectorAll('select')) control.disabled = true
+            for (const control of [add, ...people.querySelectorAll('select, button')]) control.disabled = true
             try {
-                await save(wrapper, {recipient, access})
+                active.pending = save(wrapper, {recipient, access})
+                await active.pending
                 for (const role of ['read', 'write']) {
                     data[role] = data[role].filter(id => id !== recipient)
                     if (role === access) data[role].push(recipient)
@@ -584,6 +617,7 @@ function setupSnapshotPermissionsQuickEdit() {
             } catch {
                 status.textContent = 'Could not save access.'
             }
+            add.disabled = false
             renderPeople()
         }
         const emailRow = menu.querySelector('.share-email')
@@ -595,12 +629,10 @@ function setupSnapshotPermissionsQuickEdit() {
                 address.value = ''
                 emailRow.hidden = true
                 renderPeople()
-                people.querySelector('select[aria-label="Add person"]').focus()
+                add.focus()
             }
             cancel.onclick = closeEmail
             const status = menu.querySelector('[role=status]')
-            // A fast click or Enter can precede the sharing request.
-            send.disabled = address.disabled = false
             address.onkeydown = event => {
                 if (event.key === 'Enter') {
                     event.preventDefault()
@@ -651,7 +683,6 @@ function setupSnapshotPermissionsQuickEdit() {
                 menu.querySelector('[role=status]').textContent = 'Could not transfer ownership.'
             }
         })
-        positionMenu()
     }
     function markSelection(menu, permissions) {
         const send = menu.querySelector('[data-send-email]')
@@ -663,36 +694,31 @@ function setupSnapshotPermissionsQuickEdit() {
         }
     }
     document.addEventListener('archivebox:share', event => {
-        closeMenu()
-        const {share: wrapper, link} = event.detail
-        const toggle = event.target
-        const menu = document.querySelector('template[data-sidebar-share-menu]').content.firstElementChild.cloneNode(true)
-        const caption = menu.querySelector('.share-scope')
-        const heading = menu.querySelector('.share-heading > span')
-        heading.textContent = link.title || link.textContent.trim()
+        while (active) closeMenu()
+        openShare(event.target, event.detail.share, event.detail.link)
+    })
+    function openShare(toggle, wrapper, link, previous) {
+        const template = document.querySelector('template[data-sidebar-share-menu]') || document.querySelector('template[data-snapshot-permissions-menu]')
+        const menu = template.content.firstElementChild.cloneNode(true)
+        menu.querySelector('.share-heading > span').textContent = link.title || link.textContent.trim()
         // Keep the row's :has(:popover-open) styling after the actions
         // menu closes so the trigger stays visible when the pointer moves.
-        toggle.closest('.folder-row-actions').after(menu)
-        active = {toggle, wrapper, menu, anchor: link}
-        menu.showPopover()
+        const host = previous?.menu || toggle.closest('.folder-row-actions')
+        host.after(menu)
+        active = {toggle, wrapper, menu, anchor: link, previous}
         if (wrapper.dataset.permissionsUrl) {
             menu.querySelector('[data-permissions="unlisted"]')?.remove()
-            markSelection(menu, wrapper.dataset.currentPermissions)
-            loadSharing(wrapper, menu).catch(() => {
-                menu.querySelector('[role=status]').textContent = 'Could not load sharing settings.'
-            })
-        } else {
-            // A filter is a view, not an owner of the rows it happens to match.
-            // Opening it reuses the recipient's existing Django permissions.
-            menu.querySelector('[role=menu]').remove()
-            menu.querySelector('.share-email')?.remove()
-            caption.textContent = 'Only signed in users can see this view'
-            menu.querySelector('.share-edit-snapshots')?.setAttribute('href', link.href)
-            showLink(menu, link.href)
+            return showSharing(wrapper, menu, true)
         }
-        positionMenu()
-        menu.querySelector('.is-active, [data-copy-link]')?.focus({preventScroll:true})
-    })
+        // A filter shares a view with the recipient's existing Django permissions.
+        menu.querySelector('[role=menu]').remove()
+        menu.querySelector('.share-email')?.remove()
+        menu.querySelector('.share-scope').textContent = 'Only signed in users can see this view'
+        menu.querySelector('.share-edit-snapshots')?.setAttribute('href', link.href)
+        menu.showPopover()
+        showLink(menu, link.href)
+        menu.querySelector('[data-copy-link]').focus({preventScroll:true})
+    }
     window.addEventListener('resize', positionMenu)
     document.addEventListener('scroll', positionMenu, true)
     document.addEventListener('keydown', event => {
@@ -702,7 +728,7 @@ function setupSnapshotPermissionsQuickEdit() {
             return
         }
         if (!active) return
-        if (event.key === 'Escape') {
+        if (event.key === 'Escape' && !active.menu.querySelector('select:open')) {
             event.preventDefault()
             closeMenu(true)
             return
@@ -720,7 +746,7 @@ function setupSnapshotPermissionsQuickEdit() {
         const toggle = event.target.closest('.snapshot-permissions-button, .snapshot-row-permission')
         if (toggle) {
             const same = active?.toggle === toggle
-            closeMenu()
+            while (active) closeMenu()
             // Compact rows already have a permission icon inside the date link.
             // Anchor to that icon without changing the size or position of the date.
             const compact = toggle.matches('.snapshot-row-permission')
@@ -733,22 +759,14 @@ function setupSnapshotPermissionsQuickEdit() {
                 const template = wrapper.closest('#changelist')?.querySelector(':scope > template[data-snapshot-permissions-menu]')
                 menu = template?.content.firstElementChild?.cloneNode(true)
                 if (!menu) return
-                markSelection(menu, wrapper.dataset.currentPermissions)
                 const host = compact ? toggle.closest('th, td') : wrapper
                 host.append(menu)
-                menu.showPopover()
             }
             active = {toggle, wrapper, menu}
             wrapper.classList.add('is-open')
             toggle.setAttribute('aria-expanded', 'true')
             menu.hidden = false
-            if (menu.hasAttribute('popover')) {
-                positionMenu()
-                loadSharing(wrapper, menu).catch(() => {
-                    menu.querySelector('[role=status]').textContent = 'Could not load sharing settings.'
-                })
-                if (!event.detail) menu.querySelector('.is-active')?.focus()
-            }
+            if (menu.hasAttribute('popover')) showSharing(wrapper, menu, !event.detail)
             return
         }
         if (!active) return
@@ -793,7 +811,6 @@ function setupSnapshotPermissionsQuickEdit() {
             }
             if (active?.menu !== menu) return
             if (data.url && menu.hasAttribute('popover')) {
-                menu.dataset.changed = '1'
                 showLink(menu, data.url)
                 active.renderPeople?.()
             } else closeMenu(menu.contains(document.activeElement))

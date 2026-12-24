@@ -366,6 +366,10 @@ def test_folder_sharing_inherits_and_revokes(member, library, admin_user, admin_
     url = f"/admin/core/snapshot/{paper.pk}/change/"
     assert not library.get(url).context["has_change_permission"]
     share("write")
+    folder.shared_with.add(member)
+    child = f"/admin/core/folder/{folder.pk}/set-permissions/"
+    inherited = admin_client.get(child, HTTP_HOST=ADMIN_TEST_HOST).json()["inherited"][str(member.pk)]
+    assert inherited == {"access": "write", "name": root.name, "url": endpoint}
     form = library.get(url).context["adminform"].form
     assert "title" in form.fields
     assert {"permissions_config", "config", "crawl", "folder"}.isdisjoint(form.fields)
@@ -387,6 +391,8 @@ def test_folder_sharing_inherits_and_revokes(member, library, admin_user, admin_
     assert library.post(f"/admin/core/snapshot/{paper.pk}/set-permissions/", {"permissions": "public"}).status_code == 403
     assert library.get(f"/admin/core/snapshot/{outside.pk}/change/").status_code == 302
     share("remove")
+    assert not library.get(url).context["has_change_permission"]
+    folder.shared_with.remove(member)
     assert library.get(url).status_code == 302
     assert not root.shared_with.exists() and not root.editors.exists()
 
