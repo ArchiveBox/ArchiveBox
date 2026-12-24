@@ -15,7 +15,7 @@ from weakref import WeakValueDictionary
 from asgiref.sync import sync_to_async
 from django.utils import timezone
 
-from abx_dl.events import ArchiveResultEvent, ProcessCompletedEvent, ProcessStartedEvent
+from abx_dl.events import ArchiveResultEvent, ProcessCompletedEvent, ProcessEvent, ProcessStartedEvent, SnapshotCleanupEvent, SnapshotEvent
 from abx_dl.output_files import OutputManifest
 from abx_dl.services.base import BaseService
 
@@ -361,10 +361,51 @@ def mark_archiveresult_started(event: ProcessStartedEvent, *, snapshot_id: str, 
     result.save(update_fields=["status", "start_ts", "end_ts", "process_id", "modified_at"], hook_subscribed=subscribed)
 
 
+def _save_filtered_results(events: list[ArchiveResultEvent]) -> None:
+    from django.db.models import Exists, F
+    from archivebox.api.webhook_events import hook_subscriptions
+    from archivebox.config.common import resolve_delete_after_config_value
+    from archivebox.core.models import ArchiveResult, Snapshot
+
+    # URL filters are consecutive, empty results from one snapshot attempt.
+    # Updates must retain the old row's identity and detach its prior Process.
+    # Subscribers need each model save, including intermediate folder changes.
+    previous = ArchiveResult.objects.filter(snapshot_id=events[0].snapshot_id, hook_name__in=[e.hook_name for e in events])
+    snapshot = (
+        Snapshot.objects.filter(pk=events[0].snapshot_id)
+        .only("config")
+        .annotate(prior=Exists(previous), subscribed=Exists(hook_subscriptions(ArchiveResult)), retention=F("crawl__config__DELETE_AFTER"))
+        .first()
+    )
+    if snapshot is None:
+        return
+    if snapshot.prior or snapshot.subscribed:
+        for event in events:
+            _save_archiveresult_event_to_db(event, None)
+        return
+
+    retention = resolve_delete_after_config_value(snapshot.config, {"DELETE_AFTER": snapshot.retention})
+    rows = []
+    for event in events:
+        timestamp = parse_event_datetime(event.start_ts)
+        row = ArchiveResult(
+            snapshot=snapshot,
+            plugin=event.plugin,
+            hook_name=event.hook_name,
+            status=event.status,
+            output_str=event.output_str,
+            start_ts=timestamp,
+            end_ts=timestamp,
+        )
+        row.set_delete_at_from_config(retention)
+        rows.append(row)
+    ArchiveResult.objects.bulk_create(rows)
+
+
 class ArchiveResultService(BaseService):
     """Project abx-dl ArchiveResult facts into Django models."""
 
-    LISTENS_TO = [ArchiveResultEvent]
+    LISTENS_TO = [ArchiveResultEvent, ProcessEvent, SnapshotCleanupEvent]
     EMITS = []
 
     def __init__(self, bus, *, retries=None):
@@ -373,12 +414,34 @@ class ArchiveResultService(BaseService):
         # keys must not retain one lock forever; holders and waiters keep their
         # local strong reference until projection ends, preserving serialization.
         self.previews = {}
+        self._filtered: dict[str, list[ArchiveResultEvent]] = {}
         self._save_locks: WeakValueDictionary[tuple[str, str, str], asyncio.Lock] = WeakValueDictionary()
         super().__init__(bus)
         self.bus.on(ArchiveResultEvent, self.on_ArchiveResultEvent__save_to_db)
+        self.bus.on(ProcessEvent, self.flush_filtered)
+        self.bus.on(SnapshotCleanupEvent, self.flush_filtered)
+
+    async def flush_filtered(self, event: ProcessEvent | SnapshotCleanupEvent) -> None:
+        # Both boundaries are direct children of the owning SnapshotEvent.
+        # An unrelated tab or late background writer cannot drain its batch.
+        if not event.event_parent_id or not (events := self._filtered.pop(event.event_parent_id, None)):
+            return
+        write = asyncio.create_task(sync_to_async(_save_filtered_results)(events))
+        try:
+            await asyncio.shield(write)
+        except asyncio.CancelledError:
+            await write
+            raise
 
     @_perf_trace("archivebox.ArchiveResultService.on_ArchiveResultEvent__save_to_db")
     async def on_ArchiveResultEvent__save_to_db(self, event: ArchiveResultEvent) -> None:
+        # Only abx-dl's declarative URL filter reports directly to SnapshotEvent.
+        # A real hook returning noresults still owns a Process and live outputs.
+        if event.status == "noresults" and event.start_ts and event.start_ts == event.end_ts and event.event_parent_id:
+            parent = self.bus.event_history.get(event.event_parent_id)
+            if isinstance(parent, SnapshotEvent) and parent.snapshot_id == event.snapshot_id:
+                self._filtered.setdefault(event.event_parent_id, []).append(event)
+                return
         with _perf_span("archivebox.ArchiveResultService.on_ArchiveResultEvent.find_process_started"):
             process_started = await self.bus.find(
                 ProcessStartedEvent,

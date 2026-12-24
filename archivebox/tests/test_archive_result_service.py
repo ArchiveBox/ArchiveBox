@@ -351,6 +351,50 @@ def test_archiveresult_duplicate_hook_rows_are_rejected():
         )
 
 
+@pytest.mark.parametrize("subscribed", [False, True])
+def test_adjacent_url_filters_share_one_insert_unless_subscribed(recursive_test_site, cached_abxpkg_lib_dir, subscribed):
+    from asgiref.sync import async_to_sync
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+    from archivebox.api.models import Rule
+    from archivebox.core.models import ArchiveResult, Snapshot
+    from archivebox.crawls.models import Crawl
+    from archivebox.machine.models import Process
+    from archivebox.workers.runner import CrawlRunner, run_install
+
+    providers = ["box", "canva", "dropbox", "figma"]
+    plugins = ["chrome", *providers]
+    run_install(plugin_names=plugins)
+    url = recursive_test_site["root_url"]
+    crawl = Crawl.objects.create(urls=url, config={"ABXPKG_LIB_DIR": str(cached_abxpkg_lib_dir), "PLUGINS": ",".join(plugins)})
+    snapshot = Snapshot.objects.create(crawl=crawl, url=url)
+    if subscribed:
+        rule = Rule.objects.create(
+            name="Capture decisions",
+            ref="archivebox.core.models.ArchiveResult",
+            signal="CREATE",
+            actions=[{"type": "python", "code": "import sys; print(sys.stdin.read())"}],
+        )
+    runner = CrawlRunner(crawl, selected_plugins=plugins, show_progress=False)
+    # Keep the real runner's thread-sensitive database calls on this connection.
+    with CaptureQueriesContext(connection) as queries:
+        async_to_sync(runner.run)()
+    rows = list(ArchiveResult.objects.filter(snapshot=snapshot, plugin__in=providers).order_by("start_ts", "pk"))
+    assert [row.plugin for row in rows] == providers
+    assert all(row.status == "noresults" and row.output_str and row.start_ts == row.end_ts and not row.process_id for row in rows)
+    if subscribed:
+        jobs = Process.objects.filter(worker_type="rule", env__ARCHIVEBOX_RULE_ID=str(rule.pk)).order_by("created_at")
+        payloads = [json.loads(job.stdout) for job in jobs]
+        assert [item["id"] for item in payloads if item["plugin"] in providers] == [str(row.pk) for row in rows]
+    else:
+        # PostgreSQL can pass each column as an array to UNNEST. Check the
+        # exact hooks in the statement independently of SQL quoting.
+        writes = [q["sql"] for q in queries if 'INSERT INTO "core_archiveresult"' in q["sql"]]
+        (batch,) = (sql for sql in writes if any(row.hook_name in sql for row in rows))
+        assert "noresults" in batch and all(row.hook_name in batch for row in rows)
+    _cleanup_machine_process_rows()
+
+
 def test_url_filter_on_rerun_does_not_reuse_previous_process(recursive_test_site, cached_abxpkg_lib_dir):
     import asyncio
 

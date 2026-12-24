@@ -317,6 +317,14 @@ class CrawlRunner:
             name=_bus_name("ArchiveBox", str(crawl.id)),
             total_timeout=3600.0,
         )
+        # Flush consecutive URL filter decisions before the next process
+        # starts, or before cleanup if the last hook was filtered.
+        self.snapshot_service = SnapshotService(
+            self.bus,
+            crawl_id=str(crawl.id),
+            interrupted=self.execution_interrupted,
+        )
+        self.results = ArchiveResultService(self.bus, retries=self.snapshot_service.retries)
         self.process_service = HookProcessService(
             self.bus,
             emit_jsonl=False,
@@ -349,18 +357,12 @@ class CrawlRunner:
         self.bus.on(CrawlAbortEvent, self.on_CrawlAbortEvent)
         self.config_overrides = dict(config_overrides or {})
 
-        self.snapshot_service = SnapshotService(
-            self.bus,
-            crawl_id=str(crawl.id),
-            interrupted=self.execution_interrupted,
-        )
         results = HookArchiveResultService(self.bus, emit_jsonl=False, catalog=self.catalog)
         # Both the process and result scans sanitize escaping links. Enable
         # sharing only when both can enforce the same host policy.
         self.shared_files = hasattr(self.process_service, "shared_file") and hasattr(results, "shared_file")
         if self.shared_files:
             self.process_service.shared_file = results.shared_file = _shared_download
-        self.results = ArchiveResultService(self.bus, retries=self.snapshot_service.retries)
         self.requested_plugins = selected_plugins
         self.selected_plugins = selected_plugins
         self.initial_snapshot_ids = snapshot_ids
