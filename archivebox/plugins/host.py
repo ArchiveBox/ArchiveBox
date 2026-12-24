@@ -541,11 +541,8 @@ class ArchiveBoxHost:
     def snapshot_outlinks(self, request, *, snapshot_id):
         """Sample saved links only for the detail card's authorized snapshot."""
         from archivebox.core.permissions import can_view_snapshot
-        from archivebox.plugins.url_outputs import parse_url_output
         from archivebox.search.outlinks import read_links
-        from archivebox.storage.backends import archive_storage, valid_name
-        from archivebox.storage.models import File
-        from archivebox.storage.replay import RemoteFileReader
+        from archivebox.storage.backends import archive_storage
 
         snapshot = self._detail_snapshot if request is self._detail_request else None
         if snapshot is None or str(snapshot.pk) != str(snapshot_id) or not can_view_snapshot(request, snapshot):
@@ -558,9 +555,23 @@ class ArchiveBoxHost:
         sample = read_links(storage.location, directories, byte_limit=budget, file_limit=3)
         if sample["links"] or storage.remote is None:
             return sample["links"]
+        return self._remote_outlinks(snapshot, budget=budget, file_limit=3)
+
+    @staticmethod
+    def _remote_outlinks(snapshot, *, budget, file_limit):
+        """Read only saved URL outputs for an already authorized capture on a peer."""
+        from archivebox.plugins.url_outputs import parse_url_output
+        from archivebox.storage.backends import archive_storage, valid_name
+        from archivebox.storage.models import File
+        from archivebox.storage.replay import RemoteFileReader
+
+        storage = archive_storage()
+        if storage.remote is None:
+            return []
+        directories = [path.relative_to(storage.location) for path in snapshot.storage_path_candidates()]
         links = set()
         rows = File.objects.filter(snapshot=snapshot, path__endswith="/urls.jsonl", size__gt=0).order_by("path")
-        for path, size in rows.values_list("path", "size")[:3]:
+        for path, size in rows.values_list("path", "size")[:file_limit]:
             if not valid_name(path) or Path(path).parent.parent not in directories:
                 continue
             reader = RemoteFileReader(Path(storage.location) / path)
@@ -608,15 +619,17 @@ class ArchiveBoxHost:
         requested_ids = tuple(dict.fromkeys(UUID(str(pk)) for pk in ids[:limit]))
         by_id = {snapshot.pk: snapshot for snapshot in queryset.filter(pk__in=requested_ids)}
         captures = [by_id[pk] for pk in requested_ids if pk in by_id]
-        for url in dict.fromkeys(urls[:limit]):
-            if len(captures) == limit:
-                break
-            # Limit at the indexed exact URL lookup; never take URLs outside
-            # the caller's input or enumerate a global URL/neighborhood index.
-            if snapshot := queryset.filter(url=url).order_by("-created_at", "-pk").first():
-                if snapshot.pk not in by_id:
-                    captures.append(snapshot)
-                    by_id[snapshot.pk] = snapshot
+        requested_urls = tuple(dict.fromkeys(urls[:limit]))
+        if requested_urls and len(captures) < limit:
+            from django.db.models import Subquery
+
+            # A wide fanout is mostly misses. Resolve one stream batch per
+            # round trip while retaining the newest capture for each exact URL.
+            latest = Snapshot.objects.order_by("-created_at", "-pk").values("pk")
+            ids_by_url = [Subquery(latest.filter(url=url)[:1]) for url in requested_urls]
+            matches = {snapshot.url: snapshot for snapshot in queryset.filter(pk__in=ids_by_url).order_by()}
+            captures.extend(matches[url] for url in requested_urls if url in matches and matches[url].pk not in by_id)
+            captures = captures[:limit]
 
         records = []
         for snapshot in captures:
@@ -646,6 +659,9 @@ class ArchiveBoxHost:
                     "output_dir": str(directories[0]),
                     "paths": [],
                     "saved_url_outputs": partial(self._saved_url_outputs, directories),
+                    # Only expanded nodes need file reads. The last hop still gets
+                    # capture metadata without opening local or remote artifacts.
+                    "remote_outlinks": partial(self._remote_outlinks, snapshot, budget=256 * 1024, file_limit=6),
                     "parent_id": str(parent.pk) if parent else None,
                     "parent_url": parent.url if parent else None,
                     "parents": [{"id": key, "url": value} for key, value in parents.items()],

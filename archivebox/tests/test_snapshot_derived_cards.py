@@ -144,3 +144,21 @@ def test_detail_outlinks_use_published_files_only_for_the_authorized_snapshot(rf
     (bucket / name).parent.mkdir(parents=True)
     output.rename(bucket / name)
     assert detail.snapshot_outlinks(request, snapshot_id=snapshot.pk) == ["https://docs.archivebox.io/"]
+
+    request.user = admin_user
+    (graph_record,) = host.snapshot_neighborhood_records(request, ids=[snapshot.pk])
+    assert graph_record["saved_url_outputs"]()[1] == []
+    assert graph_record["remote_outlinks"]() == ["https://docs.archivebox.io/"]
+
+
+def test_neighborhood_batches_exact_url_lookups(rf, admin_user, django_assert_num_queries):
+    request = rf.get("/")
+    request.user = admin_user
+    urls = ["https://docs.python.org/", "https://docs.djangoproject.com/", "https://sqlite.org/"]
+    with django_assert_num_queries(1):
+        assert host.snapshot_neighborhood_records(request, urls=urls) == []
+    crawl = Crawl.objects.create(created_by=admin_user, urls="\n".join(urls))
+    for url in reversed(urls):
+        Snapshot.objects.create(crawl=crawl, url=url)
+    records = host.snapshot_neighborhood_records(request, urls=[*urls, *urls])
+    assert [record["url"] for record in records] == urls
