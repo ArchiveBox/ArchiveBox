@@ -1,5 +1,6 @@
 (() => {
   const tablist = document.querySelector('.install-tabs');
+  if (!tablist) return;
   const tabs = Array.from(tablist.querySelectorAll('.install-tab'));
   const panels = tabs.map(tab => document.querySelector(tab.getAttribute('href')));
 
@@ -38,9 +39,13 @@
   function selectHash() {
     let target;
     try { target = document.getElementById(decodeURIComponent(location.hash.slice(1))); } catch { return; }
-    const index = panels.indexOf(target?.closest('.install-panel'));
+    // Older links point to the tab itself, the panel, or a command inside
+    // a collapsed alternative. Reveal the same method for all three.
+    const index = tabs.includes(target) ? tabs.indexOf(target) : panels.indexOf(target?.closest('.install-panel'));
     if (index !== -1) {
       selectTab(index);
+      const details = target.closest('details');
+      if (details) details.open = true;
       // Selecting a panel changes the page height, so the browser's native
       // hash jump can land at the old position. Re-align after the layout settles.
       requestAnimationFrame(() => target.scrollIntoView({ block: 'start' }));

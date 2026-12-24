@@ -10,6 +10,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from threading import Thread
 from urllib.parse import unquote, urljoin, urlsplit
+from xml.etree import ElementTree
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -28,14 +29,23 @@ class Handler(SimpleHTTPRequestHandler):
         pass
 
 
-class ScreenshotReferences(HTMLParser):
+class PageReferences(HTMLParser):
     def __init__(self):
         super().__init__()
         self.references = []
         self.ids = set()
+        self.lang = None
+        self.canonicals = []
+        self.alternates = []
 
     def handle_starttag(self, tag, attributes):
         attrs = dict(attributes)
+        if tag == "html":
+            self.lang = attrs.get("lang")
+        if tag == "link" and attrs.get("rel") == "canonical":
+            self.canonicals.append(attrs["href"])
+        if tag == "link" and attrs.get("rel") == "alternate" and "hreflang" in attrs:
+            self.alternates.append((attrs["hreflang"], attrs["href"]))
         if attrs.get("id"):
             self.ids.add(attrs["id"])
         for attribute in ("src", "href"):
@@ -47,7 +57,7 @@ def verify_screenshot_references(output, canonical):
     """Check gallery embeds on every static page, including optional translations."""
     pages = {}
     for path in output.rglob("*.html"):
-        page = ScreenshotReferences()
+        page = PageReferences()
         page.feed(path.read_text())
         pages[path.resolve()] = page
     for path, page in pages.items():
@@ -64,6 +74,71 @@ def verify_screenshot_references(output, canonical):
             assert not re.match(r"^\d+-", target.name), f"{path}: screenshot filename depends on capture order: {reference}"
             if url.fragment and target in pages:
                 assert unquote(url.fragment) in pages[target].ids, f"{path}: missing screenshot anchor {reference}"
+    return pages
+
+
+def verify_translations(output, config, pages):
+    # Keep the old public fragment IDs independent of the templates. Generating
+    # this list from today's English page would miss a deletion in every locale.
+    methods = "ios android macos windows linux compose uv apt brew community script platforms hosting extension".split()
+    anchors = {
+        "": {"top"},
+        "features/": {"features", "marquee"},
+        "use-cases/": {"use-cases"},
+        "install/": {
+            "install",
+            "install-title",
+            "install-electron",
+            "install-docker",
+            "install-pip",
+            "pip-uv",
+            "apt",
+            *(f"install-{method}" for method in methods),
+            *(f"install-tab-{method}" for method in methods),
+        },
+        "configuration/": {"configuration"},
+        "inputs-and-outputs/": {"inputs-and-outputs"},
+        "layout-security/": {"layout-security"},
+        "background/": {"background"},
+    }
+    locales = ("en", "es", "fr", "zh", "ru", "ar")
+    base = config["url"]
+    sitemap = ElementTree.parse(output / "sitemap.xml")
+    locations = sitemap.findall("url/loc", {"": "http://www.sitemaps.org/schemas/sitemap/0.9"})
+    urls = [item.text for item in locations]
+    assert urls.count(base + "screenshots/") == 1, "Expected one screenshot gallery in the sitemap"
+    for route, ids in anchors.items():
+        assert route + "index.html" in config["pages"], f"Missing page from browser checks: /{route}"
+        paths = {lang: route if lang == "en" else f"{lang}/{route}" for lang in locales}
+        alternates = {lang: base + path for lang, path in paths.items()}
+        alternates["x-default"] = alternates["en"]
+        for lang, path in paths.items():
+            filename = output.resolve() / path / "index.html"
+            assert filename in pages, f"Missing translation: {filename}"
+            page = pages[filename]
+            assert page.lang == lang, f"{filename}: wrong language {page.lang}"
+            assert page.canonicals == [base + path], f"{filename}: wrong canonical {page.canonicals}"
+            assert sorted(page.alternates) == sorted(alternates.items()), f"{filename}: incorrect hreflang links {page.alternates}"
+            assert urls.count(base + path) == 1, f"{filename}: expected one sitemap entry"
+            assert ids <= page.ids, f"{filename}: missing anchors {sorted(ids - page.ids)}"
+
+
+def verify_legacy_links(browser, origin):
+    page = browser.new_page(locale="en-US", reduced_motion="reduce")
+    # Fragments never reach the HTTP server. Exercise the redirect script and
+    # confirm the translated install tab actually opens after navigation.
+    for prefix, route, fragment in [("/", "configuration", "configuration"), ("/es/", "install", "install-compose")]:
+        page.goto(f"{origin}{prefix}#{fragment}", wait_until="commit")
+        expect(page).to_have_url(f"{origin}{prefix}{route}/#{fragment}")
+        expect(page.locator(f"#{fragment}")).to_be_in_viewport()
+    expect(page.locator("#install-tab-compose")).to_have_attribute("aria-selected", "true")
+    # Older bookmarks can point at a tab or a collapsed command, too.
+    page.goto(f"{origin}/es/install/#install-tab-brew")
+    expect(page.locator("#install-brew")).to_be_visible()
+    page.goto(f"{origin}/es/install/#install-pip")
+    expect(page.locator("#install-pip")).to_have_attribute("open", "")
+    expect(page.locator("#install-pip pre").first).to_be_visible()
+    page.close()
 
 
 def assert_menu_unobscured(menu):
@@ -87,7 +162,8 @@ def assert_menu_unobscured(menu):
 
 def verify(output, evidence):
     config = json.loads((HERE / "site.json").read_text())
-    verify_screenshot_references(output, config["url"])
+    pages = verify_screenshot_references(output, config["url"])
+    verify_translations(output, config, pages)
     evidence.mkdir(parents=True, exist_ok=True)
     server = ThreadingHTTPServer(("127.0.0.1", 0), partial(Handler, directory=str(output.resolve())))
     thread = Thread(target=server.serve_forever, daemon=True)
@@ -96,6 +172,7 @@ def verify(output, evidence):
     try:
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(executable_path=os.environ.get("CHROME_BINARY"), ignore_default_args=["--hide-scrollbars"])
+            verify_legacy_links(browser, origin)
             for name in config["pages"]:
                 route = name.removesuffix("index.html")
                 page = browser.new_page(reduced_motion="reduce")
@@ -140,9 +217,11 @@ def verify(output, evidence):
                     assert page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth"), (
                         f"{name}: overflow at {width}"
                     )
-                    if not route and "screenshots/index.html" in config["pages"]:
+                    if route == "":
+                        expect(page.locator(".abx-marquee")).to_have_count(0)
+                    if route == "features/":
                         strips = page.locator(".abx-marquee")
-                        assert strips.count() > 0, "Homepage must use its screenshot gallery"
+                        assert strips.count() > 0, "Features must use its screenshot gallery"
                         for strip in strips.all():
                             strip.scroll_into_view_if_needed()
                             bounds = strip.bounding_box()
@@ -246,7 +325,7 @@ def verify(output, evidence):
                 plain.locator(".abx-apps summary").click()
                 expect(plain.locator(".abx-app-links a").first).to_be_visible()
                 expect(plain.locator(".abx-footer-column a").first).to_be_visible()
-                if not route and "screenshots/index.html" in config["pages"]:
+                if route == "features/":
                     assert plain.locator(".abx-marquee-card").count() > 0
                     for strip in plain.locator(".abx-marquee").all():
                         bounds = strip.bounding_box()

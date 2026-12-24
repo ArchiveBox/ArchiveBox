@@ -1,10 +1,52 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url><loc>https://archivebox.io/</loc></url>
-  <url><loc>https://archivebox.io/es/</loc></url>
-  <url><loc>https://archivebox.io/fr/</loc></url>
-  <url><loc>https://archivebox.io/zh/</loc></url>
-  <url><loc>https://archivebox.io/ru/</loc></url>
   <url><loc>https://archivebox.io/ar/</loc></url>
+  <url><loc>https://archivebox.io/ar/background/</loc></url>
+  <url><loc>https://archivebox.io/ar/configuration/</loc></url>
+  <url><loc>https://archivebox.io/ar/features/</loc></url>
+  <url><loc>https://archivebox.io/ar/inputs-and-outputs/</loc></url>
+  <url><loc>https://archivebox.io/ar/install/</loc></url>
+  <url><loc>https://archivebox.io/ar/layout-security/</loc></url>
+  <url><loc>https://archivebox.io/ar/use-cases/</loc></url>
+  <url><loc>https://archivebox.io/background/</loc></url>
+  <url><loc>https://archivebox.io/configuration/</loc></url>
+  <url><loc>https://archivebox.io/es/</loc></url>
+  <url><loc>https://archivebox.io/es/background/</loc></url>
+  <url><loc>https://archivebox.io/es/configuration/</loc></url>
+  <url><loc>https://archivebox.io/es/features/</loc></url>
+  <url><loc>https://archivebox.io/es/inputs-and-outputs/</loc></url>
+  <url><loc>https://archivebox.io/es/install/</loc></url>
+  <url><loc>https://archivebox.io/es/layout-security/</loc></url>
+  <url><loc>https://archivebox.io/es/use-cases/</loc></url>
+  <url><loc>https://archivebox.io/features/</loc></url>
+  <url><loc>https://archivebox.io/fr/</loc></url>
+  <url><loc>https://archivebox.io/fr/background/</loc></url>
+  <url><loc>https://archivebox.io/fr/configuration/</loc></url>
+  <url><loc>https://archivebox.io/fr/features/</loc></url>
+  <url><loc>https://archivebox.io/fr/inputs-and-outputs/</loc></url>
+  <url><loc>https://archivebox.io/fr/install/</loc></url>
+  <url><loc>https://archivebox.io/fr/layout-security/</loc></url>
+  <url><loc>https://archivebox.io/fr/use-cases/</loc></url>
+  <url><loc>https://archivebox.io/inputs-and-outputs/</loc></url>
+  <url><loc>https://archivebox.io/install/</loc></url>
+  <url><loc>https://archivebox.io/layout-security/</loc></url>
+  <url><loc>https://archivebox.io/ru/</loc></url>
+  <url><loc>https://archivebox.io/ru/background/</loc></url>
+  <url><loc>https://archivebox.io/ru/configuration/</loc></url>
+  <url><loc>https://archivebox.io/ru/features/</loc></url>
+  <url><loc>https://archivebox.io/ru/inputs-and-outputs/</loc></url>
+  <url><loc>https://archivebox.io/ru/install/</loc></url>
+  <url><loc>https://archivebox.io/ru/layout-security/</loc></url>
+  <url><loc>https://archivebox.io/ru/use-cases/</loc></url>
+  <url><loc>https://archivebox.io/use-cases/</loc></url>
+  <url><loc>https://archivebox.io/zh/</loc></url>
+  <url><loc>https://archivebox.io/zh/background/</loc></url>
+  <url><loc>https://archivebox.io/zh/configuration/</loc></url>
+  <url><loc>https://archivebox.io/zh/features/</loc></url>
+  <url><loc>https://archivebox.io/zh/inputs-and-outputs/</loc></url>
+  <url><loc>https://archivebox.io/zh/install/</loc></url>
+  <url><loc>https://archivebox.io/zh/layout-security/</loc></url>
+  <url><loc>https://archivebox.io/zh/use-cases/</loc></url>
   <url><loc>https://archivebox.io/screenshots/</loc></url>
 </urlset>

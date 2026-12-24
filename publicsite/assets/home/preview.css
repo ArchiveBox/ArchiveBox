@@ -1,0 +1,93 @@
+#preview {
+  box-sizing: border-box;
+  width: min(calc(100vw - 32px), calc(160dvh - 152px), 1618px);
+  max-width: none;
+  max-height: 96dvh;
+  margin: auto;
+  padding: 0 8px 8px;
+  background: #242525;
+  color: #fff4dd;
+  border: 1px solid #aaa18f80;
+  border-radius: 14px;
+  box-shadow: 0 25px 80px #000b, inset 0 2px #ffffff1a;
+}
+
+#preview .bar {
+  display: flex;
+  align-items: center;
+  justify-content: start;
+  gap: 5px;
+  margin: 0;
+  padding: 7px 0 7px 8px;
+}
+
+#caption {
+  margin-right: auto;
+  font: 600 17px/1.2 system-ui, sans-serif;
+  letter-spacing: -.025em;
+}
+
+#preview .stripes { font-size: 12px; margin-right: 10px }
+
+#preview .position {
+  color: #ffae71;
+  margin-right: 12px;
+  font: bold 13px/1 var(--mono);
+  text-shadow: 0 0 8px #ff7f5466;
+}
+
+#preview button {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  padding: 0;
+  font-size: 16px;
+  width: 45px;
+  height: 40px;
+  border: 1px solid #181815;
+  border-radius: 7px;
+  color: #211f1a;
+  background: linear-gradient(#f9f0da, #d8cdb2);
+  box-shadow: inset 0 -3px #0004, inset 0 2px #fffc, 0 1px 1px #000;
+}
+
+#preview button:first-of-type svg { transform: rotate(180deg) }
+#preview button:last-of-type {
+  background: linear-gradient(#ff8b57, #f8572a);
+  margin-left: 8px;
+}
+#preview button:hover { filter: brightness(1.1) }
+#preview button:active { box-shadow: inset 0 3px 3px #0006; padding-top: 3px }
+#preview :focus-visible { outline: 2px solid #fff; outline-offset: 1px }
+
+#preview > a {
+  display: block;
+  background: #181714;
+  border-radius: 5px;
+  overflow: hidden;
+  cursor: zoom-in;
+  touch-action: pan-y pinch-zoom;
+}
+
+#preview img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1600 / 1000;
+  object-fit: contain;
+}
+
+@media (max-aspect-ratio: 4/5) {
+  #preview {
+    width: min(calc(100vw - 12px), calc(46dvh - 24px), 408px);
+    min-width: min(280px, calc(100vw - 12px));
+  }
+  #preview img { aspect-ratio: 390 / 844; max-height: calc(96dvh - 70px) }
+}
+
+@media (max-width: 700px), (max-aspect-ratio: 4/5) {
+  #preview .bar { padding: 6px 0; gap: 3px }
+  #preview button { width: 41px }
+  #preview button:last-of-type { margin-left: 2px }
+  #caption { font-size: 14px }
+  #preview .stripes, #preview .position { display: none }
+}

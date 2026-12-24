@@ -58,7 +58,7 @@ def render(output, baseurl="", featured=()):
     # Localized homepages carry saved strips; refresh them from the same
     # restored gallery so renamed images cannot leave broken embeds.
     homepages = {}
-    for homepage in (output / "index.html", *sorted(output.glob("*/index.html"))):
+    for homepage in output.rglob("index.html"):
         text = homepage.read_text()
         slots = re.findall(r"<!-- ARCHIVEBOX:(MARQUEE(?:-CLIENT|-SERVER)?) -->", text)
         if slots:
