@@ -12,7 +12,6 @@
 :root {
   --paper: #fff7e7;
   --ink: #241e1a;
-  --orange: #ad3517;
   color-scheme: light;
   --gutter: max(5.5vw, (100vw - 1280px) / 2);
   --mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
@@ -41,22 +40,22 @@ dialog::backdrop { background: #080811be; backdrop-filter: blur(9px) }
   cursor: pointer;
   transition: color .2s, background-color .2s, transform .2s;
 }
-:where(main, dialog) :is(button:hover, a:hover) { color: var(--orange) }
+:where(main, dialog) :is(button:hover, a:hover) { color: var(--abx-accent) }
 :focus-visible { outline: 2px solid currentColor; outline-offset: 5px }
 :where(main, dialog) svg { width: 1.3em; height: 1.3em; fill: none; stroke: currentColor; stroke-width: 1.6 }
 .bar, .actions, .label { display: flex; align-items: center }
 .label {
-  font: 12px/1.2 var(--mono);
-  letter-spacing: .12em;
-  text-transform: uppercase;
-  gap: 14px;
+  font: 14px/1.4 var(--mono);
+  color: #51473e;
+  gap: 12px;
 }
 .stripes {
   display: inline-block;
-  width: 3.1em;
-  height: 1.15em;
+  width: 2.6em;
+  height: 1em;
+  flex-shrink: 0;
   transform: skewX(-24deg);
-  background: linear-gradient(to right,#ff6439 20%,#ffac53 20% 40%,#ec7486 40% 60%,#a78cdc 60% 80%,#6cafff 80%);
+  background: linear-gradient(to right,var(--abx-accent) 20%,#db4144 20% 40%,#ffb848 40% 60%,#56b19c 60% 80%,#539fd1 80%);
 }
 body::after {
   content: ""; pointer-events: none; position: fixed; inset: 0; opacity: .055; z-index: 6;
@@ -75,9 +74,9 @@ body::after {
 .abx-header .abx-nav { width: auto; flex-wrap: nowrap; gap: clamp(14px,2vw,44px) }
 .abx-header .abx-nav > * { padding: 0; margin: 0; border: none }
 .abx-header .abx-nav > a, .abx-header .abx-nav summary,.abx-header .abx-nav .abx-language { color: inherit }
-.abx-header .abx-nav > a:hover, .abx-nav summary:hover, .abx-apps > summary::before { color: var(--orange) }
+.abx-header .abx-nav > a:hover, .abx-nav summary:hover, .abx-apps > summary::before { color: var(--abx-accent) }
 .abx-header .abx-nav .abx-cta { margin: 0; padding: 7px 15px; background: transparent; border: 1px solid currentColor; border-radius: 5px; color: inherit }
-.abx-header .abx-nav .abx-cta:hover, .abx-header .abx-language summary:hover { background: var(--orange); color: white }
+.abx-header .abx-nav .abx-cta:hover, .abx-header .abx-language summary:hover { background: var(--abx-accent); color: white }
 .abx-footer { margin-top: 0; background: #f3ead9; border-top: 1px solid #241e1a24 }
 .abx-footer .abx-brand { color: var(--ink) }
 .abx-footer :is(.abx-tagline, .abx-source, .abx-footer-local, .abx-footer-bottom, .abx-footer-column a, .abx-footer-bottom a) { color: #51473e }
@@ -99,30 +98,28 @@ main h1, main h2 {
 }
 main h2 { font-size: clamp(52px,5.5vw,80px); line-height: 1; text-wrap: balance }
 main h3 { margin: 0 0 .5em; font: 500 clamp(22px,1.8vw,28px)/1.14 "Helvetica Neue", Helvetica, Arial, sans-serif; letter-spacing: -.028em; text-wrap: balance }
-main b { font-weight: inherit; color: var(--orange) }
+main b { font-weight: inherit; color: var(--abx-accent) }
 main p { color: #51473e; font-size: clamp(16px,1.2vw,18px); line-height: 1.54; text-wrap: pretty }
 main p a, .outputs a { display: inline; color: var(--ink); text-decoration: underline; text-underline-offset: .2em; text-decoration-color: #9d8672 }
 .copy p { max-width: 31em; font-size: clamp(17px,1.36vw,20px) }
-.actions { flex-wrap: wrap; gap: 20px 30px; margin-top: 26px }
+.actions { flex-wrap: wrap; gap: 20px 28px; margin-top: 24px }
 .actions, .key, .more { font-size: clamp(15px,1.18vw,20px); font-weight: 500 }
 .key {
   border-radius: 6px;
   font-weight: 600;
-  background: #ff683e;
+  background: var(--abx-accent);
   padding: 1em 1.35em;
-  color: #180f0b;
+  color: white;
   gap: 1em;
-  box-shadow: inset 0 1px #ffffff68, 0 3px #992f17;
+  box-shadow: inset 0 1px #ffffff68, 0 3px #6a1936;
 }
-.key:hover { background: #ff8055; transform: translateY(-2px); color: #160f09 }
+.key:hover { background: #b62243; transform: translateY(-2px); color: white }
 .key:active, .keys a:active { transform: translateY(3px); box-shadow: none }
 .play { width: 1.48em; height: 1.48em; margin-right: .15em }
-.more { color: var(--orange); margin-top: 22px; margin-inline-end: 18px }
+.more { color: var(--abx-accent); margin-top: 20px; margin-inline-end: 20px }
 .more:hover { color: var(--ink) }
-/* Turn the black backgrounds of the original prints transparent while
-   preserving the fine lines around the globe and the capture devices. */
-.art { display: block; width: 100%; aspect-ratio: 1; object-fit: contain; filter: url(#paper) }
-#top { border: none; padding-block: 16px 26px; grid-template-columns: 2fr 3fr; background: radial-gradient(ellipse at 74% 47%, #f7dcc8, transparent 46%) }
+.art { display: block; width: 100%; aspect-ratio: 1; object-fit: contain }
+#top { border: none; padding-block: 16px 28px; grid-template-columns: 2fr 3fr }
 .hero-platforms { margin-top: 16px; display: flex; flex-wrap: wrap; gap: 2px 12px; color: #51473e }
 .platform { min-height: 32px; font-size: 13px; gap: .32em }
 .platform svg { fill: currentColor; stroke: none }
@@ -130,17 +127,17 @@ figure { position: relative }
 .orbit { width: 100%; height: 100%; position: absolute; inset: 0; fill: white; stroke: none; pointer-events: none }
 
 #snapshots {
-  padding-block: 38px;
+  padding-block: 40px;
   grid-template-columns: min(18vw,235px) 1fr;
-  background: linear-gradient(110deg, #ceddfa, #fff1dc 53%, #ffd1bb);
+  background: #e6f1ec;
 }
 #snapshots figure { grid-area: 1/1 }
-#snapshots p { max-width: 44em; color: #433c45 }
+#snapshots p { max-width: 44em }
 #snapshots h2 { font-size: min(5vw,72px) }
 #top .copy p { font-size: clamp(16px,1.26vw,18px) }
 .devices { position: relative; width: 89%; aspect-ratio: 1.6 }
-.devices a { position: absolute; isolation: isolate; display: grid; grid-template: 100% / 100%; background: #131216; box-shadow: 0 12px 28px #52341430, inset 0 0 0 2px #9f998f, inset 0 0 0 4px #464041 }
-.devices a:hover { transform: translateY(-6px) }
+.devices a { position: absolute; isolation: isolate; display: grid; grid-template: 100% / 100%; background: #131216; box-shadow: 0 6px 16px #241e1a24, inset 0 0 0 2px #9f998f, inset 0 0 0 4px #464041 }
+.devices a:hover { transform: translateY(-2px) }
 .devices .desktop { inset: 0; padding: 2%; border-radius: 3% / 5% }
 /* Fade the incoming image over the fully opaque previous one. Delaying
    the outgoing cut keeps the device bezel from showing through halfway. */
@@ -162,13 +159,13 @@ figure { position: relative }
 .phone img { border-radius: 11% / 5% }
 .features, .examples { grid-template-columns: repeat(3,1fr); align-items: start }
 .examples { padding-block: 24px 40px; gap: min(2.4vw,36px) }
-.features { padding-block: 38px }
+.features { padding-block: 40px }
 .illustration { display: block }
 .illustration .art { float: inline-end; width: 24%; margin-inline-start: 12px; transition: transform .3s }
-.illustration:hover .art { transform: rotate(-3deg) scale(1.05) }
+.illustration:hover .art { transform: translateY(-2px) }
 
 #plugins { background: #efe6d3; grid-template-columns: 4fr 5fr }
-#plugins .more { margin-top: 34px }
+#plugins .more { margin-top: 32px }
 .keys { display: flex; gap: 5px; padding: 5px; background: #282525; border-radius: 9px; margin: 1.5em 0; width: fit-content }
 .keys a {
   flex-direction: column; border-radius: 5px; gap: .8em;
@@ -185,13 +182,13 @@ figure { position: relative }
 .plugin-stack a { width: 125%; aspect-ratio: 1; padding: 24%; border-radius: 23%; background: #fffcf4; box-shadow: 0 2px 5px #1e162344 }
 .plugin-stack img { width: 100%; height: 100%; object-fit: contain }
 .plugin-stack li:is(:hover,:focus-within) { z-index: 1; rotate: 0deg }
-.plugin-stack a:is(:hover,:focus-visible) { transform: translateY(-12%) scale(1.16) }
+.plugin-stack a:is(:hover,:focus-visible) { transform: translateY(-6%) scale(1.06) }
 .outputs { position: relative; background: var(--paper); border-radius: 12px; overflow: hidden }
 .outputs .art { position: absolute; top: 50%; right: -19%; width: 61%; transform: translateY(-50%) }
 .outputs ul { position: relative; padding: 16px 6%; margin: 0; list-style: none; background: linear-gradient(90deg,var(--paper) 25%, #fff7e7e8 57%, transparent 83%) }
 .outputs li { width: 72%; padding-block: 13px; line-height: 1.5 }
 .outputs li + li { border-top: 1px solid #241e1a24 }
-.examples video { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: contain; margin-bottom: 22px; background: #141415; border-radius: 8px }
+.examples video { display: block; width: 100%; aspect-ratio: 3 / 2; object-fit: contain; margin-bottom: 20px; background: #fffdf7; border-radius: 8px; box-shadow: 0 1px 4px #241e1a1a }
 .examples .art { float: right; width: 24%; margin-inline-start: 8px }
 .storage { align-items: start }
 .storage article { display: grid; grid-template-columns: 30% 1fr; gap: 5% }
@@ -214,13 +211,18 @@ figure { position: relative }
 }
 #get-archivebox p { max-width: 24em }
 :lang(ar) main { direction: rtl }
-:lang(ar) .library, :lang(ar) .outputs .art, :lang(ar) .more svg { transform: scaleX(-1) }
+:lang(ar) .library, :lang(ar) .outputs .art, :lang(ar) :is(.more, .key) svg { transform: scaleX(-1) }
 :lang(ar) .outputs .art { top: 0; right: auto; left: -19% }
 :lang(ar) .outputs ul { background: linear-gradient(-90deg,var(--paper) 25%, #fff7e7e8 57%, transparent 83%) }
 :lang(ar) .examples .art { float: left }
 :is(:lang(zh), :lang(ru), :lang(ar)) .copy :is(h1,h2) { font-family: Georgia,serif; line-height: 1.12; letter-spacing: -.025em }
 :is(:lang(zh), :lang(ru), :lang(ar)) .copy h1 { font-size: min(5.6vw,80px) }
 :is(:lang(zh), :lang(ru), :lang(ar)) .copy h2 { font-size: min(4.2vw,62px) }
+/* Avoid compressing connected Arabic letters or slanting CJK glyphs. */
+:is(:lang(zh), :lang(ar)) .copy :is(h1,h2), :is(:lang(zh), :lang(ar)) main h3 { letter-spacing: normal }
+:is(:lang(zh), :lang(ar)) main em { font-style: normal }
+:lang(ar) main h3 { line-height: 1.4 }
+:lang(zh) main { line-break: strict }
 @media (min-width: 801px) and (max-width: 1299px), (max-width: 520px) {
   .hero-platforms { display: grid; grid-template-columns: repeat(3, 1fr) }
   .platform { justify-content: start }
@@ -260,21 +262,28 @@ figure { position: relative }
   #snapshots { position: relative; padding-block: 30px }
   #snapshots figure { position: absolute; width: min(24vw,112px); inset-inline-end: var(--gutter); top: 0 }
   #snapshots h2 { max-width: 70%; font-size: min(11.5vw,58px) }
-  .examples { gap: 34px }
+  .examples { gap: 32px }
   main h2 { font-size: min(13vw,64px) }
   :is(:lang(zh), :lang(ru), :lang(ar)) #top h1 { font-size: 8.8vw }
   :is(:lang(zh), :lang(ru), :lang(ar)) .copy h2 { font-size: min(9vw,54px) }
-  .label { font-size: 11px; letter-spacing: .06em }
+  .label { font-size: 12px }
   .actions { gap: 15px }
   .key { padding: .9em 1em; gap: .5em }
   .hero-platforms { margin-top: 4px; gap: 2px 15px }
   :lang(ru) #top h1 { font-size: 8.2vw }
-  .features article, .storage article { position: relative; padding-inline-start: 33% }
+  /* Reserve the same space as the art even when the copy only needs
+     two lines on a tablet. This keeps each image inside its own row. */
+  .features article, .storage article {
+    --size: min(25vw, 122px);
+    position: relative;
+    min-height: var(--size);
+    padding-inline-start: calc(var(--size) + min(4vw, 30px));
+  }
   .features .art, .storage .art {
     position: absolute;
     inset-block-start: 0;
     inset-inline-start: 0;
-    width: 28%;
+    width: var(--size);
     margin: 0;
     float: none;
   }
@@ -285,6 +294,12 @@ figure { position: relative }
   .examples .art { width: 20% }
   .library { top: auto; width: 100%; height: auto; mask-image: linear-gradient(transparent, black 35%) }
   #get-archivebox { padding-bottom: 55vw }
+}
+@media (min-width: 600px) and (max-width: 980px) {
+  .examples { grid-template-columns: 1fr }
+  .examples article { display: grid; grid-template-columns: 44% 1fr; column-gap: 4% }
+  .examples video { grid-row: 1 / 3; align-self: center; margin: 0 }
+  .examples h3 { align-self: end }
 }
 @media (max-width: 480px) {
   .abx-header .abx-brand { font-size: 16px }

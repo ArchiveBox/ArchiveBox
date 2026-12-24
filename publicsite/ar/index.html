@@ -70,9 +70,6 @@
 </header>
 <!-- /ARCHIVEBOX:HEADER -->
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
-    <filter id="paper" color-interpolation-filters="sRGB">
-      <feColorMatrix values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  3 3 3 0 0"/>
-    </filter>
     <symbol id="arrow" viewBox="0 0 24 24"><path d="M3 12h17m-7-7 7 7-7 7"/></symbol>
     <symbol id="external" viewBox="0 0 24 24"><path d="M5 19 19 5M5 5h14v14"/></symbol>
     <symbol id="close" viewBox="0 0 24 24"><path d="m4 4 16 16M4 20 20 4"/></symbol>
@@ -116,17 +113,17 @@
 
     <section class="examples">
       <article>
-        <video controls playsinline muted preload="none" aria-label="ArchiveBox" poster="../assets/archivebox.jpg" src="../assets/archivebox.mp4"></video>
+        <video autoplay loop muted playsinline aria-label="ArchiveBox" poster="../assets/archivebox.jpg" src="../assets/archivebox.mp4"></video>
         <h3>يحفظ علامات التبويب في ثوان ، يخزنها منذ عقود</h3>
         <p>حفظ الإشارات المرجعية ، سجل المتصفح ، خلاصات RSS ، وسائل التواصل الاجتماعي ، محتوى النموذج ، مقاطع الفيديو ، البودكاست ، الموسيقى ، الصور ، ومجموعات المعرفة الشخصية.</p>
       </article>
       <article>
-        <video controls playsinline muted preload="none" aria-label="الإضافات" poster="../assets/plugins.jpg" src="../assets/plugins.mp4"></video>
-        <h3><img class="art" loading="lazy" src="../assets/home/tape.webp" alt="">استخراج تلقائي وسائط مدمجة إلى التنسيقات القياسية</h3>
+        <video autoplay loop muted playsinline aria-label="الإضافات" poster="../assets/plugins.jpg" src="../assets/plugins.mp4"></video>
+        <h3><img class="art" loading="lazy" src="../assets/home/tape.webp?v=__SITE_REVISION__" alt="">استخراج تلقائي وسائط مدمجة إلى التنسيقات القياسية</h3>
         <p>استخراج الصوت والفيديو وأرشيف git تلقائيًا ، منشورات المنتدى ، والبيانات الوصفية SEO ، والمزيد في <a href="./layout-security/#layout-security">الملفات العادية</a> يمكنك فتح وإعادة استخدام.</p>
       </article>
       <article>
-        <video controls playsinline muted preload="none" aria-label="الأدلة" poster="../assets/evidence.jpg" src="../assets/evidence.mp4"></video>
+        <video autoplay loop muted playsinline aria-label="الأدلة" poster="../assets/evidence.jpg" src="../assets/evidence.mp4"></video>
         <h3>محامون وصحفيون</h3>
         <p>جمع الإشارات المرجعية للقراءة لاحقًا ، أو الاحتفاظ بالأدلة للحالات القانونية التي يتم التحقق منها من عمليات التقاط من موقعنا <a href="https://tlsnotary.archivebox.io/">ملحق تسجيل TLSNotary</a>.</p>
       </article>
@@ -134,14 +131,14 @@
 
     <section id="snapshots">
       <div class="copy">
-        <div class="label"><i class="stripes"></i>اللقطات</div>
+        <div class="label">اللقطات</div>
         <h2>هل اختفت تلك الصفحة <em>إلى الأبد</em><b>؟</b></h2>
         <p>الاحتفاظ بنسخ من المقالات والمواد المصدرية والسجلات العامة ، حتى بعد تغيير الصفحات الأصلية أو اختفائها.</p>
         <a class="more" href="./use-cases/">حالات الاستخدام <svg><use href="#arrow"/></svg></a>
         <a class="more" href="../screenshots/">عرض لقطات الشاشة <svg><use href="#arrow"/></svg></a>
       </div>
       <figure>
-        <img class="art" src="../assets/home/globe.webp" loading="lazy" alt="كرة أرضية مضيئة ترتفع من درج فهرس مكتبة وتدور حولها صورة قديمة وشريط فيلم وقرص مدمج.">
+        <img class="art" src="../assets/home/globe.webp?v=__SITE_REVISION__" loading="lazy" alt="كرة أرضية مضيئة ترتفع من درج فهرس مكتبة وتدور حولها صورة قديمة وشريط فيلم وقرص مدمج.">
         <svg class="orbit" viewBox="0 0 100 100" aria-hidden="true">
           <path id="ring" fill="none" d="M4 31C4 43 93 38.3 93 23 Q93 20 88 18M20 22Q4 27 4 31"/>
           <circle r=".5"><animateMotion dur="6s" repeatCount="indefinite"><mpath href="#ring"/></animateMotion></circle>
@@ -152,22 +149,22 @@
 
     <section class="features">
       <article>
-        <a class="illustration" href="./inputs-and-outputs/"><img class="art" loading="lazy" src="../assets/home/book.webp" alt=""><h3>استيراد عناوين URL من أي مكان ↗</h3></a>
+        <a class="illustration" href="./inputs-and-outputs/"><img class="art" loading="lazy" src="../assets/home/book.webp?v=__SITE_REVISION__" alt=""><h3>استيراد عناوين URL من أي مكان ↗</h3></a>
         <p>حفظ الروابط مع شركائنا <a href="https://github.com/ArchiveBox/ArchiveBox/wiki/Usage#browser-extension-usage">ملحق المتصفح</a>، أو استخدم <a href="https://app.archivebox.io/">قوائم المشاركة على Mac وiPhone وSiri وShortcuts</a>.</p>
       </article>
       <article>
-        <a class="illustration" href="../screenshots/crawl-schedules-desktop.png"><img class="art" loading="lazy" src="../assets/home/camera.webp" alt=""><h3>التقاط التغييرات بمرور الوقت ↗</h3></a>
+        <a class="illustration" href="../screenshots/crawl-schedules-desktop.png"><img class="art" loading="lazy" src="../assets/home/camera.webp?v=__SITE_REVISION__" alt=""><h3>التقاط التغييرات بمرور الوقت ↗</h3></a>
         <p><a href="https://github.com/ArchiveBox/ArchiveBox/wiki/Scheduled-Archiving">استيراد عناوين URL جديدة والتقاط لقطات على جدول زمني</a>ثم قارن بين اللقطات لترى كيف تغيّرت المواقع.</p>
       </article>
       <article>
-        <a class="illustration" href="../screenshots/snapshots-table-desktop.png"><img class="art" loading="lazy" src="../assets/home/forest.webp" alt=""><h3>العلامة والبحث الملايين من يلتقط على الفور ↗</h3></a>
+        <a class="illustration" href="../screenshots/snapshots-table-desktop.png"><img class="art" loading="lazy" src="../assets/home/forest.webp?v=__SITE_REVISION__" alt=""><h3>العلامة والبحث الملايين من يلتقط على الفور ↗</h3></a>
         <p>تنظيم مجموعتك باستخدام العلامات والعثور على ما تحتاجه باستخدام البحث عن النص الكامل الذي يتم تشغيله بواسطة <a href="https://github.com/ArchiveBox/ArchiveBox/wiki/Setting-up-Search">Sonic وripgrep</a>.</p>
       </article>
     </section>
 
     <section id="plugins">
       <div class="copy">
-        <div class="label"><i class="stripes"></i>إضافات الالتقاط</div>
+        <div class="label">إضافات الالتقاط</div>
         <h2><em>أي</em> رابط. أي صيغة.</h2>
         <p>التقط كل صفحة بعدة تنسيقات قابلة لإعادة الاستخدام:</p>
         <div class="keys">
@@ -192,7 +189,7 @@
         <a class="more" href="./configuration/">كل الإضافات <svg><use href="#arrow"/></svg></a>
       </div>
       <div class="outputs">
-        <img class="art" loading="lazy" src="../assets/home/disc.webp" alt="">
+        <img class="art" loading="lazy" src="../assets/home/disc.webp?v=__SITE_REVISION__" alt="">
         <ul><li><a href="https://plugins.archivebox.io/#wget">HTML ، CSS ، والأصول الأصلية</a></li>
 <li><a href="https://plugins.archivebox.io/#singlefile">ملف واحد HTML</a> و <a href="https://plugins.archivebox.io/#dom">DOM المعروض</a></li>
 <li><a href="https://plugins.archivebox.io/#screenshot">لقطات شاشة PNG</a> و <a href="https://plugins.archivebox.io/#pdf">مستندات PDF</a></li>
@@ -205,13 +202,13 @@
 
     <section class="storage">
       <article>
-        <img class="art" loading="lazy" src="../assets/home/floppy.webp" alt="">
+        <img class="art" loading="lazy" src="../assets/home/floppy.webp?v=__SITE_REVISION__" alt="">
         <div><h3>تصفّح لقطاتك كملفات عادية دون الحاجة إلى ArchiveBox.</h3>
         <p>اللقطات الخاصة بك هي HTML عادية ، صور ، PDFs ، وملفوف الوسائط. افتحها من الباحث ، وابحث عنها باستخدام أي أدوات بحث لنظام الملفات ، واسمح لوكلاء AI بتصفحها مباشرة ، وادعمها كملفات عادية.</p>
         <a class="more" href="./layout-security/">البنية والأمان <svg><use href="#arrow"/></svg></a></div>
       </article>
       <article>
-        <img class="art" loading="lazy" src="../assets/home/snapshot.webp" alt="">
+        <img class="art" loading="lazy" src="../assets/home/snapshot.webp?v=__SITE_REVISION__" alt="">
         <div><h3>الاتصال بالأنظمة الأخرى بسهولة</h3>
         <p>أخبر AI الخاص بك لفحص صفحة مع <a href="https://github.com/ArchiveBox/abx-dl"><code>abx-dl</code></a>سحب موجز RSS كل 24 ساعة، أو تنسيق عمليات زحف معقدة عبر <a href="https://github.com/ArchiveBox/ArchiveBox/tree/dev/archivebox/mcp">MCP</a> و <a href="https://github.com/ArchiveBox/ArchiveBox/wiki/Setting-up-Authentication#rest-api">REST API</a>.</p>
         <ul aria-label="الأدوات والتكاملات" class="plugin-stack integration-stack">
@@ -231,7 +228,7 @@
     <section id="get-archivebox">
       <img src="../assets/home/library.webp" class="library" loading="lazy" alt="قوس من الكتب يرتفع وسط حقل من شقائق النعمان عند الغروب.">
       <div class="copy">
-        <div class="label"><i class="stripes"></i>احصل على ArchiveBox</div>
+        <div class="label">احصل على ArchiveBox</div>
         <h2>أنشئ<br><em>مكتبتك</em><b>.</b></h2>
         <p>اختر طريقة تشغيل أرشيفك. يُنصح باستخدام Docker Compose لمعظم عمليات التثبيت.</p>
         <div class="actions">

@@ -70,9 +70,6 @@
 </header>
 <!-- /ARCHIVEBOX:HEADER -->
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
-    <filter id="paper" color-interpolation-filters="sRGB">
-      <feColorMatrix values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  3 3 3 0 0"/>
-    </filter>
     <symbol id="arrow" viewBox="0 0 24 24"><path d="M3 12h17m-7-7 7 7-7 7"/></symbol>
     <symbol id="external" viewBox="0 0 24 24"><path d="M5 19 19 5M5 5h14v14"/></symbol>
     <symbol id="close" viewBox="0 0 24 24"><path d="m4 4 16 16M4 20 20 4"/></symbol>
@@ -116,17 +113,17 @@
 
     <section class="examples">
       <article>
-        <video controls playsinline muted preload="none" aria-label="ArchiveBox" poster="../assets/archivebox.jpg" src="../assets/archivebox.mp4"></video>
+        <video autoplay loop muted playsinline aria-label="ArchiveBox" poster="../assets/archivebox.jpg" src="../assets/archivebox.mp4"></video>
         <h3>Сохраняет вкладки за считанные секунды и хранит их десятилетиями.</h3>
         <p>Сохраняйте закладки, историю браузера, RSS-каналы, социальные сети, содержимое форм, видео, подкасты, музыку, фотографии и коллекции личных знаний.</p>
       </article>
       <article>
-        <video controls playsinline muted preload="none" aria-label="Плагины" poster="../assets/plugins.jpg" src="../assets/plugins.mp4"></video>
-        <h3><img class="art" loading="lazy" src="../assets/home/tape.webp" alt="">Автоматическое извлечение встроенных медиафайлов в стандартные форматы</h3>
+        <video autoplay loop muted playsinline aria-label="Плагины" poster="../assets/plugins.jpg" src="../assets/plugins.mp4"></video>
+        <h3><img class="art" loading="lazy" src="../assets/home/tape.webp?v=__SITE_REVISION__" alt="">Автоматическое извлечение встроенных медиафайлов в стандартные форматы</h3>
         <p>Автоматически извлекайте аудио, видео, архивы git, сообщения на форумах, метаданные SEO и многое другое в <a href="./layout-security/#layout-security">обычные файлы</a> вы можете открыть и использовать повторно.</p>
       </article>
       <article>
-        <video controls playsinline muted preload="none" aria-label="Доказательства" poster="../assets/evidence.jpg" src="../assets/evidence.mp4"></video>
+        <video autoplay loop muted playsinline aria-label="Доказательства" poster="../assets/evidence.jpg" src="../assets/evidence.mp4"></video>
         <h3>Юристы и журналисты</h3>
         <p>Собирайте закладки, чтобы прочитать их позже, или сохраняйте доказательства по юридическим делам с помощью поддающихся проверке записей из наших <a href="https://tlsnotary.archivebox.io/">Плагин подписи TLSNotary</a>.</p>
       </article>
@@ -134,14 +131,14 @@
 
     <section id="snapshots">
       <div class="copy">
-        <div class="label"><i class="stripes"></i>Снимки</div>
+        <div class="label">Снимки</div>
         <h2>Эта страница <em>исчезла навсегда</em><b>?</b></h2>
         <p>Сохраняйте копии статей, исходных материалов и общедоступных записей даже после изменения или исчезновения исходных страниц.</p>
         <a class="more" href="./use-cases/">Примеры использования <svg><use href="#arrow"/></svg></a>
         <a class="more" href="../screenshots/">Посмотреть скриншоты <svg><use href="#arrow"/></svg></a>
       </div>
       <figure>
-        <img class="art" src="../assets/home/globe.webp" loading="lazy" alt="Из ящика библиотечной картотеки поднимается сияющий земной шар. Вокруг него вращаются старая фотография, плёнка и компакт-диск.">
+        <img class="art" src="../assets/home/globe.webp?v=__SITE_REVISION__" loading="lazy" alt="Из ящика библиотечной картотеки поднимается сияющий земной шар. Вокруг него вращаются старая фотография, плёнка и компакт-диск.">
         <svg class="orbit" viewBox="0 0 100 100" aria-hidden="true">
           <path id="ring" fill="none" d="M4 31C4 43 93 38.3 93 23 Q93 20 88 18M20 22Q4 27 4 31"/>
           <circle r=".5"><animateMotion dur="6s" repeatCount="indefinite"><mpath href="#ring"/></animateMotion></circle>
@@ -152,22 +149,22 @@
 
     <section class="features">
       <article>
-        <a class="illustration" href="./inputs-and-outputs/"><img class="art" loading="lazy" src="../assets/home/book.webp" alt=""><h3>Импортируйте URL-адреса откуда угодно ↗</h3></a>
+        <a class="illustration" href="./inputs-and-outputs/"><img class="art" loading="lazy" src="../assets/home/book.webp?v=__SITE_REVISION__" alt=""><h3>Импортируйте URL-адреса откуда угодно ↗</h3></a>
         <p>Сохраняйте ссылки у нас <a href="https://github.com/ArchiveBox/ArchiveBox/wiki/Usage#browser-extension-usage">расширение браузера</a>или используйте <a href="https://app.archivebox.io/">Общие меню Mac и iPhone, Siri и ярлыки</a>.</p>
       </article>
       <article>
-        <a class="illustration" href="../screenshots/crawl-schedules-desktop.png"><img class="art" loading="lazy" src="../assets/home/camera.webp" alt=""><h3>Фиксируйте изменения с течением времени ↗</h3></a>
+        <a class="illustration" href="../screenshots/crawl-schedules-desktop.png"><img class="art" loading="lazy" src="../assets/home/camera.webp?v=__SITE_REVISION__" alt=""><h3>Фиксируйте изменения с течением времени ↗</h3></a>
         <p><a href="https://github.com/ArchiveBox/ArchiveBox/wiki/Scheduled-Archiving">Импортируйте новые URL-адреса и делайте снимки по расписанию.</a>, а затем сравните снимки, чтобы увидеть, как изменились сайты.</p>
       </article>
       <article>
-        <a class="illustration" href="../screenshots/snapshots-table-desktop.png"><img class="art" loading="lazy" src="../assets/home/forest.webp" alt=""><h3>Мгновенно отмечайте и ищите миллионы снимков ↗</h3></a>
+        <a class="illustration" href="../screenshots/snapshots-table-desktop.png"><img class="art" loading="lazy" src="../assets/home/forest.webp?v=__SITE_REVISION__" alt=""><h3>Мгновенно отмечайте и ищите миллионы снимков ↗</h3></a>
         <p>Организуйте свою коллекцию с помощью тегов и найдите то, что вам нужно, с помощью полнотекстового поиска на базе <a href="https://github.com/ArchiveBox/ArchiveBox/wiki/Setting-up-Search">Соник и Рипгреп</a>.</p>
       </article>
     </section>
 
     <section id="plugins">
       <div class="copy">
-        <div class="label"><i class="stripes"></i>Плагины захвата</div>
+        <div class="label">Плагины захвата</div>
         <h2><em>Любая</em> ссылка. Любой формат.</h2>
         <p>Сохраняйте каждую страницу в нескольких повторно используемых форматах:</p>
         <div class="keys">
@@ -192,7 +189,7 @@
         <a class="more" href="./configuration/">Все плагины <svg><use href="#arrow"/></svg></a>
       </div>
       <div class="outputs">
-        <img class="art" loading="lazy" src="../assets/home/disc.webp" alt="">
+        <img class="art" loading="lazy" src="../assets/home/disc.webp?v=__SITE_REVISION__" alt="">
         <ul><li><a href="https://plugins.archivebox.io/#wget">Исходный HTML, CSS и ресурсы</a></li>
 <li><a href="https://plugins.archivebox.io/#singlefile">Однофайловый HTML</a> и <a href="https://plugins.archivebox.io/#dom">визуализированный DOM</a></li>
 <li><a href="https://plugins.archivebox.io/#screenshot">PNG скриншоты</a> и <a href="https://plugins.archivebox.io/#pdf">PDF-документы</a></li>
@@ -205,13 +202,13 @@
 
     <section class="storage">
       <article>
-        <img class="art" loading="lazy" src="../assets/home/floppy.webp" alt="">
+        <img class="art" loading="lazy" src="../assets/home/floppy.webp?v=__SITE_REVISION__" alt="">
         <div><h3>Просматривайте свои снимки как обычные файлы без использования ArchiveBox.</h3>
         <p>Ваши снимки представляют собой обычный HTML, изображения, PDF-файлы и медиа-файлы. Открывайте их из Finder, выполняйте поиск с помощью любых инструментов поиска в файловой системе, позволяйте агентам ИИ просматривать их напрямую и создавайте их резервные копии как обычные файлы.</p>
         <a class="more" href="./layout-security/">Структура и безопасность <svg><use href="#arrow"/></svg></a></div>
       </article>
       <article>
-        <img class="art" loading="lazy" src="../assets/home/snapshot.webp" alt="">
+        <img class="art" loading="lazy" src="../assets/home/snapshot.webp?v=__SITE_REVISION__" alt="">
         <div><h3>Легко подключайтесь к другим системам</h3>
         <p>Скажите своему ИИ, чтобы он проверил страницу с помощью <a href="https://github.com/ArchiveBox/abx-dl"><code>abx-dl</code></a>, получать RSS-канал каждые 24 часа или организовывать сложное сканирование <a href="https://github.com/ArchiveBox/ArchiveBox/tree/dev/archivebox/mcp">MCP</a> и <a href="https://github.com/ArchiveBox/ArchiveBox/wiki/Setting-up-Authentication#rest-api">REST API</a>.</p>
         <ul aria-label="Инструменты и интеграции" class="plugin-stack integration-stack">
@@ -231,7 +228,7 @@
     <section id="get-archivebox">
       <img src="../assets/home/library.webp" class="library" loading="lazy" alt="Арка из книг возвышается над маковым полем на закате.">
       <div class="copy">
-        <div class="label"><i class="stripes"></i>Получить ArchiveBox</div>
+        <div class="label">Получить ArchiveBox</div>
         <h2>Создайте<br><em>библиотеку</em><b>.</b></h2>
         <p>Выберите, как вы хотите запустить свой архив. Docker Compose рекомендуется для большинства установок.</p>
         <div class="actions">

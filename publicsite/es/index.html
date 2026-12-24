@@ -70,9 +70,6 @@
 </header>
 <!-- /ARCHIVEBOX:HEADER -->
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
-    <filter id="paper" color-interpolation-filters="sRGB">
-      <feColorMatrix values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  3 3 3 0 0"/>
-    </filter>
     <symbol id="arrow" viewBox="0 0 24 24"><path d="M3 12h17m-7-7 7 7-7 7"/></symbol>
     <symbol id="external" viewBox="0 0 24 24"><path d="M5 19 19 5M5 5h14v14"/></symbol>
     <symbol id="close" viewBox="0 0 24 24"><path d="m4 4 16 16M4 20 20 4"/></symbol>
@@ -116,17 +113,17 @@
 
     <section class="examples">
       <article>
-        <video controls playsinline muted preload="none" aria-label="ArchiveBox" poster="../assets/archivebox.jpg" src="../assets/archivebox.mp4"></video>
+        <video autoplay loop muted playsinline aria-label="ArchiveBox" poster="../assets/archivebox.jpg" src="../assets/archivebox.mp4"></video>
         <h3>Guarda pestañas en segundos, las almacena durante décadas</h3>
         <p>Guarde marcadores, historial del navegador, fuentes RSS, redes sociales, contenido de formularios, vídeos, podcasts, música, fotografías y colecciones de conocimientos personales.</p>
       </article>
       <article>
-        <video controls playsinline muted preload="none" aria-label="Complementos" poster="../assets/plugins.jpg" src="../assets/plugins.mp4"></video>
-        <h3><img class="art" loading="lazy" src="../assets/home/tape.webp" alt="">Extraer automáticamente medios incrustados a formatos estándar</h3>
+        <video autoplay loop muted playsinline aria-label="Complementos" poster="../assets/plugins.jpg" src="../assets/plugins.mp4"></video>
+        <h3><img class="art" loading="lazy" src="../assets/home/tape.webp?v=__SITE_REVISION__" alt="">Extraer automáticamente medios incrustados a formatos estándar</h3>
         <p>Extraiga automáticamente audio, vídeo, archivos git, publicaciones en foros, metadatos de SEO y más en <a href="./layout-security/#layout-security">archivos ordinarios</a> Puedes abrir y reutilizar.</p>
       </article>
       <article>
-        <video controls playsinline muted preload="none" aria-label="Pruebas" poster="../assets/evidence.jpg" src="../assets/evidence.mp4"></video>
+        <video autoplay loop muted playsinline aria-label="Pruebas" poster="../assets/evidence.jpg" src="../assets/evidence.mp4"></video>
         <h3>abogados y periodistas</h3>
         <p>Recopile marcadores para leer más tarde o conserve pruebas para casos legales con capturas verificables de nuestra <a href="https://tlsnotary.archivebox.io/">Complemento de firma TLSNotary</a>.</p>
       </article>
@@ -134,14 +131,14 @@
 
     <section id="snapshots">
       <div class="copy">
-        <div class="label"><i class="stripes"></i>Instantáneas</div>
+        <div class="label">Instantáneas</div>
         <h2>¿Esa página <em>desapareció para siempre</em><b>?</b></h2>
         <p>Guarde copias de artículos, material fuente y registros públicos, incluso después de que las páginas originales cambien o desaparezcan.</p>
         <a class="more" href="./use-cases/">Casos de uso <svg><use href="#arrow"/></svg></a>
         <a class="more" href="../screenshots/">Ver capturas de pantalla <svg><use href="#arrow"/></svg></a>
       </div>
       <figure>
-        <img class="art" src="../assets/home/globe.webp" loading="lazy" alt="Un globo terráqueo luminoso sale de un fichero de biblioteca. A su alrededor giran una foto antigua, una película y un CD.">
+        <img class="art" src="../assets/home/globe.webp?v=__SITE_REVISION__" loading="lazy" alt="Un globo terráqueo luminoso sale de un fichero de biblioteca. A su alrededor giran una foto antigua, una película y un CD.">
         <svg class="orbit" viewBox="0 0 100 100" aria-hidden="true">
           <path id="ring" fill="none" d="M4 31C4 43 93 38.3 93 23 Q93 20 88 18M20 22Q4 27 4 31"/>
           <circle r=".5"><animateMotion dur="6s" repeatCount="indefinite"><mpath href="#ring"/></animateMotion></circle>
@@ -152,22 +149,22 @@
 
     <section class="features">
       <article>
-        <a class="illustration" href="./inputs-and-outputs/"><img class="art" loading="lazy" src="../assets/home/book.webp" alt=""><h3>Importa URL desde cualquier lugar ↗</h3></a>
+        <a class="illustration" href="./inputs-and-outputs/"><img class="art" loading="lazy" src="../assets/home/book.webp?v=__SITE_REVISION__" alt=""><h3>Importa URL desde cualquier lugar ↗</h3></a>
         <p>Guardar enlaces con nuestro <a href="https://github.com/ArchiveBox/ArchiveBox/wiki/Usage#browser-extension-usage">extensión del navegador</a>, o usar <a href="https://app.archivebox.io/">Mac y iPhone comparten menús, Siri y atajos</a>.</p>
       </article>
       <article>
-        <a class="illustration" href="../screenshots/crawl-schedules-desktop.png"><img class="art" loading="lazy" src="../assets/home/camera.webp" alt=""><h3>Capturar cambios a lo largo del tiempo ↗</h3></a>
+        <a class="illustration" href="../screenshots/crawl-schedules-desktop.png"><img class="art" loading="lazy" src="../assets/home/camera.webp?v=__SITE_REVISION__" alt=""><h3>Capturar cambios a lo largo del tiempo ↗</h3></a>
         <p><a href="https://github.com/ArchiveBox/ArchiveBox/wiki/Scheduled-Archiving">Importe nuevas URL y capture instantáneas según una programación</a>y luego compare instantáneas para ver cómo han cambiado los sitios.</p>
       </article>
       <article>
-        <a class="illustration" href="../screenshots/snapshots-table-desktop.png"><img class="art" loading="lazy" src="../assets/home/forest.webp" alt=""><h3>Etiqueta y busca millones de capturas al instante ↗</h3></a>
+        <a class="illustration" href="../screenshots/snapshots-table-desktop.png"><img class="art" loading="lazy" src="../assets/home/forest.webp?v=__SITE_REVISION__" alt=""><h3>Etiqueta y busca millones de capturas al instante ↗</h3></a>
         <p>Organice su colección con etiquetas y encuentre lo que necesita con la búsqueda de texto completo impulsada por <a href="https://github.com/ArchiveBox/ArchiveBox/wiki/Setting-up-Search">sonic y ripgrep</a>.</p>
       </article>
     </section>
 
     <section id="plugins">
       <div class="copy">
-        <div class="label"><i class="stripes"></i>Complementos de captura</div>
+        <div class="label">Complementos de captura</div>
         <h2><em>Cualquier</em> enlace. Cualquier formato.</h2>
         <p>Capture cada página en varios formatos reutilizables:</p>
         <div class="keys">
@@ -192,7 +189,7 @@
         <a class="more" href="./configuration/">Todos los complementos <svg><use href="#arrow"/></svg></a>
       </div>
       <div class="outputs">
-        <img class="art" loading="lazy" src="../assets/home/disc.webp" alt="">
+        <img class="art" loading="lazy" src="../assets/home/disc.webp?v=__SITE_REVISION__" alt="">
         <ul><li><a href="https://plugins.archivebox.io/#wget">HTML, CSS y recursos originales</a></li>
 <li><a href="https://plugins.archivebox.io/#singlefile">HTML de un solo archivo</a> y <a href="https://plugins.archivebox.io/#dom">DOM renderizado</a></li>
 <li><a href="https://plugins.archivebox.io/#screenshot">capturas de pantalla PNG</a> y <a href="https://plugins.archivebox.io/#pdf">Documentos PDF</a></li>
@@ -205,13 +202,13 @@
 
     <section class="storage">
       <article>
-        <img class="art" loading="lazy" src="../assets/home/floppy.webp" alt="">
+        <img class="art" loading="lazy" src="../assets/home/floppy.webp?v=__SITE_REVISION__" alt="">
         <div><h3>Explora tus capturas como archivos normales sin necesidad de ArchiveBox.</h3>
         <p>Sus capturas son HTML, imágenes, PDF y archivos multimedia normales. Ábrelos desde Finder, búscalos con cualquier herramienta de búsqueda del sistema de archivos, deja que los agentes de IA los exploren directamente y haz una copia de seguridad de ellos como archivos normales.</p>
         <a class="more" href="./layout-security/">Estructura y seguridad <svg><use href="#arrow"/></svg></a></div>
       </article>
       <article>
-        <img class="art" loading="lazy" src="../assets/home/snapshot.webp" alt="">
+        <img class="art" loading="lazy" src="../assets/home/snapshot.webp?v=__SITE_REVISION__" alt="">
         <div><h3>Conéctese con otros sistemas fácilmente</h3>
         <p>Dile a tu IA que inspeccione una página con <a href="https://github.com/ArchiveBox/abx-dl"><code>abx-dl</code></a>, generar un feed RSS cada 24 horas u organizar rastreos complejos a través de <a href="https://github.com/ArchiveBox/ArchiveBox/tree/dev/archivebox/mcp">MCP</a> y el <a href="https://github.com/ArchiveBox/ArchiveBox/wiki/Setting-up-Authentication#rest-api">REST API</a>.</p>
         <ul aria-label="Herramientas e integraciones" class="plugin-stack integration-stack">
@@ -231,7 +228,7 @@
     <section id="get-archivebox">
       <img src="../assets/home/library.webp" class="library" loading="lazy" alt="Un arco de libros se alza en un campo de amapolas al atardecer.">
       <div class="copy">
-        <div class="label"><i class="stripes"></i>Obtener ArchiveBox</div>
+        <div class="label">Obtener ArchiveBox</div>
         <h2>Cree su<br><em>biblioteca</em><b>.</b></h2>
         <p>Elija cómo desea ejecutar su archivo. Se recomienda Docker Compose para la mayoría de las instalaciones.</p>
         <div class="actions">
