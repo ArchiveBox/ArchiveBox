@@ -1,0 +1,30 @@
+archivebox/workers/runner.py
+  s_c79a5146029f3e::t_0467b9de70732a 2972,2974-2975,2977-2978,2980-2982,2987-2991,3039,3049-3050,3318,3327,3335
+  s_c79a5146029f3e::t_6357ae0c5a993c 2973,2979
+  s_c79a5146029f3e::t_47c2d22e490a9f 2887-2888
+  s_c79a5146029f3e::t_9e80653861ca3b 2976,2985-2986
+  s_c79a5146029f3e::t_a3388b8ff522e2 2983-2984,3315-3316
+archivebox/tests/test_scheduler_queued_crawl_lookup.py
+  s_c79a5146029f3e::t_6357ae0c5a993c 32-33,41-44
+  s_c79a5146029f3e::t_d155db698fb937 18-31,34-40,45-58
+  s_c79a5146029f3e::t_659a3cdb0c1222 17
+archivebox/core/takeover_util.py
+  s_c79a5146029f3e::t_c5eee04dee5bca 162-163
+  s_c79a5146029f3e::t_6357ae0c5a993c 161,164,182-183
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a610cd18c6951378a088c42297d9cb6b56bc82d7",
+  "prompts": {},
+  "sessions": {
+    "s_c79a5146029f3e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a57f-99e7-7720-bc63-47a157dc5e47",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
