@@ -1,0 +1,19 @@
+archivebox/tests/test_ui_live_progress.py
+  s_c79a5146029f3e::t_bcb4c4deaf38d4 33,43,67-81,84,132
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "c8e59c14e85b78811ea6329f73cc3729df3189fa",
+  "prompts": {},
+  "sessions": {
+    "s_c79a5146029f3e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a57f-99e7-7720-bc63-47a157dc5e47",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
