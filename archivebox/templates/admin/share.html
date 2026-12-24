@@ -1,0 +1,34 @@
+      <span class="snapshot-permissions-menu" role="dialog" aria-label="Share" popover="manual" data-snapshot-permissions-menu>
+        {% if sidebar_share %}<span class="share-body">{% endif %}
+        <span class="share-heading"><span>Share</span> <button type="button" aria-label="Close" data-share-close><svg viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg></button></span>
+        {% if sidebar_share or cl.opts.model_name == "folder" %}<span class="share-scope"></span>{% endif %}
+        <span role="menu" aria-label="Visibility">
+          {% for value, label, icon in cl.model_admin.snapshot_permissions_choices %}
+            <button type="button" class="snapshot-permissions-menu-item" data-permissions="{{ value }}" role="menuitemradio" aria-checked="false">
+              {{ icon }}<span>{{ label }}</span>
+              <small>{% if value == "public" %}Listed in public index{% elif value == "unlisted" %}Anyone with the link{% else %}Only the users below{% endif %}</small>
+              <svg class="share-check" viewBox="0 0 24 24" aria-hidden="true"><polyline points="5,12 9,16 19,6"/></svg>
+            </button>
+          {% endfor %}
+        </span>
+        <span class="snapshot-owner" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>Owner<select aria-label="Owner"></select></span>
+        <span class="share-people"></span>
+        {% if request.archivebox_config.EMAIL_HOST %}
+          <span class="share-email" hidden>
+            <input type="email" disabled autocomplete="email" placeholder="Email address" aria-label="Email address" maxlength="254">
+            <button type="button" disabled data-send-email>Send</button>
+            <button type="button" aria-label="Cancel email" data-cancel-email><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+          </span>
+        {% endif %}
+        <span class="share-link" hidden>
+          <input readonly aria-label="Share URL" type="text">
+          <button type="button" data-copy-link><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-2 2M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l2-2"/></svg><span>Copy link</span></button>
+        </span>
+        <span role="status"></span>
+        {% if perms.core.change_snapshot %}
+          {% if sidebar_share or cl.opts.model_name == "folder" %}
+            <a class="share-edit-snapshots"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5 4 4M4 20l4-1L21 6a2.8 2.8 0 0 0-4-4L4 15z"/></svg>Edit individual snapshot permissions</a>
+          {% endif %}
+        {% endif %}
+        {% if sidebar_share %}</span>{% endif %}
+      </span>

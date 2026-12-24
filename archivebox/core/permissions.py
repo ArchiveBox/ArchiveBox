@@ -57,14 +57,90 @@ def is_admin_user(request: HttpRequest) -> bool:
     return bool(user.is_authenticated and user.is_active and user.is_staff)
 
 
-def can_read_owned_snapshots(user) -> bool:
-    return user.is_active and user.has_perm("core.view_snapshot")
+def personal_snapshots(user):
+    return Q(owner=user) | Q(owner__isnull=True, crawl__created_by=user)
+
+
+def accessible_folders(user, *, write=False):
+    from archivebox.core.models import Folder
+
+    if not user.is_active or (write and not user.is_staff):
+        return set()
+    # Resolve grants against folder metadata only. Smart-folder matches never
+    # convey access, and a move or revocation takes effect on the next request.
+    roots = Q(pk__in=Folder.editors.through.objects.filter(user_id=user.pk).values("folder_id"))
+    if not write:
+        roots |= Q(pk__in=Folder.shared_with.through.objects.filter(user_id=user.pk).values("folder_id"))
+    if user.is_staff:
+        roots |= Q(owner=user) | Q(owner__isnull=True, created_by=user)
+    allowed = set(Folder.objects.filter(roots).order_by().values_list("pk", flat=True))
+    return folder_descendants(allowed)
+
+
+def folder_descendants(allowed):
+    from archivebox.core.models import Folder
+
+    if allowed:
+        children = {}
+        for pk, parent in Folder.objects.exclude(parent=None).order_by().values_list("pk", "parent_id"):
+            children.setdefault(parent, []).append(pk)
+        pending = list(allowed)
+        while pending:
+            for child in children.get(pending.pop(), ()):
+                if child not in allowed:
+                    allowed.add(child)
+                    pending.append(child)
+    return allowed
+
+
+def snapshot_access(user, *, write=False) -> Q:
+    from archivebox.core.models import Snapshot
+
+    if not user.is_active or (write and not user.is_staff):
+        return Q(pk__in=[])
+    # Subqueries avoid duplicates when both the folder and the Snapshot are shared.
+    access = Q(pk__in=Snapshot.editors.through.objects.filter(user_id=user.pk).values("snapshot_id"))
+    if not write:
+        access |= Q(pk__in=Snapshot.shared_with.through.objects.filter(user_id=user.pk).values("snapshot_id"))
+    if user.is_staff:
+        access |= personal_snapshots(user)
+    return access | Q(folder_id__in=accessible_folders(user, write=write))
+
+
+def scoped_records(user, queryset, action="view"):
+    """Django checks the model permission. Limit admin lists, choices and actions to authorized rows."""
+    if not (user.is_active and user.is_staff):
+        return queryset.none()
+    if user.is_superuser:
+        return queryset
+    model = queryset.model._meta.model_name
+    write = action != "view"
+    if model in {"snapshot", "archiveresult"}:
+        access = snapshot_access(user, write=write)
+        if model == "archiveresult":
+            from archivebox.core.models import Snapshot
+
+            return queryset.filter(snapshot_id__in=Snapshot.objects.filter(access).values("pk"))
+        if not write:
+            access |= Q(permissions=PERMISSIONS_PUBLIC)
+    elif model == "folder":
+        access = Q(pk__in=accessible_folders(user, write=write))
+        if not write:
+            access |= Q(permissions=PERMISSIONS_PUBLIC)
+    elif model in {"crawl", "crawlschedule"}:
+        folder = "folder_id" if model == "crawl" else "template__folder_id"
+        access = Q(created_by=user) | Q(**{f"{folder}__in": accessible_folders(user, write=write)})
+    else:
+        access = Q(created_by=user)
+        if model == "persona" and not write:
+            access |= Q(permissions=PERMISSIONS_PUBLIC)
+    return queryset.filter(access)
 
 
 def can_read_private_snapshot(user, snapshot) -> bool:
-    # The replay host resolves the live user from a server-side session.
-    # Re-evaluate grants here too so revoking view access invalidates old grants.
-    return user.is_active and (user.is_staff or (can_read_owned_snapshots(user) and snapshot.crawl.created_by_id == user.pk))
+    if not user.is_active:
+        return False
+    return (user.is_staff and user.is_superuser) or type(snapshot).objects.filter(snapshot_access(user), pk=snapshot.pk).exists()
 
 
 def can_add_crawl(request: HttpRequest) -> bool:
@@ -104,16 +180,16 @@ def public_snapshots_queryset(queryset: QuerySet) -> QuerySet:
 def discoverable_snapshots_queryset(request: HttpRequest | None, queryset: QuerySet) -> QuerySet:
     # Incomplete references and URL lookups must not reveal unlisted/private captures.
     # Local exports have no request and retain captures of every permission level.
-    if request is None or is_admin_user(request):
+    if request is None or (is_admin_user(request) and request.user.is_superuser):
         return queryset
-    if can_read_owned_snapshots(request.user):
-        return queryset.filter(Q(permissions=PERMISSIONS_PUBLIC) | Q(crawl__created_by=request.user))
+    if request.user.is_active:
+        return queryset.filter(Q(permissions=PERMISSIONS_PUBLIC) | snapshot_access(request.user))
     return public_snapshots_queryset(queryset)
 
 
 def direct_snapshots_queryset(request: HttpRequest, queryset: QuerySet) -> QuerySet:
-    if is_admin_user(request):
+    if is_admin_user(request) and request.user.is_superuser:
         return queryset
-    if can_read_owned_snapshots(request.user):
-        return queryset.filter(Q(permissions__in=[PERMISSIONS_PUBLIC, PERMISSIONS_UNLISTED]) | Q(crawl__created_by=request.user))
+    if request.user.is_active:
+        return queryset.filter(Q(permissions__in=[PERMISSIONS_PUBLIC, PERMISSIONS_UNLISTED]) | snapshot_access(request.user))
     return filter_snapshots_by_permissions(queryset, direct=True)

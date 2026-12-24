@@ -770,6 +770,10 @@ def test_visibility_menu_keeps_shared_icons_after_saving(live_server, browser_ru
         for permission in ("unlisted", "private", "public"):
             button.click()
             choice = wrapper.locator(f'.snapshot-permissions-menu-item[data-permissions="{permission}"]')
+            if surface == "snapshot":
+                expect(wrapper.locator(".snapshot-permissions-menu-item small")).to_have_text(
+                    ["Listed in public index", "Anyone with the link", "Only the users below"],
+                )
             expected_path = fromstring(str(render_permission_icon(permission))).xpath(".//path/@d")[0]
             expect(choice.locator("svg path")).to_have_attribute("d", expected_path)
             with page.expect_response(lambda response: permissions_url in response.url and response.request.method == "POST") as saved:
@@ -778,6 +782,16 @@ def test_visibility_menu_keeps_shared_icons_after_saving(live_server, browser_ru
             expect(wrapper).to_have_attribute("data-current-permissions", permission)
             expect(button.locator("svg path")).to_have_attribute("d", expected_path)
             expect(button).to_have_attribute("aria-label", f"Change {surface} permissions: {permission.title()}")
+            if surface == "snapshot":
+                link = wrapper.get_by_role("textbox", name="Share URL")
+                if permission == "private":
+                    expect(link).to_be_hidden()
+                else:
+                    expect(link).to_be_visible()
+                    assert link.input_value() == wrapper.locator("xpath=ancestor::tr").locator(".snapshot-title-detail-hitbox").evaluate(
+                        "a => a.href",
+                    )
+                    expect(wrapper.get_by_role("button", name="Copy link")).to_be_visible()
             page.reload()
             expect(button.locator("svg path")).to_have_attribute("d", expected_path)
         browser.close()
@@ -990,3 +1004,34 @@ def test_crawl_job_display_names_preserve_admin_routes(admin_client):
     schedule_list = admin_client.get(schedule_url, HTTP_HOST=ADMIN_TEST_HOST)
     assert schedule_list.status_code == 200
     assert schedule_list.context_data["title"] == "Select Scheduled Crawl to change"
+
+
+def test_schedule_page_only_hydrates_displayed_snapshots(admin_client, admin_user, crawl):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from archivebox.crawls.models import CrawlSchedule
+
+    schedule = CrawlSchedule.objects.create(template=crawl, created_by=admin_user, schedule="@daily")
+    Snapshot.objects.bulk_create(
+        [
+            Snapshot(crawl=crawl, title=f"Guide {i}", url=f"https://docs.python.org/3/library/{i}.html", timestamp=str(1900000000 + i))
+            for i in range(51)
+        ],
+    )
+    url = reverse("admin:crawls_crawlschedule_change", args=[schedule.pk])
+    with CaptureQueriesContext(connection) as queries:
+        first = admin_client.get(url, HTTP_HOST=ADMIN_TEST_HOST)
+    assert first.status_code == 200
+    assert b"schedule_snapshots_page=2" in first.content
+    assert not any(q["sql"].startswith("SELECT COUNT(") and 'FROM "core_snapshot"' in q["sql"] for q in queries)
+    second = admin_client.get(url, {"schedule_snapshots_page": "2"}, HTTP_HOST=ADMIN_TEST_HOST)
+    assert second.status_code == 200
+    assert b"51-51 of 51" in second.content and b"schedule_snapshots_page=1" in second.content
+    assert b"schedule_snapshots_page=3" not in second.content
+    stale = admin_client.get(url, {"schedule_snapshots_page": "999"}, HTTP_HOST=ADMIN_TEST_HOST)
+    assert stale.status_code == 200
+    assert b"51-51 of 51" in stale.content
+    filtered = admin_client.get(url, {"schedule_snapshots_q": "Guide 42"}, HTTP_HOST=ADMIN_TEST_HOST)
+    assert filtered.status_code == 200
+    assert b"1-1 of 1" in filtered.content and b"schedule_snapshots_page=2" not in filtered.content

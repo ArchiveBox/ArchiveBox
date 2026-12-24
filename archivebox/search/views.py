@@ -118,9 +118,7 @@ def get_admin_search_cache_key(request, url: str | None = None) -> str:
 
 def get_public_search_cache_key(request, url: str | None = None) -> str:
     """Keep streamed IDs, counts and pagination local to the viewer."""
-    from archivebox.core.permissions import can_read_owned_snapshots
-
-    viewer = request.user.pk if can_read_owned_snapshots(request.user) or request.user.is_staff else None
+    viewer = request.user.pk if request.user.is_active else None
     target = urlsplit(url or request.get_full_path())
     params = QueryDict(target.query, mutable=True)
     for key in ("page", "sidebar"):
@@ -263,13 +261,13 @@ def iter_ranked_ids(waves, ordering, *, limit=None, stop_event=None, parallel=Fa
                 return
 
 
-def iter_meta_search_ids(query, queryset, *, limit=None, stop_event=None):
+def iter_meta_search_ids(query, queryset, *, limit=None, stop_event=None, public=False):
     """Yield the same URL, scalar and JSON ranks as the settled Meta page."""
-    waves = ((queryset, wave) for wave in metadata_waves(query, queryset, prefixes=True))
+    waves = ((queryset, wave) for wave in metadata_waves(query, queryset, prefixes=True, public=public))
     yield from iter_ranked_ids(waves, ("url", "pk"), limit=limit, stop_event=stop_event, parallel=True)
 
 
-def metadata_waves(query, queryset, *, prefixes=False):
+def metadata_waves(query, queryset, *, prefixes=False, public=False):
     from archivebox.core.models import SnapshotTag, Tag
 
     if prefixes:
@@ -280,7 +278,7 @@ def metadata_waves(query, queryset, *, prefixes=False):
                 # the submitted string. Such a hint needs the full predicate
                 # to prove membership before it can be displayed.
                 if spelling not in prefix and (not spelling.isascii() or spelling.lower() not in prefix):
-                    predicate &= Q(*metadata_waves(query, queryset), _connector=Q.OR)
+                    predicate &= Q(*metadata_waves(query, queryset, public=public), _connector=Q.OR)
                 yield predicate
     try:
         snapshot_id = UUID(query)
@@ -302,6 +300,8 @@ def metadata_waves(query, queryset, *, prefixes=False):
     )
     links = SnapshotTag.objects.using(queryset.db).filter(tag_id__in=tag_ids).order_by()
     yield Q(pk__in=links.values("snapshot_id"))
+    if public:
+        return
     yield Q(notes__icontains=query)
     yield Q(crawl__notes__icontains=query) | Q(crawl__label__icontains=query) | Q(crawl__created_by__username=query)
     config_wave = crawl_config_values_search_wave(query, crawl_ids=queryset.order_by().values("crawl_id"))
@@ -309,12 +309,12 @@ def metadata_waves(query, queryset, *, prefixes=False):
         yield config_wave
 
 
-def metadata_queryset(queryset, query, *, ranked):
+def metadata_queryset(queryset, query, *, ranked, public=False):
     """Keep metadata scope and priority in SQL, including legacy Meta searches."""
-    matches = queryset.filter(Q(*metadata_waves(query, queryset), _connector=Q.OR))
+    matches = queryset.filter(Q(*metadata_waves(query, queryset, public=public), _connector=Q.OR))
     if not ranked:
         return matches
-    priorities = list(metadata_waves(query, queryset, prefixes=True))[:-1]
+    priorities = list(metadata_waves(query, queryset, prefixes=True, public=public))[:-1]
     rank = Case(*(When(wave, then=Value(i)) for i, wave in enumerate(priorities)), default=Value(len(priorities)))
     return matches.alias(search_rank=rank).order_by("search_rank", "url", "pk")
 
@@ -453,6 +453,7 @@ def snapshot_search_stream_response(
         ranked_query = metadata_queryset(
             base_queryset,
             query,
+            public=public,
             ranked=not list_request or "o" not in QueryDict(urlsplit(list_request[1]).query),
         )
     elif search_mode == "url":
@@ -491,7 +492,7 @@ def snapshot_search_stream_response(
         fragment = copy(request)
         fragment._archivebox_search_preview = indexed_match
         if sql_page is not None:
-            # Only this in-process render shares the producer's page and count.
+            # Only this in-process render shares the producer's page.
             # Subsequent navigation (including other sorts) reruns live SQL.
             fragment._archivebox_sql_page = sql_page
         fragment.path = fragment.path_info = target.path
@@ -601,10 +602,8 @@ def snapshot_search_stream_response(
                     raw_sqlite = db.connection
                     raw_sqlite.set_progress_handler(stop_event.is_set, 10_000)
                 if ranked_query is not None and stream_fragments and not ordered_page:
-                    # A bookmarked later page is rendered directly from its
-                    # SQL slice. The admin footer asks for the total separately.
-                    if public:
-                        emit(ranked_query.order_by().values("pk").count())
+                    # The bookmarked page uses its own SQL slice and requests
+                    # a footer only if that slice includes a lookahead.
                     return
                 if page_query is not None:
                     from archivebox.misc.paginators import iter_snapshot_page
@@ -631,7 +630,7 @@ def snapshot_search_stream_response(
                         # Only the ordered query can certify its first row.
                         iterator = ranked_query.values_list("pk", flat=True)[: page_size + 1].iterator(chunk_size=1)
                     elif search is None:
-                        iterator = iter_meta_search_ids(query, base_queryset, limit=page_size + 1, stop_event=stop_event)
+                        iterator = iter_meta_search_ids(query, base_queryset, limit=page_size + 1, stop_event=stop_event, public=public)
                     else:
                         waves = (*search.sql_priorities, (base_queryset, search.complete_sql_predicate))
                         iterator = iter_ranked_ids(
@@ -666,9 +665,10 @@ def snapshot_search_stream_response(
                         progress.mark_first_result("scoped_id_queued")
                     emit(snapshot_id)
                     if ranked_query is not None and len(seen) == page_size + 1:
-                        # A rendered admin page only needs its lookahead.
-                        # Keep the total for consumers of the count stream.
-                        if public or not stream_fragments:
+                        # Browser totals are optional and budgeted by the footer.
+                        # Numeric clients explicitly request an exact result count.
+                        # Preserve their contract and the worker's cancellation handler.
+                        if not stream_fragments and not stop_event.is_set():
                             emit(ranked_query.order_by().values("pk").count())
                         break
             except BaseException as err:
@@ -743,7 +743,8 @@ def snapshot_search_stream_response(
                             # needs to render and reach the browser.
                             yield 'work {"phase":"rendering"}\n'
                         preview = needs_preview
-                        sql_page = (ids, count) if done and ordered_page and ranked_query is not None else None
+                        # A full page plus one extra ID proves Next, never a total.
+                        sql_page = ids if done and ordered_page and ranked_query is not None else None
                         if fragment := await asyncio.to_thread(
                             render_fragment,
                             "preview" if preview else "rows",

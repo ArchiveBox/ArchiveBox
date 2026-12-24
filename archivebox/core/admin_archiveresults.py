@@ -23,6 +23,7 @@ from django.utils.html import format_html
 from django.utils.safestring import mark_safe
 from django.utils.text import smart_split
 
+from archivebox.core.admin_permissions import ScopedAdminMixin
 from archivebox.base_models.admin import BaseModelAdmin
 from archivebox.core.models import ArchiveResult, Snapshot
 from archivebox.core.permissions import PERMISSIONS_PRIVATE, get_snapshot_permissions
@@ -453,7 +454,7 @@ class ArchiveResultChangeList(ChangeList):
         self.previous_page_url = self.get_query_string({"p": self.page_num - 1}, remove=["all"]) if self.page_num > 1 else None
 
 
-class ArchiveResultAdmin(BaseModelAdmin):
+class ArchiveResultAdmin(ScopedAdminMixin, BaseModelAdmin):
     diagram_lookups = ("snapshot__crawl_id", "snapshot__crawl__persona_id", "snapshot__crawl__schedule_id")
     change_form_template = "admin/core/archiveresult/change_form.html"
     list_select_related = ()

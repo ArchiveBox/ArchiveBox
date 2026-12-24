@@ -18,7 +18,8 @@ from threading import Lock, Thread
 from time import time
 
 from django.core.cache import cache, caches
-from django.db import close_old_connections, connections
+from django.db import DatabaseError, close_old_connections, connections
+from archivebox.misc.db import preview_query_budget, preview_timed_out
 from django.db.models import Count, Exists, OuterRef, Q, Sum
 from django.db.models.functions import Now
 
@@ -179,15 +180,17 @@ def collection_summary(user, *, public=False, refresh=True):
                     # public pages share this background cache, never await it.
                     # Count the indexed, non-null permissions column so this
                     # needs no Snapshot table reads or new covering-index migration.
-                    totals = snapshots.filter(permissions__gte=PERMISSIONS_PUBLIC, permissions__lte=PERMISSIONS_PUBLIC).aggregate(
-                        snapshots=Count("permissions"),
-                    )
+                    with preview_query_budget(snapshots.db):
+                        totals = snapshots.filter(permissions__gte=PERMISSIONS_PUBLIC, permissions__lte=PERMISSIONS_PUBLIC).aggregate(
+                            snapshots=Count("permissions"),
+                        )
                 else:
                     if user_id is not None:
                         snapshots = snapshots.filter(crawl__created_by_id=user_id)
                     # COUNT(*) + SUM(output_size) can use Snapshot's covering size index.
                     # Snapshot.output_size is maintained when ArchiveResult sizes change.
-                    totals = snapshots.aggregate(snapshots=Count("*"), bytes=Sum("output_size"))
+                    with preview_query_budget(snapshots.db):
+                        totals = snapshots.aggregate(snapshots=Count("*"), bytes=Sum("output_size"))
                     if user_id is None:
                         from archivebox.crawls.base_algorithm import live_runner_machines
                         from archivebox.machine.models import Machine, Process
@@ -237,8 +240,10 @@ def collection_summary(user, *, public=False, refresh=True):
                 # slow/failed refresh does not force every tab back to a cold
                 # count. Staleness is acceptable; blocking page loads is not.
                 collection_cache.set(key, totals, timeout=3600)
-            except Exception:
-                logging.getLogger(__name__).exception("Could not refresh collection totals")
+            except Exception as error:
+                # Keep the previous sample when the optional aggregate runs out of time.
+                if not (isinstance(error, DatabaseError) and preview_timed_out(error)):
+                    logging.getLogger(__name__).exception("Could not refresh collection totals")
             finally:
                 connections.close_all()
                 _refresh_lock.release()
@@ -252,8 +257,8 @@ def collection_summary(user, *, public=False, refresh=True):
     return summary
 
 
-def snapshot_list_count(queryset, *, first_match=False, refresh=True):
-    """Debounced display count or public-sidebar witness; never an action scope."""
+def snapshot_list_count(queryset, *, refresh=True):
+    """Debounced display count; never an action scope."""
     from hashlib import sha256
     from django.core.exceptions import EmptyResultSet
     from django.db import connections
@@ -262,8 +267,8 @@ def snapshot_list_count(queryset, *, first_match=False, refresh=True):
     try:
         sql, params = queryset.query.sql_with_params()
     except EmptyResultSet:
-        return {"count": 0, "snapshot_id": None, "sampled_at": time()}
-    key = "snapshot-list-count:" + sha256(repr((queryset.db, sql, params, first_match)).encode()).hexdigest()
+        return {"count": 0, "sampled_at": time()}
+    key = "snapshot-list-count:" + sha256(repr((queryset.db, sql, params)).encode()).hexdigest()
     summary = cache.get(key)
     # Uncommitted test/admin transactions must not launch another connection
     # that waits on their writes or counts a different version of those rows.
@@ -277,14 +282,11 @@ def snapshot_list_count(queryset, *, first_match=False, refresh=True):
         def refresh():
             try:
                 close_old_connections()
-                # Let the database count/filter its index. Walking every PK in
-                # Python made each refresh hydrate the entire collection, even
-                # for an empty indexed folder, and contend with HTTP for the GIL.
-                # A witness needs at most one row; a count returns only a scalar.
-                snapshot_id = next(iter(queryset.values_list("pk", flat=True)[:1]), None) if first_match else None
-                count = 0 if first_match else queryset.count()
-                snapshot_id = str(snapshot_id) if snapshot_id is not None else None
-                cache.set(key, {"count": count, "snapshot_id": snapshot_id, "sampled_at": time()}, timeout=3600)
+                from archivebox.misc.paginators import snapshot_page_count
+
+                count = snapshot_page_count(queryset)
+                if count is not None:
+                    cache.set(key, {"count": count, "sampled_at": time()}, timeout=3600)
             except Exception:
                 logging.getLogger(__name__).exception("Could not refresh snapshot list count")
             finally:

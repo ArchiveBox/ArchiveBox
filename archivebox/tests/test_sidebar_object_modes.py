@@ -130,6 +130,15 @@ def test_snapshot_object_sidebar_modes_in_browser(live_server, admin_user, brows
 
         def select(entry, parameter, pk, expected_snapshots):
             label = entry.locator("a.library-link").get_attribute("title")
+            # Both the copied view and the shortcut to individual permissions
+            # must keep the active search, including for lazy-loaded children.
+            action_menu(entry).get_by_role("menuitem", name="Share", exact=True).click()
+            share = page.get_by_role("dialog", name="Share")
+            target = entry.locator("a.library-link").evaluate("link => link.href")
+            expect(share.get_by_label("Share URL")).to_have_value(target)
+            expect(share.get_by_role("link", name="Edit individual snapshot permissions")).to_have_attribute("href", target)
+            expect(share.get_by_label("Add person")).to_have_count(0)
+            page.keyboard.press("Escape")
             name = f"{parameter}_label"
             entry.locator("a.library-link").click()
             expect(sidebar.locator(f'.library-object-row[data-folder-id="{pk}"] a[aria-current="page"]')).to_be_visible()
@@ -282,6 +291,11 @@ def test_snapshot_object_sidebar_modes_in_browser(live_server, admin_user, brows
         find_crawl.clear()
         expect(row(imported_crawl.pk)).to_be_visible()
         expect(row(first_run.pk)).to_have_count(0)
+        # Returning from delete confirmation restores expanded dates. Collapse
+        # today's paginated runs so a new page can't move the older action
+        # button out from under the pointer between hover and Share.
+        row(today).locator(".folder-toggle").click()
+        expect(row(imported_crawl.pk)).to_be_hidden()
         find_crawl.fill("monitoring")
         select(row(day), "crawl_date", day, [first_run_snapshot])
         check_snapshot_deletion(day, "crawl_date", [first_run_snapshot])

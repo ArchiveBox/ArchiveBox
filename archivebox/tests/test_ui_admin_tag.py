@@ -368,3 +368,20 @@ def test_sidebar_list_and_detail_delete_tags_without_confirmation(live_server, a
 
     assert not Tag.objects.filter(pk__in=[sidebar_tag.pk, other_tag.pk, detail_tag.pk, list_tag.pk]).exists()
     assert Snapshot.objects.filter(pk=snapshot.pk).exists()
+
+
+def test_tag_preview_uses_the_existing_count(admin_client, snapshot):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from archivebox.core.models import Tag
+
+    tag = Tag.objects.create(name="Development")
+    snapshot.tags.add(tag)
+    with CaptureQueriesContext(connection) as queries:
+        response = admin_client.get(reverse("admin:core_tag_change", args=[tag.pk]), HTTP_HOST=ADMIN_TEST_HOST)
+    assert response.status_code == 200
+    assert b"View all 1 tagged snapshots" in response.content
+    counts = [q["sql"] for q in queries if "COUNT(" in q["sql"] and "core_snapshot_tags" in q["sql"]]
+    assert len(counts) == 1 and "GROUP BY" in counts[0]
+    assert not counts[0].startswith("SELECT COUNT(")

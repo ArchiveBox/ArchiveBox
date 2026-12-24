@@ -15,7 +15,7 @@ from typing import Union, Any, Annotated
 from datetime import datetime
 
 from django.db import IntegrityError, transaction
-from django.db.models import Model, Prefetch, Q
+from django.db.models import Exists, Model, OuterRef, Prefetch, Q
 from django.http import HttpRequest, HttpResponse
 from django.http.multipartparser import MultiPartParser, MultiPartParserError
 from django.core.exceptions import MultipleObjectsReturned, ObjectDoesNotExist, ValidationError
@@ -34,7 +34,7 @@ from ninja.security import django_auth_is_staff
 from pydantic import field_serializer, model_validator
 
 from archivebox.core.models import Folder, Snapshot, ArchiveResult, Tag
-from archivebox.core.permissions import discoverable_snapshots_queryset
+from archivebox.core.permissions import discoverable_snapshots_queryset, personal_snapshots
 from archivebox.api.auth import API_AUTH_METHODS, authenticated_user_from_request, snapshot_token_auth
 from archivebox.config.common import get_config
 from archivebox.core.routes_util import build_snapshot_detail_path, build_web_url, get_snapshot_base_url
@@ -441,7 +441,7 @@ def _get_snapshot_by_ref(snapshot_id: str, *, owner=None):
     # crawl intake. Keep polling an individual snapshot independent of its size.
     queryset = Snapshot.objects.select_related("crawl__created_by", "crawl__persona", "folder").defer("crawl__urls")
     if owner is not None:
-        queryset = queryset.filter(crawl__created_by=owner)
+        queryset = queryset.filter(personal_snapshots(owner))
     try:
         try:
             full_id = UUID(snapshot_id)
@@ -768,8 +768,14 @@ class SnapshotSchema(Schema):
         if isinstance(value, Snapshot):
             # WHY: REST and exports must resolve metadata from the same saved
             # capture, including its original owner after a deduplicated submission.
-            record = value.serialize_record(value, [tag.name for tag in value.tags.all()])
             request = (info.context or {}).get("request")
+            restricted = getattr(getattr(request, "_api_token", None), "restricted", False)
+            record = value.serialize_record(value, [tag.name for tag in value.tags.all()])
+            if restricted and value.folder_id:
+                if not hasattr(request, "_visible_folder_ids"):
+                    request._visible_folder_ids = {folder.pk for folder in Folder.tree(public=True, request=request)}
+                if value.folder_id not in request._visible_folder_ids:
+                    record["folder_id"] = record["folder_name"] = None
             include_results = request is not None and request.__dict__.get("with_archiveresults", False)
             results = []
             if include_results:
@@ -986,7 +992,7 @@ def get_snapshots(request: HttpRequest, response: HttpResponse, filters: Query[S
     except ValueError as err:
         raise HttpError(400, str(err)) from err
     if request._api_token.restricted:
-        queryset = queryset.filter(crawl__created_by=request.user)
+        queryset = queryset.filter(personal_snapshots(request.user))
     # Prefetch only the paginated snapshots. Without this, serialization reads
     # tags and result counts once per item on every client metadata poll.
     queryset = queryset.prefetch_related("tags")
@@ -1016,6 +1022,7 @@ def get_snapshots(request: HttpRequest, response: HttpResponse, filters: Query[S
             query,
             search_mode=search_mode,
             config=runtime_config,
+            public=request._api_token.restricted,
             include_id_matches=True,
         )
         if getattr(matches, "search_partial", False):
@@ -1028,7 +1035,14 @@ def get_snapshots(request: HttpRequest, response: HttpResponse, filters: Query[S
             raise
         if get_search_mode_backend(search_mode, config=runtime_config):
             return queryset.none()
-        return apply_snapshot_search(queryset, query, search_mode="meta", config=runtime_config, include_id_matches=True)
+        return apply_snapshot_search(
+            queryset,
+            query,
+            search_mode="meta",
+            config=runtime_config,
+            include_id_matches=True,
+            public=request._api_token.restricted,
+        )
 
 
 @router.get("/snapshot/{snapshot_id}/peer/screencast.jpg", auth=None, url_name="peer_screencast")
@@ -1274,7 +1288,7 @@ def delete_snapshot(request: HttpRequest, snapshot_id: str):
     # and removing archive files belongs to the runner, never the HTTP request.
     selected = Snapshot.objects.filter(pk=snapshot.pk)
     if request._api_token.restricted:
-        selected = selected.filter(crawl__created_by=request.user)
+        selected = selected.filter(personal_snapshots(request.user))
     queued_count = selected.request_delete()
     return {
         "success": True,
@@ -1531,12 +1545,14 @@ def tags_autocomplete(request: HttpRequest, q: str = ""):
     if not _request_has_tag_autocomplete_access(request):
         raise HttpError(401, "Authentication required")
 
-    queryset = get_matching_tags(q)
+    queryset = get_matching_tags(q).select_related(None).only("pk", "name")
     scope = None
-    if not request.user.is_staff:
+    if not (request.user.is_staff and request.user.is_superuser):
         # Suggestions and counts must be scoped to exactly the same captures.
         scope = discoverable_snapshots_queryset(request, Snapshot.objects.all())
-        queryset = queryset.filter(snapshot_set__in=scope).distinct()
+        # Stop at the first visible assignment for each matching name. Only
+        # count assignments for the handful of choices on this page.
+        queryset = queryset.filter(Exists(scope.filter(tags=OuterRef("pk"))))
     tags = list(queryset[: 50 if not q else 20])
     add_snapshot_counts(tags, snapshot_queryset=scope)
 

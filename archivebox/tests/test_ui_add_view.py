@@ -1130,7 +1130,7 @@ def test_add_view_rejects_missing_folder_before_creating_crawl(client, admin_use
 def test_public_add_does_not_offer_or_accept_private_folder_assignment(client, admin_user, public_add_enabled):
     from archivebox.core.models import Folder
 
-    folder = Folder.objects.create(name="Private folder name")
+    folder = Folder.objects.create(name="Private folder name", permissions="private")
     response = client.get(reverse("add"), HTTP_HOST=WEB_HOST)
     assert response.status_code == 302
     assert b'"id_folder"' not in response.content and folder.name.encode() not in response.content

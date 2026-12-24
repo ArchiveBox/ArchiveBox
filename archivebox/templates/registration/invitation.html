@@ -8,15 +8,20 @@
         .card-body form button.btn { background:#862447; border-color:#862447; width:100%; }
         .card-body .errorlist { color:#ab223a; padding-left:1.2rem; }
     </style>
-    {% if validlink %}
-        <h1 class="h4 mb-3">Set your password</h1>
+    {% if share or validlink %}
+        {% if share %}
+        <h1 class="h4 mb-3">{% if form %}Create your account{% else %}Accept invitation{% endif %}</h1>
+        <p>{{ share.created_by }} shared a private {% if share.snapshot_id %}Snapshot{% else %}Folder{% endif %} with {{ share.email }}.</p>
+        {% else %}
+            <h1 class="h4 mb-3">Set your password</h1>
+        {% endif %}
         <form method="post">
             {% csrf_token %}
             {{ form.non_field_errors }}
             {% for field in form %}
                 <div class="mb-3">{{ field.label_tag }}{{ field }}{{ field.errors }}</div>
             {% endfor %}
-            <button class="btn btn-primary" type="submit">Set password</button>
+            <button class="btn btn-primary" type="submit">{% if validlink %}Set password{% elif form %}Sign up{% else %}Accept invitation{% endif %}</button>
         </form>
     {% elif inviting %}
         <h1 class="h4 mb-3">Invitation links</h1>

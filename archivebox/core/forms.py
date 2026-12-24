@@ -363,7 +363,12 @@ class AddLinkForm(PluginConfigFormMixin, forms.Form):
         if self.can_override_crawl_config:
             self.fields["folder"].queryset = Folder.objects.destinations()
         else:
-            self.fields.pop("folder")
+            if self.request and self.request.user.is_staff and self.request.user.has_perm("core.view_folder"):
+                from archivebox.core.permissions import scoped_records
+
+                self.fields["folder"].queryset = scoped_records(self.request.user, Folder.objects.destinations(), "change")
+            else:
+                self.fields.pop("folder")
             # A missing Persona would otherwise select Default in the CLI.
             self.fields["persona"].required = True
 

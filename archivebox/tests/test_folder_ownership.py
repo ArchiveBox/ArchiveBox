@@ -32,9 +32,13 @@ def test_inline_folder_records_creator_and_preserves_it_on_edit(admin_client, ad
 
 
 def test_admin_folder_add_records_creator(admin_client, admin_user):
-    response = admin_client.post("/admin/core/folder/add/", {"name": "Admin folder", "position": 0, "_save": "Save"}, **HOST)
+    url = "/admin/core/folder/add/"
+    assert admin_client.get(url, **HOST).context["adminform"].form["permissions"].value() == "public"
+    response = admin_client.post(url, {"name": "Admin folder", "permissions": "private", "position": 0, "_save": "Save"}, **HOST)
     assert response.status_code == 302, response.content
-    assert Folder.objects.get(name="Admin folder").created_by_id == admin_user.pk
+    folder = Folder.objects.get(name="Admin folder")
+    assert folder.created_by_id == admin_user.pk
+    assert folder.permissions == "private"
 
 
 def test_folder_paths_are_unique_not_names(admin_client):
