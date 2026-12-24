@@ -21,6 +21,18 @@ User permissions | Snapshot list | Snapshot detail
 --- | --- | ---
 [![User permissions](screenshots/permissions/user-permissions-mobile.png)](screenshots/permissions/user-permissions-desktop.png) | [![Snapshot list](screenshots/permissions/snapshot-list-mobile.png)](screenshots/permissions/snapshot-list-desktop.png) | [![Snapshot detail](screenshots/permissions/snapshot-detail-mobile.png)](screenshots/permissions/snapshot-detail-desktop.png)
 
+**Registration** starts users as guests. Set `REGISTRATION_MODE` to `open` or `approval`. Approve a pending user by checking **Active**. [Set up authentication](https://github.com/ArchiveBox/ArchiveBox/wiki/Setting-up-Authentication).
+
+Login | Signup | Approval
+--- | --- | ---
+[![Login](screenshots/permissions/login-mobile.png)](screenshots/permissions/login-desktop.png) | [![Signup](screenshots/permissions/signup-mobile.png)](screenshots/permissions/signup-desktop.png) | [![Approval](screenshots/permissions/approval-mobile.png)](screenshots/permissions/approval-desktop.png)
+
+**Invitations** · Select active guests with password login disabled in **Users → Create invitation links**. Send each guest their one-time link.
+
+Invite user | Invitation
+--- | ---
+[![Invite user](screenshots/permissions/invite-user-mobile.png)](screenshots/permissions/invite-user-desktop.png) | [![Invitation](screenshots/permissions/invitation-mobile.png)](screenshots/permissions/invitation-desktop.png)
+
 <br/>
 
 ## ArchiveBox Use-Cases

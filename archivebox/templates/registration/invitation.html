@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block body %}
+<section class="container py-4" style="max-width:32rem">
+    <div class="card shadow-sm"><div class="card-body p-4">
+    <style>
+        .card-body form input { width:100%; padding:.45rem .65rem; border:1px solid #ced4da; border-radius:.35rem; }
+        .card-body form label { display:block; margin-bottom:.3rem; font-weight:500; }
+        .card-body form button.btn { background:#862447; border-color:#862447; width:100%; }
+        .card-body .errorlist { color:#ab223a; padding-left:1.2rem; }
+    </style>
+    {% if validlink %}
+        <h1 class="h4 mb-3">Set your password</h1>
+        <form method="post">
+            {% csrf_token %}
+            {{ form.non_field_errors }}
+            {% for field in form %}
+                <div class="mb-3">{{ field.label_tag }}{{ field }}{{ field.errors }}</div>
+            {% endfor %}
+            <button class="btn btn-primary" type="submit">Set password</button>
+        </form>
+    {% elif inviting %}
+        <h1 class="h4 mb-3">Invitation links</h1>
+        {% for account, url in links %}
+            <label for="invite-{{ account.pk }}">{{ account.username }}</label>
+            <input class="form-control mb-3" id="invite-{{ account.pk }}" readonly value="{{ url }}" onclick="this.select()">
+        {% empty %}
+            <p>Select active non-staff users with password authentication disabled.</p>
+        {% endfor %}
+    {% else %}
+        <p>This invitation has expired or has already been used.</p>
+    {% endif %}
+    </div></div>
+</section>
+{% endblock %}
