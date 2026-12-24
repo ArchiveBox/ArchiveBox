@@ -885,7 +885,7 @@
                         : 'Waiting for extractors...';
 
         return `
-            <div class="snapshot-item" data-snapshot-id="${escapeAttr(snapshot.id || '')}">
+            <div class="snapshot-item" data-snapshot-id="${escapeAttr(snapshot.id || '')}" data-status="${escapeAttr(snapshotBadge)}">
                 <div class="snapshot-header">
                     ${collapsible ? `<button type="button" class="snapshot-toggle" aria-expanded="true" aria-label="Collapse hooks"></button>` : ''}
                     ${previewHtml}

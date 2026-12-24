@@ -217,7 +217,7 @@ async function liveProgressState(readyOnly = false, rejectedFrameUrl = '') {
       && element.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2));
   };
   const monitor = document.querySelector('#progress-monitor[data-progress-scope="snapshot"]');
-  const panel = monitor?.querySelector('.screencast-panel.visible[data-mode="frame"]');
+  const panel = monitor?.querySelector('.screencast-panel.visible');
   const img = panel?.querySelector('.screencast-frame img');
   const src = img?.currentSrc || '';
   const snapshotId = monitor
@@ -231,7 +231,8 @@ async function liveProgressState(readyOnly = false, rejectedFrameUrl = '') {
     progressMonitorVisible: visible(monitor),
     progressDetailsVisible: visible(monitor?.querySelector('.progress-content')),
     snapshotId,
-    snapshotStarted: Boolean(snapshot?.querySelector('.status-badge.started')),
+    // The live card omits its redundant "started" badge.
+    snapshotStarted: snapshot?.dataset.status === 'started',
     runningExtractors: [...(snapshot?.querySelectorAll('.extractor-badge.started') || [])]
       .filter((element) => visible(element, false)).length,
     screencastVisible: visible(panel) && visible(img),
@@ -582,13 +583,13 @@ async function takeScreenshot() {
       progressCrawls: document.querySelectorAll('#progress-monitor .crawl-item').length,
       progressSnapshots: document.querySelectorAll('#progress-monitor .snapshot-item').length,
       screencastVisible: Boolean(document.querySelector('#progress-monitor .screencast-panel.visible')),
-      screencastPlaceholderVisible: Boolean(document.querySelector('#progress-monitor .screencast-panel.visible .screencast-placeholder')),
+      screencastPlaceholderVisible: Boolean(document.querySelector('#progress-monitor .screencast-panel.visible .screencast-placeholder:not([hidden])')),
       screencastImageLoaded: (() => {
-        const img = document.querySelector('#progress-monitor .screencast-panel.visible img');
+        const img = document.querySelector('#progress-monitor .screencast-panel.visible .screencast-frame img');
         return Boolean(img && img.complete && img.naturalWidth > 0 && img.naturalHeight > 0);
       })(),
       screencastImageSize: (() => {
-        const img = document.querySelector('#progress-monitor .screencast-panel.visible img');
+        const img = document.querySelector('#progress-monitor .screencast-panel.visible .screencast-frame img');
         return img ? `${img.naturalWidth}x${img.naturalHeight}` : '';
       })(),
       addForm: Boolean(document.querySelector('#add-form')),

@@ -232,6 +232,7 @@ def test_live_progress_reports_finished_browser_while_snapshot_processing_contin
         disclosure.press("Enter")
         expect(disclosure).to_have_attribute("aria-expanded", "true")
         expect(card.locator(".snapshot-meta")).to_contain_text(f"1/{planned} extractors")
+        expect(card).to_have_attribute("data-status", "started")
         expect(card.locator(".status-badge.started")).to_have_count(0)
         page.set_viewport_size({"width": 390, "height": 844})
         expect(card.locator(".snapshot-meta")).to_be_hidden()
