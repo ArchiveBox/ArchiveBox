@@ -460,6 +460,70 @@ def save_favicon(snapshot, filename="favicon.ico"):
 
 
 class TestLiveProgressView:
+    def test_live_progress_shared_chrome_setup(self, initialized_archive, painted_http_server, browser_runtime):
+        env = cli_env(ARCHIVEBOX_MACHINE_ID="lemon", ABXPKG_LIB_DIR=str(browser_runtime["lib_dir"]))
+        env.update(resolve_abxpkg_chrome_env(browser_runtime["lib_dir"], env))
+        env.update(
+            CHROME_ISOLATION="crawl",
+            CHROME_HEADLESS="True",
+            CHROME_SANDBOX="False",
+            CHROME_WAIT_FOR="load",
+            CHROME_PAGELOAD_TIMEOUT="90",
+            CHROME_TIMEOUT="90",
+        )
+        runner = run_archivebox_cmd(
+            ["add", "--plugins=chrome,title", f"{painted_http_server.url}?capture=2"],
+            cwd=initialized_archive,
+            env=env,
+            wait=False,
+        )
+        # Keep Chrome alive across polls. Age the real setup rows past
+        # the snapshot history window without waiting ten minutes in CI.
+        check = """
+from datetime import timedelta
+from django.contrib.auth import get_user_model
+from django.test import Client
+from django.utils import timezone
+from archivebox.machine.models import Machine, Process
+from archivebox.crawls.models import Crawl
+crawl = Crawl.objects.get(status="started")
+hooks = Process.objects.filter(pwd=str(crawl.output_dir / "chrome"), process_type="hook")
+launch = hooks.get(status="running", cmd__0__endswith="chrome_launch.daemon.bg.js")
+wait = hooks.get(exit_code=0, cmd__0__endswith="chrome_wait.js")
+local = launch.machine_id == Machine.current().pk
+if local:
+    hooks.update(modified_at=timezone.now() - timedelta(minutes=11))
+client = Client()
+client.force_login(get_user_model().objects.get(is_superuser=True))
+r = client.get("/progress.json", {"expanded_crawl": str(crawl.pk)}, HTTP_HOST="admin.archivebox.localhost:8000")
+assert r.status_code == 200, r.content
+job = next(item for item in r.json()["active_crawls"] if item["id"] == str(crawl.pk))
+setup = {item["label"]: item for item in job["setup_plugins"]}
+assert {"chrome launch", "chrome wait", "chrome kill zombies"} <= setup.keys(), setup
+badge = setup["chrome launch"]
+assert badge["id"] == str(launch.pk) and badge["status"] == "succeeded", badge
+assert "started_at" not in badge and "pid" not in badge, badge
+assert badge["elapsed"] == round((wait.ended_at - launch.started_at).total_seconds(), 1), badge
+assert (job["worker_pid"] is not None) == local
+launch.refresh_from_db()
+assert launch.status == "running"
+print(local)
+"""
+        try:
+            assert painted_http_server.pending_images[1].wait(timeout=60)
+            for node in ("lime", "lemon", "lime"):
+                response = run_archivebox_cmd(
+                    ["manage", "shell", "-c", check],
+                    cwd=initialized_archive,
+                    env={**env, "ARCHIVEBOX_MACHINE_ID": node},
+                )
+                assert response.returncode == 0, response.stderr
+                assert response.stdout.strip().splitlines()[-1] == str(node == "lemon")
+        finally:
+            painted_http_server.release_images.set()
+            runner.communicate(timeout=120)
+        assert runner.returncode == 0, runner.stderr
+
     def test_crawl_badges_use_full_header_width(self, crawl, admin_user, live_server, browser_runtime, real_crawl_setup_process, tmp_path):
         from urllib.parse import urlsplit
 

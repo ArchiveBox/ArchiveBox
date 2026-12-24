@@ -589,19 +589,22 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
         )
         return crawl
 
-    @property
-    def output_dir_candidates(self) -> tuple[Path, Path]:
-        """Current and legacy hyphenated output dirs, computed without touching storage."""
+    @classmethod
+    def output_dir_for(cls, crawl_id: uuid.UUID | str, created_at: datetime, username: str, urls: str) -> Path:
+        """Compute the crawl directory from a model or a progress query's projected fields."""
         from archivebox.config import CONSTANTS
         from archivebox.core.models import Snapshot
 
-        date_str = self.created_at.strftime("%Y%m%d")
-        first_url = next((url for _raw_line, url in self._iter_url_lines() if url), "")
+        date_str = created_at.strftime("%Y%m%d")
+        first_url = next((url for _raw_line, url in cls.iter_url_lines(urls) if url), "")
         domain = Snapshot.extract_domain_from_url(first_url) if first_url else "unknown"
 
-        output_dir = (
-            CONSTANTS.USERS_DIR / self.created_by.username / CONSTANTS.CRAWLS_DIR_NAME / date_str / domain / compact_uuid(self.id).hex
-        )
+        return CONSTANTS.USERS_DIR / username / CONSTANTS.CRAWLS_DIR_NAME / date_str / domain / str(compact_uuid(crawl_id))
+
+    @property
+    def output_dir_candidates(self) -> tuple[Path, Path]:
+        """Current and legacy hyphenated output dirs, computed without touching storage."""
+        output_dir = self.output_dir_for(self.id, self.created_at, self.created_by.username, self.urls)
         return output_dir, output_dir.with_name(str(uuid.UUID(str(self.id))))
 
     @property

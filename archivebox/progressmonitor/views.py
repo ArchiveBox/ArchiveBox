@@ -6,6 +6,7 @@ import time
 from datetime import datetime, timedelta
 from functools import lru_cache
 from hashlib import sha256
+from itertools import chain
 from pathlib import Path
 from threading import Lock
 from typing import Literal
@@ -865,7 +866,20 @@ def live_progress_view(request, *, authorized_snapshot=None):
         # The running crawl heartbeats modified_at, so it is always among the
         # displayed started crawls; no separate started-crawl query needed.
         worker_crawl_ids = set(worker_snapshot_crawls.values()) | set(crawls_by_id)
-        process_value_fields = ("id", "process_type", "status", "pwd", "cmd", "pid", "exit_code", "started_at", "ended_at", "modified_at")
+        process_value_fields = (
+            "id",
+            "machine_id",
+            "parent_id",
+            "process_type",
+            "status",
+            "pwd",
+            "cmd",
+            "pid",
+            "exit_code",
+            "started_at",
+            "ended_at",
+            "modified_at",
+        )
 
         # A restart resumes the same snapshot, including its old result rows.
         # A previous runner's tab closing says nothing about the new browser.
@@ -875,13 +889,15 @@ def live_progress_view(request, *, authorized_snapshot=None):
             process__parent__status=Process.StatusChoices.EXITED,
         )
 
+        current_processes = Process.objects.exclude(
+            parent__process_type=Process.TypeChoices.ORCHESTRATOR,
+            parent__status=Process.StatusChoices.EXITED,
+        )
+
         def process_scope(ids):
             if not ids:
                 return Process.objects.none()
-            return Process.objects.exclude(
-                parent__process_type=Process.TypeChoices.ORCHESTRATOR,
-                parent__status=Process.StatusChoices.EXITED,
-            ).filter(
+            return current_processes.filter(
                 pwd__regex="|".join(dict.fromkeys(ids)),
                 process_type__in=[
                     Process.TypeChoices.HOOK,
@@ -892,11 +908,13 @@ def live_progress_view(request, *, authorized_snapshot=None):
         running_processes = (
             process_scope([*worker_crawl_ids, *worker_snapshot_crawls])
             .filter(status=Process.StatusChoices.RUNNING)
-            .values("machine_id", "machine__guid", "machine__hostname", *process_value_fields)
+            .values("machine__guid", "machine__hostname", *process_value_fields)
         )
         running_worker_ids: set[str] = set()
         running_snapshot_ids: set[str] = set()
         running_crawls: dict[str, str] = {}
+        setup_dirs = {}
+        setup_runners = {}
         # The current capture attempt began when its earliest live hook did
         # (background hooks such as the chrome tab span the whole attempt).
         # Snapshot timestamps cannot say this: created_at predates any queue
@@ -916,6 +934,10 @@ def live_progress_view(request, *, authorized_snapshot=None):
                 continue
             running_worker_ids.add(str(proc["id"]))
             running_crawls[crawl_id] = proc["machine__hostname"]
+            if not snapshot_id and crawl_id in detailed_crawl_ids and proc["process_type"] == Process.TypeChoices.HOOK:
+                # The capture node's mount point can differ from the web node's.
+                setup_dirs[crawl_id] = Path(proc["pwd"]).parent
+                setup_runners[crawl_id] = (proc["machine_id"], proc["parent_id"])
             if snapshot_id:
                 running_snapshot_ids.add(snapshot_id)
                 if proc["started_at"]:
@@ -985,8 +1007,26 @@ def live_progress_view(request, *, authorized_snapshot=None):
             snapshot["id"] for crawl_snapshots in displayed_snapshots_by_crawl.values() for snapshot in crawl_snapshots
         ]
         detailed_snapshot_ids = [snapshot["id"] for snapshot in snapshots if snapshot["status"] != Snapshot.StatusChoices.QUEUED]
+        # A setup daemon can span days. Exact plugin directories use the
+        # (process_type, worker_type, pwd, started_at) index on any web node
+        # without widening the rolling snapshot history to the whole crawl.
+        for crawl in detailed_crawls:
+            if crawl["id"] not in setup_dirs:
+                setup_dirs[crawl["id"]] = Crawl.output_dir_for(
+                    crawl["id"],
+                    crawl["created_at"],
+                    crawl["created_by__username"],
+                    crawl["urls"],
+                )
+        setup_plugins = {plugin.name for plugin, _ in get_plugin_catalog().hooks("CrawlSetup")} if setup_dirs else set()
+        setup_paths = {str(directory / plugin) for directory in setup_dirs.values() for plugin in setup_plugins}
+        setup_processes = (
+            current_processes.filter(process_type=Process.TypeChoices.HOOK, worker_type="", pwd__in=setup_paths)
+            .values(*process_value_fields)
+            .order_by("-started_at")
+        )
         recent_processes = (
-            process_scope([*detailed_crawl_ids, *displayed_snapshot_ids])
+            process_scope(displayed_snapshot_ids)
             .filter(machine_id=machine_id, modified_at__gte=now - timedelta(minutes=10))
             .values(*process_value_fields)
             .order_by("-modified_at")
@@ -1035,7 +1075,8 @@ def live_progress_view(request, *, authorized_snapshot=None):
                     return crawl
             return None
 
-        for proc in recent_processes.iterator(chunk_size=64):
+        chrome_ready = {}
+        for proc in chain(setup_processes.iterator(chunk_size=64), recent_processes.iterator(chunk_size=64)):
             # The event catalog builds capture schemas. A server with no
             # process history should not load it just to render the admin.
             from abx_dl.events import PROCESS_EXIT_SKIPPED
@@ -1053,6 +1094,12 @@ def live_progress_view(request, *, authorized_snapshot=None):
             snapshot_id = str(matched_snapshot["id"]) if matched_snapshot is not None else ""
 
             plugin, label, phase, hook_name = _process_label(proc["cmd"])
+            if phase == "crawl":
+                # Without a live daemon the newest setup row identifies the
+                # runner. Don't mix a previous runner's wait with a new launch.
+                runner = (proc["machine_id"], proc["parent_id"])
+                if setup_runners.setdefault(crawl_id, runner) != runner:
+                    continue
 
             record_scope = str(snapshot_id) if phase == "snapshot" and snapshot_id else str(crawl_id)
             # Newest attempt per hook only (rows arrive newest-first): a run
@@ -1072,6 +1119,16 @@ def live_progress_view(request, *, authorized_snapshot=None):
                     else ("failed" if proc["exit_code"] not in (None, 0) else "succeeded")
                 )
             )
+            # Setup rows arrive newest start first, so only a wait that
+            # followed this launch can mark it ready. The daemon keeps
+            # running, but the badge stops timing once Chrome is reachable.
+            ended_at = proc["ended_at"]
+            if phase == "crawl" and plugin == "chrome":
+                if label == "chrome wait" and proc["exit_code"] == 0 and ended_at:
+                    chrome_ready[crawl_id] = ended_at
+                elif label == "chrome launch" and status in ("started", "succeeded") and crawl_id in chrome_ready:
+                    status = "succeeded"
+                    ended_at = chrome_ready[crawl_id]
             payload: dict[str, object] = {
                 "id": str(proc["id"]),
                 "plugin": plugin,
@@ -1082,14 +1139,14 @@ def live_progress_view(request, *, authorized_snapshot=None):
                 "source": "process",
                 "process_id": str(proc["id"]),
             }
-            if status == "started" and proc["pid"]:
+            if status == "started" and proc["pid"] and proc["machine_id"] == machine_id:
                 payload["pid"] = proc["pid"]
             # Badge width encodes hook duration. Running hooks get their start
             # so the browser grows them between polls; finished ones a fixed span.
             if status == "started" and proc["started_at"]:
                 payload["started_at"] = proc["started_at"].isoformat()
-            elif proc["started_at"] and proc["ended_at"]:
-                payload["elapsed"] = round(max(0.0, (proc["ended_at"] - proc["started_at"]).total_seconds()), 1)
+            elif proc["started_at"] and ended_at:
+                payload["elapsed"] = round(max(0.0, (ended_at - proc["started_at"]).total_seconds()), 1)
             proc_started_at = proc["started_at"] or proc["modified_at"]
             proc_run_at = (
                 proc_started_at
