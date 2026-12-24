@@ -603,19 +603,52 @@ class CrawlRunner:
         active_ids = self.active_snapshot_ids()
         if not active_ids:
             return
-        # Only captures emit SnapshotEvent. Ordinary maintenance of sealed
-        # rows must continue. Check the same poll as deletion instead of
-        # waiting for the next lease renewal to stop an individual capture.
-        stop = Q(status=Snapshot.DELETING_STATE) | Q(pk__in=list(self._snapshot_events), status=Snapshot.StatusChoices.SEALED)
-        stopped = Snapshot.objects.filter(stop, pk__in=active_ids).values_list("pk", flat=True)
-        async for snapshot_pk in stopped:
+        # Only captures emit SnapshotEvent. Maintenance of sealed rows must continue.
+        # A crawl pause also marks its children paused but only stops admission.
+        # Stop an individual capture promptly when its parent is still running.
+        stop_capture = Q(status=Snapshot.StatusChoices.SEALED) | Q(
+            status=Snapshot.StatusChoices.PAUSED,
+            crawl__status=self.crawl.StatusChoices.STARTED,
+        )
+        stop = Q(status=Snapshot.DELETING_STATE) | (Q(pk__in=list(self._snapshot_events)) & stop_capture)
+        stopped = Snapshot.objects.filter(stop, pk__in=active_ids).values_list("pk", "status")
+        async for snapshot_pk, status in stopped:
             snapshot_id = str(compact_uuid(snapshot_pk))
             task = self.snapshot_tasks.get(snapshot_id)
             if task is None or task.done() or snapshot_id in self._stopping_snapshot_ids:
                 continue
             self._stopping_snapshot_ids.add(snapshot_id)
             if (snapshot_event := self._snapshot_events.get(snapshot_id)) is not None:
-                self.process_service.force_stop_snapshot(snapshot_event)
+                if status == Snapshot.StatusChoices.PAUSED:
+                    await self.pause_snapshot_hooks(snapshot_event)
+                else:
+                    self.process_service.force_stop_snapshot(snapshot_event)
+
+    async def pause_snapshot_hooks(self, snapshot: SnapshotEvent) -> None:
+        from abx_dl.events import ProcessKillEvent, ProcessStartedEvent
+        from abx_dl.process_utils import GRACEFUL_SHUTDOWN_TIMEOUT
+
+        # Block new hooks and interrupt only this attempt's foreground work.
+        # Normal cleanup then flushes recorders before closing their Chrome tab.
+        snapshot._force_stop_signal.set()
+        running = await self.bus.filter(
+            ProcessStartedEvent,
+            child_of=snapshot,
+            past=True,
+            future=False,
+            where=lambda event: not event.is_background and event.subprocess.returncode is None,
+        )
+        kills = [
+            ProcessKillEvent(
+                event_parent_id=started.event_id,
+                plugin_name=started.plugin_name,
+                hook_name=started.hook_name,
+                pid=started.pid,
+                grace_period=min(started.timeout, GRACEFUL_SHUTDOWN_TIMEOUT),
+            )
+            for started in running
+        ]
+        await asyncio.gather(*(self.bus.emit(event).now() for event in kills))
 
     async def watch_for_cancelled_crawl(self, parent_event: BaseEvent, *, poll_interval: float = 1.0) -> None:
         from abx_dl.events import CrawlAbortEvent

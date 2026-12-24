@@ -857,6 +857,7 @@ class TestLiveProgressView:
         assert saved["active_crawls"][0]["active_snapshots"] == []
         (tab,) = saved["screencasts"]
         assert tab["id"] == str(snapshot.pk)
+        assert tab["status"] == Snapshot.StatusChoices.SEALED
         favicon = client.get(tab["favicon_url"], HTTP_HOST=ADMIN_TEST_HOST)
         assert favicon.status_code == 200
         assert b"".join(favicon.streaming_content) == icon.read_bytes()
@@ -1529,9 +1530,27 @@ class TestLiveProgressView:
                 pane.locator(".preview-tab:visible .close-preview").first.click()
                 pane.locator(".preview-tab:visible .close-preview").click()
                 expect(pane.locator(".preview-tab:visible")).to_have_count(0)
+                pause = pane.get_by_role("button", name="Pause snapshot")
+                expect(pause).to_be_disabled()
                 tree.locator(".crawl-title-link").click()
                 expect(tree.locator(".crawl-toggle")).to_have_attribute("aria-expanded", "true")
                 expect(pane.locator('.preview-tab:visible [aria-selected="true"]')).to_have_count(1)
+                # Both captures are still blocked in Chrome. Only the selected
+                # snapshot's hooks should stop before the server releases them.
+                pane.locator("select").select_option(str(snapshots[2].pk))
+                pane.locator("select").select_option(str(snapshots[1].pk))
+                expect(first_tab).to_have_attribute("aria-selected", "true")
+                expect(pause).to_be_enabled()
+                with page.expect_response(lambda response: response.request.method == "PATCH") as patch:
+                    pause.click()
+                assert urlsplit(patch.value.url).path == f"/api/v1/core/snapshot/{snapshots[1].pk}"
+                assert patch.value.request.post_data_json == {"action": "pause"}
+                assert patch.value.ok and patch.value.json()["status"] == "paused"
+                expect(first_tab).to_have_count(0)
+                expect(second_tab).to_have_attribute("aria-selected", "true")
+                expect(pause).to_be_enabled()
+                writers[0].wait(timeout=10)
+                assert writers[1].is_running()
                 browser.close()
         finally:
             painted_http_server.release_images.set()
@@ -1539,6 +1558,12 @@ class TestLiveProgressView:
         assert not runner.is_alive()
         assert not errors, errors
         assert not any(frame.exists() for frame in frames)
+        snapshots[1].refresh_from_db()
+        snapshots[2].refresh_from_db()
+        assert snapshots[1].status == Snapshot.StatusChoices.PAUSED
+        assert snapshots[2].status == Snapshot.StatusChoices.SEALED
+        crawl.refresh_from_db()
+        assert crawl.status != Crawl.StatusChoices.PAUSED
 
     def test_live_progress_hides_finished_cancelled_crawl(self, client, admin_user, crawl, snapshot):
         from archivebox.core.models import ArchiveResult, Snapshot

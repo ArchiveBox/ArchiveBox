@@ -272,6 +272,7 @@ def add(
             foreground_runner_owner,
             standby_until_foreground_runner_needed,
         )
+        from archivebox.workers.models import RETRY_AT_MAX
         from archivebox.workers.supervisord_util import get_existing_supervisord_process, run_runner_worker, stop_own_supervisord_process
 
         assert command is not None
@@ -282,8 +283,9 @@ def add(
             raise KeyboardInterrupt
 
         def crawl_is_complete() -> bool:
-            crawl.refresh_from_db(fields=["status"])
-            return crawl.status not in crawl.RUNNABLE_STATES
+            # A queued crawl with only paused snapshots cannot run until a user resumes one.
+            crawl.refresh_from_db(fields=["status", "retry_at"])
+            return crawl.status not in crawl.RUNNABLE_STATES or crawl.retry_at == RETRY_AT_MAX
 
         def takeover_in_progress() -> bool:
             try:

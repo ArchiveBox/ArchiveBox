@@ -375,6 +375,8 @@
     const tabs = screencastPanel.querySelector('.tabs');
     const picker = screencastPanel.querySelector('.open-preview select');
     const refreshFrame = screencastPanel.querySelector('.refresh-frame');
+    const pauseSnapshot = screencastPanel.querySelector('.pause-snapshot');
+    const pausingSnapshots = new Set();
     let openTabs = [];
     const omnibox = screencastPanel.querySelector('.omnibox');
     const viewport = screencastPanel.querySelector('.viewport');
@@ -571,6 +573,8 @@
         selectedTab = openTabs.find(tab => tab.id === (preferredId || pinnedTab))
             || (placeholder.hidden && previousTab) || ready || previousTab || candidates[0];
         refreshFrame.disabled = !(selectedTab?.screencast_url || selectedTab?.preview_url);
+        // Saved previews can outlive the capture, even while another tab is still running.
+        pauseSnapshot.disabled = !data.is_admin || selectedTab?.status !== 'started' || pausingSnapshots.has(selectedTab.id);
         for (const button of tabs.querySelectorAll('.tab')) {
             const active = button.dataset.targetId === selectedTab?.id;
             button.setAttribute('aria-selected', String(active));
@@ -659,6 +663,17 @@
             if (card) treeContainer.scrollTop += card.getBoundingClientRect().top - treeContainer.getBoundingClientRect().top;
         }
     }
+
+    // Pin the request to the displayed snapshot. The viewer can switch tabs
+    // while the PATCH is in flight, including between two visits to the same URL.
+    pauseSnapshot.addEventListener('click', () => {
+        if (pauseSnapshot.disabled || !selectedTab) return;
+        const id = selectedTab.id;
+        pausingSnapshots.add(id);
+        pauseSnapshot.disabled = true;
+        patchProgressItem(`/api/v1/core/snapshot/${id}`, 'pause', null, 'Pause snapshot')
+            .finally(() => pausingSnapshots.delete(id));
+    });
 
     // These controls only change the viewer. The capture worker owns the
     // real Chrome session, including its current page and navigation history.
@@ -1606,7 +1621,7 @@
         if (!url || !action) return;
         setActionButtonState(btn, true);
 
-        fetch(url, {
+        return fetch(url, {
             method: 'PATCH',
             headers: buildApiHeaders(),
             credentials: 'same-origin',

@@ -358,7 +358,7 @@
 #progress-monitor .tab[aria-selected=true]::after { left: 100%; transform: scaleX(-1); }
 #progress-monitor .tab-title { text-align: left; }
 #progress-monitor .tab:focus-visible { outline-offset: -3px; }
-#progress-monitor .toolbar { padding: 5px 9px 5px 4px; gap: 2px; }
+#progress-monitor .toolbar { padding: 5px 4px; gap: 6px; }
 #progress-monitor .chrome-top :is(.toolbar button, .close-preview, .open-preview) {
     display: grid;
     place-items: center;
@@ -423,7 +423,6 @@
 }
 #progress-monitor .chrome-top button.close-preview svg { width: 14px; height: 14px; stroke-width: 1.8; }
 #progress-monitor .omnibox {
-    margin-left: 4px;
     background: #f1f3f4;
     color: #3c4043;
     padding: 6px 12px;

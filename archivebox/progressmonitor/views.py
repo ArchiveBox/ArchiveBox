@@ -1709,6 +1709,7 @@ def live_progress_view(request, *, authorized_snapshot=None):
                             "url": row["url"],
                             "favicon_url": icon_url,
                             "active": key in running_previews,
+                            "status": row["status"],
                             "screencast_url": "" if image_url else screencast_frame_url(key),
                             "preview_url": image_url,
                             "cover_url": cover_url,
