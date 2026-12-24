@@ -290,6 +290,10 @@ class ProcessService(BaseService):
             raise
 
     def _save_completed_process_to_db(self, event: ProcessCompletedEvent) -> dict | None:
+        from django.db.models import Exists
+        from django.db.models.fields.json import KeyTextTransform
+
+        from archivebox.api.webhook_events import hook_subscriptions
         from archivebox.machine.models import PROCESS_STDERR_FILE_KEY, PROCESS_STDOUT_FILE_KEY, Process
 
         iface = self.current_iface()
@@ -309,7 +313,19 @@ class ProcessService(BaseService):
                 pwd=event.output_dir,
                 started_at=started_at,
             )
-        process = process_query.order_by("-modified_at").first()
+        # Background hooks exit together. Read only the two live paths from
+        # the original environment and check Rules in the same round trip,
+        # so their serialized writes don't wait on redundant network reads.
+        process = (
+            process_query.defer("env", "stdout", "stderr")
+            .annotate(
+                recorded_stdout=KeyTextTransform(PROCESS_STDOUT_FILE_KEY, "env"),
+                recorded_stderr=KeyTextTransform(PROCESS_STDERR_FILE_KEY, "env"),
+                hook_subscribed=Exists(hook_subscriptions(Process)),
+            )
+            .order_by("-modified_at")
+            .first()
+        )
         process_env = normalize_process_env(event.env)
         if process is None:
             process = Process.objects.create(
@@ -331,8 +347,10 @@ class ProcessService(BaseService):
 
         # Completion archives failed/cancelled logs under their original unique
         # names; successful logs are deleted. Preserve exact live paths otherwise.
-        for key in (PROCESS_STDOUT_FILE_KEY, PROCESS_STDERR_FILE_KEY):
-            recorded = process.get_process_env_value(key)
+        for key, recorded in (
+            (PROCESS_STDOUT_FILE_KEY, getattr(process, "recorded_stdout", None)),
+            (PROCESS_STDERR_FILE_KEY, getattr(process, "recorded_stderr", None)),
+        ):
             if isinstance(recorded, str) and recorded:
                 process_env[key] = (
                     str(Path(event.output_dir) / Path(recorded).name) if event.exit_code != 0 or event.cancelled else recorded
@@ -366,7 +384,7 @@ class ProcessService(BaseService):
         }
         if missing_cmd:
             updates["cmd"] = [event.hook_path, *event.hook_args]
-        Process.objects.filter(id=process.id).update(**updates)
+        Process.objects.filter(id=process.id).update(hook_subscribed=getattr(process, "hook_subscribed", None), **updates)
         for key, value in updates.items():
             setattr(process, key, value)
         return process.to_json()

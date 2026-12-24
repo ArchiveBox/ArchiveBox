@@ -996,11 +996,15 @@ class ProcessEnvContains(IContains):
 
 
 class ProcessQuerySet(PagedQuerySet):
-    def update(self, **kwargs):
+    def update(self, *, hook_subscribed=None, **kwargs):
         from archivebox.api.webhook_events import track_lifecycle_update
 
         if "env" in kwargs and "config_set" not in kwargs and "config_set_id" not in kwargs:
             kwargs["config_set_id"] = None
+        # A hook exit checks subscriptions alongside this attempt's ID.
+        # All other updates still check for lifecycle rules as usual.
+        if hook_subscribed is False:
+            return super().update(**kwargs)
         with track_lifecycle_update(self, kwargs):
             return super().update(**kwargs)
 

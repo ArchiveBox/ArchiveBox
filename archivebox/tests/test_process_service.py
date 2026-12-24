@@ -71,6 +71,7 @@ def test_process_completed_persists_with_uncached_network_interface(tmp_path, re
 @pytest.mark.parametrize("subscribed", [False, True])
 def test_real_hook_persists_exact_runtime_logs_across_completion(tmp_path, cached_abxpkg_lib_dir, snapshot, subscribed):
     import asyncio
+    import json
     import os
     import sys
     from pathlib import Path
@@ -78,6 +79,7 @@ def test_real_hook_persists_exact_runtime_logs_across_completion(tmp_path, cache
     from abx_dl.events import ProcessCompletedEvent, ProcessEvent, ProcessStartedEvent
     from abx_dl.orchestrator import create_bus
     from abx_dl.services.process_service import ProcessService as HookProcessService
+    from archivebox.api.models import Rule
     from archivebox.machine.models import Process
     from archivebox.plugins.discovery import get_plugin_catalog
     from archivebox.services.process_service import ProcessService
@@ -95,9 +97,19 @@ def test_real_hook_persists_exact_runtime_logs_across_completion(tmp_path, cache
     unrelated.write_text("This user-supplied path must never become a process log")
     binary_env = resolve_abxpkg_binary_env(cached_abxpkg_lib_dir, deps_from=plugin.path / "config.json")
     started = []
+    exits = []
     bus = create_bus(name=f"exact_runtime_logs_{tmp_path.name}")
     HookProcessService(bus, emit_jsonl=False, interactive_tty=False)
     persistence = ProcessService(bus)
+    if subscribed:
+        exit_rule = Rule(
+            name="process exit",
+            ref="archivebox.machine.models.Process",
+            signal="EXITED",
+            actions=[{"type": "python", "code": "import sys; print(sys.stdin.read())"}],
+        )
+        exit_rule.full_clean()
+        exit_rule.save()
 
     async def capture_started(event: ProcessStartedEvent):
         started.append(event)
@@ -148,6 +160,7 @@ def test_real_hook_persists_exact_runtime_logs_across_completion(tmp_path, cache
 
             completed = await bus.find(ProcessCompletedEvent, past=True, future=False)
             assert completed is not None
+            exits.append(completed)
             release = Event()
             blocker = asyncio.create_task(sync_to_async(release.wait, thread_sensitive=True)(10))
             projection = asyncio.create_task(persistence.on_ProcessCompletedEvent__save_to_db(completed))
@@ -189,9 +202,24 @@ def test_real_hook_persists_exact_runtime_logs_across_completion(tmp_path, cache
     from django.db import connection
     from django.test.utils import CaptureQueriesContext
 
-    from archivebox.api.models import Rule
     from archivebox.core.models import ArchiveResult
     from archivebox.services.archive_result_service import mark_archiveresult_started
+
+    # Redelivering an exit must not pull the full hook environment and both
+    # logs back across the network or poll Rules in a separate round trip.
+    if subscribed:
+        actions = Process.objects.filter(worker_type="rule", env__ARCHIVEBOX_RULE_ID=str(exit_rule.pk))
+        assert sorted(json.loads(action.stdout)["id"] for action in actions) == sorted(str(p.pk) for p in processes)
+    else:
+        with CaptureQueriesContext(connection) as exit_queries:
+            recorded = persistence._save_completed_process_to_db(exits[0])
+        assert recorded is not None and recorded["status"] == Process.StatusChoices.EXITED
+        reads = [query["sql"] for query in exit_queries if query["sql"].startswith("SELECT")]
+        assert len(reads) == 1
+        assert Rule._meta.db_table in reads[0]
+        assert '"machine_process"."stdout"' not in reads[0]
+        assert '"machine_process"."stderr"' not in reads[0]
+        assert '"machine_process"."env",' not in reads[0].split("CASE")[0]
 
     if subscribed:
         rule = Rule(
