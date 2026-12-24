@@ -160,7 +160,7 @@ figure { position: relative }
 .examples { padding-block: 24px 40px; gap: min(2.4vw,36px) }
 .features { padding-block: 40px }
 .illustration { display: block }
-.illustration .art { float: inline-end; width: 24%; margin-inline-start: 12px; transition: transform .3s }
+.illustration .art { float: inline-end; width: 31%; margin-inline-start: 12px; transition: transform .3s }
 .illustration:hover .art { transform: translateY(-2px) }
 
 #plugins { background: #efe6d3; grid-template-columns: 4fr 5fr }
@@ -238,8 +238,26 @@ figure { position: relative }
   .abx-header .abx-logo { width: 23px; height: 23px }
 }
 @media (max-width: 980px) {
+  .features, .storage { grid-template-columns: 1fr; gap: 36px }
   .storage article { display: block }
-  .storage .art { width: 45%; margin: 0 auto 18px }
+  /* Reserve the same space as the art even when the copy only needs
+     two lines on a tablet. This keeps each image inside its own row. */
+  .features article, .storage article {
+    --size: min(25vw, 122px);
+    position: relative;
+    min-height: var(--size);
+    padding-inline-start: calc(var(--size) + min(4vw, 30px));
+  }
+  .features .art, .storage .art {
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline-start: 0;
+    width: var(--size);
+    margin: 0;
+    float: none;
+  }
+  .storage .plugin-stack { margin-top: 15px }
+  .storage .plugin-stack li { width: min(6.5vw, 44px) }
   .outputs li { width: 72% }
   .outputs .art { opacity: .55 }
 }
@@ -248,7 +266,7 @@ figure { position: relative }
   .abx-header .abx-nav .abx-cta { padding: 4px 8px; font-size: 12px }
   .abx-header .abx-language-flag { display: none }
   .abx-header .abx-language summary { min-width: 22px }
-  main > section, .features, .examples, #plugins { grid-template-columns: 1fr; gap: 36px }
+  main > section, .examples, #plugins { grid-template-columns: 1fr; gap: 36px }
   /* Keep the first capture close to the title on narrow screens, ahead
      of the longer descriptions and lists of platform links. */
   #top { padding-block: 14px 24px; grid-template-columns: 1fr; gap: 15px }
@@ -267,24 +285,6 @@ figure { position: relative }
   .key { padding: .9em 1em; gap: .5em }
   .hero-platforms { margin-top: 4px; gap: 2px 15px }
   :lang(ru) #top h1 { font-size: 8.2vw }
-  /* Reserve the same space as the art even when the copy only needs
-     two lines on a tablet. This keeps each image inside its own row. */
-  .features article, .storage article {
-    --size: min(25vw, 122px);
-    position: relative;
-    min-height: var(--size);
-    padding-inline-start: calc(var(--size) + min(4vw, 30px));
-  }
-  .features .art, .storage .art {
-    position: absolute;
-    inset-block-start: 0;
-    inset-inline-start: 0;
-    width: var(--size);
-    margin: 0;
-    float: none;
-  }
-  .storage .plugin-stack { margin-top: 15px }
-  .storage .plugin-stack li { width: 6.5vw }
   .keys a { width: min(15vw,72px); gap: .4em }
   .plugin-stack li { width: min(7.4vw,42px) }
   .examples .art { width: 20% }
