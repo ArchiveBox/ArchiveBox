@@ -1,0 +1,154 @@
+publicsite/language.js
+  s_f78eac51bc2e33::t_4f7435a8e3665d 1,15-18,20-23,26-39,41-42,49-54,119-120,122-127
+  s_f78eac51bc2e33::t_f4035d2942dc11 121
+.github/pages/verify.py
+  s_f78eac51bc2e33::t_1a907dd9e28cc7 89-95,127,135-140
+  s_f78eac51bc2e33::t_463fb318131cc9 86,100
+  s_f78eac51bc2e33::t_ba36ebdda4aa9d 13,32,37-39,43-48,60,77-85,87-88,96-99,101-126,128-134,141,165-166,175,220-222,224,328
+publicsite/install.js
+  s_f78eac51bc2e33::t_f94250983ab23c 3,42-44,47-48
+.github/pages/marquee.py
+  s_3edee46b0f31d6::t_8c0d307dced28a 61
+.github/pages/nav.html
+  s_3edee46b0f31d6::t_f1ce4a420ebdfc 1-6
+.github/pages/site.json
+  s_3edee46b0f31d6::t_6c7947ea85a9eb 6-12
+.github/pages/site.py
+  s_f78eac51bc2e33::t_0638336ed8b7b2 174-180,202,207-226,230-235,237,255,295,317
+publicsite/ar/background/index.html
+  s_f78eac51bc2e33::t_75f266e3cb0f5c 1-84
+publicsite/ar/configuration/index.html
+  s_f78eac51bc2e33::t_4f62864dd31c06 1-101
+publicsite/ar/features/index.html
+  s_f78eac51bc2e33::t_73643c3430a741 1-127
+publicsite/ar/index.html
+  s_3edee46b0f31d6::t_dfec716cb3bb7a 1-2,4-28,53,56-60,64-67,69,73-77,79-138,150-175,185-221,224-225,229-235,245
+publicsite/ar/inputs-and-outputs/index.html
+  s_f78eac51bc2e33::t_245e3abd34db20 1-122
+publicsite/ar/install/index.html
+  s_f78eac51bc2e33::t_b440a9a5ce7d48 1-217
+publicsite/ar/layout-security/index.html
+  s_f78eac51bc2e33::t_f15a9d0db4c7ee 1-109
+publicsite/ar/use-cases/index.html
+  s_f78eac51bc2e33::t_943e2b01eff47f 1-93
+publicsite/assets/home/OFL.txt
+  s_f78eac51bc2e33::t_e3cdb91e71c23d 1-93
+publicsite/assets/home/archive.js
+  s_f78eac51bc2e33::t_06c773be3ef3cf 1-283
+publicsite/assets/home/particles.js
+  s_f78eac51bc2e33::t_3c4876846d9bbe 1-95
+publicsite/assets/home/preview.css
+  s_f78eac51bc2e33::t_79df5fdd893290 1-93
+publicsite/assets/home/preview.js
+  s_f78eac51bc2e33::t_f570586bfc0acd 1-77
+publicsite/assets/home/style.css
+  s_f78eac51bc2e33::t_1de9ff0c1efde6 1-366
+publicsite/background/index.html
+  s_f78eac51bc2e33::t_b32260b25c90cd 1-84
+publicsite/configuration/index.html
+  s_f78eac51bc2e33::t_a20931e2410181 1-101
+publicsite/es/background/index.html
+  s_f78eac51bc2e33::t_3c89c1d3eaa0aa 1-84
+publicsite/es/configuration/index.html
+  s_f78eac51bc2e33::t_6d2bbae4d6bdd1 1-101
+publicsite/es/features/index.html
+  s_f78eac51bc2e33::t_944cb6e139cf0f 1-127
+publicsite/es/index.html
+  s_3edee46b0f31d6::t_5df1b6318eff9d 1,4-28,53,56-60,64-67,69,73-77,79-138,150-175,185-221,224-225,229-235,245
+publicsite/es/inputs-and-outputs/index.html
+  s_f78eac51bc2e33::t_48d13aa36f45ea 1-122
+publicsite/es/install/index.html
+  s_f78eac51bc2e33::t_d236ecea122bdf 1-217
+publicsite/es/layout-security/index.html
+  s_f78eac51bc2e33::t_996ae7542b0fbe 1-109
+publicsite/es/use-cases/index.html
+  s_f78eac51bc2e33::t_4cd9647cc256ab 1-93
+publicsite/features/index.html
+  s_f78eac51bc2e33::t_5c720b177a632d 1-131
+publicsite/fr/background/index.html
+  s_f78eac51bc2e33::t_a857d283f61275 1-84
+publicsite/fr/configuration/index.html
+  s_f78eac51bc2e33::t_200638eec9d8bc 1-101
+publicsite/fr/features/index.html
+  s_f78eac51bc2e33::t_87c870552a0119 1-127
+publicsite/fr/index.html
+  s_3edee46b0f31d6::t_28ea98a0f654e1 1,4-28,53,56-60,64-67,69,73-77,79-138,150-175,185-221,224-225,229-235,245
+publicsite/fr/inputs-and-outputs/index.html
+  s_f78eac51bc2e33::t_217019bbc6bb2b 1-122
+publicsite/fr/install/index.html
+  s_f78eac51bc2e33::t_6e58c6c2c5ece4 1-217
+publicsite/fr/layout-security/index.html
+  s_f78eac51bc2e33::t_ea4afcc1e2fefc 1-109
+publicsite/fr/use-cases/index.html
+  s_f78eac51bc2e33::t_116eec9d4ade5c 1-93
+publicsite/index.html
+  s_3edee46b0f31d6::t_80f05324bf8e19 6-7,19-27,51-56,59-85,88-100,104-107,109-116,130-132,135-154,166-173,178-199,201,204-210
+publicsite/inputs-and-outputs/index.html
+  s_f78eac51bc2e33::t_6398f43d9d79c4 1-122
+publicsite/install/index.html
+  s_f78eac51bc2e33::t_a786bdba045777 1-217
+publicsite/layout-security/index.html
+  s_f78eac51bc2e33::t_fbc699d2153021 1-110
+publicsite/ru/background/index.html
+  s_f78eac51bc2e33::t_303e720c80fab7 1-84
+publicsite/ru/configuration/index.html
+  s_f78eac51bc2e33::t_b678d148495740 1-101
+publicsite/ru/features/index.html
+  s_f78eac51bc2e33::t_1b34c7bd8fca95 1-127
+publicsite/ru/index.html
+  s_3edee46b0f31d6::t_a754d8f02531cb 1,4-28,53,56-60,64-67,69,73-77,79-138,150-175,185-221,224-225,229-235,245
+publicsite/ru/inputs-and-outputs/index.html
+  s_f78eac51bc2e33::t_08c6d695a112af 1-122
+publicsite/ru/install/index.html
+  s_f78eac51bc2e33::t_13f432872ec0f5 1-217
+publicsite/ru/layout-security/index.html
+  s_f78eac51bc2e33::t_002147c9002fef 1-109
+publicsite/ru/use-cases/index.html
+  s_f78eac51bc2e33::t_3e5a7a693ce566 1-93
+publicsite/sitemap.xml
+  s_3edee46b0f31d6::t_0a3c2f8a63580b 4-13,15-22,24-33,35-50
+publicsite/styles.css
+  s_f78eac51bc2e33::t_1022396df604ec 1774-1784
+publicsite/use-cases/index.html
+  s_f78eac51bc2e33::t_03d004fb7525b0 1-93
+publicsite/zh/background/index.html
+  s_f78eac51bc2e33::t_063bf79a0a295c 1-84
+publicsite/zh/configuration/index.html
+  s_f78eac51bc2e33::t_1717e73e600197 1-101
+publicsite/zh/features/index.html
+  s_f78eac51bc2e33::t_fe0c234de0104c 1-127
+publicsite/zh/index.html
+  s_3edee46b0f31d6::t_06ec0ae2a179b7 1,4-28,53,56-60,64-67,69,73-77,79-138,150-175,185-221,224-225,229-235,245
+publicsite/zh/inputs-and-outputs/index.html
+  s_f78eac51bc2e33::t_244c0be3cdc94b 1-122
+publicsite/zh/install/index.html
+  s_f78eac51bc2e33::t_d34fda217ce833 1-217
+publicsite/zh/layout-security/index.html
+  s_f78eac51bc2e33::t_c17eef4f6a9a19 1-109
+publicsite/zh/use-cases/index.html
+  s_f78eac51bc2e33::t_34f2766de5735b 1-93
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "8a80280d179f6c0f36247b3c256096f6b58c19b0",
+  "prompts": {},
+  "sessions": {
+    "s_3edee46b0f31d6": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28380-f9c0-78b0-892c-7fe6b1158a07",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    },
+    "s_f78eac51bc2e33": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a7db-1f93-7eb3-a728-4ae5951ea8fc",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
