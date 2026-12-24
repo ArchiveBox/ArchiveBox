@@ -1,5 +1,44 @@
 {% extends "!layout.html" %}
 
+{% block extrahead %}
+{{ super() }}
+{% if pagename in ("Install", "Quickstart") %}
+<style>
+/* The table keeps its border on GitHub, where the docs theme is unavailable. */
+.rst-content .app-banner {
+    width: 100%;
+    margin-bottom: 24px;
+    border-collapse: separate;
+    border: 1px solid #e1bdca;
+    border-radius: 8px;
+    overflow: hidden;
+    background: #fff5f8;
+}
+.app-banner td { padding: 14px 16px; }
+.app-banner tr:first-child td { padding-block: 10px; background: #93234c; color: white; }
+.app-banner p { margin: 0; }
+.app-banner img { vertical-align: middle; }
+.app-banner a { color: #8a1b45; font-weight: bold; text-decoration: underline; }
+.app-banner a.external::after { display: none; }
+.app-banner p + p { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+.app-banner p + p a {
+    display: inline-flex;
+    align-items: center;
+    flex: auto;
+    justify-content: center;
+    padding: 5px;
+    border: 1px solid #e1bdca;
+    border-radius: 6px;
+    background: white;
+    font-size: 14px;
+    white-space: nowrap;
+    text-decoration: none;
+}
+.app-banner p + p a:is(:hover, :focus-visible) { border-color: currentColor; text-decoration: underline; }
+</style>
+{% endif %}
+{% endblock %}
+
 {% block document %}
 {% if is_dev %}
 <div class="admonition warning">
