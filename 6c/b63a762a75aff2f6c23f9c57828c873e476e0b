@@ -1,0 +1,29 @@
+docs/Install.md
+  s_70f035f9884125::t_d753317afb4737 3-12
+docs/Quickstart.md
+  s_37f0b048a8ac91::t_844fd85d729cf1 3-12
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "6cb63a762a75aff2f6c23f9c57828c873e476e0b",
+  "prompts": {},
+  "sessions": {
+    "s_37f0b048a8ac91": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29f04-cdc5-7cd0-82eb-0fa2a9ee325c",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    },
+    "s_70f035f9884125": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a555-d1d7-7282-8757-dc6e8e57b3e1",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
