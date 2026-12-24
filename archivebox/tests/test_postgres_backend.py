@@ -443,11 +443,16 @@ video = saved("https://archive.org/details/BigBuckBunny_328", "responses", {"cli
 article = saved("https://www.w3.org/", "defuddle", {"content.html": {"size": 1234}, "content.txt": {"size": 500}})
 saved("https://www.npr.org/", "pdf", {"print.pdf": {"size": 2345}})
 Snapshot.objects.filter(pk__in=[song, episode]).update(permissions="public")
+# Visibility comes from the folder itself, even when a saved search is empty.
+Folder.objects.create(name="Unmatched", permissions="public", rules={"query": "domain:unmatched.archive.org"})
+Folder.objects.create(name="Hidden music", permissions="private", rules={"query": "filetype:music"})
 with CaptureQueriesContext(connection) as queries:
     visible = {folder.name for folder in Folder.tree(public=True)}
-assert {"🎵 Music", "🎙️ Podcasts"} <= visible
-checks = [row["sql"] for row in queries if 'CASE WHEN "core_folder"' in row["sql"] and "jsonb_each" in row["sql"]]
-assert checks and all('AS "snapshot_id" FROM "core_archiveresult"' not in sql for sql in checks), "Public folder checks must only inspect candidate snapshots"
+assert {"🎵 Music", "🎙️ Podcasts", "Unmatched"} <= visible
+assert "Hidden music" not in visible
+assert len(queries) == 1
+sql = queries[0]["sql"]
+assert '"core_folder"' in sql and not any(term in sql for term in ('"core_snapshot"', '"core_archiveresult"', "jsonb_each")), sql
 for kind, expected in (("music", [mix, song]), ("podcast", [mix, feed, episode]), ("paper", [paper]), ("video", [video]), ("article", [article])):
     query = SnapshotSearch(scope, "filetype:" + kind).sql_queryset(ranked=True)
     # A sparse result must not repeat the manifest search for a succession
