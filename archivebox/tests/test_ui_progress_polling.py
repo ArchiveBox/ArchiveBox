@@ -141,6 +141,9 @@ def test_compact_progress_header_reveals_overflow_on_expand(admin_user, live_ser
         toggle = header.locator("#progress-collapse")
         badges = header.locator(".metric-badge:visible")
         expect(header.locator("#metric-status")).to_contain_text("queued")
+        # The first poll starts the sampler. Compare the same badges before
+        # and after expansion once the next poll inserts throughput.
+        header.locator("#metric-throughput:not([hidden])").wait_for(state="attached")
         if toggle.get_attribute("aria-expanded") == "true":
             toggle.click()
 
