@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import ClassVar
@@ -25,6 +27,53 @@ def parse_event_datetime(value: str | None):
     if timezone.is_naive(dt):
         return timezone.make_aware(dt, timezone.get_current_timezone())
     return dt
+
+
+async def save_hook_event(callback, event, *args, **kwargs):
+    """Time the existing thread-sensitive handoff without logging hook inputs."""
+    from django.db import connection
+
+    queued = time.monotonic()
+    timestamp = parse_event_datetime(event.start_ts if isinstance(event, ProcessStartedEvent) else event.end_ts)
+    age = (timezone.now() - timestamp).total_seconds() if timestamp else 0
+    queries = 0
+    driver = 0.0
+
+    def measure(execute, sql, params, many, context):
+        nonlocal queries, driver
+        before = time.monotonic()
+        queries += 1
+        try:
+            return execute(sql, params, many, context)
+        finally:
+            driver += time.monotonic() - before
+
+    def save():
+        entered = time.monotonic()
+        cpu = time.thread_time()
+        # Django's migration guard surrounds this wrapper. Driver time is
+        # nested in worker time, which also includes guard checks and commit.
+        with connection.execute_wrapper(measure):
+            result = callback(event, *args, **kwargs)
+        return result, entered, time.monotonic(), time.thread_time() - cpu
+
+    result, entered, finished, cpu = await sync_to_async(save, thread_sensitive=True)()
+    returned = time.monotonic()
+    if age + returned - queued >= 1 or os.environ.get("ARCHIVEBOX_PERF_TRACE") == "1":
+        logging.getLogger(__name__).info(
+            "PERF_TRACE label=%s hook=%s pid=%s before_ms=%.1f queue_ms=%.1f worker_ms=%.1f cpu_ms=%.1f queries=%d driver_ms=%.1f resume_ms=%.1f",
+            callback.__name__,
+            event.hook_name,
+            getattr(event, "pid", 0),
+            age * 1000,
+            (entered - queued) * 1000,
+            (finished - entered) * 1000,
+            cpu * 1000,
+            queries,
+            driver * 1000,
+            (returned - finished) * 1000,
+        )
+    return result
 
 
 def current_network_interface_with_machine():
@@ -132,7 +181,7 @@ class ProcessService(BaseService):
         return self._iface
 
     async def on_ProcessStartedEvent__save_to_db(self, event: ProcessStartedEvent) -> dict:
-        process = await sync_to_async(self._save_started_process_to_db, thread_sensitive=True)(event)
+        process = await save_hook_event(self._save_started_process_to_db, event)
         if event.hook_name.startswith("on_Snapshot"):
             snapshot_event = await self.bus.find(
                 SnapshotEvent,
@@ -143,7 +192,8 @@ class ProcessService(BaseService):
             if snapshot_event is not None:
                 from .archive_result_service import mark_archiveresult_started
 
-                await sync_to_async(mark_archiveresult_started, thread_sensitive=True)(
+                await save_hook_event(
+                    mark_archiveresult_started,
                     event,
                     snapshot_id=snapshot_event.snapshot_id,
                     process_id=str(process.id),
@@ -231,7 +281,7 @@ class ProcessService(BaseService):
         # made every exit wait for every earlier exit to rejoin the ORM
         # executor between queries. Submit once, keeping ordinary autocommit
         # so no database lock spans config processing or another statement.
-        write = asyncio.create_task(sync_to_async(self._save_completed_process_to_db, thread_sensitive=True)(event))
+        write = asyncio.create_task(save_hook_event(self._save_completed_process_to_db, event))
         try:
             return await asyncio.shield(write)
         except asyncio.CancelledError:

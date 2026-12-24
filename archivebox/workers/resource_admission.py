@@ -564,6 +564,8 @@ class ResourceAdmission:
 
     def sample_process_tree_memory(self) -> ProcessTreeMemorySample | None:
         """Measure RAM and swap attributable to this runner and its children."""
+        started = time.monotonic()
+        cpu = time.thread_time()
         # Learn only this runner's process tree. Sibling web/importer processes
         # consume shared headroom, but their growth is not a capture's cost.
         try:
@@ -606,7 +608,18 @@ class ResourceAdmission:
                 rss_fallback_bytes += child.memory_info().rss
             except (psutil.Error, OSError):
                 continue
-        return ProcessTreeMemorySample(time.time_ns(), pss_bytes, swap_bytes, rss_fallback_bytes)
+        sample = ProcessTreeMemorySample(time.time_ns(), pss_bytes, swap_bytes, rss_fallback_bytes)
+        # Page-table walks can compete with the browser for CPU. Compare
+        # elapsed time to the sampling thread's actual CPU consumption.
+        elapsed = time.monotonic() - started
+        if elapsed >= 1 or os.environ.get("ARCHIVEBOX_PERF_TRACE") == "1":
+            logging.getLogger(__name__).info(
+                "PERF_TRACE label=sample_process_tree_memory processes=%d ms=%.1f cpu_ms=%.1f",
+                len(processes),
+                elapsed * 1000,
+                (time.thread_time() - cpu) * 1000,
+            )
+        return sample
 
     def observe_stalls(self, source: str, total: int, avg10: float, sampled_at: float, threshold: float) -> bool:
         previous = self._stalls.get(source)
