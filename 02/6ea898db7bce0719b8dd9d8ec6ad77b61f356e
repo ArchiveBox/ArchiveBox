@@ -1,0 +1,27 @@
+archivebox/tests/test_recursive_crawl_2.py
+  s_37f0b048a8ac91::t_3e7ff08e878801 48-50,62,68,70,171-172
+archivebox/tests/test_proof_previews.py
+  s_37f0b048a8ac91::t_14cd461a214da9 20-27,44-46
+  s_37f0b048a8ac91::t_6516c39db03109 47-51,58-62,241-248,260
+archivebox/tests/test_ui_live_progress.py
+  s_37f0b048a8ac91::t_0a53343540edd4 26,1293,1345-1347
+  s_37f0b048a8ac91::t_632b808ef02453 1384-1386,1398-1400,1414,1416,1450-1451
+archivebox/tests/fixtures/tlsnotary/verifier.pub
+  s_37f0b048a8ac91::t_9a1afaf56df432 1
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "026ea898db7bce0719b8dd9d8ec6ad77b61f356e",
+  "prompts": {},
+  "sessions": {
+    "s_37f0b048a8ac91": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29f04-cdc5-7cd0-82eb-0fa2a9ee325c",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
