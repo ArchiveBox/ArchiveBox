@@ -516,16 +516,12 @@ function setupSnapshotPermissionsQuickEdit() {
         showLink(menu, data.url)
         const caption = menu.querySelector('.share-scope')
         if (data.folder && caption) {
-            // Parent folders use a smart rule too. Grants follow their actual
-            // children, while ordinary saved searches only select visible rows.
             if (data.folder.is_container) caption.textContent = 'Includes child folders and snapshots stored in them. Smart folders show only matches each person can view.'
-            else if (data.folder.is_smart) caption.textContent = 'People you add can open this saved search. They see only snapshots they already have access to.'
-            else caption.textContent = 'People you add can view the snapshots in this folder.'
+            else caption.remove()
             menu.querySelector('.share-edit-snapshots')?.setAttribute('href', active.anchor?.href || data.folder.url)
         }
         const select = menu.querySelector('.snapshot-owner select')
-        if (!data.owner) select.append(Object.assign(new Option('Unassigned', ''), {disabled: true}))
-        for (const user of data.users) if (user.is_staff) select.append(new Option(user.username, user.id))
+        for (const user of data.users) if (user.is_staff || String(user.id) === data.owner) select.append(new Option(user.username, user.id))
         const people = menu.querySelector('.share-people')
         const add = Object.assign(document.createElement('select'), {className:'share-add', ariaLabel:'Add person'})
         function renderPeople(inherited = data.inherited) {
@@ -600,7 +596,7 @@ function setupSnapshotPermissionsQuickEdit() {
             }
             if (add.options.length > 1 && (!emailRow || emailRow.hidden)) people.after(add)
             const alone = !people.childElementCount && add.options.length === 1
-            menu.querySelector('[data-permissions="private"] small').textContent = alone ? (data.owner ? 'Owner only' : 'Administrators only') : 'Only the users below'
+            menu.querySelector('[data-permissions="private"] small').textContent = alone ? 'Owner only' : 'Only the users below'
             positionMenu()
         }
         async function changeAccess(recipient, access) {

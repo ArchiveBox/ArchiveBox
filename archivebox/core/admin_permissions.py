@@ -3,6 +3,7 @@ from smtplib import SMTPException
 from django import forms
 from django.core import signing
 from django.db import transaction
+from django.db.models import Q
 from django.contrib import admin
 from django.contrib.admin.options import ActionLocation
 from django.contrib.auth import get_user_model
@@ -238,8 +239,16 @@ class PermissionsAdminMixin(ScopedAdminMixin):
 
     def edit_sharing(self, request, record, creator_id):
         # Load the user list only for the open popup, never for each result row.
-        users = get_user_model().objects.filter(is_active=True).order_by("username")
+        users = get_user_model().objects.filter(is_active=True)
+        owner_id = record.owner_id or creator_id
+        if not owner_id:
+            # Seeded folders and folders whose creator was deleted have no creator.
+            # Use an existing administrator without creating accounts on a GET.
+            admins = users.filter(is_staff=True, is_superuser=True).order_by("pk").values_list("pk", flat=True)
+            owner_id = admins.filter(username="system").first() or admins.first()
         if request.method == "GET":
+            # Keep an inactive owner visible without offering them as a new recipient.
+            users = get_user_model().objects.filter(Q(is_active=True) | Q(pk=owner_id)).order_by("username")
             # Only stored membership conveys access. Walk nearest first so equal grants point to the closest source.
             folder = record.folder if isinstance(record, Snapshot) else record.parent
             inherited = {}
@@ -260,7 +269,7 @@ class PermissionsAdminMixin(ScopedAdminMixin):
                 {
                     "inherited": inherited,
                     "permissions": record.permissions,
-                    "owner": str(record.owner_id or creator_id or ""),
+                    "owner": str(owner_id),
                     "users": list(users.values("id", "username", "is_staff")),
                     "invitations": list(self.invitations(record).values("id", "email")) if request.archivebox_config.EMAIL_HOST else [],
                     "read": list(record.shared_with.values_list("pk", flat=True)),
@@ -269,7 +278,6 @@ class PermissionsAdminMixin(ScopedAdminMixin):
                     "folder": None
                     if isinstance(record, Snapshot)
                     else {
-                        "is_smart": record.is_smart,
                         "is_container": record.is_container,
                         "url": reverse("admin:core_snapshot_changelist", query={"folder": record.pk}),
                     },
@@ -281,7 +289,7 @@ class PermissionsAdminMixin(ScopedAdminMixin):
         pk = int(target)
         if "recipient" in request.POST:
             access = request.POST.get("access")
-            if access not in {"read", "write", "remove"} or pk == (record.owner_id or creator_id):
+            if access not in {"read", "write", "remove"} or pk == owner_id:
                 return HttpResponseBadRequest("Invalid access")
             if access != "remove" and not users.filter(pk=pk, **({"is_staff": True} if access == "write" else {})).exists():
                 return HttpResponseBadRequest("Invalid recipient")

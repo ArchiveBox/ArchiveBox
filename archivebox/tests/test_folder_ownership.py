@@ -31,6 +31,28 @@ def test_inline_folder_records_creator_and_preserves_it_on_edit(admin_client, ad
     assert folder.name == "Read later"
 
 
+def test_share_defaults_to_creator_or_system_and_preserves_transfers(admin_client, admin_user):
+    system, _ = get_user_model().objects.get_or_create(username="system", defaults={"is_staff": True, "is_superuser": True})
+    folder = Folder.objects.create(name="Reading list", rules={"query": "domain:loc.gov"})
+    endpoint = f"/admin/core/folder/{folder.pk}/set-permissions/"
+    assert admin_client.get(endpoint, **HOST).json()["owner"] == str(system.pk)
+    assert admin_client.post(endpoint, {"recipient": system.pk, "access": "read"}, **HOST).status_code == 400
+    creator = get_user_model().objects.create_user(username="librarian", is_staff=True)
+    folder.created_by = creator
+    folder.save()
+    assert admin_client.get(endpoint, **HOST).json()["owner"] == str(creator.pk)
+    assert admin_client.post(endpoint, {"owner": admin_user.pk}, **HOST).status_code == 200
+    assert admin_client.get(endpoint, **HOST).json()["owner"] == str(admin_user.pk)
+    assert admin_client.post(endpoint, {"owner": creator.pk}, **HOST).status_code == 200
+    folder.refresh_from_db()
+    assert folder.owner_id is None and folder.created_by_id == creator.pk
+    creator.is_active = False
+    creator.save(update_fields=["is_active"])
+    data = admin_client.get(endpoint, **HOST).json()
+    assert data["owner"] == str(creator.pk)
+    assert any(user["id"] == creator.pk for user in data["users"])
+
+
 def test_admin_folder_add_records_creator(admin_client, admin_user):
     url = "/admin/core/folder/add/"
     assert admin_client.get(url, **HOST).context["adminform"].form["permissions"].value() == "public"

@@ -375,11 +375,11 @@ def test_private_email_invitation(live_server, browser_runtime, admin_user, sett
         expect(add_person).to_be_visible()
         dialog = page.get_by_role("dialog", name="Share")
         edit_snapshots = dialog.get_by_role("link", name="Edit individual snapshot permissions")
+        expect(dialog.locator(".share-scope")).to_have_count(0)
+        expect(dialog.get_by_label("Owner", exact=True)).to_have_value(str(admin_user.pk))
         if folder:
-            expect(dialog).to_contain_text("People you add can view the snapshots in this folder.")
             assert parse_qs(urlsplit(edit_snapshots.get_attribute("href")).query)["folder"] == [str(folder.pk)]
         else:
-            expect(dialog.locator(".share-scope")).to_have_count(0)
             expect(edit_snapshots).to_have_count(0)
         expect(address).to_be_hidden()
         add_person.select_option(label="Email…")
