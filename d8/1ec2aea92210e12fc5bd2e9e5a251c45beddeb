@@ -1,0 +1,64 @@
+archivebox/search/language.py
+  s_37f0b048a8ac91::t_70a5159a035405 856-859
+archivebox/core/templatetags/core_tags.py
+  s_37f0b048a8ac91::t_8ead3c378dd4f4 310-314,982-983,987-988
+  s_37f0b048a8ac91::t_9d8cecb5a36839 984-986
+  s_37f0b048a8ac91::t_c9da7d6a64f612 246-257,259-264
+  s_37f0b048a8ac91::t_b050284c3b7318 258
+  s_37f0b048a8ac91::t_1679262d08e113 245
+archivebox/misc/paginators.py
+  s_37f0b048a8ac91::t_f0dcde042ff72a 59-68,99
+archivebox/core/models.py
+  s_37f0b048a8ac91::t_9b70a9a2be8e36 386-390
+archivebox/templates/static/library/folders.js
+  s_37f0b048a8ac91::t_e5712c900851ee 47-50,52
+archivebox/tests/test_settings_stream.py
+  s_37f0b048a8ac91::t_9caef1e8baef56 272,284
+  s_37f0b048a8ac91::t_683708e0a8a9dc 261-271,273-283,285-299
+  s_37f0b048a8ac91::t_c416530a1d292e 300-303
+archivebox/tests/test_operator_search.py
+  s_37f0b048a8ac91::t_f25dbeee282c0d 268,303-308
+  s_37f0b048a8ac91::t_471b042b8ec7a1 309
+archivebox/core/settings_stream.py
+  s_37f0b048a8ac91::t_9d8cecb5a36839 198-200
+  s_37f0b048a8ac91::t_c9da7d6a64f612 107,110,115,118
+archivebox/core/admin_snapshots.py
+  s_37f0b048a8ac91::t_e5712c900851ee 762
+  s_37f0b048a8ac91::t_c9da7d6a64f612 10-11,503-507,510-515,521-530
+  s_37f0b048a8ac91::t_f0dcde042ff72a 35,508-509,516,552-555,560,636-637,651,694,756
+  s_37f0b048a8ac91::t_f25dbeee282c0d 517-520,612,617-618,1122-1125
+  s_37f0b048a8ac91::t_9d8cecb5a36839 556-559,563,565,573,577
+  s_37f0b048a8ac91::t_70a5159a035405 75
+archivebox/templates/admin/change_list_panel.html
+  s_37f0b048a8ac91::t_c9da7d6a64f612 39,54-55,58-59
+  s_37f0b048a8ac91::t_e9db9c9b472ba5 41,56-57
+archivebox/tests/test_postgres_backend.py
+  s_37f0b048a8ac91::t_9b70a9a2be8e36 450
+  s_37f0b048a8ac91::t_34ad9d172c7d73 445-449
+  s_37f0b048a8ac91::t_4849b3261c11d5 477,492-498
+  s_37f0b048a8ac91::t_b7173d580fb8f0 458-464
+archivebox/templates/admin/core/snapshot/change_list.html
+  s_37f0b048a8ac91::t_e9db9c9b472ba5 7-8,83
+archivebox/plugins/cards.py
+  s_37f0b048a8ac91::t_8ead3c378dd4f4 8,18-37
+archivebox/search/interpreter.py
+  s_37f0b048a8ac91::t_f0dcde042ff72a 716
+archivebox/search/views.py
+  s_37f0b048a8ac91::t_9d8cecb5a36839 601-603,665-668
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "d81ec2aea92210e12fc5bd2e9e5a251c45beddeb",
+  "prompts": {},
+  "sessions": {
+    "s_37f0b048a8ac91": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29f04-cdc5-7cd0-82eb-0fa2a9ee325c",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
