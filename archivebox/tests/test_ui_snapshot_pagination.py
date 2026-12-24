@@ -254,6 +254,24 @@ def test_plain_scope_counts_use_existing_membership_indexes(admin_client, crawl,
         response = admin_client.get(reverse("admin:core_snapshot_changelist"), params, HTTP_HOST=ADMIN_TEST_HOST)
     assert response.status_code == 200
     changelist = response.context_data["cl"]
+    assert not changelist.result_count_exact and changelist.pagination_pending
+    assert changelist.result_count == 51 and len(changelist.result_list) == 50
+    assert changelist.next_page_url and b"data-pagination-pending" in response.content
+    tables = (Snapshot._meta.db_table, SnapshotTag._meta.db_table)
+    assert not any("COUNT(" in q["sql"].upper() and any(f'"{table}"' in q["sql"] for table in tables) for q in queries)
+    if is_tag:
+        assert not any(query["sql"].startswith('SELECT DISTINCT "core_snapshot"."id" AS "pk"') for query in queries), (
+            "A single tag cannot duplicate snapshots during ID selection"
+        )
+    with CaptureQueriesContext(connection) as queries:
+        footer = admin_client.get(
+            reverse("admin:core_snapshot_changelist"),
+            params,
+            HTTP_HOST=ADMIN_TEST_HOST,
+            HTTP_X_ARCHIVEBOX_SEARCH_FRAGMENT="pagination",
+        )
+    assert footer.status_code == 200
+    changelist = footer.context["cl"]
     assert changelist.display_result_count == 123
     assert changelist.result_count_exact
     assert changelist.display_num_pages == 3
@@ -261,7 +279,6 @@ def test_plain_scope_counts_use_existing_membership_indexes(admin_client, crawl,
         "p": ["3"],
         **{key: [value] for key, value in params.items()},
     }
-    tables = (Snapshot._meta.db_table, SnapshotTag._meta.db_table)
     counts = [
         query["sql"] for query in queries if "COUNT(" in query["sql"].upper() and any(f'"{table}"' in query["sql"] for table in tables)
     ]
@@ -274,9 +291,6 @@ def test_plain_scope_counts_use_existing_membership_indexes(admin_client, crawl,
         assert "SCAN core_snapshot" not in plan, plan
     if is_tag:
         assert '"core_snapshot"' not in counts[0], "Count indexed membership rows without fetching each snapshot"
-        assert not any(query["sql"].startswith('SELECT DISTINCT "core_snapshot"."id" AS "pk"') for query in queries), (
-            "A single tag cannot duplicate snapshots during ID selection"
-        )
 
 
 def test_related_tag_lookup_keeps_distinct_matches_for_multiple_values(admin_client, paginated_snapshots):

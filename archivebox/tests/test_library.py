@@ -418,6 +418,9 @@ def test_feed_key_does_not_inherit_browser_privileges(admin_client, django_user_
 
     user = django_user_model.objects.create_user("no-feed-permission")
     token = APIToken.objects.create(created_by=user)
+    assert admin_client.get("/admin/core/snapshot/export.rss", {"api_key": token.token}, HTTP_HOST=ADMIN_TEST_HOST).status_code == 401
+    user.is_staff = True
+    user.save(update_fields=["is_staff"])
     response = admin_client.get("/admin/core/snapshot/export.rss", {"api_key": token.token}, HTTP_HOST=ADMIN_TEST_HOST)
     assert response.status_code == 403
 

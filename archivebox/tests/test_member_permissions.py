@@ -34,6 +34,31 @@ def capture(owner, url, visibility="private"):
     return Snapshot.objects.create(crawl=crawl, url=url, config={"PERMISSIONS": visibility})
 
 
+@pytest.mark.parametrize("role", ["viewer", "editor", "owner"])
+def test_crawl_visibility_requires_ownership(role, member, library, admin_user):
+    from archivebox.core.models import Folder
+
+    member.is_staff = True
+    member.save(update_fields=["is_staff"])
+    grant(member, "crawls.view_crawl", "crawls.change_crawl")
+    folder = Folder.objects.create(name="Public records", created_by=admin_user)
+    (folder.shared_with if role == "viewer" else folder.editors).add(member)
+    crawl = Crawl.objects.create(
+        created_by=member if role == "owner" else admin_user, folder=folder, urls="https://archives.gov/", config={"PERMISSIONS": "private"}
+    )
+    snapshot = Snapshot.objects.create(crawl=crawl, url=crawl.urls, config={"PERMISSIONS": "private"})
+    index = library.get("/admin/crawls/crawl/")
+    assert index.status_code == 200 and crawl in index.context["cl"].result_list
+    url = f"/admin/crawls/crawl/{crawl.pk}/set-permissions/"
+    assert (url.encode() in index.content) == (role == "owner")
+    assert library.get(url).status_code == (200 if role == "owner" else 403)
+    result = library.post(url, {"permissions": "public"})
+    assert result.status_code == (200 if role == "owner" else 403)
+    crawl.refresh_from_db()
+    snapshot.refresh_from_db()
+    assert crawl.permissions == snapshot.permissions == ("public" if role == "owner" else "private")
+
+
 def test_member_library_and_replay_follow_live_grants(member, admin_user, library):
     set_machine_config(PUBLIC_INDEX=False, PUBLIC_ADD_VIEW=False)
     own = capture(member, "https://docs.djangoproject.com/en/stable/topics/auth/")
@@ -42,6 +67,8 @@ def test_member_library_and_replay_follow_live_grants(member, admin_user, librar
     assert library.get("/add/").status_code == 403
     assert library.get("/public/").context["object_list"] == [public]
     grant(member, "core.view_snapshot")
+    assert library.get("/public/").context["object_list"] == [public]
+    own.shared_with.add(member)
     for params in ({}, {"q": "https", "search_mode": "url"}):
         response = library.get("/public/", params)
         assert {row.pk for row in response.context["object_list"]} == {own.pk, public.pk}
@@ -49,7 +76,7 @@ def test_member_library_and_replay_follow_live_grants(member, admin_user, librar
     auth = "/admin/core/snapshot/replay-auth/"
     assert library.get(auth, {"snapshot": own.id}).status_code == 302
     assert library.get(auth, {"snapshot": other.id}).status_code == 404
-    member.user_permissions.clear()
+    own.shared_with.remove(member)
     assert library.get(auth, {"snapshot": own.id}).status_code == 404
     assert library.get("/public/").context["object_list"] == [public]
 
@@ -64,13 +91,13 @@ def test_member_autocomplete_uses_visible_snapshots(member, admin_user, library)
 
     folder = Folder.objects.create(name="Programming guides")
     Snapshot.objects.filter(pk__in=[own.pk, other.pk]).update(folder=folder)
-    assert library.get("/public/", {"folder": str(folder.pk)}).status_code == 404
+    assert library.get("/public/", {"folder": str(folder.pk)}).context["object_list"] == []
     tag = Tag.objects.create(name="Programming")
     own.tags.add(tag)
     other.tags.add(tag)
     url = "/api/v1/core/tags/autocomplete/?q=Program"
     assert library.get(url, HTTP_HOST=API_TEST_HOST).json()["tags"] == []
-    grant(member, "core.view_snapshot")
+    own.shared_with.add(member)
     assert library.get(url, HTTP_HOST=API_TEST_HOST).json()["tags"] == [{"id": tag.pk, "name": tag.name, "num_snapshots": 1}]
     assert library.get("/public/", {"folder": str(folder.pk)}).context["object_list"] == [own]
 
@@ -201,3 +228,282 @@ def test_invitation_is_single_use_and_limited_to_passwordless_members(admin_clie
     assert visitor.login(username="alex", password=password)
     invited.refresh_from_db()
     assert not invited.is_superuser and not invited.is_staff and not invited.get_all_permissions()
+
+
+def test_restricted_keys_intersect_grants_and_ownership(member, admin_user):
+    from archivebox.api.models import APIToken
+    from archivebox.personas.models import Persona
+    from archivebox.tests.conftest import API_TEST_HOST
+
+    own = capture(member, "https://www.djangoproject.com/")
+    other = capture(admin_user, "https://docs.python.org/3/")
+    grant(member, "core.view_snapshot", "core.add_snapshot", "core.change_snapshot", "core.delete_snapshot")
+    key = APIToken.objects.create(created_by=member, restricted=True)
+    client = Client(HTTP_HOST=API_TEST_HOST, HTTP_AUTHORIZATION=f"Bearer {key.token}")
+    base = "/api/v1/core/snapshot"
+    url = f"{base}/{own.pk}"
+    assert client.get(url).status_code == 401
+    member.is_staff = True
+    member.save(update_fields=["is_staff"])
+    assert client.get(url).status_code == 403
+    key.permissions.add(member.user_permissions.get(codename="view_snapshot"))
+    from archivebox.core.models import Folder, Tag
+
+    folder = Folder.objects.create(name="Review queue", permissions="private")
+    Snapshot.objects.filter(pk=own.pk).update(folder=folder)
+    own.save_tags(["reading"], created_by=member)
+    own.tags.add(Tag.objects.create(name="pending", created_by=admin_user))
+    other.save_tags(["unrelated"], created_by=admin_user)
+    detail = client.get(url).json()
+    assert detail["id"] == str(own.pk)
+    assert sorted(detail["tags"]) == ["pending", "reading"]
+    assert not detail["folder_name"] and not detail["folder_id"]
+    assert client.get(base + "s", {"tag": "pending"}).json()["count"] == 1
+    for mode, prefix in (("query", "tag:"), ("meta", "")):
+        for name, count in (("reading", 1), ("pending", 1), ("unrelated", 0)):
+            response = client.get(base + "s", {"search_mode": mode, "search": prefix + name})
+            assert response.json()["count"] == count, response.content
+    assert client.get(f"{base}/{other.pk}").status_code == 404
+    listing = client.get(base + "s").json()
+    assert listing["count"] == 1 and listing["items"][0]["id"] == str(own.pk)
+    assert client.delete(url).status_code == 403
+    member.user_permissions.remove(member.user_permissions.get(codename="view_snapshot"))
+    assert client.get(url).status_code == 403
+    key.permissions.set(member.user_permissions.all())
+    Persona.get_or_create_named("Anonymous", defaults={"config": {"PERMISSIONS": "public"}})
+    response = client.post(base + "s", {"url": other.url}, content_type="application/json")
+    assert response.status_code == 200, response.content
+    created = Snapshot.objects.get(pk=response.json()["id"])
+    assert created.pk != other.pk and created.created_by == member
+    assert client.patch(url, {"action": "pause"}, content_type="application/json").status_code == 200
+    assert client.delete(f"{base}/{other.pk}").status_code == 404
+    member.is_staff = False
+    member.save(update_fields=["is_staff"])
+    assert client.delete(url).status_code == 401
+    own.refresh_from_db()
+    assert own.status != Snapshot.DELETING_STATE
+    member.is_staff = True
+    member.save(update_fields=["is_staff"])
+    assert client.delete(url).status_code == 200
+    own.refresh_from_db()
+    assert own.status == Snapshot.DELETING_STATE
+    key.created_by = admin_user
+    key.save()
+    key.permissions.add(Permission.objects.get(content_type__app_label="core", codename="view_snapshot"))
+    assert client.get(f"{base}/{created.pk}").status_code == 404
+    assert client.get(f"{base}/{other.pk}").json()["id"] == str(other.pk)
+    assert client.post("/api/v1/auth/browser_session").status_code == 401
+    assert client.get("/api/v1/machine/machines").status_code == 401
+    assert client.get("/api/v1/core/snapshots/export/jsonl").status_code == 401
+
+
+def test_sharing_changes_read_scope_without_transferring_ownership(member, library, admin_user, admin_client):
+    own = capture(admin_user, "https://www.computerhistory.org/")
+    endpoint = f"/admin/core/snapshot/{own.pk}/set-permissions/"
+    auth = "/admin/core/snapshot/replay-auth/"
+
+    set_machine_config(EMAIL_HOST="")
+    assert b"data-send-email" not in admin_client.get("/admin/core/snapshot/", HTTP_HOST=ADMIN_TEST_HOST).content
+    assert admin_client.post(endpoint, {"email": "guest@history.example.org"}, HTTP_HOST=ADMIN_TEST_HOST).status_code == 403
+
+    def share(access, expected=200):
+        response = admin_client.post(endpoint, {"recipient": member.pk, "access": access}, HTTP_HOST=ADMIN_TEST_HOST)
+        assert response.status_code == expected, response.content
+
+    share("write", 400)
+    assert library.get(auth, {"snapshot": own.pk}).status_code == 404
+    share("read")
+    assert library.get("/public/").context["object_list"] == [own]
+    assert library.get(auth, {"snapshot": own.pk}).status_code == 302
+    share("remove")
+    assert library.get(auth, {"snapshot": own.pk}).status_code == 404
+    assert not library.get("/public/").context["object_list"]
+    share("read")
+    assert library.get(auth, {"snapshot": own.pk}).status_code == 302
+    own.refresh_from_db()
+    assert own.created_by == admin_user and own.permissions == "private"
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_private_smart_folder_link_uses_the_viewers_snapshot_access(member, library, admin_user, admin_client, nested):
+    from archivebox.core.models import Folder
+
+    set_machine_config(EMAIL_HOST="")
+    parent = Folder.objects.create(name="Unshared research", created_by=admin_user, permissions="private") if nested else None
+    folder = Folder.objects.create(
+        name="Django documentation",
+        parent=parent,
+        created_by=admin_user,
+        permissions="private",
+        rules={"field": "url", "lookup": "icontains", "value": "docs.djangoproject.com"},
+    )
+    public = capture(admin_user, "https://docs.djangoproject.com/en/stable/topics/auth/", "public")
+    private = capture(admin_user, "https://docs.djangoproject.com/en/stable/topics/db/")
+    capture(admin_user, "https://www.python.org/", "public")
+    endpoint = f"/admin/core/folder/{folder.pk}/set-permissions/"
+    copied = admin_client.get(endpoint, HTTP_HOST=ADMIN_TEST_HOST).json()["url"]
+    assert library.get(copied, follow=True).status_code == 404
+    assert admin_client.post(endpoint, {"recipient": member.pk, "access": "read"}, HTTP_HOST=ADMIN_TEST_HOST).status_code == 200
+    response = library.get(copied, follow=True)
+    assert response.status_code == 200
+    assert response.context["object_list"] == [public]
+    if parent:
+        assert parent.name.encode() not in response.content and str(parent.pk).encode() not in response.content
+        assert library.get("/public/", {"folder": parent.pk}).status_code == 404
+        member.is_staff = True
+        member.save(update_fields=["is_staff"])
+        grant(member, "core.view_folder", "core.view_snapshot")
+        staff_view = library.get(copied, follow=True)
+        assert staff_view.status_code == 200 and folder.name.encode() in staff_view.content
+        assert parent.name.encode() not in staff_view.content and str(parent.pk).encode() not in staff_view.content
+        member.is_staff = False
+        member.save(update_fields=["is_staff"])
+        folder.refresh_from_db()
+        assert folder.parent_id == parent.pk
+    assert not private.shared_with.exists()
+    private.shared_with.add(member)
+    assert set(library.get(copied, follow=True).context["object_list"]) == {public, private}
+    assert admin_client.post(endpoint, {"recipient": member.pk, "access": "remove"}, HTTP_HOST=ADMIN_TEST_HOST).status_code == 200
+    assert library.get(copied, follow=True).status_code == 404
+
+
+def test_folder_sharing_inherits_and_revokes(member, library, admin_user, admin_client):
+    from archivebox.core.models import Folder
+
+    root = Folder.objects.create(name="Research", created_by=admin_user, permissions="private")
+    folder = Folder.objects.create(name="Papers", parent=root, created_by=admin_user, permissions="private")
+    paper = capture(admin_user, "https://docs.djangoproject.com/en/stable/topics/auth/")
+    Snapshot.objects.filter(pk=paper.pk).update(folder=folder)
+    outside = capture(admin_user, "https://www.python.org/community/")
+    endpoint = f"/admin/core/folder/{root.pk}/set-permissions/"
+
+    def share(access):
+        response = admin_client.post(endpoint, {"recipient": member.pk, "access": access}, HTTP_HOST=ADMIN_TEST_HOST)
+        assert response.status_code == 200, response.content
+
+    assert library.get("/public/", {"folder": folder.pk}).status_code == 404
+    share("read")
+    assert library.get("/public/", {"folder": folder.pk}).context["object_list"] == [paper]
+    assert library.get("/public/").context["object_list"] == [paper]
+    member.is_staff = True
+    member.save(update_fields=["is_staff"])
+    grant(member, "core.view_snapshot", "core.change_snapshot", "core.view_folder")
+    url = f"/admin/core/snapshot/{paper.pk}/change/"
+    assert not library.get(url).context["has_change_permission"]
+    share("write")
+    folder.shared_with.add(member)
+    child = f"/admin/core/folder/{folder.pk}/set-permissions/"
+    from lxml.html import fromstring
+
+    controls = fromstring(admin_client.get(child, HTTP_HOST=ADMIN_TEST_HOST).json()["html"])
+    row = controls.xpath('//select[@aria-label="Access for audrey"]/..')[0]
+    assert row.xpath(".//option[@selected]/@value") == ["write"]
+    assert row.xpath(".//button/@title") == [f"Inherited from {root.name}"]
+    assert row.xpath(".//button/@data-permissions-url") == [endpoint]
+    form = library.get(url).context["adminform"].form
+    assert "title" in form.fields
+    assert {"permissions_config", "config", "crawl", "folder"}.isdisjoint(form.fields)
+    response = library.post(
+        url,
+        {
+            "url": paper.url,
+            "title": "Django authentication",
+            "permissions_config": "public",
+            "status": paper.status,
+            "bookmarked_at_0": paper.bookmarked_at.date().isoformat(),
+            "bookmarked_at_1": paper.bookmarked_at.time().isoformat(),
+            "_save": "Save",
+        },
+    )
+    assert response.status_code == 302, response.context and response.context["adminform"].form.errors
+    paper.refresh_from_db()
+    assert paper.title == "Django authentication" and paper.permissions == "private" and paper.folder_id == folder.pk
+    assert library.post(f"/admin/core/snapshot/{paper.pk}/set-permissions/", {"permissions": "public"}).status_code == 403
+    assert library.get(f"/admin/core/snapshot/{outside.pk}/change/").status_code == 302
+    share("remove")
+    assert not library.get(url).context["has_change_permission"]
+    folder.shared_with.remove(member)
+    assert library.get(url).status_code == 302
+    assert not root.shared_with.exists() and not root.editors.exists()
+
+
+def test_single_user_permissions_and_transfer(admin_client, admin_user, member, library):
+    user_form = admin_client.get(f"/admin/auth/user/{member.pk}/change/", HTTP_HOST=ADMIN_TEST_HOST)
+    assert user_form.status_code == 200
+    assert b'name="groups"' not in user_form.content and b'name="user_permissions"' in user_form.content
+    assert admin_client.get("/admin/auth/group/", HTTP_HOST=ADMIN_TEST_HOST).status_code == 404
+    paper = capture(admin_user, "https://www.loc.gov/collections/")
+    path = paper.archive_path_from_db
+    endpoint = f"/admin/core/snapshot/{paper.pk}/set-permissions/"
+    assert admin_client.post(endpoint, {"owner": member.pk}, HTTP_HOST=ADMIN_TEST_HOST).status_code == 400
+    member.is_staff = True
+    member.save(update_fields=["is_staff"])
+    grant(member, "core.view_snapshot", "core.change_snapshot")
+    assert admin_client.post(endpoint, {"owner": member.pk}, HTTP_HOST=ADMIN_TEST_HOST).status_code == 200
+    assert library.post(endpoint, {"permissions": "unlisted"}).status_code == 200
+    paper.refresh_from_db()
+    assert paper.owner == member and paper.crawl.created_by == admin_user
+    assert paper.archive_path_from_db == path and paper.permissions == "unlisted"
+    assert library.post(endpoint, {"owner": admin_user.pk}).status_code == 200
+    assert library.post(endpoint, {"permissions": "public"}).status_code == 403
+
+
+def test_tag_assignment_follows_snapshot_access(member, library, client, admin_user):
+    from archivebox.core.models import Tag
+    from archivebox.tests.conftest import WEB_TEST_HOST, API_TEST_HOST
+
+    set_machine_config(PUBLIC_INDEX=True)
+    grant(member, "core.view_snapshot")
+    own = capture(member, "https://docs.python.org/3/library/")
+    other = capture(admin_user, "https://docs.djangoproject.com/")
+    own.shared_with.add(member)
+    own.save_tags(["bookclub"], created_by=member)
+    other.save_tags(["bookclub"], created_by=admin_user)
+    tag = Tag.objects.get(name="bookclub")
+    assert tag.snapshot_set.count() == 2
+    autocomplete = "/api/v1/core/tags/autocomplete/?q=book"
+    assert library.get(autocomplete, HTTP_HOST=API_TEST_HOST).json()["tags"][0]["num_snapshots"] == 1
+    for visibility, published in (("private", False), ("public", True), ("unlisted", False)):
+        Snapshot.objects.filter(pk=own.pk).update(config={"PERMISSIONS": visibility})
+        assert (b"bookclub" in client.get("/public/?sidebar=tags", HTTP_HOST=WEB_TEST_HOST).content) == published
+        assert bool(client.get(autocomplete, HTTP_HOST=API_TEST_HOST).json()["tags"]) == published
+        for query in ("tag:bookclub", "tags__name__in:bookclub,history", "tags__name__not_in:history,travel"):
+            assert library.get("/public/", {"q": query}).context["object_list"] == [own], query
+            rows = client.get("/public/", {"q": query}, HTTP_HOST=WEB_TEST_HOST).context["object_list"]
+            assert rows == ([own] if published else []), query
+        export = client.get("/api/v1/core/snapshots/export/jsonl", HTTP_HOST=API_TEST_HOST)
+        assert (b"bookclub" in b"".join(export.streaming_content)) == published
+    redirect = client.get(f"/snapshot/{own.pk}/", HTTP_HOST=ADMIN_TEST_HOST)
+    assert redirect.status_code == 302
+    replay = client.get(redirect.url, HTTP_HOST=WEB_TEST_HOST)
+    assert replay.status_code == 200 and b"bookclub" in replay.content
+
+
+def test_member_folder_visibility_and_metadata(member, admin_user, library, client):
+    from archivebox.core.models import Folder
+    from archivebox.tests.conftest import WEB_TEST_HOST
+
+    set_machine_config(PUBLIC_INDEX=True)
+    folder = Folder.objects.create(name="Research notes", created_by=member, permissions="private")
+    other = Folder.objects.create(name="Drafts", created_by=admin_user, permissions="private")
+    own = capture(member, "https://docs.djangoproject.com/en/6.0/topics/db/", "public")
+    Snapshot.objects.filter(pk=own.pk).update(folder=folder)
+    folder.shared_with.add(member)
+    own.save_tags(["research"], created_by=member)
+    assert library.get("/public/", {"folder": folder.pk}).context["object_list"] == [own]
+    assert client.get("/public/", {"folder": folder.pk}, HTTP_HOST=WEB_TEST_HOST).status_code == 404
+    from archivebox.tests.conftest import API_TEST_HOST
+
+    export = library.get("/api/v1/core/snapshots/export/jsonl?public_only=1", HTTP_HOST=API_TEST_HOST)
+    metadata = b"".join(export.streaming_content)
+    assert b"research" in metadata and b"Research notes" not in metadata
+    folder.parent = other
+    folder.save()
+    # Moving a shared folder changes its path, not the explicit grant. Its
+    # private parent must never appear in the guest's page or breadcrumbs.
+    moved = library.get("/public/", {"folder": folder.pk})
+    assert moved.status_code == 200 and moved.context["object_list"] == [own]
+    assert other.name.encode() not in moved.content and str(other.pk).encode() not in moved.content
+    assert library.get("/public/", {"folder": other.pk}).status_code == 404
+    folder.shared_with.remove(member)
+    assert library.get("/public/", {"folder": folder.pk}).status_code == 404

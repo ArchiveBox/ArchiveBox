@@ -383,6 +383,15 @@ def CacheControlMiddleware(get_response):
             # Keep raw artifacts' policy intact; these are crawler hints only.
             response["X-Robots-Tag"] = ", ".join(filter(None, (response.get("X-Robots-Tag"), "noindex, follow")))
 
+        # A shared record can be revoked while the browser still has an
+        # immutable copy. Require a fresh permission check before reusing it.
+        if getattr(request, "archivebox_cache_policy", None) == "private" and (
+            getattr(request, "archivebox_revalidate_replay", False) or (request.user.is_authenticated and not request.user.is_superuser)
+        ):
+            response["Cache-Control"] = "private, no-store"
+            patch_vary_headers(response, ("Cookie", "Authorization"))
+            return response
+
         static_asset = (
             (request.path.startswith("/static/") or request.path == "/favicon.ico")
             and response.status_code in (200, 206, 304)

@@ -134,7 +134,14 @@ def _snapshot_files(root):
                 yield source
 
 
-def write_static_site(destination, snapshots, *, title, progress, max_bytes=0):
+def _check_public_selection(ids):
+    # A permission edit can happen while files are being staged. Check the
+    # selection before copying and again before publishing the finished export.
+    if Snapshot.objects.filter(pk__in=ids, permissions="public").count() != len(ids):
+        raise ValueError("The selected snapshots changed. Start a new export.")
+
+
+def write_static_site(destination, snapshots, *, title, progress, max_bytes=0, public_only=False):
     sources = []
 
     def remember_sources():
@@ -165,6 +172,8 @@ def write_static_site(destination, snapshots, *, title, progress, max_bytes=0):
     if not sources:
         raise ValueError("No snapshots match these filters.")
     archive_paths = {snapshot_id: relative_root for snapshot_id, _, relative_root in sources}
+    if public_only:
+        _check_public_selection(archive_paths)
     links = {key: f"pages/{snapshot_id}/{path}" for snapshot_id, _, _, path, key in pages}
     (destination / "archivebox-links.js").write_text(
         "globalThis.__archiveboxExport={links:"
@@ -245,11 +254,18 @@ def write_static_site(destination, snapshots, *, title, progress, max_bytes=0):
 
     # The collection index and details are the same renderers used by the CLI
     # and live snapshot UI; only their destination and relative URLs differ.
-    queryset = (
-        Snapshot.objects.filter(pk__in=archive_paths).select_related("crawl__created_by").prefetch_related("tags", "archiveresult_set")
-    )
+    queryset = Snapshot.objects.filter(pk__in=archive_paths).select_related("crawl__created_by").prefetch_related("archiveresult_set")
+    if public_only:
+        queryset = queryset.filter(permissions="public")
+    queryset = queryset.prefetch_related("tags")
     (destination / "index.html").write_text(
-        queryset.to_html(out_dir=destination, preview_paths=previews, player_files=player_files, snapshot_order=archive_paths),
+        queryset.to_html(
+            out_dir=destination,
+            preview_paths=previews,
+            player_files=player_files,
+            snapshot_order=archive_paths,
+            public_only=public_only,
+        ),
     )
     (destination / "pages.json").write_text(json.dumps([{"url": page_url, "path": links[key]} for _, page_url, _, _, key in pages]))
     final_size = sum(path.stat().st_size for path in destination.rglob("*") if path.is_file())
@@ -330,6 +346,7 @@ def export_snapshots_to_directory(
     pending=None,
     remaining=None,
     snapshot_ids=None,
+    public_only=False,
 ):
     from archivebox.core.exports import MAX_ARCHIVE_BYTES, selection_digest
     from .export_service import FORMATS
@@ -367,6 +384,8 @@ def export_snapshots_to_directory(
                 raise ValueError("The selected snapshots changed. Start a new export.")
             if not batch:
                 break
+            if public_only:
+                _check_public_selection([item.pk for item in batch])
             if snapshot_ids is not None:
                 order = {pk: index for index, pk in enumerate(snapshot_ids[offset : offset + 100])}
                 batch.sort(key=lambda snapshot: order[str(snapshot.pk)])
@@ -391,7 +410,7 @@ def export_snapshots_to_directory(
     try:
         report({})
         if format in {"html", "html_zip"}:
-            write_static_site(destination, snapshots(), title=title, progress=report, max_bytes=max_bytes)
+            write_static_site(destination, snapshots(), title=title, progress=report, max_bytes=max_bytes, public_only=public_only)
         else:
             write_wacz_site(
                 destination,
@@ -414,6 +433,8 @@ def export_snapshots_to_directory(
                     shutil.rmtree(item) if item.is_dir() else item.unlink()
         if archive_file.is_file() and max_bytes and archive_file.stat().st_size > max_bytes:
             raise ValueError(f"Export archive exceeds the {filesizeformat(max_bytes)} ({max_bytes} bytes) limit.")
+        if public_only:
+            _check_public_selection(consumed_ids)
         report(
             {
                 "complete": True,
@@ -423,7 +444,7 @@ def export_snapshots_to_directory(
         )
         return state
     except Exception as error:
-        if format in {"html_zip", "wacz"}:
+        if public_only or format in {"html_zip", "wacz"}:
             # This directory was created exclusively for this export above.
             # Failed downloads must not strand their copied staging trees.
             shutil.rmtree(destination)
@@ -431,7 +452,17 @@ def export_snapshots_to_directory(
         raise
 
 
-def export_snapshot_part(queryset, *, destination, format, max_bytes=None, progress=None, title="Snapshots", previous=None):
+def export_snapshot_part(
+    queryset,
+    *,
+    destination,
+    format,
+    max_bytes=None,
+    progress=None,
+    title="Snapshots",
+    previous=None,
+    public_only=False,
+):
     """Export one independent archive; keep continuation beside its saved output.
 
     Waiting for the user's next click must consume neither a worker nor a queue
@@ -497,6 +528,7 @@ def export_snapshot_part(queryset, *, destination, format, max_bytes=None, progr
                 format=format,
                 max_bytes=max_bytes,
                 snapshot_ids=selected,
+                public_only=public_only,
                 progress=report,
                 title=title,
                 pending=set(previous_selection["recordings"]) if previous and format == "wacz" else None,

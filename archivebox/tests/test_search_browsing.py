@@ -312,7 +312,7 @@ def test_settled_search_sorts_across_smart_folder_pages_and_views(admin_client, 
                     response = admin_client.get(view, {**params, "o": order, "p": 2, "sidebar_sort": "name"}, HTTP_HOST=ADMIN_TEST_HOST)
                 assert response.status_code == 200
                 cl = response.context["cl"]
-                assert cl.search_stream_complete and cl.result_count_exact and cl.result_count == len(hits)
+                assert cl.search_stream_complete and cl.pagination_pending and cl.result_count == 101
                 assert [row.pk for row in cl.result_list] == [rows[i].pk for i in expected[50:100]], (order, view)
                 if "linksto:" in query:
                     assert all(hasattr(row, "search_rank") for row in cl.result_list)
@@ -322,6 +322,13 @@ def test_settled_search_sorts_across_smart_folder_pages_and_views(admin_client, 
                     # of using a frozen list of IDs from the stream.
                     assert any("Quasarpaper" in q["sql"] for q in queries)
                     assert all(rows[hits[-1]].pk.hex not in q["sql"] for q in queries if "Quasarpaper" in q["sql"])
+                footer = admin_client.get(
+                    view,
+                    {**params, "o": order, "p": 2, "sidebar_sort": "name"},
+                    HTTP_HOST=ADMIN_TEST_HOST,
+                    HTTP_X_ARCHIVEBOX_SEARCH_FRAGMENT="pagination",
+                )
+                assert footer.status_code == 200 and footer.context["cl"].display_result_count == len(hits)
 
 
 @pytest.mark.parametrize("params", [{"q": "meta:Research"}, {"q": "Research", "search_mode": "meta"}])
@@ -342,17 +349,27 @@ def test_sql_search_stream_and_sorted_pages_never_transfer_the_match_set(admin_c
     cl = response.context["cl"]
     state = search_state(response.wsgi_request, get_admin_search_cache_key(response.wsgi_request))
     assert len(state["ids"]) <= cl.list_per_page + 1
-    assert cl.result_count_exact and cl.result_count == len(rows)
+    assert cl.pagination_pending and not cl.result_count_exact and cl.result_count == 101
+    assert not any("COUNT(*)" in q["sql"] and 'FROM "core_snapshot"' in q["sql"] for q in queries)
     assert [s.pk for s in cl.result_list] == [s.pk for s in reversed(rows)][50:100]
     # An off-page hit must never be a parameter, even inside a packed array.
     assert all(rows[500].pk.hex not in q["sql"] for q in queries)
     assert not hasattr(response.wsgi_request, "_archivebox_search_ranks")
+    footer = admin_client.get(
+        path + "grid/",
+        {**params, "o": "4", "p": 2},
+        HTTP_HOST=ADMIN_TEST_HOST,
+        HTTP_X_ARCHIVEBOX_SEARCH_FRAGMENT="pagination",
+    )
+    assert footer.status_code == 200 and footer.context["cl"].display_result_count == len(rows)
     # A live predicate covers new matches and select-across without waiting
     # for a replacement stream or refreshing a cached list of identifiers.
     last = Snapshot.objects.create(crawl=crawl, url="https://arxiv.org/abs/2402.10000", title="Research 0000")
     first = admin_client.get(path, {**params, "o": "4"}, HTTP_HOST=ADMIN_TEST_HOST).context["cl"]
     assert first.result_list[0].pk == last.pk
-    assert first.result_count == len(rows) + 1
+    assert first.pagination_pending and first.result_count == 51
+    footer = admin_client.get(path, {**params, "o": "4"}, HTTP_HOST=ADMIN_TEST_HOST, HTTP_X_ARCHIVEBOX_SEARCH_FRAGMENT="pagination")
+    assert footer.status_code == 200 and footer.context["cl"].display_result_count == len(rows) + 1
     assert first.queryset.filter(pk=last.pk).exists()
 
 

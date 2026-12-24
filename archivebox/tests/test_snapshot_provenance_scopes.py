@@ -176,7 +176,7 @@ def test_provenance_scopes_require_native_permissions(client, django_user_model,
     assert client.get(path, {"importer": str(scopes["importer"].pk)}, HTTP_HOST=ADMIN_TEST_HOST).status_code == 403
 
 
-def test_provenance_totals_on_first_page(admin_client, provenance_data):
+def test_provenance_totals_load_after_first_page(admin_client, provenance_data):
     scopes, snapshots = provenance_data
     set_machine_config(SNAPSHOTS_PER_PAGE=2)
     for i, snapshot in enumerate(snapshots[1:3]):
@@ -190,5 +190,9 @@ def test_provenance_totals_on_first_page(admin_client, provenance_data):
             assert response.status_code == 200
             cl = response.context["cl"]
             assert len(cl.result_list) == 2
-            assert cl.result_count_exact and cl.result_count == total
+            assert cl.pagination_pending and not cl.result_count_exact and cl.next_page_url
+            footer = admin_client.get(reverse(route), params, HTTP_HOST=ADMIN_TEST_HOST, HTTP_X_ARCHIVEBOX_SEARCH_FRAGMENT="pagination")
+            assert footer.status_code == 200
+            cl = footer.context["cl"]
+            assert cl.result_count_exact and cl.display_result_count == total
             assert cl.display_num_pages == (total + 1) // 2
