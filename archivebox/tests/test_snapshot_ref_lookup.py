@@ -113,7 +113,7 @@ def test_unknown_short_numeric_snapshot_reference_returns_404(client):
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("viewer", ["anonymous", "member", "staff", "shared", "superuser"])
+@pytest.mark.parametrize("viewer", ["anonymous", "member", "staff", "shared", "guest", "superuser"])
 @pytest.mark.parametrize("permissions", ["public", "unlisted", "private"])
 @pytest.mark.parametrize("numeric", [False, True])
 def test_legacy_archive_incomplete_ids_use_discovery_permissions(client, crawl, django_user_model, viewer, permissions, numeric):
@@ -132,11 +132,11 @@ def test_legacy_archive_incomplete_ids_use_discovery_permissions(client, crawl, 
             is_staff=viewer in {"staff", "shared", "superuser"},
             is_superuser=viewer == "superuser",
         )
-        if viewer == "shared":
+        if viewer in {"shared", "guest"}:
             snapshot.shared_with.add(user)
         assert client.login(username=user.username, password="testpassword")
 
-    privileged = viewer in {"shared", "superuser"}
+    privileged = viewer in {"shared", "guest", "superuser"}
     references = [snapshot.id.hex[:8], snapshot.id.hex[:12], snapshot.id.hex[:19], snapshot.id.hex[-8:], snapshot.id.hex[-12:]]
     references += [str(snapshot.id)[:18].upper()]
     canonical_prefix = "/" + snapshot.url_path.rsplit("/", 1)[0]
@@ -184,7 +184,7 @@ def test_legacy_archive_incomplete_ids_use_discovery_permissions(client, crawl, 
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("viewer", ["anonymous", "member", "owner", "staff", "shared", "superuser"])
+@pytest.mark.parametrize("viewer", ["anonymous", "member", "owner", "staff", "shared", "guest", "superuser"])
 @pytest.mark.parametrize("host", ["admin.archivebox.localhost:5797", "web.archivebox.localhost:5797"])
 @pytest.mark.parametrize("public_count", [0, 1, 2])
 def test_legacy_archive_ambiguous_ids_only_list_discoverable_snapshots(client, crawl, django_user_model, viewer, public_count, host):
@@ -216,7 +216,7 @@ def test_legacy_archive_ambiguous_ids_only_list_discoverable_snapshots(client, c
             is_staff=viewer in {"staff", "shared", "superuser"},
             is_superuser=viewer == "superuser",
         )
-        if viewer == "shared":
+        if viewer in {"shared", "guest"}:
             snapshots[-1].shared_with.add(user)
         if viewer == "owner":
             crawl.created_by = user
@@ -226,7 +226,7 @@ def test_legacy_archive_ambiguous_ids_only_list_discoverable_snapshots(client, c
     expected = snapshots[:public_count]
     if host.startswith("admin.") and viewer == "superuser":
         expected = snapshots
-    elif host.startswith("admin.") and viewer == "shared":
+    elif host.startswith("admin.") and viewer in {"shared", "guest"}:
         expected.append(snapshots[-1])
     for reference in ("12345678", "12345678abcd", "1792583912", "archivebox.io"):
         response = client.get(f"/archive/{reference}", HTTP_HOST=host)

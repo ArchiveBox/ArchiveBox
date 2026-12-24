@@ -4894,6 +4894,7 @@ body.model-tag.change-list #content #changelist #toolbar .changelist-toolbar-row
         -webkit-line-clamp: 2;
         overflow: hidden;
     }
+    .share-heading small { color: #56667e; font-size: 11px; font-weight: 550; white-space: nowrap; background: #eef2f7; border-radius: 4px; padding: 1px 4px; }
     .share-scope { display: block; padding: 0 7px 7px; font-size: 12px; }
     [data-share-close], [data-cancel-email] { flex: none; width: 28px; height: 28px; justify-content: center; color: #637188; }
     .snapshot-permissions-menu-item { width: 100%; gap: 8px; padding-right: 8px; justify-content: flex-start; }

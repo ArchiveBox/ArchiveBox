@@ -317,7 +317,7 @@ def test_sidebar_modes_in_browser(live_server, admin_user, browser_runtime, tmp_
         page.screenshot(path=str(evidence / "tag-actions.png"))
         menu.get_by_role("menuitem", name="Share", exact=True).click()
         share = page.get_by_role("dialog", name="Share")
-        expect(share.locator(".share-heading")).to_have_text("Share: python")
+        expect(share.locator(".share-heading")).to_have_text("Share: Tag python")
         expect(share.locator(".share-heading use")).to_have_attribute("href", "#library-tag")
         tag_link = share.get_by_label("Share URL").input_value()
         trigger = sidebar.get_by_role("button", name="Actions for python", exact=True)
@@ -359,7 +359,7 @@ def test_sidebar_modes_in_browser(live_server, admin_user, browser_runtime, tmp_
         ]
         page.screenshot(path=str(evidence / "domain-sidebar-children.png"))
         child_menu.get_by_role("menuitem", name="Share", exact=True).click()
-        expect(share.locator(".share-heading")).to_have_text("Share: docs.djangoproject.com")
+        expect(share.locator(".share-heading")).to_have_text("Share: Domain docs.djangoproject.com")
         expect(share.locator(".share-heading circle")).to_have_count(1)
         domain_link = share.get_by_label("Share URL").input_value()
         assert parse_qs(urlsplit(domain_link).query)["domain"] == ["docs.djangoproject.com"]

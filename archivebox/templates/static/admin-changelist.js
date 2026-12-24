@@ -511,7 +511,7 @@ function setupSnapshotPermissionsQuickEdit() {
                 menu.querySelector('[data-permissions="private"] small').textContent = alone ? 'Owner only' : 'Only the users below'
             }
             if (data.folder && !menu.matches(':popover-open')) {
-                state.folderName = data.folder.name
+                state.folder = data.folder
                 const caption = menu.querySelector('.share-scope')
                 if (caption && data.folder.is_container) caption.textContent = 'Includes child folders and snapshots stored in them. Smart folders show only matches each person can view.'
                 else caption?.remove()
@@ -590,13 +590,13 @@ function setupSnapshotPermissionsQuickEdit() {
         while (active) closeMenu()
         openShare(event.target, event.detail.share, event.detail.link)
     })
-    function shareHeading({menu, wrapper, anchor, folderName}) {
+    function shareHeading({menu, wrapper, anchor, folder}) {
         // An embedded snapshot belongs to the clicked row, even on another record's change page.
         const row = wrapper.matches('.snapshot-permissions-quick') ? wrapper.closest('tr') : null
         const snapshot = row?.querySelector('.field-title_str a[title]')?.title
         const crawl = row?.querySelector('[data-crawl-name]')?.dataset.crawlName
         const mode = anchor?.closest('#folder-sidebar').dataset.mode || (snapshot ? 'snapshots' : crawl ? 'crawls' : 'folders')
-        const name = folderName || anchor?.querySelector('[data-folder-label]')?.textContent || anchor?.title ||
+        const name = folder?.name || anchor?.querySelector('[data-folder-label]')?.textContent || anchor?.title ||
             snapshot || crawl || wrapper.dataset.parentName || row?.querySelector('.field-name')?.textContent.trim()
         const heading = menu.querySelector('.share-heading > span')
         const icon = mode === 'folders' ? '<path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v10H3Z"/>'
@@ -604,8 +604,15 @@ function setupSnapshotPermissionsQuickEdit() {
             : mode === 'snapshots' ? '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M7 6.5h.1m3 0h.1"/>'
             : '<circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/>'
         heading.insertAdjacentHTML('beforeend', ' <svg aria-hidden="true" viewBox="0 0 24 24">' + icon + '</svg> ')
-        heading.append(Object.assign(document.createElement('span'), {textContent: name, title: name}))
-        menu.setAttribute('aria-label', 'Share: ' + name)
+        // Scheduled crawls and their individual runs appear in the same sidebar.
+        const scope = folder?.is_smart ? 'smart_folder' : wrapper.dataset.shareScope || mode
+        const type = {folders:'Folder', smart_folder:'Smart Folder', tags:'Tag', domains:'Domain', importer:'Importer',
+            persona:'Persona', crawl_schedule:'Scheduled Crawl', crawl_date:'Crawl Date', crawl:'Crawl', crawls:'Crawl'}[scope]
+        const title = Object.assign(document.createElement('span'), {title: name})
+        if (type) title.append(Object.assign(document.createElement('small'), {textContent: type}), ' ')
+        title.append(name)
+        heading.append(title)
+        menu.setAttribute('aria-label', 'Share: ' + (type ? type + ' ' : '') + name)
     }
     async function openShare(toggle, wrapper, link, previous, focus = true) {
         const sidebar = link || previous

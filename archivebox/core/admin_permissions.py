@@ -295,6 +295,7 @@ class PermissionsAdminMixin(ScopedAdminMixin):
         if folder:
             result["folder"] = {
                 "name": folder_display_name(folder.name)[1] or folder.name,
+                "is_smart": folder.is_smart,
                 "is_container": folder.is_container,
                 "url": reverse("admin:core_snapshot_changelist", query={"folder": folder.pk}),
             }
