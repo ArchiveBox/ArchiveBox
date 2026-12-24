@@ -564,6 +564,7 @@ class TestPublicIndex:
 
     @override_settings(PUBLIC_INDEX=True)
     def test_public_index_loads_card_metadata_in_one_result_query(self, client, admin_user):
+        from archivebox.tests.test_ui_list_results import assert_folder_visibility_query
         from django.db import connection
         from django.test.utils import CaptureQueriesContext
         from archivebox.core.models import ArchiveResult, Snapshot
@@ -611,12 +612,12 @@ class TestPublicIndex:
         with CaptureQueriesContext(connection) as captured_queries:
             response = client.get("/public/", HTTP_HOST=WEB_TEST_HOST)
 
-        result_queries = [query["sql"].lower() for query in captured_queries if "core_archiveresult" in query["sql"].lower()]
+        result_queries = [query["sql"] for query in captured_queries if "core_archiveresult" in query["sql"].lower()]
         # Successful-plugin searches use a single sidebar EXISTS query.
         # That query must never materialize card metadata or result bodies.
-        probes = [sql for sql in result_queries if sql.startswith('select "core_folder".')]
-        assert len(probes) == 1 and "exists" in probes[0]
-        assert "output_files" not in probes[0] and "output_str" not in probes[0]
+        probes = [sql for sql in result_queries if sql.startswith('SELECT "core_folder".')]
+        assert len(probes) == 1
+        assert_folder_visibility_query(probes[0])
         result_queries = [sql for sql in result_queries if sql not in probes]
         row_lookups = [
             query["sql"]

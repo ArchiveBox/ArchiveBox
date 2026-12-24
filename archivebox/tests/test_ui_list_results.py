@@ -448,6 +448,17 @@ def _row(html, marker):
     return next(row for row in re.findall(r"<tr\b.*?</tr>", html, re.S) if marker in row)
 
 
+def assert_folder_visibility_query(sql):
+    # Media folders inspect manifests inside EXISTS. Verify the actual result
+    # shape so even an aliased manifest or result body cannot ride along.
+    assert "EXISTS" in sql and "output_str" not in sql
+    with connection.cursor() as cursor:
+        cursor.execute(sql)
+        assert [column[0] for column in cursor.description] == ["pk", "matches"]
+        rows = cursor.fetchall()
+        assert rows and all(matches in (0, 1) for _, matches in rows)
+
+
 def _manifests_shipped(captured_queries):
     """Re-run the page's one ArchiveResult query: {(plugin, status): manifest JSON it returned}."""
     result_queries = [query["sql"] for query in captured_queries if 'FROM "core_archiveresult"' in query["sql"]]
@@ -456,7 +467,7 @@ def _manifests_shipped(captured_queries):
     probes = [sql for sql in result_queries if sql.startswith('SELECT "core_folder".')]
     assert len(probes) <= 1
     for sql in probes:
-        assert "EXISTS" in sql and "output_files" not in sql and "output_str" not in sql
+        assert_folder_visibility_query(sql)
     result_queries = [sql for sql in result_queries if sql not in probes]
     assert len(result_queries) == 1, "icons, sizes, favicons, thumbnails and progress must share one ArchiveResult query"
     with connection.cursor() as cursor:

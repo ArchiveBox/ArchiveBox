@@ -67,10 +67,15 @@ def create_default_folders(apps, schema_editor):
         # its meaning, so follow the Inbox migration's naming convention.
         for label in (name, f"{name} (smart)"):
             parent, _ = folders.get_or_create(parent=None, name=label, defaults={"position": position, "rules": container})
-            # A container can also have its own viewer, order or limit.
-            if parent.rules and all(parent.rules.get(key) == value for key, value in container.items()):
+            # Mirror Folder.is_container on the historical model. An extra
+            # query changes membership, so never add children to that rule.
+            if parent.rules and {k: v for k, v in parent.rules.items() if k not in {"limit", "sort", "viewer"}} == container:
                 break
         else:
+            return
+        # Years is one dated set, not a rolling calendar. If 0069 seeded it
+        # last year, 0070 must not append a sixth year or undo later edits.
+        if name == "Years" and folders.filter(parent=parent).exists():
             return
         existing = set(folders.filter(parent=parent, name__in=[label for label, _ in children]).values_list("name", flat=True))
         folders.bulk_create(

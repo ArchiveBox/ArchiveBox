@@ -87,7 +87,8 @@ def test_anonymous_persona_is_seeded_once(initialized_archive):
         assert db.execute("SELECT id, name, config FROM personas_persona ORDER BY name").fetchall() == original
 
 
-def test_persona_fixtures_only_run_on_upgrade(initialized_archive):
+@pytest.mark.parametrize("spelling", ["Anonymous", "anonymous"])
+def test_persona_fixtures_only_run_on_upgrade(initialized_archive, spelling):
     from archivebox.tests.conftest import cli_env, get_free_port, start_archivebox_server, stop_server
 
     # Older collections can have no Default and only the original public
@@ -95,13 +96,13 @@ def test_persona_fixtures_only_run_on_upgrade(initialized_archive):
     run_archivebox_cmd(["manage", "migrate", "personas", "0005"], cwd=initialized_archive, check=True)
     with closing(sqlite3.connect(initialized_archive / "index.sqlite3")) as db:
         db.execute("UPDATE personas_persona SET name='Research' WHERE name='Default'")
-        db.execute("""UPDATE personas_persona SET config='{"PERMISSIONS":"public"}' WHERE name='Anonymous'""")
+        db.execute("""UPDATE personas_persona SET name=?, config='{"PERMISSIONS":"public"}' WHERE name='Anonymous'""", (spelling,))
         db.commit()
     run_archivebox_cmd(["init", "--quick"], cwd=initialized_archive, check=True)
     with closing(sqlite3.connect(initialized_archive / "index.sqlite3")) as db:
         configs = {name: json.loads(value) for name, value in db.execute("SELECT name, config FROM personas_persona")}
-        assert set(configs) == {"Research", "Default", "Anonymous"}
-        assert configs["Anonymous"]["URL_DENYLIST"].startswith("preset:login\n")
+        assert set(configs) == {"Research", "Default", spelling}
+        assert configs[spelling]["URL_DENYLIST"].startswith("preset:login\n")
 
     # Explicit deletions after that migration must survive both init and
     # server startup. Browser directories are independent of fixture rows.
@@ -122,7 +123,7 @@ def test_persona_fixtures_only_run_on_upgrade(initialized_archive):
 
 @pytest.mark.django_db(transaction=True)
 def test_admin_delete_preserves_files_and_recreation_adopts_directory_case(admin_client, admin_user):
-    Persona.objects.filter(name="Anonymous").delete()
+    Persona.objects.filter(name__in=["Default", "Anonymous"]).delete()
     persona = Persona.objects.create(name="personal", created_by=admin_user)
     persona.ensure_dirs()
     profile = persona.path / "chrome_profile" / "Preferences"
@@ -176,6 +177,7 @@ def test_extension_sync_reuses_persona_case(client, api_headers):
 def test_admin_duplicate_name_identifies_existing_record_and_directory(admin_client, admin_user):
     # Transactional tests flush seeded rows between cases. Exercise the same
     # two profiles whether this case runs first on a worker or after a flush.
+    Persona.objects.filter(name="Default").delete()
     anonymous = Persona.get_or_create_named("Anonymous", defaults={"config": {"PERMISSIONS": "public"}})
     original = Persona.objects.create(name="personal", created_by=admin_user)
     original.ensure_dirs()

@@ -213,6 +213,16 @@ def test_upgrade_after_original_smart_folder_migration(initialized_archive):
         media = Folder.objects.get(name="🗂️ Media Types")
         media.rules["limit"] = 50
         media.save()
+        # Simulate a collection that first ran 0069 in an earlier year.
+        years = Folder.objects.get(name="Years")
+        for i, child in enumerate(years.children.all()):
+            child.name = str(timezone.now().year - 10 - i)
+            child.rules = {"query": f"bookmarked:{child.name}"}
+            child.save()
+        sizes = Folder.objects.get(name="Sizes")
+        sizes.children.all().delete()
+        sizes.rules["query"] = "domain:*.bandcamp.com"
+        sizes.save()
         media.children.exclude(name__in=["🎵 Music", "✉️ Email & Calendar"]).delete()
         email = media.children.get(name="✉️ Email & Calendar")
         new_rule = email.rules
@@ -227,6 +237,9 @@ def test_upgrade_after_original_smart_folder_migration(initialized_archive):
         executor.migrate(executor.loader.graph.leaf_nodes())
         assert media.children.get(name="💬 Social Media").rules["viewer"] == "sociallist"
         assert media.children.count() == 9
+        assert years.children.count() == 5
+        assert not sizes.children.exists()
+        assert Folder.objects.filter(parent__name="Sizes (smart)").count() == 5
         email.refresh_from_db()
         assert email.rules == new_rule
         assert not Folder.objects.filter(name="🗂️ Media Types (smart)").exists()

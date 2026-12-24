@@ -22,7 +22,7 @@ def create_defaults(apps, schema_editor):
     # Anonymous or reapply these switches when the server starts.
     # SQLite compares JSON as text, including whitespace. Compare the decoded
     # object so equivalent profiles from different versions behave identically.
-    anonymous = personas.filter(name="Anonymous").first()
+    anonymous = personas.filter(name__iexact="Anonymous").first()
     if anonymous and anonymous.config == {"PERMISSIONS": "public"}:
         anonymous.config["URL_DENYLIST"] = "\n".join(f"preset:{key}" for key in url_presets()["defaultExclusions"])
         anonymous.save(using=schema_editor.connection.alias, update_fields=["config"])
