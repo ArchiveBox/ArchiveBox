@@ -482,11 +482,21 @@ assert [row.pk for row in second.context_data["cl"].result_list] == [song]
 assert b'aria-current="page">2<' in second.content
 music = Folder.objects.get(name="🎵 Music", parent__name="🗂️ Media Types")
 shortcut = {"folder": str(music.pk), "folder_label": music.name}
+# The cache key includes PostgreSQL's cumulative table counters. Publish
+# this session's fixture writes before warming the cache, otherwise their
+# delayed publication can change the key between two read-only requests.
+with connection.cursor() as cursor:
+    cursor.execute("SELECT pg_stat_force_next_flush()")
 page = client.get(url, shortcut).context_data["cl"]
 assert page.snapshot_view == "musiclist" and not page.query
 assert [row.pk for row in page.result_list] == [mix]
 assert page.snapshot_page_key
-assert client.get(url, shortcut).context_data["cl"].snapshot_cached_rows is not None
+# A subsequent stats flush without any writes must leave the page reusable.
+with connection.cursor() as cursor:
+    cursor.execute("SELECT pg_stat_force_next_flush()")
+again = client.get(url, shortcut).context_data["cl"]
+assert again.snapshot_page_key == page.snapshot_page_key, (page.snapshot_page_key, again.snapshot_page_key)
+assert again.snapshot_cached_rows is not None
 more = client.get(url, dict(shortcut, p=2), headers={"X-ArchiveBox-Search-Rows": "0", "X-ArchiveBox-Search-Fragment": "rows"})
 assert [row.pk for row in more.context_data["cl"].result_list] == [song]
 assert b'id="changelist-form"' not in more.content and b'data-total="2"' in more.content
