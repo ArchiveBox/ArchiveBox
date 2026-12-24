@@ -8,7 +8,7 @@
 | Active user | Public Snapshots and unlisted links | `crawls.add_crawl` with a public Persona | None |
 | Active user with `core.view_snapshot` | Also sees owned and shared Snapshots | `crawls.add_crawl` with a public Persona | None |
 | Normal user (staff) | All Snapshots | `crawls.add_crawl` with a public Persona | Assigned Django permissions |
-| Administrator (superuser) | All Snapshots | All Personas and capture settings | Full collection access, Personas, Machine settings and the AI agent |
+| Administrator (superuser) | All Snapshots | All Personas and capture settings | Full collection access, Personas, Machine settings and the optional AI agent |
 
 Set `PERMISSIONS` to choose the default for new Snapshots. Public Snapshots appear in the index. Unlisted Snapshots open by direct link. Private Snapshots are visible to owners, named recipients, selected group members and staff.
 

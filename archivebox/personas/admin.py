@@ -243,10 +243,13 @@ class PersonaAdmin(ConfigEditorMixin, BaseModelAdmin):
         return JsonResponse({"errors": form.errors.get_json_data()}, status=400)
 
     def duplicate_settings_view(self, request, object_id):
+        # Duplicating settings creates a Persona and copies capture configuration.
+        if not self.has_add_permission(request):
+            raise PermissionDenied
         source = self.get_object(request, str(object_id))
         if source is None:
             raise Http404
-        if not self.has_view_or_change_permission(request, source) or not self.has_add_permission(request):
+        if not self.has_view_or_change_permission(request, source):
             raise PermissionDenied
 
         from archivebox.config.common import is_sensitive_config_key

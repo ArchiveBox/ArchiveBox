@@ -74,14 +74,18 @@ def test_duplicate_requires_both_source_access_and_add_permission(client, django
     assert set(Persona.objects.values_list("pk", flat=True)) == before
 
 
-def test_duplicate_can_create_owned_settings_with_view_and_add_permissions(client, django_user_model, admin_user):
+def test_duplicate_requires_superuser_even_with_view_and_add_permissions(client, django_user_model, admin_user):
     source = Persona.objects.create(name="Shared", created_by=admin_user, config={"WGET_TIMEOUT": 70})
     user = django_user_model.objects.create_user(username="editor", is_staff=True)
     user.user_permissions.add(*Permission.objects.filter(content_type__app_label="personas", codename__in=["add_persona", "view_persona"]))
     client.force_login(user)
     response = client.post(reverse("admin:personas_persona_duplicate_settings", args=[source.pk]), HTTP_HOST=ADMIN_TEST_HOST)
+    assert response.status_code == 403
+    assert not Persona.objects.filter(name="Shared copy").exists()
+    client.force_login(admin_user)
+    response = client.post(reverse("admin:personas_persona_duplicate_settings", args=[source.pk]), HTTP_HOST=ADMIN_TEST_HOST)
     assert response.status_code == 302
-    assert Persona.objects.get(name="Shared copy").created_by_id == user.pk
+    assert Persona.objects.get(name="Shared copy").created_by_id == admin_user.pk
 
 
 @pytest.mark.django_db(transaction=True)
