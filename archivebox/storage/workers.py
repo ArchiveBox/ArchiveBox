@@ -17,6 +17,8 @@ from pathlib import Path
 
 from archivebox.storage import UPLOAD_BATCH_SIZE
 
+SMALL_UPLOAD_BYTES = 256 * 1024
+
 logger = logging.getLogger(__name__)
 
 
@@ -49,16 +51,27 @@ def fingerprint(info):
     return [info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns]
 
 
-def local_outputs(root, base, *, since=0, previews=False):
+def list_preview_files():
     from archivebox.plugins.discovery import get_archive_result_names, get_screenshot_filenames
-    from archivebox.storage.backends import valid_name
 
     # Cards can request any of these covers as soon as a snapshot seals.
     # Use the same aliases and filenames as replay, leaving later tiles for bulk upload.
-    preview_files = {
+    return {
         "favicon": ("favicon.ico",),
         **{name: get_screenshot_filenames(name) for name in get_archive_result_names("screenshot")},
     }
+
+
+def local_outputs(root, base, *, since=0, previews=False):
+    from archivebox.plugins.output_groups import output_plugin_order, plugin_card_is_hidden
+    from archivebox.storage.backends import valid_name
+
+    # The shelf and tray may fetch the same document from different nodes.
+    # Publish small card inputs alongside list covers, without walking the
+    # page's response tree or making large documents hold up the next seal.
+    preview_files = list_preview_files()
+    priority = {name: (0,) for name in preview_files}
+    remaining = UPLOAD_BATCH_SIZE - sum(map(len, preview_files.values()))
     if not root.resolve(strict=True).is_relative_to(base.resolve()):
         raise ValueError(f"Invalid capture directory: {root}")
     # Validate the shared prefix once. Building a Path and recomputing its
@@ -69,34 +82,43 @@ def local_outputs(root, base, *, since=0, previews=False):
     pending = [(root, relative.as_posix() + "/" if relative.parts else "")]
     while pending:
         directory, prefix = pending.pop()
+        plugin = os.path.basename(directory)
+        if previews and directory != root and plugin not in preview_files and remaining <= 0:
+            continue
         dirs = []
         # Close the directory before yielding a batch to a slow remote PUT.
         # DirEntry keeps the native path for lstat without resolving symlinks.
         with os.scandir(directory) as entries:
             children = list(entries)
         for entry in children:
-            if previews:
-                if directory == root:
-                    if entry.name not in preview_files or not entry.is_dir(follow_symlinks=False):
-                        continue
-                elif entry.name not in preview_files[os.path.basename(directory)] or not entry.is_file(follow_symlinks=False):
-                    continue
             if not valid_name(entry.name):
                 continue
             if entry.is_dir(follow_symlinks=False):
+                if directory == root and entry.name not in preview_files:
+                    order = output_plugin_order(entry.name)
+                    if order.group in {"article_text", "metadata"} and not plugin_card_is_hidden(entry.name):
+                        priority[entry.name] = (1, *order.sort_key(0))
+                if previews and (directory != root or entry.name not in priority):
+                    continue
                 dirs.append((entry.path, prefix + entry.name + "/"))
             # Response aliases can outnumber retained files after eviction.
             # Use the directory entry type to skip links without fetching
             # each inode. Recheck with lstat in case a file was replaced.
             elif not entry.name.startswith(".archivebox-") and entry.is_file(follow_symlinks=False):
+                if previews and (directory == root or (plugin in preview_files and entry.name not in preview_files[plugin])):
+                    continue
                 info = os.lstat(entry.path)
                 if stat.S_ISREG(info.st_mode) and info.st_ctime_ns >= since:
+                    if previews and plugin not in preview_files:
+                        if remaining <= 0 or info.st_size > SMALL_UPLOAD_BYTES:
+                            continue
+                        remaining -= 1
                     yield prefix + entry.name, info
         if directory == root:
             # The list view requests these immediately after sealing. Send
             # them in the first batch, before large trees of response bodies
             # can leave both public nodes waiting on a single upload claim.
-            dirs.sort(key=lambda item: os.path.basename(item[0]) not in preview_files)
+            dirs.sort(key=lambda item: priority.get(os.path.basename(item[0]), (2,)))
         pending.extend(reversed(dirs))
 
 
@@ -677,6 +699,15 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
                         # The move already verified this prefix under our
                         # upload claim. Reuse that LIST for every upload page.
                         existing = remote.existing_outputs(prefix, listed=listed)
+            if previews:
+                # Metadata directories can also contain browser scratch files.
+                # Only result-owned inputs and the original list covers qualify.
+                covers = list_preview_files()
+                batch = tuple(
+                    item for item in batch if (relative := item[0].removeprefix(prefix)) in owners or relative.partition("/")[0] in covers
+                )
+                if not batch:
+                    continue
             if permitted is not None:
                 # A late writer can publish its own outputs. Never publish
                 # stale siblings left beside them by an abandoned attempt.
@@ -722,7 +753,7 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
             if name == index and known is not None and name not in known:
                 manifest = name, signature, replacement, source_name
                 continue
-            pool = _small_s3_uploads if signature[2] <= 256 * 1024 and isinstance(storage.remote, ArchiveS3Storage) else _uploads
+            pool = _small_s3_uploads if signature[2] <= SMALL_UPLOAD_BYTES and isinstance(storage.remote, ArchiveS3Storage) else _uploads
             job = pool.submit(upload_file, storage, name, signature, existing, replacement, source_name)
             jobs[job] = (name, signature, replacement, source_name.removeprefix(prefix))
         # Refill while the last requests are still in flight. Keep a page

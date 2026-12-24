@@ -76,6 +76,54 @@ def test_index_only_reads_remote_files_without_restoring_or_rewriting(snapshot, 
 
 
 @pytest.mark.django_db(transaction=True)
+def test_article_and_metadata_cards_are_readable_before_bulk_upload(snapshot, bucket, settings):
+    from django.utils import timezone
+
+    from archivebox.core.models import ArchiveResult
+    from archivebox.storage.workers import SMALL_UPLOAD_BYTES, upload_capture
+
+    settings.ARCHIVE_STORAGE_UPLOAD = True
+    storage = archive_storage()
+    root = snapshot.output_dir
+    destination = bucket / root.relative_to(CONSTANTS.ARCHIVE_DIR)
+    # Card wrappers can render from the database on any node. Their nested
+    # frames and metadata fetches need the actual files on that node too.
+    inputs = {
+        "readability/content.html": b"<article>The Problem With Weather Apps</article>",
+        "defuddle/content.html": b"<article>How are we still getting caught in the rain?</article>",
+        "chrome/navigation.json": b'{"url":"https://www.theatlantic.com/","status":200}',
+        "chrome/browser.json": b'{"product":"Chrome"}',
+    }
+    for plugin in ("readability", "defuddle", "chrome"):
+        (root / plugin).mkdir(parents=True)
+        files = {}
+        for path, data in inputs.items():
+            if path.startswith(plugin + "/"):
+                (root / path).write_bytes(data)
+                files[Path(path).name] = {"size": len(data)}
+        if plugin == "chrome":
+            large = root / plugin / "frame_loads.json"
+            large.write_bytes(b"[]" + b" " * SMALL_UPLOAD_BYTES)
+            files[large.name] = {"size": large.stat().st_size}
+        ArchiveResult.objects.create(snapshot=snapshot, plugin=plugin, status="succeeded", output_files=files)
+    (root / "chrome/extra.txt").write_text(snapshot.url)
+    snapshot.downloaded_at = timezone.now()
+    snapshot.save(update_fields=["downloaded_at"])
+    snapshot.write_index_jsonl()
+    assert snapshot.seal()
+    assert upload_capture(snapshot, storage, previews=True)
+    for path, data in inputs.items():
+        assert (destination / path).read_bytes() == data
+    assert not (destination / "chrome/extra.txt").exists()
+    assert not (destination / "chrome/frame_loads.json").exists()
+    assert not (destination / "index.jsonl").exists()
+    assert upload_capture(snapshot, storage)
+    assert (destination / "index.jsonl").is_file()
+    assert (destination / "chrome/extra.txt").read_text() == snapshot.url
+    assert (destination / "chrome/frame_loads.json").stat().st_size == SMALL_UPLOAD_BYTES + 2
+
+
+@pytest.mark.django_db(transaction=True)
 def test_index_inputs_wait_for_bulk_publication(snapshot, bucket, settings, tmp_path):
     from django.utils import timezone
 
