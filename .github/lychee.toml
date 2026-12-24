@@ -30,6 +30,8 @@ remap = [
  '^file:.*/docs/Install\.md(#option-a-docker--docker-compose-setup-%EF%B8%8F)$ https://github.com/ArchiveBox/ArchiveBox/wiki/Install${1}',
  # The wiki accepts this case alias, but raw file paths are case-sensitive.
  '^https?://github\.com/(?:ArchiveBox|pirate)/ArchiveBox/wiki/Setting-up-Storage$ https://raw.githubusercontent.com/wiki/ArchiveBox/ArchiveBox/Setting-Up-Storage.md',
+ # GitHub resolves wiki pages by slug, while raw files retain their subdirectory.
+ '^https?://github\.com/(?:ArchiveBox|pirate)/ArchiveBox/wiki/([^#/?]+-vs-ArchiveBox)$ https://raw.githubusercontent.com/wiki/ArchiveBox/ArchiveBox/compare/${1}.md',
 
  # Bare missing wiki pages silently redirect to Home; raw pages return an actual 404.
  # Keep fragment URLs on the rendered wiki to catch published heading drift.
