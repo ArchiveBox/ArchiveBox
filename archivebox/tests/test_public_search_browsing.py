@@ -1,9 +1,12 @@
+import json
 from urllib.parse import urlencode
 from datetime import datetime, timezone
 
 import pytest
 from asgiref.sync import async_to_sync
 from django.core.cache import caches
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 
 from archivebox.core.models import Folder, Snapshot
 from archivebox.machine.models import Machine
@@ -92,9 +95,19 @@ def test_public_completed_search_pages_expiry_and_scope(client, crawl):
     private = Snapshot.objects.create(url="https://docs.python.org/private", crawl=crawl, config={"PERMISSIONS": "private"})
     params = {"q": "docs.python.org", "search_mode": "meta"}
     complete(client, params)
-    first = client.get("/public/", params, HTTP_HOST=HOST)
+    with CaptureQueriesContext(connection) as queries:
+        first = client.get("/public/", params, HTTP_HOST=HOST)
     assert first.status_code == 200
+    assert not any("COUNT(" in query["sql"].upper() and "core_snapshot" in query["sql"] for query in queries)
     assert len(first.context["object_list"]) == 50
+    assert first.context["page_obj"].has_next()
+    assert first.context["public_snapshot_count"] is None
+    assert b"data-pagination-pending" in first.content
+    # Stream totals can go stale after an edit. Only an explicit footer
+    # request should recount this search against the current visible rows.
+    footer = client.get("/public/", params, HTTP_HOST=HOST, HTTP_X_ARCHIVEBOX_SEARCH_FRAGMENT="pagination")
+    assert footer.status_code == 200
+    assert b'data-total="65" data-pages="2"' in footer.content
     assert not first.context["public_search_stream_pending"]
     assert b"const initialForm =" not in first.content
     assert b"document.addEventListener('submit', streamPublicSnapshotSearch)" in first.content
@@ -102,6 +115,7 @@ def test_public_completed_search_pages_expiry_and_scope(client, crawl):
     assert second.status_code == 200
     assert second.context["page_obj"].number == 2
     assert len(second.context["object_list"]) == 15
+    assert second.context["public_snapshot_count"] == 65
     found = [row.pk for row in first.context["object_list"]] + [row.pk for row in second.context["object_list"]]
     assert len(set(found)) == 65
     assert set(found) == {row.pk for row in rows}
@@ -144,6 +158,28 @@ def test_public_completed_search_pages_expiry_and_scope(client, crawl):
     assert len(url_page.context["object_list"]) == 15
     assert not url_page.context["public_search_stream_pending"]
     assert b"const initialForm =" not in url_page.content
+
+    # The browser's stream needs only the first page and one lookahead.
+    # A later permission change must be reflected in the independent footer.
+    stream = client.get(
+        "/public/search-stream/",
+        {**params, "search_url": "/public/?" + urlencode(params)},
+        HTTP_HOST=HOST,
+        headers={"X-ArchiveBox-Search-Page": "first", "X-ArchiveBox-Search-Fragments": "1"},
+    )
+
+    async def fragments():
+        return [json.loads(line.split(b" ", 1)[1]) async for line in stream.streaming_content if line.startswith((b"first ", b"rows "))]
+
+    parts = async_to_sync(fragments)()
+    assert "data-pagination-pending" not in parts[0]["html"]
+    assert parts[-1]["done"] and parts[-1]["count"] == 51
+    assert "data-pagination-pending" in parts[-1]["html"]
+    assert 'data-total="51"' not in parts[-1]["html"]
+    rows[-1].config = {"PERMISSIONS": "private"}
+    rows[-1].save(update_fields=["config"])
+    footer = client.get("/public/", params, HTTP_HOST=HOST, HTTP_X_ARCHIVEBOX_SEARCH_FRAGMENT="pagination")
+    assert b'data-total="64" data-pages="2"' in footer.content
 
 
 def test_public_cache_key_preserves_membership_scope(client):

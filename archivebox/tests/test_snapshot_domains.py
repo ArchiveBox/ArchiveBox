@@ -200,7 +200,7 @@ def test_native_snapshot_and_persona_admin_domain_filters(admin_client, admin_us
     assert list(personas.context["cl"].queryset.values_list("pk", flat=True)) == [included.pk]
 
 
-def test_domain_counts_are_exact_on_first_page_and_after_writes(admin_client, admin_user):
+def test_domain_counts_are_deferred_and_exact_after_writes(admin_client, admin_user):
     crawl = Crawl.objects.create(created_by=admin_user, urls="https://claude.ai/")
     pages = Snapshot.objects.bulk_create(
         [
@@ -225,12 +225,25 @@ def test_domain_counts_are_exact_on_first_page_and_after_writes(admin_client, ad
                 )
             assert response.status_code == 200
             cl = response.context["cl"]
-            assert cl.result_count_exact and not cl.result_count_cached
-            assert cl.display_result_count == cl.result_count == cl.paginator.count == expected
             assert len(cl.result_list) == (50 if page_number == 1 else expected - 50)
+            assert not any("COUNT(*)" in q["sql"] and '"reversed_domain"' in q["sql"] for q in queries)
+            assert cl.search_placeholder == "Search in 🌐 claude.ai..."
+            if page_number == 2:
+                assert cl.result_count_exact and not cl.result_count_cached
+                assert cl.display_result_count == cl.result_count == cl.paginator.count == expected
+                continue
+            assert cl.pagination_pending and cl.next_page_url
+            with CaptureQueriesContext(connection) as queries:
+                totals = admin_client.get(
+                    "/admin/core/snapshot/",
+                    {"domain": "*.claude.ai", "p": page_number},
+                    HTTP_HOST=ADMIN_TEST_HOST,
+                    HTTP_X_ARCHIVEBOX_SEARCH_FRAGMENT="pagination",
+                )
+            assert totals.status_code == 200
+            assert totals.context["cl"].result_count_exact and totals.context["cl"].display_result_count == expected
             count_sql = [query["sql"] for query in queries if "COUNT(*)" in query["sql"] and '"reversed_domain"' in query["sql"]]
             assert len(count_sql) == 1, count_sql
-            assert cl.search_placeholder == "Search in 🌐 claude.ai..."
             if connection.vendor == "sqlite":
                 with connection.cursor() as cursor:
                     cursor.execute("EXPLAIN QUERY PLAN " + count_sql[0])
@@ -250,8 +263,15 @@ def test_domain_counts_are_exact_on_first_page_and_after_writes(admin_client, ad
         HTTP_HOST=ADMIN_TEST_HOST,
     )
     assert response.status_code == 200
-    assert response.context["cl"].display_result_count == 60
-    assert response.context["cl"].result_count_exact
+    assert response.context["cl"].pagination_pending and response.context["cl"].next_page_url
+    totals = admin_client.get(
+        "/admin/core/snapshot/",
+        {"domain": "*.claude.ai", "status__exact": "sealed"},
+        HTTP_HOST=ADMIN_TEST_HOST,
+        HTTP_X_ARCHIVEBOX_SEARCH_FRAGMENT="pagination",
+    )
+    assert totals.status_code == 200
+    assert totals.context["cl"].display_result_count == 60 and totals.context["cl"].result_count_exact
 
 
 def test_domain_name_opens_root_capture_and_count_opens_filtered_list(admin_client, admin_user):

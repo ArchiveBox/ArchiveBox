@@ -229,6 +229,8 @@ def get_export_queryset(query, *, user=None, public_only=True, config=None, requ
         queryset = public_snapshots_queryset(queryset)
         if params.get("folder") or params.get("folder_name"):
             public_folders = Folder.tree(public=True)
+            if request is not None:
+                request._public_folder_ids = {f.pk for f in public_folders}
             if params.get("folder") and params["folder"] not in {"unfiled", *(str(f.pk) for f in public_folders)}:
                 return queryset.none()
             if params.get("folder_name"):
@@ -435,7 +437,13 @@ def write_snapshot_metadata(snapshots, format, output, *, request=None):
         from archivebox.core.models import Folder
 
         reader = None if request.GET.get("public_only") == "1" else request
-        folders = {folder.pk for folder in Folder.tree(public=True, request=reader)}
+        from django.utils.functional import SimpleLazyObject
+
+        # Unfiled rows carry no folder metadata. Reuse the public selection
+        # check when it has already loaded the permitted paths for this export.
+        folders = getattr(request, "_public_folder_ids", None)
+        if folders is None:
+            folders = SimpleLazyObject(lambda: {folder.pk for folder in Folder.tree(public=True, request=reader)})
     for record in iter_snapshot_json(snapshots, include_private_fields=request is None, visible_folders=folders):
         row = {field: record[field] for field in EXPORT_FIELDS}
         if writer:

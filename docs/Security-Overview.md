@@ -22,7 +22,7 @@ Owners with `core.view_snapshot` and `core.change_snapshot` share read access in
 
 Tag assignments follow Snapshot visibility. The sidebar counts only Snapshots you can open from the Library. Tags with the same name are shared across the collection.
 
-Private Folders are visible to their owner and staff. A hidden parent hides its subtree. Snapshot visibility is independent of Folder visibility.
+Public Folders appear in the Library even when empty. Private Folders are visible to their owner and staff. A hidden parent hides its subtree. Each Snapshot keeps its own visibility.
 
 Staff need View or Change on Crawls for the Crawls sidebar. Scheduled Crawls require View or Change on both Crawls and Scheduled Crawls. Superusers manage Importers, Personas and Machine settings.
 

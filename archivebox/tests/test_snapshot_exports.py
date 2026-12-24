@@ -357,7 +357,7 @@ def test_smart_folder_exports_keep_visibility_and_extra_filters(client, api_head
     inbox_rules = {"op": "NOT", "rules": [{"field": "folder", "lookup": "in_folder", "value": "*"}]}
 
     folder = Folder.objects.create(name="News", rules=leaf("domain", "exact", "news.ycombinator.com"))
-    hidden = Folder.objects.create(name="Private matches", rules=leaf("title", "exact", "secret"))
+    hidden = Folder.objects.create(name="Private matches", permissions="private", rules=leaf("title", "exact", "secret"))
     inbox = Folder.objects.filter(rules=inbox_rules).first() or Folder.objects.create(name="📥 Inbox", rules=inbox_rules)
     crawl = Crawl.objects.create(urls="https://news.ycombinator.com/", created_by=api_admin_user)
     public = Snapshot.objects.create(url=crawl.urls, title="news", crawl=crawl, config={"PERMISSIONS": "public"})

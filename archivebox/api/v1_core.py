@@ -15,7 +15,7 @@ from typing import Union, Any, Annotated
 from datetime import datetime
 
 from django.db import IntegrityError, transaction
-from django.db.models import Model, Prefetch, Q
+from django.db.models import Exists, Model, OuterRef, Prefetch, Q
 from django.http import HttpRequest, HttpResponse
 from django.http.multipartparser import MultiPartParser, MultiPartParserError
 from django.core.exceptions import MultipleObjectsReturned, ObjectDoesNotExist, ValidationError
@@ -1545,12 +1545,14 @@ def tags_autocomplete(request: HttpRequest, q: str = ""):
     if not _request_has_tag_autocomplete_access(request):
         raise HttpError(401, "Authentication required")
 
-    queryset = get_matching_tags(q)
+    queryset = get_matching_tags(q).select_related(None).only("pk", "name")
     scope = None
     if not request.user.is_staff:
         # Suggestions and counts must be scoped to exactly the same captures.
         scope = discoverable_snapshots_queryset(request, Snapshot.objects.all())
-        queryset = queryset.filter(snapshot_set__in=scope).distinct()
+        # Stop at the first visible assignment for each matching name. Only
+        # count assignments for the handful of choices on this page.
+        queryset = queryset.filter(Exists(scope.filter(tags=OuterRef("pk"))))
     tags = list(queryset[: 50 if not q else 20])
     add_snapshot_counts(tags, snapshot_queryset=scope)
 

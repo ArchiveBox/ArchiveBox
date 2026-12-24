@@ -60,7 +60,7 @@ def iter_snapshot_json(queryset: QuerySet, *, include_private_fields=True, visib
             tags_by_snapshot[snapshot_id].append(tag_name)
 
         for row in batch:
-            if visible_folders is not None and row["folder_id"] not in visible_folders:
+            if row["folder_id"] and visible_folders is not None and row["folder_id"] not in visible_folders:
                 row["folder_id"] = row["folder__name"] = None
             yield Snapshot.serialize_record(row, tags_by_snapshot[row["id"]], jsonl=True, include_private_fields=include_private_fields)
 

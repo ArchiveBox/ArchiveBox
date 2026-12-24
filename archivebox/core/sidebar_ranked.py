@@ -53,7 +53,11 @@ def ranked_tags_page(tags, *, public, sort, cursor, limit, scope=None):
     def collect():
         memberships = SnapshotTag.objects.using(tags.db).order_by()
         if scope is not None:
+            # A member search has no reusable collection-wide total. Filter
+            # the tag names first, then aggregate only their visible assignments.
             memberships = memberships.filter(snapshot__in=scope)
+            if tags.query.where:
+                memberships = memberships.filter(tag_id__in=tags.order_by().values("pk"))
         elif public:
             memberships = memberships.filter(snapshot__permissions="public")
         aggregates = memberships.values("tag_id").annotate(
@@ -65,12 +69,13 @@ def ranked_tags_page(tags, *, public, sort, cursor, limit, scope=None):
     # A member's result set can change on every membership edit. Only
     # collection-wide and anonymous totals belong in the shared cache.
     stats = collect() if scope is not None else _totals(("tags", public, sort), tags.db, collect)
-    if scope is not None:
-        tags = tags.filter(Exists(_tag_snapshot_memberships().filter(snapshot__in=scope)))
-    elif public:
+    if scope is None and public:
         # Cache age must not make a tag with no remaining public captures visible.
         tags = tags.filter(Exists(_tag_snapshot_memberships().filter(snapshot__permissions="public")))
-    entries = ((pk, name, *stats.get(pk, (0, None))) for pk, name in tags.order_by().values_list("pk", "name"))
+    # Fresh scoped totals already prove membership without a second probe per tag.
+    entries = (
+        (pk, name, *stats.get(pk, (0, None))) for pk, name in tags.order_by().values_list("pk", "name") if scope is None or pk in stats
+    )
     rows, next_key = _rank(
         entries,
         lambda row: (_sort_value(sort, row[3]), row[1].casefold(), row[0]),

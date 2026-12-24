@@ -66,7 +66,7 @@ def test_member_autocomplete_uses_visible_snapshots(member, admin_user, library)
 
     folder = Folder.objects.create(name="Programming guides")
     Snapshot.objects.filter(pk__in=[own.pk, other.pk]).update(folder=folder)
-    assert library.get("/public/", {"folder": str(folder.pk)}).status_code == 404
+    assert library.get("/public/", {"folder": str(folder.pk)}).context["object_list"] == []
     tag = Tag.objects.create(name="Programming")
     own.tags.add(tag)
     other.tags.add(tag)

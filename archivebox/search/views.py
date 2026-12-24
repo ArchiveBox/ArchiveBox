@@ -22,6 +22,7 @@ from django.http import HttpResponse, HttpResponseBadRequest, HttpResponseForbid
 
 from archivebox.search.progress import SearchProgress
 from archivebox.search.config import get_search_mode, get_search_mode_base
+from archivebox.misc.paginators import snapshot_page_count
 from archivebox.misc.util import equivalent_urls
 from archivebox.search.language import sql_predicate_cost, url_prefix_upper_bound
 from archivebox.search.query import MAX_SEARCH_RANK_IDS, crawl_config_values_search_wave, iter_query_search_ids, url_search_q
@@ -494,7 +495,7 @@ def snapshot_search_stream_response(
         fragment = copy(request)
         fragment._archivebox_search_preview = indexed_match
         if sql_page is not None:
-            # Only this in-process render shares the producer's page and count.
+            # Only this in-process render shares the producer's page.
             # Subsequent navigation (including other sorts) reruns live SQL.
             fragment._archivebox_sql_page = sql_page
         fragment.path = fragment.path_info = target.path
@@ -604,9 +605,8 @@ def snapshot_search_stream_response(
                     raw_sqlite = db.connection
                     raw_sqlite.set_progress_handler(stop_event.is_set, 10_000)
                 if ranked_query is not None and stream_fragments and not ordered_page:
-                    # A bookmarked later page is rendered directly from its
-                    # SQL slice. Don't fetch page one as a provisional result.
-                    emit(ranked_query.order_by().values("pk").count())
+                    # The bookmarked page uses its own SQL slice and requests
+                    # a footer only if that slice includes a lookahead.
                     return
                 if page_query is not None:
                     from archivebox.misc.paginators import iter_snapshot_page
@@ -668,8 +668,13 @@ def snapshot_search_stream_response(
                         progress.mark_first_result("scoped_id_queued")
                     emit(snapshot_id)
                     if ranked_query is not None and len(seen) == page_size + 1:
-                        # Only the scalar total can change after this page.
-                        emit(ranked_query.order_by().values("pk").count())
+                        # The browser will request its footer separately.
+                        # Numeric stream clients still expect a final total,
+                        # but a slow count must not stall a completed page.
+                        if not stream_fragments:
+                            count = snapshot_page_count(ranked_query, cancelled=stop_event.is_set)
+                            if count is not None:
+                                emit(count)
                         break
             except BaseException as err:
                 emit(err)
@@ -743,7 +748,8 @@ def snapshot_search_stream_response(
                             # needs to render and reach the browser.
                             yield 'work {"phase":"rendering"}\n'
                         preview = needs_preview
-                        sql_page = (ids, count) if done and ordered_page and ranked_query is not None else None
+                        # A full page plus one extra ID proves Next, never a total.
+                        sql_page = ids if done and ordered_page and ranked_query is not None else None
                         if fragment := await asyncio.to_thread(
                             render_fragment,
                             "preview" if preview else "rows",

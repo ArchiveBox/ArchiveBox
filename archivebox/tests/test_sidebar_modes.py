@@ -120,7 +120,9 @@ def test_sidebar_names_are_display_only(admin_client, sidebar_data):
                     results.extend(second.context["object_list"])
             else:
                 results = response.context["cl"].queryset
-                assert response.context["cl"].display_result_count == len(expected)
+                assert response.context["cl"].pagination_pending
+                footer = browser.get(base, params, HTTP_HOST=host, HTTP_X_ARCHIVEBOX_SEARCH_FRAGMENT="pagination")
+                assert footer.status_code == 200 and footer.context["cl"].display_result_count == len(expected)
             assert {obj.pk for obj in results} == {obj.pk for obj in expected}
             assert name not in response.context["sidebar_root_query"]
             assert "ignored" not in html.fromstring(response.content).get_element_by_id("searchbar").get("placeholder", "")
