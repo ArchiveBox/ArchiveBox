@@ -1,0 +1,19 @@
+archivebox/workers/runner.py
+  s_c79a5146029f3e::t_c4d172af80d4ab 1395,1427-1428,1431-1443
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "3ea1f5dc47409cc6d5773a3f5c7a3c98018836b1",
+  "prompts": {},
+  "sessions": {
+    "s_c79a5146029f3e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a57f-99e7-7720-bc63-47a157dc5e47",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
