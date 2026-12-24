@@ -446,3 +446,64 @@ def test_single_user_permissions_and_transfer(admin_client, admin_user, member, 
     assert paper.archive_path_from_db == path and paper.permissions == "unlisted"
     assert library.post(endpoint, {"owner": admin_user.pk}).status_code == 200
     assert library.post(endpoint, {"permissions": "public"}).status_code == 403
+
+
+def test_tag_assignment_follows_snapshot_access(member, library, client, admin_user):
+    from archivebox.core.models import Tag
+    from archivebox.tests.conftest import WEB_TEST_HOST, API_TEST_HOST
+
+    set_machine_config(PUBLIC_INDEX=True)
+    grant(member, "core.view_snapshot")
+    own = capture(member, "https://docs.python.org/3/library/")
+    other = capture(admin_user, "https://docs.djangoproject.com/")
+    own.shared_with.add(member)
+    own.save_tags(["bookclub"], created_by=member)
+    other.save_tags(["bookclub"], created_by=admin_user)
+    tag = Tag.objects.get(name="bookclub")
+    assert tag.snapshot_set.count() == 2
+    autocomplete = "/api/v1/core/tags/autocomplete/?q=book"
+    assert library.get(autocomplete, HTTP_HOST=API_TEST_HOST).json()["tags"][0]["num_snapshots"] == 1
+    for visibility, published in (("private", False), ("public", True), ("unlisted", False)):
+        Snapshot.objects.filter(pk=own.pk).update(config={"PERMISSIONS": visibility})
+        assert (b"bookclub" in client.get("/public/?sidebar=tags", HTTP_HOST=WEB_TEST_HOST).content) == published
+        assert bool(client.get(autocomplete, HTTP_HOST=API_TEST_HOST).json()["tags"]) == published
+        for query in ("tag:bookclub", "tags__name__in:bookclub,history", "tags__name__not_in:history,travel"):
+            assert library.get("/public/", {"q": query}).context["object_list"] == [own], query
+            rows = client.get("/public/", {"q": query}, HTTP_HOST=WEB_TEST_HOST).context["object_list"]
+            assert rows == ([own] if published else []), query
+        export = client.get("/api/v1/core/snapshots/export/jsonl", HTTP_HOST=API_TEST_HOST)
+        assert (b"bookclub" in b"".join(export.streaming_content)) == published
+    redirect = client.get(f"/snapshot/{own.pk}/", HTTP_HOST=ADMIN_TEST_HOST)
+    assert redirect.status_code == 302
+    replay = client.get(redirect.url, HTTP_HOST=WEB_TEST_HOST)
+    assert replay.status_code == 200 and b"bookclub" in replay.content
+
+
+def test_member_folder_visibility_and_metadata(member, admin_user, library, client):
+    from archivebox.core.models import Folder
+    from archivebox.tests.conftest import WEB_TEST_HOST
+
+    set_machine_config(PUBLIC_INDEX=True)
+    folder = Folder.objects.create(name="Research notes", created_by=member, permissions="private")
+    other = Folder.objects.create(name="Drafts", created_by=admin_user, permissions="private")
+    own = capture(member, "https://docs.djangoproject.com/en/6.0/topics/db/", "public")
+    Snapshot.objects.filter(pk=own.pk).update(folder=folder)
+    folder.shared_with.add(member)
+    own.save_tags(["research"], created_by=member)
+    assert library.get("/public/", {"folder": folder.pk}).context["object_list"] == [own]
+    assert client.get("/public/", {"folder": folder.pk}, HTTP_HOST=WEB_TEST_HOST).status_code == 404
+    from archivebox.tests.conftest import API_TEST_HOST
+
+    export = library.get("/api/v1/core/snapshots/export/jsonl?public_only=1", HTTP_HOST=API_TEST_HOST)
+    metadata = b"".join(export.streaming_content)
+    assert b"research" in metadata and b"Research notes" not in metadata
+    folder.parent = other
+    folder.save()
+    # Moving a shared folder changes its path, not the explicit grant. Its
+    # private parent must never appear in the guest's page or breadcrumbs.
+    moved = library.get("/public/", {"folder": folder.pk})
+    assert moved.status_code == 200 and moved.context["object_list"] == [own]
+    assert other.name.encode() not in moved.content and str(other.pk).encode() not in moved.content
+    assert library.get("/public/", {"folder": other.pk}).status_code == 404
+    folder.shared_with.remove(member)
+    assert library.get("/public/", {"folder": folder.pk}).status_code == 404
