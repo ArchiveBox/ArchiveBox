@@ -7,12 +7,12 @@
 | Visitor | Public index when `PUBLIC_INDEX=True`, public and unlisted links | `PUBLIC_ADD_VIEW=True` | None |
 | Active user | Public Snapshots and unlisted links | `crawls.add_crawl` with a public Persona | None |
 | Active user with `core.view_snapshot` | Also sees their own private and unlisted Snapshots | `crawls.add_crawl` with a public Persona | None |
-| Staff | All Snapshots | `crawls.add_crawl` with a public Persona | Assigned Django permissions |
-| Superuser | All Snapshots | All Personas and capture settings | Full collection access |
+| Normal user (staff) | All Snapshots | `crawls.add_crawl` with a public Persona | Assigned Django permissions |
+| Administrator (superuser) | All Snapshots | All Personas and capture settings | Full collection access, Personas, Machine settings and the AI agent |
 
 Set `PERMISSIONS` to choose the default for new Snapshots. Public Snapshots appear in the index. Unlisted Snapshots open by direct link. Private Snapshots require owner access or staff status.
 
-Owners with `core.view_snapshot` use **Manage** to edit the title and visibility with `core.change_snapshot` or delete the Snapshot and files with `core.delete_snapshot`.
+Staff edit Snapshots in **Admin → Snapshots**. Django permissions control viewing, adding, editing and deleting records.
 
 With `ALLAUTH_ENABLED=True`, enable SSO registration with `REGISTRATION_ENABLED=True`. Also set `ACCOUNT_SIGNUP_ENABLED=True` for password signup. New users start without grants. `REGISTRATION_MODE=open` activates them immediately. For `approval`, filter **Users** by **Active → No** and enable **Active** to approve each account.
 
