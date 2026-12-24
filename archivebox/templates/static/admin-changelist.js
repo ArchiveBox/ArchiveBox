@@ -437,7 +437,10 @@ function setupSnapshotPermissionsQuickEdit() {
         if (previous) {
             previous.menu.inert = false
             previous.menu.querySelector('[data-share-close]').focus({preventScroll:true})
-            return Promise.resolve(pending).then(() => { if (active === previous) return update(previous) })
+            // The save that closed this dialog must finish before we refresh its caller.
+            // Returning this promise would make that same save wait on itself.
+            Promise.resolve(pending).then(() => { if (active === previous) update(previous) })
+            return
         }
         wrapper.classList.remove('is-open')
         toggle.setAttribute('aria-expanded', 'false')
@@ -504,7 +507,7 @@ function setupSnapshotPermissionsQuickEdit() {
                     status.textContent = data.invitation ? 'Invitation sent' : 'Link sent'
                 }
                 if (email && !email.hidden && people.querySelector('.share-add')) people.querySelector('.share-add').hidden = true
-                const alone = !people.querySelector('.share-people, .share-add') && !email
+                const alone = !people.querySelector('.share-people, .share-add')
                 menu.querySelector('[data-permissions="private"] small').textContent = alone ? 'Owner only' : 'Only the users below'
             }
             if (data.folder && !menu.matches(':popover-open')) {
@@ -513,6 +516,12 @@ function setupSnapshotPermissionsQuickEdit() {
                 if (caption && data.folder.is_container) caption.textContent = 'Includes child folders and snapshots stored in them. Smart folders show only matches each person can view.'
                 else caption?.remove()
                 menu.querySelector('.share-edit-snapshots')?.setAttribute('href', anchor?.href || data.folder.url)
+            }
+            if (data.crawl && !menu.matches(':popover-open')) {
+                const scope = menu.querySelector('.share-scope')
+                scope.textContent = 'Only signed in users can see this view'
+                people.after(scope)
+                menu.querySelector('.share-edit-snapshots')?.setAttribute('href', data.url)
             }
             if (fields?.permissions && data.permissions !== 'private') {
                 for (const button of menu.querySelectorAll('[data-revoke]')) button.closest('label').remove()
@@ -621,10 +630,10 @@ function setupSnapshotPermissionsQuickEdit() {
             menu.querySelector('.share-scope').textContent = 'Only signed in users can see this view'
             menu.querySelector('.share-edit-snapshots')?.setAttribute('href', link.href)
             showLink(menu, link.href)
-        } else if (menu.querySelector('[data-share-people]')) {
+        } else {
             if (sidebar) menu.querySelector('[data-permissions="unlisted"]')?.remove()
             await update(state)
-        } else markSelection(menu, wrapper.dataset.currentPermissions)
+        }
         if (active !== state) return
         shareHeading(state)
         menu.showPopover()

@@ -145,12 +145,14 @@ class PermissionsAdminMixin(ScopedAdminMixin):
     def set_permissions_view(self, request, object_id):
         # Crawls use the same visibility picker, but retain their own propagation and ownership rules.
         crawl = self.opts.model_name == "crawl"
-        methods = ["POST"] if crawl else ["GET", "POST"]
+        methods = ["GET", "POST"]
         if request.method not in methods:
             return HttpResponseNotAllowed(methods)
         record = get_object_or_404(self.model, pk=object_id)
-        if not self.has_change_permission(request, record) or (not crawl and not can_manage_sharing(record, request.user)):
+        if not can_manage_sharing(record, request.user) or not self.has_change_permission(request, record):
             raise PermissionDenied
+        if request.method == "GET":
+            return self.sharing_controls(request, record)
         if not crawl and "permissions" not in request.POST:
             return self.edit_sharing(request, record)
 
@@ -170,14 +172,15 @@ class PermissionsAdminMixin(ScopedAdminMixin):
             record.save(update_fields=["permissions"])
         icon, label, fg, bg = PERMISSIONS_META[permissions]
         result = {"permissions": permissions, "icon": icon, "label": label, "fg": fg, "bg": bg}
-        if not crawl:
-            # A later return to private must never revive old invitations.
-            if permissions != "private":
-                self.invitations(record).delete()
-            result["url"] = self.share_url(request, record, permissions)
+        # A later return to private must never revive old invitations.
+        if not crawl and permissions != "private":
+            self.invitations(record).delete()
+        result["url"] = self.share_url(request, record, permissions)
         return JsonResponse(result)
 
     def share_url(self, request, record, permissions):
+        if self.opts.model_name == "crawl":
+            return reverse("admin:core_snapshot_changelist", query={"crawl": record.pk})
         if permissions == "private":
             if isinstance(record, Snapshot):
                 return None
@@ -227,6 +230,7 @@ class PermissionsAdminMixin(ScopedAdminMixin):
         from archivebox.core.templatetags.core_tags import folder_display_name
 
         # Only the open popup needs the user list. Never resolve smart-folder matches here.
+        crawl = self.opts.model_name == "crawl"
         owner = self.sharing_owner_id(record)
         folder = record if isinstance(record, Folder) else None
         parent = record.parent if folder else record.folder
@@ -245,12 +249,14 @@ class PermissionsAdminMixin(ScopedAdminMixin):
                     if uid in editors or uid not in inherited or not inherited[uid]["write"]:
                         inherited[uid] = {"write": uid in editors, "name": source.name if manage else "", "url": url}
 
-        readers = set(record.shared_with.values_list("pk", flat=True))
-        editors = set(record.editors.values_list("pk", flat=True))
+        # Crawl access follows its folder. Never fan out grants to individual captures.
+        readers = set() if crawl else set(record.shared_with.values_list("pk", flat=True))
+        editors = set() if crawl else set(record.editors.values_list("pk", flat=True))
         # Keep a deactivated owner visible, without offering them to other records.
-        users = list(
-            get_user_model().objects.filter(Q(is_active=True) | Q(pk=owner)).order_by("username").values("id", "username", "is_staff")
-        )
+        users = get_user_model().objects.filter(Q(is_active=True) | Q(pk=owner))
+        if crawl:
+            users = users.filter(pk__in=[owner, *inherited])
+        users = list(users.order_by("username").values("id", "username", "is_staff"))
         people, available = [], []
         for user in users:
             uid = user["id"]
@@ -272,10 +278,19 @@ class PermissionsAdminMixin(ScopedAdminMixin):
                 options["remove"] = "Remove direct access" if source else "Remove"
             people.append(dict(user, source=source, options=options, access="write" if write else "read"))
 
-        smtp = bool(request.archivebox_config.EMAIL_HOST)
+        smtp = not crawl and bool(request.archivebox_config.EMAIL_HOST)
         invitations = self.invitations(record).values("id", "email") if smtp else []
         context = dict(users=users, owner=owner, people=people, available=available, smtp=smtp, invitations=invitations)
-        result.update(html=render_to_string("admin/share.html#people", context), owner=str(owner), permissions=record.permissions)
+        if crawl:
+            result["crawl"] = True
+            context.update(crawl=record, can_transfer=request.user.is_superuser)
+            if parent and can_manage_sharing(parent, request.user):
+                context["share_folder"] = parent
+        result.update(
+            html=render_to_string("admin/share.html#people", context),
+            owner=str(owner),
+            permissions=normalize_permissions(record.permissions),
+        )
         result["url"] = self.share_url(request, record, record.permissions)
         if folder:
             result["folder"] = {
@@ -295,8 +310,6 @@ class PermissionsAdminMixin(ScopedAdminMixin):
         return admins.filter(username="system").first() or admins.first()
 
     def edit_sharing(self, request, record):
-        if request.method == "GET":
-            return self.sharing_controls(request, record)
         if "email" in request.POST:
             return self.email_share(request, record)
         if "cancel_invitation" in request.POST:
@@ -357,6 +370,8 @@ class PermissionsAdminMixin(ScopedAdminMixin):
             permissions = obj.permissions
         permissions = normalize_permissions(permissions)
         icon, label, _, _ = PERMISSIONS_META[permissions]
+        if getattr(obj, "sharing_readonly", False):
+            return format_html('<span class="snapshot-permissions-icon" title="{}">{}</span>', label, icon)
         return format_html(
             '<span class="snapshot-permissions-quick" data-current-permissions="{}" data-permissions-url="{}">'
             '<button type="button" class="snapshot-permissions-button snapshot-permissions-{}" title="{}" aria-label="Change {} permissions: {}" aria-haspopup="menu" aria-expanded="false">'

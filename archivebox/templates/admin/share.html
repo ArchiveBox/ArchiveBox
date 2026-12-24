@@ -1,17 +1,16 @@
       <span class="snapshot-permissions-menu" role="dialog" aria-label="Share" popover="manual" data-snapshot-permissions-menu>
         {% if sidebar_share %}<span class="share-body">{% endif %}
         <span class="share-heading"><span>Share:</span> <button type="button" aria-label="Close" data-share-close><svg viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg></button></span>
-        {% if sidebar_share or cl.opts.model_name == "folder" %}<span class="share-scope"></span>{% endif %}
+        {% if sidebar_share or cl.opts.model_name != "snapshot" %}<span class="share-scope"></span>{% endif %}
         <span role="menu" aria-label="Visibility">
           {% for value, label, icon in cl.model_admin.snapshot_permissions_choices %}
             <button type="button" class="snapshot-permissions-menu-item" data-permissions="{{ value }}" role="menuitemradio" aria-checked="false">
               {{ icon }}<span>{{ label }}</span>
-              {% if cl.opts.model_name != "crawl" %}<small>{% if value == "public" %}Show in public index{% elif value == "unlisted" %}Anyone with the link{% else %}Only the users below{% endif %}</small>{% endif %}
+              <small>{% if value == "public" %}Show in public index{% elif value == "unlisted" %}Anyone with the link{% else %}Only the users below{% endif %}</small>
               <svg class="share-radio" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="8"/><circle cx="10" cy="10" r="4.5"/></svg>
             </button>
           {% endfor %}
         </span>
-        {% if cl.opts.model_name != "crawl" %}
         <span data-share-people></span>
         {% if request.archivebox_config.EMAIL_HOST %}
           <span class="share-email" hidden>
@@ -24,10 +23,9 @@
           <input readonly aria-label="Share URL" type="text">
           <button type="button" data-copy-link><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-2 2M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l2-2"/></svg><span>Copy link</span></button>
         </span>
-        {% endif %}
         <span role="status"></span>
         {% if perms.core.change_snapshot %}
-          {% if sidebar_share or cl.opts.model_name == "folder" %}
+          {% if sidebar_share or cl.opts.model_name != "snapshot" %}
             <a class="share-edit-snapshots"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5 4 4M4 20l4-1L21 6a2.8 2.8 0 0 0-4-4L4 15z"/></svg>Edit individual snapshot permissions</a>
           {% endif %}
         {% endif %}
@@ -40,11 +38,16 @@
 
 {% partialdef people %}
   <span class="snapshot-owner">{% with crown=True %}{% partial person %}{% endwith %}Owner
+    {% if crawl %}
+      {% if can_transfer %}<a href="{% url 'admin:crawls_crawl_transfer_owner' crawl.pk %}" title="Transfer ownership">{{ crawl.created_by.username }} ↗</a>
+      {% else %}<span>{{ crawl.created_by.username }}</span>{% endif %}
+    {% else %}
     <select aria-label="Owner">
       {% for user in users %}{% if user.is_staff or user.id == owner %}
         <option value="{{ user.id }}"{% if user.id == owner %} selected{% endif %}>{{ user.username }}</option>
       {% endif %}{% endfor %}
     </select>
+    {% endif %}
   </span>
   {% if people or invitations %}<span class="share-people">
     {% for person in people %}
@@ -54,7 +57,7 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13"/></svg>
           </button>
         {% endif %}
-        <select aria-label="Access for {{ person.username }}" data-recipient="{{ person.id }}"{% if person.options|length == 1 %} disabled{% endif %}>
+        <select aria-label="Access for {{ person.username }}" data-recipient="{{ person.id }}"{% if crawl or person.options|length == 1 %} disabled{% endif %}>
           {% for value, label in person.options.items %}<option value="{{ value }}"{% if value == person.access %} selected{% endif %}>{{ label }}</option>{% endfor %}
         </select>
       </label>
@@ -63,6 +66,9 @@
       <label><span title="{{ invitation.email }}">{{ invitation.email }}</span><button type="button" data-revoke="{{ invitation.id }}" aria-label="Revoke invitation for {{ invitation.email }}">Revoke</button></label>
     {% endfor %}
   </span>{% endif %}
+  {% if share_folder %}
+    <button type="button" class="share-folder" data-parent-name="{{ share_folder.name }}" data-permissions-url="{% url 'admin:core_folder_set_permissions' share_folder.pk %}">Share folder: {{ share_folder.name }} ↗</button>
+  {% endif %}
   {% if available or smtp %}
     <select class="share-add" aria-label="Add person">
       <option value="">+ Add person</option>

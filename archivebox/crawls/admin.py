@@ -30,6 +30,7 @@ from archivebox.core.permissions import (
     PERMISSIONS_META,
     PERMISSIONS_PRIVATE,
     PERMISSIONS_VALUES,
+    can_manage_sharing,
     render_permission_icon,
 )
 from archivebox.core.routes_util import build_snapshot_detail_url, build_snapshot_export_urls, build_snapshot_role_output_url
@@ -815,6 +816,9 @@ class CrawlAdmin(PermissionsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
         response = super().changelist_view(request, extra_context)
         if isinstance(response, TemplateResponse) and (cl := response.context_data.get("cl")) is not None:
             self.hydrate_visible_snapshot_counts(cl.result_list)
+            # Editing a shared folder does not grant publication rights over its crawls.
+            for crawl in cl.result_list:
+                crawl.sharing_readonly = not can_manage_sharing(crawl, request.user)
         return response
 
     def hydrate_visible_snapshot_counts(self, crawls):

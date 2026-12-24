@@ -58,14 +58,16 @@ def is_admin_user(request: HttpRequest) -> bool:
 
 
 def sharing_owner(record):
+    if record._meta.model_name == "crawl":
+        return record.created_by_id
     return record.owner_id or (record.crawl.created_by_id if record._meta.model_name == "snapshot" else record.created_by_id)
 
 
 def can_manage_sharing(record, user):
-    return (
-        user.is_active
-        and user.is_staff
-        and (user.is_superuser or (sharing_owner(record) == user.pk and user.has_perm(f"core.change_{record._meta.model_name}")))
+    if not user.is_active or not user.is_staff:
+        return False
+    return user.is_superuser or (
+        sharing_owner(record) == user.pk and user.has_perm(f"{record._meta.app_label}.change_{record._meta.model_name}")
     )
 
 

@@ -34,6 +34,31 @@ def capture(owner, url, visibility="private"):
     return Snapshot.objects.create(crawl=crawl, url=url, config={"PERMISSIONS": visibility})
 
 
+@pytest.mark.parametrize("role", ["viewer", "editor", "owner"])
+def test_crawl_visibility_requires_ownership(role, member, library, admin_user):
+    from archivebox.core.models import Folder
+
+    member.is_staff = True
+    member.save(update_fields=["is_staff"])
+    grant(member, "crawls.view_crawl", "crawls.change_crawl")
+    folder = Folder.objects.create(name="Public records", created_by=admin_user)
+    (folder.shared_with if role == "viewer" else folder.editors).add(member)
+    crawl = Crawl.objects.create(
+        created_by=member if role == "owner" else admin_user, folder=folder, urls="https://archives.gov/", config={"PERMISSIONS": "private"}
+    )
+    snapshot = Snapshot.objects.create(crawl=crawl, url=crawl.urls, config={"PERMISSIONS": "private"})
+    index = library.get("/admin/crawls/crawl/")
+    assert index.status_code == 200 and crawl in index.context["cl"].result_list
+    url = f"/admin/crawls/crawl/{crawl.pk}/set-permissions/"
+    assert (url.encode() in index.content) == (role == "owner")
+    assert library.get(url).status_code == (200 if role == "owner" else 403)
+    result = library.post(url, {"permissions": "public"})
+    assert result.status_code == (200 if role == "owner" else 403)
+    crawl.refresh_from_db()
+    snapshot.refresh_from_db()
+    assert crawl.permissions == snapshot.permissions == ("public" if role == "owner" else "private")
+
+
 def test_member_library_and_replay_follow_live_grants(member, admin_user, library):
     set_machine_config(PUBLIC_INDEX=False, PUBLIC_ADD_VIEW=False)
     own = capture(member, "https://docs.djangoproject.com/en/stable/topics/auth/")

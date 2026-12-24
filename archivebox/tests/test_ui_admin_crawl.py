@@ -776,6 +776,9 @@ def test_visibility_menu_keeps_shared_icons_after_saving(
         snapshot.folder = folder
         snapshot.save(update_fields=["folder"])
         snapshot.shared_with.add(iris)
+    if surface == "crawl":
+        other = Crawl.objects.create(urls="https://www.loc.gov/", created_by=admin_user)
+        Snapshot.objects.create(crawl=other, url=other.urls)
     obj = crawl if surface == "crawl" else snapshot
     route = "crawls_crawl" if surface == "crawl" else "core_snapshot"
     permissions_url = reverse(f"admin:{route}_set_permissions", args=[obj.pk])
@@ -799,8 +802,15 @@ def test_visibility_menu_keeps_shared_icons_after_saving(
             expect(wrapper.locator(".share-heading")).to_have_text(f"Share: {name}")
             expect(wrapper.locator(".share-heading > span svg")).to_be_visible()
             if surface == "crawl":
-                expect(wrapper.get_by_label("Owner")).to_have_count(0)
+                expect(wrapper.locator(".snapshot-owner")).to_contain_text(admin_user.username)
                 expect(wrapper.get_by_label("Add person")).to_have_count(0)
+                expect(wrapper.locator(".snapshot-permissions-menu-item small")).to_have_text(
+                    ["Show in public index", "Anyone with the link", "Owner only"]
+                )
+                edit = wrapper.get_by_role("link", name="Edit individual snapshot permissions")
+                expect(edit).to_be_visible()
+                assert edit.evaluate("a => a.href") == wrapper.get_by_label("Share URL").input_value()
+                assert f"crawl={crawl.pk}" in edit.get_attribute("href")
             if surface == "snapshot":
                 if alone:
                     expect(wrapper.get_by_role("menuitemradio", name="Private")).to_contain_text("Owner only")
@@ -843,6 +853,16 @@ def test_visibility_menu_keeps_shared_icons_after_saving(
                     expect(wrapper.get_by_role("button", name="Copy link")).to_be_visible()
             page.reload()
             expect(button.locator("svg path")).to_have_attribute("d", expected_path)
+        if surface == "crawl":
+            button.click()
+            wrapper.get_by_role("link", name="Edit individual snapshot permissions").click()
+            rows = page.locator("#result_list tbody tr")
+            expect(rows).to_have_count(1)
+            expect(rows.locator(".snapshot-permissions-quick")).to_have_attribute(
+                "data-permissions-url", reverse("admin:core_snapshot_set_permissions", args=[snapshot.pk])
+            )
+            rows.locator(".snapshot-permissions-button").click()
+            expect(rows.locator(".share-heading")).to_have_text(f"Share: {snapshot.url}")
         browser.close()
     if surface == "snapshot" and not alone:
         assert not snapshot.shared_with.filter(pk=iris.pk).exists()
