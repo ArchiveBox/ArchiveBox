@@ -11,11 +11,13 @@
 }
 :root {
   --paper: #fff7e7;
-  --orange: #ff683e;
+  --ink: #241e1a;
+  --orange: #ad3517;
+  color-scheme: light;
   --gutter: max(5.5vw, (100vw - 1280px) / 2);
   --mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
-  background: #07080b;
-  color: var(--paper);
+  background: var(--paper);
+  color: var(--ink);
   scroll-behavior: auto;
   scroll-padding: 0;
   font: 16px/1.4 "Helvetica Neue", Helvetica, Arial, sans-serif;
@@ -64,20 +66,22 @@ body::after {
 
 .abx-header {
   position: relative; padding: 0 var(--gutter); height: 80px;
-  background: transparent; border: none; color: var(--paper); backdrop-filter: none;
+  background: var(--paper); border: none; color: var(--ink); backdrop-filter: none;
   flex-wrap: nowrap; gap: 10px; pointer-events: none; direction: ltr;
 }
 .abx-header > * { pointer-events: auto }
 .abx-header .abx-brand { font-size: 24px; letter-spacing: -.05em; gap: 7px }
 .abx-header .abx-subsite { display: none }
-.abx-header .abx-logo { filter: grayscale(1) contrast(2) }
 .abx-header .abx-nav { width: auto; flex-wrap: nowrap; gap: clamp(14px,2vw,44px) }
 .abx-header .abx-nav > * { padding: 0; margin: 0; border: none }
 .abx-header .abx-nav > a, .abx-header .abx-nav summary,.abx-header .abx-nav .abx-language { color: inherit }
 .abx-header .abx-nav > a:hover, .abx-nav summary:hover, .abx-apps > summary::before { color: var(--orange) }
 .abx-header .abx-nav .abx-cta { margin: 0; padding: 7px 15px; background: transparent; border: 1px solid currentColor; border-radius: 5px; color: inherit }
-.abx-header .abx-nav .abx-cta:hover, .abx-header .abx-language summary:hover { background: var(--orange); color: #16141a }
-.abx-footer { margin-top: 0; border: 0 }
+.abx-header .abx-nav .abx-cta:hover, .abx-header .abx-language summary:hover { background: var(--orange); color: white }
+.abx-footer { margin-top: 0; background: #f3ead9; border-top: 1px solid #241e1a24 }
+.abx-footer .abx-brand { color: var(--ink) }
+.abx-footer :is(.abx-tagline, .abx-source, .abx-footer-local, .abx-footer-bottom, .abx-footer-column a, .abx-footer-bottom a) { color: #51473e }
+.abx-footer :is(.abx-footer-motto, .abx-footer-column h2, .abx-footer-local a, a:hover) { color: #873c28 }
 
 main > section {
   display: grid;
@@ -85,7 +89,7 @@ main > section {
   gap: min(4vw, 60px);
   align-items: center;
   padding: clamp(40px,5vw,76px) var(--gutter);
-  border-top: 1px solid #ffffff24;
+  border-top: 1px solid #241e1a24;
 }
 main > section > *, main article > * { min-width: 0 }
 main h1, main h2 {
@@ -96,15 +100,15 @@ main h1, main h2 {
 main h2 { font-size: clamp(52px,5.5vw,80px); line-height: 1; text-wrap: balance }
 main h3 { margin: 0 0 .5em; font: 500 clamp(22px,1.8vw,28px)/1.14 "Helvetica Neue", Helvetica, Arial, sans-serif; letter-spacing: -.028em; text-wrap: balance }
 main b { font-weight: inherit; color: var(--orange) }
-main p { color: #c9c7c5; font-size: clamp(16px,1.2vw,18px); line-height: 1.54; text-wrap: pretty }
-main p a, .outputs a { display: inline; color: var(--paper); text-decoration: underline; text-underline-offset: .2em; text-decoration-color: #fff5 }
+main p { color: #51473e; font-size: clamp(16px,1.2vw,18px); line-height: 1.54; text-wrap: pretty }
+main p a, .outputs a { display: inline; color: var(--ink); text-decoration: underline; text-underline-offset: .2em; text-decoration-color: #9d8672 }
 .copy p { max-width: 31em; font-size: clamp(17px,1.36vw,20px) }
 .actions { flex-wrap: wrap; gap: 20px 30px; margin-top: 26px }
 .actions, .key, .more { font-size: clamp(15px,1.18vw,20px); font-weight: 500 }
 .key {
   border-radius: 6px;
   font-weight: 600;
-  background: var(--orange);
+  background: #ff683e;
   padding: 1em 1.35em;
   color: #180f0b;
   gap: 1em;
@@ -113,34 +117,49 @@ main p a, .outputs a { display: inline; color: var(--paper); text-decoration: un
 .key:hover { background: #ff8055; transform: translateY(-2px); color: #160f09 }
 .key:active, .keys a:active { transform: translateY(3px); box-shadow: none }
 .play { width: 1.48em; height: 1.48em; margin-right: .15em }
-.more { color: #ff956d; margin-top: 22px; margin-inline-end: 18px }
-.more:hover { color: #fff }
-.art { display: block; width: 100%; aspect-ratio: 1; object-fit: contain; mix-blend-mode: screen }
-#top { border: none; padding-block: 16px 26px; grid-template-columns: 2fr 3fr; background: radial-gradient(ellipse at 74% 47%, #131931, transparent 46%) }
-.hero-platforms { margin-top: 16px; display: flex; flex-wrap: wrap; gap: 2px 12px; color: #cccac7 }
+.more { color: var(--orange); margin-top: 22px; margin-inline-end: 18px }
+.more:hover { color: var(--ink) }
+/* Turn the black backgrounds of the original prints transparent while
+   preserving the fine lines around the globe and the capture devices. */
+.art { display: block; width: 100%; aspect-ratio: 1; object-fit: contain; filter: url(#paper) }
+#top { border: none; padding-block: 16px 26px; grid-template-columns: 2fr 3fr; background: radial-gradient(ellipse at 74% 47%, #f7dcc8, transparent 46%) }
+.hero-platforms { margin-top: 16px; display: flex; flex-wrap: wrap; gap: 2px 12px; color: #51473e }
 .platform { min-height: 32px; font-size: 13px; gap: .32em }
 .platform svg { fill: currentColor; stroke: none }
 figure { position: relative }
 .orbit { width: 100%; height: 100%; position: absolute; inset: 0; fill: white; stroke: none; pointer-events: none }
 
-#snapshots { padding-block: 38px; grid-template-columns: min(18vw,235px) 1fr; background: radial-gradient(ellipse at 21% 33%, #382035, transparent 55%), #111018 }
+#snapshots {
+  padding-block: 38px;
+  grid-template-columns: min(18vw,235px) 1fr;
+  background: linear-gradient(110deg, #ceddfa, #fff1dc 53%, #ffd1bb);
+}
 #snapshots figure { grid-area: 1/1 }
-#snapshots p { max-width: 44em }
+#snapshots p { max-width: 44em; color: #433c45 }
 #snapshots h2 { font-size: min(5vw,72px) }
 #top .copy p { font-size: clamp(16px,1.26vw,18px) }
 .devices { position: relative; width: 89%; aspect-ratio: 1.6 }
-.devices a { position: absolute; display: block; background: #131216; box-shadow: 0 16px 40px #05041380, inset 0 0 0 2px #9f998f, inset 0 0 0 4px #464041 }
+.devices a { position: absolute; isolation: isolate; display: grid; grid-template: 100% / 100%; background: #131216; box-shadow: 0 12px 28px #52341430, inset 0 0 0 2px #9f998f, inset 0 0 0 4px #464041 }
 .devices a:hover { transform: translateY(-6px) }
 .devices .desktop { inset: 0; padding: 2%; border-radius: 3% / 5% }
-.devices img { width: 100%; height: 100%; display: block; border-radius: 1%; object-fit: contain }
+/* Fade the incoming image over the fully opaque previous one. Delaying
+   the outgoing cut keeps the device bezel from showing through halfway. */
+.devices img {
+  grid-area: 1 / 1;
+  width: 100%;
+  height: 100%;
+  border-radius: 1%;
+  object-fit: contain;
+  background: #131216;
+  z-index: 1;
+  transition: opacity .85s ease-in-out;
+}
+.devices img[aria-hidden] { opacity: 0; z-index: 0; transition: opacity 0s .85s }
 .devices .phone {
   width: 25%; aspect-ratio: 410 / 884; padding: 1.1%; border-radius: 14% / 7%;
   bottom: -2%; right: -11%; rotate: 2deg;
 }
 .phone img { border-radius: 11% / 5% }
-.switches { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-top: 28px; z-index: 1 }
-.switches button { padding: 9px 14px; background: #ffffff12; border-radius: 5px; font-size: 14px; font-weight: 500 }
-.switches button[aria-pressed=true] { background: var(--orange); color: #110d10 }
 .features, .examples { grid-template-columns: repeat(3,1fr); align-items: start }
 .examples { padding-block: 24px 40px; gap: min(2.4vw,36px) }
 .features { padding-block: 38px }
@@ -148,10 +167,8 @@ figure { position: relative }
 .illustration .art { float: inline-end; width: 24%; margin-inline-start: 12px; transition: transform .3s }
 .illustration:hover .art { transform: rotate(-3deg) scale(1.05) }
 
-#plugins { background: #efe6d3; color: #241e1a; --orange: #c54719; grid-template-columns: 4fr 5fr }
-#plugins p { color: #433e37 }
-#plugins .more { color: #973616; margin-top: 34px }
-#plugins .more:hover { color: #201e1b }
+#plugins { background: #efe6d3; grid-template-columns: 4fr 5fr }
+#plugins .more { margin-top: 34px }
 .keys { display: flex; gap: 5px; padding: 5px; background: #282525; border-radius: 9px; margin: 1.5em 0; width: fit-content }
 .keys a {
   flex-direction: column; border-radius: 5px; gap: .8em;
@@ -169,26 +186,37 @@ figure { position: relative }
 .plugin-stack img { width: 100%; height: 100%; object-fit: contain }
 .plugin-stack li:is(:hover,:focus-within) { z-index: 1; rotate: 0deg }
 .plugin-stack a:is(:hover,:focus-visible) { transform: translateY(-12%) scale(1.16) }
-.outputs { position: relative; background: #19181b; color: #d9d5cf; border-radius: 12px; overflow: hidden }
+.outputs { position: relative; background: var(--paper); border-radius: 12px; overflow: hidden }
 .outputs .art { position: absolute; top: 50%; right: -19%; width: 61%; transform: translateY(-50%) }
-.outputs ul { position: relative; padding: 16px 6%; margin: 0; list-style: none; background: linear-gradient(90deg,#121116 25%, #121116dc 57%, transparent 83%) }
+.outputs ul { position: relative; padding: 16px 6%; margin: 0; list-style: none; background: linear-gradient(90deg,var(--paper) 25%, #fff7e7e8 57%, transparent 83%) }
 .outputs li { width: 72%; padding-block: 13px; line-height: 1.5 }
-.outputs li + li { border-top: 1px solid #ffffff2b }
-.outputs a:hover { color: #ff9863 }
+.outputs li + li { border-top: 1px solid #241e1a24 }
 .examples video { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: contain; margin-bottom: 22px; background: #141415; border-radius: 8px }
 .examples .art { float: right; width: 24%; margin-inline-start: 8px }
-.storage { background: #0e0e13; align-items: start }
+.storage { align-items: start }
 .storage article { display: grid; grid-template-columns: 30% 1fr; gap: 5% }
 .integration-stack { margin-bottom: 12px }
 .integration-stack li { width: min(3vw,39px) }
 
 #get-archivebox { position: relative; isolation: isolate }
-.library { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 72% 56%; z-index: -1; mask-image: linear-gradient(to right,#0002 12%,#0004 38%,black 60%) }
-#get-archivebox p { color: var(--paper); max-width: 24em }
+/* Size from the section height to keep the entire arch visible. Anchor
+   the right edge to the content column even on ultrawide monitors. */
+.library {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: max(0px, (100% - 1360px) / 2);
+  margin-block: auto;
+  height: min(100%, 585px, 56.25vw);
+  aspect-ratio: 1672 / 941;
+  width: auto;
+  z-index: -1;
+  mask-image: linear-gradient(to right, transparent 5%, #0002 28%, black 55% 83%, #000c 90%, #0002 98%, transparent);
+}
+#get-archivebox p { max-width: 24em }
 :lang(ar) main { direction: rtl }
 :lang(ar) .library, :lang(ar) .outputs .art, :lang(ar) .more svg { transform: scaleX(-1) }
 :lang(ar) .outputs .art { top: 0; right: auto; left: -19% }
-:lang(ar) .outputs ul { background: linear-gradient(-90deg,#121116 25%, #121116dc 57%, transparent 83%) }
+:lang(ar) .outputs ul { background: linear-gradient(-90deg,var(--paper) 25%, #fff7e7e8 57%, transparent 83%) }
 :lang(ar) .examples .art { float: left }
 :is(:lang(zh), :lang(ru), :lang(ar)) .copy :is(h1,h2) { font-family: Georgia,serif; line-height: 1.12; letter-spacing: -.025em }
 :is(:lang(zh), :lang(ru), :lang(ar)) .copy h1 { font-size: min(5.6vw,80px) }
@@ -241,8 +269,6 @@ figure { position: relative }
   .key { padding: .9em 1em; gap: .5em }
   .hero-platforms { margin-top: 4px; gap: 2px 15px }
   :lang(ru) #top h1 { font-size: 8.2vw }
-  .switches { margin-top: 18px }
-  .switches button { padding: 10px; font-size: 13px }
   .features article, .storage article { position: relative; padding-inline-start: 33% }
   .features .art, .storage .art {
     position: absolute;
@@ -257,8 +283,8 @@ figure { position: relative }
   .keys a { width: min(15vw,72px); gap: .4em }
   .plugin-stack li { width: min(7.4vw,42px) }
   .examples .art { width: 20% }
-  .library { mask-image: linear-gradient(#0002 35%, black 75%); object-position: 76% 58% }
-  #get-archivebox { padding-bottom: 30vw }
+  .library { top: auto; width: 100%; height: auto; mask-image: linear-gradient(transparent, black 35%) }
+  #get-archivebox { padding-bottom: 55vw }
 }
 @media (max-width: 480px) {
   .abx-header .abx-brand { font-size: 16px }
@@ -270,12 +296,10 @@ figure { position: relative }
   .actions { font-size: 14px }
   #top p { font-size: 16px }
   .features p, .storage p { font-size: 15px }
-  .switches { gap: 4px }
-  .switches button { padding-inline: 8px }
 }
 @media (prefers-reduced-motion: reduce) {
   main * { transition: none !important }
 }
 @media (scripting: none) {
-  .switches, .orbit { display: none }
+  .orbit { display: none }
 }

@@ -1,18 +1,20 @@
 (() => {
   const find = selector => document.querySelector(selector);
-  const buttons = document.querySelectorAll('[data-screen]');
-  for (const button of buttons) {
-    button.addEventListener('click', () => {
-      for (const choice of buttons) choice.setAttribute('aria-pressed', choice === button);
-      // Keep the full-resolution links paired with the two visible captures.
-      for (const [selector, url] of [['.desktop', button.dataset.screen], ['.phone', button.dataset.phone]]) {
-        const link = find('#screens ' + selector);
-        link.href = url;
-        const image = link.querySelector('img');
-        image.alt = button.textContent;
-        image.src = url;
-      }
-    });
+  const devices = [...document.querySelectorAll('.devices a')];
+  let nextCapture = 1, captureTimer;
+  function advanceCapture() {
+    // Keep the target stable while a keyboard user is on either link.
+    if (document.hidden || devices.includes(document.activeElement)) return;
+    const pair = devices.map(link => link.children[nextCapture]);
+    nextCapture = (nextCapture + 1) % devices[0].childElementCount;
+    // A slow or missing capture should never leave either frame blank.
+    if (pair.some(image => !image.complete || !image.naturalWidth)) return;
+    for (const image of pair) {
+      const link = image.parentElement;
+      link.querySelector('img:not([aria-hidden])').setAttribute('aria-hidden', 'true');
+      image.removeAttribute('aria-hidden');
+      link.href = image.src;
+    }
   }
 
   for (const dialog of document.querySelectorAll('dialog')) {
@@ -29,14 +31,15 @@
   const ctx = lens.getContext('2d');
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   let request, lastTime = 0;
-  // The SVG and canvas run on separate clocks. Keep both in sync with
-  // the system preference, including changes while the page is open.
+  // Apply changes to the system preference without reloading the page.
   function updateMotion() {
+    clearInterval(captureTimer);
     if (reduced.matches) {
       orbit.pauseAnimations();
       cancelAnimationFrame(request);
     } else {
       orbit.unpauseAnimations();
+      captureTimer = setInterval(advanceCapture, 5000);
       request = requestAnimationFrame(draw);
     }
   }
@@ -68,7 +71,7 @@
     const clock = time / 2100;
     ctx.save();
     // Keep the strongest contrast outside the reading area and the print.
-    ctx.strokeStyle = ctx.fillStyle = '#c3d3ff';
+    ctx.strokeStyle = ctx.fillStyle = '#946343';
     for (const mirror of [1,-1]) {
       const cx = mirror === 1 ? 0 : innerWidth;
       const cy = mirror === 1 ? innerHeight : 0;

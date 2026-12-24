@@ -70,6 +70,9 @@
 </header>
 <!-- /ARCHIVEBOX:HEADER -->
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <filter id="paper" color-interpolation-filters="sRGB">
+      <feColorMatrix values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  3 3 3 0 0"/>
+    </filter>
     <symbol id="arrow" viewBox="0 0 24 24"><path d="M3 12h17m-7-7 7 7-7 7"/></symbol>
     <symbol id="external" viewBox="0 0 24 24"><path d="M5 19 19 5M5 5h14v14"/></symbol>
     <symbol id="close" viewBox="0 0 24 24"><path d="m4 4 16 16M4 20 20 4"/></symbol>
@@ -99,15 +102,14 @@
         <div class="devices">
           <a class="desktop" href="../screenshots/snapshots-table-desktop.png">
             <img src="../screenshots/snapshots-table-desktop.png" alt="快照" fetchpriority="high">
+            <img src="../assets/home/webb-desktop.webp" alt="NASA" aria-hidden="true" fetchpriority="low">
+            <img src="../screenshots/snapshot-admin-detail-desktop.png" alt="Ars Technica" aria-hidden="true" fetchpriority="low">
           </a>
           <a class="phone" href="../assets/home/hubble-mobile.webp">
             <img src="../assets/home/hubble-mobile.webp" alt="NASA">
+            <img src="../assets/home/webb-mobile.webp" alt="NASA" aria-hidden="true" fetchpriority="low">
+            <img src="../screenshots/snapshot-view-singlefile-mobile.png" alt="Ars Technica" aria-hidden="true" fetchpriority="low">
           </a>
-        </div>
-        <div class="switches">
-          <button aria-pressed="true" data-screen="../screenshots/snapshots-table-desktop.png" data-phone="../assets/home/hubble-mobile.webp">快照</button>
-          <button aria-pressed="false" data-screen="../assets/home/webb-desktop.webp" data-phone="../assets/home/webb-mobile.webp">NASA</button>
-          <button aria-pressed="false" data-screen="../screenshots/snapshot-admin-detail-desktop.png" data-phone="../screenshots/snapshot-view-singlefile-mobile.png">Ars Technica</button>
         </div>
       </div>
     </section>
