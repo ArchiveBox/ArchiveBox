@@ -81,7 +81,7 @@
       <div class="copy">
         <div class="label"><i class="stripes"></i>Самостоятельное веб-архивирование с открытым исходным кодом</div>
         <h1>Сохраните <br><em>сеть</em><b>.</b></h1>
-        <p>ArchiveBox сохраняет веб-сайты, закладки, RSS-каналы, сообщения в социальных сетях, мультимедиа, исходный код и исследовательские материалы в надежные файлы, такие как HTML, PDF, PNG, TXT, JSON, WARC, MP4 и SQLite.</p>
+        <p>ArchiveBox — это автономное приложение, которое позволяет сохранять контент с веб-сайтов в различных форматах.</p>
         <div class="actions">
           <a class="key" href="./install/">Получить ArchiveBox <svg class="right"><use href="#arrow"/></svg></a>
           <a href="https://live.archivebox.io/"><svg class="play" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10.5"/><path d="M10 8v8l6-4z" stroke="none" fill="currentColor"/></svg> Посмотреть демо</a>
@@ -95,40 +95,57 @@
 <a class="platform" data-platform="docker" data-platform-default="" href="./install/#install-compose"><svg aria-hidden="true" focusable="false" viewBox="0 0 640 512" xmlns="http://www.w3.org/2000/svg"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc. --><path d="M349.9 236.3l-66.1 0 0-59.4 66.1 0 0 59.4zm0-204.3l-66.1 0 0 60.7 66.1 0 0-60.7zm78.2 144.8l-66.1 0 0 59.4 66.1 0 0-59.4zM271.8 104.7l-66.1 0 0 60.1 66.1 0 0-60.1zm78.1 0l-66.1 0 0 60.1 66.1 0 0-60.1zm276.8 100c-14.4-9.7-47.6-13.2-73.1-8.4-3.3-24-16.7-44.9-41.1-63.7l-14-9.3-9.3 14c-18.4 27.8-23.4 73.6-3.7 103.8-8.7 4.7-25.8 11.1-48.4 10.7l-434.7 0c-8.7 50.8 5.8 116.8 44 162.1 37.1 43.9 92.7 66.2 165.4 66.2 157.4 0 273.9-72.5 328.4-204.2 21.4 .4 67.6 .1 91.3-45.2 1.5-2.5 6.6-13.2 8.5-17.1l-13.3-8.9zM115.6 176.8l-66 0 0 59.4 66.1 0 0-59.4-.1 0zm78.1 0l-66.1 0 0 59.4 66.1 0 0-59.4zm78.1 0l-66.1 0 0 59.4 66.1 0 0-59.4zm-78.1-72.1l-66.1 0 0 60.1 66.1 0 0-60.1z" fill="currentColor"></path></svg><span>Docker</span></a>
 </div>
       </div>
-      <figure>
-        <img class="art" src="../assets/home/globe.webp" fetchpriority="high" alt="Из ящика библиотечной картотеки поднимается сияющий земной шар. Вокруг него вращаются старая фотография, плёнка и компакт-диск.">
-        <svg class="orbit" viewBox="0 0 100 100" aria-hidden="true">
-          <path id="ring" fill="none" d="M4 31C4 43 93 38.3 93 23 Q93 20 88 18M20 22Q4 27 4 31"/>
-          <circle r=".5"><animateMotion dur="6s" repeatCount="indefinite"><mpath href="#ring"/></animateMotion></circle>
-          <circle r=".32"><animateMotion dur="4.7s" repeatCount="indefinite"><mpath href="#ring"/></animateMotion></circle>
-        </svg>
-        <button id="motion" aria-label="Приостановить анимацию" data-alt="Включить анимацию"><svg viewBox="0 0 24 24"><path d="M8 4v16m8-16v16" stroke-width="4"/></svg></button>
-      </figure>
+      <div id="screens" dir="ltr">
+        <div class="devices">
+          <a class="desktop" href="../screenshots/snapshots-table-desktop.png">
+            <img src="../screenshots/snapshots-table-desktop.png" alt="Снимки" fetchpriority="high">
+          </a>
+          <a class="phone" href="../assets/home/hubble-mobile.webp">
+            <img src="../assets/home/hubble-mobile.webp" alt="NASA">
+          </a>
+        </div>
+        <div class="switches">
+          <button aria-pressed="true" data-screen="../screenshots/snapshots-table-desktop.png" data-phone="../assets/home/hubble-mobile.webp">Снимки</button>
+          <button aria-pressed="false" data-screen="../assets/home/webb-desktop.webp" data-phone="../assets/home/webb-mobile.webp">NASA</button>
+          <button aria-pressed="false" data-screen="../screenshots/snapshot-admin-detail-desktop.png" data-phone="../screenshots/snapshot-view-singlefile-mobile.png">Ars Technica</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="examples">
+      <article>
+        <video controls playsinline muted preload="none" aria-label="ArchiveBox" poster="../assets/archivebox.jpg" src="../assets/archivebox.mp4"></video>
+        <h3>Сохраняет вкладки за считанные секунды и хранит их десятилетиями.</h3>
+        <p>Сохраняйте закладки, историю браузера, RSS-каналы, социальные сети, содержимое форм, видео, подкасты, музыку, фотографии и коллекции личных знаний.</p>
+      </article>
+      <article>
+        <video controls playsinline muted preload="none" aria-label="Плагины" poster="../assets/plugins.jpg" src="../assets/plugins.mp4"></video>
+        <h3><img class="art" loading="lazy" src="../assets/home/tape.webp" alt="">Автоматическое извлечение встроенных медиафайлов в стандартные форматы</h3>
+        <p>Автоматически извлекайте аудио, видео, архивы git, сообщения на форумах, метаданные SEO и многое другое в <a href="./layout-security/#layout-security">обычные файлы</a> вы можете открыть и использовать повторно.</p>
+      </article>
+      <article>
+        <video controls playsinline muted preload="none" aria-label="Доказательства" poster="../assets/evidence.jpg" src="../assets/evidence.mp4"></video>
+        <h3>Юристы и журналисты</h3>
+        <p>Собирайте закладки, чтобы прочитать их позже, или сохраняйте доказательства по юридическим делам с помощью поддающихся проверке записей из наших <a href="https://tlsnotary.archivebox.io/">Плагин подписи TLSNotary</a>.</p>
+      </article>
     </section>
 
     <section id="snapshots">
       <div class="copy">
         <div class="label"><i class="stripes"></i>Снимки</div>
-        <h2>Страницы <em>больше нет</em><b>.</b></h2>
+        <h2>Эта страница <em>исчезла навсегда</em><b>?</b></h2>
         <p>Сохраняйте копии статей, исходных материалов и общедоступных записей даже после изменения или исчезновения исходных страниц.</p>
         <a class="more" href="./use-cases/">Примеры использования <svg><use href="#arrow"/></svg></a>
         <a class="more" href="../screenshots/">Посмотреть скриншоты <svg><use href="#arrow"/></svg></a>
       </div>
-      <div id="screens" dir="ltr">
-      <div class="devices">
-        <a class="desktop" href="../assets/home/webb-desktop.webp">
-          <img src="../assets/home/webb-desktop.webp" alt="NASA" loading="lazy">
-        </a>
-        <a class="phone" href="../assets/home/webb-mobile.webp">
-          <img src="../assets/home/webb-mobile.webp" alt="NASA" loading="lazy">
-        </a>
-      </div>
-      <div class="switches">
-        <button aria-pressed="true" data-screen="../assets/home/webb-desktop.webp" data-phone="../assets/home/webb-mobile.webp">NASA</button>
-        <button aria-pressed="false" data-screen="../screenshots/snapshots-table-desktop.png" data-phone="../assets/home/hubble-mobile.webp">Снимки</button>
-        <button aria-pressed="false" data-screen="../screenshots/snapshot-admin-detail-desktop.png" data-phone="../screenshots/snapshot-view-singlefile-mobile.png">Ars Technica</button>
-      </div>
-      </div>
+      <figure>
+        <img class="art" src="../assets/home/globe.webp" loading="lazy" alt="Из ящика библиотечной картотеки поднимается сияющий земной шар. Вокруг него вращаются старая фотография, плёнка и компакт-диск.">
+        <svg class="orbit" viewBox="0 0 100 100" aria-hidden="true">
+          <path id="ring" fill="none" d="M4 31C4 43 93 38.3 93 23 Q93 20 88 18M20 22Q4 27 4 31"/>
+          <circle r=".5"><animateMotion dur="6s" repeatCount="indefinite"><mpath href="#ring"/></animateMotion></circle>
+          <circle r=".32"><animateMotion dur="4.7s" repeatCount="indefinite"><mpath href="#ring"/></animateMotion></circle>
+        </svg>
+      </figure>
     </section>
 
     <section class="features">
@@ -184,11 +201,6 @@
       </div>
     </section>
 
-    <section class="examples">
-      <article><video controls playsinline muted preload="none" aria-label="ArchiveBox" poster="../assets/archivebox.jpg" src="../assets/archivebox.mp4"></video><h3>Сохраняет вкладки за считанные секунды и хранит их десятилетиями.</h3><p>Сохраняйте закладки, историю браузера, RSS-каналы, социальные сети, содержимое форм, видео, подкасты, музыку, фотографии и коллекции личных знаний.</p></article>
-<article><video controls playsinline muted preload="none" aria-label="Плагины" poster="../assets/plugins.jpg" src="../assets/plugins.mp4"></video><h3><img class="art" loading="lazy" src="../assets/home/tape.webp" alt="">Автоматическое извлечение встроенных медиафайлов в стандартные форматы</h3><p>Автоматически извлекайте аудио, видео, архивы git, сообщения на форумах, метаданные SEO и многое другое в <a href="./layout-security/#layout-security">обычные файлы</a> вы можете открыть и использовать повторно.</p></article>
-<article><video controls playsinline muted preload="none" aria-label="Доказательства" poster="../assets/evidence.jpg" src="../assets/evidence.mp4"></video><h3>Юристы и журналисты</h3><p>Собирайте закладки, чтобы прочитать их позже, или сохраняйте доказательства по юридическим делам с помощью поддающихся проверке записей из наших <a href="https://tlsnotary.archivebox.io/">Плагин подписи TLSNotary</a>.</p></article>
-    </section>
     <section class="storage">
       <article>
         <img class="art" loading="lazy" src="../assets/home/floppy.webp" alt="">

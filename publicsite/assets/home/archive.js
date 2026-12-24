@@ -25,24 +25,22 @@
   }
 
   const orbit = find('.orbit');
-  const motion = find('#motion');
   const lens = find('#lens');
   const ctx = lens.getContext('2d');
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
-  let paused, request, lastTime = 0;
-  const play = motion.dataset.alt, pause = motion.ariaLabel;
-  function setMotion(off) {
-    paused = off;
-    motion.ariaLabel = off ? play : pause;
-    motion.title = motion.ariaLabel;
-    motion.querySelector('path').setAttribute('d', off ? 'M7 4L20 12L7 20Z' : 'M8 4v16m8-16v16');
-    if (off) orbit.pauseAnimations();
-    else orbit.unpauseAnimations();
-    cancelAnimationFrame(request);
-    if (!off) request = requestAnimationFrame(draw);
+  let request, lastTime = 0;
+  // The SVG and canvas run on separate clocks. Keep both in sync with
+  // the system preference, including changes while the page is open.
+  function updateMotion() {
+    if (reduced.matches) {
+      orbit.pauseAnimations();
+      cancelAnimationFrame(request);
+    } else {
+      orbit.unpauseAnimations();
+      request = requestAnimationFrame(draw);
+    }
   }
-  motion.onclick = () => setMotion(!paused);
-  reduced.onchange = () => setMotion(reduced.matches);
+  reduced.addEventListener('change', updateMotion);
 
   let time = 0;
   // A golden-angle spiral avoids a visible tile seam. Travelling waves turn
@@ -80,7 +78,7 @@
         const wave = Math.sin(d*14-clock*2 + Math.sin(3*angle+clock));
         const x = cx + mirror * Math.abs(Math.cos(angle)) * d * radius;
         const y = cy - mirror * Math.abs(Math.sin(angle)) * d * radius;
-        const touch = cursor && !paused ? Math.max(0,1-(time-cursor.time)/1800) *
+        const touch = cursor && !reduced.matches ? Math.max(0,1-(time-cursor.time)/1800) *
           Math.max(0,1-Math.hypot(cursor.x-x,cursor.y-y)/135) : 0;
         const r = scale * (.23 + .07*wave + .12*touch);
         const shape = shapes[n % shapes.length];
@@ -108,7 +106,7 @@
       ctx.clearRect(0, 0, innerWidth, innerHeight);
       texture();
     }
-    if (!paused) request = requestAnimationFrame(draw);
+    request = requestAnimationFrame(draw);
   }
 
   function resize() {
@@ -117,6 +115,6 @@
     texture();
   }
   window.addEventListener('resize', resize);
-  setMotion(reduced.matches);
+  updateMotion();
   resize();
 })();
