@@ -73,15 +73,23 @@ def failed_load_count():
 
 def crawl_summary(crawl_id, *, snapshot_id=None, completed=None):
     """Sample sealed snapshot metadata without adding table scans to polls."""
+    # A poll can land on any HTTP worker. Share the aggregate and its
+    # refresh throttle on this host just like the collection totals.
+    crawl_cache = caches["progress"]
     key = f"progress-crawl:{crawl_id}:{snapshot_id or 'all'}"
-    summary = cache.get(key)
+    summary = crawl_cache.get(key)
     # Small crawls may end before the next 30s sample. Use the status count
     # already in the header to refresh on completion, not every viewer poll.
     # Keep the longer throttle for large result histories.
     small = completed is not None and completed <= 100
     changed = small and summary is not None and summary["snapshots"] != completed
     if (summary is None or changed or time() - summary["sampled_at"] >= 30) and _refresh_lock.acquire(blocking=False):
-        if not cache.add(f"{key}:refresh", True, timeout=2 if small else 30):
+        try:
+            refresh_due = crawl_cache.add(f"{key}:refresh", True, timeout=2 if small else 30)
+        except Exception:
+            _refresh_lock.release()
+            raise
+        if not refresh_due:
             _refresh_lock.release()
             return summary
 
@@ -94,6 +102,7 @@ def crawl_summary(crawl_id, *, snapshot_id=None, completed=None):
                 snapshots = Snapshot.objects.filter(crawl_id=crawl_id, status=Snapshot.StatusChoices.SEALED)
                 if snapshot_id is not None:
                     snapshots = snapshots.filter(pk=snapshot_id)
+                sampled_at = time()
                 totals = snapshots.aggregate(
                     snapshots=Count("*"),
                     cancelled=Count("*") - Count("downloaded_at"),
@@ -103,8 +112,8 @@ def crawl_summary(crawl_id, *, snapshot_id=None, completed=None):
                 if snapshot_id is None:
                     urls = Crawl.objects.filter(pk=crawl_id).values_list("urls", flat=True).first()
                     totals["urls_count"] = sum(1 for _, url in Crawl.iter_url_lines(urls or "") if url)
-                totals["sampled_at"] = time()
-                cache.set(key, totals, timeout=3600)
+                totals["sampled_at"] = sampled_at
+                crawl_cache.set(key, totals, timeout=3600)
             except Exception:
                 logging.getLogger(__name__).exception("Could not refresh crawl totals")
             finally:

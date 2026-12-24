@@ -28,14 +28,15 @@ from archivebox.tests.test_crawl_memory_admission import fresh_memory_history as
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
-def test_live_progress_keeps_surviving_snapshot_cards_after_adjacent_rows_finish(live_server, browser_runtime, admin_user, crawl):
+def test_live_progress_keeps_surviving_snapshot_cards_after_adjacent_rows_finish(live_server, browser_runtime, admin_user, crawl, tmp_path):
     from concurrent.futures import ThreadPoolExecutor
     from urllib.parse import urlsplit
 
+    from django.core.cache import caches
     from django.db import connections
     from playwright.sync_api import expect, sync_playwright
 
-    from archivebox.core.models import Snapshot
+    from archivebox.core.models import ArchiveResult, Snapshot
     from archivebox.crawls.models import Crawl
     from archivebox.machine.models import Machine
 
@@ -63,7 +64,13 @@ def test_live_progress_keeps_surviving_snapshot_cards_after_adjacent_rows_finish
 
     def seal_finished_snapshots():
         try:
-            return Snapshot.objects.filter(pk__in=deleted).update(status=Snapshot.StatusChoices.SEALED, retry_at=None)
+            ArchiveResult.objects.create(
+                snapshot_id=deleted[0],
+                plugin="chrome",
+                hook_name="on_Snapshot__30_chrome_navigate",
+                status="failed",
+            )
+            return Snapshot.objects.filter(pk__in=deleted).update(status=Snapshot.StatusChoices.SEALED, retry_at=None, downloaded_at=now)
         finally:
             connections.close_all()
 
@@ -97,6 +104,27 @@ def test_live_progress_keeps_surviving_snapshot_cards_after_adjacent_rows_finish
         expect(rows.locator(".snapshot-queued-icon")).to_have_count(3)
         expect(rows.locator(".status-badge.queued")).to_have_count(3)
         expect(rows.locator(".cancel-item-btn")).to_have_count(3)
+        failures = page.locator("#crawl-tree .crawl-badge.failed")
+        expect(failures).to_have_text("1")
+        # A cold worker must not erase the badge. A sampled zero after a
+        # successful retry must clear it, even if the sealed total is unchanged.
+        with page.expect_response(lambda r: urlsplit(r.url).path == "/progress.json" and "tree=0" not in r.url) as cold:
+            caches["progress"].clear()
+            caches["default"].clear()
+        assert cold.value.json()["active_crawls"][0]["failed_snapshots"] is None
+        page.evaluate("() => new Promise(requestAnimationFrame)")
+        expect(failures).to_have_text("1")
+        page.locator("#crawl-tree .crawl-stats").first.screenshot(path=str(tmp_path / "failure-count.png"))
+
+        def finish_retry():
+            try:
+                return ArchiveResult.objects.filter(snapshot_id=deleted[0], plugin="chrome").update(status="succeeded")
+            finally:
+                connections.close_all()
+
+        assert writer.submit(finish_retry).result() == 1
+        caches["progress"].clear()
+        expect(failures).to_have_count(0, timeout=10000)
         with page.expect_response(lambda response: response.request.method == "PATCH") as patch:
             rows.first.locator(".cancel-item-btn").click()
         assert patch.value.ok, patch.value.status
@@ -654,6 +682,7 @@ class TestLiveProgressView:
         active_crawl = next(item for item in payload["active_crawls"] if item["id"] == str(crawl.pk))
         assert active_crawl["total_snapshots"] == 1
         assert active_crawl["crawl_output_size"] is None
+        assert active_crawl["failed_snapshots"] is None
         assert active_crawl["crawl_output_size_display"] == "…"
         deadline = time.monotonic() + 5
         while active_crawl["crawl_output_size"] is None and time.monotonic() < deadline:
@@ -662,6 +691,7 @@ class TestLiveProgressView:
             assert response.status_code == 200, response.content
             active_crawl = next(item for item in response.json()["active_crawls"] if item["id"] == str(crawl.pk))
         assert active_crawl["cancelled_snapshots"] == 1
+        assert active_crawl["failed_snapshots"] == 0
         assert active_crawl["crawl_output_size"] == 1234
         assert payload["indexing_queued"] == 1
         assert not any("SUM(" in sql or 'COUNT("core_snapshot"."downloaded_at")' in sql for sql in query_sql)

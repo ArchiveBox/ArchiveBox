@@ -978,7 +978,7 @@
             host ? crawlBadge('<rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M6 6.5h2M6 17.5h2"/>', host, '', 'Machine', 'machine') : '',
             crawlBadge('<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>', `${done}/${currentUrlCount}`, '', 'Finished snapshots', 'done'),
             crawl.failed_snapshots ? crawlBadge('<path d="M10 4 2 19q-1 2 2 2h16q3 0 2-2L14 4q-2-4-4 0Z M12 9v5m0 3v.3"/>',
-                `${crawl.failed_snapshots} failed load${crawl.failed_snapshots === 1 ? '' : 's'}`, '', 'Pages the browser failed to load', 'failed') : '',
+                String(crawl.failed_snapshots), '', 'Pages the browser failed to load', 'failed') : '',
         ].join('');
         const hasSettings = expanded && !crawl.collapsed;
         const showTabs = !expanded && crawlTabs?.length;
@@ -1249,7 +1249,17 @@
         const positions = new Map((latestTree?.active_crawls || []).flatMap(c => c.active_snapshots)
             .map((row, index) => [row.id || row[0], index]));
         const rank = row => Array.isArray(row) ? Infinity : positions.get(row.id) ?? positions.size;
-        for (const crawl of data.active_crawls) crawl.active_snapshots.sort((a, b) => rank(a) - rank(b));
+        // A different node may still be sampling, or have an older result.
+        // Keep the latest count until a fresh sample (including zero) arrives.
+        const prior = new Map(latestTree?.active_crawls.map(c => [c.id, c]));
+        for (const crawl of data.active_crawls) {
+            crawl.active_snapshots.sort((a, b) => rank(a) - rank(b));
+            const last = prior.get(crawl.id);
+            if (last?.totals_sampled_at > (crawl.totals_sampled_at ?? 0)) {
+                crawl.failed_snapshots = last.failed_snapshots;
+                crawl.totals_sampled_at = last.totals_sampled_at;
+            }
+        }
         latestTree = data;
         // Keep the icon even when the selected tab's crawl is collapsed.
         const visibleIds = new Set(data.active_crawls.flatMap(crawl => crawl.active_snapshots.map(snapshot => snapshot.id)));
