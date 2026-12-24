@@ -192,6 +192,26 @@ def test_recent_capture_nodes(admin_user):
     assert await_metrics(admin_user)["nodes"]["label"] == "1/2 nodes healthy | 1 stale stats"
 
 
+def test_progress_recognizes_idle_peer_until_heartbeat_expires(admin_client, admin_user):
+    from archivebox.core.takeover_util import RUNNER_ACTIVE_WORKER_TYPE
+    from archivebox.machine.models import Machine, Process
+    from archivebox.tests.test_ui_admin_links import _create_machine
+    from archivebox.workers.models import ACTIVE_STATE_LEASE_SECONDS
+
+    local, peer = Machine.current(), _create_machine()
+    Process.objects.create(machine=local, process_type="hook")
+    runner = Process.objects.create(machine=peer, process_type="orchestrator", worker_type=RUNNER_ACTIVE_WORKER_TYPE, status="running")
+    for live in (True, False):
+        if not live:
+            Process.objects.filter(pk=runner.pk).update(modified_at=timezone.now() - timedelta(seconds=ACTIVE_STATE_LEASE_SECONDS + 1))
+        cache.clear()
+        for params in ({}, {"poll": 1, "tree": 0}):
+            payload = admin_client.get("/progress.json", params, HTTP_HOST=ADMIN_TEST_HOST).json()
+            assert payload["orchestrator_running"] is live
+            assert payload["orchestrator_pid"] is None
+        assert bool(await_metrics(admin_user)["nodes"]) is live
+
+
 def test_browser_reuses_telemetry_between_real_samples(admin_user, crawl, live_server, browser_runtime, tmp_path):
     from concurrent.futures import ThreadPoolExecutor
     from urllib.parse import parse_qs, urlsplit

@@ -165,6 +165,7 @@ def live_runner_processes(*, data_dir: str | Path):
     a previous sequential container under the supported model; warn, retire the
     unreachable row, and let the new container continue.
     """
+    from archivebox.crawls.base_algorithm import live_runner_machines
     from archivebox.machine.models import Machine, Process
     from archivebox.misc.db import uses_crawl_claims
 
@@ -176,7 +177,7 @@ def live_runner_processes(*, data_dir: str | Path):
         worker_type__in=RUNNER_GATE_WORKER_TYPES,
         pwd=str(data_dir),
     )
-    foreign_machine_exists = not uses_crawl_claims() and qs.exclude(machine=machine).exists()
+    foreign_machine_exists = not uses_crawl_claims() and live_runner_machines().exclude(pk=machine.pk).exists()
     qs = qs.filter(machine=machine)
     live = []
     foreign_namespace_ids = []

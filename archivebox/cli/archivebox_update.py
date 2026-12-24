@@ -136,7 +136,7 @@ def update(
     print("[*] Checking the database schema...")
     check_migrations(auto_apply=True)
 
-    from archivebox.machine.models import Process
+    from archivebox.machine.models import Machine, Process
     from archivebox.core.shutdown_util import foreground_parent_watchdog, foreground_shutdown_signals, raise_if_shutdown_requested
     from archivebox.core.takeover_util import (
         command_owns_foreground_runner,
@@ -179,11 +179,11 @@ def update(
 
     if rescan or migrate_only or storage == "migrate":
         from archivebox.core.takeover_util import runtime_stack_owner, live_runner_processes
-        from archivebox.crawls.base_algorithm import remote_runner_machines
+        from archivebox.crawls.base_algorithm import live_runner_machines
 
         owner = runtime_stack_owner(data_dir=CONSTANTS.DATA_DIR)
         runners = live_runner_processes(data_dir=CONSTANTS.DATA_DIR)
-        if owner is not None or runners or remote_runner_machines().exists():
+        if owner is not None or runners or live_runner_machines().exclude(pk=Machine.current().pk).exists():
             from archivebox.core.models import Snapshot
 
             # A filtered --migrate-only request against current rows performs

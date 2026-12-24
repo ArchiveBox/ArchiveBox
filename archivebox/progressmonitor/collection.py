@@ -19,7 +19,7 @@ from time import time
 
 from django.core.cache import cache, caches
 from django.db import close_old_connections, connections
-from django.db.models import Count, Exists, OuterRef, Sum
+from django.db.models import Count, Exists, OuterRef, Q, Sum
 from django.db.models.functions import Now
 
 
@@ -180,18 +180,18 @@ def collection_summary(user, *, public=False, refresh=True):
                     # Snapshot.output_size is maintained when ArchiveResult sizes change.
                     totals = snapshots.aggregate(snapshots=Count("*"), bytes=Sum("output_size"))
                     if user_id is None:
+                        from archivebox.crawls.base_algorithm import live_runner_machines
                         from archivebox.machine.models import Machine, Process
 
-                        # Replaced containers can leave RUNNING rows forever.
-                        # Count new servers immediately, then use the runner's
-                        # existing heartbeat even when it has no crawls to run.
+                        # Show a starting server or untyped orchestrator before
+                        # its runner registers. Active runners use the usual lease.
                         servers = Process.objects.filter(
+                            Q(process_type=Process.TypeChoices.SERVER) | Q(process_type=Process.TypeChoices.ORCHESTRATOR, worker_type=""),
                             machine_id=OuterRef("pk"),
                             status=Process.StatusChoices.RUNNING,
-                            process_type__in=(Process.TypeChoices.SERVER, Process.TypeChoices.ORCHESTRATOR),
                             modified_at__gte=Now() - timedelta(minutes=5),
                         )
-                        nodes = Machine.objects.filter(Exists(servers))
+                        nodes = live_runner_machines() | Machine.objects.filter(Exists(servers))
                         totals["nodes"] = {
                             (stats or {}).get("node") or host: (stats or {}).get("archivebox_version")
                             for host, stats in nodes.values_list("hostname", "stats")

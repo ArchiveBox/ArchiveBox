@@ -67,7 +67,9 @@ def test_pending_layout_uses_the_first_collection_sample(admin_client, paginated
     from django.utils import timezone
     from archivebox.config import CONSTANTS
     from archivebox.core.models import Snapshot
+    from archivebox.core.takeover_util import RUNNER_ACTIVE_WORKER_TYPE
     from archivebox.machine.models import Machine, Process
+    from archivebox.workers.models import ACTIVE_STATE_LEASE_SECONDS
 
     from archivebox.tests.test_ui_admin_links import _create_machine
 
@@ -82,6 +84,8 @@ def test_pending_layout_uses_the_first_collection_sample(admin_client, paginated
         server = Process.objects.create(machine=peer, process_type="server", status="running", created_at=past)
         Process.objects.filter(pk=server.pk).update(modified_at=past)
     Process.objects.create(machine=idle, process_type="orchestrator", status="running", created_at=past)
+    expired = Process.objects.create(machine=retired, process_type="orchestrator", worker_type=RUNNER_ACTIVE_WORKER_TYPE, status="running")
+    Process.objects.filter(pk=expired.pk).update(modified_at=timezone.now() - timedelta(seconds=ACTIVE_STATE_LEASE_SECONDS + 1))
     Snapshot.objects.filter(title="Capture 0").update(fs_version="0.9.0")
     caches["progress"].clear()
     try:

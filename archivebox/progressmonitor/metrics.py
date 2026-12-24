@@ -25,16 +25,18 @@ REFRESH_SECONDS = 60
 
 def recent_nodes(now):
     from archivebox.core.templatetags.core_tags import machine_health_warning
+    from archivebox.crawls.base_algorithm import live_runner_machines
     from archivebox.machine.models import Machine, Process
 
-    # Count each machine once, including short-lived hooks between polls.
+    # Keep idle runners visible and include short-lived captures between polls.
     since = now - timedelta(minutes=5)
     work = Process.objects.filter(created_at__range=(since, now), process_type__in=[Process.TypeChoices.HOOK, Process.TypeChoices.BINARY])
-    nodes = list(Machine.objects.filter(pk__in=work.values("machine_id")).order_by("hostname").values_list("hostname", "stats"))
+    machines = live_runner_machines() | Machine.objects.filter(pk__in=work.values("machine_id"))
+    nodes = list(machines.order_by("hostname").values_list("hostname", "stats"))
     if len(nodes) < 2:
         return None
     warnings = Counter()
-    lines = ["Capture activity in the last 5 minutes"]
+    lines = ["Live runners and captures in the last 5 minutes"]
     for hostname, stats in nodes:
         stats = stats if isinstance(stats, dict) else {}
         name = f"{stats['node']} ({hostname})" if stats.get("node") else hostname

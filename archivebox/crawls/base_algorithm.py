@@ -45,9 +45,11 @@ class BaseAlgorithm(ABC):
 deferred_crawls = {}
 
 
-def remote_runner_machines():
+def live_runner_machines():
+    """One row per machine with a fresh runner heartbeat, including idle runners."""
     from datetime import timedelta
 
+    from django.db.models import Exists, OuterRef
     from django.db.models.functions import Now
 
     from archivebox.core.takeover_util import RUNNER_ACTIVE_WORKER_TYPE
@@ -56,18 +58,14 @@ def remote_runner_machines():
 
     # Only the owner can check its PID namespace. A crashed container may
     # leave RUNNING rows behind, so require a recent database heartbeat.
-    return (
-        Process.objects.filter(
-            process_type=Process.TypeChoices.ORCHESTRATOR,
-            worker_type=RUNNER_ACTIVE_WORKER_TYPE,
-            status=Process.StatusChoices.RUNNING,
-            modified_at__gt=Now() - timedelta(seconds=ACTIVE_STATE_LEASE_SECONDS),
-        )
-        .exclude(machine_id=Machine.current().pk)
-        .order_by()
-        .values("machine_id")
-        .distinct()
+    runners = Process.objects.filter(
+        machine_id=OuterRef("pk"),
+        process_type=Process.TypeChoices.ORCHESTRATOR,
+        worker_type=RUNNER_ACTIVE_WORKER_TYPE,
+        status=Process.StatusChoices.RUNNING,
+        modified_at__gt=Now() - timedelta(seconds=ACTIVE_STATE_LEASE_SECONDS),
     )
+    return Machine.objects.filter(Exists(runners))
 
 
 def preferred_crawl_id(active_snapshots):
@@ -80,7 +78,7 @@ def preferred_crawl_id(active_snapshots):
 
     # Count live machines before this one instead of assigning permanent roles.
     # Stale heartbeats can only affect order. The claim still decides ownership.
-    rank = remote_runner_machines().filter(machine_id__lt=Machine.current().pk).count() % 3
+    rank = live_runner_machines().filter(pk__lt=Machine.current().pk).count() % 3
     if not rank:
         return None  # keep normal newest-first priority, including retries
     # Sample parents once each regardless of URL count, including unparsed adds.

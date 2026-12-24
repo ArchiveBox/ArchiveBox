@@ -160,6 +160,7 @@ _runner_lock = Lock()
 
 
 def _runner():
+    from archivebox.crawls.base_algorithm import live_runner_machines
     from archivebox.machine.models import Machine, Process
 
     machine = Machine.current_readonly()
@@ -179,15 +180,17 @@ def _runner():
     # A stopped runner cannot reconcile its own stale row. Validate only
     # this one candidate using the existing PID/start-time/namespace guard;
     # leave historical process rows and remote namespace semantics intact.
-    orchestrator_running = bool(orchestrator_proc and orchestrator_proc.is_running)
-    return machine_id, orchestrator_proc.pid if orchestrator_running else None
+    pid = orchestrator_proc.pid if orchestrator_proc and orchestrator_proc.is_running else None
+    # A peer can drain the same queue, but its PID belongs to another namespace.
+    running = pid is not None or live_runner_machines().exclude(pk=machine_id).exists()
+    return machine_id, pid, running
 
 
 def _sampled_runner():
     # One PID/namespace check per worker per 15s, even for ten different
     # authorized scopes. The runner identity is machine-wide.
     with _runner_lock:
-        return cache.get_or_set("progress-runner", _runner, timeout=15)
+        return cache.get_or_set("progress-runners", _runner, timeout=15)
 
 
 def _list_progress(request, *, public=False):
@@ -289,7 +292,7 @@ def _poll_summary(request, scope, snapshot, is_admin, header_key, background):
 
     # An offscreen tab can read the latest header, but must never cause a count,
     # hook/process inventory, or output lookup just to keep that header warm.
-    _, pid = _sampled_runner()
+    _, pid, running = _sampled_runner()
     header = cache.get(header_key)
     if header is None and not background:
         with _header_locks[hash(header_key) % len(_header_locks)]:
@@ -325,7 +328,7 @@ def _poll_summary(request, scope, snapshot, is_admin, header_key, background):
                 }
                 cache.set(header_key, header, timeout=15)
     payload = {"is_admin": is_admin, "scope": scope, "server_time": timezone.now().isoformat(), **(header or {})}
-    payload.update(orchestrator_running=pid is not None, orchestrator_pid=pid)
+    payload.update(orchestrator_running=running, orchestrator_pid=pid)
     _add_telemetry(payload, request, background=background)
     return JsonResponse(payload)
 
@@ -545,8 +548,7 @@ def live_progress_view(request, *, authorized_snapshot=None):
             rel = f"{path}?v={int(now.timestamp())}&after={started_at.timestamp()}&machine={machine}"
             return f"{api_base}{rel}" if api_base else rel
 
-        machine_id, orchestrator_pid = _sampled_runner() if detail_key else _runner()
-        orchestrator_running = orchestrator_pid is not None
+        machine_id, orchestrator_pid, orchestrator_running = _sampled_runner() if detail_key else _runner()
 
         def count_header():
             # Global, crawl and snapshot panels all show the same header for
