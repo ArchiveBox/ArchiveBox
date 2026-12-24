@@ -1004,7 +1004,9 @@
                             <a class="crawl-label crawl-title-link" href="${escapeAttr(adminUrl)}" title="${name}&#10;${details}" aria-label="${name}"><strong>Crawl<span>${escapeHtml(job)}</span></strong><span>${escapeHtml(source)}</span></a>
                             ${strip}
                             <div class="crawl-stats">
-                                ${renderStatusBadge(crawl.is_paused ? 'paused' : crawl.status)}
+                                ${crawl.status === 'queued' && crawl.rate_limited_until > serverNowMs()
+                                    ? `<span class="status-badge queued" data-rate-limited-until="${Number(crawl.rate_limited_until)}">${rateLimitLabel(crawl.rate_limited_until)}</span>`
+                                    : renderStatusBadge(crawl.is_paused ? 'paused' : crawl.status)}
                                 ${statsHtml}
                                 ${crawlDurationHtml}
                             </div>

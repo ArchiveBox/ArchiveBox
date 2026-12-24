@@ -71,14 +71,15 @@ def test_bandwidth_refills_from_another_site(crawl, algorithm, domain, scope, wi
 
 
 @pytest.mark.django_db(transaction=True)
-def test_retry_after_releases_capture_and_retries_once(crawl, httpserver, cached_abxpkg_lib_dir):
+@pytest.mark.parametrize("status", [429, 503])
+def test_retry_after_releases_capture_and_retries_once(crawl, httpserver, cached_abxpkg_lib_dir, status):
     from archivebox.core.models import Snapshot
     from archivebox.workers.runner import run_crawl
     from django.utils import timezone
 
     httpserver.expect_request("/overloaded").respond_with_data(
         "Back later",
-        status=503,
+        status=status,
         headers={"Retry-After": "4"},
         content_type="text/html",
     )
@@ -90,7 +91,7 @@ def test_retry_after_releases_capture_and_retries_once(crawl, httpserver, cached
     run_crawl(str(crawl.pk), show_progress=False)
     row.refresh_from_db()
     result = row.archiveresult_set.get(hook_name__contains="chrome_navigate")
-    assert result.status == "failed" and result.output_json["status"] == 503
+    assert result.status == "failed" and result.output_json["status"] == status
     assert row.status == "queued" and row.retry_at == result.retry_at
     crawl.refresh_from_db()
     assert crawl.status == "queued" and crawl.retry_at == row.retry_at
@@ -157,6 +158,42 @@ def test_admission_looks_past_full_window_of_limited_hosts(crawl, algorithm):
         assert runner.pending_snapshot_ids([rows[0].pk], 1) == [other.pk]
     finally:
         asyncio.run(runner.bus.destroy(clear=False))
+
+
+@pytest.mark.django_db(transaction=True)
+def test_rate_limited_reservation_allows_peer_takeover(crawl, admin_client):
+    from django.core.cache import caches
+    from django.urls import reverse
+    from django.utils import timezone
+    from archivebox.core.models import Snapshot
+    from archivebox.crawls.locks import crawl_lifecycle_lock, defer_crawl_on_machine, owned_crawl_ids, queue_crawl_on_machine
+    from archivebox.machine.models import Machine, Process
+    from archivebox.tests.conftest import ADMIN_TEST_HOST
+    from archivebox.tests.test_ui_admin_links import _create_machine
+
+    crawl.status = "queued"
+    crawl.retry_at = timezone.now()
+    crawl.save()
+    Snapshot.objects.create(crawl=crawl, url="https://cds.cern.ch/", retry_at=crawl.retry_at)
+    key = crawl.pk.hex
+    queue_crawl_on_machine(key, Machine.current().pk)
+    deadline = time.time() + 3600
+    defer_crawl_on_machine(crawl.pk, deadline)
+    # The web worker can serve the same header without the runner's cache.
+    caches["progress"].clear()
+    response = admin_client.get(reverse("live_progress"), {"expanded_crawl": ""}, HTTP_HOST=ADMIN_TEST_HOST)
+    header = next(c for c in response.json()["active_crawls"] if c["id"] == key)
+    assert header["status"] == "queued" and header["rate_limited_until"] == int(deadline * 1000)
+    reservation = Process.objects.filter(status="queued", env__CRAWL_ID=key)
+    peer = _create_machine()
+    reservation.update(machine=peer)
+    assert not owned_crawl_ids().filter(crawl_id=crawl.pk).exists()
+    with crawl_lifecycle_lock(key, blocking=False) as claimed:
+        assert claimed
+    queue_crawl_on_machine(key, peer.pk)
+    assert owned_crawl_ids().filter(crawl_id=crawl.pk).exists()
+    with crawl_lifecycle_lock(key, blocking=False) as claimed:
+        assert not claimed
 
 
 @pytest.mark.django_db(transaction=True)

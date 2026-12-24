@@ -123,6 +123,12 @@ def _queued_crawls():
     )
 
 
+def _reserved_crawls():
+    # A runner which cannot admit any more URLs from its IP must let
+    # another node try. Its live claim still protects the entire teardown.
+    return _queued_crawls().exclude(parent_id__isnull=True, env__has_key="RATE_LIMITED_UNTIL")
+
+
 def owned_crawl_ids(*, live_only=False):
     """Exclude whole crawls in SQL before ordering or limiting either queue."""
     from django.db.models import UUIDField
@@ -133,7 +139,7 @@ def owned_crawl_ids(*, live_only=False):
 
     # A reservation pins the next attempt to a machine. Only an executing
     # process or a temporary operation keeps the crawl STARTED.
-    queued = _queued_crawls()
+    queued = _reserved_crawls()
     if live_only:
         queued = queued.filter(parent_id__isnull=False)
     else:
@@ -252,6 +258,26 @@ def renew_queued_crawls(process) -> Iterator[None]:
         thread.join()
 
 
+def defer_crawl_on_machine(crawl_id, until):
+    from archivebox.machine.models import Machine
+
+    # Only change this machine's reservation. Never overwrite a successor's
+    # request or a temporary operation with this runner's local deadline.
+    key = str(crawl_id)
+    _queued_crawls().filter(machine=Machine.current(), parent_id__isnull=True, env__CRAWL_ID=key).update(
+        env={"CRAWL_ID": key, "RATE_LIMITED_UNTIL": int(until * 1000)},
+    )
+
+
+def rate_limited_crawls(keys):
+    from django.db.models.functions import Now
+
+    # Serve the runner's last admission decision on every web node, even
+    # when the node that answers the poll has no local rate-limit sample.
+    rows = _queued_crawls().filter(env__CRAWL_ID__in=keys, env__has_key="RATE_LIMITED_UNTIL", retry_at__gt=Now())
+    return {env["CRAWL_ID"]: env["RATE_LIMITED_UNTIL"] for env in rows.values_list("env", flat=True)}
+
+
 def queue_crawl_on_machine(key, machine_id, *, parent_id=None):
     """Called while inserting the crawl or holding its row for a runner claim."""
     from django.db.models.functions import Now
@@ -261,7 +287,9 @@ def queue_crawl_on_machine(key, machine_id, *, parent_id=None):
     from archivebox.workers.models import ACTIVE_STATE_LEASE_SECONDS
 
     deadline = Now() + timedelta(seconds=ACTIVE_STATE_LEASE_SECONDS)
-    if not _queued_crawls().filter(env__CRAWL_ID=key).update(machine_id=machine_id, retry_at=deadline, parent_id=parent_id):
+    # A new claim supersedes the previous machine's rate limit.
+    request = _queued_crawls().filter(env__CRAWL_ID=key)
+    if not request.update(machine_id=machine_id, retry_at=deadline, parent_id=parent_id, env={"CRAWL_ID": key}):
         Process.objects.create(
             machine_id=machine_id,
             parent_id=parent_id,
@@ -294,7 +322,7 @@ def _claim_crawl(key, process, *, temporary):
         # Lock before reading deadlines so a concurrent heartbeat is seen.
         # Sealing cancels a queued run, never another live filesystem operation.
         if queued.select_for_update().exists():
-            live = queued.filter(retry_at__gt=Now())
+            live = _reserved_crawls().filter(env__CRAWL_ID=key, retry_at__gt=Now())
             if crawl.status == Crawl.StatusChoices.SEALED:
                 live = live.filter(parent_id__isnull=False)
             elif not temporary:

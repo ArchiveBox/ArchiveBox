@@ -524,8 +524,19 @@ def test_blocked_snapshots(initialized_archive):
     assert recovered.seal()
     assert set(recovered.tags.values_list("name", flat=True)) == {"research", "retry", "retries=1"}
     assert doi.tags.filter(name="blocked").exists()
-    for code in (200, 429):
-        capture(f"https://httpbingo.org/status/{code}", code == 429, plugin="headers", output="headers/headers.json", metadata={"status": code})
+    for code in (200, 429, 503):
+        capture(f"https://httpbingo.org/status/{code}", code in (429, 503), plugin="headers", output="headers/headers.json", metadata={"status": code})
+    # Chrome preserves the server status when Retry-After defers a navigation.
+    # After exhaustion, both responses must enter the same default retry path.
+    for code in (429, 503):
+        url = f"https://httpbingo.org/response-headers?status={code}"
+        past = timezone.now() - timedelta(days=5)
+        limited = capture(url, True, output="Server cooldown", metadata={"status": code, "retry_at": past.isoformat()})
+        Snapshot.objects.filter(pk=limited.pk).update(modified_at=past, downloaded_at=past)
+        tick(set(), active_ids=[limited.pk])
+        retry = Snapshot.objects.get(url=url, status="queued")
+        assert set(retry.tags.values_list("name", flat=True)) == {"research", "retry", "retries=1"}
+        assert retry.retry_at == past + timedelta(days=4)
     for code in (400, 403, 429, 451, 499, 500, 503, 599):
         capture(f"https://httpbin.org/status/{code}", True, output=f"HTTP {code}: document request failed")
     for title in ("Just a moment...", "Error: DOI Not Found", "HTTP 403 Forbidden", "Security Verification", "DataDome CAPTCHA",
@@ -559,9 +570,9 @@ def test_blocked_snapshots(initialized_archive):
     rule.refresh_from_db()
     # Only matches should incur the cost of a native tag action. Nonmatches
     # and retries must not launch an interpreter for classification.
-    assert rule.num_uses_succeeded == 39 and rule.num_uses_failed == 0, (rule.num_uses_succeeded, rule.last_response)
+    assert rule.num_uses_succeeded == 42 and rule.num_uses_failed == 0, (rule.num_uses_succeeded, rule.last_response)
     actions = Process.objects.filter(worker_type="rule", env__ARCHIVEBOX_RULE_ID=str(rule.pk))
-    assert actions.count() == 39 and not actions.exclude(cmd__3="add_tags").exists()
+    assert actions.count() == 42 and not actions.exclude(cmd__3="add_tags").exists()
     assert matching_snapshots(rule, Snapshot.objects.filter(pk=old.pk)).exists()
     rule.actions[0]["query"] = rule.query.replace("human verification", "custom verification")
     rule.full_clean()

@@ -135,10 +135,13 @@ def ready_snapshots(pending, busy, algorithm, slots, admit, crawl_id):
         earliest = min(blocked.values())
         retry_at = None
         if uses_crawl_claims():
+            from archivebox.crawls.locks import defer_crawl_on_machine
+
             # Bound the scheduler's SQL exclusion list even for very long delays.
             if len(deferred_crawls) >= 512:
                 deferred_crawls.pop(next(iter(deferred_crawls)), None)
             deferred_crawls[crawl_id] = earliest
+            defer_crawl_on_machine(crawl_id, earliest)
         else:
             # Recheck the batch at its first deadline. The original queryset
             # excludes leased work, cancellation and concurrent rescheduling.

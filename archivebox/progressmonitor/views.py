@@ -1075,7 +1075,10 @@ def live_progress_view(request, *, authorized_snapshot=None):
         # browser slot. Count distinct URLs with live work across all nodes,
         # including rows outside the expanded crawl's display window.
         from archivebox.progressmonitor.collection import crawl_summary
+        from archivebox.crawls.locks import rate_limited_crawls
 
+        queued_ids = [str(c["id"]) for c in active_crawls_list if c["status"] == Crawl.StatusChoices.QUEUED]
+        limited = rate_limited_crawls(queued_ids) if is_admin and queued_ids else {}
         active_by_crawl = Counter(worker_snapshot_crawls[key] for key in running_snapshot_ids)
         for crawl in active_crawls_list:
             crawl_id = str(crawl["id"])
@@ -1107,6 +1110,7 @@ def live_progress_view(request, *, authorized_snapshot=None):
                 "total_snapshots": total_snapshots,
                 "urls_count": urls_count,
                 "failed_snapshots": totals["failed"] if totals is not None else None,
+                "rate_limited_until": limited.get(crawl_id),
                 "totals_sampled_at": totals["sampled_at"] if totals is not None else None,
                 "cancelled_snapshots": cancelled_snapshots,
                 "completed_snapshots": completed_snapshots,
