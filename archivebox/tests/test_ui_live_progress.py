@@ -1462,11 +1462,6 @@ print(local)
             )
             for index, url in enumerate(urls)
         ]
-        # Start with fresh memory history so capture 0 finishes alone. With a
-        # prior estimate, capture 1 can win their shared host lock and wait
-        # for capture 2 while capture 0 still occupies the other slot.
-        # The remaining two hold their load events at the HTTP server so
-        # neither can finish while CI is still starting the other.
         frames = [
             get_config(snapshot=snapshot).TMP_DIR
             / "chrome_screencast"
@@ -1478,7 +1473,13 @@ print(local)
 
         def run_snapshots():
             try:
-                run_crawl(str(crawl.pk), snapshot_ids=[str(item.pk) for item in snapshots])
+                # Parallel admission can start two URLs even with fresh memory
+                # history. Finish the same-host warmup before either browser
+                # can block waiting for its sibling at the HTTP barrier.
+                run_crawl(str(crawl.pk), snapshot_ids=[str(snapshots[0].pk)])
+                snapshots[0].refresh_from_db()
+                assert snapshots[0].status == Snapshot.StatusChoices.SEALED
+                run_crawl(str(crawl.pk), snapshot_ids=[str(item.pk) for item in snapshots[1:]])
             except BaseException as err:
                 errors.append(err)
 
