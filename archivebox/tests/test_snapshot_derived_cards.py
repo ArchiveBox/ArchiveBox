@@ -114,3 +114,33 @@ def test_neighborhood_resolves_exact_capture_urls_and_discovered_parents(rf, adm
     saved_outputs.assert_not_called()
     assert selected_record["saved_url_outputs"]()[1] == []
     saved_outputs.assert_called_once()
+
+
+def test_detail_outlinks_use_published_files_only_for_the_authorized_snapshot(rf, admin_user, settings, tmp_path):
+    from archivebox.storage.backends import archive_storage
+    from archivebox.storage.models import File
+
+    crawl = Crawl.objects.create(created_by=admin_user, urls="https://archivebox.io/")
+    snapshot = _snapshot(crawl, "archivebox.io")
+    private = _snapshot(crawl, "archive.org", permissions="private")
+    request = rf.get("/")
+    request.user = AnonymousUser()
+    detail = ArchiveBoxHost(detail_request=request, detail_snapshot=snapshot)
+    directory = snapshot.output_dir / "parse_dom_outlinks"
+    directory.mkdir(parents=True, exist_ok=True)
+    output = directory / "urls.jsonl"
+    output.write_text('{"type":"Snapshot","url":"https://docs.archivebox.io/"}\n')
+    assert detail.snapshot_outlinks(request, snapshot_id=snapshot.pk) == ["https://docs.archivebox.io/"]
+    assert detail.snapshot_outlinks(request, snapshot_id=private.pk) == []
+    assert ArchiveBoxHost(detail_request=request, detail_snapshot=private).snapshot_outlinks(request, snapshot_id=private.pk) == []
+
+    bucket = tmp_path / "bucket"
+    settings.STORAGES = {
+        **settings.STORAGES,
+        "archive_remote": {"BACKEND": "django.core.files.storage.FileSystemStorage", "OPTIONS": {"location": bucket}},
+    }
+    name = output.relative_to(archive_storage().location)
+    File.objects.bulk_create([File(snapshot=snapshot, path=name.as_posix(), size=output.stat().st_size)])
+    (bucket / name).parent.mkdir(parents=True)
+    output.rename(bucket / name)
+    assert detail.snapshot_outlinks(request, snapshot_id=snapshot.pk) == ["https://docs.archivebox.io/"]

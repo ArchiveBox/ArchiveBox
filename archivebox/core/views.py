@@ -1182,35 +1182,27 @@ def _plugin_card_document_response(request: HttpRequest, snapshot: Snapshot, res
     The parent web page receives only the one-bit login hint; delete buttons
     navigate to admin.* for a real authenticated confirmation.
     """
+    from archivebox.core.templatetags.core_tags import CARD_OVERFLOW_STYLE
+    from django.template.loader import render_to_string
+
     try:
         result_pk = UUID(result_id)
     except (TypeError, ValueError):
-        raise Http404 from None
-    # A unique lookup doesn't need the reverse manager's default ordering.
-    # Reuse the authorized parent when the template traverses result.snapshot.
-    try:
-        result = ArchiveResult.objects.get(pk=result_pk, snapshot_id=snapshot.pk)
-    except ArchiveResult.DoesNotExist:
-        raise Http404 from None
-    result.snapshot = snapshot
-    # Both embed_path and the media list only need saved paths, sizes and
-    # root_relative. Avoid reconstructing every OutputFile and recomputing
-    # MIME totals for a manifest already in the current mapping format.
-    files = result.output_files
-    if isinstance(files, dict) and all(isinstance(info, dict) for info in files.values()):
-        result._render_output_file_map = dict(sorted(files.items()))
+        from archivebox.plugins.discovery import get_plugin_apps
+        from archivebox.plugins.host import ArchiveBoxHost
+
+        # Derived cards have no ArchiveResult. Resolve only an installed app
+        # and let it authorize the same card for this snapshot on every load.
+        render = getattr(get_plugin_apps().get(result_id), "snapshot_detail_card", None)
+        if not callable(render) or not request.archivebox_config.CONTROL_PLANE_ENABLED:
+            raise Http404 from None
+        host = ArchiveBoxHost(detail_request=request, detail_snapshot=snapshot)
+        card = render(host, request, snapshot_id=str(snapshot.pk))
+        if not card or not callable(card.get("thumbnail")):
+            raise Http404 from None
+        fragment = card["thumbnail"]()
     else:
-        result._render_output_file_map = result.output_file_map()
-
-    # There is exactly one plugin card template. The stack cover and expanded
-    # tray point at this same document; only their containing card width differs.
-    from archivebox.core.templatetags.core_tags import CARD_OVERFLOW_STYLE, render_plugin_card_document
-    from django.template.loader import render_to_string
-
-    fragment = render_plugin_card_document(
-        template.Context({"request": request, "CONFIG": get_request_config(request, resolve_plugins=False)}),
-        result,
-    )
+        fragment = _archive_result_card(request, snapshot, result_pk)
     if str(fragment).lstrip().lower().startswith("<!doctype html"):
         card_html = str(fragment)
     else:
@@ -1244,6 +1236,31 @@ def _plugin_card_document_response(request: HttpRequest, snapshot: Snapshot, res
         for name, value in batch["memento"].items():
             response[name] = value
     return response
+
+
+def _archive_result_card(request, snapshot, result_pk):
+    from archivebox.core.templatetags.core_tags import render_plugin_card_document
+
+    # A unique lookup doesn't need the reverse manager's default ordering.
+    # Reuse the authorized parent when the template traverses result.snapshot.
+    try:
+        result = ArchiveResult.objects.get(pk=result_pk, snapshot_id=snapshot.pk)
+    except ArchiveResult.DoesNotExist:
+        raise Http404 from None
+    result.snapshot = snapshot
+    # Both embed_path and the media list only need saved paths, sizes and
+    # root_relative. Avoid reconstructing every OutputFile and recomputing
+    # MIME totals for a manifest already in the current mapping format.
+    files = result.output_files
+    if isinstance(files, dict) and all(isinstance(info, dict) for info in files.values()):
+        result._render_output_file_map = dict(sorted(files.items()))
+    else:
+        result._render_output_file_map = result.output_file_map()
+
+    return render_plugin_card_document(
+        template.Context({"request": request, "CONFIG": get_request_config(request, resolve_plugins=False)}),
+        result,
+    )
 
 
 def _has_original_domain_replay_cookie(request: HttpRequest, domain: str) -> bool:

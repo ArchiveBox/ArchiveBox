@@ -400,7 +400,9 @@ def get_snapshot_detail_cards(request, snapshot):
     """Collect non-file snapshot cards from installed application plugins."""
     from urllib.parse import urlsplit
 
-    from archivebox.core.routes_util import build_admin_url
+    from django.utils.html import format_html
+
+    from archivebox.core.routes_util import build_admin_url, build_snapshot_url
     from archivebox.plugins.host import ArchiveBoxHost
     from archivebox.plugins.output_groups import OUTPUT_GROUPS
 
@@ -418,13 +420,23 @@ def get_snapshot_detail_cards(request, snapshot):
         group = card.get("output_group", "other")
         if group not in groups:
             raise ValueError(f"{name}: snapshot_detail_card has unknown output group")
+        thumbnail = card.get("thumbnail")
+        if callable(thumbnail):
+            # Defer any saved-file reads until the card scrolls into view.
+            # Keep derived documents on the same isolated origin as result cards.
+            thumbnail = format_html(
+                '<iframe src="{}" title="{}" loading="lazy" fetchpriority="low" sandbox="" '
+                'style="width:100% !important;height:100% !important;transform:none !important;border:0"></iframe>',
+                build_snapshot_url(str(snapshot.pk), f"_card/{name}", request=request),
+                card.get("title") or name,
+            )
         cards.append(
             {
                 "name": name,
                 "title": card.get("title") or name,
                 "output_group": group,
                 "url": build_admin_url(path, request=request),
-                "thumbnail": card.get("thumbnail"),
+                "thumbnail": thumbnail,
             },
         )
     return cards
