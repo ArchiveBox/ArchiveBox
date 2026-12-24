@@ -1390,6 +1390,7 @@ class CrawlRunner:
         return created
 
     def finalize_run_state(self) -> None:
+        from archivebox.crawls.base_algorithm import deferred_crawls
         from archivebox.crawls.models import Crawl
         from archivebox.core.models import Snapshot
 
@@ -1421,6 +1422,20 @@ class CrawlRunner:
             ],
         )
         next_snapshot_retry = active_snapshots.order_by("retry_at", "created_at").values_list("retry_at", flat=True).first()
+        # A rate-limited batch can finish without admitting another URL.
+        # Shared runners keep per-IP delays local so a peer can still take
+        # due work. Only the children's own deadlines belong in retry_at.
+        if (
+            next_snapshot_retry
+            and (next_snapshot_retry > timezone.now() or deferred_crawls.get(crawl.pk, 0) > time.time())
+            and not active_snapshots.exclude(status=Snapshot.StatusChoices.QUEUED).exists()
+        ):
+            crawl.safe_update(
+                {"status": Crawl.StatusChoices.QUEUED, "retry_at": next_snapshot_retry},
+                extra_filter={"status": crawl.status, "retry_at": crawl.retry_at},
+                refresh=False,
+            )
+            return
         if crawl.status != Crawl.StatusChoices.STARTED:
             crawl.update_and_requeue(
                 status=Crawl.StatusChoices.STARTED,

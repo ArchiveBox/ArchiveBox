@@ -92,6 +92,8 @@ def test_retry_after_releases_capture_and_retries_once(crawl, httpserver, cached
     result = row.archiveresult_set.get(hook_name__contains="chrome_navigate")
     assert result.status == "failed" and result.output_json["status"] == 503
     assert row.status == "queued" and row.retry_at == result.retry_at
+    crawl.refresh_from_db()
+    assert crawl.status == "queued" and crawl.retry_at == row.retry_at
     assert (row.retry_at - start).total_seconds() >= 6
     assert len([r for r, _ in httpserver.log if r.path == "/overloaded"]) == 1
 
@@ -99,6 +101,8 @@ def test_retry_after_releases_capture_and_retries_once(crawl, httpserver, cached
     run_crawl(str(crawl.pk), show_progress=False)
     row.refresh_from_db()
     assert row.status == "sealed" and row.retry_at is None
+    crawl.refresh_from_db()
+    assert crawl.status == "sealed" and crawl.retry_at is None
     assert len([r for r, _ in httpserver.log if r.path == "/overloaded"]) == 2
 
 
