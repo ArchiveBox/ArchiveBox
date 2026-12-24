@@ -1,0 +1,21 @@
+archivebox/misc/serve_static.py
+  s_5ec7e1aa914d69::t_f61b213762b089 2341,2371-2374
+archivebox/tests/test_static_asset_cache.py
+  s_5ec7e1aa914d69::t_449fd646ee8de3 54,64,73
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "7eb75d23c1cc3a1e0095fc2d782ad4f7f59f71c7",
+  "prompts": {},
+  "sessions": {
+    "s_5ec7e1aa914d69": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a216fa-9135-7f82-9814-886f24937e1b",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
