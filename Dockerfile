@@ -172,7 +172,8 @@ echo "[+] UV Installing ArchiveBox dependencies from pyproject.toml..."
 # artifact hashes in pylock.toml when another dependency changes.
 rm -f /etc/apt/apt.conf.d/docker-clean
 apt-get update -qq
-apt-get install -qq -y --no-install-recommends x11-utils libldap2
+# The DNS hook uses delv to validate the main hostname against the root trust anchor.
+apt-get install -qq -y --no-install-recommends x11-utils libldap2 bind9-dnsutils
 # Extend abx-dl's existing venv instead of clearing it. Clearing and later
 # copying a complete replacement over the base duplicates every venv byte in
 # the final overlay history even when most packages are unchanged.
