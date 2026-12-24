@@ -175,6 +175,7 @@ def recover_orchestrator_state(*, include_plugins: bool = False, crawl_id: str |
     restartable = list(
         interrupted_snapshots.filter(has_running_process=False, crawl__status__in=Crawl.RUNNABLE_STATES),
     )
+    restarted_crawls = set()
     for snapshot in restartable:
         if snapshots.filter(pk=snapshot.pk, status=Snapshot.StatusChoices.STARTED, retry_at=snapshot.retry_at).update(
             status=Snapshot.StatusChoices.QUEUED,
@@ -182,6 +183,11 @@ def recover_orchestrator_state(*, include_plugins: bool = False, crawl_id: str |
             modified_at=now,
         ):
             cleaned["snapshots_started_without_running_results"] += 1
+            restarted_crawls.add(snapshot.crawl_id)
+
+    # A departing runner may already have requeued the parent with the
+    # interrupted child's lease. Local takeover needs both rows due together.
+    crawls.filter(pk__in=restarted_crawls, status=Crawl.StatusChoices.QUEUED, retry_at__gt=now).update(retry_at=now, modified_at=now)
 
     # Paused/cancelled crawls own their children's next transition; only make
     # an orphaned lease due so the runner's pause/seal pass can apply it.

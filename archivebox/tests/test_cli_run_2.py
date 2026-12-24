@@ -557,7 +557,8 @@ class TestRecoverOrchestratorState:
         assert crawl.status == Crawl.StatusChoices.SEALED
         assert crawl.retry_at is None
 
-    def test_recover_orchestrator_state_unlocks_future_started_crawl_and_snapshot_after_owner_dies(self):
+    @pytest.mark.parametrize("parent_status", ["started", "queued"])
+    def test_recover_orchestrator_state_unlocks_future_started_crawl_and_snapshot_after_owner_dies(self, parent_status):
         from datetime import timedelta
 
         from django.utils import timezone
@@ -571,7 +572,7 @@ class TestRecoverOrchestratorState:
         crawl = Crawl.objects.create(
             urls="https://example.com",
             created_by_id=get_or_create_system_user_pk(),
-            status=Crawl.StatusChoices.STARTED,
+            status=parent_status,
             retry_at=future,
         )
         snapshot = Snapshot.objects.create(
@@ -587,13 +588,13 @@ class TestRecoverOrchestratorState:
         snapshot.refresh_from_db()
 
         assert recovered["snapshots_started_without_running_results"] == 1
-        assert recovered["crawls_started_with_due_snapshots"] == 1
+        assert recovered["crawls_started_with_due_snapshots"] == int(parent_status == "started")
         assert crawl.status == Crawl.StatusChoices.QUEUED
         # Never resumed: the interrupted capture starts over as a fresh one.
         assert snapshot.status == Snapshot.StatusChoices.QUEUED
         assert crawl.retry_at is not None
         assert snapshot.retry_at is not None
-        assert crawl.retry_at < future
+        assert crawl.retry_at == snapshot.retry_at <= timezone.now()
         assert snapshot.retry_at < future
 
     def test_recover_orchestrator_state_preserves_future_started_snapshot_with_live_result_process(self, initialized_archive):
