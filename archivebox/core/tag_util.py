@@ -79,8 +79,11 @@ def _tag_snapshot_memberships():
     return SnapshotTag.objects.filter(tag_id=_TagAssignmentID(OuterRef("pk")))
 
 
-def annotate_tag_snapshot_counts(queryset):
-    counts = _tag_snapshot_memberships().order_by().values("tag_id").annotate(count=Count("*")).values("count")
+def annotate_tag_snapshot_counts(queryset, snapshot_queryset=None):
+    memberships = _tag_snapshot_memberships()
+    if snapshot_queryset is not None:
+        memberships = memberships.filter(snapshot_id__in=snapshot_queryset.order_by().values("pk"))
+    counts = memberships.order_by().values("tag_id").annotate(count=Count("*")).values("count")
     return queryset.annotate(num_snapshots=Coalesce(Subquery(counts, output_field=IntegerField()), Value(0)))
 
 

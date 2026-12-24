@@ -1,4 +1,4 @@
-"""Anonymous navigation contains only entries backed by listed public captures."""
+"""Folder visibility follows folder permissions. Tags and domains follow listed captures."""
 
 import pytest
 
@@ -11,7 +11,7 @@ pytestmark = pytest.mark.django_db
 
 
 @pytest.mark.parametrize("mode", ["folders", "tags", "domains"])
-def test_anonymous_sidebar_requires_public_listed_snapshots(client, admin_user, settings, mode):
+def test_anonymous_sidebar_uses_folder_and_snapshot_permissions(client, admin_user, settings, mode):
     settings.CONFIG = settings.CONFIG.model_copy(update={"PUBLIC_INDEX": True})
     crawl = Crawl.objects.create(urls="https://news.ycombinator.com/", created_by=admin_user)
     rows = []
@@ -38,13 +38,7 @@ def test_anonymous_sidebar_requires_public_listed_snapshots(client, admin_user, 
     response = client.get("/public/", {"sidebar": mode}, HTTP_HOST=WEB_TEST_HOST)
     assert response.status_code == 200
     if mode == "folders":
-        expected = {"🗂️ Media Types", "📰 News", "💬 Social Media", "Sizes", "<1mb", "Years", str(public.bookmarked_at.year)}
-        assert {item.pk for item in response.context["sidebar_folder_tree"]} == {
-            parent.pk,
-            folder.pk,
-            smart.pk,
-            *Folder.objects.filter(name__in=expected).values_list("pk", flat=True),
-        }
+        assert {item.pk for item in response.context["sidebar_folder_tree"]} == set(Folder.objects.values_list("pk", flat=True))
     else:
         names = {entry["name"] for entry in response.context["sidebar_entries"]}
         assert names == ({tag.name} if mode == "tags" else {"ycombinator.com"})
@@ -55,35 +49,32 @@ def test_anonymous_sidebar_requires_public_listed_snapshots(client, admin_user, 
         data = client.get("/public/sidebar/", {"sidebar": mode, "sidebar_q": term}, HTTP_HOST=WEB_TEST_HOST)
         assert data.status_code == 200
         html = data.json()["html"]
+        if mode == "folders":
+            assert f"{term or 'empty'} folder" in html
+            assert f"{term or 'empty'} smart" in html
         for forbidden in (
-            "unlisted folder",
-            "unlisted smart",
             "unlisted tag",
-            "private folder",
-            "private smart",
             "private tag",
-            "empty folder",
-            "empty smart",
             "empty tag",
             "python.org",
             "djangoproject.com",
         ):
             assert forbidden not in html
     if mode == "folders":
-        for snapshot, hidden_parent, *_ in rows[1:]:
-            data = client.get("/public/sidebar/", {"sidebar": mode, "parent": str(hidden_parent.pk)}, HTTP_HOST=WEB_TEST_HOST)
-            assert 'class="folder-row' not in data.json()["html"]
+        for snapshot, visible_parent, child, *_ in rows[1:]:
+            data = client.get("/public/sidebar/", {"sidebar": mode, "parent": str(visible_parent.pk)}, HTTP_HOST=WEB_TEST_HOST)
+            assert child.name in data.json()["html"]
 
     public.config = {"PERMISSIONS": "unlisted"}
     public.save(update_fields=["config"])
     data = client.get("/public/sidebar/", {"sidebar": mode}, HTTP_HOST=WEB_TEST_HOST)
     assert data.status_code == 200
-    assert 'class="folder-row' not in data.json()["html"]
+    assert ('class="folder-row' in data.json()["html"]) == (mode == "folders")
     assert 'class="library-entry' not in data.json()["html"]
 
 
 @pytest.mark.parametrize("permission", ["private", "unlisted"])
-def test_anonymous_sidebar_hides_container_with_no_visible_selected_snapshots(client, admin_user, settings, permission):
+def test_anonymous_sidebar_shows_public_container_with_no_visible_selected_snapshots(client, admin_user, settings, permission):
     import re
 
     from archivebox.core.permissions import public_snapshots_queryset
@@ -105,15 +96,15 @@ def test_anonymous_sidebar_hides_container_with_no_visible_selected_snapshots(cl
     assert not public_snapshots_queryset(Folder.select_snapshots(Snapshot.objects.all(), parent.pk)).exists()
     response = client.get("/public/", HTTP_HOST=WEB_TEST_HOST)
     assert response.status_code == 200
-    assert not response.context["sidebar_folder_tree"]
+    assert {parent.pk, child.pk} <= {item.pk for item in response.context["sidebar_folder_tree"]}
     response = client.get("/public/sidebar/", {"sidebar": "folders"}, HTTP_HOST=WEB_TEST_HOST)
-    assert parent.name not in response.json()["html"]
-    assert child.name not in response.json()["html"]
+    assert parent.name in response.json()["html"]
+    assert child.name in response.json()["html"]
     assert [item.pk for item in Folder.tree(public=True, path_pattern=re.compile(child.name))] == [child.pk]
     selected = Snapshot.objects.get(crawl=crawl, title="A")
     selected.config = {"PERMISSIONS": "public"}
     selected.save(update_fields=["config"])
     response = client.get("/public/", {"folder": str(parent.pk)}, HTTP_HOST=WEB_TEST_HOST)
     assert response.status_code == 200
-    assert {item.pk for item in response.context["sidebar_folder_tree"]} == {parent.pk, child.pk}
+    assert {item.pk for item in response.context["sidebar_folder_tree"]} == {parent.pk, child.pk, Folder.objects.get(name="📥 Inbox").pk}
     assert [item.pk for item in response.context["object_list"]] == [selected.pk]

@@ -418,6 +418,9 @@ def test_feed_key_does_not_inherit_browser_privileges(admin_client, django_user_
 
     user = django_user_model.objects.create_user("no-feed-permission")
     token = APIToken.objects.create(created_by=user)
+    assert admin_client.get("/admin/core/snapshot/export.rss", {"api_key": token.token}, HTTP_HOST=ADMIN_TEST_HOST).status_code == 401
+    user.is_staff = True
+    user.save(update_fields=["is_staff"])
     response = admin_client.get("/admin/core/snapshot/export.rss", {"api_key": token.token}, HTTP_HOST=ADMIN_TEST_HOST)
     assert response.status_code == 403
 
@@ -493,7 +496,11 @@ def test_view_only_staff_cannot_move_snapshots_to_folder(client, admin_user, dja
         {"action": "move_to_folder", "folder_destination": folder.pk, "_selected_action": str(snapshot.pk)},
         HTTP_HOST=ADMIN_TEST_HOST,
     )
-    assert response.status_code == 302
+    # With no permitted actions, Django renders the changelist without
+    # processing the POST or building an action form.
+    assert response.status_code == 200
+    assert response.context["action_form"] is None
+    assert b'value="move_to_folder"' not in response.content
     snapshot.refresh_from_db()
     assert snapshot.folder_id is None
     response = client.get("/admin/core/snapshot/", HTTP_HOST=ADMIN_TEST_HOST)

@@ -220,8 +220,12 @@ def test_editor_saves_folder_and_relationship_scopes(admin_client):
     catalog = admin_client.get(BASE + "data/", HTTP_HOST=HOST).json()["models"]
     snapshot = next(model for model in catalog if model["name"] == "Snapshot")
     assert {event["key"] for event in snapshot["events"] if event.get("relationship")} == {"M2M_ADD", "M2M_REMOVE", "M2M_CLEAR"}
-    assert snapshot["relationships"] == [{"id": "tags", "name": "Tags"}]
-    for scope in ("tags", "*"):
+    assert snapshot["relationships"] == [
+        {"id": "shared_with", "name": "Shared with"},
+        {"id": "editors", "name": "Editors"},
+        {"id": "tags", "name": "Tags"},
+    ]
+    for scope in ("tags", "shared_with", "editors", "*"):
         response = post(admin_client, "save/", webhook_input(name=f"Relationship {scope}", signal="M2M_ADD", relationship=scope))
         assert response.status_code == 200, response.content
         assert response.json()["hook"]["relationship"] == scope

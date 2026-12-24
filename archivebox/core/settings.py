@@ -223,7 +223,7 @@ if ALLAUTH_ENABLED:
         for backend in AUTHENTICATION_BACKENDS
     ]
     ACCOUNT_ADAPTER = "archivebox.auth.adapters.ArchiveBoxAccountAdapter"
-    ACCOUNT_SIGNUP_ENABLED = False
+    ACCOUNT_SIGNUP_ENABLED = CONFIG.REGISTRATION_ENABLED and CONFIG.ACCOUNT_SIGNUP_ENABLED
     SOCIALACCOUNT_ADAPTER = "archivebox.auth.adapters.ArchiveBoxSocialAccountAdapter"
     ACCOUNT_LOGIN_METHODS = {"username", "email"}
     ACCOUNT_SIGNUP_FIELDS = ["email*", "username*", "password1*", "password2*"]

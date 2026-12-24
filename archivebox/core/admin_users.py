@@ -6,18 +6,30 @@ from django.contrib.admin.exceptions import DisallowedModelAdminToField
 from django.contrib.admin.options import TO_FIELD_VAR
 from django.contrib.admin.utils import unquote
 from django.contrib.auth.admin import UserAdmin
+from django.utils.http import urlsafe_base64_encode
 from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.shortcuts import redirect
 from django.http import HttpResponseBadRequest
-from django.db.models import Count
+from django.db import DatabaseError
+from django.db.models import Count, OuterRef, Subquery
+from django.db.models.functions import Coalesce
 from django.utils.html import format_html
 from django.utils.safestring import mark_safe
 from django.template.loader import render_to_string
 from django.urls import reverse
 
+from archivebox.core.models import Snapshot
 from archivebox.core.routes_util import build_snapshot_export_urls
+from archivebox.misc.db import preview_query_budget, preview_timed_out
 from archivebox.workers.archive_jobs import enqueue_archive_user_delete
+from archivebox.core.widgets import PermissionWidget
+
+
+def _recent_records(queryset):
+    # The preview needs just one extra row to distinguish ten from more.
+    records = list(queryset.order_by("-modified_at")[:11])
+    return records[:10], "10+" if len(records) > 10 else len(records)
 
 
 class CustomUserAdmin(UserAdmin):
@@ -31,9 +43,41 @@ class CustomUserAdmin(UserAdmin):
     add_fieldsets = UserAdmin.add_fieldsets
 
     # Extend fieldsets for change form only (not user creation)
-    fieldsets = [*(UserAdmin.fieldsets or ()), ("Data", {"fields": readonly_fields})]
+    fieldsets = [
+        (title, {**options, "fields": tuple(field for field in options["fields"] if field != "groups")})
+        for title, options in UserAdmin.fieldsets
+    ] + [("Data", {"fields": readonly_fields})]
+    filter_horizontal = ()
 
-    actions = ("delete_selected",)
+    actions = ("delete_selected", "invite")
+
+    def formfield_for_manytomany(self, db_field, request, **kwargs):
+        if db_field.name == "user_permissions":
+            kwargs["widget"] = PermissionWidget
+            kwargs["queryset"] = db_field.remote_field.model.objects.exclude(content_type__app_label="auth", content_type__model="group")
+        return super().formfield_for_manytomany(db_field, request, **kwargs)
+
+    # The Django account editor includes staff status and permission assignments.
+    def has_change_permission(self, request, obj=None):
+        return request.user.is_superuser
+
+    def has_add_permission(self, request):
+        return request.user.is_superuser
+
+    @admin.action(permissions=["change"], description="Create invitation links")
+    def invite(self, request, queryset):
+        from django.template.response import TemplateResponse
+        from archivebox.auth.views import InvitationView
+
+        links = []
+        for user in queryset:
+            if InvitationView.eligible(user):
+                uid = urlsafe_base64_encode(str(user.pk).encode())
+                token = InvitationView.token_generator.make_token(user)
+                url = request.build_absolute_uri(reverse("invitation", args=[uid, token]))
+                links.append((user, url))
+        return TemplateResponse(request, "registration/invitation.html", {"links": links, "inviting": True})
+
     delete_confirmation_template = "admin/auth/user/queue_deletion_confirmation.html"
     delete_selected_confirmation_template = "admin/auth/user/queue_bulk_deletion_confirmation.html"
 
@@ -79,7 +123,36 @@ class CustomUserAdmin(UserAdmin):
         return names, {"users": len(names)}, set(), []
 
     def get_queryset(self, request):
-        return super().get_queryset(request).annotate(snapshot_count=Count("crawl__snapshot_set", distinct=True))
+        # Only ordering by this column needs all users' counts. Keep the
+        # related tables out of pagination, change forms and bulk actions.
+        totals = (
+            Snapshot.objects.filter(crawl__created_by_id=OuterRef("pk"))
+            .order_by()
+            .values("crawl__created_by_id")
+            .annotate(total=Count("*"))
+        )
+        return super().get_queryset(request).alias(snapshot_count=Coalesce(Subquery(totals.values("total")), 0))
+
+    def changelist_view(self, request, extra_context=None):
+        response = super().changelist_view(request, extra_context)
+        cl = getattr(response, "context_data", {}).get("cl")
+        if cl is not None:
+            users = list(cl.result_list)
+            # A slow badge total must leave the account list usable. Keep
+            # materializing the users themselves outside the optional budget.
+            counts = Snapshot.objects.filter(crawl__created_by_id__in=[user.pk for user in users]).order_by()
+            try:
+                with preview_query_budget(counts.db):
+                    totals = dict(
+                        counts.values("crawl__created_by_id").annotate(total=Count("*")).values_list("crawl__created_by_id", "total"),
+                    )
+            except DatabaseError as error:
+                if not preview_timed_out(error):
+                    raise
+            else:
+                for user in users:
+                    user.snapshot_count = totals.get(user.pk, 0)
+        return response
 
     def get_list_display(self, request):
         @admin.display(description="Export snapshots")
@@ -102,7 +175,7 @@ class CustomUserAdmin(UserAdmin):
 
     def snapshot_count_badge(self, obj):
         snapshots_url = f"/admin/core/snapshot/?crawl__created_by__id__exact={obj.pk}"
-        snapshot_count = obj.__dict__.get("snapshot_count", 0)
+        snapshot_count = obj.__dict__.get("snapshot_count", "—")
         snapshot_label = "snapshot" if snapshot_count == 1 else "snapshots"
         return format_html(
             (
@@ -124,7 +197,7 @@ class CustomUserAdmin(UserAdmin):
 
     @admin.display(description="Snapshots")
     def snapshot_set(self, obj):
-        total_count = obj.snapshot_set.count()
+        records, total_count = _recent_records(obj.snapshot_set)
         return mark_safe(
             "<br/>".join(
                 format_html(
@@ -134,14 +207,14 @@ class CustomUserAdmin(UserAdmin):
                     snap.downloaded_at.strftime("%Y-%m-%d %H:%M") if snap.downloaded_at else "pending...",
                     snap.url[:64],
                 )
-                for snap in obj.snapshot_set.order_by("-modified_at")[:10]
+                for snap in records
             )
-            + f'<br/><a href="/admin/core/snapshot/?crawl__created_by__id__exact={obj.pk}">{total_count} total records...<a>',
+            + f'<br/><a href="/admin/core/snapshot/?crawl__created_by__id__exact={obj.pk}">{total_count} records</a>',
         )
 
     @admin.display(description="Archive Results")
     def archiveresult_set(self, obj):
-        total_count = obj.archiveresult_set.count()
+        records, total_count = _recent_records(obj.archiveresult_set.select_related("snapshot"))
         return mark_safe(
             "<br/>".join(
                 format_html(
@@ -152,14 +225,14 @@ class CustomUserAdmin(UserAdmin):
                     result.extractor,
                     result.snapshot.url[:64],
                 )
-                for result in obj.archiveresult_set.order_by("-modified_at")[:10]
+                for result in records
             )
-            + f'<br/><a href="/admin/core/archiveresult/?created_by__id__exact={obj.pk}">{total_count} total records...<a>',
+            + f'<br/><a href="/admin/core/archiveresult/?created_by__id__exact={obj.pk}">{total_count} records</a>',
         )
 
     @admin.display(description="Tags")
     def tag_set(self, obj):
-        total_count = obj.tag_set.count()
+        records, total_count = _recent_records(obj.tag_set)
         return mark_safe(
             ", ".join(
                 format_html(
@@ -167,14 +240,14 @@ class CustomUserAdmin(UserAdmin):
                     tag.pk,
                     tag.name,
                 )
-                for tag in obj.tag_set.order_by("-modified_at")[:10]
+                for tag in records
             )
-            + f'<br/><a href="/admin/core/tag/?created_by__id__exact={obj.pk}">{total_count} total records...<a>',
+            + f'<br/><a href="/admin/core/tag/?created_by__id__exact={obj.pk}">{total_count} records</a>',
         )
 
     @admin.display(description="API Tokens")
     def apitoken_set(self, obj):
-        total_count = obj.apitoken_set.count()
+        records, total_count = _recent_records(obj.apitoken_set)
         return mark_safe(
             "<br/>".join(
                 format_html(
@@ -184,14 +257,14 @@ class CustomUserAdmin(UserAdmin):
                     apitoken.token_redacted[:64],
                     apitoken.expires,
                 )
-                for apitoken in obj.apitoken_set.order_by("-modified_at")[:10]
+                for apitoken in records
             )
-            + f'<br/><a href="/admin/api/apitoken/?created_by__id__exact={obj.pk}">{total_count} total records...<a>',
+            + f'<br/><a href="/admin/api/apitoken/?created_by__id__exact={obj.pk}">{total_count} records</a>',
         )
 
     @admin.display(description="Rules")
     def rule_set(self, obj):
-        total_count = obj.rule_set.count()
+        records, total_count = _recent_records(obj.rule_set)
         return mark_safe(
             "<br/>".join(
                 format_html(
@@ -201,7 +274,7 @@ class CustomUserAdmin(UserAdmin):
                     rule.referenced_model,
                     rule.endpoint,
                 )
-                for rule in obj.rule_set.order_by("-modified_at")[:10]
+                for rule in records
             )
             + format_html('<br/>{} · <a href="{}">Rules</a>', total_count, reverse("rules:index")),
         )

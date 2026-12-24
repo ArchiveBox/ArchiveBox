@@ -123,6 +123,7 @@
 {% block content %}
 {% if not embedded_changelist and not search_fragment %}<div class="snapshot-library">
 {% include "core/folder_sidebar.html" %}
+<template data-sidebar-share-menu>{% include "admin/share.html" with sidebar_share=True %}</template>
 <script>
   window.archiveboxLibraryLayout?.initializeSidebar(document.getElementById('folder-sidebar'));
 </script>

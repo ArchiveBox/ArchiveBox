@@ -228,7 +228,7 @@
             summary.dataset.countCached === "false")) return;
         summary.dataset.resultCount = summary.dataset.fullResultCount = summary.dataset.displayCount = String(resultVersion);
         summary.dataset.countExact = summary.dataset.countCached = "false";
-        const total = summary.querySelector(".action-total-select");
+        const total = summary.querySelector(".action-match-count-static");
         if (total) total.textContent = text;
         const options = summary.querySelector(".snapshot-across-options");
         if (options) options.hidden = resultVersion <= Number(summary.dataset.pageCount);
