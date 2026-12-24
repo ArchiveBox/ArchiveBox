@@ -37,7 +37,7 @@ Invite user | Invitation | API key
 
 **Sharing** · Click the permission icon to change visibility, transfer ownership or add a person. **Viewer** grants read access. **Editor** lets staff apply their Django permissions. Owners and superusers manage sharing.
 
-In the sidebar, choose **… → Share**. Add a person, then **Copy link**. Private folders require sign-in. Folder access covers its Snapshots, Crawls and Scheduled Crawls. Parent folders pass access to their children. Choose **↗** beside a role to edit it in the parent folder. Close the popup to see the updated role. Saved searches show matches each person can view. Links to tags, domains, importers, Personas, Crawls and Scheduled Crawls use the recipient’s staff permissions. Choose **Edit individual snapshot permissions** to share a specific result. Tag assignments follow Snapshot visibility.
+In the sidebar, choose **… → Share**. Add a person, then **Copy link**. Private folders require sign-in. Folder access covers its Snapshots, Crawls and Scheduled Crawls. Parent folders pass access to their children. Choose **↗** beside a role to edit it in the parent folder. Close the popup to see the updated role. Saved searches show matches each person can view. Links to tags, domains, importers, Personas, Crawls and Scheduled Crawls use the recipient’s staff permissions. In **Crawl Jobs**, click the visibility icon and choose **Edit individual snapshot permissions** to list that crawl’s snapshots. Tag assignments follow Snapshot visibility.
 
 Sidebar actions | Sidebar folder | Sidebar parent | Sidebar smart folder
 --- | --- | --- | ---
@@ -55,9 +55,9 @@ Sidebar persona | Sidebar crawl | Sidebar scheduled crawl
 --- | --- | ---
 [![Sidebar persona](screenshots/permissions/sidebar-persona-mobile.png)](screenshots/permissions/sidebar-persona-desktop.png) | [![Sidebar crawl](screenshots/permissions/sidebar-crawl-mobile.png)](screenshots/permissions/sidebar-crawl-desktop.png) | [![Sidebar scheduled crawl](screenshots/permissions/sidebar-scheduled-crawl-mobile.png)](screenshots/permissions/sidebar-scheduled-crawl-desktop.png)
 
-Snapshot sharing | Folder sharing | Guest library
---- | --- | ---
-[![Snapshot sharing](screenshots/permissions/snapshot-sharing-mobile.png)](screenshots/permissions/snapshot-sharing-desktop.png) | [![Folder sharing](screenshots/permissions/folder-sharing-mobile.png)](screenshots/permissions/folder-sharing-desktop.png) | [![Guest library](screenshots/permissions/guest-library-mobile.png)](screenshots/permissions/guest-library-desktop.png)
+Snapshot sharing | Folder sharing | Crawl visibility | Guest library
+--- | --- | --- | ---
+[![Snapshot sharing](screenshots/permissions/snapshot-sharing-mobile.png)](screenshots/permissions/snapshot-sharing-desktop.png) | [![Folder sharing](screenshots/permissions/folder-sharing-mobile.png)](screenshots/permissions/folder-sharing-desktop.png) | [![Crawl visibility](screenshots/permissions/crawl-visibility-mobile.png)](screenshots/permissions/crawl-visibility-desktop.png) | [![Guest library](screenshots/permissions/guest-library-mobile.png)](screenshots/permissions/guest-library-desktop.png)
 
 With SMTP configured, choose **Add person → Email…**. **Private** sends a one-time invitation to sign in or create a guest account. **Unlisted** and **Public** send the direct link. Folder emails preview up to three snapshots.
 
