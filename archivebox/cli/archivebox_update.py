@@ -178,11 +178,12 @@ def update(
                 raise click.ClickException("Configure remote storage in /admin/storage/setup/ before running --storage migrate.")
 
     if rescan or migrate_only or storage == "migrate":
-        from archivebox.core.takeover_util import runtime_stack_owner, live_runner_processes, remote_runner_active
+        from archivebox.core.takeover_util import runtime_stack_owner, live_runner_processes
+        from archivebox.crawls.base_algorithm import remote_runner_machines
 
         owner = runtime_stack_owner(data_dir=CONSTANTS.DATA_DIR)
         runners = live_runner_processes(data_dir=CONSTANTS.DATA_DIR)
-        if owner is not None or runners or remote_runner_active():
+        if owner is not None or runners or remote_runner_machines().exists():
             from archivebox.core.models import Snapshot
 
             # A filtered --migrate-only request against current rows performs

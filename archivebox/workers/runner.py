@@ -2885,7 +2885,7 @@ def run_install(*, plugin_names: list[str] | None = None) -> None:
 # respond instantly, while old backlog must still be captured before its
 # content goes down or expires.
 # - Newest-first gives immediate feedback on new submissions. Additional
-#   shared runners prefer oldest or random crawls (see _preferred_crawl_id).
+#   shared runners prefer oldest or random crawls (see preferred_crawl_id).
 # - Shared queues also admit unowned started crawls by their newest due
 #   child. Recovery requeues an interrupted snapshot at the current time,
 #   so it can compete with new submissions without reopening its parent.
@@ -2967,24 +2967,6 @@ def _next_snapshot_crawl_id(active_snapshots, *, scoped=False):
     ):
         return None
     return newest["crawl_id"]
-
-
-def _preferred_crawl_id(active_snapshots):
-    from archivebox.core.takeover_util import remote_runner_machines
-    from archivebox.crawls.base_algorithm import deferred_crawls
-    from archivebox.crawls.models import Crawl
-    from archivebox.machine.models import Machine
-
-    # Heartbeats only influence order. The existing claim still decides ownership.
-    rank = remote_runner_machines().filter(machine_id__lt=Machine.current().pk).count() % 3
-    if not rank:
-        return None  # keep normal newest-first priority, including retries
-    # Sample parents once each regardless of URL count, including unparsed adds.
-    unparsed = Crawl.objects.filter(status=Crawl.StatusChoices.QUEUED, retry_at__lte=timezone.now(), snapshot_set__isnull=True)
-    eligible = Crawl.objects.filter(Q(pk__in=active_snapshots.values("crawl_id")) | Q(pk__in=unparsed), status__in=Crawl.RUNNABLE_STATES)
-    delayed = [pk for pk, until in deferred_crawls.items() if until > time.time()]
-    eligible = eligible.exclude(pk__in=owned_crawl_ids()).exclude(pk__in=delayed)
-    return eligible.order_by("created_at" if rank == 1 else "?", "pk").values_list("pk", flat=True).first()
 
 
 def _next_queued_crawl_snapshot_id(active_snapshots, *, scoped=False, preferred=None):
@@ -3147,6 +3129,7 @@ def run_pending_crawls(
     foreground_runner_command: Process | None = None,
 ) -> int:
     from archivebox.config.common import get_config
+    from archivebox.crawls.base_algorithm import preferred_crawl_id
     from archivebox.crawls.models import Crawl, CrawlSchedule
     from archivebox.core.models import ArchiveResult, Snapshot
     from archivebox.machine.models import Process
@@ -3313,7 +3296,7 @@ def run_pending_crawls(
                 if crawl_id:
                     active_snapshots = active_snapshots.filter(crawl_id=crawl_id)
                 shared = daemon and not crawl_id and uses_crawl_claims()
-                preferred = _preferred_crawl_id(active_snapshots) if shared and (has_due_snapshots or has_due_crawls) else None
+                preferred = preferred_crawl_id(active_snapshots) if shared and (has_due_snapshots or has_due_crawls) else None
                 if has_due_snapshots and _run_due_snapshot_id(
                     _next_queued_crawl_snapshot_id(active_snapshots, scoped=crawl_id is not None, preferred=preferred),
                     lock_seconds=60,

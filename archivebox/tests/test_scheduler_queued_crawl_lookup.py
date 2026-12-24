@@ -17,8 +17,8 @@ from archivebox.workers.runner import _higher_priority_crawl_waiting, _next_queu
 @pytest.mark.django_db
 def test_shared_runner_order_tracks_live_machines():
     from archivebox.core.takeover_util import RUNNER_ACTIVE_WORKER_TYPE
+    from archivebox.crawls.base_algorithm import preferred_crawl_id
     from archivebox.machine.models import Machine, Process
-    from archivebox.workers.runner import _preferred_crawl_id
 
     now = timezone.now()
     oldest = Crawl.objects.create(urls="https://www.sqlite.org/", status="started", retry_at=now)
@@ -26,7 +26,7 @@ def test_shared_runner_order_tracks_live_machines():
     Snapshot.objects.create(crawl=oldest, url="https://sqlite.org/docs.html", status="queued", retry_at=now)
     new = Crawl.objects.create(urls="https://www.rust-lang.org/", status="queued", retry_at=now)
     pending = Snapshot.objects.filter(status="queued", retry_at__lte=now)
-    assert _preferred_crawl_id(pending) is None  # normal newest-first admission
+    assert preferred_crawl_id(pending) is None  # normal newest-first admission
     assert _next_queued_crawl_snapshot_id(pending) is None
 
     # The current host sorts after both peers. Expired heartbeats should
@@ -44,16 +44,16 @@ def test_shared_runner_order_tracks_live_machines():
             status="running",
         )
         if index == 1:
-            assert _preferred_crawl_id(pending) == oldest.pk
+            assert preferred_crawl_id(pending) == oldest.pk
             assert _next_queued_crawl_snapshot_id(pending, preferred=oldest.pk) == first.pk
     # Exercise random selection deterministically by excluding each contender.
     Crawl.objects.filter(pk=new.pk).update(retry_at=now + timedelta(days=1))
-    assert _preferred_crawl_id(pending) == oldest.pk
+    assert preferred_crawl_id(pending) == oldest.pk
     Crawl.objects.filter(pk=new.pk).update(retry_at=now)
     Process.objects.filter(pk=runner.pk).update(env={"CRAWL_ID": oldest.pk.hex}, retry_at=now + timedelta(minutes=1))
-    assert _preferred_crawl_id(pending) == new.pk
+    assert preferred_crawl_id(pending) == new.pk
     Process.objects.filter(machine_id__lt=machine.pk).update(modified_at=now - timedelta(minutes=2))
-    assert _preferred_crawl_id(pending) is None
+    assert preferred_crawl_id(pending) is None
 
 
 @pytest.mark.django_db

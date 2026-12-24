@@ -45,6 +45,53 @@ class BaseAlgorithm(ABC):
 deferred_crawls = {}
 
 
+def remote_runner_machines():
+    from datetime import timedelta
+
+    from django.db.models.functions import Now
+
+    from archivebox.core.takeover_util import RUNNER_ACTIVE_WORKER_TYPE
+    from archivebox.machine.models import Machine, Process
+    from archivebox.workers.models import ACTIVE_STATE_LEASE_SECONDS
+
+    # Only the owner can check its PID namespace. A crashed container may
+    # leave RUNNING rows behind, so require a recent database heartbeat.
+    return (
+        Process.objects.filter(
+            process_type=Process.TypeChoices.ORCHESTRATOR,
+            worker_type=RUNNER_ACTIVE_WORKER_TYPE,
+            status=Process.StatusChoices.RUNNING,
+            modified_at__gt=Now() - timedelta(seconds=ACTIVE_STATE_LEASE_SECONDS),
+        )
+        .exclude(machine_id=Machine.current().pk)
+        .order_by()
+        .values("machine_id")
+        .distinct()
+    )
+
+
+def preferred_crawl_id(active_snapshots):
+    from django.db.models import Q
+    from django.utils import timezone
+
+    from archivebox.crawls.locks import owned_crawl_ids
+    from archivebox.crawls.models import Crawl
+    from archivebox.machine.models import Machine
+
+    # Count live machines before this one instead of assigning permanent roles.
+    # Stale heartbeats can only affect order. The claim still decides ownership.
+    rank = remote_runner_machines().filter(machine_id__lt=Machine.current().pk).count() % 3
+    if not rank:
+        return None  # keep normal newest-first priority, including retries
+    # Sample parents once each regardless of URL count, including unparsed adds.
+    now = timezone.now()
+    unparsed = Crawl.objects.filter(status=Crawl.StatusChoices.QUEUED, retry_at__lte=now, snapshot_set__isnull=True)
+    eligible = Crawl.objects.filter(Q(pk__in=active_snapshots.values("crawl_id")) | Q(pk__in=unparsed), status__in=Crawl.RUNNABLE_STATES)
+    delayed = [pk for pk, until in deferred_crawls.items() if until > now.timestamp()]
+    eligible = eligible.exclude(pk__in=owned_crawl_ids()).exclude(pk__in=delayed)
+    return eligible.order_by("created_at" if rank == 1 else "?", "pk").values_list("pk", flat=True).first()
+
+
 def snapshot_admission(config, iface=None):
     from archivebox.plugins.discovery import get_plugin_apps
     from archivebox.plugins.host import host

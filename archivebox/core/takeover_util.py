@@ -156,34 +156,6 @@ def wait_for_foreground_update(*, data_dir: str | Path, timeout: float) -> None:
         time.sleep(0.05)
 
 
-def remote_runner_active() -> bool:
-    """An offline collection operation also needs the other runners to stop."""
-    return remote_runner_machines().exists()
-
-
-def remote_runner_machines():
-    from datetime import timedelta
-
-    from django.db.models.functions import Now
-
-    from archivebox.machine.models import Machine, Process
-    from archivebox.workers.models import ACTIVE_STATE_LEASE_SECONDS
-
-    # Only the owner can check its PID namespace. A crashed container may
-    # leave RUNNING rows behind, so require a recent database heartbeat.
-    return (
-        Process.objects.filter(
-            process_type=Process.TypeChoices.ORCHESTRATOR,
-            worker_type=RUNNER_ACTIVE_WORKER_TYPE,
-            status=Process.StatusChoices.RUNNING,
-            modified_at__gt=Now() - timedelta(seconds=ACTIVE_STATE_LEASE_SECONDS),
-        )
-        .exclude(machine_id=Machine.current().pk)
-        .values("machine_id")
-        .distinct()
-    )
-
-
 def live_runner_processes(*, data_dir: str | Path):
     """Return locally verifiable runners and warn about unsupported overlap.
 
