@@ -1,14 +1,22 @@
 # Install
 
-> This guide covers the **self-hosted ArchiveBox server**. See the [Quickstart](https://archivebox.io/#install) for setup options or get an ArchiveBox app.
->
-> [<img src="https://app.archivebox.io/docs/icons/apple.svg" height="18" alt="" align="absmiddle"/>&nbsp;macOS](https://app.archivebox.io/)&ensp;
-> [<img src="https://app.archivebox.io/docs/icons/apple.svg" height="18" alt="" align="absmiddle"/>&nbsp;iOS](https://app.archivebox.io/)&ensp;
-> [<img src="https://app.archivebox.io/docs/icons/android.svg" height="18" alt="" align="absmiddle"/>&nbsp;Android](https://android.archivebox.io/)&ensp;
-> [<img src="https://app.archivebox.io/docs/icons/windows.svg" height="18" alt="" align="absmiddle"/>&nbsp;Windows](https://windows.archivebox.io/)&ensp;
-> [<img src="https://app.archivebox.io/docs/icons/linux.svg" height="18" alt="" align="absmiddle"/>&nbsp;Linux](https://electron.archivebox.io/)&ensp;
-> [<img src="https://archivebox.io/assets/install/browser-extension.png" height="18" alt="" align="absmiddle"/>&nbsp;Browser&nbsp;extension](https://extension.archivebox.io/)&ensp;
-> [<img src="https://app.archivebox.io/docs/icons/docker.svg" height="18" alt="" align="absmiddle"/>&nbsp;Docker](https://archivebox.io/#install-compose)
+<table role="presentation" class="app-banner"><tr><td>
+
+<img src="https://archivebox.io/assets/icon.png" height="24" alt="" align="absmiddle"/>&nbsp; This guide covers the **self-hosted ArchiveBox server**.
+
+</td></tr><tr><td>
+
+See the [Quickstart](https://archivebox.io/#install) for setup options or get an ArchiveBox app.
+
+[<img src="https://app.archivebox.io/docs/icons/apple.svg" height="18" alt="" align="absmiddle"/>&nbsp;macOS](https://app.archivebox.io/)
+[<img src="https://app.archivebox.io/docs/icons/apple.svg" height="18" alt="" align="absmiddle"/>&nbsp;iOS](https://app.archivebox.io/)
+[<img src="https://app.archivebox.io/docs/icons/android.svg" height="18" alt="" align="absmiddle"/>&nbsp;Android](https://android.archivebox.io/)
+[<img src="https://app.archivebox.io/docs/icons/windows.svg" height="18" alt="" align="absmiddle"/>&nbsp;Windows](https://windows.archivebox.io/)
+[<img src="https://app.archivebox.io/docs/icons/linux.svg" height="18" alt="" align="absmiddle"/>&nbsp;Linux](https://electron.archivebox.io/)
+[<img src="https://archivebox.io/assets/install/browser-extension.png" height="18" alt="" align="absmiddle"/>&nbsp;Browser&nbsp;extension](https://extension.archivebox.io/)
+[<img src="https://app.archivebox.io/docs/icons/docker.svg" height="18" alt="" align="absmiddle"/>&nbsp;Docker](https://archivebox.io/#install-compose)
+
+</td></tr></table>
 
 ArchiveBox is primarily distributed as a Python package installed with `uv`, but it also depends on some system packages that can be installed manually or automatically with Docker. It usually takes less than ~10min to get ArchiveBox set up and running.
 
@@ -27,6 +35,7 @@ ArchiveBox is primarily distributed as a Python package installed with `uv`, but
 
 ## Supported Systems
 
+<img src="https://cdn.jsdelivr.net/gh/devicons/devicon@v2.17.0/icons/windows11/windows11-original.svg" width="5%" align="right" alt="Windows"/>
 <img src="https://assets.ubuntu.com/v1/c5cb0f8e-picto-ubuntu.svg" width="5%" align="right"/>
 <img src="https://imgur.zervice.io/Ue9BI7n.png" width="5%" align="right"/>
 
@@ -37,9 +46,8 @@ ArchiveBox is primarily distributed as a Python package installed with `uv`, but
 
 * [**macOS:**](#macos) >=13 on Intel or Apple Silicon (with `uv` or Homebrew)
 * [**Ubuntu:**](#ubuntudebian-based-systems) on `amd64` or `arm64` (with `apt`, `uv`, or Homebrew)
+* [**Windows x64**](https://windows.archivebox.io/#get-started) via `ArchiveBox.exe`, which includes the server and its Linux environment
 * **Docker:** on `amd64` or `arm64` Linux/macOS
-
-Other operating systems are not tested or supported for this release.
 
 <br/>
 

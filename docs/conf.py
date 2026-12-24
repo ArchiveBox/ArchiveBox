@@ -427,6 +427,9 @@ def render_wiki_links(text):
 def escape_api_html(app, docname, source):
     """Treat HTML examples and constant values in API docs as text."""
     if docname.startswith("apidocs/") and Path(app.env.doc2path(docname)).suffix == ".md":
+        # MyST parses the indented line of a folded :value: as prose.
+        # Keep regex character classes such as [^a-z] out of footnote parsing.
+        source[0] = re.sub(r"(?m)^:value: >\n   (.*\[\^.*)$", r":value: \1", source[0])
         source[0] = "---\nmyst:\n  disable_syntax: [html_inline, html_block]\n---\n" + source[0]
     elif Path(app.env.doc2path(docname)).suffix == ".md":
         source[0] = render_wiki_links(source[0])
