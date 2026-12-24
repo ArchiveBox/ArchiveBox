@@ -29,7 +29,7 @@ def get_api_token(request: HttpRequest, auth_data: PasswordAuthSchema):
         request=request,
     )
 
-    if user and user.is_superuser:
+    if user and user.is_active and user.is_staff and user.is_superuser:
         api_token = get_or_create_api_token(user)
         assert api_token is not None, "Failed to create API token"
         return {
@@ -57,6 +57,7 @@ class TokenAuthSchema(Schema):
 def check_api_token(request: HttpRequest, token_data: TokenAuthSchema):
     user = auth_using_token(
         token=token_data.token,
+        allow_restricted=True,
         request=request,
     )
     if user:
@@ -80,7 +81,7 @@ def browser_session(request: HttpRequest):
     from archivebox.core.routes_util import get_admin_base_url
 
     user = request.auth
-    if not user.is_active or not user.is_superuser:
+    if not user.is_active or not user.is_staff or not user.is_superuser:
         raise HttpError(403, "An active administrator is required")
     login(request, user, backend="django.contrib.auth.backends.ModelBackend")
     # A browser session must not outlive the key used to establish it.

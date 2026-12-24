@@ -44,7 +44,7 @@ SNAPSHOT_FILTER_TYPE_CHOICES = ("exact", "substring", "regex", "domain", "tag", 
 SNAPSHOT_LIST_CHUNK_SIZE = 5000
 
 
-def iter_snapshot_json(queryset: QuerySet, *, include_private_fields=True) -> Iterator[dict[str, object]]:
+def iter_snapshot_json(queryset: QuerySet, *, include_private_fields=True, visible_folders=None) -> Iterator[dict[str, object]]:
     from archivebox.core.models import Snapshot, SnapshotTag
 
     fields = tuple(dict.fromkeys(Snapshot.SERIALIZED_FIELDS.values()))
@@ -60,6 +60,8 @@ def iter_snapshot_json(queryset: QuerySet, *, include_private_fields=True) -> It
             tags_by_snapshot[snapshot_id].append(tag_name)
 
         for row in batch:
+            if row["folder_id"] and visible_folders is not None and row["folder_id"] not in visible_folders:
+                row["folder_id"] = row["folder__name"] = None
             yield Snapshot.serialize_record(row, tags_by_snapshot[row["id"]], jsonl=True, include_private_fields=include_private_fields)
 
 

@@ -12,7 +12,7 @@ from django.contrib.admin.helpers import ACTION_CHECKBOX_NAME
 from django.contrib.admin.options import ActionLocation, IS_POPUP_VAR, TO_FIELD_VAR
 from django.contrib.admin.utils import unquote
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.db import OperationalError, connection, router, transaction
+from django.db import DatabaseError, OperationalError, connection, router, transaction
 from django.http import HttpRequest, HttpResponseNotAllowed, HttpResponseRedirect, JsonResponse, QueryDict
 from django.db.models import CharField, Prefetch
 from django.db.models.functions import Cast
@@ -22,12 +22,14 @@ from django.utils.safestring import mark_safe
 
 from archivebox.base_models.admin import BaseModelAdmin
 from archivebox.core.admin_snapshots import SnapshotActionForm
+from archivebox.core.permissions import scoped_records
 from archivebox.core.models import ArchiveResult, Snapshot, SnapshotTag, Tag
 from archivebox.core.tag_merge import MERGE_MAX_TAGS, merge_selected_tags
 from archivebox.core.widgets import TagEditorWidget
-from archivebox.core.tag_util import annotate_tag_snapshot_counts, build_tag_cards, rename_tag
+from archivebox.core.tag_util import add_snapshot_counts, annotate_tag_snapshot_counts, build_tag_card, get_matching_tags, rename_tag
 from archivebox.core.routes_util import build_snapshot_export_urls, build_snapshot_role_output_url
 from archivebox.plugins.discovery import get_snapshot_role_names
+from archivebox.misc.db import preview_query_budget, preview_timed_out
 
 
 class TagInline(admin.TabularInline):
@@ -270,7 +272,34 @@ class TagAdmin(BaseModelAdmin):
         return changelist
 
     def get_queryset(self, request):
-        return annotate_tag_snapshot_counts(super().get_queryset(request))
+        queryset = super().get_queryset(request)
+        # Sorting on the count column needs the SQL annotation. Ordinary
+        # navigation only needs totals for the tags that reached the page.
+        if not request.GET.get("o"):
+            return queryset
+        return annotate_tag_snapshot_counts(queryset, self._snapshot_scope(request))
+
+    @staticmethod
+    def _snapshot_scope(request):
+        # Tags have a collection-wide name. Each assignment follows its
+        # Snapshot, including counts, previews and actions started on a Tag.
+        if request.user.is_superuser:
+            return None
+        if not request.user.has_perm("core.view_snapshot"):
+            return Snapshot.objects.none()
+        return scoped_records(request.user, Snapshot.objects.all())
+
+    def _display_counts(self, request, tags):
+        if not tags or "num_snapshots" in tags[0].__dict__:
+            return
+        try:
+            with preview_query_budget(tags[0]._state.db):
+                add_snapshot_counts(tags, self._snapshot_scope(request))
+        except DatabaseError as error:
+            if not preview_timed_out(error):
+                raise
+            for tag in tags:
+                tag.num_snapshots = "—"
 
     def has_merge_permission(self, request):
         snapshot_admin = self._snapshot_admin()
@@ -367,6 +396,7 @@ class TagAdmin(BaseModelAdmin):
             tag_ids = tag_ids.values("pk")
         membership = SnapshotTag.objects.filter(tag_id__in=tag_ids).order_by().values("snapshot_id")
         snapshots = snapshot_admin.get_queryset(snapshot_request).defer(None).filter(pk__in=membership)
+        snapshots = scoped_records(request.user, snapshots, "delete" if name == TAGGED_SNAPSHOT_DELETE else "change")
         if name == TAGGED_SNAPSHOT_DELETE:
             return snapshot_admin.delete_selected(
                 request,
@@ -397,20 +427,28 @@ class TagAdmin(BaseModelAdmin):
                 ],
             }
             extra_context = {**(extra_context or {}), **context}
-        return super().changelist_view(request, extra_context=extra_context)
+        response = super().changelist_view(request, extra_context=extra_context)
+        cl = getattr(response, "context_data", {}).get("cl")
+        if cl is not None:
+            self._display_counts(request, list(cl.result_list))
+        return response
 
     def render_change_form(self, request, context, add=False, change=False, form_url="", obj=None):
         current_name = (request.POST.get("name") or "").strip()
         if not current_name and obj:
             current_name = obj.name
 
-        similar_tag_cards = (
-            build_tag_cards(query=current_name, request=request, limit=12, preview_limit=0)
-            if current_name
-            else build_tag_cards(request=request, limit=12, preview_limit=0)
-        )
-        if obj:
-            similar_tag_cards = [card for card in similar_tag_cards if card["id"] != obj.pk]
+        # Include the edited tag in the same bounded membership query
+        # as its suggestions, without counting it again in the preview.
+        similar = get_matching_tags(query=current_name)
+        if obj and obj.pk:
+            similar = similar.exclude(pk=obj.pk)
+        tags = list(similar[:12])
+        self._display_counts(request, [*tags, obj] if obj and obj.pk else tags)
+        if obj and obj.pk:
+            scope = self._snapshot_scope(request)
+            obj._visible_snapshots = obj.snapshot_set.all() if scope is None else scope.filter(tags=obj)
+        similar_tag_cards = [build_tag_card(tag) for tag in tags]
 
         context.update(
             {
@@ -446,7 +484,7 @@ class TagAdmin(BaseModelAdmin):
     @admin.display(description="Snapshots")
     def snapshots(self, tag: Tag):
         snapshots = (
-            tag.snapshot_set.select_related("crawl__created_by")
+            tag._visible_snapshots.select_related("crawl__created_by")
             .prefetch_related(
                 Prefetch(
                     "archiveresult_set",
@@ -465,7 +503,6 @@ class TagAdmin(BaseModelAdmin):
             )
             .order_by("-downloaded_at", "-created_at", "-pk")[:10]
         )
-        total_count = tag.snapshot_set.count()
         if not snapshots:
             return mark_safe(
                 f'<p style="margin:0;color:#64748b;">No snapshots use this tag yet. '
@@ -502,20 +539,17 @@ class TagAdmin(BaseModelAdmin):
             format_html(
                 '<a href="/admin/core/snapshot/?tags__id__exact={}" style="display:inline-flex;margin-top:10px;font-weight:600;">View all {} tagged snapshots</a>',
                 tag.id,
-                total_count,
+                tag.__dict__.get("num_snapshots", "—"),
             ),
         )
         return mark_safe('<div style="display:grid;gap:10px;">' + "".join(cards) + "</div>")
 
     @admin.display(description="Snapshots", ordering="num_snapshots")
     def num_snapshots(self, tag: Tag):
-        count = tag.__dict__.get("num_snapshots")
-        if count is None:
-            count = tag.snapshot_set.count()
         return format_html(
             '<a href="/admin/core/snapshot/?tags__id__exact={}">{}</a>',
             tag.id,
-            count,
+            tag.__dict__.get("num_snapshots", "—"),
         )
 
 

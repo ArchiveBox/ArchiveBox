@@ -83,7 +83,9 @@ def folders_autocomplete(request, q: str = "", destination: bool = False, exclud
     term = q.strip()[:100]
     scope = [term, destination, str(exclude or "")]
     salt = "folder-autocomplete-tree"
-    folders = Folder.objects.matching_name(term)
+    from archivebox.core.permissions import scoped_records
+
+    folders = scoped_records(user, Folder.objects.matching_name(term))
     if destination:
         folders = folders.destinations()
     last = None

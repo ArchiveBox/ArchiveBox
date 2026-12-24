@@ -271,3 +271,25 @@ def test_worker_can_delete_the_account_that_queued_its_own_deletion(client, admi
     assert not get_user_model().objects.filter(pk=admin_user.pk).exists()
     job.refresh_from_db()
     assert job.status == Process.StatusChoices.EXITED and job.exit_code == 0
+
+
+@pytest.mark.parametrize("ordering", ["", "3", "-3"])
+def test_user_badges_do_not_join_snapshots_for_pagination(admin_client, admin_user, django_user_model, ordering):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from archivebox.core.models import Snapshot
+    from archivebox.crawls.models import Crawl
+
+    other = django_user_model.objects.create_user(username="reader")
+    crawl = Crawl.objects.create(urls="https://www.djangoproject.com/", created_by=admin_user)
+    Snapshot.objects.create(url=crawl.urls, crawl=crawl)
+    with CaptureQueriesContext(connection) as queries:
+        response = admin_client.get(reverse("admin:auth_user_changelist"), {"o": ordering}, HTTP_HOST=ADMIN_TEST_HOST)
+    assert response.status_code == 200
+    totals = {row.pk: row.snapshot_count for row in response.context["cl"].result_list}
+    assert totals[admin_user.pk] == 1 and totals[other.pk] == 0
+    if ordering:
+        assert list(totals.values()) == sorted(totals.values(), reverse=ordering.startswith("-"))
+    assert not any("COUNT(DISTINCT" in q["sql"] and "core_snapshot" in q["sql"] for q in queries)
+    assert not any(q["sql"].startswith("SELECT COUNT(") and "core_snapshot" in q["sql"] for q in queries)

@@ -265,16 +265,18 @@ def url_search_q(query: str) -> Q:
     return url_q
 
 
-def snapshot_metadata_search_waves(query: str, *, include_id_matches: bool = False) -> list[Q]:
+def snapshot_metadata_search_waves(query: str, *, include_id_matches: bool = False, public: bool = False) -> list[Q]:
     """Build ordered metadata predicates for Snapshot search."""
     waves = []
     if include_id_matches:
         waves.append(Q(id__istartswith=query) | Q(id__iendswith=query))
 
+    waves.append(Q(title__icontains=query) | url_search_q(query) | Q(timestamp__icontains=query))
+    waves.append(Q(tags__name__icontains=query))
+    if public:
+        return waves
     waves.extend(
         [
-            Q(title__icontains=query) | url_search_q(query) | Q(timestamp__icontains=query),
-            Q(tags__name__icontains=query),
             Q(notes__icontains=query) | Q(crawl__notes__icontains=query) | Q(crawl__label__icontains=query),
             Q(crawl__created_by__username=query),
         ],
@@ -358,7 +360,7 @@ def apply_snapshot_search(
     if search_mode_base == "url":
         return base_queryset.filter(url_search_q(query))
     metadata_filter = Q()
-    for wave in snapshot_metadata_search_waves(query, include_id_matches=include_id_matches):
+    for wave in snapshot_metadata_search_waves(query, include_id_matches=include_id_matches, public=public):
         metadata_filter |= wave
     metadata_queryset = base_queryset.filter(metadata_filter)
 

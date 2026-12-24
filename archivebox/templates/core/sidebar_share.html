@@ -1,0 +1,4 @@
+{% load core_tags %}<button type="button" role="menuitem" data-sidebar-share{% if entry.scope %} data-share-scope="{{ entry.scope }}"{% elif folder.is_smart %} data-share-scope="smart_folder"{% endif %}{% if folder_readonly %} data-copy-view{% elif folder and folder|can_manage_sharing:request.user %} data-permissions-url="{% url 'admin:core_folder_set_permissions' folder.pk %}" data-current-permissions="{{ folder.permissions }}"{% endif %}>
+  <svg class="folder-menu-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m9 10.5 6-4m-6 7 6 4"/></svg>
+  <span class="folder-menu-label">{% if folder_readonly %}Copy link{% else %}Share{% endif %}</span>
+</button>

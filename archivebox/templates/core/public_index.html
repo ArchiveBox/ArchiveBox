@@ -739,7 +739,7 @@
         </div>
         {% if not search_retained %}{% include "core/snapshot_export_links.html" with export_urls=snapshot_export_urls export_caption=True export_class="snapshot-list-exports" %}{% endif %}
         {% partialdef pagination inline %}
-        <div class="public-pagination" role="navigation" aria-label="Snapshot pages"{% if public_snapshot_count == None and not public_search_stream_pending %} data-pagination-pending{% elif public_snapshot_count != None %} data-total="{{ public_snapshot_count }}" data-pages="{{ public_page_count }}"{% endif %}>
+        <div class="public-pagination" role="navigation" aria-label="Snapshot pages"{% if public_snapshot_count == None and not public_search_stream_pending and search_fragment != "preview" %} data-pagination-pending{% elif public_snapshot_count != None %} data-total="{{ public_snapshot_count }}" data-pages="{{ public_page_count }}"{% endif %}>
             Showing {{ page_obj.start_index }}-{{ page_obj.end_index }}{% if public_snapshot_count != None %} of {{ public_snapshot_count }} total{% endif %}
             <br>
             <span class="step-links">

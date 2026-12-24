@@ -18,7 +18,7 @@ from django.contrib import admin
 from django.core.cache import caches
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.db import IntegrityError, connections, models, transaction
-from django.db.models import Case, F, Q, QuerySet, Sum, Value, When
+from django.db.models import F, Q, QuerySet, Sum, Value
 from django.db.models.fields.json import KT
 from django.db.models.functions import (
     Coalesce,
@@ -70,6 +70,23 @@ from archivebox.workers.models import ACTIVE_STATE_LEASE_SECONDS, RETRY_AT_MAX, 
 
 if TYPE_CHECKING:
     from archivebox.config.common import ArchiveBoxBaseConfig
+
+
+class ShareInvitation(models.Model):
+    # Pending email invitations must be revocable before an account exists.
+    # Only accepting the invitation creates a normal, individual Viewer grant.
+    email = models.EmailField()
+    snapshot = models.ForeignKey("Snapshot", null=True, on_delete=models.CASCADE, related_name="+")
+    folder = models.ForeignKey("Folder", null=True, on_delete=models.CASCADE, related_name="+")
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(snapshot__isnull=False, folder__isnull=True) | models.Q(snapshot__isnull=True, folder__isnull=False),
+                name="share_invitation_one_record",
+            ),
+        ]
 
 
 class FolderQuerySet(models.QuerySet):
@@ -154,7 +171,12 @@ class Folder(models.Model):
 
     id = CompactUUIDField(primary_key=True, default=uuid7, editable=False, unique=True)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="folder_set")
+    permissions = models.CharField(max_length=16, choices=[("public", "Public"), ("private", "Private")], default="public")
     name = models.CharField(max_length=100)
+    # Transfers preserve the original creator and archived files.
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name="+", editable=False)
+    shared_with = models.ManyToManyField(settings.AUTH_USER_MODEL, blank=True, related_name="+", editable=False)
+    editors = models.ManyToManyField(settings.AUTH_USER_MODEL, blank=True, related_name="+", editable=False)
     parent = models.ForeignKey("self", null=True, blank=True, on_delete=models.SET_NULL, related_name="children")
     position = models.PositiveIntegerField(default=0)
     rules = models.JSONField(null=True, blank=True, default=None)
@@ -312,119 +334,57 @@ class Folder(models.Model):
         return queryset.in_folder(folder_id)
 
     @classmethod
-    def tree(cls, *, public=False, path_pattern=None, request=None):
-        from archivebox.core.smart_folders import RuleQuery
-        from archivebox.core.permissions import PERMISSIONS_PUBLIC, discoverable_snapshots_queryset, public_snapshots_queryset
+    def tree(cls, *, public=False, path_pattern=None, request=None, folders=None):
+        from archivebox.core.permissions import PERMISSIONS_PUBLIC
 
-        member = public and request is not None and request.user.is_authenticated
-        if public:
-            # Equal bounds keep the existence probe on the existing
-            # (folder, permissions) index even when SQLite's statistics make
-            # equality choose a table scan for a heavily skewed collection.
-            visible = Snapshot.objects.filter(
-                folder_id=models.OuterRef("pk"),
-                permissions__gte=PERMISSIONS_PUBLIC,
-                permissions__lte=PERMISSIONS_PUBLIC,
-            )
-            if member:
-                visible = discoverable_snapshots_queryset(request, Snapshot.objects.filter(folder_id=models.OuterRef("pk")))
-            folders = list(cls.objects.annotate(has_public_snapshots=models.Exists(visible)))
-        else:
-            folders = list(cls.objects.all())
+        # Folder names belong to the folder and its ancestors. Reading the
+        # sidebar must never execute the saved searches behind those names.
+        from archivebox.core.permissions import accessible_folders
+
+        member = public and request is not None and request.user.is_active
+        allowed = accessible_folders(request.user) if member and not request.user.is_superuser else set()
+        if folders is None:
+            folders = cls.objects.order_by()
         children, by_id = {}, {folder.pk: folder for folder in folders}
+        shared_roots = {}
         for folder in folders:
+            # Prune the branch before building breadcrumbs and child counts.
+            # A public child cannot disclose another member's private parent.
+            if public and folder.permissions != PERMISSIONS_PUBLIC:
+                if not member or not ((request.user.is_staff and request.user.is_superuser) or folder.pk in allowed):
+                    continue
+            # A direct grant can start below a hidden ancestor. Keep it as a
+            # candidate root until we know whether a visible path reaches it.
+            if folder.parent_id and (
+                (public and folder.pk in allowed and folder.parent_id not in allowed) or (not public and folder.parent_id not in by_id)
+            ):
+                shared_roots[folder.pk] = folder
             children.setdefault(folder.parent_id, []).append(folder)
         for siblings in children.values():
             siblings.sort(key=lambda f: (f.position, f.name, str(f.pk)))
         ordered = []
         pending = [(folder, 0) for folder in reversed(children.get(None, []))]
-        while pending:
-            folder, level = pending.pop()
+        while pending or shared_roots:
+            if pending:
+                folder, level = pending.pop()
+                shared_roots.pop(folder.pk, None)
+            else:
+                from copy import copy
+
+                # Hide the parent ID in sidebar markup and breadcrumbs without
+                # changing the real relationship used by the rule compiler.
+                pk, root = shared_roots.popitem()
+                folder = by_id[pk] = copy(root)
+                folder.parent_id = None
+                level = 0
             folder.level = level
             folder.path_label = f"{by_id[folder.parent_id].path_label} / {folder.name}" if folder.parent_id else folder.name
             if path_pattern is None or path_pattern.search(folder.path_label):
                 ordered.append(folder)
             pending.extend((child, level + 1) for child in reversed(children.get(folder.pk, [])))
-        # Descendants contain their parent's entire breadcrumb. For a literal
-        # path search, an unrelated branch cannot establish a public match.
-        smart = [folder for folder in ordered if folder.is_smart and (not folder.is_container or folder.rules.get("limit") is not None)]
-        if public and smart:
-            from archivebox.progressmonitor.collection import snapshot_list_count
-
-            recent_ids = list(Snapshot.objects.order_by("-pk").values_list("pk", flat=True)[:128])
-            compiler = RuleQuery(folders)
-            # Equivalent compiled predicates have the same public witnesses.
-            # Group after compilation because relative folder rules and limits
-            # can give identical-looking saved rules different memberships.
-            groups = {}
-            for folder in smart:
-                groups.setdefault(compiler.folder(folder.pk), []).append(folder)
-            budget = connections[cls.objects.db].features.max_query_params
-
-            def visibility_for(ids, checks):
-                query = (
-                    cls.objects.filter(pk__in=ids)
-                    .annotate(matches=Case(*checks, default=False, output_field=models.BooleanField()))
-                    .values_list("pk", "matches")
-                )
-                # Count the actual parameters, including nested IN rules,
-                # candidate IDs and the CASE itself. Split only if necessary.
-                if budget is not None and len(query.query.get_compiler(using=query.db).as_sql()[1]) > budget:
-                    mid = len(ids) // 2
-                    if not mid:
-                        # Never expose a folder whose public membership cannot
-                        # be verified within the current database limit.
-                        return {ids[0]: False}
-                    return visibility_for(ids[:mid], checks[:mid]) | visibility_for(ids[mid:], checks[mid:])
-                return dict(query)
-
-            # Bound SQL complexity even on backends with no parameter cap.
-            for group in batched(groups.items(), 24):
-                checks = []
-                for predicate, members in group:
-                    if member:
-                        # Membership can change independently of cached collection counts.
-                        matches = discoverable_snapshots_queryset(request, Snapshot.objects.filter(predicate))
-                        checks.append(When(pk=members[0].pk, then=models.Exists(matches)))
-                        continue
-                    matches = public_snapshots_queryset(Snapshot.objects.filter(predicate))
-                    summary = snapshot_list_count(matches, first_match=True)
-                    witness = summary.get("snapshot_id") if summary else None
-                    candidates = [witness, *recent_ids] if witness else recent_ids
-                    # Recheck permissions and membership on just these IDs. A
-                    # nested EXISTS can be flattened into a join against every
-                    # matching manifest, once for each folder in the sidebar.
-                    visible = matches.filter(pk__in=candidates)
-                    visible.query._archivebox_candidate_row = True
-                    checks.append(When(pk=members[0].pk, then=models.Exists(visible)))
-                visibility = visibility_for([members[0].pk for _, members in group], checks)
-                for _, members in group:
-                    for folder in members:
-                        folder.has_public_snapshots = visibility[members[0].pk]
-        if public:
-            for folder in ordered:
-                if folder.has_public_snapshots:
-                    parent_id = folder.parent_id
-                    while parent_id and not by_id[parent_id].has_public_snapshots:
-                        # A limited container may select only private/unlisted
-                        # captures even when a child has other public captures.
-                        # Its own compiled selection, not the child, decides.
-                        if by_id[parent_id].is_container and by_id[parent_id].rules.get("limit") is not None:
-                            break
-                        by_id[parent_id].has_public_snapshots = True
-                        parent_id = by_id[parent_id].parent_id
-        result = []
         for folder in ordered:
-            if public and path_pattern is None and folder.parent_id and not by_id[folder.parent_id].has_public_snapshots:
-                # Preserve the tree: do not reveal an empty parent as a breadcrumb
-                # or silently promote its descendants into a different folder.
-                # Path search independently returns matching eligible descendants.
-                folder.has_public_snapshots = False
-            if public and not folder.has_public_snapshots:
-                continue
-            folder.has_children = any(not public or child.has_public_snapshots for child in children.get(folder.pk, []))
-            result.append(folder)
-        return result
+            folder.has_children = bool(children.get(folder.pk))
+        return ordered
 
     @classmethod
     def path_choices(cls, folders=None):
@@ -1324,6 +1284,7 @@ class SnapshotQuerySet(PagedQuerySet):
         preview_paths: dict | None = None,
         player_files: dict | None = None,
         snapshot_order=None,
+        public_only=False,
     ) -> str:
         """Generate main index HTML from snapshots"""
         from datetime import datetime
@@ -1342,6 +1303,13 @@ class SnapshotQuerySet(PagedQuerySet):
         write_static_ui_assets(export_root)
         template = "static_index.html" if with_headers else "minimal_index.html"
         snapshot_list = list(self.iterator(chunk_size=500))
+        if public_only:
+            # Both the HTML and portable manifest read these temporary instances.
+            # A public child can still have a private parent.
+            folders = {folder.pk for folder in Folder.tree(public=True)}
+            for snapshot in snapshot_list:
+                if snapshot.folder_id not in folders:
+                    snapshot.folder_id = None
         if snapshot_order is not None:
             positions = {snapshot_id: index for index, snapshot_id in enumerate(snapshot_order)}
             snapshot_list.sort(key=lambda snapshot: positions[snapshot.pk])
@@ -1479,6 +1447,10 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
     notes = models.TextField(blank=True, null=False, default="")
     # output_dir is computed via @cached_property from fs_version and get_storage_path_for_version()
 
+    # Transfers preserve the original creator and archived files.
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name="+", editable=False)
+    shared_with = models.ManyToManyField(settings.AUTH_USER_MODEL, blank=True, related_name="+", editable=False)
+    editors = models.ManyToManyField(settings.AUTH_USER_MODEL, blank=True, related_name="+", editable=False)
     folder = models.ForeignKey(Folder, null=True, blank=True, on_delete=models.SET_NULL, related_name="snapshots")
 
     tags = models.ManyToManyField(Tag, blank=True, through=SnapshotTag, related_name="snapshot_set", through_fields=("snapshot", "tag"))

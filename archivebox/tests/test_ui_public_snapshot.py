@@ -564,7 +564,6 @@ class TestPublicIndex:
 
     @override_settings(PUBLIC_INDEX=True)
     def test_public_index_loads_card_metadata_in_one_result_query(self, client, admin_user):
-        from archivebox.tests.test_ui_list_results import assert_folder_visibility_query
         from django.db import connection
         from django.test.utils import CaptureQueriesContext
         from archivebox.core.models import ArchiveResult, Snapshot
@@ -612,13 +611,8 @@ class TestPublicIndex:
         with CaptureQueriesContext(connection) as captured_queries:
             response = client.get("/public/", HTTP_HOST=WEB_TEST_HOST)
 
-        result_queries = [query["sql"] for query in captured_queries if "core_archiveresult" in query["sql"].lower()]
-        # Successful-plugin searches use a single sidebar EXISTS query.
-        # That query must never materialize card metadata or result bodies.
-        probes = [sql for sql in result_queries if sql.startswith('SELECT "core_folder".')]
-        assert len(probes) == 1
-        assert_folder_visibility_query(probes[0])
-        result_queries = [sql for sql in result_queries if sql not in probes]
+        result_queries = [query["sql"].lower() for query in captured_queries if "core_archiveresult" in query["sql"].lower()]
+        assert all("core_folder" not in sql for sql in result_queries)
         row_lookups = [
             query["sql"]
             for query in captured_queries
@@ -694,17 +688,7 @@ class TestPublicIndex:
         # Count page reads separately from the sidebar's visibility probes.
         snapshot_reads = [query["sql"] for query in queries if re.match(r'SELECT "core_snapshot"\.', query["sql"])]
         folder_reads = [query["sql"] for query in queries if re.match(r'SELECT "core_folder"\.', query["sql"])]
-        # Physical folders use an indexed existence probe. Smart folders
-        # share one batch of bounded visibility probes.
-        assert len(folder_reads) == 2 and all("EXISTS" in query for query in folder_reads)
-        witnesses = [
-            query
-            for query in snapshot_reads
-            if re.fullmatch(r'SELECT "core_snapshot"\."id" AS "pk" FROM "core_snapshot" ORDER BY .+ DESC LIMIT \d+', query)
-        ]
-        assert len(witnesses) == 1
-        assert int(witnesses[0].rsplit("LIMIT ", 1)[1]) <= 128
-        snapshot_reads = [query for query in snapshot_reads if query not in witnesses]
+        assert len(folder_reads) == 1 and "core_snapshot" not in folder_reads[0]
         assert len(snapshot_reads) == 2, "A public page should read IDs once, then hydrate just the displayed rows"
         assert '"core_snapshot"."url"' not in snapshot_reads[0]
         assert '"core_snapshot"."config"' not in snapshot_reads[0]
@@ -784,9 +768,6 @@ class TestPublicIndex:
             deadline = time.monotonic() + 5
             while cache.get(key) is None and time.monotonic() < deadline:
                 time.sleep(0.01)
-                # A smart-folder witness may own the shared refresh gate on
-                # the first request. Totals refresh on a later ordinary GET,
-                # not through a queued count or client-side polling.
                 with CaptureQueriesContext(connection) as queries:
                     refreshed = client.get("/public/", HTTP_HOST=WEB_TEST_HOST)
                 assert refreshed.status_code == 200

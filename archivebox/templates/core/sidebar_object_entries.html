@@ -12,6 +12,7 @@
     {% if entry.actions or entry.export_urls %}
       <div class="folder-row-actions"><button type="button" class="folder-menu-toggle icon-button" aria-label="Actions for {{ entry.name }}" title="Actions for {{ entry.name }}" aria-haspopup="menu" aria-expanded="false" popovertarget="library-object-menu-{{ entry.id }}"><svg aria-hidden="true"><use href="#library-more"/></svg></button></div>
       <div id="library-object-menu-{{ entry.id }}" class="folder-menu" popover role="menu" aria-label="{{ entry.name }}">
+        {% if entry.url %}{% include "core/sidebar_share.html" %}{% endif %}
         {% for action in entry.actions %}{% include "core/sidebar_object_action.html" %}{% endfor %}
         {% if entry.actions and entry.export_urls %}<hr>{% endif %}
         {% if entry.export_urls %}{% include "core/snapshot_export_links.html" with export_urls=entry.export_urls export_menu=True %}{% endif %}

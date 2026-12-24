@@ -79,6 +79,9 @@ def test_crawl_sidebar_pages_and_permissions(admin_user, django_user_model, clie
     crawls = Crawl.objects.bulk_create(
         [Crawl(created_by=admin_user, created_at=now, label=f"Crawl: Reading {i:02d}", urls="https://lobste.rs/") for i in range(53)],
     )
+
+    assert client.get(sidebar, params, HTTP_HOST=ADMIN_TEST_HOST).json()["choices"] == []
+    Crawl.objects.filter(pk__in=[row.pk for row in crawls]).update(created_by=staff)
     selected = str(crawls[-1].pk)
     params.update(sidebar_sort="name", crawl=selected)
     page = client.get(sidebar, params, HTTP_HOST=ADMIN_TEST_HOST).json()
