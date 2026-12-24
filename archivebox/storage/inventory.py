@@ -76,14 +76,14 @@ def finalize_output_files(snapshot, root, *, shared_file=None, cancelled=False):
             file_sizes=file_sizes,
         )
         for output in outputs:
-            name = f"{plugin}/{output.path}" if plugin else output.path
+            name = storage_name(f"{plugin}/{output.path}" if plugin else output.path)
             owner, info = owners.get(name, (None, {}))
             mime = output_mimetype(name, info, fallback=output.mimetype)
             # A stopped writer can leave partial files beside an earlier
             # successful hook's outputs. Keep those bytes in the File catalog
             # without assigning them to the last hook that finished.
             if not cancelled and owner is None and plugin in plugins:
-                extras[plugins[plugin]][output.path] = {"extension": output.extension, "mimetype": mime, "size": output.size}
+                extras[plugins[plugin]][output.path] = {"extension": storage_name(output.extension), "mimetype": mime, "size": output.size}
             observed[name] = output.size, mime
     # The screen and URL parsers can use the primary file during capture.
     # Once writers stop, correct every reference before serializing the
@@ -122,7 +122,9 @@ def reconcile_result_files(results, *, root=None, observed=None, complete=False,
             continue
         added = extras.get(result.pk) if extras else None
         if added:
-            files.update(added)
+            # wget can truncate a multibyte filename. PostgreSQL jsonb rejects
+            # the surrogate escapes that preserve the native bytes on disk.
+            files.update((storage_name(key), info) for key, info in added.items())
         dirty = bool(added)
         removed = []
         for key, info in files.items():
@@ -354,8 +356,10 @@ def snapshot_files(snapshot, results, *, registered=(), missing_indexes=None, ow
     for name, length in entries:
         if name == key:
             continue
+        # Look up the producing result by the same name used in its manifest.
+        name = storage_name(name)
         relative = name[len(prefix) + 1 :]
-        fields = file_record(snapshot.pk, storage_name(name), relative, length, files, processes or {})
+        fields = file_record(snapshot.pk, name, relative, length, files, processes or {})
         if observed is not None and fields["archiveresult_id"] is not None:
             observed[relative] = (length, fields["mimetype"])
         yield fields

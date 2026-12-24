@@ -15,6 +15,31 @@ from archivebox.storage.models import File
 pytestmark = pytest.mark.django_db
 
 
+def test_truncated_wget_name_matches_catalog_at_seal(snapshot):
+    import os
+
+    from archivebox.storage.inventory import reconcile_result_files, snapshot_files
+
+    result = ArchiveResult.objects.create(snapshot=snapshot, plugin="wget", status="succeeded")
+    # A Linux producer can pass native paths that APFS cannot create. Exercise
+    # the completed scan at the boundary where it becomes persistent JSON.
+    native = os.fsdecode(b"siteforce%3A\xe4.html")
+    escaped = "siteforce%253A%E4.html"
+    info = {"extension": "html", "mimetype": "text/html", "size": 5}
+    reconcile_result_files([result], observed={}, complete=True, extras={result.pk: {native: info}})
+    result.refresh_from_db()
+    assert result.output_files == {escaped: info}
+    assert result.output_size == 5
+    snapshot.write_index_jsonl()
+    files = snapshot_files(
+        snapshot,
+        [(result.pk, result.plugin, result.output_files)],
+        file_sizes={snapshot.output_dir / "wget" / native: 5},
+    )
+    row = next(record for record in files if record["path"].endswith(f"/wget/{escaped}"))
+    assert row["archiveresult_id"] == result.pk
+
+
 @pytest.mark.parametrize("stage", ["seal", "backfill"])
 def test_shared_output_metadata_matches_final_bytes(snapshot, stage):
     from archivebox.storage.maintenance import update_storage
