@@ -298,16 +298,16 @@
 .webhooks [aria-sort="descending"] #sort-plugin::after {
   content: " ↓";
 }
-.webhooks .rule-plugin {
+.webhooks .plugin-owner {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   vertical-align: middle;
 }
-.webhooks .rule-plugin span {
+.webhooks .plugin-owner span {
   display: inline-flex;
 }
-.webhooks a.rule-plugin:hover .plugin-name {
+.webhooks a.plugin-owner:hover .plugin-name {
   text-decoration: underline;
 }
 .webhooks .event-cell {
@@ -736,11 +736,11 @@
   .webhooks .webhooks-table th.plugin-column {
     width: 72px;
   }
-  .webhooks a.rule-plugin .plugin-name,
-  .webhooks .rule-plugin img {
+  .webhooks a.plugin-owner .plugin-name,
+  .webhooks .plugin-owner img {
     display: none;
   }
-  .webhooks .rule-plugin {
+  .webhooks .plugin-owner {
     font-size: 11px;
   }
   .webhooks .webhooks-table :is(.webhook-name, .scope-label, .event-cell) {

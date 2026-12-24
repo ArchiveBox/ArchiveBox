@@ -201,6 +201,47 @@ class Folder(models.Model):
         return self.rules is not None
 
     @property
+    def plugin(self) -> str | None:
+        from archivebox.plugins.discovery import get_plugin_apps
+
+        # Legacy folders have random IDs. Only the original system-created
+        # Media Types child can belong to a viewer. The selected viewer is
+        # editable and can also be used by any number of personal folders.
+        if not self.is_smart or self.created_by_id or not self.parent_id:
+            return None
+        if self.parent.parent_id or self.parent.name.removesuffix(" (smart)") != "🗂️ Media Types":
+            return None
+        for plugin, app in get_plugin_apps().items():
+            if getattr(app, "MEDIA_FOLDER", {}).get("name") == self.name:
+                return plugin
+        # Collections can still have the viewer bundle from before the
+        # original core.0069 fixtures were handed to the plugins.
+        return {
+            "🎥 Videos": "vidgrid",
+            "🎵 Music": "musiclist",
+            "🎙️ Podcasts": "podcastlist",
+            "📄 PDFs": "pdfgrid",
+            "📖 Articles": "articlegrid",
+            "💬 Social Media": "sociallist",
+        }.get(self.name)
+
+    @property
+    def is_default(self) -> bool:
+        if not self.is_smart or self.created_by_id:
+            return False
+        if not self.parent_id:
+            return self.name.removesuffix(" (smart)") in {"📥 Inbox", "⭐️ Favorites", "🗂️ Media Types", "Sizes", "Years"}
+        if self.parent.parent_id:
+            return False
+        group = self.parent.name.removesuffix(" (smart)")
+        if group == "🗂️ Media Types":
+            return self.plugin is not None or self.name in {"📰 News", "✉️ Email & Calendar", "👾 Developer"}
+        if group == "Sizes":
+            return self.name in {">1GB", ">250mb", ">50mb", ">20mb", "<1mb"}
+        # Years is the set installed at initialization, not a rolling window.
+        return group == "Years" and bool(re.fullmatch(r"[0-9]{4}", self.name)) and self.rules.get("query") == f"bookmarked:{self.name}"
+
+    @property
     def is_container(self):
         from archivebox.core.smart_folders import CHILDREN_RULES
 

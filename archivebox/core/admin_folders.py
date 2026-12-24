@@ -19,6 +19,7 @@ from archivebox.core.models import Folder, Snapshot
 from archivebox.core.widgets import FolderPicker
 from archivebox.misc.db import preview_query_budget, preview_timed_out
 from archivebox.plugins.discovery import get_snapshot_list_views
+from archivebox.plugins.documentation import get_plugin_documentation
 from archivebox.uuid_compat import compact_uuid
 
 
@@ -333,8 +334,16 @@ class FolderAdmin(admin.ModelAdmin):
             )
             for label, values in saved.items()
         }
+        owner_html = ""
+        if current and current.is_default:
+            plugin = current.plugin
+            owner_html = render_to_string(
+                "core/plugin_owner.html",
+                {"plugin": plugin, "url": get_plugin_documentation(plugin)["docs_url"] if plugin else "", "show_label": True},
+            )
         return JsonResponse(
             {
+                "owner_html": owner_html,
                 "fields": fields,
                 "related_selected": selected,
                 "related_fields": relations,

@@ -1,0 +1,9 @@
+{% load static core_tags %}
+{% if plugin %}
+  {% if show_label %}Provided by plugin:{% endif %}
+  {% if url %}<a href="{{ url }}" target="_blank" rel="noopener noreferrer" class="plugin-owner" aria-label="{{ plugin }}">{% else %}<span class="plugin-owner">{% endif %}
+    <span aria-hidden="true">{% plugin_icon plugin %}</span><span class="plugin-name">{{ plugin }}</span>
+  {% if url %}</a>{% else %}</span>{% endif %}
+{% else %}
+  <span class="plugin-owner" title="ArchiveBox defaults"><img src="{% static 'favicon.ico' %}" width="16" height="16" alt=""><span class="plugin-name">Defaults</span></span>
+{% endif %}

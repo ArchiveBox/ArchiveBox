@@ -113,6 +113,45 @@ def test_email_and_calendar_matches_providers_and_successful_captures(crawl):
 
 
 @pytest.mark.django_db
+def test_smart_folder_ownership(admin_client, admin_user):
+    from archivebox.plugins.discovery import get_plugin_icon
+
+    def owner(folder=None):
+        params = {"folder_id": folder.pk} if folder else {}
+        response = admin_client.get(reverse("admin:core_folder_rules"), params, HTTP_HOST=ADMIN_TEST_HOST)
+        assert response.status_code == 200
+        return response.json()["owner_html"]
+
+    media = Folder.objects.get(name="🗂️ Media Types")
+    for name, plugin in (
+        ("🎥 Videos", "vidgrid"),
+        ("🎵 Music", "musiclist"),
+        ("🎙️ Podcasts", "podcastlist"),
+        ("📄 PDFs", "pdfgrid"),
+        ("📖 Articles", "articlegrid"),
+        ("💬 Social Media", "sociallist"),
+    ):
+        folder = media.children.get(name=name)
+        assert folder.is_default and folder.plugin == plugin
+        html = owner(folder)
+        assert "Provided by plugin:" in html
+        assert f'href="https://plugins.archivebox.io/#{plugin}"' in html
+        assert get_plugin_icon(plugin) in html
+    for name in ("📥 Inbox", "⭐️ Favorites", "🗂️ Media Types", "📰 News", ">1GB", str(timezone.now().year)):
+        folder = Folder.objects.get(name=name)
+        assert folder.is_default and folder.plugin is None
+        assert "Defaults" in owner(folder)
+    videos = media.children.get(name="🎥 Videos")
+    videos.rules = {"viewer": "articlegrid"}
+    videos.save()
+    assert videos.plugin == "vidgrid"
+    videos.delete()
+    replacement = Folder.objects.create(parent=media, name="🎥 Videos", created_by=admin_user, rules={"viewer": "vidgrid"})
+    assert replacement.plugin is None and not replacement.is_default
+    assert owner(replacement) == owner() == ""
+
+
+@pytest.mark.django_db
 def test_media_folders_open_their_viewers(admin_client, crawl):
     media = Folder.objects.get(name="🗂️ Media Types")
     cases = [

@@ -103,6 +103,10 @@ document.addEventListener('DOMContentLoaded', () => {
     let editorVersion = 0;
     async function openFolder(button) {
       const version = ++editorVersion;
+      // The same dialog also handles new folders and moves. Never show
+      // the previous folder's owner while loading the next editor.
+      const owner = dialog.querySelector('#folder-owner');
+      owner.replaceChildren();
       dialog.querySelector('.folder-rule-layout').hidden = true;
       dialog.querySelector('.folder-options').hidden = true;
       dialog.classList.remove('has-rules');
@@ -145,6 +149,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!response.ok) throw new Error('Could not load folder rules.');
         const schema = await response.json();
         if (!dialog.open || version !== editorVersion) return;
+        if (!moving && schema.owner_html) owner.innerHTML = schema.owner_html;
         setupRules(schema, button.dataset.smart === 'true', version);
         folderForm.querySelector('[type=submit]').disabled = false;
       } catch (error) {
