@@ -201,3 +201,48 @@ def test_invitation_is_single_use_and_limited_to_passwordless_members(admin_clie
     assert visitor.login(username="alex", password=password)
     invited.refresh_from_db()
     assert not invited.is_superuser and not invited.is_staff and not invited.get_all_permissions()
+
+
+def test_restricted_keys_intersect_grants_and_ownership(member, admin_user):
+    from archivebox.api.models import APIToken
+    from archivebox.personas.models import Persona
+    from archivebox.tests.conftest import API_TEST_HOST
+
+    own = capture(member, "https://www.djangoproject.com/")
+    other = capture(admin_user, "https://docs.python.org/3/")
+    grant(member, "core.view_snapshot", "core.add_snapshot", "core.change_snapshot", "core.delete_snapshot")
+    key = APIToken.objects.create(created_by=member, restricted=True)
+    client = Client(HTTP_HOST=API_TEST_HOST, HTTP_AUTHORIZATION=f"Bearer {key.token}")
+    base = "/api/v1/core/snapshot"
+    url = f"{base}/{own.pk}"
+    assert client.get(url).status_code == 401
+    member.is_staff = True
+    member.save(update_fields=["is_staff"])
+    assert client.get(url).status_code == 403
+    key.permissions.add(member.user_permissions.get(codename="view_snapshot"))
+    assert client.get(url).json()["id"] == str(own.pk)
+    assert client.get(f"{base}/{other.pk}").status_code == 404
+    listing = client.get(base + "s").json()
+    assert listing["count"] == 1 and listing["items"][0]["id"] == str(own.pk)
+    assert client.delete(url).status_code == 403
+    member.user_permissions.remove(member.user_permissions.get(codename="view_snapshot"))
+    assert client.get(url).status_code == 403
+    key.permissions.set(member.user_permissions.all())
+    Persona.get_or_create_named("Anonymous", defaults={"config": {"PERMISSIONS": "public"}})
+    response = client.post(base + "s", {"url": other.url}, content_type="application/json")
+    assert response.status_code == 200, response.content
+    created = Snapshot.objects.get(pk=response.json()["id"])
+    assert created.pk != other.pk and created.created_by == member
+    assert client.patch(url, {"action": "pause"}, content_type="application/json").status_code == 200
+    assert client.delete(f"{base}/{other.pk}").status_code == 404
+    assert client.delete(url).status_code == 200
+    own.refresh_from_db()
+    assert own.status == Snapshot.DELETING_STATE
+    key.created_by = admin_user
+    key.save()
+    key.permissions.add(Permission.objects.get(content_type__app_label="core", codename="view_snapshot"))
+    assert client.get(f"{base}/{created.pk}").status_code == 404
+    assert client.get(f"{base}/{other.pk}").json()["id"] == str(other.pk)
+    assert client.post("/api/v1/auth/browser_session").status_code == 401
+    assert client.get("/api/v1/machine/machines").status_code == 401
+    assert client.get("/api/v1/core/snapshots/export/jsonl").status_code == 401

@@ -29,9 +29,11 @@ Login | Signup | Approval
 
 **Invitations** · Select active guests with password login disabled in **Users → Create invitation links**. Send each guest their one-time link.
 
-Invite user | Invitation
---- | ---
-[![Invite user](screenshots/permissions/invite-user-mobile.png)](screenshots/permissions/invite-user-desktop.png) | [![Invitation](screenshots/permissions/invitation-mobile.png)](screenshots/permissions/invitation-desktop.png)
+**Restricted API keys** use the permissions shared by the key and its staff owner. View reads owned Snapshots, Add submits URLs, Change controls capture status and Delete queues removal.
+
+Invite user | Invitation | API key
+--- | --- | ---
+[![Invite user](screenshots/permissions/invite-user-mobile.png)](screenshots/permissions/invite-user-desktop.png) | [![Invitation](screenshots/permissions/invitation-mobile.png)](screenshots/permissions/invitation-desktop.png) | [![API key](screenshots/permissions/api-key-mobile.png)](screenshots/permissions/api-key-desktop.png)
 
 <br/>
 
