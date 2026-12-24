@@ -421,5 +421,20 @@
     "source_revision": "964b390d285323d4db015dc2a95900cc97b20cdd",
     "plugin_revision": "2f5c6b08e633cc88e79fd6a2c49f370e563012c4",
     "source_path": "archivebox/templates/core/snapshot.html"
+  },
+  "snapshot-view-dns": {
+    "name": "Snapshot View (dns)",
+    "url": "http://web.archivebox.localhost:5797/web/20261224/arstechnica.com/06b2ced4703b7b988000423ee8e02ad4#dns",
+    "source": "archivebox/templates/core/snapshot.html",
+    "filename": "snapshot-view-dns-mobile.png",
+    "profile": "mobile",
+    "width": 390,
+    "height": 844,
+    "ttfb_ms": 71,
+    "path": "/web/20261224/arstechnica.com/06b2ced4703b7b988000423ee8e02ad4#dns",
+    "captured_at": "2026-12-24T10:01:18.321055+00:00",
+    "source_revision": "32f115ef65ac8e50d3ef9dd0bb8f4da664275451",
+    "plugin_revision": "e0e1035683f747e7b625d62ead39187cbfe7a928",
+    "source_path": "archivebox/templates/core/snapshot.html"
   }
 }
