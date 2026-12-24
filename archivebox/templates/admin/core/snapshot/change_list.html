@@ -4,6 +4,8 @@
 {% if not embedded_changelist %}
 {# Hold the outgoing Library frame without crossfading unrelated titles and thumbnails. #}
 <style>
+  .snapshot-view-progress { width: 100%; height: 4px; accent-color: var(--primary); }
+  .snapshot-view-progress:not(:last-child) { display: none; }
   @view-transition { navigation: auto; }
   ::view-transition-group(root), ::view-transition-old(root), ::view-transition-new(root) { animation: none; }
   /* The captured frame must never receive a click intended for a live link. */
@@ -78,7 +80,7 @@
       link.rel = 'expect';
       // The toolbar is stable before the result stream finishes. Reveal it
       // with the sidebar so its links are immediately usable.
-      link.href = sameSidebar(activation.from.url) ? '#snapshot-library-toolbar-ready' : '#snapshot-library-ready';
+      link.href = {% if cl.defer_viewer %}'#snapshot-library-toolbar-ready'{% else %}sameSidebar(activation.from.url) ? '#snapshot-library-toolbar-ready' : '#snapshot-library-ready'{% endif %};
       link.setAttribute('blocking', 'render');
       document.head.append(link);
     }

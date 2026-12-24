@@ -259,6 +259,49 @@ def _snapshot_chunks(browser, path, host):
 
 
 @pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("folder", [True, False])
+def test_video_view_streams_toolbar_before_manifest_query(client, admin_user, crawl, folder):
+    from archivebox.core.models import ArchiveResult, Folder, Snapshot
+
+    video = Snapshot.objects.create(crawl=crawl, url="https://archive.org/details/BigBuckBunny_328")
+    ArchiveResult.objects.create(snapshot=video, plugin="staticfile", status="succeeded", output_files={"bunny.mp4": {"size": 742012}})
+    params = "view=vidgrid&q=filetype%3Avideo"
+    if folder:
+        videos = Folder.objects.create(name="Saved videos", rules={"viewer": "vidgrid"})
+        params = f"folder={videos.pk}"
+    path = reverse("admin:core_snapshot_changelist")
+    client.force_login(admin_user)
+    browser = AsyncClient()
+    browser.cookies.update(client.cookies)
+    manifests = []
+
+    def record(execute, sql, params, many, context):
+        if "json_each(" in sql or "jsonb_each(" in sql:
+            manifests.append(sql)
+        return execute(sql, params, many, context)
+
+    async def read():
+        response = await browser.request(
+            method="GET",
+            path=path,
+            query_string=params.encode(),
+            headers=[(b"host", ADMIN_TEST_HOST.encode())],
+        )
+        assert response.status_code == 200 and response.streaming and response.is_async
+        stream = aiter(response.streaming_content)
+        first = await anext(stream)
+        assert b'id="snapshot-view-toggle"' in first and b'id="changelist-search"' in first
+        assert not manifests
+        return first + b"".join([chunk async for chunk in stream])
+
+    with connection.execute_wrapper(record):
+        body = async_to_sync(read)()
+    assert manifests
+    assert b"bunny.mp4" in body and b'data-page-count="1"' in body
+    assert b"csrfmiddlewaretoken" in body and b'data-total="1"' in body
+
+
+@pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("grid", [False, True])
 def test_snapshot_stream_preserves_native_rows_selection_and_tag_editors(client, admin_user, crawl, grid):
     from archivebox.core.models import Snapshot, Tag

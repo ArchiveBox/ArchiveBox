@@ -442,6 +442,12 @@ paper = saved("https://arxiv.org/abs/1706.03762", "staticfile", {"Paper.PDF": {"
 video = saved("https://archive.org/details/BigBuckBunny_328", "responses", {"clip": {"mimetype": "video/mp4"}})
 article = saved("https://www.w3.org/", "defuddle", {"content.html": {"size": 1234}, "content.txt": {"size": 500}})
 saved("https://www.npr.org/", "pdf", {"print.pdf": {"size": 2345}})
+Snapshot.objects.filter(pk__in=[song, episode]).update(permissions="public")
+with CaptureQueriesContext(connection) as queries:
+    visible = {folder.name for folder in Folder.tree(public=True)}
+assert {"🎵 Music", "🎙️ Podcasts"} <= visible
+checks = [row["sql"] for row in queries if 'CASE WHEN "core_folder"' in row["sql"] and "jsonb_each" in row["sql"]]
+assert checks and all('AS "snapshot_id" FROM "core_archiveresult"' not in sql for sql in checks), "Public folder checks must only inspect candidate snapshots"
 for kind, expected in (("music", [mix, song]), ("podcast", [mix, feed, episode]), ("paper", [paper]), ("video", [video]), ("article", [article])):
     query = SnapshotSearch(scope, "filetype:" + kind).sql_queryset(ranked=True)
     # A sparse result must not repeat the manifest search for a succession
@@ -449,6 +455,13 @@ for kind, expected in (("music", [mix, song]), ("podcast", [mix, feed, episode])
     with CaptureQueriesContext(connection) as queries:
         assert snapshot_page(query, base_queryset=scope, start=0, size=51) == expected, kind
     assert len(queries) == 1, (kind, len(queries))
+    # The same expression can arrive via a folder, where it is composed with
+    # other predicates and the original search queryset no longer exists.
+    from archivebox.core.smart_folders import RuleQuery
+    stacked = scope.filter(RuleQuery().compile({"query": f"filetype:{kind} AND ~domain:example.org"})).order_by("created_at", "pk")
+    with CaptureQueriesContext(connection) as queries:
+        assert snapshot_page(stacked, base_queryset=scope, start=0, size=51) == expected[::-1]
+    assert len(queries) == 1, (kind, len(queries), "repeated the file search")
     assert snapshot_page(query, base_queryset=scope, start=1, size=1) == expected[1:2]
     bounded = query.filter(pk__in=[paper, episode, song, video, article])
     bounded.query._archivebox_candidate_row = True
@@ -461,6 +474,7 @@ params = {"view": "musiclist", "q": "filetype:music"}
 first = client.get(url, params)
 assert first.status_code == 200, first.status_code
 assert [row.pk for row in first.context_data["cl"].result_list] == [mix]
+assert b'data-pagination-pending' in first.content and b'rel="next"' in first.content
 second = client.get(url, dict(params, p=2), headers={"X-ArchiveBox-Search-Rows": "0", "X-ArchiveBox-Search-Fragment": "rows"})
 assert second.status_code == 200, second.status_code
 assert b'data-snapshot-rows' in second.content and b'id="changelist-form"' not in second.content
@@ -475,6 +489,13 @@ assert page.snapshot_page_key
 assert client.get(url, shortcut).context_data["cl"].snapshot_cached_rows is not None
 more = client.get(url, dict(shortcut, p=2), headers={"X-ArchiveBox-Search-Rows": "0", "X-ArchiveBox-Search-Fragment": "rows"})
 assert [row.pk for row in more.context_data["cl"].result_list] == [song]
+assert b'id="changelist-form"' not in more.content and b'data-total="2"' in more.content
+with CaptureQueriesContext(connection) as queries:
+    scoped = client.get(url, dict(shortcut, domain="open.spotify.com"))
+assert scoped.status_code == 200
+assert not any("COUNT(" in q["sql"].upper() and "jsonb_each" in q["sql"] for q in queries)
+footer = client.get(url, shortcut, headers={"X-ArchiveBox-Search-Fragment": "pagination"})
+assert b'data-total="2"' in footer.content and b'id="changelist-form"' not in footer.content
 music.rules = {"viewer": "musiclist", "query": "domain:open.spotify.com"}
 music.save()
 filtered = client.get(url, shortcut).context_data["cl"]

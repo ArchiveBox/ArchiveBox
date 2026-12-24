@@ -104,19 +104,18 @@ def _stream_ui_response(request, response):
         defer_key = "defer_snapshot_rows"
     elif name == _SNAPSHOT_LIST:
         cl = context.get("cl")
+        viewer = getattr(cl, "defer_viewer", False)
         if (
             not cl
-            # A cached plugin page already contains all its rendered rows.
-            # Keep searches and uncached plugin templates on the normal path.
-            or (cl.query and not (cl.snapshot_view_plugin and cl.snapshot_cached_rows is not None))
+            or (not viewer and cl.query and not (cl.snapshot_view_plugin and cl.snapshot_cached_rows is not None))
             or context.get("search_fragment")
             or cl.formset
             or context.get("embedded_changelist")
             or "tags_inline" not in cl.list_display
-            or not 2 * FIRST_SNAPSHOT_ROWS <= len(cl.result_list) <= cl.list_max_show_all
+            or (not viewer and not 2 * FIRST_SNAPSHOT_ROWS <= len(cl.result_list) <= cl.list_max_show_all)
         ):
             return response
-        defer_key = "defer_snapshot_rows"
+        defer_key = "defer_viewer_form" if viewer else "defer_snapshot_rows"
     elif form is None or form.is_bound or (name == "add.html" and not context.get("can_override_crawl_config")):
         return response
 
@@ -196,6 +195,9 @@ def _stream_ui_response(request, response):
             headers=rendered.headers,
         )
         streamed.headers.pop("Content-Length", None)
+        if defer_key == "defer_viewer_form":
+            # A reverse proxy must forward the toolbar while the query runs.
+            streamed["X-Accel-Buffering"] = "no"
         streamed.cookies = rendered.cookies
         streamed.context_data = rendered.context_data
         streamed._resource_closers.extend(rendered._resource_closers)

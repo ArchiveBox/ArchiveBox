@@ -383,8 +383,11 @@ class Folder(models.Model):
                     summary = snapshot_list_count(matches, first_match=True)
                     witness = summary.get("snapshot_id") if summary else None
                     candidates = [witness, *recent_ids] if witness else recent_ids
-                    # Recheck current permissions even for cached witnesses.
-                    visible = Snapshot.objects.filter(pk__in=candidates).filter(models.Exists(matches.filter(pk=models.OuterRef("pk"))))
+                    # Recheck permissions and membership on just these IDs. A
+                    # nested EXISTS can be flattened into a join against every
+                    # matching manifest, once for each folder in the sidebar.
+                    visible = matches.filter(pk__in=candidates)
+                    visible.query._archivebox_candidate_row = True
                     checks.append(When(pk=members[0].pk, then=models.Exists(visible)))
                 visibility = visibility_for([members[0].pk for _, members in group], checks)
                 for _, members in group:

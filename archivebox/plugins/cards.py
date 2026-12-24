@@ -5,15 +5,7 @@ from mimetypes import guess_file_type
 from urllib.parse import quote
 
 
-def file_references(snapshot, outputs, context):
-    from archivebox.core.templatetags.core_tags import _snapshot_base_url_for_context, _STATIC_URL_SAFE
-
-    # Every file has the same authorized root. Quote the literal path, including
-    # any ? or # saved in a filename, before appending a viewer query.
-    if not outputs:
-        return
-    base = _snapshot_base_url_for_context(context, snapshot).rstrip("/")
-
+def _valid_files(outputs):
     for path, info in outputs.items():
         if not isinstance(info, dict) or not path or path.startswith("/") or ".." in path.split("/") or "\\" in path:
             continue
@@ -23,6 +15,26 @@ def file_references(snapshot, outputs, context):
             continue
         if size < 0 or str(info.get("size")) == "0":
             continue
+        yield path, info, size
+
+
+def file_references(snapshot, outputs, context, *, largest_only=False):
+    from archivebox.core.templatetags.core_tags import _snapshot_base_url_for_context, _STATIC_URL_SAFE
+
+    if not outputs:
+        return
+    files = _valid_files(outputs)
+    if largest_only:
+        # One preview can represent thousands of clips. Choose it before MIME
+        # detection and URL quoting, retaining the stable path tie-break.
+        largest = min(files, key=lambda item: (-item[2], item[0]), default=None)
+        if largest is None:
+            return
+        files = iter((largest,))
+    # Every file has the same authorized root. Quote the literal path, including
+    # any ? or # saved in a filename, before appending a viewer query.
+    base = _snapshot_base_url_for_context(context, snapshot).rstrip("/")
+    for path, info, size in files:
         mime = str(info.get("mimetype") or "").partition(";")[0].lower().strip()
         if mime in ("", "application/octet-stream"):
             mime = guess_file_type(path)[0] or mime

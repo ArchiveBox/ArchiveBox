@@ -7,6 +7,8 @@ from html import escape
 from urllib.parse import urlsplit
 
 from django.contrib import admin, messages
+from django.conf import settings
+from django.core.handlers.asgi import ASGIRequest
 from django.core.exceptions import EmptyResultSet, PermissionDenied, ValidationError
 from django.core.paginator import InvalidPage
 from django.urls import path, re_path, reverse
@@ -30,7 +32,7 @@ from django.contrib.admin.options import ActionLocation
 
 from archivebox.config.common import get_config
 from archivebox.misc.util import htmldecode, urldecode
-from archivebox.misc.paginators import AcceleratedPaginator, field_has_index, indexed_order_field, snapshot_page
+from archivebox.misc.paginators import AcceleratedPaginator, direct_snapshot_page, field_has_index, indexed_order_field, snapshot_page
 from archivebox.misc.logging_util import printable_filesize
 from archivebox.misc.serve_static import serve_static_with_byterange_support
 from archivebox.search.admin import SearchResultsAdminMixin, SearchResultsChangeList, cached_search_rank_page
@@ -70,7 +72,7 @@ from archivebox.core.models import Tag, Snapshot, ArchiveResult, Folder
 from archivebox.core.list_results_util import favicon_results, load_snapshot_list_results, snapshot_favicon_data
 from archivebox.crawls.models import Crawl
 from archivebox.core.admin_timing import timed_admin_view
-from archivebox.core.snapshot_list_cache import read_snapshot_list, save_snapshot_list, snapshot_list_key
+from archivebox.core.snapshot_list_cache import read_snapshot_list, snapshot_list_key
 from archivebox.core.admin_archiveresults import render_archiveresults_list
 from archivebox.progressmonitor.views import progress_endpoint
 from archivebox.core.permissions import (
@@ -498,6 +500,34 @@ class SnapshotChangeList(SearchResultsChangeList):
     def get_results(self, request):
         if getattr(request, "_archivebox_search_filter_only", False):
             return
+        # Django has already validated permissions, the folder and the filters.
+        # A cold media search can touch many manifests before its first match.
+        # Send the real sidebar, viewer switcher and search form first. Keep
+        # POST, numbered pages and partial search responses synchronous.
+        self.defer_viewer = bool(
+            (self.snapshot_view_plugin or direct_snapshot_page(self.queryset))
+            and not self.embedded_changelist
+            and isinstance(request, ASGIRequest)
+            and request.method == "GET"
+            and self.page_num == 1
+            and not (self.is_popup or self.show_all or self.list_editable or settings.DEBUG or settings.CUSTOM_TEMPLATES_ENABLED)
+            and not request.headers.get("X-ArchiveBox-Search-Fragment")
+            and not request.headers.get("X-ArchiveBox-Search-Rows")
+            and (not self.query or getattr(request, "_archivebox_search_complete", False))
+            and (
+                not self.snapshot_view_plugin
+                or self.snapshot_views[self.snapshot_view_plugin]["template"].is_relative_to(BUILTIN_PLUGINS_DIR)
+            ),
+        )
+        if self.defer_viewer:
+            # ModelAdmin builds selection notes before rendering. The form
+            # recomputes its counters with the rows before enabling actions.
+            self.result_list = []
+            self.result_count = self.full_result_count = 0
+            return
+        self.load_snapshot_results(request)
+
+    def load_snapshot_results(self, request):
         from django.db import connections
         from archivebox.progressmonitor.collection import snapshot_list_count
 
@@ -519,12 +549,20 @@ class SnapshotChangeList(SearchResultsChangeList):
             streamed_ids = [compact_uuid(pk) for pk in page[0]]
             self._search_match_count = page[1]
         indexed_count = None
-        # Sorting and paging change presentation, never membership. In particular
-        # a header click must not drop the indexed count for the current scope.
+        # Browser pages request the exact total from the pagination fragment
+        # after rendering. The lookahead suffices for navigation. Preserve the
+        # indexed totals for standalone, non-streaming Django consumers.
+        lazy_count = not self.embedded_changelist and (
+            isinstance(request, ASGIRequest)
+            or self.snapshot_view_plugin
+            or request.headers.get("X-ArchiveBox-Search-Fragment")
+            or direct_snapshot_page(queryset_ids)
+        )
         ignored = {"p", "o", "sidebar", "sidebar_sort", *SIDEBAR_LABEL_PARAMS}
         scope = {key for key, value in request.GET.items() if value and key not in ignored}
+        needs_count = not lazy_count and streamed_ids is None
         if (
-            streamed_ids is None
+            needs_count
             and search_ranks is None
             and not sql_search
             and request.GET.get("domain")
@@ -532,11 +570,11 @@ class SnapshotChangeList(SearchResultsChangeList):
         ):
             # Reuse the exact indexed count to choose the smaller paging scope.
             indexed_count = self.queryset.order_by().values("pk").count()
-        elif streamed_ids is None and scope and scope.issubset(SNAPSHOT_PROVENANCE_SCOPES):
+        elif needs_count and scope and scope.issubset(SNAPSHOT_PROVENANCE_SCOPES):
             # These sidebar predicates reduce to membership in indexed crawl IDs,
             # including importer runs which may reference the same crawl twice.
             indexed_count = self.queryset.order_by().values("pk").count()
-        elif streamed_ids is None and not self.root_queryset.query.where and not self.queryset.query.is_empty():
+        elif needs_count and not self.root_queryset.query.where and not self.queryset.query.is_empty():
             single_related_tag = scope == {"tags__id__exact"} and len(request.GET.getlist("tags__id__exact")) == 1
             if scope == {"tag"} or single_related_tag:
                 from archivebox.core.tag_util import annotate_tag_snapshot_counts
@@ -568,56 +606,35 @@ class SnapshotChangeList(SearchResultsChangeList):
             unedited = (
                 folder.rules == {"viewer": self.snapshot_view_plugin}
                 and not self.query
-                and viewer_query.startswith("filetype:")
                 and set(request.GET) <= {"folder", "folder_label", "p", "o"}
-                and connections[queryset_ids.db].vendor == "postgresql"
             )
         else:
-            unedited = (
-                self.query == viewer_query
-                and getattr(queryset_ids.query, "_archivebox_direct_page", False)
-                and set(request.GET) <= {"view", "q", "p", "o"}
-            )
+            unedited = self.query == viewer_query and set(request.GET) <= {"view", "q", "p", "o"}
         preset = (
             request.method == "GET"
             and self.snapshot_view_plugin
             and unedited
+            and viewer_query.startswith("filetype:")
+            and direct_snapshot_page(queryset_ids)
             and self.snapshot_views[self.snapshot_view_plugin]["template"].is_relative_to(BUILTIN_PLUGINS_DIR)
             and not (pending or sql_search or search_ranks or streamed_ids is not None)
             and request.headers.get("X-ArchiveBox-Search-Rows") in (None, "0")
             and request.headers.get("X-ArchiveBox-Search-Fragment") in (None, "rows")
         )
-        audio_key = None
         if not self.snapshot_view_plugin and not self.query and not self.show_all and not self.is_popup and size <= 100:
             self.snapshot_page_key = snapshot_list_key(request, queryset_ids.db, start, size, self.list_display, query=queryset_ids.query)
         elif preset and not self.show_all and not self.is_popup and size <= 100:
             key = snapshot_list_key(request, queryset_ids.db, size, query=queryset_ids.query, plugin=self.snapshot_view_plugin)
             if key:
                 self.snapshot_page_key = f"{key}:{start}"
-                if viewer_query in ("filetype:music", "filetype:podcast"):
-                    audio_key = key
         cached = read_snapshot_list(self.snapshot_page_key)
 
         def read_page(offset, limit):
-            if audio_key:
-                # The producer scan already sorted all matching snapshots.
-                # Keep a bounded window of IDs so scrolling doesn't repeat
-                # that scan for every page. Only hydrate the requested rows.
-                window = size * 10
-                first = offset // window * window
-                key = f"{audio_key}:ids:{first}"
-                ids = read_snapshot_list(key)
-                if ids is None:
-                    ids = list(queryset_ids[first : first + window + 1])
-                    save_snapshot_list(key, ids)
-                return ids[offset - first : offset - first + limit]
-            if preset:
-                # Folder rules retain the SQL predicate but not the search
-                # queryset's direct-page hint. Avoid repeated manifest scans.
-                return list(queryset_ids[offset : offset + limit])
             if streamed_ids is not None:
                 return streamed_ids[offset : offset + limit]
             if sql_search:
+                if lazy_count:
+                    return snapshot_page(queryset_ids, base_queryset=root_ids, start=offset, size=limit)
                 # Share a single filtered relation between the sorted slice
                 # and its live count. No cached preview IDs enter this query.
                 page = self._indexed_scope_page(queryset_ids, root_ids, offset, limit, None, count_matches=True)
@@ -631,7 +648,7 @@ class SnapshotChangeList(SearchResultsChangeList):
                 # Unlike the default rank, an explicit sort must include late
                 # hits anywhere in the stream. Do not repeat the whole set in
                 # each speculative order-index probe.
-                if not pending and len(search_ranks) >= 512:
+                if not pending and not lazy_count and len(search_ranks) >= 512:
                     page = self._indexed_scope_page(queryset_ids, root_ids, offset, limit, len(search_ranks), count_matches=True)
                     if page is not None:
                         return page
@@ -674,7 +691,7 @@ class SnapshotChangeList(SearchResultsChangeList):
                 # COUNT worker for every growing IN list repeats the search.
                 count = len(search_ranks)
                 self.result_count_exact = False
-            elif not self.result_count_exact:
+            elif not self.result_count_exact and not lazy_count:
                 # On completion, cached IDs can have moved out of scope since
                 # discovery. Count live membership before building page links.
                 count = getattr(self, "_search_match_count", None)
@@ -736,13 +753,13 @@ class SnapshotChangeList(SearchResultsChangeList):
             summary = snapshot_list_count(self.queryset, refresh=False)
             if summary is None and estimate is not None:
                 summary = {"count": estimate}
-        self.pagination_pending = not (self.result_count_exact or pending or preview or request.GET.get("_embedded") == "crawl")
+        self.pagination_pending = not (self.result_count_exact or pending or preview or self.embedded_changelist)
         self.display_result_count = max(observed, summary["count"]) if summary else count
         self.result_count_cached = summary is not None
         self.set_page_links(has_next=len(page_ids) > size)
         previous = request.headers.get("X-ArchiveBox-Search-Rows")
         self.retained_rows = 0
-        if previous and self.query and request.method == "GET" and request.GET.get("_embedded") != "crawl":
+        if previous and (self.query or self.snapshot_view_plugin) and request.method == "GET" and not self.embedded_changelist:
             self.retained_rows, self.row_cursor = search_row_cursor(self.result_list, previous)
         # Always hydrate through the live scoped queryset. A concurrent edit
         # can remove rows between looking up the page and reading its objects.
@@ -1102,7 +1119,10 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
         search_fragment = bool(
             request.method == "GET"
             and not embedded_changelist
-            and request.GET.get("q")
+            and (
+                request.GET.get("q")
+                or (request.GET.get("folder") and request.headers.get("X-ArchiveBox-Search-Fragment") == "rows" and request.GET.get("p"))
+            )
             and request.headers.get("X-ArchiveBox-Search-Rows"),
         )
         # Streamed results replace only #content-main. The live sidebar retains

@@ -243,6 +243,26 @@ def plugin_ui(context, plugin: str, slot: str | None = None):
 
 
 @register.simple_tag(takes_context=True)
+def snapshot_viewer_results(context, cl):
+    """Keep actions, rows and the next link on the same authorized page."""
+    from django.utils.translation import gettext
+
+    # The parent template unwinds its context before ASGI asks for the next
+    # chunk. Preserve the already-issued CSRF token and request-bound forms.
+    values = context.flatten()
+    panel = context.template.engine.get_template("admin/change_list_panel.html#changelist_results")
+
+    def render():
+        cl.load_snapshot_results(values["request"])
+        values["selection_note"] = gettext("0 of %(cnt)s selected") % {"cnt": len(cl.result_list)}
+        return panel.render(template.Context(values))
+
+    if defer := context.get("defer_viewer_form"):
+        return mark_safe(defer(render))
+    return mark_safe(render())
+
+
+@register.simple_tag(takes_context=True)
 def snapshot_list(context, page):
     """Render only the selected mode. Streamed pages supply just the new rows."""
     cl = context["cl"]
@@ -287,8 +307,11 @@ def snapshot_files(context, page, *, filetype=None, order_by="path", per_snapsho
     outputs = snapshot_output_files(page.result_list, filetype=filetype)
     links = snapshot_related_files([obj for obj, files in outputs if files], related.split(","), context) if related else {}
     for snapshot, files in outputs:
-        candidates = sorted(file_references(snapshot, files, context), key=lambda item: item["path"])
-        candidates.sort(key=lambda item: item[key], reverse=order_by.startswith("-"))
+        candidates = list(file_references(snapshot, files, context, largest_only=per_snapshot == 1 and order_by == "-size"))
+        if len(candidates) > 1:
+            candidates.sort(key=lambda item: item["path"])
+            if key != "path" or order_by.startswith("-"):
+                candidates.sort(key=lambda item: item[key], reverse=order_by.startswith("-"))
         if not candidates:
             continue
         extras = {"snapshot": snapshot}
@@ -956,11 +979,13 @@ def snapshot_detail_url(context, snapshot, output=None) -> str:
     """Use the live detail route or the exported index for offline captures."""
     if context.get("STATIC_EXPORT"):
         return _snapshot_url_for_context(context, snapshot, "index.html")
-    url = build_snapshot_detail_url(
-        snapshot,
-        request=context.get("request"),
-        config=context.get("CONFIG"),
-    )
+    # Playlists and threads can repeat the same detail URL many times.
+    # Share the normal list's per-request cache across all their entries.
+    cl = context.get("cl")
+    if getattr(cl, "snapshot_views", None):
+        url = cl.model_admin.get_snapshot_view_url(snapshot)
+    else:
+        url = build_snapshot_detail_url(snapshot, request=context.get("request"), config=context.get("CONFIG"))
     # snapshot_results defers potentially large text outputs. Only a link to a
     # specific result needs its declared path before embed_path falls back to
     # another file in the manifest (e.g. a README instead of the repository).

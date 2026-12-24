@@ -265,6 +265,7 @@ def test_filetype_article_requires_html_and_substantial_text_from_one_successful
 
 def test_filetype_video_matches_video_outputs_across_plugins(crawl, django_assert_num_queries):
     from archivebox.core.list_results_util import snapshot_output_files
+    from archivebox.plugins.cards import file_references
 
     movie = Snapshot.objects.create(crawl=crawl, url="https://media.w3.org/2010/05/bunny/trailer.mp4")
     clip = Snapshot.objects.create(crawl=crawl, url="https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.webm")
@@ -298,6 +299,13 @@ def test_filetype_video_matches_video_outputs_across_plugins(crawl, django_asser
             (movie, {"wget/trailer.MP4": {"size": 120}, "staticfile/copy.mov": {"size": 40}}),
             (other, {}),
         ]
+
+    # A single-card preview must pick the same first playable file as the
+    # complete viewer, including the path tie-break on equal byte sizes.
+    clips = {"z.mp4": {"size": "120"}, "a #1.webm": {"size": 120}, "../outside.mov": {"size": 999}, "empty.mp4": {"size": 0}}
+    preview = list(file_references(movie, clips, {}, largest_only=True))
+    assert preview == sorted(file_references(movie, clips, {}), key=lambda item: (-item["size"], item["path"]))[:1]
+    assert preview[0]["url"].endswith("a%20%231.webm")
 
 
 def test_nested_sql_predicates_keep_membership_across_operand_orders(crawl):

@@ -598,8 +598,9 @@ def snapshot_search_stream_response(
                     raw_sqlite.set_progress_handler(stop_event.is_set, 10_000)
                 if ranked_query is not None and stream_fragments and not ordered_page:
                     # A bookmarked later page is rendered directly from its
-                    # SQL slice. Don't fetch page one as a provisional result.
-                    emit(ranked_query.order_by().values("pk").count())
+                    # SQL slice. The admin footer asks for the total separately.
+                    if public:
+                        emit(ranked_query.order_by().values("pk").count())
                     return
                 if page_query is not None:
                     from archivebox.misc.paginators import iter_snapshot_page
@@ -661,8 +662,10 @@ def snapshot_search_stream_response(
                         progress.mark_first_result("scoped_id_queued")
                     emit(snapshot_id)
                     if ranked_query is not None and len(seen) == page_size + 1:
-                        # Only the scalar total can change after this page.
-                        emit(ranked_query.order_by().values("pk").count())
+                        # A rendered admin page only needs its lookahead.
+                        # Keep the total for consumers of the count stream.
+                        if public or not stream_fragments:
+                            emit(ranked_query.order_by().values("pk").count())
                         break
             except BaseException as err:
                 emit(err)

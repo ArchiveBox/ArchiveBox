@@ -853,9 +853,10 @@ def filetype_predicate(filetype, db):
     if filetype not in ("music", "podcast"):
         return point
 
-    # Audio is sparse. Start at the producer index once, rather than probing
-    # every snapshot for a missing episode. Hydration only needs point reads.
-    indexed = Q(pk__in=results.values("snapshot_id").distinct())
+    # IN already ignores duplicate IDs. DISTINCT forces a full aggregation
+    # even when a folder, domain or tag narrows this to a few snapshots.
+    # A semi-join lets PostgreSQL choose either existing index.
+    indexed = Q(pk__in=results.values("snapshot_id"))
     return Q(_CandidateRowPredicate(indexed, point))
 
 

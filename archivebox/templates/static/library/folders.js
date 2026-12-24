@@ -44,8 +44,12 @@ window.archiveboxLoadPagination = async () => {
   if (!current) return;
   current.removeAttribute('data-pagination-pending');
   const url = location.pathname + location.search;
+  // Let the initial rows paint before competing for an HTTP worker. A new
+  // search may already have replaced this footer while the browser was busy.
+  await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  if (!current.isConnected || location.pathname + location.search !== url) return;
   try {
-    const response = await fetch(url, {headers: {'X-ArchiveBox-Search-Fragment': 'pagination'}});
+    const response = await fetch(url, {headers: {'X-ArchiveBox-Search-Fragment': 'pagination'}, priority: 'low'});
     if (!response.ok || response.redirected) return;
     const template = document.createElement('template');
     template.innerHTML = await response.text();
