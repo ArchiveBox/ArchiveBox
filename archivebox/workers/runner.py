@@ -803,16 +803,18 @@ class CrawlRunner:
         current_event = crawl_start_event or get_current_event()
         if not isinstance(current_event, CrawlStartEvent) and in_handler_context():
             return
+        # Admission already sampled the active tree for the entire batch.
+        # Walking every renderer's page tables again between starts delays
+        # siblings without changing the number of slots granted. Only an
+        # idle tree needs a new baseline, and even that walk can block.
         if not any(not task.done() for task in self.snapshot_tasks.values()):
-            self._memory_baseline = resource_admission.process_tree_memory()
+            self._memory_baseline = await asyncio.to_thread(resource_admission.process_tree_memory)
             self._memory_peak_cost = 0
             self._memory_peak_sample = None
             self._memory_batch_remaining = 0
             self._memory_overlap.clear()
             if self._observed_snapshot_cost is None:
                 self._warmup_snapshot_id = snapshot_id
-        else:
-            await self._observe_snapshot_memory()
         if isinstance(current_event, CrawlStartEvent):
             task = asyncio.create_task(self.run_snapshot(snapshot_id, current_event), context=_runner_task_context())
         else:
