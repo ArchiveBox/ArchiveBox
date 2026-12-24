@@ -1,0 +1,21 @@
+.github/workflows/prepare-release.yml
+  s_70f035f9884125::t_41745a01e6bd2c 28-47,74-76
+.github/workflows/release.yml
+  s_70f035f9884125::t_41745a01e6bd2c 70-78,103
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "c1620c108a51d95846a4bd4eafd9823a91a6e0d3",
+  "prompts": {},
+  "sessions": {
+    "s_70f035f9884125": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a555-d1d7-7282-8757-dc6e8e57b3e1",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
