@@ -1604,7 +1604,8 @@ class CrawlRunner:
                     from archivebox.storage.workers import prepare_rerun
 
                     restore_snapshot(snapshot)
-                    prepare_rerun(snapshot, overwrite=True)
+                    # A selected plugin run cannot replace the whole capture's inventory.
+                    prepare_rerun(snapshot, overwrite=self.requested_plugins is None and not snapshot.config.get("RETRY_PLUGINS"))
                 snapshot.crawl.migrate_legacy_output_dir()
             runtime_chrome_overrides = {}
             if create_outputs and str(base_config.get("CHROME_ISOLATION") or "crawl").lower() == "snapshot":

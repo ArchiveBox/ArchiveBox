@@ -1881,6 +1881,10 @@ assert not File.objects.filter(snapshot=snapshot).exists()
 assert not checkpoint_path(storage, snapshot).exists()
 assert (Snapshot, snapshot.pk) not in retry
 assert preview.read_bytes() == b"first attempt" and index.read_bytes() == before
+# Manual storage uploads must obey the same ownership rules as seal
+# notifications. Neither can let an abandoned folder win the first PUT.
+upload("snapshot", snapshot.pk)
+assert not remote.exists(), "manual upload published an abandoned capture"
 """
     )
     result = run_archivebox_cmd(["manage", "shell", "-c", stale], cwd=nodes[0][0], env=nodes[0][1])
@@ -1959,6 +1963,81 @@ assert (Snapshot, snapshot.pk) not in retry
 """
     )
     result = run_archivebox_cmd(["manage", "shell", "-c", recheck], cwd=nodes[0][0], env=nodes[0][1])
+    assert result.returncode == 0, result.stderr
+
+    # Interrupt publication on one node, then run the same hook on a
+    # different one. The prior catalog includes an object it never sent.
+    takeover = (
+        attempt.replace("/support/", "/download/")
+        + """
+from archivebox.storage.workers import prepare_rerun
+from django.utils import timezone
+from archivebox.storage.backends import restore_snapshot
+prefix = snapshot.output_dir.relative_to(storage.location).as_posix() + "/"
+hook = Process.objects.create(machine=Machine.current(), parent=Process.current(), process_type="hook", status="exited", config_set_id=config_id)
+"""
+    )
+    previous = (
+        takeover
+        + """
+preview.parent.mkdir(parents=True)
+preview.write_bytes(b"first attempt")
+ArchiveResult.objects.create(snapshot=snapshot, plugin="screenshot", process=hook, status="succeeded",
+    output_files={"screenshot.png": {"size": preview.stat().st_size}})
+snapshot.write_index_jsonl()
+assert snapshot.seal()
+assert upload_capture(snapshot, storage, automatic=True)
+File.objects.bulk_create([File(snapshot=snapshot, path=prefix + "screenshot/old.png", size=13)])
+Snapshot.objects.filter(pk=snapshot.pk).update(status="started", retry_at=timezone.now())
+"""
+    )
+    run_archivebox_cmd(["manage", "shell", "-c", previous], cwd=nodes[0][0], env=nodes[0][1], check=True)
+    rerun = (
+        takeover
+        + """
+restore_snapshot(snapshot)
+assert preview.read_bytes() == b"first attempt"
+prepare_rerun(snapshot, overwrite=True)
+start = timezone.now()
+preview.write_bytes(b"new screenshot")
+result = snapshot.archiveresult_set.get(plugin="screenshot")
+result.process = hook
+result.start_ts = start
+result.end_ts = timezone.now()
+result.output_files = {"screenshot.png": {"size": preview.stat().st_size}}
+result.save()
+snapshot.downloaded_at = timezone.now()
+snapshot.save(update_fields=["downloaded_at"])
+snapshot.write_index_jsonl()
+assert snapshot.seal()
+# Another writer can publish an independent result after the local walk.
+(remote / "late.txt").write_text(snapshot.url)
+File.objects.bulk_create([File(snapshot=snapshot, path=prefix + "late.txt", size=len(snapshot.url))])
+rows = File.objects.filter(snapshot=snapshot)
+# A conflicting write prevents the new index and pruning, including
+# during an incremental pass. Successful siblings may finish uploading.
+before = (remote / "index.jsonl").read_bytes()
+conflict = snapshot.output_dir / "extra.txt"
+conflict.write_text(snapshot.url)
+(remote / "extra.txt").write_text("different")
+try:
+    upload_capture(snapshot, storage, automatic=True)
+except FileExistsError:
+    assert (remote / "index.jsonl").read_bytes() == before
+    assert rows.filter(path=prefix + "screenshot/old.png").exists()
+else:
+    raise AssertionError("unexpected overwrite")
+(remote / "extra.txt").unlink()
+assert upload_capture(snapshot, storage, since=timezone.now().timestamp() * 1e9, automatic=True)
+assert (remote / "index.jsonl").read_bytes() == index.read_bytes()
+assert (remote / "screenshot/screenshot.png").read_bytes() == preview.read_bytes()
+entry = rows.get(path=prefix + "screenshot/screenshot.png")
+assert (entry.size, entry.archiveresult_id, entry.process_id) == (14, result.pk, hook.pk)
+assert rows.filter(path=prefix + "late.txt").exists()
+assert not rows.filter(path=prefix + "screenshot/old.png").exists(), "stale row survived takeover"
+"""
+    )
+    result = run_archivebox_cmd(["manage", "shell", "-c", rerun], cwd=nodes[2][0], env=nodes[2][1])
     assert result.returncode == 0, result.stderr
 
     # The first worker still has its crawl setup log after the second

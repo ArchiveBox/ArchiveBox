@@ -164,6 +164,7 @@ def test_index_inputs_wait_for_bulk_publication(snapshot, bucket, settings, tmp_
     with pytest.raises(FileExistsError):
         upload_capture(snapshot, storage)
     assert not (destination / index).exists()
+    assert not File.objects.filter(snapshot=snapshot, path=blocked.relative_to(bucket).as_posix()).exists()
     assert not manifest.exists()
     assert index not in read_checkpoint(checkpoint_path(storage, snapshot))
     with pytest.raises(UploadPending):

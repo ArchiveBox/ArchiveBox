@@ -124,6 +124,35 @@ def test_shared_output_metadata_matches_final_bytes(snapshot, stage):
         assert files.get(path__endswith="/frame_loads.json").size == size
 
 
+def test_local_recapture_replaces_producer_and_drops_vanished_files(snapshot):
+    from archivebox.machine.models import Machine, Process
+    from archivebox.storage.inventory import register_local_snapshot
+
+    title = snapshot.output_dir / "title/title.txt"
+    title.parent.mkdir(parents=True)
+    old = title.with_name("old.txt")
+    old.write_text("old")
+    rows = File.objects.filter(snapshot=snapshot)
+    result = ArchiveResult.objects.create(snapshot=snapshot, plugin="title", status="succeeded")
+    for text in ("first", "later"):
+        hook = Process.objects.create(machine=Machine.current(), process_type="hook", status="exited")
+        title.write_text(text)
+        result.process = hook
+        result.output_files = {"title.txt": {"size": len(text)}}
+        result.save()
+        inventory = snapshot.finalize_output_metadata()
+        snapshot.write_index_jsonl()
+        register_local_snapshot(snapshot, inventory=inventory)
+        entry = rows.get(path__endswith="/title/title.txt")
+        assert entry.process_id == hook.pk
+        assert entry.archiveresult_id == result.pk
+        if text == "first":
+            assert rows.filter(path__endswith="/title/old.txt").exists()
+            old.unlink()
+    assert not rows.filter(path__endswith="/title/old.txt").exists()
+    assert rows.get(path__endswith="/index.jsonl").size == (snapshot.output_dir / "index.jsonl").stat().st_size
+
+
 def test_file_field_uses_existing_archive(snapshot):
     path = snapshot.output_dir / "wget" / "space & café%20.html"
     name = path.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()

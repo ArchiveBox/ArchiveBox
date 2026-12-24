@@ -396,12 +396,20 @@ def register_snapshots(
         raise ValueError("Expected one snapshot and an empty upload catalog")
 
     unattributed = set()
+    previous_owners = {}
 
     def read_catalog():
         # The upload worker already gets producer IDs from the result batch.
         # Don't select another UUID per remote object just to test for NULL.
         if owners is not None:
             for name, size, mime in catalog.values_list("path", "size", "mimetype"):
+                yield name, (size, mime)
+            return
+        if inventory is not None:
+            # Only the final local capture inventory can supersede an old
+            # producer. Imports and remote caches can be incomplete.
+            for name, size, mime, result, process in catalog.values_list("path", "size", "mimetype", "archiveresult_id", "process_id"):
+                previous_owners[name] = (result, process)
                 yield name, (size, mime)
             return
         for name, size, mime, missing_process in catalog.values_list("path", "size", "mimetype", models.Q(process_id__isnull=True)):
@@ -470,6 +478,7 @@ def register_snapshots(
                 processes.update(producers)
             observed = {}
             missing_processes = defaultdict(list)
+            replacements = defaultdict(list)
             for fields in snapshot_files(
                 snapshot,
                 ((r.pk, r.plugin, r.output_files) for r in reports),
@@ -481,6 +490,11 @@ def register_snapshots(
                 processes=producers,
             ):
                 previous = paths.get(fields["path"])
+                prior = previous_owners.pop(fields["path"], None)
+                if prior and fields.get("process_id"):
+                    owner = (fields["archiveresult_id"], fields["process_id"])
+                    if prior != owner:
+                        replacements[owner].append(fields["path"])
                 if fields.get("process_id") and fields["path"] in unattributed:
                     missing_processes[fields["process_id"]].append(fields["path"])
                 if previous is None:
@@ -498,6 +512,22 @@ def register_snapshots(
                     )
             if missing_processes:
                 backfill_file_processes(catalog.filter(snapshot=snapshot), missing_processes)
+            # A rerun can write the same number of bytes from a new process.
+            # Group its files by producer, regardless of metadata changes.
+            for (result, process), names in replacements.items():
+                for batch in batched(names, 500):
+                    catalog.filter(path__in=batch).update(archiveresult_id=result, process_id=process)
+            # A late local write or an unreadable directory can be absent
+            # from the walk. Only retire confirmed missing paths.
+            stale = []
+            for name in previous_owners:
+                if name.startswith(prefix) and valid_name(name):
+                    try:
+                        (CONSTANTS.ARCHIVE_DIR / name).lstat()
+                    except (FileNotFoundError, NotADirectoryError):
+                        stale.append(name)
+            for batch in batched(stale, 500):
+                catalog.filter(path__in=batch).delete()
             if observed and reconcile_result_files(reports, observed=observed, complete="archive_remote" not in settings.STORAGES):
                 ArchiveResult.refresh_snapshot_output_sizes({snapshot.pk})
 

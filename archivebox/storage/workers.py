@@ -149,7 +149,6 @@ def rerun_outputs(snapshot, started, prefix, *, overwrite=False):
     # and wrote an empty index, or Chrome changed a file after its tab hook.
     # A targeted extraction may replace only its successful hook outputs.
     finished = snapshot.downloaded_at.timestamp() if snapshot.downloaded_at else 0
-    overwrite = overwrite and finished >= started
     results = snapshot.archiveresult_set.filter(start_ts__isnull=False, end_ts__isnull=False).order_by("end_ts")
     results = results.filter(status__in=["succeeded", "failed", "noresults"] if overwrite else ["succeeded"])
     outputs = {}
@@ -312,9 +311,21 @@ def active_upload(key):
     return Process.objects.filter(status=Process.StatusChoices.RUNNING, env__STORAGE_UPLOAD=key, retry_at__gt=Now()).exists()
 
 
+def settled_capture(capture):
+    from archivebox.core.models import Snapshot
+
+    # A queued page or an in-flight batch may predate a takeover and a
+    # second seal of this UUID. Match the attempt whose files we walked.
+    eligible = settled(type(capture)).filter(pk=capture.pk)
+    if isinstance(capture, Snapshot):
+        eligible = eligible.filter(fs_version=capture.fs_version, downloaded_at=capture.downloaded_at)
+        if capture.downloaded_at is None:
+            eligible = eligible.filter(modified_at=capture.modified_at)
+    return eligible
+
+
 @contextmanager
 def upload_claim(capture):
-    from archivebox.core.models import Snapshot
     from archivebox.misc.db import notify_storage_upload, sqlite_immediate_transaction_mode
     from django.db import transaction
     from django.db.models.functions import Now
@@ -332,11 +343,7 @@ def upload_claim(capture):
     process = Process.current()
     running = Process.objects.filter(status=Process.StatusChoices.RUNNING)
     owners = running.filter(env__STORAGE_UPLOAD=key)
-    eligible = settled(type(capture)).filter(pk=pk)
-    # A slow copy can leave the rest of a catalog page stale for minutes.
-    # Don't list or move keys for an old layout a peer already retired.
-    if isinstance(capture, Snapshot):
-        eligible = eligible.filter(fs_version=capture.fs_version)
+    eligible = settled_capture(capture)
     with sqlite_immediate_transaction_mode("default"), transaction.atomic():
         if not eligible.select_for_update(no_key=True).exists():
             raise UploadBusy(key)
@@ -446,27 +453,32 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
         root = capture.output_dir
         if not root.is_dir():
             return False
+    checkpoint = checkpoint_path(storage, capture)
+    marker = checkpoint.with_suffix(".rerun")
+    # A second machine's previous scan can predate the takeover. An
+    # overwrite needs the whole tree, including unchanged restored inputs.
+    rerunning = isinstance(capture, Snapshot) and marker.exists()
+    if rerunning:
+        since = 0
     paths = local_outputs(root, Path(storage.location), since=since, previews=previews)
     first = next(paths, None)
     if first is None:
         if not since and not previews:
-            checkpoint_path(storage, capture).unlink(missing_ok=True)
+            checkpoint.unlink(missing_ok=True)
         # An incremental walk with no changes still has a valid prior scan.
         return bool(since)
-    checkpoint = checkpoint_path(storage, capture)
     # A snapshot can contain thousands of keys with the same long prefix.
     # Only the suffix is needed because each checkpoint covers one root.
     prefix = root.relative_to(storage.location).as_posix() + "/"
-    marker = checkpoint.with_suffix(".rerun")
     # Replay can leave a local screenshot or favicon with no upload history.
     # Claiming it on every scan competes with the producer and wakes readers
     # for an upload that never happened. A local rerun can publish on a peer.
     # This check can only decline work. Recheck under the claim before any PUT.
     completed = {} if previews else read_checkpoint(checkpoint)
-    if automatic and not completed and isinstance(capture, Snapshot) and not marker.exists():
+    if not completed and isinstance(capture, Snapshot) and not rerunning:
         if local_upload_results(capture, prefix) == set():
             return False
-        if not (root / CONSTANTS.JSONL_INDEX_FILENAME).is_file():
+        if automatic and not (root / CONSTANTS.JSONL_INDEX_FILENAME).is_file():
             if not File.objects.filter(snapshot=capture, path=prefix + CONSTANTS.JSONL_INDEX_FILENAME).exists():
                 return False
     request = {}
@@ -484,6 +496,7 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
     missing = set(completed) if not since else set()
     catalog = File.objects.using(capture._state.db)
     known = None
+    partial_catalog = False
     owners = {}
     processes = {}
     reruns = {}
@@ -496,6 +509,8 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
     checkpoint_size = len(completed)
     checkpoint_changed = False
     permitted = None
+    overwrite = False
+    peer_index = False
     index = prefix + CONSTANTS.JSONL_INDEX_FILENAME if isinstance(capture, Snapshot) else None
     manifest = None
 
@@ -503,7 +518,10 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
         nonlocal failure, checkpoint_size, checkpoint_changed
         if not jobs and not manifest:
             return
+        if claim.is_set():
+            raise UploadBusy(str(capture.pk))
         replaced = []
+        published = []
         for job in as_completed(jobs):
             name, signature, replacement, relative = jobs.pop(job)
             try:
@@ -514,7 +532,9 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
                     checkpoint_changed = True
                 failure = failure or exc
             else:
-                if known is not None and name in known:
+                if known is not None and name not in known:
+                    published.append((name, signature[2]))
+                elif known is not None:
                     # A conflict must leave the published metadata untouched.
                     # Incremental uploads may only have the catalog, without
                     # the complete set of manifests loaded on a first pass.
@@ -532,15 +552,33 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
                 checkpoint_changed = True
             if len(jobs) <= keep:
                 break
+        # A File is a receipt for verified bytes. Register successful siblings
+        # together before checkpointing, never the proposed batch before PUT.
+        if published:
+            if partial_catalog:
+                # Unchanged conflicts need no manifests. Fetch the producers
+                # only once the previously rejected object actually publishes.
+                register_snapshots([capture], ArchiveResult, File, capture._state.db, known={}, owners=owners, processes=processes)
+            register_files(
+                [file_record(capture.pk, name, name.removeprefix(prefix), size, owners, processes) for name, size in published],
+                File,
+                capture._state.db,
+            )
         if publish and manifest and failure is None:
+            if claim.is_set() or not settled_capture(capture).exists():
+                raise UploadBusy(str(capture.pk))
             name, signature, replacement, source_name = manifest
             try:
                 digest = upload_file(storage, name, signature, existing, replacement, source_name)
-                register_files(
-                    [dict(snapshot_id=capture.pk, archiveresult_id=None, path=name, size=signature[2], mimetype=guess_mimetype(name))],
-                    File,
-                    capture._state.db,
-                )
+                if name in known:
+                    catalog.filter(snapshot=capture, path=name).update(size=signature[2])
+                    replaced.append(name)
+                else:
+                    register_files(
+                        [dict(snapshot_id=capture.pk, archiveresult_id=None, path=name, size=signature[2], mimetype=guess_mimetype(name))],
+                        File,
+                        capture._state.db,
+                    )
             except Exception as exc:
                 failure = exc
             else:
@@ -587,6 +625,9 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
                 not isinstance(prior_signature, list)
                 or prior_signature[:5] != signature
                 or (candidates is not None and len(prior_signature) != 6)
+                # A restart between manifest publication and catalog cleanup
+                # must still finish the same overwrite under its upload claim.
+                or (rerunning and source_name == index)
             ):
                 name = storage_name(source_name)
                 if name != source_name:
@@ -607,12 +648,12 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
     batch_size = UPLOAD_BATCH_SIZE
     for batch in batched(pending_files(), batch_size):
         # A page can take time to drain. A plugin rerun may now hold the lease.
-        if not settled(type(capture)).filter(pk=capture.pk).exists():
+        if not settled_capture(capture).exists():
             finish_uploads()
             return False
         if claim is None:
             claim = stack.enter_context(upload_claim(capture))
-            if automatic and isinstance(capture, Crawl) and crawl_taken_over(capture):
+            if isinstance(capture, Crawl) and crawl_taken_over(capture):
                 return False
             request = read_checkpoint(marker)
             started = request.get("started")
@@ -622,15 +663,27 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
             if known is None:
                 # Check once under the claim, before catalog changes or PUTs.
                 # Explicit migrations, reruns and deletions can run on a peer.
+                # A CLI upload and a local rerun marker grant no ownership
+                # over siblings from an abandoned attempt. A result deletion
+                # after publication may rewrite the index on a peer.
+                permitted = local_upload_results(capture, prefix)
+                peer_index = (
+                    permitted is not None
+                    and started
+                    and not request.get("overwrite")
+                    and started >= (capture.downloaded_at or capture.modified_at).timestamp()
+                    and catalog.filter(snapshot=capture, path=index).exists()
+                )
+                if permitted == set() and not peer_index:
+                    return False
                 if started:
-                    reruns = rerun_outputs(capture, started, prefix, overwrite=request.get("overwrite", False))
-                if automatic and (not started or request.get("overwrite")):
-                    permitted = local_upload_results(capture, prefix)
-                    if permitted == set():
-                        return False
-                # Register outputs before PUTs. A crash, a late file or
-                # another host with no local checkpoint must reconcile that
-                # prefix. Legacy paths may already contain stored aliases.
+                    overwrite = bool(
+                        permitted is None
+                        and request.get("overwrite")
+                        and capture.downloaded_at
+                        and capture.downloaded_at.timestamp() >= started,
+                    )
+                    reruns = rerun_outputs(capture, started, prefix, overwrite=overwrite)
                 known = {}
                 # The root manifest has no hook owner. Checking it alone needs
                 # its live catalog row and remote bytes, even on a full pass,
@@ -642,7 +695,7 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
                 # live metadata without transferring every sibling on each pass.
                 # A short batch exhausted the walk. New paths, new results and
                 # explicit reruns still need the complete inventory and owners.
-                if (resume and index_only) or (
+                partial_catalog = (resume and index_only) or (
                     retry_since is not None
                     and resume
                     and len(batch) < batch_size
@@ -651,14 +704,12 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
                     # inventory. Use the same ctime as the checkpoint walk.
                     and all(signature[4] < retry_since.timestamp() * 1e9 for _, signature, _ in batch)
                     and not ArchiveResult.objects.using(capture._state.db).filter(snapshot=capture, modified_at__gte=retry_since).exists()
-                ):
+                )
+                if partial_catalog:
                     names = [name for name, _, _ in batch]
                     rows = catalog.filter(snapshot=capture, path__in=names).values_list("path", "size", "mimetype")
                     known = {path: (size, mime) for path, size, mime in rows}
-                # The first manifest has no catalog row yet, including on
-                # retries of an otherwise fully inventoried batch.
-                if not known or any(name != index and name not in known for name, _, _ in batch):
-                    known = {}
+                else:
                     registered = register_snapshots(
                         [capture],
                         ArchiveResult,
@@ -670,6 +721,7 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
                     )
                     new = (
                         not completed
+                        and not started
                         and not upgrading
                         and capture.pk not in registered
                         and capture.fs_version == Snapshot._fs_current_version()
@@ -711,29 +763,27 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
             if permitted is not None:
                 # A late writer can publish its own outputs. Never publish
                 # stale siblings left beside them by an abandoned attempt.
-                batch = tuple(item for item in batch if owners.get(item[0].removeprefix(prefix), (None,))[0] in permitted)
+                batch = tuple(
+                    item
+                    for item in batch
+                    if (item[0] == index and peer_index) or owners.get(item[0].removeprefix(prefix), (None,))[0] in permitted
+                )
                 if not batch:
                     continue
-            prior = register_files(
-                [
-                    file_record(capture.pk, name, name.removeprefix(prefix), signature[2], owners, processes)
-                    for name, signature, _ in batch
-                    if name != index and name not in known
-                ],
-                File,
-                capture._state.db,
-            )
-            if not known and capture.pk in prior:
-                new = False
         # Reuse the prefix inventory across batches, including the empty
         # inventory for a first upload.
         if existing is None and hasattr(storage.remote, "existing_outputs"):
             # A short first batch exhausted the walk. With one late file
             # we only need its key and any stored link, even on a retry.
             listing = prefix
-            if not new and len(batch) == 1 and isinstance(storage.remote, ArchiveS3Storage):
+            if not new and not overwrite and len(batch) == 1 and isinstance(storage.remote, ArchiveS3Storage):
                 listing = storage.remote.listing_prefix(prefix, batch[0][0])
             existing = storage.remote.existing_outputs(listing, new=new)
+            # A new UUID needs no alias probe, but the worker can die
+            # between a PUT and its first receipt. Without conditional
+            # creates, check that prefix once before sending any bytes.
+            if new and not storage.remote.if_none_match:
+                existing = storage.remote.existing_outputs(listing)
         if not jobs:
             # An exception while scanning the next page must still drain the
             # outstanding transfers before the Process releases its claim.
@@ -750,7 +800,7 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
             # Publish a new manifest last. Otherwise a catalog scan could
             # register a partial upload after a crash, or a follower could
             # index previews alone while the body is still queued.
-            if name == index and known is not None and name not in known:
+            if name == index and known is not None and (name not in known or replacement):
                 manifest = name, signature, replacement, source_name
                 continue
             pool = _small_s3_uploads if signature[2] <= SMALL_UPLOAD_BYTES and isinstance(storage.remote, ArchiveS3Storage) else _uploads
@@ -768,6 +818,20 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
         for name in missing:
             completed.pop(name, None)
         save_checkpoint(checkpoint, completed)
+    if overwrite and not since and known and CONSTANTS.JSONL_INDEX_FILENAME in completed:
+        # The old worker may have registered files it never uploaded. Only
+        # the winning full capture can retire those rows. Reuse its complete
+        # walk and bucket listing so remote-only and late outputs survive.
+        absent = known.keys() - {storage_name(prefix + relative) for relative in completed}
+        stale = [
+            name
+            for name in absent
+            if name.startswith(prefix) and not (name in existing if existing is not None else storage.remote.exists(name))
+        ]
+        for names in batched(stale, 500):
+            if claim.is_set() or not settled_capture(capture).exists():
+                raise UploadBusy(str(capture.pk))
+            catalog.filter(snapshot=capture, path__in=names).delete()
     if started:
         marker.unlink(missing_ok=True)
     if total and candidates is not None:
