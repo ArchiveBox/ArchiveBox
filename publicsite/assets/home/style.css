@@ -133,7 +133,7 @@ figure {
 }
 .art, .orbit, .library { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain }
 .art { mix-blend-mode: screen; user-select: none; -webkit-user-drag: none }
-.orbit { pointer-events: none; fill: white; stroke: none; filter: drop-shadow(0 0 5px #fff) }
+.orbit { visibility: visible; pointer-events: none; fill: white; stroke: none; filter: drop-shadow(0 0 5px #fff) }
 #top { background: radial-gradient(ellipse 52% 60% at 75% 45%, #14285a80, transparent 83%) }
 #top figure { margin-top: -4.5svh; width: min(49vw,68svh) }
 #top figure::before, #top figure::after {
@@ -142,7 +142,7 @@ figure {
 }
 #top figure::after { left: auto; top: auto; right: 1%; bottom: 3% }
 .reel { display: flex; gap: 8px; position: absolute; top: 102%; align-items: center; cursor: auto }
-.reel button { width: 48px; height: 39px; border-radius: 4px; opacity: .63 }
+.reel button { width: 46px; height: 39px; border-radius: 4px; opacity: .63 }
 .reel button:hover { opacity: 1; transform: translateY(-3px) }
 .reel img { width: 100%; height: 100%; object-fit: contain; padding: 3px; background: #15171c; border-radius: inherit }
 .reel button[aria-pressed=true] { opacity: 1; box-shadow: 0 0 0 1px var(--orange) }
@@ -363,4 +363,26 @@ body::after {
   .abx-header .abx-language summary { font-size: 11px }
   .abx-header .abx-nav a { min-height: 30px }
   .timeline nav a { font-size: 10px }
+}
+
+/* Keep the strip usable on a phone without shrinking the touch targets. */
+@media (max-width: 540px), (max-height: 570px) {
+  .reel { gap: 5px }
+  .reel button { width: min(10.4vw,42px); height: 39px }
+  .reel button:is(:first-child,:last-child) { width: min(7.2vw,30px) }
+}
+@media (max-width: 580px) {
+  .actions { gap: 14px }
+  .actions > a { font-size: clamp(12px,3.5vw,15px) }
+  .actions .key { padding: 1em; gap: .45em }
+  .actions .play { flex-shrink: 0 }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root:not(.playing) { scroll-behavior: auto }
+}
+@media (scripting: none) {
+  .reel,.controls,.switches,#restore { display: none }
+  #snapshots .art { filter: none }
+  #snapshots .error { visibility: hidden }
+  #top .art, #plugins figure::after { animation: none }
 }

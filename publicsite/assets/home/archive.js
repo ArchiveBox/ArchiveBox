@@ -27,6 +27,7 @@
   function setMotion(off) {
     paused = off;
     document.documentElement.classList.toggle('paused', off);
+    document.documentElement.classList.toggle('playing', !off);
     motion.ariaLabel = off ? play : pause;
     motion.title = motion.ariaLabel;
     motion.querySelector('path').setAttribute('d', off ? 'M7 4L20 12L7 20Z' : 'M8 4v16m8-16v16');
@@ -214,8 +215,54 @@
     ctx.globalAlpha = 1;
   }
 
+
   // Native scrolling owns the timeline. Use actual section bounds because a
   // narrow device, large type or short landscape screen can exceed one viewport.
+  // Place light on the actual glass and contact points in each print. The
+  // highlights stay registered while the artwork moves and the window resizes.
+  const highlights = {
+    'globe.webp': [[.273,.17],[.82,.155],[.605,.845]],
+    'forest.webp': [[.255,.381],[.734,.58],[.573,.786]],
+    'floppy.webp': [[.455,.52],[.67,.708],[.18,.827]],
+    'camera.webp': [[.49,.044],[.74,.24]],
+    'book.webp': [[.404,.46],[.32,.636],[.729,.24]],
+    'tape.webp': [[.3,.306],[.76,.24],[.91,.575]],
+    'snapshot.webp': [[.63,.31],[.62,.45],[.397,.555]],
+    'disc.webp': [[.234,.16],[.825,.48],[.314,.866]]
+  };
+  function glint(img) {
+    const points = highlights[img.getAttribute('src').split('/').pop()];
+    if (!points) return;
+    const box = img.getBoundingClientRect();
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (const [i,[x,y]] of points.entries()) {
+      const pulse = Math.max(0, Math.sin(time * .0018 + i * 2.09)) ** 7;
+      if (pulse < .05) continue;
+      ctx.save();
+      ctx.translate(box.x + x*box.width, box.y + y*box.height);
+      ctx.rotate(.22 + pulse*.28);
+      ctx.globalAlpha = pulse * .88;
+      const r = box.width * .053;
+      const light = ctx.createRadialGradient(0,0,0,0,0,r);
+      light.addColorStop(0,'#fffbe2');
+      light.addColorStop(.22,'#ffecb370');
+      light.addColorStop(1,'#ffd4b100');
+      ctx.fillStyle = light;
+      ctx.fillRect(-r,-r,r*2,r*2);
+      for (let j=0; j<4; j++) {
+        ctx.rotate(Math.PI/2);
+        ctx.beginPath();
+        ctx.moveTo(-1.6,0);
+        ctx.lineTo(0,r);
+        ctx.lineTo(1.6,0);
+        ctx.fillStyle = '#fffdf0ca';
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+    ctx.restore();
+  }
   function draw(now) {
     request = null;
     // Limit the idle film grain to cinema cadence on high refresh rate displays.
@@ -262,6 +309,7 @@
     }
     if (painted || cloud.length) render?.(cloud);
     painted = !!cloud.length;
+    if (!paused && !transition && art[current] && (current !== 1 || !snapshots.classList.contains("lost")) && !painted) glint(art[current]);
     if (pointer && !transition && !idle) magnify(pointer);
     if (!paused && !idle) schedule();
   }

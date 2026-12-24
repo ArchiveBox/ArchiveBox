@@ -74,10 +74,12 @@
           <circle r=".5"><animateMotion dur="6s" repeatCount="indefinite"><mpath href="#ring"/></animateMotion></circle>
           <circle r=".32"><animateMotion dur="4.7s" repeatCount="indefinite"><mpath href="#ring"/></animateMotion></circle>
         </svg>
-        <div class="reel" role="group" aria-label="Artwork">
+        <div class="reel" dir="ltr" role="group" aria-label="Artwork">
           <button aria-label="Previous artwork"><svg class="prev"><use href="#arrow"/></svg></button>
           <button aria-pressed="true"><img src="./assets/home/globe.webp" alt="The web"></button>
+          <button aria-pressed="false"><img src="./assets/home/forest.webp" alt="A miniature forest inside a transparent computer"></button>
           <button aria-pressed="false"><img src="./assets/home/book.webp" alt="Web pages"></button>
+          <button aria-pressed="false"><img src="./assets/home/floppy.webp" alt="A poppy rooted in the circuits of a floppy disk"></button>
           <button aria-pressed="false"><img src="./assets/home/camera.webp" alt="Photos"></button>
           <button aria-pressed="false"><img src="./assets/home/tape.webp" alt="Video"></button>
           <button aria-label="Next artwork"><svg><use href="#arrow"/></svg></button>
@@ -92,7 +94,7 @@
       </figure>
       <div class="copy">
         <div class="label"><i class="stripes"></i>Snapshots</div>
-        <h2>That page<br>is <em>gone</em><b>.</b></h2>
+        <h2>That page <br>is <em>gone</em><b>.</b></h2>
         <h2 class="restored">Still<br><em>here</em><b>.</b></h2>
         <button id="restore" class="key" aria-pressed="false">
           <svg viewBox="0 0 24 24"><path d="M3 4v6h6M3 10a9 9 0 1 1 2 8M12 7v6l3 2"/></svg>
@@ -104,7 +106,7 @@
     <section id="plugins">
       <div class="copy">
         <div class="label"><i class="stripes"></i>Capture plugins</div>
-        <h2><em>Any</em> link.<br>Any format<b>.</b></h2>
+        <h2><em>any</em> link. <br>Any format<b>.</b></h2>
 
         <div class="keys">
           <a href="./screenshots/snapshot-view-singlefile-desktop.png" data-plugin="SingleFile"><img src="./assets/plugins/singlefile.png" alt="SingleFile">HTML</a>
@@ -164,7 +166,7 @@
     </section>
 
     <section id="get-archivebox">
-      <img src="./assets/home/library.webp" class="library" alt="An arch of books rising from a field of poppies at sunset.">
+      <img src="./assets/home/library.webp" class="library" loading="lazy" alt="An arch of books rising from a field of poppies at sunset.">
       <div class="copy">
         <div class="label"><i class="stripes"></i>Get ArchiveBox</div>
         <h2>Start your<br><em>library</em><b>.</b></h2>

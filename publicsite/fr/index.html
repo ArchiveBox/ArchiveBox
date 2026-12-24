@@ -95,10 +95,12 @@
           <circle r=".5"><animateMotion dur="6s" repeatCount="indefinite"><mpath href="#ring"/></animateMotion></circle>
           <circle r=".32"><animateMotion dur="4.7s" repeatCount="indefinite"><mpath href="#ring"/></animateMotion></circle>
         </svg>
-        <div class="reel" role="group" aria-label="Illustrations">
+        <div class="reel" dir="ltr" role="group" aria-label="Illustrations">
           <button aria-label="Illustration précédente"><svg class="prev"><use href="#arrow"/></svg></button>
           <button aria-pressed="true"><img src="../assets/home/globe.webp" alt="Le Web"></button>
+          <button aria-pressed="false"><img src="../assets/home/forest.webp" alt="Une forêt miniature dans un ordinateur transparent"></button>
           <button aria-pressed="false"><img src="../assets/home/book.webp" alt="Pages Web"></button>
+          <button aria-pressed="false"><img src="../assets/home/floppy.webp" alt="Un coquelicot enraciné dans les circuits d’une disquette"></button>
           <button aria-pressed="false"><img src="../assets/home/camera.webp" alt="Photos"></button>
           <button aria-pressed="false"><img src="../assets/home/tape.webp" alt="Vidéo"></button>
           <button aria-label="Illustration suivante"><svg><use href="#arrow"/></svg></button>
@@ -131,7 +133,7 @@
           <a href="../screenshots/snapshot-view-singlefile-desktop.png" data-plugin="SingleFile"><img src="../assets/plugins/singlefile.png" alt="SingleFile">HTML</a>
           <a href="../screenshots/snapshot-view-pdf-desktop.png" data-plugin="Chrome PDF"><img src="../assets/plugins/chrome.svg" alt="Chrome">PDF</a>
           <a href="../screenshots/snapshot-view-ytdlp-desktop.png" data-plugin="yt-dlp"><img src="../assets/plugins/youtube.svg" alt="yt-dlp">MP4</a>
-          <a href="../screenshots/snapshot-view-screenshot-desktop.png" data-plugin="Screenshot"><svg viewBox="0 0 24 24"><path d="M2 6h5l2-3h6l2 3h5v14H2z"/><circle cx="12" cy="13" r="4"/></svg>PNG</a>
+          <a href="../screenshots/snapshot-view-screenshot-desktop.png" data-plugin="Capture d’écran"><svg viewBox="0 0 24 24"><path d="M2 6h5l2-3h6l2 3h5v14H2z"/><circle cx="12" cy="13" r="4"/></svg>PNG</a>
           <a href="../screenshots/snapshot-view-git-desktop.png" data-plugin="Git"><img src="../assets/plugins/github.svg" alt="GitHub">Git</a>
         </div>
         <a class="more" href="./configuration/">Tous les plugins <svg><use href="#external"/></svg></a>
@@ -169,7 +171,7 @@
         <button aria-pressed="false" data-screen="public-snapshot-list" data-phone="snapshot-admin-detail">NASA</button>
         <button aria-pressed="false" data-video="archivebox">▶ ArchiveBox</button>
         <button aria-pressed="false" data-video="plugins">▶ Plugins</button>
-        <button aria-pressed="false" data-video="evidence">▶ Evidence</button>
+        <button aria-pressed="false" data-video="evidence">▶ Preuves</button>
       </div>
       <a class="more" href="../screenshots/">Voir les captures d’écran <svg><use href="#external"/></svg></a>
       <ul aria-label="Outils et intégrations" class="plugin-stack integration-stack">
@@ -185,7 +187,7 @@
     </section>
 
     <section id="get-archivebox">
-      <img src="../assets/home/library.webp" class="library" alt="Une arche de livres s’élève au milieu d’un champ de coquelicots au coucher du soleil.">
+      <img src="../assets/home/library.webp" class="library" loading="lazy" alt="Une arche de livres s’élève au milieu d’un champ de coquelicots au coucher du soleil.">
       <div class="copy">
         <div class="label"><i class="stripes"></i>Obtenir ArchiveBox</div>
         <h2>Créez votre<br><em>bibliothèque</em><b>.</b></h2>
@@ -214,7 +216,7 @@
     </div>
   </div>
 
-  <dialog id="preview" data-previous="Previous plugin" data-next="Next plugin" aria-labelledby="caption">
+  <dialog id="preview" data-previous="Plugin précédent" data-next="Plugin suivant" aria-labelledby="caption">
     <div class="bar"><strong id="caption"></strong><button aria-label="Fermer"><svg><use href="#close"/></svg></button></div>
     <a><img alt=""></a>
   </dialog>
