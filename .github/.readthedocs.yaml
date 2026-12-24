@@ -11,7 +11,7 @@ build:
   jobs:
     post_build:
       - uv run --no-project python .github/scripts/docs_search.py
-  os: ubuntu-22.04
+  os: ubuntu-24.04
   tools:
     python: "3.12"
     #nodejs: "20"     # not needed unless we need the full archivebox to run while building docs for some reason
@@ -26,4 +26,6 @@ formats:
 # https://docs.readthedocs.io/en/stable/guides/reproducible-builds.html
 python:
   install:
-    - requirements: docs/requirements.txt
+    - method: uv
+      command: pip
+      requirements: docs/requirements.txt
