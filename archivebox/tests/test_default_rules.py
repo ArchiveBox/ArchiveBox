@@ -30,6 +30,7 @@ def test_initial_rules_survive_reinitialization(initialized_archive):
         "from importlib import import_module; "
         "fixture = import_module('archivebox.api.migrations.0010_tag_blocked_snapshots'); "
         "Rule.objects.filter(pk=fixture.PK).delete(); "
+        "Rule.objects.filter(name__startswith='🏷️ Tag-captcha').delete(); "
         "Rule.objects.filter(signal='PERIODIC', name='↻ Auto-retry-failed-snapshots').update(name='Retry articles', enabled=False); "
         "Rule.objects.create(name=fixture.NAME, enabled=False, signal='UPDATE', ref=fixture.DEFAULTS['ref'], "
         "actions=[dict(type='add_tags', add_tags='custom')]); "
@@ -67,6 +68,8 @@ def test_snapshot_rules(initialized_archive):
     from archivebox.personas.models import Persona
 
     admin_user = get_user_model().objects.create_superuser(username="collector", password="testpassword")
+    from archivebox.plugins.discovery import get_plugin_apps
+    outcomes = {"captcha", "captcha-solved", "captcha-failed"} if "twocaptcha" in get_plugin_apps() else set()
     assert set(Rule.objects.values_list("signal", flat=True)) == {"PERIODIC", "CAPTURE_COMPLETED", "TAGGED", "BEFORE_QUEUE"}
     assert "~modified_at__past_days:2" in Rule.objects.get(name="🛑 Stalled-snapshot-cleanup", signal="PERIODIC").query
     assert "~modified_at__past_days:4" in Rule.objects.get(name="↻ Auto-retry-failed-snapshots", signal="PERIODIC").query
@@ -105,7 +108,8 @@ def test_snapshot_rules(initialized_archive):
     writing.output_dir.mkdir(parents=True, exist_ok=True)
     (writing.output_dir / "index.jsonl").touch()
     failed = saved("https://www.djangoproject.com/")
-    Snapshot.objects.filter(pk=failed.pk).update(notes="Save the release notes")
+    failed.add_tag_ids([Tag.get_or_create_by_name(tag)[0].pk for tag in outcomes])
+    Snapshot.objects.filter(pk=failed.pk).update(notes="Save the release notes", modified_at=old)
     partial = saved("https://github.com/ArchiveBox/ArchiveBox")
     fresh = saved("https://archivebox.io/")
     for item in (failed, partial, fresh):
@@ -170,7 +174,7 @@ def test_snapshot_rules(initialized_archive):
     assert (retry_rule.pk, failed.pk) in seen
     assert set(retry.snapshot_set.get().tags.values_list("name", flat=True)) == {"retry", "retries=1", "research"}
     repeated = retry.snapshot_set.get()
-    assert set(failed.tags.values_list("name", flat=True)) == {"research", f"retried={timezone.localdate(repeated.created_at)}"}
+    assert set(failed.tags.values_list("name", flat=True)) == {*outcomes, "research", f"retried={timezone.localdate(repeated.created_at)}"}
     # A fresh runner has no in-memory delivery history. The search must
     # exclude the marked source before a second Python action is launched.
     actions = Process.objects.filter(worker_type="rule", env__ARCHIVEBOX_RULE_ID=str(retry_rule.pk))
@@ -494,7 +498,11 @@ def test_blocked_snapshots(initialized_archive):
             )
         assert snapshot.seal()
         tags = set(snapshot.tags.values_list("name", flat=True))
-        assert tags == ({"blocked", "research"} if expected else {"research"}), (url, tags)
+        from archivebox.plugins.discovery import get_plugin_apps
+        expected_tags = {"blocked", "research"} if expected else {"research"}
+        if "twocaptcha" in get_plugin_apps() and plugin == "twocaptcha" and output == "1 captcha solved":
+            expected_tags.update({"captcha", "captcha-solved"})
+        assert tags == expected_tags, (url, tags)
         return snapshot
 
     # A different hook from the same plugin cannot classify the main page.

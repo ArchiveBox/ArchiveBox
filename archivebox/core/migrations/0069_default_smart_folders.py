@@ -42,6 +42,8 @@ EMAIL_AND_CALENDAR = {
 
 
 def create_default_folders(apps, schema_editor):
+    from archivebox.plugins.discovery import get_plugin_apps
+
     alias = schema_editor.connection.alias
     Folder = apps.get_model("core", "Folder")
     folders = Folder.objects.using(alias)
@@ -86,26 +88,38 @@ def create_default_folders(apps, schema_editor):
             ],
         )
 
+    # Read the original plugin fixtures here, before 0070 checks for missing
+    # children. Re-seeding them in a later migration would undo deletions.
+    viewers = [
+        # The viewer supplies its own filetype filter. Saving a second
+        # query here would keep filtering by the old type after a switch.
+        ("🎥 Videos", {"viewer": "vidgrid"}),
+        ("🎵 Music", {"viewer": "musiclist"}),
+        ("🎙️ Podcasts", {"viewer": "podcastlist"}),
+        ("📄 PDFs", {"viewer": "pdfgrid"}),
+        ("📖 Articles", {"viewer": "articlegrid"}),
+        (
+            "💬 Social Media",
+            viewer_rules(
+                "sociallist",
+                domains(SOCIAL) + " OR plugins:forumdl OR plugins:telegram OR plugins:whatsapp OR plugins:pinterest OR plugins:gallerydl",
+            ),
+        ),
+    ]
+
+    # Earlier bundles and collections with an unavailable viewer still
+    # need the fallback search. Never let a separate plugin occupy its slot.
+    apps = get_plugin_apps()
+    for i, (_, rules) in enumerate(viewers):
+        if row := getattr(apps.get(rules["viewer"]), "MEDIA_FOLDER", None):
+            viewers[i] = (row["name"], row["rules"])
+
     group(
         "🗂️ Media Types",
         2,
         [
             ("📰 News", {"query": f"domain:news,journal,times OR plugins:readability OR {domains(NEWS)}"}),
-            # The viewer supplies its own filetype filter. Saving a second
-            # query here would keep filtering by the old type after a switch.
-            ("🎥 Videos", {"viewer": "vidgrid"}),
-            ("🎵 Music", {"viewer": "musiclist"}),
-            ("🎙️ Podcasts", {"viewer": "podcastlist"}),
-            ("📄 PDFs", {"viewer": "pdfgrid"}),
-            ("📖 Articles", {"viewer": "articlegrid"}),
-            (
-                "💬 Social Media",
-                viewer_rules(
-                    "sociallist",
-                    domains(SOCIAL)
-                    + " OR plugins:forumdl OR plugins:telegram OR plugins:whatsapp OR plugins:pinterest OR plugins:gallerydl",
-                ),
-            ),
+            *viewers,
             ("✉️ Email & Calendar", EMAIL_AND_CALENDAR),
             (
                 "👾 Developer",

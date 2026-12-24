@@ -17,7 +17,7 @@ from signal_webhooks.utils import model_from_reference
 from archivebox.core.admin_site import archivebox_admin
 from archivebox.core.models import Folder, Tag
 from archivebox.core.widgets import TagEditorWidget
-from archivebox.plugins.discovery import get_plugin_catalog
+from archivebox.plugins.discovery import get_plugin_catalog, get_rule_plugins
 
 from . import rule_runs
 from .models import Rule
@@ -58,6 +58,8 @@ def webhook_data(hook, tag_names=None):
     return {
         "id": str(hook.pk),
         "name": hook.name,
+        # A rename keeps the original owner. A copy gets its own UUID.
+        "plugin": get_rule_plugins().get(hook.pk),
         "ref": hook.ref,
         "signal": hook.signal,
         "updated": hook.updated.isoformat(),

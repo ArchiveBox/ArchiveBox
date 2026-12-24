@@ -153,7 +153,7 @@
     const term = $("search").value.toLowerCase();
     const visible = hooks.filter(
       (h) =>
-        h.name.toLowerCase().includes(term) &&
+        `${h.name} ${h.plugin || ""}`.toLowerCase().includes(term) &&
         ($("filter").value === "all" ||
           h.actions.some((a) => a.type === "http_request")),
     );
@@ -177,7 +177,7 @@
             : tag || relationship
               ? icons("plus") + esc(tag || relationship.name)
               : ""
-        }</span></td><td class="event-cell">${esc(e.label)}</td><td class="delivery-column delivery">${
+        }${h.plugin ? `<span class="badge" title="Plugin">${esc(h.plugin)}</span>` : ""}</span></td><td class="event-cell">${esc(e.label)}</td><td class="delivery-column delivery">${
           h.actions.length
         } action${h.actions.length === 1 ? "" : "s"}${
           h.actions.some((a) => a.type === "http_request") ? " · HTTP" : ""

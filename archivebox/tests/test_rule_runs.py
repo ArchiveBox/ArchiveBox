@@ -72,6 +72,71 @@ def wait_for_run(client, pk, expected="completed", timeout=45):
         time.sleep(0.1)
 
 
+def test_plugin_rule_ownership(editor):
+    from archivebox.plugins.discovery import get_plugin_apps
+
+    apps = get_plugin_apps()
+    rule = Rule.objects.get(name="🚫 Exclude-GitHub-comparisons")
+    name = rule.name
+    rule.name = "Omit comparisons"
+    rule.enabled = False
+    rule.save()
+    custom = Rule.objects.create(name=name, ref=rule.ref, signal=rule.signal, actions=rule.actions)
+    response = editor.get(BASE + "data/", HTTP_HOST=HOST)
+    assert response.status_code == 200
+    owners = {row["id"]: row["plugin"] for row in response.json()["hooks"]}
+    assert owners[str(custom.pk)] is None
+    assert owners[str(rule.pk)] == ("github" if "github" in apps else None)
+    assert sorted(owner for owner in owners.values() if owner) == sorted(
+        plugin for plugin in ("github", "github", "papersdl", "papersdl", "twocaptcha", "twocaptcha", "twocaptcha") if plugin in apps
+    )
+
+
+def test_capture_outcomes_and_manual_retry(editor):
+    from archivebox.machine.models import Machine, Process
+    from archivebox.plugins.discovery import get_plugin_apps
+
+    # A collection can still be using a bundle that predates the rules.
+    installed = "twocaptcha" in get_plugin_apps()
+    assert Rule.objects.filter(name__startswith="🏷️ Tag-captcha").count() == (3 if installed else 0)
+
+    def capture(output, stdout="", stderr="", *, expected=()):
+        crawl = Crawl.objects.create(urls="https://openreview.net/", tags_str="research")
+        snapshot = Snapshot.objects.create(crawl=crawl, url=crawl.urls)
+        process = Process.objects.create(machine=Machine.current(), stdout=stdout, stderr=stderr)
+        ArchiveResult.objects.create(
+            snapshot=snapshot,
+            plugin="twocaptcha",
+            hook_name="on_Snapshot__14_twocaptcha.daemon.bg",
+            process=process,
+            output_str=output,
+            status="failed",
+        )
+        assert snapshot.seal()
+        assert set(snapshot.tags.values_list("name", flat=True)) == {"research"}.union(expected if installed else ())
+        return snapshot
+
+    for error in ("HTTP 503: document request failed", "Target closed", "Navigation timed out", "net::ERR_HTTP_RESPONSE_CODE_FAILURE"):
+        capture(error, "0 captchas detected", error)
+    capture("0 captchas solved", "1 captcha detected", expected={"captcha"})
+    capture("2Captcha extension failed: HTTP 403", expected={"captcha"})
+    failed = {"captcha", "captcha-failed"}
+    targeted = capture("2Captcha extension failed: ERROR_CAPTCHA_UNSOLVABLE", expected=failed)
+    assert targeted.schedule_plugin_run(["title"])
+    assert set(targeted.tags.values_list("name", flat=True)) == {"research"}.union(failed if installed else ())
+    assert targeted.schedule_plugin_run(["twocaptcha"])
+    assert set(targeted.tags.values_list("name", flat=True)) == {"research"}
+    capture("", stderr="ERROR: Error: 2Captcha extension failed: ERROR_TASK_TIMEOUT", expected=failed)
+    mixed = capture(
+        "",
+        "1 captcha detected\n2 captchas solved",
+        "ERROR: Error: 2Captcha extension failed: ERROR_ZERO_BALANCE",
+        expected=failed | {"captcha-solved"},
+    )
+    assert mixed.retry_failed_archiveresults() == 1
+    assert set(mixed.tags.values_list("name", flat=True)) == {"research"}
+
+
 def test_preview_backfill_and_future_captures(editor, captures):
     hooks = editor.get(BASE + "data/", HTTP_HOST=HOST).json()["hooks"]
     hook = next(h for h in hooks if "Tag-blocked-snapshots" in h["name"])

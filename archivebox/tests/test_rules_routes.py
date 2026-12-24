@@ -131,7 +131,9 @@ def test_rule_rename_preserves_existing_rule_and_permission(admin_user):
     finally:
         # Restore the current schema before using the live Rule model. The
         # rename's SQL above must still be checked at exactly migration 0007.
-        call_command("migrate", "api", stdout=StringIO())
+        # Reversing api also uninstalls dependent plugin migrations. Leaving
+        # those pending would put the next request into maintenance mode.
+        call_command("migrate", stdout=StringIO())
     rule = Rule.objects.get(pk=existing_rule.pk)
     assert (rule.name, rule.ref, rule.endpoint, rule.created_by_id, rule.enabled) == (
         existing_rule.name,
@@ -141,7 +143,7 @@ def test_rule_rename_preserves_existing_rule_and_permission(admin_user):
         False,
     )
     assert admin_user.rule_set.get(pk=existing_rule.pk) == rule
-    assert set(Rule.objects.exclude(pk=existing_rule.pk).values_list("name", flat=True)) == {
+    expected = {
         "🛑 Stalled-snapshot-cleanup",
         "↻ Auto-retry-failed-snapshots",
         "🏷️ Tag-blocked-snapshots",
@@ -153,6 +155,11 @@ def test_rule_rename_preserves_existing_rule_and_permission(admin_user):
         "🚫 Exclude-citation-redirects",
         "🚫 Exclude-Google-Scholar-lookups",
     }
+    from archivebox.plugins.discovery import get_plugin_apps
+
+    if "twocaptcha" in get_plugin_apps():
+        expected.update({"🏷️ Tag-captcha-snapshots", "🏷️ Tag-captcha-solved-snapshots", "🏷️ Tag-captcha-failed-snapshots"})
+    assert set(Rule.objects.exclude(pk=existing_rule.pk).values_list("name", flat=True)) == expected
     permission.refresh_from_db()
     assert permission.codename == "view_rule"
     assert permission.content_type.model == "rule"

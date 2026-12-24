@@ -21,10 +21,16 @@ RULES = {
 
 
 def create_rules(apps, schema_editor, *, reverse=False):
+    from archivebox.plugins.discovery import get_plugin_apps
+
     # Apply once to every collection. Only insert missing rules here, since
     # recreating them at startup would undo the owner's discovery settings.
     rules = apps.get_model("api", "Rule").objects.using(schema_editor.connection.alias)
-    for label, pattern in RULES.items():
+    # Keep the original insert point so existing collections never regain a
+    # deleted rule. Old bundles still need their frozen definitions above.
+    exclusions = {key: value for app in get_plugin_apps().values() for key, value in getattr(app, "EXCLUSIONS", {}).items()}
+    for label, fallback in RULES.items():
+        pattern = exclusions.get(label, fallback)
         name = f"🚫 Exclude-{label}"
         pk = uuid5(NAMESPACE_URL, f"https://archivebox.io/admin/rules/{name}")
         defaults = dict(

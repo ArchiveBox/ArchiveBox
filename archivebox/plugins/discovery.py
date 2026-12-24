@@ -396,6 +396,13 @@ def get_plugin_apps() -> dict[str, ModuleType]:
     return {name: app for name in get_plugin_catalog() if (app := get_plugin_app(name)) is not None}
 
 
+@lru_cache(maxsize=1)
+def get_rule_plugins():
+    # Index the original fixture IDs once. The editor also uses this mapping
+    # after a rename, when the current name no longer identifies the plugin.
+    return {pk: name for name, app in get_plugin_apps().items() for pk in getattr(app, "RULE_IDS", ())}
+
+
 def get_snapshot_detail_cards(request, snapshot):
     """Collect non-file snapshot cards from installed application plugins."""
     from urllib.parse import urlsplit

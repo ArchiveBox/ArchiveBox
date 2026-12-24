@@ -1717,6 +1717,26 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             retry_at=when or timezone.now(),
         )
 
+    def retry_tag_ids(self, explicit, plugins=None):
+        from archivebox.plugins.discovery import get_plugin_apps
+
+        # Each capture owns its outcomes. Respect explicit crawl tags and
+        # leave classifications alone when rerunning an unrelated plugin.
+        names = {
+            tag.casefold()
+            for plugin, app in get_plugin_apps().items()
+            if plugins is None or plugin in plugins
+            for tag in getattr(app, "RETRY_TAGS", ())
+        }
+        names.difference_update(tag.casefold() for tag in explicit)
+        if not names:
+            return []
+        return [pk for pk, name in self.tags.values_list("pk", "name") if name.casefold() in names]
+
+    def clear_retry_tags(self, plugins=None):
+        if ids := self.retry_tag_ids(self.crawl.parse_tag_names(self.crawl.tags_str or ""), plugins):
+            self.remove_tag_ids(ids)
+
     def schedule_plugin_run(self, plugins: Iterable[str], *, when=None) -> bool:
         """Persist one snapshot-scoped plugin request until abx-dl completes it."""
         plugin_names = sorted({name.strip() for name in plugins if name.strip()})
@@ -1751,6 +1771,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
 
         self.refresh_from_db()
         if self.crawl_id:
+            self.clear_retry_tags(plugin_names)
             crawl_status = crawl.StatusChoices.STARTED if crawl.status == crawl.StatusChoices.STARTED else crawl.StatusChoices.QUEUED
             crawl.update_and_requeue(status=crawl_status, retry_at=retry_at)
         return True
@@ -3470,7 +3491,10 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             # A pending extract --plugins must not narrow a full overwrite.
             if "RETRY_PLUGINS" in self.config:
                 updates["config"] = {key: value for key, value in self.config.items() if key != "RETRY_PLUGINS"}
-        return int(self.update_and_requeue(**updates))
+        updated = self.update_and_requeue(**updates)
+        if updated and overwrite:
+            self.clear_retry_tags()
+        return int(updated)
 
     @admin.display(description="Tags")
     def tags_str(self) -> str | None:
