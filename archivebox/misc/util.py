@@ -157,17 +157,21 @@ def _is_public_host(host: str) -> bool:
         return False
 
 
-_batch_hosts: ContextVar[dict[str, bool]] = ContextVar("archivebox.batch_hosts", default={})
+_batch_hosts: ContextVar[dict[str, bool] | None] = ContextVar("archivebox.batch_hosts", default=None)
 
 
 @contextmanager
-def resolve_public_targets(urls: Iterable[str]):
-    """Resolve each host once before a batch insert takes the database writer lock."""
+def resolve_public_targets(urls: Iterable[str] = ()):
+    """Share DNS checks within a batch. Seed imports prefetch before taking the writer lock."""
     from concurrent.futures import ThreadPoolExecutor
 
-    hosts = tuple({host for url in urls if (host := _target_host(url))})
-    with ThreadPoolExecutor() as pool:
-        resolved = dict(zip(hosts, pool.map(_is_public_host, hosts), strict=True))
+    # A bulk write inside a seed import already has the answers. Other
+    # callers only learn which URLs need DNS after inheriting permissions.
+    resolved = (_batch_hosts.get() or {}).copy()
+    hosts = tuple({host for url in urls if (host := _target_host(url)) and host not in resolved})
+    if hosts:
+        with ThreadPoolExecutor() as pool:
+            resolved.update(zip(hosts, pool.map(_is_public_host, hosts), strict=True))
     # Keep results local to this operation. The next import or permission
     # change must check DNS afresh, even when running in the same worker.
     token = _batch_hosts.set(resolved)
@@ -183,7 +187,11 @@ def is_public_target(url: str) -> bool:
     if not host:
         return False
     resolved = _batch_hosts.get()
-    return resolved[host] if host in resolved else _is_public_host(host)
+    if resolved is None:
+        return _is_public_host(host)
+    if host not in resolved:
+        resolved[host] = _is_public_host(host)
+    return resolved[host]
 
 
 def validate_url_length(url: str) -> str:

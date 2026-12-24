@@ -55,6 +55,7 @@ from archivebox.misc.util import (
     iri_to_uri,
     is_public_target,
     parse_date,
+    resolve_public_targets,
     sanitize_html_text,
     to_json,
     ts_to_date_str,
@@ -703,9 +704,10 @@ class SnapshotQuerySet(PagedQuerySet):
         # Django bypasses save() for bulk edits, including permission
         # changes propagated from a parent crawl.
         if "config" in fields or "url" in fields:
-            for obj in objs:
-                if obj.ensure_permissions_config() and "config" not in fields:
-                    fields = [*fields, "config"]
+            with resolve_public_targets():
+                for obj in objs:
+                    if obj.ensure_permissions_config() and "config" not in fields:
+                        fields = [*fields, "config"]
         with track_membership(lambda: [obj.pk for obj in objs]):
             return super().bulk_update(objs, fields, *args, **kwargs)
 
@@ -758,12 +760,13 @@ class SnapshotQuerySet(PagedQuerySet):
                         .values_list("pk", "permissions")
                     )
 
-            for obj in objs:
-                if isinstance(obj, self.model):
-                    obj.ensure_permissions_config(crawl_permissions=crawl_permissions_by_id.get(compact_uuid(obj.crawl_id)))
-                    # bulk_create bypasses pre_save, so clamp CharFields here too
-                    # (e.g. page titles) to stay within postgres VARCHAR limits.
-                    truncate_overlong_charfields(obj)
+            with resolve_public_targets():
+                for obj in objs:
+                    if isinstance(obj, self.model):
+                        obj.ensure_permissions_config(crawl_permissions=crawl_permissions_by_id.get(compact_uuid(obj.crawl_id)))
+                        # bulk_create bypasses pre_save, so clamp CharFields here too
+                        # (e.g. page titles) to stay within postgres VARCHAR limits.
+                        truncate_overlong_charfields(obj)
             return super().bulk_create(objs, *args, **kwargs)
 
     # =========================================================================

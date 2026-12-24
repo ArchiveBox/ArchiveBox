@@ -52,6 +52,7 @@ def test_public_seed_batch_resolves_once_per_host_before_writing(initialized_arc
     script = """
 import sys
 from django.db import connection
+from archivebox.core.models import Snapshot
 from archivebox.crawls.models import Crawl
 from archivebox.misc.util import is_public_target
 urls = ["https://www.postgresql.org/", "https://www.postgresql.org/docs/", "http://127.0.0.1/"]
@@ -68,6 +69,22 @@ for permission in ("public", "private"):
     assert calls == [False], calls
 assert is_public_target(urls[0])
 assert calls == [False, False], calls
+
+# Direct ORM imports and bulk permission changes also bypass individual saves.
+# Each operation must resolve afresh, but only once per public host.
+for permission in ("public", "private"):
+    calls.clear()
+    crawl = Crawl.objects.create(urls="\\n".join(urls), config={"PERMISSIONS": permission})
+    start = 1800000000 if permission == "public" else 1810000000
+    rows = Snapshot.objects.bulk_create([Snapshot(crawl=crawl, url=url, timestamp=str(start + i)) for i, url in enumerate(urls)])
+    assert calls == ([False] if permission == "public" else []), calls
+    assert list(crawl.snapshot_set.order_by("id").values_list("permissions", flat=True)) == [permission, permission, "private"]
+    calls.clear()
+    for row in rows:
+        row.config = {"PERMISSIONS": "public"}
+    Snapshot.objects.bulk_update(rows, ["config"])
+    assert list(crawl.snapshot_set.order_by("id").values_list("permissions", flat=True)) == ["public", "public", "private"]
+    assert calls == [False], calls
 """
     result = run_archivebox_cmd(["manage", "shell", "-c", script], cwd=initialized_archive, env=cli_env())
     assert result.returncode == 0, result.stderr
