@@ -1,0 +1,21 @@
+archivebox/api/migrations/0008_default_snapshot_rules.py
+  s_c79a5146029f3e::t_37c0e5695f7dd2 155-162
+archivebox/tests/test_default_rules.py
+  s_c79a5146029f3e::t_1832b1bf238c21 529-532,534-539,542-544,581,583
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "0c42c2acc0e3654979d61650588bcf5b8e5d5130",
+  "prompts": {},
+  "sessions": {
+    "s_c79a5146029f3e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a57f-99e7-7720-bc63-47a157dc5e47",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
