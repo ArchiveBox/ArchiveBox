@@ -1639,6 +1639,11 @@ def live_progress_view(request, *, authorized_snapshot=None):
                     # listeners attach. Fetch it on demand, never in this poll.
                     cover_url = ""
                     preview = running_previews.get(key)
+                    icon_url = favicon_url(row, get_snapshot_role_result(archiveresults_by_snapshot.get(key, ()), "list_icon"))
+                    if not icon_url and admin_previews and preview:
+                        # Navigation can take much longer than painting the first
+                        # frame. Resolve a prior icon on demand, outside the poll.
+                        icon_url = reverse("admin:core_snapshot_preview", args=(key,), query={"favicon": 1})
                     if admin_previews and preview and preview[2] == "chrome_screencast" and key not in loaded_at and key not in navigating:
                         cover_url = reverse(
                             "admin:core_snapshot_preview",
@@ -1651,7 +1656,7 @@ def live_progress_view(request, *, authorized_snapshot=None):
                             "crawl_id": str(row["crawl_id"]),
                             "title": row["title"] or live_previews.get(f"live:{key}", (0, "", ""))[1],
                             "url": row["url"],
-                            "favicon_url": favicon_url(row, get_snapshot_role_result(archiveresults_by_snapshot.get(key, ()), "list_icon")),
+                            "favicon_url": icon_url,
                             "active": key in running_previews,
                             "screencast_url": "" if image_url else screencast_frame_url(key),
                             "preview_url": image_url,

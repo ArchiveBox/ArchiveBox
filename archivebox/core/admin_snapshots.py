@@ -1312,6 +1312,7 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
         snapshots = Snapshot.objects.select_related("crawl__created_by").only(
             "id",
             "url",
+            "reversed_domain",
             "timestamp",
             "created_at",
             "modified_at",
@@ -1332,6 +1333,26 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
 
             if snapshot.status != Snapshot.StatusChoices.STARTED:
                 raise Http404("Snapshot preview unavailable")
+            if request.GET.get("favicon") == "1":
+                # Use the exact host and port, even when sibling subdomains
+                # share a domain group. Never contact the site from the admin.
+                if snapshot.reversed_domain:
+                    candidates = Snapshot.objects.filter(reversed_domain=snapshot.reversed_domain, status=Snapshot.StatusChoices.SEALED)
+                    if not request.user.is_superuser:
+                        candidates = candidates.filter(crawl__created_by=request.user)
+                    # Bound the result lookup like domain_favicons. Redirect
+                    # through the usual permission and output manifest checks.
+                    ids = candidates.order_by("-pk").values("pk")[:16]
+                    icon = favicon_results().filter(snapshot_id__in=ids).order_by("-pk").first()
+                    if icon and (path := icon.embed_path()):
+                        return redirect(
+                            reverse(
+                                "admin:core_snapshot_preview",
+                                args=(icon.snapshot_id, icon.plugin, path.removeprefix(f"{icon.plugin}/")),
+                                query={"thumbnail": 1, "v": str(icon.id)},
+                            ),
+                        )
+                return HttpResponse(status=204)
             # A live tab can belong to another node. Only screencast workers
             # subscribe to frame requests. Ordinary card URLs refer to a
             # specific cover already found in this node's thumbnail cache.
@@ -1442,13 +1463,19 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
                     and (is_favicon or (plugin == "screenshot" and name in get_screenshot_filenames(plugin)))
                 ):
                     if is_postgres() and (data := request_frame(snapshot.crawl_id, snapshot.pk, name)):
-                        response = HttpResponse(data, content_type="image/x-icon" if is_favicon else "image/jpeg")
+                        from archivebox.misc.serve_static import favicon_content_type
+
+                        response = HttpResponse(data, content_type=favicon_content_type(data) if is_favicon else "image/jpeg")
                         break
                 continue
         else:
             raise Http404("Snapshot image does not exist")
         if not metadata and response.status_code != 304 and not response.headers.get("Content-Type", "").lower().startswith("image/"):
             raise Http404("Snapshot preview is not an image")
+        if response.headers.get("Content-Type", "").startswith("image/svg+xml"):
+            # Render captured SVG as an image, but never as a standalone
+            # document when someone opens the preview on the admin origin.
+            response.headers["Content-Disposition"] = "attachment"
         response.headers["Vary"] = "Cookie"
         response.headers["X-Content-Type-Options"] = "nosniff"
         return response

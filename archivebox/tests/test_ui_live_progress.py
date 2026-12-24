@@ -438,6 +438,27 @@ def real_crawl_setup_process(snapshot, cached_abxpkg_lib_dir):
     return process
 
 
+def save_favicon(snapshot, filename="favicon.ico"):
+    from shutil import copyfile
+
+    from archivebox.core.models import ArchiveResult
+
+    icon = Path(snapshot.output_dir) / "favicon/favicon.ico"
+    icon.parent.mkdir(parents=True, exist_ok=True)
+    copyfile(Path(__file__).parents[1] / "templates/static" / filename, icon)
+    now = timezone.now()
+    ArchiveResult.objects.create(
+        snapshot=snapshot,
+        plugin="favicon",
+        hook_name="on_Snapshot__37_favicon.finite.bg.py",
+        status=ArchiveResult.StatusChoices.SUCCEEDED,
+        start_ts=now,
+        end_ts=now,
+        output_files={"favicon.ico": {"size": icon.stat().st_size, "mimetype": "image/x-icon"}},
+    )
+    return icon
+
+
 class TestLiveProgressView:
     def test_crawl_badges_use_full_header_width(self, crawl, admin_user, live_server, browser_runtime, real_crawl_setup_process, tmp_path):
         from urllib.parse import urlsplit
@@ -816,19 +837,8 @@ class TestLiveProgressView:
         image = Path(snapshot.output_dir) / "screenshot/screenshot.png"
         image.parent.mkdir(parents=True, exist_ok=True)
         copyfile(Path(__file__).parents[2] / "publicsite/assets/social-card.png", image)
-        icon = Path(snapshot.output_dir) / "favicon/favicon.ico"
-        icon.parent.mkdir(parents=True, exist_ok=True)
-        copyfile(Path(__file__).parents[1] / "templates/static/favicon.ico", icon)
+        icon = save_favicon(snapshot)
         now = timezone.now()
-        ArchiveResult.objects.create(
-            snapshot=snapshot,
-            plugin="favicon",
-            hook_name="on_Snapshot__37_favicon.finite.bg.py",
-            status=ArchiveResult.StatusChoices.SUCCEEDED,
-            start_ts=now,
-            end_ts=now,
-            output_files={"favicon.ico": {"size": icon.stat().st_size, "mimetype": "image/x-icon"}},
-        )
         ArchiveResult.objects.create(
             snapshot=snapshot,
             plugin="screenshot",
@@ -1342,7 +1352,9 @@ class TestLiveProgressView:
         tmp_path,
     ):
         import hashlib
+        from concurrent.futures import ThreadPoolExecutor
 
+        from django.db import connections
         from PIL import Image
         from playwright.sync_api import expect, sync_playwright
         from urllib.parse import urlsplit
@@ -1374,6 +1386,8 @@ class TestLiveProgressView:
         # Breadth-first crawls serialize URLs on a host. Reach the same
         # HTTP barrier via two hosts so both real Chrome tabs can paint.
         urls = [painted_http_server.url] * 2 + [painted_http_server.url.replace("127.0.0.1", "localhost")]
+        previous = Snapshot.objects.create(crawl=crawl, url=f"{urls[0]}?previous", status=Snapshot.StatusChoices.SEALED)
+        save_favicon(previous, "allauth/github.svg")
         snapshots = [
             Snapshot.objects.create(
                 crawl=crawl,
@@ -1469,7 +1483,14 @@ class TestLiveProgressView:
             }
             with Image.open(frames[1]) as blank:
                 assert all(low == high for low, high in blank.getextrema())
-            with sync_playwright() as playwright:
+
+            def finish_icon():
+                try:
+                    save_favicon(snapshots[1])
+                finally:
+                    connections.close_all()
+
+            with ThreadPoolExecutor(max_workers=1) as writer_pool, sync_playwright() as playwright:
                 browser = playwright.chromium.launch(
                     executable_path=str(browser_runtime["chrome_binary"]),
                     args=browser_runtime["chrome_args"],
@@ -1486,6 +1507,14 @@ class TestLiveProgressView:
                 expect(pane.locator(".viewport img")).to_be_visible()
                 expect(pane.locator(".omnibox")).to_have_text(snapshots[2].url)
                 assert str(snapshots[2].pk) in pane.locator(".viewport img").get_attribute("src")
+                # Before navigation finishes, only the first host has an archived icon.
+                first_tab = pane.locator(f'.tab[data-target-id="{snapshots[1].pk}"]')
+                second_tab = pane.locator(f'.tab[data-target-id="{snapshots[2].pk}"]')
+                expect(first_tab.locator("img")).to_be_visible()
+                expect(first_tab.locator("img")).to_have_js_property("naturalWidth", 256)
+                expect(second_tab.locator("svg")).to_be_visible()
+                writer_pool.submit(finish_icon).result(timeout=10)
+                expect(first_tab.locator("img")).to_have_attribute("src", re.compile(f"/{snapshots[1].pk}/preview/favicon/"))
                 browser.close()
         finally:
             painted_http_server.release_images.set()

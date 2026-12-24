@@ -697,6 +697,12 @@ def _build_directory_zip_response(
     )
 
 
+def favicon_content_type(data: bytes, default: str = "image/x-icon") -> str:
+    # The capture retains the .ico filename even for SVG. Browsers need the
+    # SVG MIME type both on disk and when the live worker supplies the bytes.
+    return "image/svg+xml" if re.search(rb"<svg(?:\s|>)", data[:4096]) else default
+
+
 def _file_type(name: str) -> tuple[str | None, str | None]:
     # yt-dlp keeps a resumable prefix under the final name plus ".part".
     # Only infer media types, never promote incomplete HTML or scripts.
@@ -1750,12 +1756,8 @@ def _serve_static_response(
                     config=config,
                 )
 
-    # Captured favicons retain the conventional .ico filename even when a site
-    # returns SVG. Browsers cannot decode SVG served as image/x-icon.
     if display_path.suffix.lower() == ".ico":
-        icon_head = read_source(4096)
-        if re.search(rb"<svg(?:\s|>)", icon_head):
-            content_type = "image/svg+xml"
+        content_type = favicon_content_type(read_source(4096), content_type or "image/x-icon")
     # yt-dlp description sidecars have no standard mimetypes mapping; serving
     # them as octet-stream makes browsers download instead of displaying text.
     preserve_plain_text = display_path.suffix.lower() in {".log", ".sh", ".jsonl", ".description"}

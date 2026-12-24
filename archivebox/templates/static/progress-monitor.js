@@ -105,6 +105,12 @@
         probe.onerror = function() {
             if (media[`${kind}_url`] !== url) return;
             media[`${kind}_probing`] = '';
+            // A host with no earlier capture has nothing to retry. The
+            // snapshot's own URL resets the probe as soon as it arrives.
+            if (kind === 'favicon' && probeUrl.searchParams.has('favicon')) {
+                media.favicon_next_probe = Infinity;
+                return;
+            }
             const delay = media[`${kind}_retry_delay`] || 5000;
             media[`${kind}_next_probe`] = Date.now() + delay;
             media[`${kind}_retry_delay`] = Math.min(delay * 2, 30000);
