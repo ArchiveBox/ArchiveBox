@@ -767,7 +767,15 @@ def test_visibility_menu_keeps_shared_icons_after_saving(
     if alone:
         type(admin_user).objects.exclude(pk=admin_user.pk).update(is_active=False)
     elif surface == "snapshot":
+        from archivebox.core.models import Folder
+
         type(admin_user).objects.create_user(username="maya")
+        iris = type(admin_user).objects.create_user(username="iris", is_staff=True)
+        folder = Folder.objects.create(name="Research", created_by=admin_user)
+        folder.editors.add(iris)
+        snapshot.folder = folder
+        snapshot.save(update_fields=["folder"])
+        snapshot.shared_with.add(iris)
     obj = crawl if surface == "crawl" else snapshot
     route = "crawls_crawl" if surface == "crawl" else "core_snapshot"
     permissions_url = reverse(f"admin:{route}_set_permissions", args=[obj.pk])
@@ -790,6 +798,13 @@ def test_visibility_menu_keeps_shared_icons_after_saving(
                     expect(wrapper.get_by_label("Add person")).to_have_count(0)
                 else:
                     expect(wrapper.get_by_label("Add person")).to_be_visible()
+                    role = wrapper.get_by_label("Access for iris")
+                    expect(role).to_have_value("write")
+                    if permission == "unlisted":
+                        expect(role.locator('option[value="remove"]')).to_have_text("Remove direct access")
+                        role.select_option("remove")
+                    expect(role).to_be_disabled()
+                    expect(wrapper.get_by_role("button", name="Inherited from Research")).to_be_visible()
                     expect(wrapper.locator(".snapshot-permissions-menu-item small")).to_have_text(
                         ["Show in public index", "Anyone with the link", "Only the users below"],
                     )
@@ -814,6 +829,9 @@ def test_visibility_menu_keeps_shared_icons_after_saving(
             page.reload()
             expect(button.locator("svg path")).to_have_attribute("d", expected_path)
         browser.close()
+    if surface == "snapshot" and not alone:
+        assert not snapshot.shared_with.filter(pk=iris.pk).exists()
+        assert folder.editors.filter(pk=iris.pk).exists()
     obj.refresh_from_db()
     assert obj.permissions == "public"
 

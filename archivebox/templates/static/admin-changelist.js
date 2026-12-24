@@ -537,8 +537,8 @@ function setupSnapshotPermissionsQuickEdit() {
             for (const user of data.users) {
                 if (String(user.id) === data.owner) continue
                 const source = data.inherited[user.id]
-                const level = data.write.includes(user.id) || source?.access === 'write' ? 'write' : source || data.read.includes(user.id) ? 'read' : ''
-                if (!level) {
+                const direct = data.write.includes(user.id) ? 'write' : data.read.includes(user.id) ? 'read' : ''
+                if (!source && !direct) {
                     add.append(new Option(user.username, user.id))
                     continue
                 }
@@ -546,18 +546,18 @@ function setupSnapshotPermissionsQuickEdit() {
                 const name = document.createElement('span')
                 name.append(menu.querySelector('.snapshot-owner svg').cloneNode(true), user.username)
                 const role = Object.assign(document.createElement('select'), {ariaLabel:'Access for ' + user.username})
-                role.append(new Option('Viewer', 'read'))
+                // An inherited role is a floor. A direct grant can still be removed even when the parent outranks it.
+                if (!user.is_staff || source?.access !== 'write') role.append(new Option('Viewer', 'read'))
                 if (user.is_staff) role.append(new Option('Editor', 'write'))
-                if (!source) role.append(new Option('Remove', 'remove'))
-                role.value = level
+                role.value = user.is_staff && (direct === 'write' || source?.access === 'write') ? 'write' : 'read'
+                if (direct && !(source?.access === 'read' && role.value === 'write')) role.append(new Option(source ? 'Remove direct access' : 'Remove', 'remove'))
                 role.onchange = () => changeAccess(user.id, source && role.value === 'read' ? 'remove' : role.value)
                 row.append(name, role)
                 if (source) {
-                    role.disabled = source.access === 'write' || !user.is_staff
+                    role.disabled = role.length === 1
                     const arrow = Object.assign(document.createElement('button'), {type:'button', disabled:!source.url})
                     arrow.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13"/></svg>'
-                    arrow.title = 'Inherited from ' + (source.name || 'parent folder')
-                    arrow.setAttribute('aria-label', arrow.title)
+                    arrow.ariaLabel = arrow.title = 'Inherited from ' + (source.name || 'parent folder')
                     arrow.dataset.permissionsUrl = source.url
                     arrow.onclick = event => {
                         event.stopPropagation()
