@@ -124,7 +124,7 @@ def test_permission_smart_folder_pages_keep_search_semantics(admin_client, admin
         },
     ],
 )
-def test_indexed_smart_grid_has_exact_pages_on_first_request(admin_client, admin_user, rules):
+def test_indexed_smart_grid_fetches_exact_pages_lazily(admin_client, admin_user, rules):
     from lxml.html import fromstring
 
     crawl = Crawl.objects.create(urls="https://news.ycombinator.com/", created_by=admin_user)
@@ -144,7 +144,10 @@ def test_indexed_smart_grid_has_exact_pages_on_first_request(admin_client, admin
     )
     Snapshot.objects.create(url="https://lobste.rs/", crawl=crawl, output_size=999_999_999, config={"PERMISSIONS": "private"})
     path = "/admin/core/snapshot/grid/"
-    response = admin_client.get(path, {"folder": folder.pk, "folder_label": folder.name}, HTTP_HOST=ADMIN_TEST_HOST)
+    params = {"folder": folder.pk, "folder_label": folder.name}
+    with CaptureQueriesContext(connection) as queries:
+        response = admin_client.get(path, params, HTTP_HOST=ADMIN_TEST_HOST)
+    assert not any("COUNT(" in q["sql"] and 'FROM "core_snapshot"' in q["sql"] for q in queries)
     seen = []
     for page, count in [(1, 50), (2, 24)]:
         assert response.status_code == 200
@@ -153,6 +156,11 @@ def test_indexed_smart_grid_has_exact_pages_on_first_request(admin_client, admin
         assert len(cards) == count
         seen.extend(cards)
         footer = document.find_class("snapshot-pagination")[0]
+        if page == 1:
+            assert "data-pagination-pending" in footer.attrib and footer.xpath('.//a[@rel="next"]')
+            totals = admin_client.get(path, params, HTTP_HOST=ADMIN_TEST_HOST, HTTP_X_ARCHIVEBOX_SEARCH_FRAGMENT="pagination")
+            assert totals.status_code == 200
+            footer = fromstring(totals.content)
         assert f"Page {page} of 2" in footer.text_content()
         assert footer.xpath(".//*[@data-pagination-count]/text()") == ["74"]
         if page == 1:
@@ -327,8 +335,7 @@ def test_nullable_smart_folder_sort_uses_bounded_order_index(admin_client, admin
 
 
 @pytest.mark.django_db(transaction=True)
-def test_public_smart_witness_is_rechecked_after_visibility_changes(admin_user):
-    from threading import enumerate as threads
+def test_public_smart_name_is_independent_of_matches(admin_user):
 
     crawl = Crawl.objects.create(urls="https://news.ycombinator.com/", created_by=admin_user)
     smart = Folder.objects.create(name="Older news", rules={"field": "title", "lookup": "exact", "value": "older"})
@@ -345,25 +352,12 @@ def test_public_smart_witness_is_rechecked_after_visibility_changes(admin_user):
         ],
         batch_size=100,
     )
-    # The first request starts discovery without scanning every smart query.
-    Folder.tree(public=True)
-    for thread in threads():
-        if thread.name == "snapshot-list-count":
-            thread.join(timeout=10)
-            assert not thread.is_alive()
-    # Another smart folder may have owned the shared refresh gate first.
-    from archivebox.progressmonitor.collection import snapshot_list_count
-    from archivebox.core.permissions import public_snapshots_queryset
-
-    snapshot_list_count(public_snapshots_queryset(Folder.select_snapshots(Snapshot.objects.all(), smart.pk)), first_match=True)
-    for thread in threads():
-        if thread.name == "snapshot-list-count":
-            thread.join(timeout=10)
-            assert not thread.is_alive()
-    assert smart.pk in {folder.pk for folder in Folder.tree(public=True)}
+    with CaptureQueriesContext(connection) as queries:
+        assert smart.pk in {folder.pk for folder in Folder.tree(public=True)}
+    assert len(queries) == 1 and "core_snapshot" not in queries[0]["sql"]
     older.config = {"PERMISSIONS": "private"}
     older.save(update_fields=["config"])
-    assert smart.pk not in {folder.pk for folder in Folder.tree(public=True)}
+    assert smart.pk in {folder.pk for folder in Folder.tree(public=True)}
     Snapshot.objects.create(url="https://news.ycombinator.com/new-match", title="older", crawl=crawl, config={"PERMISSIONS": "public"})
     assert smart.pk in {folder.pk for folder in Folder.tree(public=True)}
 
@@ -381,7 +375,7 @@ def test_referenced_folder_deletion_preserves_smart_folder_rules():
     source_id = source.pk
     source.delete()
     assert not Folder.objects.filter(pk=source_id).exists()
-    assert smart.pk not in {folder.pk for folder in Folder.tree(public=True)}
+    assert smart.pk in {folder.pk for folder in Folder.tree(public=True)}
 
 
 @pytest.mark.django_db(transaction=True)
@@ -443,7 +437,8 @@ def test_dense_smart_folder_seeks_only_ordered_candidates(admin_client, admin_us
     with CaptureQueriesContext(connection) as queries:
         response = admin_client.get("/admin/core/snapshot/", {"folder": folder.pk, "p": 2}, HTTP_HOST=ADMIN_TEST_HOST)
     cl = response.context["cl"]
-    assert cl.result_count_exact and cl.result_count == 1536
+    assert cl.pagination_pending and not cl.result_count_exact and cl.result_count == 101
+    assert not any("COUNT(" in q["sql"] and 'FROM "core_snapshot"' in q["sql"] for q in queries)
     # Ordering, the filter picker and the compiled rules share the sidebar tree.
     assert len([q for q in queries if 'FROM "core_folder"' in q["sql"]]) == 1
     expected = sorted((row.pk for i, row in enumerate(rows) if i % 4), reverse=True)
@@ -455,6 +450,13 @@ def test_dense_smart_folder_seeks_only_ordered_candidates(admin_client, admin_us
             plan = " ".join(row[-1] for row in cursor.fetchall())
         assert "core_snapshot_created_at_" in plan, plan
         assert "USING INTEGER PRIMARY KEY (rowid=?)" in plan, plan
+    footer = admin_client.get(
+        "/admin/core/snapshot/",
+        {"folder": folder.pk, "p": 2},
+        HTTP_HOST=ADMIN_TEST_HOST,
+        HTTP_X_ARCHIVEBOX_SEARCH_FRAGMENT="pagination",
+    )
+    assert footer.status_code == 200 and footer.context["cl"].display_result_count == 1536
 
     # A single status fills the entire order index. Walking that index
     # would still have to sort every matching UUID to resolve the ties.
@@ -492,8 +494,7 @@ def test_large_scope_reads_in_date_order_with_existing_indexes(admin_client, adm
     with CaptureQueriesContext(connection) as queries:
         response = admin_client.get("/admin/core/snapshot/", params, HTTP_HOST=ADMIN_TEST_HOST)
     assert response.status_code == 200
-    if mode == "union":
-        assert response.context["cl"].result_count_exact and response.context["cl"].result_count == 630
+    assert response.context["cl"].pagination_pending and response.context["cl"].result_count == 101
     assert [obj.pk for obj in response.context["cl"].result_list] == sorted((row.pk for row in rows), reverse=True)[50:100]
     if connection.vendor == "sqlite":
         sql = next(q["sql"] for q in queries if "LIMIT 51 OFFSET 50" in q["sql"])
@@ -501,6 +502,8 @@ def test_large_scope_reads_in_date_order_with_existing_indexes(admin_client, adm
             cursor.execute("EXPLAIN QUERY PLAN " + sql)
             plan = " ".join(str(row[-1]) for row in cursor.fetchall())
         assert "core_snapshot_created_at_" in plan, plan
+    footer = admin_client.get("/admin/core/snapshot/", params, HTTP_HOST=ADMIN_TEST_HOST, HTTP_X_ARCHIVEBOX_SEARCH_FRAGMENT="pagination")
+    assert footer.status_code == 200 and footer.context["cl"].display_result_count == 630
 
 
 @pytest.mark.django_db(transaction=True)
@@ -569,7 +572,7 @@ def test_sidebar_ordering_preserves_scope_and_uses_existing_indexes(admin_client
                 response = admin_client.get("/admin/core/snapshot/", params, HTTP_HOST=ADMIN_TEST_HOST)
             assert response.status_code == 200
             cl = response.context["cl"]
-            assert cl.result_count_exact and cl.display_result_count == 560
+            assert cl.pagination_pending and not cl.result_count_exact and cl.result_count == 21
             assert [s.pk for s in cl.result_list] == list(cl.queryset.values_list("pk", flat=True)[10:20])
             assert all(s.folder_id == folder.pk for s in cl.result_list)
             if connection.vendor == "sqlite":
@@ -592,3 +595,10 @@ def test_sidebar_ordering_preserves_scope_and_uses_existing_indexes(admin_client
                         assert "USING COVERING INDEX core_snapshot_folder_id_" in plan, (plan, sql)
                     else:
                         assert f"core_snapshot_{field}_" in plan, (plan, sql)
+            footer = admin_client.get(
+                "/admin/core/snapshot/",
+                params,
+                HTTP_HOST=ADMIN_TEST_HOST,
+                HTTP_X_ARCHIVEBOX_SEARCH_FRAGMENT="pagination",
+            )
+            assert footer.status_code == 200 and footer.context["cl"].display_result_count == 560

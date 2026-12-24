@@ -328,12 +328,11 @@ from django.contrib.auth import get_user_model
 from archivebox.crawls.models import Crawl
 from archivebox.core.models import Snapshot
 from archivebox.core.routes_util import get_snapshot_host
-from django.contrib.auth.models import Permission
 user = get_user_model().objects.get(email='sso@example.com')
 assert not user.is_staff and not user.is_superuser and not user.has_perm('core.view_snapshot')
-user.user_permissions.add(Permission.objects.get(content_type__app_label='core', codename='view_snapshot'))
 crawl = Crawl.objects.create(urls='https://private.example/', created_by=user, status=Crawl.StatusChoices.SEALED)
 snapshot = Snapshot.objects.create(url='https://private.example/', crawl=crawl, config={'PERMISSIONS': 'private'}, status=Snapshot.StatusChoices.SEALED)
+snapshot.shared_with.add(user)
 output = snapshot.output_dir / 'responses/private.example/index.html'
 output.parent.mkdir(parents=True, exist_ok=True)
 output.write_text('<p>Private SSO replay</p>')

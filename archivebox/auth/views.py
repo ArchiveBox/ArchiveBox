@@ -1,3 +1,16 @@
+from django.conf import settings
+from django.contrib.auth import get_user_model
+from django.contrib.auth.decorators import login_required
+from django.contrib.auth.forms import UserCreationForm
+from django.contrib.auth.views import redirect_to_login
+from django.core import signing
+from django.db import transaction
+from django.http import Http404, HttpResponseForbidden
+from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
+from django.views.decorators.cache import never_cache
+from django.views.decorators.http import require_http_methods
+
 from django.contrib.auth.tokens import PasswordResetTokenGenerator
 from django.contrib.auth.views import PasswordResetConfirmView
 
@@ -17,3 +30,63 @@ class InvitationView(PasswordResetConfirmView):
     def get_user(self, uidb64):
         user = super().get_user(uidb64)
         return user if user and self.eligible(user) else None
+
+
+@login_required
+def shared_folder(request, pk):
+    # A copied link selects a folder after login. The destination checks the
+    # current grant on every visit, including after the owner removes access.
+    view = "admin:core_snapshot_changelist" if request.user.is_staff else "public-index"
+    return redirect(reverse(view, query={"folder": pk}))
+
+
+@never_cache
+@require_http_methods(["GET", "POST"])
+def accept_share(request, token):
+    from archivebox.core.models import ShareInvitation
+    from archivebox.core.permissions import can_manage_sharing
+    from archivebox.core.routes_util import build_snapshot_detail_url
+
+    try:
+        pk = signing.loads(token, salt="archivebox.share", max_age=settings.PASSWORD_RESET_TIMEOUT)
+    except signing.BadSignature:
+        raise Http404 from None
+    invite = get_object_or_404(ShareInvitation.objects.select_related("created_by", "snapshot__crawl", "folder"), pk=pk)
+    record = invite.snapshot or invite.folder
+    if record.permissions != "private" or not can_manage_sharing(record, invite.created_by):
+        raise Http404
+
+    # Email addresses are not unique in Django. Receiving the email alone
+    # never grants an existing account access, and a GET cannot consume a link.
+    user = request.user
+    form = None
+    if not user.is_authenticated:
+        if get_user_model().objects.filter(email__iexact=invite.email).exists():
+            return redirect_to_login(request.get_full_path())
+        if settings.ALLAUTH_ENABLED:
+            return redirect_to_login(
+                request.get_full_path(),
+                "/accounts/signup/" if settings.ACCOUNT_SIGNUP_ENABLED else settings.LOGIN_URL,
+            )
+        form = UserCreationForm(request.POST if request.method == "POST" else None)
+    elif not user.is_active or user.email.casefold() != invite.email.casefold():
+        return HttpResponseForbidden("Sign in with the invited email address.")
+
+    if request.method == "POST" and (form is None or form.is_valid()):
+        with transaction.atomic():
+            # Consume exactly once, including when two browsers accept at once.
+            if not ShareInvitation.objects.filter(pk=pk).delete()[0]:
+                raise Http404
+            if form is not None:
+                user = form.save(commit=False)
+                user.email = invite.email
+                user.save()
+            if not record.editors.filter(pk=user.pk).exists():
+                record.shared_with.add(user)
+        # The guest session lives on the admin host. The web host is
+        # anonymous, so keep private folder browsing on this origin.
+        target = build_snapshot_detail_url(record, request=request) if invite.snapshot_id else reverse("shared-folder", args=[record.pk])
+        if form is not None:
+            return redirect_to_login(target)
+        return redirect(target)
+    return render(request, "registration/invitation.html", {"share": invite, "form": form})

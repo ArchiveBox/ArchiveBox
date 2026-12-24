@@ -10,6 +10,7 @@ from django.contrib import admin, messages
 from django.contrib.admin.views.main import ChangeList
 from django.core.paginator import Paginator
 from django.db import transaction
+from django.contrib.admin.options import ActionLocation
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db.models import Case, Count, F, IntegerField, OuterRef, Prefetch, Q, Subquery, Value, When
 from django.db.models.functions import Coalesce
@@ -22,21 +23,21 @@ from django.utils.html import escape, format_html, format_html_join
 from django.utils.safestring import mark_safe
 from django_object_actions import action
 
+from archivebox.core.admin_permissions import PermissionsAdminMixin, ScopedAdminMixin
 from archivebox.base_models.admin import BaseModelAdmin, ConfigEditorMixin, related_preview, restore_masked_config_values
 from archivebox.core.models import ArchiveResult, Folder, Snapshot
 from archivebox.core.permissions import (
-    PERMISSIONS_CHOICES,
     PERMISSIONS_META,
     PERMISSIONS_PRIVATE,
     PERMISSIONS_VALUES,
-    normalize_permissions,
+    can_manage_sharing,
     render_permission_icon,
 )
 from archivebox.core.routes_util import build_snapshot_detail_url, build_snapshot_export_urls, build_snapshot_role_output_url
 from archivebox.core.forms import URLFiltersField
 from archivebox.core.widgets import FolderPicker, ScheduleWidget, TagEditorWidget
 from archivebox.crawls.models import Crawl, CrawlSchedule
-from archivebox.misc.paginators import AcceleratedPaginator
+from archivebox.misc.paginators import AcceleratedPaginator, snapshot_page_count
 from archivebox.plugins.discovery import get_snapshot_role_names
 from archivebox.progressmonitor.views import progress_endpoint
 from archivebox.workers.models import RETRY_AT_MAX
@@ -138,15 +139,33 @@ def render_snapshots_list(snapshots_qs, request=None, crawl=None, page_size=50, 
     if query:
         from archivebox.misc.util import filter_queryset_by_uuid_substring
 
-        id_match_pks = list(filter_queryset_by_uuid_substring(Snapshot.objects.all(), query).values_list("pk", flat=True)[:100])
+        id_match_pks = list(filter_queryset_by_uuid_substring(filtered_qs, query).values_list("pk", flat=True)[:100])
         filtered_qs = filtered_qs.filter(Q(pk__in=id_match_pks) | Q(url__icontains=query) | Q(title__icontains=query))
     if status_filter in valid_statuses:
         filtered_qs = filtered_qs.filter(status=status_filter)
 
-    # Keep ArchiveResult counters as scalar subqueries so the paginated
-    # Snapshot queryset does not become a join+GROUP BY over every result row.
-    snapshots_qs = (
-        filtered_qs.order_by("-created_at")
+    # Page narrow IDs first. Skipped rows and the lookahead never need
+    # ArchiveResult counters, manifests or icon prefetches.
+    try:
+        page_number = int(request.GET.get(page_param, 1)) if request is not None else 1
+    except ValueError:
+        page_number = 1
+    ids = filtered_qs.order_by("-created_at", "-pk").values_list("pk", flat=True)
+    start = (page_number - 1) * page_size
+    page_ids = list(ids[start : start + page_size + 1]) if 0 <= start < 2**63 - page_size else []
+    if not page_ids and page_number != 1:
+        # Match Paginator.get_page for stale links when the last page can
+        # be found cheaply. A slow total should still leave a usable page.
+        total = snapshot_page_count(filtered_qs)
+        page_number = max(1, ((total or 0) + page_size - 1) // page_size)
+        start = (page_number - 1) * page_size
+        page_ids = list(ids[start : start + page_size + 1])
+    paginator = Paginator(range(start + len(page_ids)), page_size)
+    page_obj = paginator.get_page(page_number)
+    snapshots = (
+        filtered_qs.filter(pk__in=page_ids[:page_size])
+        .order_by("-created_at", "-pk")
+        .select_related("crawl__created_by")
         .annotate(
             total_results=ArchiveResult.snapshot_count_expr(),
             succeeded_results=ArchiveResult.snapshot_count_expr(status=ArchiveResult.StatusChoices.SUCCEEDED),
@@ -172,12 +191,6 @@ def render_snapshots_list(snapshots_qs, request=None, crawl=None, page_size=50, 
             ),
         )
     )
-
-    page_number = request.GET.get(page_param, 1) if request is not None else 1
-    paginator = Paginator(snapshots_qs, page_size)
-    page_obj = paginator.get_page(page_number)
-    snapshots = page_obj.object_list
-    total_count = paginator.count
 
     def querystring(**updates):
         if request is None:
@@ -220,7 +233,7 @@ def render_snapshots_list(snapshots_qs, request=None, crawl=None, page_size=50, 
                 {f'<a href="{querystring(**{query_param: None, status_param: None, page_param: None})}" style="font-size: 12px; color: #64748b;">Clear</a>' if query or status_filter else ""}
             </form>
             <div style="font-size: 12px; color: #64748b; white-space: nowrap;">
-                {page_obj.start_index() if total_count else 0}-{page_obj.end_index() if total_count else 0} of {total_count}
+                {page_obj.start_index()}-{page_obj.end_index()}{"" if page_obj.has_next() else f" of {paginator.count}"}
             </div>
         </div>
     """
@@ -361,7 +374,7 @@ def render_snapshots_list(snapshots_qs, request=None, crawl=None, page_size=50, 
         pagination = f"""
             <div style="display: flex; gap: 10px; align-items: center; justify-content: center; padding: 10px 12px; background: #f8fafc; border-top: 1px solid #e2e8f0; font-size: 12px;">
                 {"<a class='button' style='padding: 5px 10px;' href='" + querystring(**{page_param: page_obj.previous_page_number()}) + "'>Previous</a>" if page_obj.has_previous() else "<span style='color:#94a3b8;'>Previous</span>"}
-                <span style="color: #64748b;">Page {page_obj.number} of {paginator.num_pages}</span>
+                <span style="color: #64748b;">Page {page_obj.number}{"" if page_obj.has_next() else f" of {paginator.num_pages}"}</span>
                 {"<a class='button' style='padding: 5px 10px;' href='" + querystring(**{page_param: page_obj.next_page_number()}) + "'>Next</a>" if page_obj.has_next() else "<span style='color:#94a3b8;'>Next</span>"}
             </div>
         """
@@ -687,7 +700,7 @@ class CrawlChangeList(ChangeList):
         return self.model_admin.get_ordering(request)
 
 
-class CrawlAdmin(ConfigEditorMixin, BaseModelAdmin):
+class CrawlAdmin(PermissionsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
     form = CrawlAdminForm
     change_form_template = "admin/crawls/crawl/change_form.html"
     list_select_related = ()
@@ -803,6 +816,9 @@ class CrawlAdmin(ConfigEditorMixin, BaseModelAdmin):
         response = super().changelist_view(request, extra_context)
         if isinstance(response, TemplateResponse) and (cl := response.context_data.get("cl")) is not None:
             self.hydrate_visible_snapshot_counts(cl.result_list)
+            # Editing a shared folder does not grant publication rights over its crawls.
+            for crawl in cl.result_list:
+                crawl.sharing_readonly = not can_manage_sharing(crawl, request.user)
         return response
 
     def hydrate_visible_snapshot_counts(self, crawls):
@@ -889,11 +905,6 @@ class CrawlAdmin(ConfigEditorMixin, BaseModelAdmin):
                 self.admin_site.admin_view(self.exclude_domain_view),
                 name="crawls_crawl_snapshot_exclude_domain",
             ),
-            path(
-                "<path:object_id>/set-permissions/",
-                self.admin_site.admin_view(self.set_permissions_view),
-                name="crawls_crawl_set_permissions",
-            ),
         ]
         custom_urls.append(
             path(
@@ -935,20 +946,24 @@ class CrawlAdmin(ConfigEditorMixin, BaseModelAdmin):
             return redirect("admin:machine_process_change", process.pk)
         return JsonResponse({"process_id": str(process.pk), "status": process.status}, status=202)
 
-    def get_actions(self, request):
-        actions = super().get_actions(request)
+    def get_actions(self, request, action_location=ActionLocation.CHANGE_LIST):
+        actions = super().get_actions(request, action_location=action_location)
         actions.pop("delete_selected", None)
         return actions
 
-    @admin.action(description="Delete")
+    @admin.action(description="Delete", permissions=["delete"])
     def delete_selected_batched(self, request, queryset):
         """Delete crawls in a single transaction to avoid SQLite concurrency issues."""
         from django.db import transaction
 
-        total = queryset.count()
+        # A Crawl may have captures that have since changed hands. Django's
+        # cascade collector checks their permissions on the normal delete form.
+        if not request.user.is_superuser:
+            from django.contrib.admin.actions import delete_selected
 
-        # Get list of IDs to delete first (outside transaction)
+            return delete_selected(self, request, queryset)
         ids_to_delete = list(queryset.values_list("pk", flat=True))
+        total = len(ids_to_delete)
 
         # Delete everything in a single atomic transaction
         with transaction.atomic():
@@ -956,7 +971,7 @@ class CrawlAdmin(ConfigEditorMixin, BaseModelAdmin):
 
         messages.success(request, f"Successfully deleted {total} crawls ({deleted_count} total objects including related records).")
 
-    @admin.action(description="Pause")
+    @admin.action(description="Pause", permissions=["change"])
     def pause_selected_crawls(self, request, queryset):
         # Admin changelist actions must stay set-based. Calling crawl.pause()
         # here fans out into per-crawl and per-snapshot writes and can
@@ -973,7 +988,7 @@ class CrawlAdmin(ConfigEditorMixin, BaseModelAdmin):
         else:
             messages.warning(request, "No active crawls were selected to pause.")
 
-    @admin.action(description="Resume")
+    @admin.action(description="Resume", permissions=["change"])
     def resume_selected_crawls(self, request, queryset):
         now = timezone.now()
         # Requeue paused children before changing their parents' eligibility.
@@ -998,7 +1013,7 @@ class CrawlAdmin(ConfigEditorMixin, BaseModelAdmin):
         else:
             messages.warning(request, "No paused or sealed crawls were selected to resume.")
 
-    @admin.action(description="Seal")
+    @admin.action(description="Seal", permissions=["change"])
     def seal_selected_crawls(self, request, queryset):
         now = timezone.now()
         crawl_ids = list(queryset.exclude(status=Crawl.StatusChoices.SEALED).values_list("pk", flat=True))
@@ -1026,12 +1041,14 @@ class CrawlAdmin(ConfigEditorMixin, BaseModelAdmin):
         )
         messages.success(request, f"Sealed {sealed} crawl(s). The runner will finish cleanup on the next sweep.")
 
-    @admin.action(description="Permissions ▾")
+    @admin.action(description="Permissions ▾", permissions=["change"])
     def set_crawl_permissions(self, request, queryset):
         permissions = (request.POST.get("permissions") or "").strip().lower()
         if permissions not in PERMISSIONS_VALUES:
             messages.error(request, "Choose a valid permissions value.")
             return
+        if not request.user.is_superuser:
+            queryset = queryset.filter(created_by=request.user)
         updated = self.update_crawl_permissions(queryset, permissions)
         messages.success(request, f"Set permissions to {permissions} on {updated} crawl(s).")
 
@@ -1068,6 +1085,8 @@ class CrawlAdmin(ConfigEditorMixin, BaseModelAdmin):
             messages.error(request, "Cannot recrawl: original crawl has no URLs.")
             return redirect("admin:crawls_crawl_change", obj.id)
 
+        if not self.has_add_permission(request) or not self.has_view_permission(request, obj):
+            raise PermissionDenied
         new_crawl = Crawl.create_scheduler_row(
             urls=obj.urls,
             folder_id=obj.folder_id,
@@ -1138,8 +1157,10 @@ class CrawlAdmin(ConfigEditorMixin, BaseModelAdmin):
 
     @admin.display(description="ID", ordering="id")
     def short_id(self, obj):
-        short_id = str(obj.pk)[-8:]
-        return format_html('<a href="{}">{}</a>', obj.admin_change_url, short_id)
+        from archivebox.core.sidebar_crawls import _crawl_name
+
+        name = _crawl_name({"pk": obj.pk, "label": obj.label, "seed": obj.urls[:512]})
+        return format_html('<a href="{}" data-crawl-name="{}">{}</a>', obj.admin_change_url, name, str(obj.pk)[-8:])
 
     @admin.display(description="Owner", ordering="created_by")
     def owner(self, obj):
@@ -1148,52 +1169,6 @@ class CrawlAdmin(ConfigEditorMixin, BaseModelAdmin):
     @admin.display(description="Depth", ordering="max_depth")
     def depth(self, obj):
         return obj.max_depth
-
-    @admin.display(
-        description=format_html('<span title="Visibility">{}</span>', render_permission_icon(PERMISSIONS_PRIVATE)),
-        ordering="permissions",
-    )
-    def permissions_badge(self, obj):
-        permissions = normalize_permissions(obj.permissions)
-        icon, label, fg, bg = PERMISSIONS_META[permissions]
-        menu_items = format_html_join(
-            "",
-            (
-                '<button type="button" class="snapshot-permissions-menu-item{}" data-permissions="{}">'
-                '<span class="snapshot-permissions-icon" aria-hidden="true" style="color:{}; background:{};">{}</span>'
-                "<span>{}</span>"
-                "</button>"
-            ),
-            (
-                (
-                    " is-active" if choice_value == permissions else "",
-                    choice_value,
-                    choice_fg,
-                    choice_bg,
-                    choice_icon,
-                    choice_label,
-                )
-                for choice_value, choice_label in PERMISSIONS_CHOICES
-                for choice_icon, _choice_title, choice_fg, choice_bg in [PERMISSIONS_META[choice_value]]
-            ),
-        )
-        return format_html(
-            '<span class="snapshot-permissions-quick" data-current-permissions="{}" data-permissions-url="{}">'
-            '<button type="button" class="snapshot-permissions-button snapshot-permissions-{}" title="{}" aria-label="Change crawl permissions: {}" aria-expanded="false">'
-            '<span class="snapshot-permissions-icon" aria-hidden="true" style="color:{}; background:{};">{}</span>'
-            "</button>"
-            '<span class="snapshot-permissions-menu" role="menu" hidden>{}</span>'
-            "</span>",
-            permissions,
-            reverse(f"{self.admin_site.name}:crawls_crawl_set_permissions", args=[obj.pk]),
-            permissions,
-            label,
-            label,
-            fg,
-            bg,
-            icon,
-            menu_items,
-        )
 
     @admin.display(description="Pause")
     def pause_resume_control(self, obj):
@@ -1233,6 +1208,11 @@ class CrawlAdmin(ConfigEditorMixin, BaseModelAdmin):
         crawl = get_object_or_404(Crawl, pk=object_id)
         snapshot = get_object_or_404(Snapshot, pk=snapshot_id, crawl=crawl)
 
+        if not self.has_change_permission(request, crawl) or not self.admin_site.get_model_admin(Snapshot).has_delete_permission(
+            request,
+            snapshot,
+        ):
+            raise PermissionDenied
         if snapshot.status == Snapshot.StatusChoices.STARTED:
             snapshot.cancel_running_hooks()
 
@@ -1252,6 +1232,11 @@ class CrawlAdmin(ConfigEditorMixin, BaseModelAdmin):
 
         crawl = get_object_or_404(Crawl, pk=object_id)
         snapshot = get_object_or_404(Snapshot, pk=snapshot_id, crawl=crawl)
+        if not self.has_change_permission(request, crawl) or not self.admin_site.get_model_admin(Snapshot).has_change_permission(
+            request,
+            snapshot,
+        ):
+            raise PermissionDenied
         result = crawl.exclude_domain(snapshot.url)
         return JsonResponse(
             {
@@ -1259,19 +1244,6 @@ class CrawlAdmin(ConfigEditorMixin, BaseModelAdmin):
                 **result,
             },
         )
-
-    def set_permissions_view(self, request: HttpRequest, object_id: str):
-        if request.method != "POST":
-            return HttpResponseNotAllowed(["POST"])
-
-        permissions = (request.POST.get("permissions") or "").strip().lower()
-        if permissions not in PERMISSIONS_VALUES:
-            return HttpResponseBadRequest("Invalid permissions value")
-
-        crawl = get_object_or_404(Crawl, pk=object_id)
-        self.update_crawl_permissions(Crawl.objects.filter(pk=crawl.pk), permissions)
-        icon, label, fg, bg = PERMISSIONS_META[permissions]
-        return JsonResponse({"permissions": permissions, "icon": icon, "label": label, "fg": fg, "bg": bg})
 
     @admin.display(description="Schedule", ordering="schedule")
     def schedule_str(self, obj):
@@ -1324,7 +1296,7 @@ class CrawlScheduleAdminForm(forms.ModelForm):
         widgets = {"schedule": ScheduleWidget()}
 
 
-class CrawlScheduleAdmin(BaseModelAdmin):
+class CrawlScheduleAdmin(ScopedAdminMixin, BaseModelAdmin):
     diagram_lookups = ("template__persona_id",)
     form = CrawlScheduleAdminForm
     list_display = ("id", "created_at", "created_by", "label", "notes", "template_str", "crawls", "num_crawls", "num_snapshots")
@@ -1386,20 +1358,20 @@ class CrawlScheduleAdmin(BaseModelAdmin):
 
     def get_queryset(self, request):
         self.request = request
+        queryset = super().get_queryset(request).select_related("created_by", "template")
+        # The edit form has its own bounded previews. Only the list renders
+        # and sorts by these two totals.
+        if not request.resolver_match or request.resolver_match.url_name != "crawls_crawlschedule_changelist":
+            return queryset
         crawl_counts = Crawl.objects.filter(schedule_id=OuterRef("pk")).order_by().values("schedule_id").annotate(total=Count("*"))
         snapshot_counts = (
             Snapshot.objects.filter(crawl__schedule_id=OuterRef("pk")).order_by().values("crawl__schedule_id").annotate(total=Count("*"))
         )
-        return (
-            super()
-            .get_queryset(request)
-            .select_related("created_by", "template")
-            .annotate(
-                # Scalar counts avoid joining/grouping the entire snapshot table
-                # and leave the paginator's schedule count independent of snapshots.
-                crawl_count=Coalesce(Subquery(crawl_counts.values("total"), output_field=IntegerField()), 0),
-                snapshot_count=Coalesce(Subquery(snapshot_counts.values("total"), output_field=IntegerField()), 0),
-            )
+        return queryset.annotate(
+            # Scalar counts avoid joining/grouping the entire snapshot table
+            # and leave the paginator's schedule count independent of snapshots.
+            crawl_count=Coalesce(Subquery(crawl_counts.values("total"), output_field=IntegerField()), 0),
+            snapshot_count=Coalesce(Subquery(snapshot_counts.values("total"), output_field=IntegerField()), 0),
         )
 
     def change_view(self, request, object_id, form_url="", extra_context=None):
@@ -1441,14 +1413,14 @@ class CrawlScheduleAdmin(BaseModelAdmin):
     def num_crawls(self, obj):
         count = obj.__dict__.get("crawl_count")
         if count is None:
-            count = obj.crawl_set.count()
+            count = snapshot_page_count(obj.crawl_set.all())
         return count
 
     @admin.display(description="# Snapshots", ordering="snapshot_count")
     def num_snapshots(self, obj):
         count = obj.__dict__.get("snapshot_count")
         if count is None:
-            count = Snapshot.objects.filter(crawl__schedule=obj).count()
+            count = snapshot_page_count(Snapshot.objects.filter(crawl__schedule=obj))
         return count
 
     @admin.display(description="Crawl Jobs")

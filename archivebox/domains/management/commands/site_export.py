@@ -121,6 +121,7 @@ class Command(BaseCommand):
                     destination=destination,
                     format=options["format"],
                     max_bytes=options["max_bytes"],
+                    public_only=options["public_only"],
                     title=title,
                     progress=progress,
                     **({"previous": previous} if writer is export_snapshot_part else {}),

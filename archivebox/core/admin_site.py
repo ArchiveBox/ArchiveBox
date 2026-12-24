@@ -18,7 +18,7 @@ from django.contrib.auth import REDIRECT_FIELD_NAME, get_user_model, login as au
 from django.contrib.auth.decorators import login_not_required
 from django.contrib.auth.forms import UserCreationForm
 from django.contrib.auth.views import LoginView
-from django.db import DatabaseError, connection, transaction
+from django.db import connection, transaction
 from django.http import HttpResponseRedirect
 from django.template.response import TemplateResponse
 from django.urls import reverse
@@ -228,17 +228,8 @@ class ArchiveBoxAdmin(admin.AdminSite):
                 count,
                 title=f"Approximate count from database stats: {count:,}",
             )
-            models_by_table.pop(table, None)
-
-        for table in list(models_by_table):
-            try:
-                with connection.cursor() as cursor:
-                    cursor.execute(f"SELECT COUNT(*) FROM {connection.ops.quote_name(table)}")
-                    count = int(cursor.fetchone()[0])
-            except DatabaseError:
-                continue
-            self._set_model_object_count(models_by_table, table, count)
-            models_by_table.pop(table, None)
+        # A missing planner estimate is normal on fresh collections. Never
+        # synchronously count every un-analyzed table for dashboard badges.
         return response
 
     def get_admin_data_urls(self) -> list["URLResolver | URLPattern"]:

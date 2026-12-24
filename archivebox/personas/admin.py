@@ -13,6 +13,7 @@ from django.urls import path, reverse
 from django.utils.html import format_html
 from django.views.decorators.http import require_POST
 
+from archivebox.core.admin_permissions import ScopedAdminMixin
 from archivebox.base_models.admin import BaseModelAdmin, ConfigEditorMixin
 from archivebox.personas.forms import PersonaAdminForm
 from archivebox.personas.models import Persona
@@ -37,7 +38,7 @@ class PersonaSnapshotDomainListFilter(admin.SimpleListFilter):
         return queryset
 
 
-class PersonaAdmin(ConfigEditorMixin, BaseModelAdmin):
+class PersonaAdmin(ScopedAdminMixin, ConfigEditorMixin, BaseModelAdmin):
     # Editing host configuration or browser state requires machine administrator access.
     def has_add_permission(self, request):
         return request.user.is_superuser

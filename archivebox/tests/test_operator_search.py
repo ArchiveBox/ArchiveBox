@@ -431,7 +431,7 @@ def test_folder_search_uses_tree_membership_and_public_picker(client, crawl):
     Machine.from_json({"config": {"PUBLIC_INDEX": True}})
     parent = Folder.objects.create(name="Papers")
     child = Folder.objects.create(name="Some folder name", parent=parent)
-    hidden = Folder.objects.create(name="Private research")
+    hidden = Folder.objects.create(name="Private research", permissions="private")
     row = Snapshot.objects.create(
         crawl=crawl,
         folder=child,

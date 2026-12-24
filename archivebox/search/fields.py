@@ -12,9 +12,10 @@ from django.shortcuts import render
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET
 
+from archivebox.core.permissions import scoped_records
 from archivebox.config.common import get_request_config
 from archivebox.core.domain_grouping import domain_authority_from_key
-from archivebox.core.models import ArchiveResult, Folder, Snapshot
+from archivebox.core.models import ArchiveResult, Folder, Snapshot, Tag
 from archivebox.core.permissions import discoverable_snapshots_queryset, is_admin_user
 from archivebox.search.language import ALIASES, FILETYPE_EXTENSIONS, literal_pattern, substring
 
@@ -38,6 +39,11 @@ def field_page(request):
 def suggestions(request):
     if not request.user.is_authenticated and not get_request_config(request, resolve_plugins=False).PUBLIC_INDEX:
         return HttpResponseForbidden()
+    key = request.GET.get("operator", "")
+    key = ALIASES.get(key, key)
+    # Literal choices and folder names have no Snapshot dependency. Still
+    # validate the target and its model permissions before returning them.
+    needs_scope = key not in {"folder", "filetype", "after", "before", "bookmarked"}
     scope = discoverable_snapshots_queryset(request, Snapshot.objects.all()).order_by()
     list_url = request.GET.get("search_url", "")
     if list_url:
@@ -46,19 +52,19 @@ def suggestions(request):
 
         path = urlsplit(list_url).path
         if path == reverse("public-index"):
-            scope = snapshot_view_scope(request, list_url)
+            if needs_scope:
+                scope = snapshot_view_scope(request, list_url)
         elif path in (reverse("admin:core_snapshot_changelist"), reverse("admin:grid")):
             model_admin = archivebox_admin.get_model_admin(Snapshot)
             if not is_admin_user(request) or not model_admin.has_view_or_change_permission(request):
                 return HttpResponseForbidden()
             try:
-                scope = snapshot_view_scope(request, list_url, model_admin=model_admin)
+                if needs_scope:
+                    scope = snapshot_view_scope(request, list_url, model_admin=model_admin)
             except IncorrectLookupParameters:
                 return JsonResponse({"values": []}, status=400)
         else:
             return JsonResponse({"values": []}, status=400)
-    key = request.GET.get("operator", "")
-    key = ALIASES.get(key, key)
     prefix = request.GET.get("prefix", "")[:256]
 
     def choices(qs, field):
@@ -67,10 +73,10 @@ def suggestions(request):
         return list(qs.exclude(**{field: ""}).order_by(field).values_list(field, flat=True).distinct()[:12])
 
     if key == "tags":
-        values = choices(scope.filter(tags__isnull=False), "tags__name")
+        values = choices(Tag.objects.filter(Exists(scope.filter(tags=OuterRef("pk")))), "name")
     elif key == "folder":
         if is_admin_user(request):
-            values = [choice["name"] for choice in Folder.objects.matching_name(prefix).picker_page(limit=20)]
+            values = [choice["name"] for choice in scoped_records(request.user, Folder.objects.matching_name(prefix)).picker_page(limit=20)]
         else:
             folders = Folder.tree(public=True, path_pattern=literal_pattern(prefix), request=request)
             values = [folder.path_label for folder in folders[:20]]

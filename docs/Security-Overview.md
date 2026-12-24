@@ -5,7 +5,7 @@
 | Account | Access |
 | --- | --- |
 | Visitor | Public library and direct links to unlisted Snapshots |
-| Guest | Visitor access |
+| Guest | Visitor access and private Snapshots shared with them |
 | Staff | Django admin and REST API within assigned permissions |
 | Superuser | All records, accounts, Personas, machine settings and the AI agent |
 
@@ -34,6 +34,40 @@ Login | Signup | Approval
 Invite user | Invitation | API key
 --- | --- | ---
 [![Invite user](screenshots/permissions/invite-user-mobile.png)](screenshots/permissions/invite-user-desktop.png) | [![Invitation](screenshots/permissions/invitation-mobile.png)](screenshots/permissions/invitation-desktop.png) | [![API key](screenshots/permissions/api-key-mobile.png)](screenshots/permissions/api-key-desktop.png)
+
+**Sharing** · Click the permission icon to change visibility, transfer ownership or add a person. **Viewer** grants read access. **Editor** lets staff apply their Django permissions. Owners and superusers manage sharing.
+
+In the sidebar, choose **… → Share**. Add a person, then **Copy link**. Private folders require sign-in. Folder access covers its Snapshots, Crawls and Scheduled Crawls. Parent folders pass access to their children. Choose **↗** beside a role to edit it in the parent folder. Close the popup to see the updated role. Saved searches show matches each person can view. Links to tags, domains, importers, Personas, Crawls and Scheduled Crawls use the recipient’s staff permissions. In **Crawl Jobs**, click the visibility icon and choose **Edit individual snapshot permissions** to list that crawl’s snapshots. Tag assignments follow Snapshot visibility.
+
+Sidebar actions | Sidebar folder | Sidebar parent | Sidebar smart folder
+--- | --- | --- | ---
+[![Sidebar actions](screenshots/permissions/sidebar-actions-mobile.png)](screenshots/permissions/sidebar-actions-desktop.png) | [![Sidebar folder](screenshots/permissions/sidebar-folder-mobile.png)](screenshots/permissions/sidebar-folder-desktop.png) | [![Sidebar parent](screenshots/permissions/sidebar-parent-mobile.png)](screenshots/permissions/sidebar-parent-desktop.png) | [![Sidebar smart folder](screenshots/permissions/sidebar-smart-folder-mobile.png)](screenshots/permissions/sidebar-smart-folder-desktop.png)
+
+Inherited access | Parent folder | After removing access
+--- | --- | ---
+[![Inherited access](screenshots/permissions/inherited-access-mobile.png)](screenshots/permissions/inherited-access-desktop.png) | [![Parent folder](screenshots/permissions/inherited-parent-mobile.png)](screenshots/permissions/inherited-parent-desktop.png) | [![After removing access](screenshots/permissions/inherited-return-mobile.png)](screenshots/permissions/inherited-return-desktop.png)
+
+Sidebar tag | Sidebar domain | Sidebar importer
+--- | --- | ---
+[![Sidebar tag](screenshots/permissions/sidebar-tag-mobile.png)](screenshots/permissions/sidebar-tag-desktop.png) | [![Sidebar domain](screenshots/permissions/sidebar-domain-mobile.png)](screenshots/permissions/sidebar-domain-desktop.png) | [![Sidebar importer](screenshots/permissions/sidebar-importer-mobile.png)](screenshots/permissions/sidebar-importer-desktop.png)
+
+Sidebar persona | Sidebar crawl | Sidebar scheduled crawl
+--- | --- | ---
+[![Sidebar persona](screenshots/permissions/sidebar-persona-mobile.png)](screenshots/permissions/sidebar-persona-desktop.png) | [![Sidebar crawl](screenshots/permissions/sidebar-crawl-mobile.png)](screenshots/permissions/sidebar-crawl-desktop.png) | [![Sidebar scheduled crawl](screenshots/permissions/sidebar-scheduled-crawl-mobile.png)](screenshots/permissions/sidebar-scheduled-crawl-desktop.png)
+
+Snapshot sharing | Folder sharing | Crawl visibility | Guest library
+--- | --- | --- | ---
+[![Snapshot sharing](screenshots/permissions/snapshot-sharing-mobile.png)](screenshots/permissions/snapshot-sharing-desktop.png) | [![Folder sharing](screenshots/permissions/folder-sharing-mobile.png)](screenshots/permissions/folder-sharing-desktop.png) | [![Crawl visibility](screenshots/permissions/crawl-visibility-mobile.png)](screenshots/permissions/crawl-visibility-desktop.png) | [![Guest library](screenshots/permissions/guest-library-mobile.png)](screenshots/permissions/guest-library-desktop.png)
+
+With SMTP configured, choose **Add person → Email…**. **Private** sends a one-time invitation to sign in or create a guest account. **Unlisted** and **Public** send the direct link. Folder emails preview up to three snapshots.
+
+Email private | Email signup | Shared snapshot
+--- | --- | ---
+[![Email private](screenshots/permissions/email-private-mobile.png)](screenshots/permissions/email-private-desktop.png) | [![Email signup](screenshots/permissions/email-signup-mobile.png)](screenshots/permissions/email-signup-desktop.png) | [![Shared snapshot](screenshots/permissions/shared-snapshot-mobile.png)](screenshots/permissions/shared-snapshot-desktop.png)
+
+Email unlisted | Link email | Invitation email
+--- | --- | ---
+[![Email unlisted](screenshots/permissions/email-unlisted-mobile.png)](screenshots/permissions/email-unlisted-desktop.png) | [![Link email](screenshots/permissions/link-email-mobile.png)](screenshots/permissions/link-email-desktop.png) | [![Invitation email](screenshots/permissions/invitation-email-mobile.png)](screenshots/permissions/invitation-email-desktop.png)
 
 <br/>
 

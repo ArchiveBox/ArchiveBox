@@ -19,7 +19,7 @@ from django.utils.safestring import mark_safe
 from django.utils.text import Truncator
 
 from archivebox.config import CONSTANTS
-from archivebox.core.permissions import render_permission_icon
+from archivebox.core.permissions import can_manage_sharing, render_permission_icon
 from archivebox.core.tag_colors import tag_color_style
 from archivebox.misc.logging_util import printable_filesize
 from archivebox.misc.serve_static import CODE_PREVIEW_EXTS
@@ -47,6 +47,7 @@ from archivebox.plugins.discovery import (
 )
 
 register = template.Library()
+register.filter(can_manage_sharing)
 
 
 @register.simple_tag
