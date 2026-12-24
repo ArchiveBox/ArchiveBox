@@ -2244,7 +2244,7 @@ async def _run_binary(binary_id: str) -> None:
         total_timeout=1800.0,
         config=config,
     )
-    process_service = PersistedProcessService(bus)
+    PersistedProcessService(bus)
     binary_process_service = ArchiveBoxBinaryService(bus)
     BinaryService(bus, lib_dir=Path(config["ABXPKG_LIB_DIR"]))
     TagService(bus)
@@ -2276,7 +2276,6 @@ async def _run_binary(binary_id: str) -> None:
     finally:
         await bus.wait_until_idle()
         await binary_process_service.flush_missing_finalizers()
-        await process_service.flush_completed()
     resolved = await bus.find(BinaryEvent, child_of=request, past=True, future=False, name=binary.name)
     if isinstance(resolved, BinaryEvent):
         # Resolution can succeed while a DB projection handler fails. Surface

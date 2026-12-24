@@ -75,7 +75,7 @@ def test_real_hook_persists_exact_runtime_logs_across_completion(tmp_path, cache
     import sys
     from pathlib import Path
 
-    from abx_dl.events import ProcessEvent, ProcessStartedEvent
+    from abx_dl.events import ProcessCompletedEvent, ProcessEvent, ProcessStartedEvent
     from abx_dl.orchestrator import create_bus
     from abx_dl.services.process_service import ProcessService as HookProcessService
     from archivebox.machine.models import Process
@@ -97,7 +97,7 @@ def test_real_hook_persists_exact_runtime_logs_across_completion(tmp_path, cache
     started = []
     bus = create_bus(name=f"exact_runtime_logs_{tmp_path.name}")
     HookProcessService(bus, emit_jsonl=False, interactive_tty=False)
-    ProcessService(bus)
+    persistence = ProcessService(bus)
 
     async def capture_started(event: ProcessStartedEvent):
         started.append(event)
@@ -139,6 +139,28 @@ def test_real_hook_persists_exact_runtime_logs_across_completion(tmp_path, cache
                     ),
                 ).now()
             await bus.wait_until_idle()
+
+            # Replay a real exit while Django is busy. A cancelled handler must
+            # wait for its write before cleanup can inspect the process row.
+            from threading import Event
+
+            from asgiref.sync import sync_to_async
+
+            completed = await bus.find(ProcessCompletedEvent, past=True, future=False)
+            assert completed is not None
+            release = Event()
+            blocker = asyncio.create_task(sync_to_async(release.wait, thread_sensitive=True)(10))
+            projection = asyncio.create_task(persistence.on_ProcessCompletedEvent__save_to_db(completed))
+            try:
+                await asyncio.sleep(0)
+                projection.cancel()
+                await asyncio.sleep(0)
+                assert not projection.done()
+            finally:
+                release.set()
+                assert await blocker
+            with pytest.raises(asyncio.CancelledError):
+                await projection
         finally:
             await bus.destroy(clear=False)
 
