@@ -676,6 +676,11 @@ def filter_output_plugins(results, filetype):
     return results.filter(plugin__in=("podcast_archiver", "ytdlp"))
 
 
+# Use the same boundaries for page titles and filenames. A bare track
+# number or "#" is common on albums, so require an explicit episode marker.
+PODCAST_TITLE = r"(?:^|[^a-z])(?:podcasts?|(?:episode|ep)[ ._#-]*[0-9]+)(?:[^a-z]|$)"
+
+
 def audio_source():
     # Size and duration overlap for live sets and spoken word. Explicit
     # provider routes win over ambiguous titles (including a song called
@@ -687,10 +692,13 @@ def audio_source():
         When(snapshot__url__iregex=spotify + "(episode|show)/", then=Value("podcast")),
         When(
             Q(
-                snapshot__url__iregex=r"^https?://([^.\/]+\.)*(blubrry\.com|libsyn\.com|simplecastaudio\.com|podbean\.com|podtrac\.com|megaphone\.fm|buzzsprout\.com)/",
+                snapshot__url__iregex=(
+                    r"^https?://([^.\/]+\.)*(blubrry\.com|libsyn\.com|simplecast(audio)?\.com|podbean\.com|podtrac\.com|megaphone\.fm|buzzsprout\.com|"
+                    r"overcast\.fm|pca\.st|pocketcasts\.com|acast\.com|fireside\.fm|transistor\.fm|anchor\.fm|selfhosted\.show|thewaroncars\.org)/"
+                ),
             )
             | Q(snapshot__url__iregex=r"(^|[./_-])(podcasts?|episodes?)([./_?-]|$)")
-            | Q(snapshot__title__iregex=r"(^|[^a-z])podcasts?([^a-z]|$)"),
+            | Q(snapshot__title__iregex=PODCAST_TITLE),
             then=Value("podcast"),
         ),
         default=Value(""),
@@ -746,9 +754,8 @@ class MatchingOutputFiles(Func):
             # A single playlist can contain both songs and episodes. Apply
             # the same classification per entry in search and rendering.
             source, source_params = compiler.compile(self.source_expressions[1])
-            is_episode = r"(?i)(?:^|[^a-z])(?:podcasts?|episode[ _.-]*[0-9]+)(?:[^a-z]|$)"
             conditions.append(f"(CASE {source} WHEN 'podcast' THEN TRUE WHEN 'music' THEN FALSE ELSE {match} END) = %s")
-            params += (*source_params, is_episode, self.filetype == "podcast")
+            params += (*source_params, "(?i)" + PODCAST_TITLE, self.filetype == "podcast")
             if self.filetype == "music":
                 # Test the audio bytes alone. The snapshot can include a large video.
                 if connection.vendor == "postgresql":

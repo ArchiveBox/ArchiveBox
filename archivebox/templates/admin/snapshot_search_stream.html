@@ -43,7 +43,9 @@
         observer.disconnect();
         // A hidden viewer leaves the footer in view indefinitely. Never walk
         // the collection when none of the requested rows can be displayed.
-        if (getComputedStyle(rows).display === 'none') {
+        // Music and Podcasts intentionally hide their source rows and
+        // render the grouped tracks alongside them inside the viewer.
+        if (getComputedStyle(rows.hidden ? rows.parentElement : rows).display === 'none') {
           watching = false;
           return;
         }

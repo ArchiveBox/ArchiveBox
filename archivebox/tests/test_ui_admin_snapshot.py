@@ -2968,6 +2968,10 @@ def test_album_selection_submits_only_the_selected_snapshot(configured_snapshot_
                 # page boundary, with one action input per snapshot.
                 with page.expect_response(lambda response: parse_qs(urlsplit(response.url).query).get("p") == ["2"]) as second:
                     page.goto(origin + route + "&q=filetype%3Amusic")
+                    # Pagination starts listening for scroll after the search stream settles.
+                    expect(page.locator(".changelist-footer.infinite-scroll")).to_be_attached()
+                    page.locator(".music-tracks .music-row").first.hover()
+                    page.mouse.wheel(0, 240)
                     expect(page.locator(".music-tracks .music-row")).to_have_count(3)
                 assert second.value.ok
                 expect(page.locator(".snapshot-pagination")).to_be_hidden()
@@ -2977,6 +2981,8 @@ def test_album_selection_submits_only_the_selected_snapshot(configured_snapshot_
                 page.goto(origin + route)
             if mode == "musiclist":
                 expect(page.locator(".music-album")).to_have_count(1)
+                expect(page.locator(".music-cover strong")).to_have_text("Aerial drift")
+                expect(page.locator(".music-cover small")).to_have_text("MEGAS")
                 boxes = page.locator(".music-tracks input[type=checkbox]")
                 expect(boxes).to_have_count(3)
                 page.locator(".music-tracks .music-row").filter(has_text="Wanderer").locator("input").check()

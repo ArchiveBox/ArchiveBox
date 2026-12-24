@@ -472,6 +472,32 @@ def test_hostname_page_probes_only_the_selected_rows(crawl):
         assert all("SELECT DISTINCT" not in statement["sql"] for statement in queries)
 
 
+def test_podcast_links_and_episode_numbers_in_audio_views(crawl):
+    from archivebox.core.list_results_util import snapshot_output_files
+
+    captures = (
+        (
+            "https://overcast.fm/+pyUEFYNOc",
+            "Impartiality — Connection Course Series #3 — The Art of Accomplishment — Overcast",
+            "Impartiality.mp3",
+        ),
+        ("https://selfhosted.show/30", "Self-Hosted 30: Automation Entropy Factor", "Automation_Entropy_Factor.mp3"),
+        ("https://www.thisamericanlife.org/513/129-cars", "Episode #513: 129 Cars", "129_Cars.mp3"),
+        ("https://www.thisamericanlife.org/", "This American Life", "Ep._513_-_129_Cars.mp3"),
+    )
+    snapshots = []
+    for url, title, filename in captures:
+        snapshot = Snapshot.objects.create(crawl=crawl, url=url, title=title)
+        ArchiveResult.objects.create(snapshot=snapshot, plugin="ytdlp", status="succeeded", output_files={filename: {"size": 500000}})
+        snapshots.append(snapshot)
+    scope = Snapshot.objects.filter(pk__in=[obj.pk for obj in snapshots])
+    assert set(SnapshotSearch(scope, "filetype:podcast").stream()) == {obj.pk for obj in snapshots}
+    assert not SnapshotSearch(scope, "filetype:music").queryset().exists()
+    assert [list(files) for _, files in snapshot_output_files(snapshots, filetype="podcast")] == [
+        [f"ytdlp/{name}"] for _, _, name in captures
+    ]
+
+
 def test_saved_audio_and_papers_match_the_same_files_in_search_and_views(crawl):
     from archivebox.core.list_results_util import snapshot_output_files
 

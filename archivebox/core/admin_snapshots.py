@@ -1394,8 +1394,27 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
                     # be served as active content on the admin origin.
                     try:
                         limit = 8 * 1024 * 1024
-                        with resolve_contained_file(root, output_path) as (source, _), source.open("rb") as stream:
-                            data = stream.read(limit + 1)
+                        try:
+                            with resolve_contained_file(root, output_path) as (source, _), source.open("rb") as stream:
+                                data = stream.read(limit + 1)
+                        except FileNotFoundError:
+                            # A runner can evict the JSON independently of the audio
+                            # and cover. Read only the catalogued key for this snapshot,
+                            # with the same byte limit even if its recorded size is stale.
+                            from archivebox.storage.replay import RemoteFileReader, recorded_output
+
+                            if "archive_remote" not in settings.STORAGES or not recorded_output(
+                                request,
+                                snapshot,
+                                root,
+                                output_path,
+                                case_sensitive=True,
+                            ):
+                                raise
+                            remote = RemoteFileReader(root / output_path)
+                            remote.stop = limit + 1
+                            remote.open()
+                            data = b"".join(remote)
                         if len(data) > limit:
                             raise Http404("Preview metadata too large")
                         reader = preview_metadata_reader(plugin, filename)

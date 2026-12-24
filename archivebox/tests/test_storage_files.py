@@ -772,6 +772,39 @@ def test_storage_alias_stays_within_snapshot(snapshot):
             linked_snapshot(root, target)
 
 
+def test_remote_track_metadata_preview(admin_client, snapshot, settings, tmp_path):
+    from django.urls import reverse
+
+    from archivebox.storage.workers import reconcile
+    from archivebox.tests.conftest import ADMIN_TEST_HOST
+
+    bucket = tmp_path / "bucket"
+    settings.STORAGES = {
+        **settings.STORAGES,
+        "archive_remote": {"BACKEND": "django.core.files.storage.FileSystemStorage", "OPTIONS": {"location": bucket}},
+    }
+    output = snapshot.output_dir / "ytdlp/Much_Ado_About_Money.info.json"
+    output.parent.mkdir(parents=True, exist_ok=True)
+    info = {"title": "Much Ado About Money", "series": "Art of Accomplishment"}
+    output.write_text(json.dumps(info))
+    ArchiveResult.objects.create(
+        snapshot=snapshot,
+        plugin="ytdlp",
+        status="succeeded",
+        output_files={output.name: {"size": output.stat().st_size}},
+    )
+    snapshot.write_index_jsonl()
+    assert snapshot.seal()
+    reconcile(storages["archive"], {})
+    assert (bucket / output.relative_to(CONSTANTS.ARCHIVE_DIR)).read_bytes() == output.read_bytes()
+    output.unlink()
+    url = reverse("admin:core_snapshot_preview", args=(snapshot.pk, "ytdlp", output.name), query={"metadata": 1})
+    response = admin_client.get(url, HTTP_HOST=ADMIN_TEST_HOST)
+    assert response.status_code == 200
+    assert response.json() == info
+    assert response["X-Content-Type-Options"] == "nosniff"
+
+
 @pytest.mark.django_db(transaction=True)
 def test_cloud_replay_uses_catalog_for_range_head_and_directory(snapshot, client, settings, tmp_path):
     from archivebox.core.routes_util import get_snapshot_host
