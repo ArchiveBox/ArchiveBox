@@ -193,7 +193,9 @@ def test_schedule_poll_reuses_latest_run_timestamp_for_one_pass():
 
 
 def test_hook_abort_checks_reuse_crawl_watcher(cached_abxpkg_lib_dir):
-    from asgiref.sync import async_to_sync, sync_to_async
+    from contextvars import ContextVar
+
+    from asgiref.sync import async_to_sync
     from abx_dl.events import ProcessStartedEvent
     from archivebox.base_models.models import get_or_create_system_user_pk
     from archivebox.crawls.models import Crawl
@@ -206,29 +208,47 @@ def test_hook_abort_checks_reuse_crawl_watcher(cached_abxpkg_lib_dir):
     )
     runner = CrawlRunner(crawl, show_progress=False)
     checked = []
+    polling = ContextVar("polling", default=False)
+    poll_queries = []
+
+    def record_poll(execute, sql, params, many, context):
+        # ProcessStarted handlers share Django's thread. asgiref propagates
+        # the caller's context, so concurrent process writes stay out of the
+        # poll count even when they run between two checks.
+        if polling.get():
+            poll_queries.append(sql)
+        return execute(sql, params, many, context)
+
+    async def poll(times):
+        token = polling.set(True)
+        try:
+            for _ in range(times):
+                assert not await runner.hook_abort_requested()
+        finally:
+            polling.reset(token)
 
     async def check_started_hook(event: ProcessStartedEvent):
         if event.plugin_name != "hashes":
             return
-        # Stress the same callback that every active hook polls. The watcher
-        # already owns the database read; adding hooks must not multiply it.
-        before = await sync_to_async(lambda: len(connection.queries), thread_sensitive=True)()
-        for _ in range(100):
-            assert not await runner.hook_abort_requested()
-        after = await sync_to_async(lambda: len(connection.queries), thread_sensitive=True)()
-        assert after == before
+        # The watcher already owns the database read. Adding active hooks
+        # must never multiply it.
+        await poll(100)
         checked.append(event.pid)
 
     # Installation has no watcher yet, so it must read each committed change.
-    assert not async_to_sync(runner.hook_abort_requested)()
+    with connection.execute_wrapper(record_poll):
+        async_to_sync(poll)(1)
+    assert poll_queries
+    poll_queries.clear()
     Crawl.objects.filter(pk=crawl.pk).update(status=Crawl.StatusChoices.SEALED)
     assert async_to_sync(runner.hook_abort_requested)()
     Crawl.objects.filter(pk=crawl.pk).update(status=Crawl.StatusChoices.QUEUED)
     assert not async_to_sync(runner.hook_abort_requested)()
     runner.bus.on(ProcessStartedEvent, check_started_hook)
-    with CaptureQueriesContext(connection):
+    with connection.execute_wrapper(record_poll):
         async_to_sync(runner.run)()
     assert checked
+    assert not poll_queries
     crawl.refresh_from_db()
     assert crawl.status == Crawl.StatusChoices.SEALED
     snapshot = crawl.snapshot_set.get()
