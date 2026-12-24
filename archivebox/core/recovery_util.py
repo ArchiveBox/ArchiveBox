@@ -204,11 +204,7 @@ def recover_orchestrator_state(*, include_plugins: bool = False, crawl_id: str |
         started_crawls = crawls.filter(status=Crawl.StatusChoices.STARTED, **crawl_filter)
         requeue = {"status": Crawl.StatusChoices.QUEUED, "modified_at": now}
         due_started_crawls = started_crawls.annotate(has_due_child=Exists(due_child_snapshots)).filter(has_due_child=True)
-        # Admission compares the newest due snapshot with unparsed crawls.
-        # Stamping the parent with recovery time would put old work ahead of
-        # every new submission when the runner chooses between those queues.
-        newest_due = Subquery(due_child_snapshots.order_by("-retry_at").values("retry_at")[:1])
-        cleaned["crawls_started_with_due_snapshots"] = due_started_crawls.update(retry_at=Coalesce(newest_due, Value(now)), **requeue)
+        cleaned["crawls_started_with_due_snapshots"] = due_started_crawls.update(retry_at=now, **requeue)
         future_started_crawls = started_crawls.annotate(
             has_active_child=Exists(active_child_snapshots),
             has_due_child=Exists(due_child_snapshots),
