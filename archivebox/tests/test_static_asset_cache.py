@@ -51,6 +51,7 @@ def test_static_asset_cache_headers(client, admin_user):
     for url in (css_url, typography_url, font_css_url, font_url, static("admin/js/actions.js")):
         response = client.get(url)
         assert response.status_code == 200
+        assert response.get("Access-Control-Allow-Origin") == ("*" if url == font_url else None)
         assert response["Cache-Control"] == immutable
         expected_vary = {"User-Agent", "Accept-Encoding"} if url.endswith((".css", ".js")) else {"User-Agent"}
         assert set(response["Vary"].split(", ")) == expected_vary
@@ -60,6 +61,7 @@ def test_static_asset_cache_headers(client, admin_user):
 
         validation = client.head(url, HTTP_IF_NONE_MATCH=f"W/{etag}")
         assert validation.status_code == 304
+        assert validation.get("Access-Control-Allow-Origin") == ("*" if url == font_url else None)
         assert validation["ETag"] == etag
         assert validation["Cache-Control"] == immutable
         assert set(validation["Vary"].split(", ")) == expected_vary
@@ -68,6 +70,7 @@ def test_static_asset_cache_headers(client, admin_user):
 
     partial = client.get(font_url, HTTP_RANGE="bytes=0-3")
     assert partial.status_code == 206
+    assert partial["Access-Control-Allow-Origin"] == "*"
     assert partial["Cache-Control"] == immutable
     assert b"".join(partial.streaming_content) == b"wOF2"
 

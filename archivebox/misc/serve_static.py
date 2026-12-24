@@ -2338,7 +2338,7 @@ def serve_static(request, path, version=None, **kwargs):
     """
 
     normalized_path = posixpath.normpath(path).lstrip("/")
-    from archivebox.core.staticfiles import _VALIDATED_STATIC_SOURCE, uses_default_staticfiles_sources
+    from archivebox.core.staticfiles import _BUILTIN_STATIC_ROOT, _VALIDATED_STATIC_SOURCE, uses_default_staticfiles_sources
 
     qualified = getattr(request, "scope", {}).get(_VALIDATED_STATIC_SOURCE)
     absolute_path = qualified[1] if qualified and qualified[0] == normalized_path else finders.find(normalized_path)
@@ -2368,6 +2368,10 @@ def serve_static(request, path, version=None, **kwargs):
         # changing the URL, even if the current result is a built-in file.
         immutable = version == cache_key and not request.GET and not settings.DEBUG and uses_default_staticfiles_sources()
         response.headers["Cache-Control"] = "public, max-age=31536000, immutable" if immutable else "public, no-cache"
+        # Sandboxed file listings load the UI font from an opaque origin.
+        # Match the installed file so overrides keep their own origin policy.
+        if source.suffix == ".woff2" and source.parent == _BUILTIN_STATIC_ROOT / "fonts" / "open-sans":
+            response.headers["Access-Control-Allow-Origin"] = "*"
     return response
 
 
