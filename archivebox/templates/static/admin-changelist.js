@@ -516,6 +516,7 @@ function setupSnapshotPermissionsQuickEdit() {
         showLink(menu, data.url)
         const caption = menu.querySelector('.share-scope')
         if (data.folder && caption) {
+            shareHeading(menu, 'folders', data.folder.name)
             if (data.folder.is_container) caption.textContent = 'Includes child folders and snapshots stored in them. Smart folders show only matches each person can view.'
             else caption.remove()
             menu.querySelector('.share-edit-snapshots')?.setAttribute('href', active.anchor?.href || data.folder.url)
@@ -558,7 +559,7 @@ function setupSnapshotPermissionsQuickEdit() {
                     arrow.onclick = event => {
                         event.stopPropagation()
                         menu.inert = true
-                        openShare(active.toggle, arrow.cloneNode(), {title:source.name}, active)
+                        openShare(active.toggle, arrow.cloneNode(), null, active)
                     }
                     role.before(arrow)
                 }
@@ -693,10 +694,17 @@ function setupSnapshotPermissionsQuickEdit() {
         while (active) closeMenu()
         openShare(event.target, event.detail.share, event.detail.link)
     })
+    function shareHeading(menu, mode, name) {
+        const heading = menu.querySelector('.share-heading > span')
+        const icon = mode === 'folders' ? '<path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v10H3Z"/>'
+            : mode === 'tags' ? '<use href="#library-tag"/>'
+            : '<circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/>'
+        heading.insertAdjacentHTML('beforeend', ': <svg aria-hidden="true" viewBox="0 0 24 24">' + icon + '</svg> ')
+        heading.append(Object.assign(document.createElement('span'), {textContent: name}))
+    }
     function openShare(toggle, wrapper, link, previous) {
         const template = document.querySelector('template[data-sidebar-share-menu]') || document.querySelector('template[data-snapshot-permissions-menu]')
         const menu = template.content.firstElementChild.cloneNode(true)
-        menu.querySelector('.share-heading > span').textContent = link.title || link.textContent.trim()
         // Keep the row's :has(:popover-open) styling after the actions
         // menu closes so the trigger stays visible when the pointer moves.
         const host = previous?.menu || toggle.closest('.folder-row-actions')
@@ -706,6 +714,8 @@ function setupSnapshotPermissionsQuickEdit() {
             menu.querySelector('[data-permissions="unlisted"]')?.remove()
             return showSharing(wrapper, menu, true)
         }
+        // A nested folder's title is its path. Show the same short label as the sidebar.
+        shareHeading(menu, link.closest('#folder-sidebar').dataset.mode, link.querySelector('[data-folder-label]')?.textContent || link.title)
         // A filter shares a view with the recipient's existing Django permissions.
         menu.querySelector('[role=menu]').remove()
         menu.querySelector('.share-email')?.remove()

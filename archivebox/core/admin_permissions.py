@@ -247,6 +247,8 @@ class PermissionsAdminMixin(ScopedAdminMixin):
             admins = users.filter(is_staff=True, is_superuser=True).order_by("pk").values_list("pk", flat=True)
             owner_id = admins.filter(username="system").first() or admins.first()
         if request.method == "GET":
+            from archivebox.core.templatetags.core_tags import folder_display_name
+
             # Keep an inactive owner visible without offering them as a new recipient.
             users = get_user_model().objects.filter(Q(is_active=True) | Q(pk=owner_id)).order_by("username")
             # Only stored membership conveys access. Walk nearest first so equal grants point to the closest source.
@@ -278,6 +280,7 @@ class PermissionsAdminMixin(ScopedAdminMixin):
                     "folder": None
                     if isinstance(record, Snapshot)
                     else {
+                        "name": folder_display_name(record.name)[1] or record.name,
                         "is_container": record.is_container,
                         "url": reverse("admin:core_snapshot_changelist", query={"folder": record.pk}),
                     },

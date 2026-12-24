@@ -134,6 +134,8 @@ def test_snapshot_object_sidebar_modes_in_browser(live_server, admin_user, brows
             # must keep the active search, including for lazy-loaded children.
             action_menu(entry).get_by_role("menuitem", name="Share", exact=True).click()
             share = page.get_by_role("dialog", name="Share")
+            expect(share.locator(".share-heading")).to_have_text(f"Share: {label}")
+            expect(share.locator(".share-heading circle")).to_have_count(1)
             target = entry.locator("a.library-link").evaluate("link => link.href")
             expect(share.get_by_label("Share URL")).to_have_value(target)
             expect(share.get_by_role("link", name="Edit individual snapshot permissions")).to_have_attribute("href", target)

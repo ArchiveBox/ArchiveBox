@@ -5108,10 +5108,19 @@ body.model-tag.change-list #content #changelist #toolbar .changelist-toolbar-row
     border: 1px solid #dbe1e9;
 }
 
+#content .snapshot-permissions-menu[popover] [data-share-close] { flex: none; }
 #content .snapshot-permissions-menu .share-heading > span {
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+}
+#content .snapshot-permissions-menu .share-heading > span svg { color: #52627b; }
+#content .snapshot-permissions-menu .share-heading > span > span {
+    color: #34445c;
+    font: 550 13px/1.3 var(--font-family-primary);
+    overflow-wrap: anywhere;
+    text-wrap: balance;
 }
 #content .snapshot-permissions-menu .share-scope {
     display: block;
