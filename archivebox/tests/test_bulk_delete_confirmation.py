@@ -175,7 +175,8 @@ def test_staff_related_delete_permission_is_not_bypassed(client, admin_user, cra
     staff.user_permissions.add(
         *Permission.objects.filter(content_type__app_label="core", codename__in=["view_snapshot", "delete_snapshot"]),
     )
-    selected = Snapshot.objects.create(crawl=crawl, url="https://staff-fixture.test/")
+    # Reach Django's related-object checks with a snapshot this staff user owns.
+    selected = Snapshot.objects.create(crawl=crawl, owner=staff, url="https://staff-fixture.test/")
     ArchiveResult.objects.create(snapshot=selected, plugin="dom", status="succeeded")
     client.force_login(staff)
     endpoint = "/admin/core/snapshot/"

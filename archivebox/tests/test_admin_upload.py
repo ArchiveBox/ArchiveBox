@@ -413,10 +413,12 @@ def test_large_crawl_urls_open_only_in_native_editor(admin_user, django_user_mod
     from django.test import Client
     from lxml.html import fromstring
 
+    from archivebox.core.models import Folder
     from archivebox.tests.conftest import ADMIN_TEST_HOST
 
     raw = "https://archivebox.io/\r\n" + "# local editor fixture\r\n" * 2300
-    crawl = Crawl.objects.create(created_by=admin_user, urls=raw)
+    folder = Folder.objects.create(name="Crawl uploads", created_by=admin_user, permissions="private")
+    crawl = Crawl.objects.create(created_by=admin_user, urls=raw, folder=folder)
     path = crawl.admin_change_url
     options = {"HTTP_HOST": ADMIN_TEST_HOST}
     owner = Client(enforce_csrf_checks=True)
@@ -436,6 +438,7 @@ def test_large_crawl_urls_open_only_in_native_editor(admin_user, django_user_mod
             "status": crawl.status,
             "max_depth": crawl.max_depth,
             "label": "Updated metadata",
+            "folder": str(folder.pk),
             "config": json.dumps({}),
             "url_filters_allowlist": "",
             "url_filters_denylist": "",
@@ -456,6 +459,10 @@ def test_large_crawl_urls_open_only_in_native_editor(admin_user, django_user_mod
     reader.force_login(viewer)
     assert reader.get(path + "?edit_urls=1", **options).status_code == 403
     viewer.user_permissions.add(*Permission.objects.filter(codename__in=("view_crawl", "view_snapshot")))
+    # The model permission alone cannot open another user's crawl.
+    denied = reader.get(path + "?edit_urls=1", **options)
+    assert denied.status_code == 302 and denied.url == "/admin/"
+    folder.shared_with.add(viewer)
     response = reader.get(path, **options)
     assert response.status_code == 200 and b"View URLs" in response.content and b"Edit URLs" not in response.content
     assert reader.post(path + "?edit_urls=1", form_data(urls="https://archivebox.io/other"), **options).status_code == 403
