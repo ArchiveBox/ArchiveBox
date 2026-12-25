@@ -565,6 +565,11 @@
     align-items: center;
 }
 #progress-monitor .crawl-badges { margin-top: 3px; gap: 4px; }
+#progress-monitor .crawl-badge b {
+    font-size: 10px;
+    letter-spacing: -0.04em;
+    line-height: 1;
+}
 #progress-monitor .crawl-badges .crawl-badge {
     padding: 3px 6px;
     border-radius: 3px;

@@ -934,8 +934,11 @@
         const crawlBadge = (icon, value, href, title, style = '') => {
             const tag = href ? 'a' : 'span';
             const hrefAttr = href ? ` href="${escapeAttr(href)}"` : '';
+            const symbol = icon.startsWith('<')
+                ? `<svg viewBox="0 0 24 24" aria-hidden="true">${icon}</svg>`
+                : `<b aria-hidden="true">${escapeHtml(icon)}</b>`;
             return `<${tag} class="crawl-badge ${style}"${hrefAttr} title="${escapeAttr(title)}" aria-label="${escapeAttr(title + ': ' + value)}">
-                <svg viewBox="0 0 24 24" aria-hidden="true">${icon}</svg><span>${escapeHtml(value)}</span></${tag}>`;
+                ${symbol}<span>${escapeHtml(value)}</span></${tag}>`;
         };
         const crawlId = (crawl.id || 'unknown').toString();
         const crawlShortId = crawlId === 'unknown' ? 'unknown' : crawlId.slice(-8);
@@ -1027,7 +1030,7 @@
             // Public snapshot viewers get no persona: it names a private login.
             crawl.persona ? crawlBadge('<circle cx="12" cy="7" r="4"/><path d="M4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2"/>', crawl.persona, crawl.persona_admin_url, 'Edit persona config') : '',
             crawlBadge('<circle cx="4" cy="18" r="2.5"/><circle cx="20" cy="18" r="2.5"/><path d="M4 12a8 8 0 0 1 16 0m-4-3 4 3 3-4"/>', `Depth ${crawl.max_depth || 0}`, adminFieldUrl('max_depth'), 'Edit crawl depth'),
-            crawlBadge('<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7L12 5m2 6a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7L12 19"/>', urlLimitText, adminFieldUrl('max_urls'), 'Edit max URLs'),
+            crawlBadge('URLS', urlLimitText, adminFieldUrl('max_urls'), 'Edit max URLs'),
             crawlBadge('<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 4 16 4 16 0V5M4 12c0 4 16 4 16 0"/>', crawlSizeLimitText, adminFieldUrl('crawl_max_size'), 'Edit max crawl size'),
             crawlBadge('<path d="M5 3h14M5 21h14M7 3v4l10 10v4M17 3v4L7 17v4"/>', crawlTimeoutText, adminFieldUrl('crawl_timeout'), 'Edit max crawl time'),
             crawlBadge('<path d="M5 3h9l5 5v13H5zM14 3v6h5M9 13h6M9 17h4"/>', `Avg ${snapshotSizeLimitText}`, adminFieldUrl('snapshot_max_size'), 'Edit max snapshot size'),
