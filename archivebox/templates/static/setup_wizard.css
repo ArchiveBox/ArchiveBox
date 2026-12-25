@@ -20,7 +20,7 @@ html:has(#archivebox-setup-wizard[open]) { overflow: hidden; }
 #archivebox-setup-wizard summary::-webkit-details-marker { display:none; }
 #archivebox-setup-wizard [data-section]>summary:hover, #archivebox-setup-wizard [data-section][open]>summary { background:#f6f8fb; }
 #archivebox-setup-wizard [data-section]>summary:focus-visible { outline:2px solid #aa1e55; outline-offset:-3px; }
-#archivebox-setup-wizard [data-section]>summary small { grid-column:2; font-size:13px; font-weight:400; color:#667588; }
+#archivebox-setup-wizard [data-section]>summary small { grid-column:2; overflow-wrap:anywhere; font-size:13px; font-weight:400; color:#667588; }
 #archivebox-setup-wizard [data-section]>summary::after { content:""; grid-area:1/3/3/4; width:7px; height:7px; border:solid #8391a1; border-width:0 2px 2px 0; transform:rotate(-45deg); }
 #archivebox-setup-wizard [data-section][open]>summary::after { transform:rotate(45deg); }
 .abx-setup-status { grid-area:1/1/3/2; width:22px; height:22px; background:center/contain no-repeat; }

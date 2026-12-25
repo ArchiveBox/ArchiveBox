@@ -128,6 +128,11 @@
       } else if (row.dataset.section === 'storage') {
         const form = doc.querySelector('.storage form');
         if (!form) { row.dataset.status = 'warning'; return; }
+        // Saving redirects the iframe to the picker without reloading the wizard.
+        const saved = form.querySelector('[data-storage-location]');
+        if (saved && !form.querySelector('[data-environment]')) {
+          summary.querySelector('small').replaceChildren(...saved.cloneNode(true).childNodes);
+        }
         // Browsing providers leaves the saved destination (local by default)
         // in effect. Only edits to the connection itself need saving.
         const fields = form.method === 'post' ? [...form.elements].filter(input => input.name) : [];

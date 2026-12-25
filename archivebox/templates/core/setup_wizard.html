@@ -157,7 +157,7 @@
     </details>
     <details data-section="storage" data-status="ready">
       <summary>Storage: Where your data is stored
-        <small>{% if storage_provider %}{{ storage_provider }} {% include "plugins/config_environment.html" with key="ARCHIVEBOX_STORAGE_PROVIDER" only %}{% else %}Store captures locally by default or upload them to remote storage.{% endif %}</small>
+        <small>{% include "storage/location.html" %}{% if storage.managed %} {% include "plugins/config_environment.html" with key="ARCHIVEBOX_STORAGE_PROVIDER" only %}{% endif %}</small>
       </summary>
       <iframe title="Storage setup" data-src="{% url 'storage:index' %}?setup=1"></iframe>
     </details>

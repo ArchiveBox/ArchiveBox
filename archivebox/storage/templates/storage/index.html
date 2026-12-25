@@ -19,12 +19,15 @@
                 repeating-linear-gradient(118deg, #fff0 0 12px, #ffffff08 12px 13px),
                 linear-gradient(110deg, #223144, #162234);
 }
+.storage .destination[hidden] {display: none}
 .storage .route {display: flex; align-items: center; flex: none}
 .storage .route img {width: 65px; height: 65px; object-fit: contain; filter: drop-shadow(0 5px 4px #0004)}
 .storage .route img + span {width: 58px; height: 2px; background: repeating-linear-gradient(to right, #b6cbe1 0 4px, transparent 4px 9px); margin: 0 12px; position: relative}
 .storage .route span::after {content: ""; position: absolute; right: 0; top: -4px; width: 8px; height: 8px; border: solid #b6cbe1; border-width: 2px 2px 0 0; transform: rotate(45deg)}
 .storage .route img:last-child:not(:first-child) {box-sizing: border-box; padding: 11px; background: linear-gradient(white,#edf1f7); border-radius: 15px; box-shadow: 0 3px 0 #a8b9cc}
-.storage .destination strong {display: block; font-size: 21px; line-height: 1.24; letter-spacing: -.02em}
+.storage .destination > div {min-width: 0}
+.storage .destination code {font-size: 13px; color: #deebfa; background: none; padding: 0; font-weight: 400}
+.storage .destination strong {overflow-wrap: anywhere; display: block; font-size: 21px; line-height: 1.24; letter-spacing: -.02em}
 .storage .destination .config-environment { --settings-muted: #e1eaf4; margin:0 0 4px; }
 .storage .destination small {display: block; font-size: 11px; color: #c3cfdf; margin-bottom: 4px; letter-spacing: .1em; text-transform: uppercase; font-weight: 650}
 .storage .destination a {margin-left: auto; padding: 7px 13px; border: 1px solid #ffffff4d; background: #ffffff0c; color: white; border-radius: 8px; font-size: 13px}
@@ -69,6 +72,11 @@
 .storage .wide, #storage-check {grid-column: 1 / -1}
 .storage .fields input:focus-visible, .storage select:focus-visible {outline: 3px solid #a01d541c; border-color: var(--accent)}
 .storage .optional {font-size: 12px; color: var(--body-quiet-color); font-weight: 400; margin-left: 5px}
+.storage .connection {display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 14px}
+.storage .connection h2 {margin: 0}
+.storage .connection .optional {margin: 0; background: var(--tint); border-radius: 5px; padding: 2px 6px}
+.storage .location {margin-left: auto; font-size: 13px; color: var(--body-quiet-color)}
+.storage .details code {overflow-wrap: anywhere}
 .storage .credentials, .storage .preferences {border-top: 1px solid var(--line); margin-top: 21px; padding-top: 19px}
 .storage .credentials {margin: 4px 0 0}
 .storage details {margin-top: 15px}
@@ -163,7 +171,8 @@
   {% endif %}
     {% firstof provider form.provider.value as destination %}
     {# Brand marks from github.com/gilbarbara/logos, served locally so setup never contacts a provider for artwork. #}
-    <header class="destination"{% if managed %} data-environment{% endif %}>
+    {# The wizard already displays the saved location directly above the picker. #}
+    <header class="destination"{% if setup_editor and not provider and not storage.managed and not storage.upload %} hidden{% endif %}{% if storage.managed %} data-environment{% endif %}>
       <span class="route" aria-hidden="true">
         <img src="{% static 'storage/local.svg' %}" alt="">
         {% if destination != "local" %}
@@ -172,13 +181,14 @@
         {% endif %}
       </span>
       <div>
-        {% if managed and not setup_editor %}{% include "plugins/config_environment.html" with key="ARCHIVEBOX_STORAGE_PROVIDER" only %}{% else %}<small>{% if provider %}Provider{% else %}Saved location{% endif %}</small>{% endif %}
-        <strong>{% firstof provider_name current %}</strong>
-        {% if upload %}<span class="uploading">● Automatic uploads</span>{% endif %}
+        {% if storage.managed and not setup_editor %}{% include "plugins/config_environment.html" with key="ARCHIVEBOX_STORAGE_PROVIDER" only %}{% else %}<small>{% if provider %}Provider{% else %}Saved location{% endif %}</small>{% endif %}
+        {% if provider %}<strong>{{ provider_name }}</strong>
+        {% else %}<strong data-storage-location>{% include "storage/location.html" %}</strong>{% endif %}
+        {% if not provider and storage.upload %}<span class="uploading">● Automatic uploads</span>{% endif %}
       </div>
       {% if provider %}<a href="{% url 'storage:index' %}{% if setup_editor %}?setup=1{% endif %}">Change</a>{% endif %}
     </header>
-    {% if not managed %}
+    {% if not storage.managed %}
     <section class="details">
     {% if not provider %}
       <h2 id="provider-title">Where should captures be stored?</h2>
@@ -187,14 +197,15 @@
           <label>
             <input type="radio" name="provider" value="{{ key }}"{% if form.provider.value == key %} checked{% endif %} required>
             <img src="{% static 'storage/' %}{{ key }}.svg" alt="">
-            <span>{{ name }}</span>
+            <span>{{ name }}{% if key == "local" %}<small>Default</small>{% endif %}</span>
           </label>
         {% endfor %}
         {% partial rclone_guides %}
       </div>
     {% elif provider == "local" %}
       <nav class="storage-guides" aria-label="rclone setup guides">{% partial rclone_guides %}</nav>
-      Keep captures on the local filesystem and stop remote uploads.
+      {% if storage.path %}Captures are stored in <code>{{ storage.path }}</code>.
+      {% else %}Keep captures on the local filesystem and stop remote uploads.{% endif %}
     {% else %}
       {{ form.non_field_errors }}
       {# Serve logos from gilbarbara/logos and Simple Icons locally to keep setup private. #}
@@ -206,7 +217,10 @@
         {% endfor %}
         {% if provider == "s3" %}{% partial rclone_guides %}{% endif %}
       </nav>
-      <h2>Connection</h2>
+      <div class="connection">
+        <h2>Remote storage setup</h2><span class="optional">Optional</span>
+        {% if not setup_editor and storage.path %}<span class="location">{% include "storage/location.html" %}</span>{% endif %}
+      </div>
       <div class="fields">
         {% for field in form %}
           {% if field.name == 'access_key' %}<h2 class="wide credentials">Credentials</h2>{% endif %}

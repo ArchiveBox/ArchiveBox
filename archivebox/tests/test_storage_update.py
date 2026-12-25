@@ -734,6 +734,9 @@ def test_storage_setup(admin_client, settings):
     assert Client().get(url, HTTP_HOST=ADMIN_TEST_HOST).status_code == 302
     picker = admin_client.get(url, HTTP_HOST=ADMIN_TEST_HOST)
     assert picker.status_code == 200
+    local_path = str(CONSTANTS.ARCHIVE_DIR).encode()
+    assert CONSTANTS.ARCHIVE_DIR.is_absolute()
+    assert b"Local filesystem (default)" in picker.content and local_path in picker.content
     assert set(BACKENDS) == {"local", "s3", "azure", "gcloud", "dropbox", "sftp", "ftp"}
     rclone = b'href="https://github.com/ArchiveBox/ArchiveBox/wiki/Setting-Up-Storage#rclone:~:text=Existing%20rclone%20mounts"'
     assert picker.content.count(rclone) == 3
@@ -744,11 +747,13 @@ def test_storage_setup(admin_client, settings):
         assert f'value="{provider}"'.encode() in picker.content
         page = admin_client.get(f"{url}configure/?provider={provider}", HTTP_HOST=ADMIN_TEST_HOST)
         assert page.status_code == 200
-        guides = page.content.split(b"<h2>Connection</h2>")[0]
+        guides, _, connection = page.content.partition(b"<h2>Remote storage setup</h2>")
         docs = "https://django-storages.readthedocs.io/en/latest/backends/"
         if provider in ("local", "s3"):
             assert guides.count(rclone) == 3
         if provider == "s3":
+            assert b"Local filesystem (default)" in page.content and local_path in page.content
+            assert b"Optional" in connection.split(b'class="fields"')[0]
             assert f'href="{docs}amazon-S3.html"'.encode() in guides
             for host in ("www.backblaze.com", "developers.cloudflare.com", "docs.digitalocean.com", "docs.oracle.com", "www.scaleway.com"):
                 assert f'href="https://{host}/'.encode() in guides
@@ -767,6 +772,9 @@ def test_storage_setup(admin_client, settings):
     )
     response = admin_client.post(configure, data, HTTP_HOST=ADMIN_TEST_HOST)
     assert response.status_code == 302
+    saved = admin_client.get(url, HTTP_HOST=ADMIN_TEST_HOST)
+    assert b"Local filesystem (default)" not in saved.content
+    assert data["secret_key"].encode() not in saved.content
     machine = Machine.current()
     machine.refresh_from_db()
     assert TOKEN in machine.config

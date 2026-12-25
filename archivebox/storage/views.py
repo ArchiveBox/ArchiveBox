@@ -12,8 +12,7 @@ from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_http_methods, require_POST
 
 from archivebox.core.admin_site import archivebox_admin
-from archivebox.machine.models import Machine
-from .connection import BACKENDS, TOKEN, save_connection, storage_settings
+from .connection import BACKENDS, save_connection, storage_summary
 from .forms import ConnectionForm, DestinationForm
 
 
@@ -38,10 +37,7 @@ S3_GUIDES = (
 def index(request):
     if not request.user.is_superuser:
         raise PermissionDenied
-    configs = Machine.objects.filter(config__has_key=TOKEN).values_list("config", flat=True)
-    managed = settings.ARCHIVE_STORAGE_PROVIDER
-    saved = {} if managed else storage_settings(configs, settings.SECRET_KEY)
-    provider = managed or saved.get("provider", "local")
+    storage = storage_summary()
     return render(
         request,
         "storage/index.html",
@@ -49,10 +45,8 @@ def index(request):
             **archivebox_admin.each_context(request),
             "title": "Storage",
             "rclone_guides": RCLONE_GUIDES,
-            "form": DestinationForm(initial={"provider": provider}),
-            "current": BACKENDS[provider][0],
-            "managed": managed,
-            "upload": settings.ARCHIVE_STORAGE_UPLOAD if managed else saved.get("upload"),
+            "form": DestinationForm(initial={"provider": storage["provider"]}),
+            "storage": storage,
         },
     )
 
@@ -81,6 +75,7 @@ def configure(request):
             **archivebox_admin.each_context(request),
             "title": "Storage",
             "rclone_guides": RCLONE_GUIDES,
+            "storage": storage_summary(),
             "provider_name": BACKENDS[provider][0],
             "guides": S3_GUIDES if provider == "s3" else [(provider, BACKENDS[provider][0], f"{STORAGE_DOCS}{provider}.html")],
             "provider": provider,

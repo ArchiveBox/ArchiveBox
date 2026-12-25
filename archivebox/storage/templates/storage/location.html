@@ -1,0 +1,1 @@
+{{ storage.name|default:"Local filesystem" }}{% if storage.path %}{% if not storage.managed %} (default){% endif %} · <code>{{ storage.path }}</code>{% endif %}
