@@ -1710,6 +1710,15 @@ class CrawlRunner:
         # must use that same instance throughout setup and admission.
         algorithm = self.algorithm
         assert algorithm is not None
+        # Startup already has one resource slot. Reserve its URL before
+        # installing plugins or launching Chrome: a peer may have received
+        # Retry-After for every remaining host on this network.
+        first = []
+        if self.initial_snapshot_ids is None and self.admit_snapshot:
+            first = await sync_to_async(self.pending_snapshot_ids)([], 1)
+            if not first:
+                return
+            root_snapshot_id = str(first[0])
         snapshot = await self.load_snapshot_payload(root_snapshot_id, prepare=False)
         config = normalize_runtime_config(snapshot["config"])
         derived_config = normalize_runtime_config(self.derived_config)
@@ -1865,8 +1874,12 @@ class CrawlRunner:
                     )
                     if self._initial_snapshot_admitted:
                         slots = max(1, slots)
-                    if self.admit_snapshot:
-                        batch = await sync_to_async(self.pending_snapshot_ids)([], slots)
+                    if first:
+                        # Admission consumes quota. Count the reserved URL once,
+                        # then fill the remaining slots using post-setup capacity.
+                        batch = first
+                        if slots > 1:
+                            batch = first + await sync_to_async(self.pending_snapshot_ids)(first, slots - 1)
                     else:
                         batch = await algorithm.first_batch(snapshot_ids, slots, sync_to_async(self.pending_snapshot_ids))
                     for snapshot_id in batch:

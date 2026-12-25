@@ -235,14 +235,14 @@ def test_only_retry_hints_set_server_deadline(crawl):
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("algorithm", ["urls-one-by-one", "urls-all-at-once"])
-def test_retry_after_only_blocks_responding_host(crawl, algorithm):
+def test_retry_after_only_blocks_responding_host(crawl, algorithm, cached_abxpkg_lib_dir):
     from datetime import timedelta
 
     from django.utils import timezone
 
     from archivebox.core.models import ArchiveResult, Snapshot
     from archivebox.machine.models import Process
-    from archivebox.workers.runner import CrawlRunner
+    from archivebox.workers.runner import CrawlRunner, run_crawl
 
     now = timezone.now()
     deadline = now + timedelta(days=1)
@@ -278,3 +278,14 @@ def test_retry_after_only_blocks_responding_host(crawl, algorithm):
         assert blocked.retry_at == deadline
     finally:
         asyncio.run(runner.bus.destroy(clear=False))
+
+    # Another runner can see the same due URL while this network is
+    # still cooling down. Reconsider it without starting a crawl browser.
+    Snapshot.objects.filter(pk=sibling.pk).update(retry_at=deadline)
+    Snapshot.objects.filter(pk=blocked.pk).update(retry_at=now)
+    run_crawl(str(crawl.pk), selected_plugins=["chrome"], config_overrides={"CRAWL_ALGORITHM": algorithm}, show_progress=False)
+    blocked.refresh_from_db()
+    crawl.refresh_from_db()
+    assert blocked.retry_at == crawl.retry_at == deadline
+    assert crawl.status == "queued"
+    assert not Process.objects.filter(pwd__startswith=str(crawl.output_dir), process_type="hook").exists()
