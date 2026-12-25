@@ -29,6 +29,49 @@ def test_reconcile_preserves_inferred_mime_without_rewriting_the_report(snapshot
     assert result.output_mimetypes == "text/plain"
 
 
+@pytest.mark.django_db(transaction=True)
+def test_backfill_imports_saved_hashes_and_drops_stale_values(snapshot):
+    import os
+
+    from archivebox.storage.maintenance import update_storage
+
+    root = snapshot.output_dir
+    path = root / "title/title.txt"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("ArchiveBox")
+    snapshot.write_index_jsonl()
+    assert snapshot.seal()
+    selected = type(snapshot).objects.filter(pk=snapshot.pk)
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    report = root / "hashes/hashes.json"
+    report.parent.mkdir(exist_ok=True)
+    entry = {"path": "title/title.txt", "size": path.stat().st_size, "hash": digest}
+    report.write_text(json.dumps({"files": [entry]}))
+    update_storage(selected, "backfill", batch_size=1)
+    row = File.objects.get(snapshot=snapshot, path__endswith="/title/title.txt")
+    assert row.sha256 == digest
+
+    # A same-size edit must invalidate the earlier inventory.
+    path.write_text("archivebox")
+    newer = report.stat().st_mtime_ns + 1_000_000_000
+    os.utime(path, ns=(newer, newer))
+    update_storage(selected, "backfill", batch_size=1)
+    row.refresh_from_db()
+    assert row.sha256 is None
+
+    # Older inventories used path keys and hash_sha256.
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    report.write_text(json.dumps({"title/title.txt": {"size": path.stat().st_size, "hash_sha256": digest}}))
+    os.utime(report, ns=(newer + 1, newer + 1))
+    update_storage(selected, "backfill", batch_size=1)
+    row.refresh_from_db()
+    assert row.sha256 == digest
+    report.with_suffix(".sha256").write_text("0" * 64)
+    update_storage(selected, "backfill", batch_size=1)
+    row.refresh_from_db()
+    assert row.sha256 is None
+
+
 def test_truncated_wget_name_matches_catalog_at_seal(snapshot):
     import os
 
@@ -567,6 +610,7 @@ def test_upload_is_explicit_and_local_reads_take_precedence(snapshot, settings, 
     remote.unlink()
     upload("snapshot", snapshot.pk)
     assert File.objects.get(snapshot=snapshot, path=name).pk == provisional.pk
+    assert File.objects.get(snapshot=snapshot, path=name).sha256 == hashlib.sha256(b"title").hexdigest()
     upload("snapshot", snapshot.pk)
     assert remote.read_bytes() == path.read_bytes() == b"title"
     assert not (remote.parent / "alias").exists()

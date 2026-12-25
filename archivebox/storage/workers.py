@@ -567,7 +567,7 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
                 failure = failure or exc
             else:
                 if known is not None and name not in known:
-                    published.append(file_record(capture.pk, name, relative, signature[2], owners, processes))
+                    published.append(file_record(capture.pk, name, relative, signature[2], owners, processes, sha256=digest))
                     info = owners.get(relative, (None, {}))[1]
                     if info and (info.get("size"), info.get("mimetype")) != (signature[2], published[-1]["mimetype"]):
                         changed.append(name)
@@ -578,14 +578,14 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
                     info = owners.get(relative, (None, {}))[1]
                     size = signature[2]
                     mime = output_mimetype(relative, info or {"mimetype": known[name][1]})
-                    if replacement is not None or known[name] != (size, mime):
-                        fields = {"size": size, "mimetype": mime}
+                    if replacement is not None or known[name] != (size, mime, digest):
+                        fields = {"size": size, "mimetype": mime, "sha256": digest}
                         if replacement is not None:
                             replaced.append(name)
                             fields["archiveresult_id"] = replacement[0]
                             fields["process_id"] = file_process_id(processes, relative, replacement[0])
                         catalog.filter(snapshot=capture, path=name).update(**fields)
-                        if known[name] != (size, mime):
+                        if known[name][:2] != (size, mime):
                             changed.append(name)
                 completed[relative] = [*signature, digest]
                 checkpoint_changed = True
@@ -626,11 +626,20 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
             try:
                 digest = upload_file(storage, name, signature, existing, replacement, source_name)
                 if known is not None and name in known:
-                    catalog.filter(snapshot=capture, path=name).update(size=signature[2])
+                    catalog.filter(snapshot=capture, path=name).update(size=signature[2], sha256=digest)
                     replaced.append(name)
                 else:
                     register_files(
-                        [dict(snapshot_id=capture.pk, archiveresult_id=None, path=name, size=signature[2], mimetype=guess_mimetype(name))],
+                        [
+                            dict(
+                                snapshot_id=capture.pk,
+                                archiveresult_id=None,
+                                path=name,
+                                size=signature[2],
+                                mimetype=guess_mimetype(name),
+                                sha256=digest,
+                            ),
+                        ],
                         File,
                         capture._state.db,
                     )
@@ -766,16 +775,17 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
                     # no row yet. Neither case requires loading the successful
                     # siblings again. Retain the producer for a later success.
                     rows = File.all_objects.using(capture._state.db).filter(snapshot=capture, path__in=names)
-                    for name, size, mime, registered_file, owner, process in rows.values_list(
+                    for name, size, mime, digest, registered_file, owner, process in rows.values_list(
                         "path",
                         "size",
                         "mimetype",
+                        "sha256",
                         "is_registered",
                         "archiveresult_id",
                         "process_id",
                     ):
                         if registered_file:
-                            known[name] = size, mime
+                            known[name] = size, mime, digest
                         else:
                             relative = name.removeprefix(prefix)
                             owners[relative] = owner, {"mimetype": mime}

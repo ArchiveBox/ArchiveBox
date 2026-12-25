@@ -23,6 +23,7 @@ class File(models.Model):
     id = CompactUUIDField(primary_key=True, default=uuid7, editable=False)
     path = models.FileField(storage=archive_storage, max_length=4096)
     mimetype = models.TextField(blank=True, default="", null=True)
+    sha256 = models.CharField(max_length=64, null=True, blank=True, editable=False)
     size = models.PositiveBigIntegerField(default=0, null=True)
     snapshot = models.ForeignKey("core.Snapshot", on_delete=models.CASCADE, null=True, blank=True)
     archiveresult_id: UUID | None
@@ -46,9 +47,12 @@ class File(models.Model):
             except FileNotFoundError:
                 if self._state.adding:
                     raise
+            if not self._state.adding:
+                # A FileField write can replace bytes without changing their length.
+                self.sha256 = None
             self.mimetype = self.mimetype or guess_mimetype(self.path.name)
             if kwargs.get("update_fields") is not None:
-                kwargs["update_fields"] = {*kwargs["update_fields"], "size", "mimetype"}
+                kwargs["update_fields"] = {*kwargs["update_fields"], "size", "mimetype", "sha256"}
         super().save(*args, **kwargs)
 
 

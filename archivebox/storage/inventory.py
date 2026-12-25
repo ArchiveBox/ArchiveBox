@@ -392,7 +392,7 @@ def backfill_file_processes(rows, missing):
             rows.filter(process_id__isnull=True, path__in=batch).update(process_id=process_id)
 
 
-def file_record(snapshot_id, path, relative, size, owners, processes):
+def file_record(snapshot_id, path, relative, size, owners, processes, *, sha256=None):
     owner, info = owners.get(relative, (None, {}))
     return {
         "snapshot_id": snapshot_id,
@@ -401,6 +401,7 @@ def file_record(snapshot_id, path, relative, size, owners, processes):
         "path": path,
         "size": size,
         "mimetype": output_mimetype(relative, info),
+        "sha256": sha256,
     }
 
 
@@ -512,19 +513,30 @@ def snapshot_files(snapshot, results, *, registered=(), missing_indexes=None, ow
         yield {"path": key, "snapshot_id": snapshot.pk, "archiveresult_id": None, "size": size, "mimetype": guess_mimetype(index)}
     if not root.is_dir():
         return
-    # Publication has already validated every directory entry. Only
-    # explicit backfill and import need to enumerate an existing archive.
+    hashes = dict(saved_hashes(root))
     if file_sizes is None:
-        entries = ((name, stat.st_size) for name, stat in local_outputs(root, base))
+        entries = ((name, stat.st_size, stat.st_mtime_ns) for name, stat in local_outputs(root, base))
     else:
-        entries = ((path.relative_to(base).as_posix(), length) for path, length in file_sizes.items())
-    for name, length in entries:
+        entries = ((path.relative_to(base).as_posix(), length, None) for path, length in file_sizes.items())
+    for name, length, mtime in entries:
         if name == key:
             continue
-        # Look up the producing result by the same name used in its manifest.
+        relative = name[len(prefix) + 1 :]
+        digest = None
+        saved = hashes.get(relative)
+        if saved and saved[0] == length:
+            # A later hook can replace even a same-size file after hashing.
+            # Only stat reported paths when the final scan gave us just sizes.
+            if mtime is None:
+                try:
+                    mtime = (base / name).lstat().st_mtime_ns
+                except FileNotFoundError:
+                    continue
+            if mtime <= saved[1]:
+                digest = saved[2]
         name = storage_name(name)
         relative = name[len(prefix) + 1 :]
-        fields = file_record(snapshot.pk, name, relative, length, files, processes or {})
+        fields = file_record(snapshot.pk, name, relative, length, files, processes or {}, sha256=digest)
         if observed is not None and fields["archiveresult_id"] is not None:
             observed[relative] = (length, fields["mimetype"])
         yield fields
@@ -568,20 +580,35 @@ def register_snapshots(
         # The upload worker already gets producer IDs from the result batch.
         # Don't select another UUID per remote object just to test for NULL.
         if owners is not None:
-            for name, size, mime in catalog.values_list("path", "size", "mimetype"):
-                yield name, (size, mime)
+            for name, size, mime, digest in catalog.values_list("path", "size", "mimetype", "sha256"):
+                yield name, (size, mime, digest)
             return
         if inventory is not None:
             # Only the final local capture inventory can supersede an old
             # producer. Imports and remote caches can be incomplete.
-            for name, size, mime, result, process in catalog.values_list("path", "size", "mimetype", "archiveresult_id", "process_id"):
+            for name, size, mime, digest, pk, result, process in catalog.values_list(
+                "path",
+                "size",
+                "mimetype",
+                "sha256",
+                "pk",
+                "archiveresult_id",
+                "process_id",
+            ):
                 previous_owners[name] = (result, process)
-                yield name, (size, mime)
+                yield name, (size, mime, digest, pk)
             return
-        for name, size, mime, missing_process in catalog.values_list("path", "size", "mimetype", models.Q(process_id__isnull=True)):
+        for name, size, mime, digest, pk, missing_process in catalog.values_list(
+            "path",
+            "size",
+            "mimetype",
+            "sha256",
+            "pk",
+            models.Q(process_id__isnull=True),
+        ):
             if missing_process:
                 unattributed.add(name)
-            yield name, (size, mime)
+            yield name, (size, mime, digest, pk)
 
     file_sizes = None
     if len(ids) == 1:
@@ -619,16 +646,18 @@ def register_snapshots(
             "process_id",
         ).iterator():
             results[result.snapshot_id].append(result)
-        for snapshot_id, name, size, mime, missing_process in catalog.values_list(
+        for snapshot_id, name, size, mime, digest, pk, missing_process in catalog.values_list(
             "snapshot_id",
             "path",
             "size",
             "mimetype",
+            "sha256",
+            "pk",
             models.Q(process_id__isnull=True),
         ).iterator():
             if missing_process:
                 unattributed.add(name)
-            existing[snapshot_id][name] = (size, mime)
+            existing[snapshot_id][name] = (size, mime, digest, pk)
 
     # The upload worker needs the state before publishing rows, including
     # registrations by a different machine. Reuse this batch lookup.
@@ -646,8 +675,14 @@ def register_snapshots(
                     verified = {storage_name(name) for name, _ in local_outputs(root, CONSTANTS.ARCHIVE_DIR)} if root.is_dir() else set()
                     move_file_rows(snapshot, verified)
                     paths = {
-                        name: (size, mime)
-                        for name, size, mime in catalog.filter(snapshot_id=snapshot.pk).values_list("path", "size", "mimetype")
+                        name: (size, mime, digest, pk)
+                        for name, size, mime, digest, pk in catalog.filter(snapshot_id=snapshot.pk).values_list(
+                            "path",
+                            "size",
+                            "mimetype",
+                            "sha256",
+                            "pk",
+                        )
                     }
             reports = results.pop(snapshot.pk, ())
             # The page already has the owner/date needed for storage paths.
@@ -662,6 +697,7 @@ def register_snapshots(
             observed = {}
             missing_processes = defaultdict(list)
             replacements = defaultdict(list)
+            hash_updates = []
             for fields in snapshot_files(
                 snapshot,
                 ((r.pk, r.plugin, r.output_files) for r in reports),
@@ -682,7 +718,7 @@ def register_snapshots(
                     missing_processes[fields["process_id"]].append(fields["path"])
                 if previous is None:
                     yield fields
-                elif previous != (fields["size"], fields["mimetype"]):
+                elif previous[:2] != (fields["size"], fields["mimetype"]):
                     # A local cache may be incomplete. In that case only
                     # remote rescan or a successful PUT can prove a change.
                     if "archive_remote" in settings.STORAGES:
@@ -692,7 +728,14 @@ def register_snapshots(
                     catalog.filter(snapshot=snapshot, path=fields["path"], size=previous[0], mimetype=previous[1]).update(
                         size=fields["size"],
                         mimetype=fields["mimetype"],
+                        sha256=fields.get("sha256"),
                     )
+                elif "archive_remote" not in settings.STORAGES and previous[2] != fields.get("sha256"):
+                    hash_updates.append(file_model(pk=previous[3], sha256=fields.get("sha256")))
+            # Existing collections may be missing every digest. Keep the
+            # backfill bounded and avoid writing unchanged rows on retry.
+            for batch in batched(hash_updates, 500):
+                catalog.filter(snapshot=snapshot).bulk_update(batch, ["sha256"])
             if missing_processes:
                 backfill_file_processes(catalog.filter(snapshot=snapshot), missing_processes)
             # A rerun can write the same number of bytes from a new process.
@@ -787,15 +830,17 @@ def insert_files(manager, file_model, using, batch):
                 fresh.append(item)
                 continue
             process_id = item.get("process_id") or row.process_id
-            if (row.mimetype, row.size, row.archiveresult_id, row.process_id) == (
+            if (row.mimetype, row.size, row.sha256, row.archiveresult_id, row.process_id) == (
                 item["mimetype"],
                 item["size"],
+                item.get("sha256"),
                 item["archiveresult_id"],
                 process_id,
             ):
                 verified.append(row.pk)
                 continue
             row.is_registered = True
+            row.sha256 = item.get("sha256")
             row.mimetype, row.size = item["mimetype"], item["size"]
             row.archiveresult_id = item["archiveresult_id"]
             row.process_id = process_id
@@ -817,7 +862,7 @@ def insert_files(manager, file_model, using, batch):
             page,
             update_conflicts=True,
             unique_fields=["id"],
-            update_fields=["size", "mimetype", "is_registered", "archiveresult", "process"],
+            update_fields=["size", "mimetype", "sha256", "is_registered", "archiveresult", "process"],
         )
 
 
@@ -928,6 +973,8 @@ def record_files(results, using, *, creating=False, append=False, verified=False
             # provisional size overwrite a verified remote publication.
             values = (size if size is not None else row.size, mime if mime or row.mimetype is None else row.mimetype)
             if values != (row.size, row.mimetype):
+                if row.size != values[0]:
+                    row.sha256 = None
                 row.size, row.mimetype = values
                 if not row._state.adding:
                     changed[row.pk] = row
@@ -949,9 +996,9 @@ def record_files(results, using, *, creating=False, append=False, verified=False
         writable = catalog if verified else catalog.filter(is_registered=False)
         if len(changed) == 1:
             row = next(iter(changed.values()))
-            writable.filter(pk=row.pk).update(size=row.size, mimetype=row.mimetype)
+            writable.filter(pk=row.pk).update(size=row.size, mimetype=row.mimetype, sha256=row.sha256)
         else:
-            writable.bulk_update(changed.values(), ["size", "mimetype"], batch_size=500)
+            writable.bulk_update(changed.values(), ["size", "mimetype", "sha256"], batch_size=500)
     for page in batched(new_links, 500):
         links.bulk_create(page)
     if changed_links:

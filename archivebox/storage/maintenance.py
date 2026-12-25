@@ -201,11 +201,11 @@ def register_inventory(snapshot, prefix, sizes, links, claim, live):
                 # hundreds of CASE expressions can starve other SQLite writers.
                 with connection.cursor() as cursor:
                     cursor.executemany(
-                        "UPDATE storage_file SET size = %s, mimetype = %s WHERE id = %s AND snapshot_id = %s",
+                        "UPDATE storage_file SET size = %s, mimetype = %s, sha256 = NULL WHERE id = %s AND snapshot_id = %s",
                         [(size, mime, pk.hex, snapshot.pk.hex) for size, mime, pk in updates],
                     )
             elif updates:
-                rows.bulk_update([File(pk=pk, size=size, mimetype=mime) for size, mime, pk in updates], ["size", "mimetype"])
+                rows.bulk_update([File(pk=pk, size=size, mimetype=mime) for size, mime, pk in updates], ["size", "mimetype", "sha256"])
     if observed or missing_processes:
         if claim.is_set() or not live.exists():
             raise OSError(f"Snapshot {snapshot.pk} changed during file reconciliation")
