@@ -172,15 +172,15 @@
 .config-plugin-preview[hidden] { display: none; }
 .config-plugin-preview img { display: block; width: 144px; height: 90px; object-fit: cover; object-position: top; }
 
-.allauth-guides { display:flex; flex-wrap:wrap; gap:8px; margin:12px 0 16px; }
-:is(#plugin-settings, #archivebox-setup-wizard) .allauth-guides a {
+:is(.allauth-guides, .storage-guides) { display:flex; flex-wrap:wrap; gap:8px; margin:12px 0 16px; }
+:is(#plugin-settings, #archivebox-setup-wizard, .storage) :is(.allauth-guides, .storage-guides) a {
     display:inline-flex; align-items:center; justify-content:center; gap:7px; padding:8px 11px;
     border:1px solid #d7dee6; border-radius:8px; background:white; color:#263548;
     font:600 13px/1.4 var(--font-family-primary); text-decoration:none;
 }
-:is(#plugin-settings, #archivebox-setup-wizard) .allauth-guides a:hover { background:#f6f8fb; border-color:#9aaaba; }
-.allauth-guides img { width:19px; height:19px; object-fit:contain; }
-@media (max-width:540px) { .allauth-guides { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); } }
+:is(#plugin-settings, #archivebox-setup-wizard, .storage) :is(.allauth-guides, .storage-guides) a:hover { background:#f6f8fb; border-color:#9aaaba; }
+:is(.allauth-guides, .storage-guides) img { width:19px; height:19px; object-fit:contain; }
+@media (max-width:540px) { :is(.allauth-guides, .storage-guides) { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); } }
 
 /* Setup moves some controls out of their original settings panel. Keep the
    disabled state visible on the control itself in both layouts. */

@@ -17,6 +17,22 @@ from .connection import BACKENDS, TOKEN, save_connection, storage_settings
 from .forms import ConnectionForm, DestinationForm
 
 
+# These services share the S3 form but have provider-specific endpoints and credentials.
+STORAGE_DOCS = "https://django-storages.readthedocs.io/en/latest/backends/"
+S3_GUIDES = (
+    ("s3", "Amazon S3", f"{STORAGE_DOCS}amazon-S3.html"),
+    ("backblaze", "Backblaze B2", "https://www.backblaze.com/docs/cloud-storage-use-the-aws-sdk-for-python-with-backblaze-b2"),
+    ("cloudflare", "Cloudflare R2", "https://developers.cloudflare.com/r2/examples/aws/boto3/"),
+    ("digital-ocean", "DigitalOcean Spaces", "https://docs.digitalocean.com/products/spaces/reference/aws-sdks/"),
+    (
+        "oracle",
+        "Oracle Cloud",
+        "https://docs.oracle.com/en-us/iaas/Content/Object/Tasks/s3compatibleapi_topic-Amazon_S3_Compatibility_API_Support.htm",
+    ),
+    ("scaleway", "Scaleway", "https://www.scaleway.com/en/docs/object-storage/quickstart/"),
+)
+
+
 @archivebox_admin.admin_view
 def index(request):
     if not request.user.is_superuser:
@@ -63,6 +79,7 @@ def configure(request):
             **archivebox_admin.each_context(request),
             "title": "Storage",
             "provider_name": BACKENDS[provider][0],
+            "guides": S3_GUIDES if provider == "s3" else [(provider, BACKENDS[provider][0], f"{STORAGE_DOCS}{provider}.html")],
             "provider": provider,
             "form": form,
         },

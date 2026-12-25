@@ -2,7 +2,7 @@
 {% load static %}
 {% block title %}Storage setup{% endblock %}
 {% block extrastyle %}{{ block.super }}
-{% if managed and not setup_editor %}<link rel="stylesheet" href="{% static 'plugins/config.css' %}">{% endif %}
+<link rel="stylesheet" href="{% static 'plugins/config.css' %}">
 {% if provider and provider != "local" %}{% include 'plugins/config_quantity.html' %}{% endif %}
 <style>
 .storage {
@@ -31,6 +31,15 @@
 .storage .destination a:hover {background: #ffffff25}
 .storage .uploading {display: block; margin-top: 5px; color: #9de7c9; font-size: 12px}
 .storage .details {padding: 24px}
+.storage .storage-guides {margin-top: 0}
+#content .storage .storage-guides a {text-decoration: none}
+@media (min-width: 541px) {
+    .storage .storage-guides a::after {content: "↗"; color: #66788d}
+}
+@media (max-width: 540px) {
+    #content .storage .storage-guides a {padding: 8px 4px; gap: 5px; font-size: 12px}
+}
+.storage .storage-guides a:only-child {grid-column: 1 / -1; justify-self: start}
 .storage h2 {background: none; color: inherit; padding: 0; margin: 0 0 14px; font-size: 16px; font-weight: 600}
 .storage .providers, .storage .fields {display: grid; gap: 12px; grid-template-columns: repeat(4,minmax(0,1fr))}
 /* The admin sets block labels and removes padding on every form. Keep
@@ -182,6 +191,14 @@
       Keep captures on the local filesystem and stop remote uploads.
     {% else %}
       {{ form.non_field_errors }}
+      {# Serve logos from gilbarbara/logos and Simple Icons locally to keep setup private. #}
+      <nav class="storage-guides" aria-label="Storage setup guides">
+        {% for icon, name, guide in guides %}
+          <a href="{{ guide }}" target="_blank" rel="noopener noreferrer" title="{{ name }} setup guide">
+            <img src="{% static 'storage/' %}{{ icon }}.svg" alt="" width="19" height="19">{{ name }}
+          </a>
+        {% endfor %}
+      </nav>
       <h2>Connection</h2>
       <div class="fields">
         {% for field in form %}

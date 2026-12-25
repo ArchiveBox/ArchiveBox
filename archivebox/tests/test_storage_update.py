@@ -743,7 +743,18 @@ def test_storage_setup(admin_client, settings):
     assert picker.content.count(b'name="provider"') == len(BACKENDS)
     for provider in BACKENDS:
         assert f'value="{provider}"'.encode() in picker.content
-        assert admin_client.get(f"{url}configure/?provider={provider}", HTTP_HOST=ADMIN_TEST_HOST).status_code == 200
+        page = admin_client.get(f"{url}configure/?provider={provider}", HTTP_HOST=ADMIN_TEST_HOST)
+        assert page.status_code == 200
+        guides = page.content.split(b"<h2>Connection</h2>")[0]
+        docs = "https://django-storages.readthedocs.io/en/latest/backends/"
+        if provider == "s3":
+            assert f'href="{docs}amazon-S3.html"'.encode() in guides
+            for host in ("www.backblaze.com", "developers.cloudflare.com", "docs.digitalocean.com", "docs.oracle.com", "www.scaleway.com"):
+                assert f'href="https://{host}/'.encode() in guides
+        elif provider != "local":
+            assert f'href="{docs}{provider}.html"'.encode() in guides
+        else:
+            assert docs.encode() not in guides
     configure = f"{url}configure/?provider=s3"
     data = dict(
         bucket_name="archive",
