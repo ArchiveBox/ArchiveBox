@@ -143,6 +143,19 @@
     stroke-linejoin: round;
     opacity: 0.85;
 }
+#progress-monitor #metric-storage > span:not([hidden]) {
+    display: inline-flex;
+    align-items: center;
+    gap: inherit;
+}
+#progress-monitor #metric-nodes:not([hidden]) + #metric-size {
+    border-left: 1px solid #bcc8d4;
+    padding-left: 5px;
+}
+#progress-monitor #metric-nodes.warning {
+    color: #805100;
+    background: #fff4cc;
+}
 #progress-monitor .metric-hostname {
     display: inline-block;
     /* Allow for ten characters, the ellipsis and fractional glyph widths. */

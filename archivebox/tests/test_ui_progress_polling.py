@@ -123,10 +123,8 @@ def test_offscreen_progress_backs_off_and_resumes(admin_user, live_server, brows
 
 
 @pytest.mark.django_db(transaction=True)
-def test_compact_progress_header_reveals_overflow_on_expand(admin_user, live_server, browser_runtime, tmp_path):
-    import os
-    import socket
-
+def test_compact_progress_header_reveals_overflow_on_expand(admin_user, snapshot, live_server, browser_runtime, tmp_path):
+    from archivebox.core.models import Snapshot
     from archivebox.machine.models import Machine, Process
     from archivebox.tests.test_ui_admin_links import _create_machine
 
@@ -141,7 +139,7 @@ def test_compact_progress_header_reveals_overflow_on_expand(admin_user, live_ser
             stats={"sampled_at": time.time(), "cpu_count": 4, "cpu_load": [1, 2, 3], "mem_virt_used_pct": 50, "disk_data_free_gb": 25},
         )
         Process.objects.create(machine=node, process_type="hook")
-    hostname = os.environ.get("ARCHIVEBOX_MACHINE_ID", "").strip() or socket.gethostname()
+    Snapshot.objects.filter(pk=snapshot.pk).update(output_size=9 * 1024**4 // 2)
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
         page = browser.new_page(viewport={"width": 320, "height": 700}, is_mobile=True, has_touch=True)
@@ -156,6 +154,10 @@ def test_compact_progress_header_reveals_overflow_on_expand(admin_user, live_ser
         # The first poll starts the sampler. Compare the same badges before
         # and after expansion once the next poll inserts throughput.
         header.locator("#metric-throughput:not([hidden])").wait_for(state="attached")
+        storage = header.locator("#metric-storage")
+        expect(storage.locator("#metric-nodes")).to_have_text("3")
+        expect(storage.locator("#metric-size")).to_have_text("4.5 TB")
+        expect(storage.locator("svg:visible")).to_have_count(2)
         if toggle.get_attribute("aria-expanded") == "true":
             toggle.click()
 
@@ -176,9 +178,10 @@ def test_compact_progress_header_reveals_overflow_on_expand(admin_user, live_ser
                 assert len(compact) < len(expanded)
                 nodes = header.locator("#metric-nodes")
                 expect(nodes).to_be_visible()
-                expect(nodes).to_have_text(f"3 - {hostname}")
-                assert "warning" not in nodes.get_attribute("class").split()
-                assert nodes.locator(".metric-hostname").evaluate("el => getComputedStyle(el).textOverflow") == "ellipsis"
+                expect(nodes).to_have_text("3")
+                assert nodes.evaluate("el => getComputedStyle(el).color") == "rgb(41, 59, 78)"
+                assert storage.locator("#metric-size").evaluate("el => getComputedStyle(el).borderLeftWidth") == "1px"
+                expect(header.locator(".metric-hostname")).to_be_hidden()
                 expect(header.locator("#metric-throughput")).to_be_visible()
                 expect(header.locator("#metric-web")).to_be_hidden()
                 header.screenshot(path=str(tmp_path / "progress-header-expanded.png"))
@@ -250,7 +253,7 @@ def test_empty_snapshot_preserves_progress_details_preference(snapshot, live_ser
 
 
 @pytest.mark.django_db(transaction=True)
-def test_progress_poll_serializes_slow_requests_and_recovers_after_disconnect(admin_user, snapshot, live_server, browser_runtime):
+def test_progress_poll_serializes_slow_requests_and_recovers_after_disconnect(admin_user, snapshot, live_server, browser_runtime, tmp_path):
     from archivebox.machine.models import Machine
 
     port = urlsplit(live_server.url).port
@@ -312,7 +315,11 @@ def test_progress_poll_serializes_slow_requests_and_recovers_after_disconnect(ad
         web = page.locator("#metric-web")
         expect(web).to_be_hidden()
         expect(web).to_be_visible(timeout=15000)
-        expect(web).to_have_text(re.compile(r"^\d+ms$"))
+        hostname = response.json()["server_hostname"]
+        expect(web).to_have_text(re.compile(rf"^\d+ms - {re.escape(hostname)}$"))
+        assert hostname in web.get_attribute("title")
+        assert web.locator(".metric-hostname").evaluate("el => getComputedStyle(el).textOverflow") == "ellipsis"
+        page.locator("#progress-monitor .header-bar").screenshot(path=str(tmp_path / "latency.png"))
         assert "warning" in web.get_attribute("class").split()
         assert durations and min(durations) > 1, durations
         assert not overlaps, f"Started new progress requests while {overlaps} requests were pending"

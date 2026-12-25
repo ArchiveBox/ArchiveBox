@@ -1202,8 +1202,8 @@
     }
 
     function updateSampleAge(event) {
-        const badge = event.target.closest('.metric-badge');
-        if (!badge?.dataset.sampleTimes) return;
+        const badge = event.target.closest('[data-sample-times]');
+        if (!badge) return;
         const times = JSON.parse(badge.dataset.sampleTimes);
         let index = 0;
         badge.title = badge.title.replace(/Sampled \d+ seconds ago/g, () => `Sampled ${Math.max(0, Math.round(serverNowMs() / 1000 - times[index++]))} seconds ago`);
@@ -1215,8 +1215,9 @@
     function updateMetrics(data) {
         const telemetry = document.getElementById('progress-telemetry');
         telemetry.hidden = !data.is_admin;
-        document.getElementById('metric-storage').hidden = !data.is_admin;
+        const storage = document.getElementById('metric-storage');
         if (!data.is_admin) {
+            storage.hidden = true;
             nodeTooltip?.hidePopover();
             return;
         }
@@ -1227,7 +1228,7 @@
         const systemStale = !system.sampled_at || age(system.sampled_at) > 180;
         // Captures can stop or resume between minute-long throughput samples.
         const idle = data.snapshots_active === 0;
-        const sample = [metrics?.sampled_at, system.sampled_at, data.collection?.sampled_at, data.server_hostname, stale, systemStale, idle].join(':');
+        const sample = [metrics?.sampled_at, system.sampled_at, data.collection?.sampled_at, stale, systemStale, idle].join(':');
         // Samples change about once a minute. Keep their DOM and formatting
         // between capture polls; refresh relative age when a badge is inspected.
         if (sample === renderedMetricsSample) return;
@@ -1250,18 +1251,25 @@
         } else {
             document.getElementById('metric-throughput').hidden = true;
         }
+        // Share one badge but keep the node list and the size's sample age
+        // independently accessible. Either reading can arrive first.
         const nodes = !stale && metrics?.nodes;
-        if (nodes && nodes.count && nodes.healthy === nodes.count && data.server_hostname) {
-            const host = document.createElement('span');
-            host.className = 'metric-hostname';
-            host.textContent = data.server_hostname;
-            metricBadge('nodes', `${nodes.count} - ${host.textContent}`, `Web server · ${host.textContent}\n${nodes.title}`);
-            nodeBadge.querySelector('.metric-text').replaceChildren(`${nodes.count} - `, host);
-        } else if (nodes) {
-            metricBadge('nodes', nodes.label, nodes.title, nodes.warning ? 'warning' : '');
+        const showNodes = nodes?.count > 1;
+        const archiveBytes = data.collection?.bytes;
+        const showSize = archiveBytes > 1024 ** 2;
+        storage.hidden = !showNodes && !showSize;
+        if (showNodes) {
+            metricBadge('nodes', nodes.count, `${nodes.label}\n${nodes.title}`, nodes.warning ? 'warning' : '');
         } else {
             nodeBadge.hidden = true;
             nodeTooltip?.hidePopover();
+        }
+        if (showSize) {
+            const unit = Math.min(4, Math.floor(Math.log2(archiveBytes) / 10));
+            const size = `${shortNumber(archiveBytes / 1024 ** unit)} ${['B', 'KB', 'MB', 'GB', 'TB'][unit]}`;
+            metricBadge('size', size, `Estimated collection size from recorded snapshot sizes visible to your account. ${sampled(data.collection.sampled_at)}`, '', [data.collection.sampled_at]);
+        } else {
+            document.getElementById('metric-size').hidden = true;
         }
 
         // Missing or expired counters say nothing about current resource health.
@@ -1290,12 +1298,6 @@
             io ? `Host reads and writes · ${shortNumber(io.bytes_per_second / 1e6)} MB/s.` : '');
         resource('io-delay', io?.mean_io_ms > 20 && 'warning', `I/O ${io?.mean_io_ms}ms`,
             'Mean device I/O time per operation.');
-
-        const archiveBytes = data.collection?.bytes;
-        const archiveUnit = archiveBytes > 0 ? Math.min(4, Math.floor(Math.log(archiveBytes) / Math.log(1024))) : 0;
-        const archiveSize = archiveBytes == null ? '' : `${shortNumber(archiveBytes / 1024 ** archiveUnit)} ${['B', 'KB', 'MB', 'GB', 'TB'][archiveUnit]}`;
-        metricBadge('storage', archiveSize || '—',
-            `Estimated collection size from recorded snapshot sizes visible to your account. ${sampled(data.collection?.sampled_at)}`, '', [data.collection?.sampled_at]);
     }
 
     // The tab controls also re-render the tree outside updateProgress.
@@ -1555,9 +1557,19 @@
                 if (data.error || pollMode === 'away' || responseMs <= 500) slowSince = null;
                 else slowSince ??= now;
                 const slow = slowSince != null && now - slowSince >= 10000;
-                metricBadge('web', data.error ? 'Web error' : slow ? `${Math.round(responseMs)}ms` : null,
-                    `Last progress request · HTTP ${httpStatus} · ${Math.round(responseMs)} ms including network and JSON transfer.`,
+                // Use the server that answered this poll. Load balancing can
+                // change it while the minute-long system sample stays cached.
+                const hostname = slow && data.server_hostname;
+                const latency = `${Math.round(responseMs)}ms`;
+                metricBadge('web', data.error ? 'Web error' : slow ? latency : null,
+                    `Last progress request${hostname ? ' · ' + hostname : ''} · HTTP ${httpStatus} · ${Math.round(responseMs)} ms including network and JSON transfer.`,
                     data.error ? 'error' : slow ? 'warning' : '');
+                if (hostname) {
+                    const host = document.createElement('span');
+                    host.className = 'metric-hostname';
+                    host.textContent = hostname;
+                    document.querySelector('#metric-web .metric-text').append(' - ', host);
+                }
                 if (data.error) {
                     console.error('Progress API error:', data.error, data.traceback);
                     setOrchestratorState('error', 'Backend not responding');

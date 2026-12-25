@@ -7,7 +7,7 @@ import pytest
 
 
 @pytest.mark.django_db(transaction=True)
-@pytest.mark.parametrize(("size", "label"), [(0, "0 B"), (13303, "13 KB"), (1500000, "1.4 MB")])
+@pytest.mark.parametrize(("size", "label"), [(0, None), (13303, None), (1024**2, None), (1024**2 + 1, "1 MB"), (1500000, "1.4 MB")])
 def test_progress_storage_uses_capture_size_units(live_server, browser_runtime, admin_user, crawl, size, label):
     from django.core.cache import cache
     from playwright.sync_api import expect, sync_playwright
@@ -44,7 +44,16 @@ def test_progress_storage_uses_capture_size_units(live_server, browser_runtime, 
             page.locator("#id_username").fill(admin_user.username)
             page.locator("#id_password").fill("testpassword")
             page.get_by_role("button", name="Log in", exact=True).click()
-            expect(page.locator("#metric-storage .metric-text")).to_have_text(label)
+            storage = page.locator("#metric-storage")
+            # Wait for the sampler before checking that a small collection stays hidden.
+            expect(page.locator("#metric-throughput")).to_be_visible()
+            expect(storage.locator("#metric-nodes")).to_be_hidden()
+            if label is None:
+                expect(storage).to_be_hidden()
+            else:
+                expect(storage).to_be_visible()
+                expect(storage).to_have_text(label)
+                expect(storage.locator("svg:visible")).to_have_count(1)
             browser.close()
     finally:
         cache.clear()
