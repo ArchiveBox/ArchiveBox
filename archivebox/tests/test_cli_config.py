@@ -381,6 +381,38 @@ def test_config_file_preserves_literal_percent_templates(tmp_path):
     assert read_ini_config(config_file)["YTDLP_OUTPUT_TEMPLATE"] == "%(title)s.%(ext)s"
 
 
+@pytest.mark.parametrize("value", ["(uid=%(user)s)", "(cn=100%)", "(cn=%%)"])
+def test_config_set_preserves_literal_percent_values(initialized_archive, value):
+    """Writing, rewriting and mirroring to the DB must all keep "%" as typed (#1776)."""
+    config_file = initialized_archive / "ArchiveBox.conf"
+
+    result = run_archivebox_cmd(["config", "--set", f"LDAP_USER_FILTER={value}"], cwd=initialized_archive)
+    assert result.returncode == 0, result.stderr or result.stdout
+    assert read_ini_config(config_file)["LDAP_USER_FILTER"] == value
+
+    # Updating another key in a later process rewrites the whole file.
+    result = run_archivebox_cmd(["config", "--set", "TIMEOUT=137"], cwd=initialized_archive)
+    assert result.returncode == 0, result.stderr or result.stdout
+    assert "Unable to" not in result.stderr
+    assert read_ini_config(config_file)["LDAP_USER_FILTER"] == value
+
+    stdout, stderr, code = run_python_cwd(
+        """
+import json
+import django
+django.setup()
+from archivebox.machine.models import Machine
+machine = Machine.current()
+machine.refresh_from_db()
+print(json.dumps([machine.config.get("LDAP_USER_FILTER"), machine.config.get("TIMEOUT")]))
+""",
+        cwd=initialized_archive,
+    )
+    assert code == 0, stderr
+    assert "Unable to" not in stderr
+    assert json.loads(stdout.splitlines()[-1]) == [value, "137"]
+
+
 def test_ytdlp_args_env_var_aliases(initialized_archive, tmp_path):
     """Legacy YOUTUBEDL_ARGS / YTDLP_EXTRA_ARGS env vars resolve to canonical YTDLP_ARGS_EXTRA.
 
