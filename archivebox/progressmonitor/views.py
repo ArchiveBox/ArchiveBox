@@ -44,7 +44,8 @@ from archivebox.plugins.discovery import (
     get_snapshot_role_result,
 )
 from archivebox.plugins.selection import parse_plugin_selection
-from archivebox.progressmonitor.collection import rate_limit_until
+from archivebox.progressmonitor.collection import NAVIGATION_ERROR, rate_limit_until, snapshot_retry_history
+from archivebox.workers.models import RETRY_AT_MAX
 
 
 _SEED_PREVIEW_LENGTH = 4096
@@ -688,6 +689,13 @@ def live_progress_view(request, *, authorized_snapshot=None):
         hidden_crawls = []
         queued_crawls = []
 
+        def retry_deadline(row):
+            # A parked queue uses a sentinel rather than a scheduled retry.
+            due = row.get("retry_at")
+            if is_admin and row["status"] == Crawl.StatusChoices.QUEUED and due and now < due < RETRY_AT_MAX:
+                return int(due.timestamp() * 1000)
+            return None
+
         def add_section(status, section_scope, section_total):
             nonlocal queued_crawls
             limit = max(0, max_displayed_crawls - len(active_crawls_list))
@@ -727,7 +735,7 @@ def live_progress_view(request, *, authorized_snapshot=None):
                 headers = section_scope.filter(pk__in=window).annotate(
                     has_started=Case(When(Exists(started_children), then=Value(True)), default=Exists(interrupted)),
                 )
-                by_id = {row["id"]: row for row in headers.values(*fields, "has_started")}
+                by_id = {row["id"]: row for row in headers.values(*fields, "has_started", "retry_at")}
                 ordered = [by_id[pk] for pk in window if pk in by_id]
                 rows = ordered[:limit]
                 # Keep the preview in its original slot. Only the selected
@@ -741,6 +749,7 @@ def live_progress_view(request, *, authorized_snapshot=None):
                         "created_by": row["created_by__username"],
                         "started": row["created_at"].isoformat(),
                         "has_started": row["has_started"],
+                        "retry_at": retry_deadline(row),
                     }
                     for row in ordered[limit:]
                 ]
@@ -1210,7 +1219,11 @@ def live_progress_view(request, *, authorized_snapshot=None):
         from archivebox.crawls.locks import rate_limited_crawls
 
         queued_ids = [str(c["id"]) for c in active_crawls_list if c["status"] == Crawl.StatusChoices.QUEUED]
+        queued_ids.extend(row["id"] for row in queued_crawls)
         limited = rate_limited_crawls(queued_ids) if is_admin and queued_ids else {}
+        for row in queued_crawls:
+            if row["id"] in limited:
+                row["rate_limited_until"] = limited[row["id"]]
         active_by_crawl = Counter(worker_snapshot_crawls[key] for key in running_snapshot_ids)
 
         def render_crawl(crawl):
@@ -1246,6 +1259,7 @@ def live_progress_view(request, *, authorized_snapshot=None):
                 "urls_count": urls_count,
                 "failed_snapshots": totals["failed"] if totals is not None else None,
                 "rate_limited_until": limited.get(crawl_id),
+                "retry_at": retry_deadline(crawl),
                 "totals_sampled_at": totals["sampled_at"] if totals is not None else None,
                 "cancelled_snapshots": cancelled_snapshots,
                 "completed_snapshots": completed_snapshots,
@@ -1280,7 +1294,13 @@ def live_progress_view(request, *, authorized_snapshot=None):
             # Get active snapshots for this crawl (already prefetched)
             active_snapshots_for_crawl = []
             default_selection = parse_plugin_selection(crawl["config"].get("PLUGINS")) or get_enabled_plugins(config=crawl["config"])
-            for snapshot in displayed_snapshots_by_crawl.get(crawl_id, []):
+            displayed = displayed_snapshots_by_crawl[crawl_id]
+            retry_history = {}
+            if is_admin and scoped_snapshot is None:
+                queued_rows = [row for row in displayed if row["status"] == Snapshot.StatusChoices.QUEUED]
+                if queued_rows:
+                    retry_history = snapshot_retry_history(crawl, queued_rows, now)
+            for snapshot in displayed:
                 snapshot_run_started_at = snapshot.get("downloaded_at") or snapshot.get("created_at")
                 snapshot_process_started_at = snapshot.get("created_at")
                 # Get archive results only for displayed active snapshots. Large crawls can
@@ -1337,7 +1357,7 @@ def live_progress_view(request, *, authorized_snapshot=None):
                         and result.plugin == "chrome"
                         and "chrome_navigate" in (result.hook_name or "")
                     ):
-                        if match := re.search(r"\b(?:net::)?(ERR_[A-Z0-9_]+|HTTP [45]\d\d)\b", result.output_str or ""):
+                        if match := NAVIGATION_ERROR.search(result.output_str or ""):
                             navigation_error = match[1]
                             break
                 seen_process_ids = {str(ar.process_id) for ar in snapshot_results if ar.process_id}
@@ -1501,7 +1521,12 @@ def live_progress_view(request, *, authorized_snapshot=None):
                     worker_state = "interrupted"
                     attempt_started_at = None
 
-                if snapshot["status"] == Snapshot.StatusChoices.QUEUED and not snapshot_process_pids.get(str(snapshot["id"])):
+                history = retry_history.get(snapshot["id"])
+                if (
+                    snapshot["status"] == Snapshot.StatusChoices.QUEUED
+                    and not snapshot_process_pids.get(str(snapshot["id"]))
+                    and not history
+                ):
                     compact_snapshot = [
                         str(snapshot["id"]),
                         snapshot_display_url(snapshot["url"]),
@@ -1521,6 +1546,14 @@ def live_progress_view(request, *, authorized_snapshot=None):
                     "worker_state": worker_state,
                     "depth": snapshot.get("depth", 0),
                 }
+                if history:
+                    snapshot_payload["retry_history"] = history
+                    until = rate_limit_until(request, snapshot["crawl_id"], snapshot["id"], snapshot["retry_at"])
+                    # A single-URL job already has room for its ETA in the header.
+                    if until and queue_size == 1 and header["retry_at"] == until:
+                        header["rate_limited_until"] = until
+                    elif until:
+                        snapshot_payload["rate_limited_until"] = until
                 if snapshot["status"] != Snapshot.StatusChoices.QUEUED or all_plugins or snapshot_process_pids.get(str(snapshot["id"])):
                     snapshot_payload.update(
                         {

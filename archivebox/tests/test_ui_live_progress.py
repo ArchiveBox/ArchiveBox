@@ -2650,6 +2650,8 @@ class TestLiveProgressDisplayWindow:
         ]
         # Editing an old crawl must not move it into the newest group.
         Crawl.objects.filter(pk=jobs[-1].pk).update(modified_at=now + timedelta(minutes=1))
+        due = now + timedelta(days=12)
+        Crawl.objects.filter(pk__in=[jobs[0].pk, jobs[4].pk]).update(retry_at=due)
         Snapshot.objects.create(crawl=jobs[3], url=jobs[3].urls)
         interrupted = Snapshot.objects.create(crawl=jobs[4], url=jobs[4].urls)
         ArchiveResult.objects.create(snapshot=interrupted, plugin="wget", status="started", start_ts=now)
@@ -2675,6 +2677,10 @@ class TestLiveProgressDisplayWindow:
         opened = tree(expanded_crawl=str(jobs[4].pk))
         assert [row["id"] for row in opened["active_crawls"] if not row.get("collapsed")] == [str(jobs[4].pk)]
         assert opened["queued_crawls"] == preview
+        deadline = int(due.timestamp() * 1000)
+        assert payload["active_crawls"][0]["retry_at"] == preview[1]["retry_at"] == deadline
+        assert next(row for row in opened["active_crawls"] if not row.get("collapsed"))["retry_at"] == deadline
+        assert not preview[0].get("retry_at")
         assert opened["hidden_crawls"] == payload["hidden_crawls"]
         assert not tree(crawl_id=str(jobs[0].pk)).get("queued_crawls")
         assert not tree(tree="0").get("queued_crawls")
@@ -2683,6 +2689,89 @@ class TestLiveProgressDisplayWindow:
         payload = tree()
         assert [row["id"] for row in payload["queued_crawls"]] == [str(job.pk) for job in jobs[3:10]]
         assert payload["hidden_crawls"] == []
+
+    @pytest.mark.parametrize(
+        "error, label",
+        [("net::ERR_CONNECTION_RESET", "Last error: connection reset"), ("HTTP 403: Forbidden", "Last error: 403")],
+    )
+    def test_scheduled_retry_badge(self, admin_user, live_server, browser_runtime, tmp_path, error, label):
+        from urllib.parse import urlsplit
+        from playwright.sync_api import expect, sync_playwright
+
+        from archivebox.api.snapshot_rules import new_crawl
+        from archivebox.core.models import ArchiveResult, Snapshot
+        from archivebox.crawls.models import Crawl
+        from archivebox.machine.models import Machine
+
+        port = urlsplit(live_server.url).port
+        machine = Machine.current()
+        machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
+        machine.save(update_fields=["config"])
+        source = Crawl.objects.create(urls="https://www.andreykurenkov.com/", created_by=admin_user, status="sealed")
+        page = Snapshot.objects.create(crawl=source, url=source.urls, status="sealed", retry_at=None)
+        ArchiveResult.objects.create(
+            snapshot=page,
+            plugin="chrome",
+            hook_name="on_Snapshot__30_chrome_navigate",
+            status="failed",
+            output_str=f"{error} https://private.invalid/?token=hidden",
+        )
+        job = new_crawl(page, {"tags": "retry"}, {"event": "PERIODIC"})
+        seed = Snapshot.objects.get(pk=job["snapshot_id"])
+        page.save_tags([f"retried={timezone.localdate(seed.created_at)}"])
+        seed.save_tags(["retry", "retries=1"])
+        due = timezone.now() + timedelta(seconds=1021051)
+        Crawl.objects.filter(pk=seed.crawl_id).update(retry_at=due)
+        Snapshot.objects.filter(pk=seed.pk).update(retry_at=due)
+        sibling = Snapshot.objects.create(crawl=seed.crawl, url="https://www.andreykurenkov.com/writing/", retry_at=due)
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
+            try:
+                tab = browser.new_page(locale="en-US")
+                tab.goto(f"http://admin.archivebox.localhost:{port}/admin/login/?next=/admin/")
+                tab.fill("#id_username", admin_user.username)
+                tab.fill("#id_password", "testpassword")
+                tab.locator('input[type="submit"]').click()
+                toggle = tab.locator("#progress-collapse")
+                if toggle.get_attribute("aria-expanded") == "false":
+                    toggle.click()
+                card = tab.locator(f'.crawl-item[data-crawl-id="{seed.crawl_id}"]')
+                eta = card.locator(".crawl-header [data-retry-at]")
+                expect(eta).to_have_text("Retry in 12 days")
+                expect(eta).to_have_attribute(
+                    "title",
+                    tab.evaluate(
+                        """ms => new Intl.DateTimeFormat(undefined, {dateStyle:'medium', timeStyle:'medium'}).format(ms)""",
+                        int(due.timestamp() * 1000),
+                    ),
+                )
+                expect(card).not_to_contain_text("1021051s")
+                expect(card).not_to_contain_text("Queued · New")
+                row = card.locator(f'.snapshot-item[data-snapshot-id="{seed.pk}"]')
+                other = card.locator(f'.snapshot-item[data-snapshot-id="{sibling.pk}"]')
+                previous = row.locator(f'.snapshot-header a[href="/admin/core/snapshot/{page.pk}/change/"]')
+                expect(previous).to_have_text(label)
+                expect(previous).to_have_attribute("title", re.compile("ERR_CONNECTION_RESET|403 Forbidden"))
+                expect(row.locator(".status-badge.queued")).to_have_text("queued")
+                expect(other.locator(".snapshot-retry")).to_have_count(0)
+                expect(other.locator(".status-badge")).to_have_text("queued")
+                expect(card.locator(".crawl-queued")).to_have_count(0)
+                expect(card).not_to_contain_text("token=hidden")
+                for width in (1200, 320):
+                    tab.set_viewport_size({"width": width, "height": 720})
+                    expect(eta).to_be_visible()
+                    expect(row.locator(".status-badge.queued")).to_be_visible()
+                    assert previous.evaluate("el => el.scrollWidth <= el.clientWidth")
+                    assert row.bounding_box()["height"] <= other.bounding_box()["height"]
+                    if width == 320:
+                        expect(card.locator(".crawl-stats time")).to_be_hidden()
+                    assert card.evaluate("el => el.scrollWidth <= el.clientWidth")
+                    card.screenshot(path=tmp_path / f"retry-{width}.png")
+                card.locator(".crawl-toggle").click()
+                expect(eta).to_have_text("Retry in 12 days")
+                expect(previous).to_have_count(0)
+            finally:
+                browser.close()
 
     def test_live_progress_shows_three_crawls_started_then_paused_then_queued(self, client, admin_user):
         from datetime import timedelta

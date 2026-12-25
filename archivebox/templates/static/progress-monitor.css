@@ -828,6 +828,9 @@
     #progress-monitor .queued .crawl-title-link strong { font-size: 13px; }
     #progress-monitor .queued .crawl-title-link strong span { display: inline; }
     #progress-monitor .queued .crawl-stats { margin: 0; font-size: 11px; }
+    /* Let the ETA replace submission age instead of wrapping onto a third line. */
+    #progress-monitor .queued .crawl-stats:has([data-retry-at], [data-rate-limited-until]) { flex-wrap: nowrap; min-width: 0; }
+    #progress-monitor .queued .crawl-stats :is([data-retry-at], [data-rate-limited-until]) ~ time.duration-badge { display: none; }
     #progress-monitor .queued .crawl-stats .status-badge.queued { display: inline-flex; font-size: inherit; min-width: 16ch; }
     #progress-monitor .queued .crawl-stats time.duration-badge { display: block; font-size: inherit; padding-inline-start: 6px; }
     #progress-monitor .crawl-tabs .preview-tab { min-width: 28px; }
@@ -1105,7 +1108,13 @@
         margin-left: 4px;
     }
 }
+#progress-monitor .status-badge:is([data-rate-limited-until], [data-retry-at])::before { display: none; }
+#progress-monitor .queued .crawl-stats .status-badge:is([data-rate-limited-until], [data-retry-at]),
 span[data-rate-limited-until] {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    text-transform: none;
     display: inline-block;
     white-space: nowrap;
     padding: 2px 6px;
@@ -1114,6 +1123,21 @@ span[data-rate-limited-until] {
     background: #ffedd5;
     font: 600 11px/16px system-ui, sans-serif;
     font-variant-numeric: tabular-nums;
+}
+#progress-monitor .snapshot-retry {
+    flex: 0 0 auto;
+    max-width: 54%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: #88520c;
+    font-size: 11px;
+    line-height: 18px;
+}
+#progress-monitor .snapshot-retry + .snapshot-retry { display: flex; color: #526171; }
+@container (max-width: 480px) {
+    #progress-monitor .queued-compact .snapshot-header:has(.snapshot-retry) { gap: 4px; }
+    #progress-monitor .queued-compact .snapshot-header:has(.snapshot-retry) :is(.snapshot-queued-icon, .url-prefix) { display: none; }
 }
 #progress-monitor .snapshot-queued-icon {
     flex: 0 0 6px;

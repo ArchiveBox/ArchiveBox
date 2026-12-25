@@ -12,16 +12,20 @@ a thread does not make a scan free or require switching the database to WAL.
 """
 
 import logging
+import re
 from contextvars import copy_context
 from datetime import UTC, datetime, timedelta
+from hashlib import sha256
+from http import HTTPStatus
 from threading import Lock, Thread
 from time import time
 
 from django.core.cache import cache, caches
 from django.db import DatabaseError, close_old_connections, connections
 from archivebox.misc.db import preview_query_budget, preview_timed_out
-from django.db.models import Count, Exists, Min, OuterRef, Q, Sum
-from django.db.models.functions import Now
+from django.db.models import Count, Exists, F, Min, OuterRef, Q, Sum
+from django.db.models.functions import Now, Substr
+from django.utils import timezone
 
 
 # This is only a process-local gate for background work, not a DB/file lock.
@@ -56,6 +60,123 @@ def rate_limit_until(request, crawl_id, snapshot_id, retry_at):
         samples[key] = caches["progress"].get(key, {})
     due = samples[key].get(str(snapshot_id))
     return due if due and due > now * 1000 else None
+
+
+# Hook output can contain signed URLs or credentials. Share the same
+# allowlist for the live error and the later retry explanation.
+NAVIGATION_ERROR = re.compile(r"\b(?:net::)?(ERR_[A-Z0-9_]+|HTTP [45]\d\d)\b")
+
+
+def snapshot_retry_history(crawl, queued, now):
+    """Map each waiting URL to its own failed attempts, never a sibling's."""
+    from archivebox.core.models import ArchiveResult, Snapshot, SnapshotTag
+
+    # Retry-After keeps the snapshot ID. A matching timestamp alone doesn't
+    # identify a failure, since domain limits can park many siblings together.
+    waiting = {row["id"]: row["retry_at"] for row in queued if row["retry_at"] and row["retry_at"] > now}
+    seed = None
+    if "retry" in (crawl["tags_str"] or "").split(","):
+        # The automatic rule starts a new crawl for exactly the source URL.
+        seed = next((row for row in queued if row["url"] == crawl["urls"]), None)
+    if not waiting and not seed:
+        return {}
+
+    # Keep polling cheap on long waits. Changing the set of URLs or their
+    # deadlines invalidates the cached reasons without waiting for expiry.
+    scope = (crawl["created_by_id"], crawl["persona_id"], seed["id"] if seed else None)
+    key = "retry-history:" + sha256(repr((scope, waiting)).encode()).hexdigest()
+    if (cached := caches["progress"].get(key)) is not None:
+        return cached
+
+    ids = []
+    tags = {}
+    if seed:
+        # The default rule makes a new crawl, without a parent FK. Follow its
+        # owner/persona scope and both markers. Stop at a gap rather than
+        # attributing a separate capture of the same URL to this retry.
+        prior = list(
+            Snapshot.objects.filter(
+                url=seed["url"],
+                crawl__created_by_id=crawl["created_by_id"],
+                crawl__persona_id=crawl["persona_id"],
+                created_at__lt=seed["created_at"],
+            )
+            .order_by("-created_at", "-pk")
+            .values_list("pk", "created_at")[:8],
+        )
+        candidates = [seed["id"], *(pk for pk, _ in prior)]
+        for pk, name in SnapshotTag.objects.filter(snapshot_id__in=candidates).values_list("snapshot_id", "tag__name"):
+            tags.setdefault(str(pk), set()).add(name.casefold())
+
+        def attempt(pk):
+            return max((int(tag[8:]) for tag in tags.get(str(pk), ()) if re.fullmatch(r"retries=[0-9]+", tag)), default=0)
+
+        count = attempt(seed["id"])
+        created = seed["created_at"]
+        for pk, earlier in prior:
+            if attempt(pk) != count - 1 or f"retried={timezone.localdate(created)}" not in tags.get(str(pk), ()):
+                break
+            count -= 1
+            if not ids or not count:
+                ids.append(str(pk))
+            created = earlier
+            if not count:
+                break
+
+    # One query for the displayed queue, including Retry-After received
+    # by another worker. Only failed navigations carry this retry deadline.
+    failed = ArchiveResult.objects.filter(status=ArchiveResult.StatusChoices.FAILED).filter(
+        Q(snapshot_id__in=ids)
+        | Q(snapshot_id__in=waiting.keys(), retry_at=F("snapshot__retry_at"), plugin="chrome", hook_name__contains="chrome_navigate"),
+    )
+    errors = {}
+    plugins = {}
+    for pk, plugin, hook, message, status in (
+        failed.annotate(message=Substr("output_str", 1, 256))
+        .order_by("created_at")
+        .values_list(
+            "snapshot_id",
+            "plugin",
+            "hook_name",
+            "message",
+            "output_json__status",
+        )
+    ):
+        pk = str(pk)
+        plugins.setdefault(pk, set()).add(plugin)
+        if plugin == "chrome" and "chrome_navigate" in (hook or ""):
+            match = NAVIGATION_ERROR.search(message or "")
+            if re.fullmatch(r"[45]\d\d", str(status)):
+                errors[pk] = f"HTTP {status}"
+            elif match:
+                errors[pk] = match[1]
+
+    history = {}
+    for pk in [*waiting, *ids]:
+        if pk not in plugins and pk not in ids:
+            continue
+        names = sorted(plugins.get(pk, ()))
+        reason = errors.get(pk)
+        if reason and reason.startswith("HTTP "):
+            try:
+                reason += " " + HTTPStatus(int(reason[5:])).phrase
+            except ValueError:
+                pass  # Keep non-standard HTTP codes even when they have no phrase.
+        if not reason and "stalled" in tags.get(pk, ()):
+            reason = "Capture stalled"
+        if not reason and names:
+            reason = "Failed plugins · " + ", ".join(names[:5])
+            if len(names) > 5:
+                reason += f" +{len(names) - 5}"
+        if seed and pk in ids:
+            history.setdefault(seed["id"], []).append({"id": pk, "reason": reason or ""})
+        elif reason:
+            history[pk] = [{"id": pk, "reason": reason}]
+    if seed and len(history.get(seed["id"], ())) > 2:
+        # A retry can itself receive Retry-After. Keep the latest and the original.
+        history[seed["id"]].pop(1)
+    caches["progress"].set(key, history, timeout=60)
+    return history
 
 
 def failed_load_count():

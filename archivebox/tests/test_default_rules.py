@@ -204,6 +204,16 @@ def test_snapshot_rules(initialized_archive):
         assert "retries=" not in current.crawl.tags_str
         assert not current.tags.filter(name__startswith="retried=").exists()
         assert previous.tags.get(name__startswith="retried=").name == f"retried={timezone.localdate(current.created_at)}"
+        if attempt == 2:
+            query = {"crawl_id": str(current.crawl_id), "expanded_crawl": str(current.crawl_id)}
+            card = client.get("/progress.json", query).json()["active_crawls"][0]
+            assert card["retry_at"] == int(current.retry_at.timestamp() * 1000)
+            assert "retry_history" not in card
+            history = card["active_snapshots"][0]["retry_history"]
+            assert [row["id"] for row in history] == [str(previous.pk), str(failed.pk)], history
+            assert "singlefile" in history[0]["reason"] and "wget" in history[1]["reason"], history
+            scoped = client.get("/progress.json", {"snapshot_id": str(current.pk)}).json()["active_crawls"][0]
+            assert "retry_history" not in scoped and "retry_history" not in scoped["active_snapshots"][0]
         previous = current
         assert attempts.count() == attempt + 1
         ArchiveResult.objects.create(snapshot=current, plugin="wget", status="failed")
@@ -217,6 +227,8 @@ def test_snapshot_rules(initialized_archive):
     Snapshot.objects.filter(pk=current.pk).update(modified_at=now - timedelta(days=3650))
     recovered = Snapshot.objects.get(url=stalled.url, tags__name="retry")
     assert recovered.tags.filter(name="stalled").exists()
+    stalled_card = client.get("/progress.json", {"crawl_id": str(recovered.crawl_id)}).json()["active_crawls"][0]
+    assert stalled_card["active_snapshots"][0]["retry_history"] == [{"id": str(stalled.pk), "reason": "Capture stalled"}]
     ArchiveResult.objects.create(snapshot=recovered, plugin="wget", status="succeeded", output_size=512)
     assert recovered.seal()
     Snapshot.objects.filter(pk=recovered.pk).update(modified_at=now - timedelta(days=365))

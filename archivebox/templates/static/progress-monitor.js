@@ -758,20 +758,49 @@
 
     let expandedSnapshot = '';
     let focusSnapshot = '';
+    const retryDate = new Intl.RelativeTimeFormat(undefined, {numeric: 'always'});
+
+    function retryLabel(until) {
+        const seconds = Math.ceil((until - serverNowMs()) / 1000);
+        if (seconds <= 0) return 'queued';
+        // Keep day-level precision for the default rule's 4- and 16-day waits.
+        const [unit, size] = dateUnits.find(([unit, size]) => unit !== 'week' && seconds >= size);
+        return 'Retry ' + retryDate.format(Math.round(seconds / size), unit);
+    }
+
     function rateLimitLabel(until) {
         const seconds = Math.ceil((until - serverNowMs()) / 1000);
         if (seconds <= 0) return 'queued';
         const [unit, suffix] = seconds >= 86400 ? [86400, 'd'] : seconds >= 3600 ? [3600, 'h'] : seconds >= 60 ? [60, 'm'] : [1, 's'];
-        return `[rate limited: ~${Math.round(seconds / unit)}${suffix}]`;
+        return `Rate limited - ${Math.round(seconds / unit)}${suffix}`;
     }
 
     // Both views share the server clock and existing tick. Never poll for an ETA.
     function updateRateLimitBadges() {
-        document.querySelectorAll('[data-rate-limited-until]').forEach(badge => {
-            const label = rateLimitLabel(badge.dataset.rateLimitedUntil);
-            if (label === 'queued') badge.removeAttribute('data-rate-limited-until');
+        document.querySelectorAll('[data-rate-limited-until], [data-retry-at]').forEach(badge => {
+            const label = badge.dataset.retryAt ? retryLabel(badge.dataset.retryAt) : rateLimitLabel(badge.dataset.rateLimitedUntil);
+            if (label === 'queued') {
+                badge.removeAttribute('data-rate-limited-until');
+                badge.removeAttribute('data-retry-at');
+                badge.removeAttribute('title');
+            }
             if (badge.textContent !== label) badge.textContent = label;
         });
+    }
+
+    function retryLinks(attempts) {
+        // Keep the URL and controls on the same line, even with multiple attempts.
+        return attempts.map(({id, reason}, index) => {
+            const title = [index ? 'Original attempt' : 'Previous attempt', reason].filter(Boolean).join(' · ');
+            const summary = reason === 'ERR_HTTP_RESPONSE_CODE_FAILURE' ? 'HTTP failure'
+                : reason.startsWith('ERR_') ? reason.slice(4).toLowerCase().replaceAll('_', ' ')
+                : reason.startsWith('HTTP ') ? reason.slice(5, 8)
+                : reason.toLowerCase();
+            const label = summary ? 'Last error: ' + summary : 'Previous attempt';
+            const original = '<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 4v6h6M3 10a9 9 0 1 1 1 7M12 7v5l3 2"/></svg>';
+            return `<a class="snapshot-retry" href="/admin/core/snapshot/${escapeAttr(id)}/change/"
+                title="${escapeAttr(title)}" aria-label="${escapeAttr(title)}">${index ? original : escapeHtml(label)}</a>`;
+        }).join('');
     }
 
     function renderSnapshot(snapshot) {
@@ -804,6 +833,12 @@
             const queuedTooltip = (snapshot.title && snapshot.title !== queuedUrl ? `${snapshot.title}\n${queuedUrl}` : queuedUrl)
                 + (isInterruptedWaiting ? '\nInterrupted: will be captured again from scratch when its crawl runs' : '');
             const until = snapshot.rate_limited_until;
+            const history = retryLinks(snapshot.retry_history || []);
+            // Leave the hostname visible when a narrow row also carries an error.
+            const prefix = history && queuedUrl.match(/^https?:\/\/(?:www\.)?/i)?.[0];
+            const queuedLabel = prefix
+                ? `<span class="url-prefix">${escapeHtml(prefix)}</span>${escapeHtml(queuedUrl.slice(prefix.length))}`
+                : escapeHtml(queuedUrl);
             const queuedBadge = until > serverNowMs()
                 ? `<span data-rate-limited-until="${Number(until)}">${rateLimitLabel(until)}</span>`
                 : renderStatusBadge(isInterruptedWaiting ? 'interrupted' : 'queued');
@@ -812,9 +847,10 @@
                 <div class="snapshot-header">
                     <a class="snapshot-header-link" href="${adminUrl}" title="${escapeAttr(queuedTooltip)}">
                         <span class="snapshot-queued-icon"></span>
-                        <span class="snapshot-queued-label">${escapeHtml(queuedUrl)}</span>
-                        ${queuedBadge}
+                        <span class="snapshot-queued-label">${queuedLabel}</span>
                     </a>
+                    ${history}
+                    ${queuedBadge}
                     ${cancelBtn}
                 </div>
             </div>
@@ -962,8 +998,10 @@
             : '';
         const actions = canCancel ? crawlAction(crawl) + cancelBtn : '';
         const queued = crawl.status === 'queued';
-        const status = queued && crawl.rate_limited_until > serverNowMs()
-            ? `<span class="status-badge queued" data-rate-limited-until="${Number(crawl.rate_limited_until)}">${rateLimitLabel(crawl.rate_limited_until)}</span>`
+        const limited = crawl.rate_limited_until > serverNowMs();
+        const until = Number(limited ? crawl.rate_limited_until : crawl.retry_at);
+        const status = queued && until > serverNowMs()
+            ? `<span class="status-badge queued" data-${limited ? 'rate-limited-until' : 'retry-at'}="${until}" title="${escapeAttr(localDate.format(until))}">${limited ? rateLimitLabel(until) : retryLabel(until)}</span>`
             : queued && 'has_started' in crawl
                 ? `<span class="status-badge queued">Queued · ${crawl.has_started ? 'Resume' : 'New'}</span>`
                 : renderStatusBadge(crawl.is_paused ? 'paused' : crawl.status);
@@ -1000,11 +1038,9 @@
             warningHtml = `<div class="runner-message"><a href="${escapeAttr(adminUrl)}">Add URLs to start this crawl</a></div>`;
         } else if (crawl.status === 'queued' && !crawl.is_paused) {
             const seed = !crawl.total_snapshots && crawl.urls_preview;
-            const retry = crawl.retry_at_future ? `Retry in ${crawl.seconds_until_retry || 0}s` : '';
-            if (seed || retry) {
+            if (seed) {
                 warningHtml = `<div class="crawl-queued">
-                    ${seed ? `<span class="snapshot-queued-icon"></span><a class="snapshot-queued-label" href="${escapeAttr(adminUrl)}">${escapeHtml(seed)}</a>` : ''}
-                    ${retry}
+                    <span class="snapshot-queued-icon"></span><a class="snapshot-queued-label" href="${escapeAttr(adminUrl)}">${escapeHtml(seed)}</a>
                 </div>`;
             }
         } else if (crawl.needs_runner && monitor.dataset.progressScope !== 'snapshot') {

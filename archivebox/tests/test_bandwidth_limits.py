@@ -72,7 +72,8 @@ def test_bandwidth_refills_from_another_site(crawl, algorithm, domain, scope, wi
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("status", [429, 503])
-def test_retry_after_releases_capture_and_retries_once(crawl, httpserver, cached_abxpkg_lib_dir, status):
+def test_retry_after_releases_capture_and_retries_once(crawl, httpserver, cached_abxpkg_lib_dir, status, admin_client):
+    from archivebox.tests.conftest import ADMIN_TEST_HOST
     from archivebox.core.models import Snapshot
     from archivebox.workers.runner import run_crawl
     from django.utils import timezone
@@ -95,6 +96,10 @@ def test_retry_after_releases_capture_and_retries_once(crawl, httpserver, cached
     assert row.status == "queued" and row.retry_at == result.retry_at
     crawl.refresh_from_db()
     assert crawl.status == "queued" and crawl.retry_at == row.retry_at
+    query = {"crawl_id": str(crawl.pk), "expanded_crawl": str(crawl.pk)}
+    card = admin_client.get("/progress.json", query, HTTP_HOST=ADMIN_TEST_HOST).json()["active_crawls"][0]
+    assert card["retry_at"] == card["rate_limited_until"] == int(row.retry_at.timestamp() * 1000)
+    assert card["active_snapshots"][0]["retry_history"][0]["reason"].startswith(f"HTTP {status} ")
     assert (row.retry_at - start).total_seconds() >= 6
     assert len([r for r, _ in httpserver.log if r.path == "/overloaded"]) == 1
 
