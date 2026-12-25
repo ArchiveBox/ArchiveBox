@@ -9,7 +9,6 @@ html:has(#archivebox-setup-wizard[open]) { overflow: hidden; }
 #archivebox-setup-wizard:has([data-section][open]) { width:min(1120px,calc(100vw - 32px)); }
 #archivebox-setup-wizard .abx-setup-panel { display:flex; flex-direction:column; max-height:calc(100dvh - 40px); }
 #archivebox-setup-wizard .abx-setup-heading { padding:24px 28px 18px; }
-#archivebox-setup-wizard .abx-setup-heading p { margin:6px 0 0; color:#48596d; }
 #archivebox-setup-wizard .abx-setup-sections { overflow:auto; overscroll-behavior:contain; border-block:1px solid #e1e6ed; }
 #archivebox-setup-wizard [data-section] { margin:0; padding:0; }
 #archivebox-setup-wizard [data-section]+[data-section] { border-top:1px solid #e9edf2; }
@@ -85,10 +84,10 @@ html:has(#archivebox-setup-wizard[open]) { overflow: hidden; }
 #archivebox-setup-wizard .abx-risk-list { margin:12px 0 0; padding:0; list-style:none; }
 #archivebox-setup-wizard .abx-risk-list li { margin:7px 0; padding:10px 12px; border-radius:7px; background:#fff7ed; color:#7c2d12; }
 #archivebox-setup-wizard #archivebox-setup-review:disabled { cursor:not-allowed !important; background:#94a3b8 !important; opacity:.75; }
-#archivebox-setup-wizard .abx-setup-actions { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; padding:16px 28px; }
+#archivebox-setup-wizard .abx-setup-actions { display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:10px; padding:16px 28px; }
 #archivebox-setup-validation { flex:1; min-width:0; overflow-wrap:anywhere; padding:10px 12px; border-radius:7px; background:#fff7ed; color:#7c2d12; font-weight:700; }
-#archivebox-setup-validation.is-testing { background:#eef6ff; color:#1e3a5f; }
-#archivebox-setup-validation.is-success { background:transparent; color:#41715e; padding-left:0; }
+#archivebox-setup-validation:empty { display:none; }
+#archivebox-setup-validation.is-saving { background:transparent; color:#41715e; padding-left:0; }
 #archivebox-setup-wizard .abx-button { border:1px solid #94a3b8; border-radius:7px; padding:9px 14px; background:#fff; color:#334155; font-weight:700; cursor:pointer; }
 #archivebox-setup-wizard .abx-button-primary { border:0; padding:12px 22px; font-size:15px; background:#aa1e55; color:#fff; font-weight:800; }
 #archivebox-setup-wizard code { padding:1px 4px; border-radius:4px; background:#eef2f7; color:#334155; }

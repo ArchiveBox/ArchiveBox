@@ -435,10 +435,9 @@
     document.getElementById(id).textContent = (reachable ? '✅ ' + noun + ' reachable' : '❌ ' + noun + ' unreachable') + ' · ' + semantic;
   }
 
-  function setValidationState(state, message) {
+  function setValidationState(state, message = '') {
     section('ingress').dataset.status = state === 'success' ? 'ready' : state === 'testing' ? 'pending' : 'warning';
     reviewButton.disabled = state !== 'success';
-    validationStatus.className = state ? 'is-' + state : '';
     validationStatus.textContent = message;
   }
 
@@ -452,7 +451,7 @@
 
   function scheduleAccessChecks() {
     window.clearTimeout(probeTimer);
-    setValidationState('testing', 'Checking that your browser can reach ArchiveBox…');
+    setValidationState('testing');
     probeTimer = window.setTimeout(runAccessChecks, 450);
   }
 
@@ -558,9 +557,7 @@
         return;
       }
 
-      setValidationState('success', results.original
-        ? 'Address check passed.'
-        : 'Address check passed. The last-save shortcut did not respond.');
+      setValidationState('success', results.original ? '' : 'The last-save shortcut did not respond.');
     });
   }
 
@@ -611,6 +608,7 @@
       body.set(input.name, input === baseUrlInput ? currentPreview.parsed.origin : inputValue(input));
     }
     reviewButton.disabled = true;
+    validationStatus.className = 'is-saving';
     validationStatus.textContent = 'Saving…';
     let saving = 'persona';
     try {
