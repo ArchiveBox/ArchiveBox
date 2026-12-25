@@ -565,6 +565,19 @@
     align-items: center;
 }
 #progress-monitor .crawl-badges { margin-top: 3px; gap: 4px; }
+#progress-monitor .crawl-usage {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    max-width: 100%;
+}
+#progress-monitor .crawl-usage::before {
+    content: attr(aria-label);
+    color: #526171;
+    font-weight: 600;
+    white-space: nowrap;
+    margin: 0 2px 0 8px;
+}
 #progress-monitor .crawl-badge b {
     font-size: 10px;
     letter-spacing: -0.04em;
@@ -586,7 +599,7 @@
     color: #10685e;
     background: #dff6f0;
 }
-#progress-monitor .crawl-badges [href$="#id_crawl_timeout"] { color: #40546b; background: #eaf0f6; }
+#progress-monitor .crawl-usage .crawl-badge:last-child { color: #40546b; background: #eaf0f6; }
 #progress-monitor .crawl-badges [href$="#id_tags_editor"] { color: #923759; background: #fce9f0; }
 #progress-monitor .crawl-badges .crawl-badge.warning { color: #994207; background: #ffedd5; }
 #progress-monitor .crawl-badges .crawl-badge.error { color: #b4232a; background: #fee2e2; }
@@ -708,6 +721,14 @@
 }
 
 @container (max-width: 600px) {
+    /* Keep disk and time in the same columns when either limit appears. */
+    #progress-monitor .crawl-usage {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        width: 100%;
+    }
+    #progress-monitor .crawl-usage::before { grid-column: 1 / -1; margin: 3px 0 0; }
+    #progress-monitor .crawl-usage .crawl-badge { align-self: stretch; }
     /* Reserve the middle of the row for live tabs, even with two counts. */
     #progress-monitor .crawl-info { gap: 3px; }
     #progress-monitor .crawl-info .crawl-title-link { flex: none; }

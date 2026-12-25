@@ -1028,6 +1028,11 @@
         const elapsed = crawl.first_snapshot_at
             ? Math.max(0, (serverNowMs() - Date.parse(crawl.first_snapshot_at)) / 1000)
             : crawl.total_snapshots ? null : 0;
+        // Use the same wall-clock pace for the display and the projection,
+        // so concurrent captures don't count overlapping seconds twice.
+        const avgTime = done && elapsed != null ? elapsed / done : null;
+        const diskIcon = '<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 4 16 4 16 0V5M4 12c0 4 16 4 16 0"/>';
+        const timeIcon = '<circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/>';
         // The byte sample can lag the completed count. Project the sampled
         // average over all URLs so a newly finished row isn't lost between polls.
         const predict = done >= 2 && done < currentUrlCount;
@@ -1045,15 +1050,17 @@
             crawl.persona ? crawlBadge('<circle cx="12" cy="7" r="4"/><path d="M4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2"/>', crawl.persona, crawl.persona_admin_url, 'Edit persona config') : '',
             crawlBadge('<circle cx="4" cy="18" r="2.5"/><circle cx="20" cy="18" r="2.5"/><path d="M4 12a8 8 0 0 1 16 0m-4-3 4 3 3-4"/>', `Depth ${crawl.max_depth || 0}`, adminFieldUrl('max_depth'), 'Edit crawl depth'),
             limitBadge('URLS', 'max_urls', 'Edit max URLs', currentUrlCount, crawl.max_urls),
-            limitBadge('<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 4 16 4 16 0V5M4 12c0 4 16 4 16 0"/>',
-                'crawl_max_size', 'Edit max crawl size', crawl.crawl_output_size, crawl.max_crawl_size,
-                crawl.crawl_output_size_display, crawl.max_crawl_size_display, crawl.avg_snapshot_size),
-            limitBadge('<path d="M5 3h9l5 5v13H5zM14 3v6h5M9 13h6M9 17h4"/>',
-                'snapshot_max_size', 'Edit max snapshot size', crawl.avg_snapshot_size, crawl.max_snapshot_size,
-                `Avg ${crawl.avg_snapshot_size_display}`, crawl.max_snapshot_size_display),
-            limitBadge('<path d="M5 3h14M5 21h14M7 3v4l10 10v4M17 3v4L7 17v4"/>',
-                'crawl_timeout', 'Edit max crawl time', elapsed, crawl.crawl_timeout,
-                crawlDuration(elapsed), crawlDuration(crawl.crawl_timeout, true), predict ? elapsed / done : 0),
+            `<span class="crawl-usage" role="group" aria-label="Crawl total">
+                ${limitBadge(diskIcon, 'crawl_max_size', 'Edit max crawl size', crawl.crawl_output_size, crawl.max_crawl_size,
+                    crawl.crawl_output_size_display, crawl.max_crawl_size_display, crawl.avg_snapshot_size)}
+                ${limitBadge(timeIcon, 'crawl_timeout', 'Edit max crawl time', elapsed, crawl.crawl_timeout,
+                    crawlDuration(elapsed), crawlDuration(crawl.crawl_timeout, true), avgTime)}
+            </span>`,
+            `<span class="crawl-usage" role="group" aria-label="Avg per snapshot">
+                ${limitBadge(diskIcon, 'snapshot_max_size', 'Edit max snapshot size', crawl.avg_snapshot_size, crawl.max_snapshot_size,
+                    done ? crawl.avg_snapshot_size_display : '—', crawl.max_snapshot_size_display)}
+                ${crawlBadge(timeIcon, done ? crawlDuration(avgTime) : '—', '', 'Average elapsed time per completed snapshot')}
+            </span>`,
             crawl.tags?.length ? crawlBadge('<path d="M3 3h9l10 10-9 9L3 12z"/><circle cx="8" cy="8" r="1.4"/>', crawl.tags.join(', '), adminFieldUrl('tags_editor'), 'Edit crawl tags') : '',
         ].join('') : '';
         const host = (crawl.hostname || '').replace(/\.local\.?$/i, '');
