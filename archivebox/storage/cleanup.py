@@ -53,10 +53,78 @@ def register_storage_worker():
             Machine.objects.filter(pk=row.pk).update(config={**row.config, "_ARCHIVE_STORAGE_WORKER": target})
 
 
-def cleanup_command(worker_type, capture, plugin, names):
+def cleanup_command(worker_type, capture, plugin, names, *, target=None):
     # Bind delayed jobs to their original destination, even after a restore.
-    payload = [destination(), capture._meta.label_lower, str(capture.pk), plugin, names]
+    payload = [target or destination(), capture._meta.label_lower, str(capture.pk), plugin, names]
     return [signing.dumps(payload, salt=worker_type, compress=True)]
+
+
+def queue_persona_deletion(sender, instance, using, **kwargs):
+    from archivebox.machine.models import Machine, Process
+
+    # Django clears instance.pk before an outer admin transaction commits.
+    # Capture identity only. Resolving persona.path would already read disk.
+    pk, name = instance.pk.hex, instance.name
+    local = Machine.current_readonly(fields=("pk",))
+    workers = Machine.objects.using(using).filter(config__has_key="_ARCHIVE_STORAGE_WORKER")
+    peers = dict(workers.values_list("pk", "config___ARCHIVE_STORAGE_WORKER"))
+    targets = set(peers.values())
+    if "archive_remote" in settings.STORAGES:
+        targets.add(destination())
+
+    remote = [cleanup_command("storage-delete", instance, "", [], target=target) for target in targets if target]
+
+    def enqueue(machine):
+        jobs = [Process(machine=machine, process_type=Process.TypeChoices.WORKER, worker_type="storage-delete", cmd=cmd) for cmd in remote]
+        # A peer may have been offline since its last profile download. Its
+        # local cleanup is independent of the currently configured bucket.
+        for peer in set(peers) | {machine.pk}:
+            kind = "persona-delete-local"
+            cmd = signing.dumps([str(peer), pk, name], salt=kind)
+            jobs.append(Process(machine_id=peer, process_type=Process.TypeChoices.WORKER, worker_type=kind, cmd=[cmd]))
+        Process.objects.using(using).bulk_create(jobs)
+        # Local-only installations may have no storage worker. Try this
+        # machine after commit and leave failed removals for the runner.
+        transaction.on_commit(drain_persona_deletions, using=using, robust=True)
+
+    if local is None:
+        # Only the first-ever registration probes the host and writes config.
+        transaction.on_commit(lambda: enqueue(Machine.current()), using=using)
+    else:
+        enqueue(local)
+
+
+def pending_persona_deletions(*, due=True):
+    from archivebox.machine.models import Machine, Process
+
+    pending = Process.objects.filter(worker_type="persona-delete-local", status="queued")
+    if due:
+        return pending.filter(machine=Machine.current(), retry_at__lte=Now())
+    return pending.filter(machine=Machine.current_readonly(fields=("pk",)))
+
+
+def deleting_persona_names():
+    # Block reuse of stale cookies while a returning peer still has work
+    # queued, including jobs currently claimed or waiting for retry.
+    return {
+        signing.loads(cmd[0], salt="persona-delete-local")[2].casefold()
+        for cmd in pending_persona_deletions(due=False).values_list("cmd", flat=True)
+    }
+
+
+def drain_persona_deletions():
+    from .personas import delete_local_persona
+
+    for job in pending_persona_deletions().order_by("retry_at")[:50]:
+        try:
+            peer, pk, name = signing.loads(job.cmd[0], salt=job.worker_type)
+            if peer != str(job.machine_id):
+                raise ValueError("Persona deletion belongs to another machine")
+            with deletion_claim(job) as lost:
+                if lost is not None:
+                    delete_local_persona(pk, name, lost)
+        except Exception:
+            logger.exception("Local persona deletion %s remains queued", job.pk)
 
 
 def queue_peer_cleanup(capture, *, plugin="", replaced=None, using="default"):
@@ -207,7 +275,10 @@ def deletion_claim(job):
     # owner's heartbeat stops and leaves its queue entry available for retry.
     started = timezone.now()
     lease = Now() + timedelta(seconds=ACTIVE_STATE_LEASE_SECONDS)
-    pending = Process.objects.filter(pk=job.pk, status="queued", modified_at=job.modified_at, retry_at__lte=Now())
+    # Compare the previous claim token, written by Django. SQLite's Now()
+    # stores milliseconds, so comparing modified_at against a Python datetime
+    # with six fractional digits can strand failed jobs after lease expiry.
+    pending = Process.objects.filter(pk=job.pk, status="queued", started_at=job.started_at, retry_at__lte=Now())
     if not pending.update(started_at=started, modified_at=Now(), retry_at=lease):
         yield None
         return
@@ -219,6 +290,7 @@ def deletion_claim(job):
 
 
 def drain_deletions(storage):
+    drain_persona_deletions()
     if storage.remote is None:
         return
     from archivebox.machine.models import Machine, Process
@@ -282,7 +354,11 @@ def delete_outputs(model, pk, plugin, names, job, lost, storage):
             return
     elif not refresh and capture.objects.filter(pk=pk).exists():
         return
-    if local:
+    if model == "personas.persona":
+        from .personas import delete_remote_persona
+
+        delete_remote_persona(storage.remote, pk, lost)
+    elif local:
         for path, original in paths.items():
             try:
                 current = path.lstat()

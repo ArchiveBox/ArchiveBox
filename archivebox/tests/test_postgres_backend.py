@@ -1741,8 +1741,21 @@ entry = File.objects.get(snapshot=snapshot, path__endswith="/title/title.txt")
 assert (bucket / entry.path.name).read_text() == snapshot.url
 """
     )
+    # Each replica must catch up even if the name has been reused while
+    # it was offline. Exercise the same startup order as the sync threads.
+    replicate = """
+from archivebox.personas.models import Persona
+from archivebox.storage.inputs import publish_persona, sync_personas
+p = Persona.get_or_create_named("Research")
+if not p.config.get("_ARCHIVE_STORAGE_PERSONA"):
+    p.ensure_dirs()
+    (p.path / "cookies.txt").write_text("# Netscape HTTP Cookie File")
+    publish_persona(p)
+sync_personas()
+assert (p.path / "cookies.txt").read_text() == "# Netscape HTTP Cookie File"
+"""
     for data, env in reversed(nodes[1:]):
-        result = run_archivebox_cmd(["manage", "shell", "-c", publish], cwd=data, env=env)
+        result = run_archivebox_cmd(["manage", "shell", "-c", publish + replicate], cwd=data, env=env)
         assert result.returncode == 0, result.stderr
 
     cold = (
@@ -1756,7 +1769,7 @@ with archive_storage().open(entry.path.name) as remote:
 """
     )
     data, env = nodes[0]
-    result = run_archivebox_cmd(["manage", "shell", "-c", cold], cwd=data, env=env)
+    result = run_archivebox_cmd(["manage", "shell", "-c", cold + replicate], cwd=data, env=env)
     assert result.returncode == 0, result.stderr
 
     # A cold replay and a previous upload both leave local copies. Stop both
@@ -1782,7 +1795,13 @@ from archivebox.machine.models import Process
 from archivebox.storage.backends import archive_storage
 from archivebox.storage.cleanup import drain_deletions
 Snapshot.objects.get().delete()
+from archivebox.personas.models import Persona
+Persona.objects.get(name="Research").delete()
+assert not Path("personas/Research").exists()
+Persona.objects.create(name="Research")
+assert Process.objects.filter(worker_type="persona-delete-local", status="queued").count() == 2
 drain_deletions(archive_storage())
+assert not list(bucket.rglob("cookies.txt"))
 jobs = Process.objects.filter(worker_type="storage-delete")
 assert jobs.exists() and not jobs.exclude(status="exited").exists()
 jobs.delete()
@@ -1803,7 +1822,11 @@ from archivebox.storage.backends import archive_storage
 from archivebox.machine.models import Process
 from archivebox.storage.cleanup import drain_deletions
 from archivebox.storage.workers import reconcile
+from archivebox.storage.inputs import sync_personas
+sync_personas()
 drain_deletions(archive_storage())
+assert not Path("personas/Research/cookies.txt").exists()
+assert not list(bucket.rglob("cookies.txt"))
 reconcile(archive_storage(), {})
 print(Process.objects.filter(worker_type="storage-delete-local", status="queued").count())
 assert not Snapshot.objects.exists()

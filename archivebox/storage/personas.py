@@ -62,7 +62,7 @@ def inventory(root):
     return signature.hexdigest(), populated
 
 
-def upload_directory(root, prefix, *, persona=True):
+def upload_directory(root, prefix, *, persona):
     # Pack small files together, but never feed a whole multi-GB profile to
     # Fernet. Spill the tar to the data volume rather than the runtime tmpfs.
     parts = []
@@ -84,7 +84,7 @@ def upload_directory(root, prefix, *, persona=True):
         stream.seek(0)
         while data := stream.read(8 * 1024**2):
             digest = salted_hmac(prefix, data, algorithm="sha256").hexdigest()
-            save_object(f"{prefix}/{digest}/part", data)
+            save_object(f"{prefix}/{digest}/part", data, persona=persona)
             parts.append(digest)
     return json.dumps(parts).encode()
 
@@ -129,7 +129,7 @@ def refresh_profile(persona):
     if not re.fullmatch("[0-9a-f]{64}", version):
         raise ValueError("Invalid profile version")
     prefix = f"personas/{persona.pk.hex}"
-    with tempfile.TemporaryDirectory(dir=root.parent, prefix=".restore-") as directory:
+    with tempfile.TemporaryDirectory(dir=root.parent, prefix=f".{persona.pk.hex}-restore-") as directory:
         stage = Path(directory)
         download_directory(stage, prefix, f"{prefix}/{version}/{PROFILE}")
         # A failed download leaves the previous template intact. Preserve
@@ -169,7 +169,7 @@ def publish_profile(persona, filenames=(), *, background=False):
         if filenames:
             publish_persona(persona, filenames)
         return
-    data = upload_directory(root, f"personas/{persona.pk.hex}")
+    data = upload_directory(root, f"personas/{persona.pk.hex}", persona=persona)
     # A background transfer can overlap an extension sync. Keep that newer
     # pair, but never publish over a different profile or an unfinished edit.
     with persona.lock_runtime_for_crawl() if background else nullcontext():
@@ -185,13 +185,17 @@ def publish_profile(persona, filenames=(), *, background=False):
 
 def sync_profiles():
     from archivebox.personas.models import Persona
+    from .cleanup import deleting_persona_names
 
     try:
         sync_extensions(os.environ, publish=True)
     except Exception:
         logger.exception("Could not mirror pinned extensions")
 
+    deleting = deleting_persona_names()
     for persona in Persona.objects.only("name", "config"):
+        if persona.name.casefold() in deleting:
+            continue
         try:
             version = (persona.config or {}).get(PERSONA_KEY, {}).get(PROFILE)
             if not version and not persona.path.is_dir():
@@ -269,4 +273,170 @@ def sync_extensions(environment, *, publish=False):
             and settings.ARCHIVE_STORAGE_UPLOAD
             and all((root / name).is_file() for name in ("archivebox-build.json", "manifest.json"))
         ):
-            save_object(manifest, upload_directory(root, prefix, persona=False))
+            save_object(manifest, upload_directory(root, prefix, persona=None))
+
+
+def delete_local_persona(pk, name, lost):
+    from archivebox.config.common import get_config
+    from archivebox.config.constants import CONSTANTS
+    from archivebox.misc.db import require_writable
+    from archivebox.personas.models import Persona, fcntl
+
+    if Persona.objects.filter(pk=pk).exists():
+        return
+    require_writable()
+
+    def remove(path):
+        if lost.is_set():
+            return
+        try:
+            if stat.S_ISDIR(path.lstat().st_mode):
+                # Chrome can recreate cookies on shutdown. Wait for the local
+                # browser, but don't strand a copy with a stale SingletonLock.
+                profile = path / "chrome_profile"
+                lock = profile / "SingletonLock"
+                if not profile.is_symlink() and lock.is_symlink():
+                    import psutil
+
+                    pid = os.readlink(lock).rsplit("-", 1)[-1]
+                    if pid.isdecimal() and psutil.pid_exists(int(pid)):
+                        try:
+                            args = psutil.Process(int(pid)).cmdline()
+                        except psutil.NoSuchProcess:
+                            args = []
+                        if f"--user-data-dir={profile}" in args:
+                            raise PermissionError(f"Chrome still owns {profile}")
+                shutil.rmtree(path)
+            else:
+                path.unlink()
+        except FileNotFoundError:
+            # A shared profile or a completed crawl may have disappeared.
+            if os.path.lexists(path):
+                raise
+
+    # A peer can still have the old spelling after a rename. Only touch
+    # another directory if its local profile lock identifies this exact UUID.
+    # A shared disk may already contain a newly created namesake.
+    root = CONSTANTS.PERSONAS_DIR
+    directory = Persona.directory_name(name)
+    replacement = Persona.find_named(name)
+    try:
+        paths = list(root.iterdir())
+    except FileNotFoundError:
+        paths = []
+    for path in paths:
+        if path.name.startswith(f".{pk}-"):
+            remove(path)
+            continue
+        named = path.name == directory and replacement is None
+        if path.is_symlink() or not path.is_dir():
+            if named:
+                remove(path)
+            continue
+        lock = path / ".archivebox-crawl-profile.lock"
+        if not lock.is_symlink() and lock.is_file():
+            with lock.open("rb") as stream:
+                owner = stream.read(33)
+                if owner != pk.encode() and (owner or not named):
+                    continue
+                # Defer rather than race an import or a runtime clone. The
+                # job remains queued until the owner releases its local lock.
+                if fcntl is not None:
+                    fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                remove(path)
+        elif named:
+            remove(path)
+
+    # The FK is SET_NULL by now, and interrupted runs may have no DB row
+    # left. Visit only the local runtime layout, never the archive mount.
+    def directories(parent):
+        try:
+            if stat.S_ISDIR(parent.lstat().st_mode):
+                for path in parent.iterdir():
+                    if re.fullmatch("[0-9a-f]{32}", path.name) and not path.is_symlink() and path.is_dir():
+                        yield path
+        except FileNotFoundError:
+            return
+
+    def remove_runtime(parent):
+        folder = parent / ".persona"
+        if not folder.is_symlink():
+            remove(folder / name)
+
+    for crawl in directories(Path(get_config().TMP_DIR) / "personas"):
+        remove_runtime(crawl)
+        for snapshot in directories(crawl / "snapshots"):
+            remove_runtime(snapshot)
+
+
+def delete_remote_persona(remote, pk, lost):
+    from archivebox.misc.db import require_writable
+    from archivebox.uuid_compat import compact_uuid
+    from django.core.files.storage import FileSystemStorage
+    from .connection import BACKENDS
+    from .maintenance import remote_files
+    from .s3 import ArchiveS3Storage
+
+    # Pointers in Persona.config only identify the latest exports. Include
+    # superseded manifests, content-addressed parts and incomplete uploads.
+    prefix = f"personas/{compact_uuid(pk).hex}/"
+    require_writable()
+    if isinstance(remote, FileSystemStorage):
+        # Django's listdir follows directory symlinks. Remove only the UUID
+        # tree itself, without descending into a linked sibling.
+        path = Path(remote.path(prefix))
+        if path.parent.is_symlink():
+            raise ValueError("Linked remote personas directory")
+        if path.is_symlink():
+            path.unlink()
+        elif path.exists():
+            shutil.rmtree(path)
+        return
+    if isinstance(remote, ArchiveS3Storage):
+        remote.delete_persona(prefix, lost)
+        return
+    backend = settings.STORAGES["archive_remote"]["BACKEND"]
+    if backend == BACKENDS["gcloud"][1]:
+        # Deleting the live key alone leaves noncurrent generations intact.
+        root = remote._normalize_name(prefix).rstrip("/") + "/"
+        for blob in remote.bucket.list_blobs(prefix=root, versions=True):
+            if lost.is_set():
+                return
+            blob.delete()
+        if next(iter(remote.bucket.list_blobs(prefix=root, versions=True)), None) is not None:
+            raise OSError(f"Remote generations remain in {prefix}")
+        return
+    if backend == BACKENDS["azure"][1]:
+        # Azure listdir returns full blob names including the location.
+        # Deleting a current blob can turn it into a historical version.
+        root = remote._get_valid_path(prefix) + "/"
+        for blob in remote.client.list_blobs(name_starts_with=root):
+            if lost.is_set():
+                return
+            remote.client.delete_blob(blob.name, delete_snapshots="include")
+        for blob in remote.client.list_blobs(name_starts_with=root, include=["versions"]):
+            if lost.is_set():
+                return
+            remote.client.delete_blob(blob.name, version_id=blob.version_id)
+        if next(iter(remote.client.list_blobs(name_starts_with=root, include=["versions"])), None) is not None:
+            raise OSError(f"Remote versions remain in {prefix}")
+        return
+    if backend == BACKENDS["dropbox"][1]:
+        from dropbox.exceptions import ApiError
+
+        # Dropbox deletes a folder recursively, while listdir returns only
+        # one page. Treat a missing folder as success on a repeated attempt.
+        try:
+            remote.delete(prefix.rstrip("/"))
+        except ApiError as exc:
+            if not (exc.error.is_path_lookup() and exc.error.get_path_lookup().is_not_found()):
+                raise
+        return
+
+    for name, _ in remote_files(remote, prefix):
+        if lost.is_set():
+            return
+        remote.delete(name)
+    # Some backends (including SFTP) suppress errors from delete().
+    if next(remote_files(remote, prefix), None) is not None:
+        raise OSError(f"Remote files remain in {prefix}")

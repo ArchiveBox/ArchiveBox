@@ -173,6 +173,13 @@ class Persona(ModelWithConfig):
                 f"Name conflicts with persona {existing.name!r} (ID {existing.pk}, directory {existing.path}). "
                 "Choose a distinct name or rename that persona record manually.",
             )
+        if existing is None and not self._state.adding and name == self.name and not type(self).objects.filter(pk=self.pk).exists():
+            raise ValidationError("This persona has changed.")
+        if existing is None:
+            from archivebox.storage.cleanup import deleting_persona_names
+
+            if name.casefold() in deleting_persona_names():
+                raise ValidationError("This persona is being deleted.")
         return self.directory_name(name)
 
     @property
@@ -240,10 +247,22 @@ class Persona(ModelWithConfig):
         lock_path = self.path / ".archivebox-crawl-profile.lock"
         lock_path.parent.mkdir(parents=True, exist_ok=True)
 
-        with lock_path.open("w") as lock_file:
+        with lock_path.open("a+") as lock_file:
             if fcntl is not None:
                 fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
             try:
+                # Keep the local identity through peer renames and same-name
+                # recreation. This file is never replicated or staged for hooks.
+                if not self._state.adding:
+                    from archivebox.storage.inputs import PersonaChanged
+
+                    lock_file.seek(0)
+                    owner = lock_file.read(33)
+                    if (owner and owner != self.pk.hex) or not type(self).objects.filter(pk=self.pk, name=self.name).exists():
+                        raise PersonaChanged("The saved persona has changed")
+                    if not owner:
+                        lock_file.write(self.pk.hex)
+                        lock_file.flush()
                 yield
             finally:
                 if fcntl is not None:

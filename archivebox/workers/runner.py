@@ -3191,6 +3191,7 @@ def run_pending_crawls(
     def delete_in_background(requested_after: datetime | None) -> None:
         from django.db import connections
 
+        from archivebox.storage.cleanup import drain_persona_deletions
         from archivebox.workers.archive_jobs import run_next_archive_job
 
         try:
@@ -3199,6 +3200,7 @@ def run_pending_crawls(
                     Snapshot.delete_requested(batch_size=100, drain=True, requested_after=requested_after)
             finally:
                 draining_deletions.clear()
+            drain_persona_deletions()
             run_next_archive_job()
         finally:
             connections.close_all()
@@ -3235,6 +3237,7 @@ def run_pending_crawls(
                 # capture loop must not query it for every dispatched hook.
                 next_deletion_check = now_monotonic + idle_seconds
                 if deletion_thread is None or not deletion_thread.is_alive():
+                    from archivebox.storage.cleanup import pending_persona_deletions
                     from archivebox.workers.archive_jobs import pending_archive_jobs
 
                     # New requests need not wait for retention. Only revisit
@@ -3243,7 +3246,7 @@ def run_pending_crawls(
                     pending = Snapshot.objects.filter(status=Snapshot.DELETING_STATE)
                     if requested_after is not None:
                         pending = pending.filter(modified_at__gt=requested_after)
-                    if pending.exists() or (retention_due and pending_archive_jobs().exists()):
+                    if pending.exists() or (retention_due and (pending_archive_jobs().exists() or pending_persona_deletions().exists())):
                         last_deletion_started = timezone.now()
                         deletion_thread = threading.Thread(
                             target=delete_in_background,

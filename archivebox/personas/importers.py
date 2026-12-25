@@ -580,7 +580,7 @@ def import_persona_from_source(
                         (int((time.time() + 11644473600) * 1_000_000),),
                     ).fetchone()[0]
                 break
-    with tempfile.TemporaryDirectory(prefix=".import-", dir=persona.path.parent) as tmp:
+    with tempfile.TemporaryDirectory(prefix=f".{persona.pk.hex}-import-", dir=persona.path.parent) as tmp:
         stage = Path(tmp)
         staged_profile = stage / "chrome_profile"
         if source.kind == "browser-profile":

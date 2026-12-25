@@ -122,19 +122,26 @@ def test_persona_fixtures_only_run_on_upgrade(initialized_archive, spelling):
 
 
 @pytest.mark.django_db(transaction=True)
-def test_admin_delete_preserves_files_and_recreation_adopts_directory_case(admin_client, admin_user):
+def test_admin_delete_removes_files_before_recreating_with_different_case(admin_client, admin_user):
+    from django.db import transaction
+
     Persona.objects.filter(name__in=["Default", "Anonymous"]).delete()
     persona = Persona.objects.create(name="personal", created_by=admin_user)
     persona.ensure_dirs()
     profile = persona.path / "chrome_profile" / "Preferences"
-    profile.write_text('{"profile":{"name":"Preserve me"}}')
+    profile.write_text('{"profile":{"name":"Private profile"}}')
     cookies = persona.path / "cookies.txt"
     cookies.write_text("# Netscape HTTP Cookie File\n")
-    before = (profile.stat().st_ino, cookies.stat().st_ino)
+    root = persona.path
+    with transaction.atomic():
+        Persona.objects.filter(pk=persona.pk).delete()
+        assert profile.is_file() and cookies.is_file()
+        transaction.set_rollback(True)
+    assert profile.is_file() and cookies.is_file()
     response = admin_client.post(reverse("admin:personas_persona_delete", args=[persona.pk]), {"post": "yes"}, HTTP_HOST=ADMIN_TEST_HOST)
     assert response.status_code == 302
     assert not Persona.objects.filter(pk=persona.pk).exists()
-    assert profile.read_text() == '{"profile":{"name":"Preserve me"}}'
+    assert not root.exists()
     response = admin_client.post(
         reverse("admin:personas_persona_add"),
         {
@@ -149,9 +156,10 @@ def test_admin_delete_preserves_files_and_recreation_adopts_directory_case(admin
     )
     assert response.status_code == 302, response.content
     recreated = Persona.objects.get()
-    assert recreated.name == "personal"
-    assert recreated.path == profile.parent.parent
-    assert (profile.stat().st_ino, cookies.stat().st_ino) == before
+    assert recreated.name == "PERSONAL"
+    assert (recreated.path / "chrome_profile").is_dir()
+    assert not (recreated.path / "chrome_profile/Preferences").exists()
+    assert not (recreated.path / "cookies.txt").exists()
 
 
 @pytest.mark.django_db(transaction=True)

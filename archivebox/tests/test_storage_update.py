@@ -1724,3 +1724,102 @@ def test_capture_and_reimport_files(initialized_archive, browser_runtime, httpse
                 assert files == first_pass
             else:
                 first_pass = files
+
+
+@pytest.mark.django_db(transaction=True)
+def test_persona_bulk_deletion_removes_replica_history_and_runtimes(snapshot, bucket, settings, admin_client):
+    from django.urls import reverse
+    from archivebox.machine.models import Process
+    from archivebox.personas.models import Persona
+    from archivebox.storage.cleanup import drain_deletions, register_storage_worker
+    from archivebox.storage.inputs import PERSONA_FILES
+    from archivebox.storage.personas import publish_profile
+    from archivebox.tests.conftest import ADMIN_TEST_HOST
+
+    settings.ARCHIVE_STORAGE_UPLOAD = True
+    register_storage_worker()
+    first, second, keep = (Persona.objects.create(name=name) for name in ("Work", "Personal", "Work 2"))
+    for persona in (first, second, keep):
+        persona.ensure_dirs()
+        (persona.path / "cookies.txt").write_text("# Netscape HTTP Cookie File\n")
+        (persona.path / "auth.json").write_text('{"cookies":[]}')
+        (persona.path / "chrome_downloads/page.html").write_text(snapshot.url)
+        publish_profile(persona, PERSONA_FILES)
+    (first.path / "cookies.txt").write_text("")
+    (first.path / "chrome_downloads/page.html").write_text(snapshot.pk.hex)
+    publish_profile(first, PERSONA_FILES)
+    remote = bucket / "personas" / first.pk.hex
+    for filename in ("cookies.txt", "profile.tar", "part"):
+        assert len(list(remote.rglob(filename))) == 2
+    snapshot.crawl.persona = first
+    snapshot.crawl.save(update_fields=["persona"])
+    first.prepare_runtime_for_crawl(snapshot.crawl)
+    first.prepare_runtime_for_snapshot(snapshot)
+    roots = [first.path, second.path, first.runtime_root_for_crawl(snapshot.crawl), first.runtime_root_for_snapshot(snapshot)]
+    assert all((root / "auth.json").is_file() for root in roots)
+    backup = first.path.parent / f".{first.pk.hex}-backup"
+    backup.mkdir()
+    (backup / "private").write_text(snapshot.url)
+    (second.path / "external").symlink_to(keep.path, target_is_directory=True)
+    response = admin_client.post(
+        reverse("admin:personas_persona_changelist"),
+        {"action": "delete_selected", "_selected_action": [str(first.pk), str(second.pk)], "post": "yes"},
+        HTTP_HOST=ADMIN_TEST_HOST,
+    )
+    assert response.status_code == 302, response.content
+    snapshot.crawl.refresh_from_db()
+    assert snapshot.crawl.persona_id is None
+    assert not Persona.objects.filter(pk__in=[first.pk, second.pk]).exists()
+    assert remote.exists()
+    jobs = Process.objects.filter(worker_type="storage-delete")
+    assert jobs.filter(status="queued").count() == 2
+    settings.ARCHIVE_STORAGE_UPLOAD = False
+    drain_deletions(archive_storage())
+    assert jobs.filter(status="exited", exit_code=0).count() == 2
+    assert not any(path.exists() for path in [*roots, backup])
+    for persona in (first, second):
+        assert not (bucket / "personas" / persona.pk.hex).exists()
+    assert (keep.path / "chrome_downloads/page.html").read_text() == snapshot.url
+    assert len(list((bucket / "personas" / keep.pk.hex).rglob("part"))) == 1
+
+
+@pytest.mark.django_db(transaction=True)
+def test_persona_deletion_retries_busy_profile_and_late_upload(bucket, settings):
+    from django.core.exceptions import ValidationError
+    from django.db.models.functions import Now
+    from archivebox.machine.models import Process
+    from archivebox.personas.models import Persona
+    from archivebox.storage.cleanup import drain_deletions
+    from archivebox.storage.inputs import PersonaChanged, publish_persona
+
+    settings.ARCHIVE_STORAGE_UPLOAD = True
+    persona = Persona.objects.create(name="Personal")
+    persona.ensure_dirs()
+    root = persona.path
+    jar = root / "cookies.txt"
+    jar.write_text("# Netscape HTTP Cookie File")
+    publish_persona(persona)
+    with persona.lock_runtime_for_crawl():
+        Persona.objects.filter(pk=persona.pk).delete()
+        assert jar.is_file()
+        with pytest.raises(ValidationError, match="being deleted"):
+            Persona.objects.create(name="PERSONAL")
+        local = Process.objects.filter(worker_type="persona-delete-local", status="queued")
+        assert local.get().started_at is not None
+    # Keep the database timestamp shape used by the actual failed claim.
+    assert local.update(retry_at=Now(), modified_at=Now()) == 1
+    drain_deletions(archive_storage())
+    assert not root.exists() and not local.exists()
+    assert not list(bucket.rglob("cookies.txt"))
+
+    # A worker loaded the old instance before deletion, then finished its
+    # request after the first remote pass and same-name recreation.
+    replacement = Persona.objects.create(name="Personal")
+    replacement.ensure_dirs()
+    jar.write_text("# Netscape HTTP Cookie File")
+    with pytest.raises(PersonaChanged):
+        publish_persona(persona, exports={"cookies.txt": b""})
+    assert len(list(bucket.rglob("cookies.txt"))) == 1
+    drain_deletions(archive_storage())
+    assert not list(bucket.rglob("cookies.txt"))
+    assert jar.read_text() == "# Netscape HTTP Cookie File"

@@ -359,6 +359,37 @@ class ArchiveS3Storage(S3Storage):
                     self._conflicts.popitem(last=False)
         raise FileExistsError(name)
 
+    def delete_persona(self, prefix, lost):
+        # On B2 and versioned S3 buckets, an ordinary DELETE only adds a
+        # marker. Delete the versions themselves, including already hidden
+        # ones. Page from the start after deletion: the cursor can refer to
+        # a version that has just been removed.
+        client = self.transfer_client
+        root = self._normalize_name(prefix).rstrip("/") + "/"
+        while not lost.is_set():
+            try:
+                page = client.list_object_versions(Bucket=self.bucket_name, Prefix=root, MaxKeys=500)
+            except ClientError as exc:
+                if exc.response["Error"]["Code"] not in {"NotImplemented", "501", "UnsupportedOperation"}:
+                    raise
+                # Some S3-compatible stores support only unversioned objects.
+                for name, _ in self.iter_objects(prefix):
+                    if lost.is_set():
+                        return
+                    self.delete(name)
+                if next(self.iter_objects(prefix), None) is not None:
+                    raise OSError(f"Remote files remain in {prefix}")
+                return
+
+            objects = [
+                {"Key": obj["Key"], "VersionId": obj["VersionId"]} for group in ("Versions", "DeleteMarkers") for obj in page.get(group, ())
+            ]
+            if not objects:
+                return
+            result = client.delete_objects(Bucket=self.bucket_name, Delete={"Objects": objects, "Quiet": True})
+            if result.get("Errors"):
+                raise OSError(f"Could not delete all versions in {prefix}")
+
     def iter_objects(self, prefix, *, resolve=True):
         # Keep the logical name even when a legacy snapshot has a directory link.
         remote_prefix = self._normalize_name(prefix, resolve=resolve)

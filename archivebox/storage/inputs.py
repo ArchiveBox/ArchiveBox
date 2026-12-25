@@ -39,12 +39,29 @@ def _decode(name):
         return gzip.decompress(cipher(f"{settings.SECRET_KEY}:{name}").decrypt(stream.read()))
 
 
-def save_object(name, data):
+def save_object(name, data, *, persona=None):
     remote = archive_storage().remote
     if remote is None:
         raise OSError("Remote storage is unavailable")
-    if not remote.exists(name) and remote.save(name, ContentFile(_encode(name, data))) != name:
-        raise OSError("Storage changed the persona object name")
+    if remote.exists(name):
+        return
+    try:
+        if remote.save(name, ContentFile(_encode(name, data))) != name:
+            raise OSError("Storage changed the persona object name")
+    finally:
+        # A slow PUT can finish after the worker has already verified an
+        # empty prefix. Queue another pass even when the PUT timed out.
+        if persona is not None and not persona._state.adding and not type(persona).objects.filter(pk=persona.pk).exists():
+            from archivebox.machine.models import Machine, Process
+            from .cleanup import cleanup_command
+
+            Process.objects.create(
+                machine=Machine.current(),
+                process_type=Process.TypeChoices.WORKER,
+                worker_type="storage-delete",
+                cmd=cleanup_command("storage-delete", persona, "", []),
+            )
+            raise PersonaChanged("Persona deleted during upload")
 
 
 def publish_persona(persona, filenames=PERSONA_FILES, *, exports=None, changes=None, profile=None):
@@ -72,7 +89,7 @@ def publish_persona(persona, filenames=PERSONA_FILES, *, exports=None, changes=N
         if versions.get(filename) == version:
             continue
         name = f"personas/{persona.pk.hex}/{version}/{filename}"
-        save_object(name, data)
+        save_object(name, data, persona=persona)
         versions[filename] = version
     if versions:
         updated[PERSONA_KEY] = versions
@@ -135,8 +152,13 @@ def refresh_persona(persona, exports=None, *, profile=False):
 def sync_personas(previous=None, *, profiles=True):
     from archivebox.personas.models import Persona
 
+    from .cleanup import deleting_persona_names
+
     current = {}
+    deleting = deleting_persona_names()
     for persona in Persona.objects.only("name", "config"):
+        if persona.name.casefold() in deleting:
+            continue
         try:
             versions = (persona.config or {}).get(PERSONA_KEY, {})
             if not any(name in versions for name in PERSONA_FILES):
