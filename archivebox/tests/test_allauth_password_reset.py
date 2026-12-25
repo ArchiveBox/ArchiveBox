@@ -261,7 +261,9 @@ def send(email):
     link = delivered['Text'].strip().splitlines()[-1]
     content = fromstring(delivered['HTML'])
     assert paper.title in content.text_content() and paper.title in delivered['Text']
-    assert content.xpath('//a/@href') == [link]
+    assert set(content.xpath('//a/@href')) == {link}
+    assert content.xpath('//a[normalize-space(.)="archives.gov"]/@href') == [link]
+    assert '/research' not in delivered['HTML'] and '/research' not in delivered['Text']
     for body in (content.text_content(), delivered['Text']):
         assert 'a saved copy of a web page' not in body
         if result.json()['invitation']:
@@ -302,7 +304,7 @@ assert Client().get(path, follow=True).status_code == 200
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize(
     "model,scenario",
-    [("snapshot", "signup"), ("snapshot", "login"), ("folder", "signup"), ("folder", "login"), ("folder", "revoke")],
+    [("snapshot", "signup"), ("snapshot", "login"), ("folder", "signup"), ("folder", "login"), ("folder", "revoke"), ("folder", "preview")],
 )
 @pytest.mark.parametrize("mode", ["auto", "safe-onedomain-nojsreplay"])
 def test_private_email_invitation(live_server, browser_runtime, admin_user, settings, mailpit, model, scenario, mode):
@@ -424,7 +426,12 @@ def test_private_email_invitation(live_server, browser_runtime, admin_user, sett
         assert "…" not in delivered["Text"].splitlines()
         action = visitor.get_by_role("link", name="Accept invitation")
         expect(action).to_have_attribute("href", link)
-        action.click()
+        preview = visitor.get_by_role("link", name=snapshot.title, exact=True)
+        preview_link = preview.get_attribute("href")
+        if scenario == "preview":
+            preview.click()
+        else:
+            action.click()
         if scenario == "revoke":
             expect(visitor.get_by_role("heading", name="Create your account")).to_be_visible()
             revoke = page.get_by_role("button", name=f"Revoke invitation for {email}")
@@ -432,7 +439,7 @@ def test_private_email_invitation(live_server, browser_runtime, admin_user, sett
             expect(revoke).to_have_count(0)
             assert visitor.reload().status == 404
         else:
-            if scenario == "signup":
+            if scenario in ("signup", "preview"):
                 visitor.locator('[name="username"]').fill("leah")
                 visitor.locator('[name="password1"]').fill(guest_password)
                 visitor.locator('[name="password2"]').fill(guest_password)
@@ -443,10 +450,10 @@ def test_private_email_invitation(live_server, browser_runtime, admin_user, sett
             if scenario == "login":
                 visitor.get_by_role("button", name="Accept invitation").click()
             if folder:
-                # A folder invitation lands in the selected folder. The recipient
-                # has no direct grant on the capture and must open it from the list.
+                # Only a preview should bypass the folder listing after acceptance.
                 folder_url = f"{admin}/public/?folder={folder.pk}"
-                expect(visitor).to_have_url(folder_url)
+                if scenario != "preview":
+                    expect(visitor).to_have_url(folder_url)
                 # A copied link can be used from another browser after signing in.
                 # Only the email invitation added the grant.
                 second = browser.new_page()
@@ -456,7 +463,8 @@ def test_private_email_invitation(live_server, browser_runtime, admin_user, sett
                 second.locator('[name="password"]').press("Enter")
                 expect(second).to_have_url(folder_url)
                 expect(second.get_by_text(snapshot.title, exact=True).first).to_be_visible()
-                visitor.get_by_text(snapshot.title, exact=True).first.click()
+                if scenario != "preview":
+                    visitor.get_by_text(snapshot.title, exact=True).first.click()
             expect(visitor.locator(".header-url-text")).to_have_attribute("href", url)
             expect(visitor.locator(".header-url-edit")).to_have_count(0)
             # The viewer and its stored output are separate authorized requests.
@@ -465,6 +473,9 @@ def test_private_email_invitation(live_server, browser_runtime, admin_user, sett
             response = probe.goto(image)
             assert response.status == 200 and response.body() == IMAGE_FIXTURE.read_bytes()
             assert probe.goto(link).status == 404
+            if folder:
+                assert probe.goto(preview_link).status == 200
+                expect(probe.locator(".header-url-text")).to_have_attribute("href", url)
             open_share()
             access = page.get_by_label("Access for leah")
             access.select_option("remove")
@@ -472,6 +483,7 @@ def test_private_email_invitation(live_server, browser_runtime, admin_user, sett
             assert visitor.reload().status == 404
             assert probe.goto(image).status == 404
             if folder:
+                assert probe.goto(preview_link).status == 404
                 assert probe.goto(folder_url).status == 404
                 assert second.goto(copied).status == 404
         browser.close()
@@ -503,14 +515,16 @@ def test_folder_email_preview(admin_client, admin_user, mailpit):
     )
     folder = Folder.objects.create(name="Museum collections", created_by=admin_user)
     crawl = Crawl.objects.create(urls="https://www.si.edu/", created_by=admin_user)
+    snapshots = {}
     for title in ["Collections", "Museums", "Research", "Exhibitions", "Private"]:
         snapshot = Snapshot.objects.create(
             crawl=crawl,
             folder=folder,
             title=title,
-            url=f"https://www.si.edu/{title.lower()}",
+            url=f"https://www.si.edu/{title.lower()}?source=never-include#private-fragment",
             config={"PERMISSIONS": "private" if title == "Private" else "public"},
         )
+        snapshots[title] = snapshot
         if title == "Exhibitions":
             for plugin in ("screenshot", "favicon"):
                 filename = f"{plugin}.png"
@@ -545,9 +559,21 @@ def test_folder_email_preview(admin_client, admin_user, mailpit):
         for body in [html.text_content(), message["Text"]]:
             assert "4 snapshots" in body
             assert body.index("Exhibitions") < body.index("Research") < body.index("Museums")
-            assert "https://www.si.edu/exhibitions" in body
+            assert "si.edu" in body and "/exhibitions" not in body
             assert "https://www.si.edu/private" not in body and "https://www.si.edu/collections" not in body
         sources = html.xpath("//img/@src")
+        assert "/exhibitions" not in message["HTML"]
+        for body in [message["HTML"], message["Text"]]:
+            assert "never-include" not in body and "private-fragment" not in body
+        for title in ("Exhibitions", "Research", "Museums"):
+            href = html.xpath("//a[normalize-space(.)=$title]/@href", title=title)[0]
+            assert str(snapshots[title].pk) in href and href in message["Text"]
+            assert "https://www.si.edu/" not in href
+            if title == "Exhibitions":
+                assert set(html.xpath("//a[img]/@href")) == {href}
+        assert len(html.xpath('//a[normalize-space(.)="si.edu"]')) == 3
+        assert len(html.xpath("//a//img")) == len(sources)
+        assert len(set(html.xpath("//a/@href"))) == 4
         assert len(sources) == 2 and all(src.startswith("cid:") for src in sources)
         assert len(message["Inline"]) == 2
         # Mail clients can also display loose inline attachments below the card.
@@ -561,3 +587,19 @@ def test_folder_email_preview(admin_client, admin_user, mailpit):
         assert {part["Content-ID"] for part in images} == {f"<{src[4:]}>" for src in sources}
         assert all(part.get_content_disposition() == "inline" for part in images)
         assert html.xpath('//div[normalize-space(.)="…"]') and "…" in message["Text"].splitlines()
+
+    # An untitled capture can have the complete source URL stored as its title.
+    capture = snapshots["Exhibitions"]
+    Snapshot.objects.filter(pk=capture.pk).update(title=capture.url)
+    result = admin_client.post(
+        f"/admin/core/snapshot/{capture.pk}/set-permissions/",
+        {"email": "jordan@example.org"},
+        HTTP_HOST=ADMIN_TEST_HOST,
+    )
+    assert result.status_code == 200, result.content
+    latest = requests.get(api + "messages").json()["messages"][0]
+    message = requests.get(api + "message/" + latest["ID"]).json()
+    assert fromstring(message["HTML"]).xpath("//h1/a/text()") == ["si.edu"]
+    assert len(message["Inline"]) == 1
+    for body in [message["HTML"], message["Text"]]:
+        assert "/exhibitions" not in body and "never-include" not in body and "private-fragment" not in body

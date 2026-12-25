@@ -31,37 +31,39 @@
             </tr>
           </table>
           <p style="margin:24px 0 12px;font-size:17px;line-height:24px;color:#24344e;font-weight:600">{{ subject }}</p>
-          <div style="margin-bottom:14px"><h1 class="name" style="display:inline;margin:0;font-size:26px;line-height:34px;letter-spacing:-.5px">{{ title|truncatechars:160 }}</h1>{% if count %} <span style="display:inline-block;vertical-align:middle;margin:0 0 3px 5px;padding:3px 10px;border-radius:14px;background:#f1f3f7;color:#53637b;font-size:13px;line-height:19px;font-weight:500;letter-spacing:0">{{ count }}</span>{% endif %}</div>
+          <div style="margin-bottom:14px"><h1 class="name" style="display:inline;margin:0;font-size:26px;line-height:34px;letter-spacing:-.5px"><a href="{{ url }}" style="color:#17243a;text-decoration:none">{{ title|truncatechars:160 }}</a></h1>{% if count %} <span style="display:inline-block;vertical-align:middle;margin:0 0 3px 5px;padding:3px 10px;border-radius:14px;background:#f1f3f7;color:#53637b;font-size:13px;line-height:19px;font-weight:500;letter-spacing:0">{{ count }}</span>{% endif %}</div>
           {% for item in items %}
             {% if snapshot and item.thumbnail %}
-              <img src="cid:{{ item.thumbnail }}" width="670" alt="" style="display:block;width:100%;height:auto;margin-bottom:14px;border-radius:10px">
+              <a href="{{ item.href }}" style="display:block;margin-bottom:14px"><img src="cid:{{ item.thumbnail }}" width="670" alt="" style="display:block;width:100%;height:auto;border-radius:10px"></a>
             {% endif %}
             <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="table-layout:fixed;{% if not snapshot %}border-top:1px solid #e5e9f0{% endif %}">
               <tr>
                 {% if not snapshot %}
                   <td class="preview" width="112" valign="middle" style="padding:15px 0">
                     {% if item.thumbnail %}
-                      <img class="tile" src="cid:{{ item.thumbnail }}" alt="" width="96" height="60" style="display:block;width:96px;height:60px;object-fit:cover;border-radius:8px;outline:1px solid #e5e9f0">
+                      <a href="{{ item.href }}" style="display:block"><img class="tile" src="cid:{{ item.thumbnail }}" alt="" width="96" height="60" style="display:block;width:96px;height:60px;object-fit:cover;border-radius:8px;outline:1px solid #e5e9f0"></a>
                     {% else %}
                       <table role="presentation" cellspacing="0" cellpadding="0">
                         <tr><td class="tile" width="96" height="60" align="center" valign="middle" style="background:#f1f4f9;border-radius:8px;color:#657894;font-size:22px;font-weight:600">
-                          {% if item.icon %}<img src="cid:{{ item.icon }}" alt="" width="24" height="24" style="display:block;width:24px;height:24px">{% else %}{{ item.initial|default:"A" }}{% endif %}
+                          <a href="{{ item.href }}" style="display:block;color:#657894;text-decoration:none">{% if item.icon %}<img src="cid:{{ item.icon }}" alt="" width="24" height="24" style="display:block;width:24px;height:24px">{% else %}{{ item.initial|default:"A" }}{% endif %}</a>
                         </td></tr>
                       </table>
                     {% endif %}
                   </td>
                 {% endif %}
                 <td valign="middle" style="overflow-wrap:anywhere;{% if not snapshot %}padding:14px 0{% endif %}">
-                  {% if not snapshot %}<div style="font-size:16px;line-height:22px;font-weight:600;margin-bottom:5px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden">{{ item.title }}</div>{% endif %}
+                  {% if not snapshot %}<a href="{{ item.href }}" style="color:#17243a;text-decoration:none;font-size:16px;line-height:22px;font-weight:600;margin-bottom:5px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden">{{ item.title }}</a>{% endif %}
+                  {% if item.domain %}
                   <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="table-layout:fixed">
                     <tr>
                       {% if item.icon and item.thumbnail or item.icon and snapshot %}
-                        <td width="22" valign="middle"><img src="cid:{{ item.icon }}" alt="" width="16" height="16" style="display:block;width:16px;height:16px"></td>
+                        <td width="22" valign="middle"><a href="{{ item.href }}"><img src="cid:{{ item.icon }}" alt="" width="16" height="16" style="display:block;width:16px;height:16px"></a></td>
                       {% endif %}
-                      <td style="font-size:14px;line-height:20px;color:#5c6e88;overflow:hidden;white-space:nowrap;text-overflow:ellipsis">{{ item.url }}</td>
+                      <td style="font-size:14px;line-height:20px;color:#5c6e88;overflow:hidden;white-space:nowrap;text-overflow:ellipsis"><a href="{{ item.href }}" style="color:#5c6e88;text-decoration:none">{{ item.domain }}</a></td>
                     </tr>
                   </table>
-                  {% if snapshot %}<div style="margin-top:4px;font-size:13px;color:#65728a">Saved {{ snapshot.bookmarked_at|date:"M j, Y" }}</div>{% endif %}
+                  {% endif %}
+                  {% if snapshot %}<a href="{{ item.href }}" style="display:block;margin-top:4px;font-size:13px;color:#65728a;text-decoration:none">Saved {{ snapshot.bookmarked_at|date:"M j, Y" }}</a>{% endif %}
                 </td>
               </tr>
             </table>

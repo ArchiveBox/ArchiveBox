@@ -19,6 +19,7 @@ from django.utils.text import Truncator
 from archivebox.core.list_results_util import load_snapshot_list_results, snapshot_favicon_paths
 from archivebox.core.models import Snapshot, SnapshotQuerySet
 from archivebox.core.permissions import discoverable_snapshots_queryset, folder_descendants
+from archivebox.core.routes_util import build_snapshot_detail_url
 from archivebox.misc.db import preview_query_budget, preview_timed_out
 from archivebox.misc.paginators import snapshot_page_count
 from archivebox.misc.serve_static import _open_archive_path
@@ -121,21 +122,31 @@ def share_message(request, record, email, url):
     items, images = [], []
     for snapshot in snapshots:
         summary = results[snapshot.pk]
-        # Avoid putting credentials, query tokens or fragments in an inbox.
+        # Omit the original path even from the plain text and link targets.
+        # Some captures also use the source URL as their page title.
         try:
-            parsed = urlsplit(snapshot.url)
-            host = (parsed.hostname or "").removeprefix("www.")
-            original = parsed._replace(netloc=parsed.netloc.rsplit("@", 1)[-1], query="", fragment="").geturl()
+            host = (urlsplit(snapshot.url).hostname or "").removeprefix("www.")
         except ValueError:
-            host = original = ""
+            host = ""
         title = snapshot.title_stripped
-        if not title or title == snapshot.url:
-            title = original or "Snapshot"
-        item = {"title": Truncator(title).chars(120), "url": original, "initial": (host or title)[:1].upper()}
+        if not title or title == snapshot.url or "://" in title or (host and f"{host}/" in title.lower()):
+            title = host or "Snapshot"
+        href = url
+        if not single:
+            href = f"{url}?snapshot={snapshot.pk}" if private else build_snapshot_detail_url(snapshot, request=request)
+        item = {
+            "title": Truncator(title).chars(120),
+            "domain": host if host != title else "",
+            "href": href,
+            "initial": (host or title)[:1].upper(),
+        }
         # A full-page capture may exceed the decode limit even when a
         # smaller viewport is saved. Bound the number of local file reads.
         paths = [path for _, path in summary.thumbnail_image_paths[:2]]
         for key, candidates in (("thumbnail", paths), ("icon", list(snapshot_favicon_paths(summary.results))[:2])):
+            # Never attach an unused icon when the domain doubles as the title.
+            if key == "icon" and not item["domain"] and (single or "thumbnail" in item):
+                continue
             for path in candidates:
                 if image := inline_image(request, snapshot, path, icon=key == "icon", width=672 if single else 192):
                     item[key], part = image
@@ -154,7 +165,12 @@ def share_message(request, record, email, url):
     if not single:
         lines.extend([title, count, ""])
     for item in items:
-        lines.extend([item["title"], item["url"], ""])
+        lines.append(item["title"])
+        if item["domain"]:
+            lines.append(item["domain"])
+        if not single:
+            lines.append(item["href"])
+        lines.append("")
     if has_more:
         lines.extend(["…", ""])
     lines.extend([f"{access} {email}." if private else access, "", footer, "", action, url])

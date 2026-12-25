@@ -6,7 +6,7 @@ from django.contrib.auth.views import redirect_to_login
 from django.core import signing
 from django.db import transaction
 from django.http import Http404, HttpResponseForbidden
-from django.shortcuts import get_object_or_404, redirect, render
+from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
@@ -43,15 +43,32 @@ def shared_folder(request, pk):
 @never_cache
 @require_http_methods(["GET", "POST"])
 def accept_share(request, token):
-    from archivebox.core.models import ShareInvitation
-    from archivebox.core.permissions import can_manage_sharing
+    from archivebox.core.models import ShareInvitation, Snapshot
+    from archivebox.core.permissions import can_manage_sharing, can_read_private_snapshot
     from archivebox.core.routes_util import build_snapshot_detail_url
 
     try:
         pk = signing.loads(token, salt="archivebox.share", max_age=settings.PASSWORD_RESET_TIMEOUT)
     except signing.BadSignature:
         raise Http404 from None
-    invite = get_object_or_404(ShareInvitation.objects.select_related("created_by", "snapshot__crawl", "folder"), pk=pk)
+
+    def preview_url(user):
+        # The requested ID only selects a landing page. Recheck current access
+        # since a snapshot may have moved since the email was sent.
+        preview = request.GET.get("snapshot", "")
+        if user.is_authenticated and len(preview) == 32 and all(c in "0123456789abcdef" for c in preview):
+            snapshot = Snapshot.objects.filter(pk=preview).first()
+            if snapshot and (snapshot.permissions == "public" or can_read_private_snapshot(user, snapshot)):
+                return build_snapshot_detail_url(snapshot, request=request)
+        return None
+
+    invite = ShareInvitation.objects.select_related("created_by", "snapshot__crawl", "folder").filter(pk=pk).first()
+    if invite is None:
+        # Accepting one preview consumes the invitation. Other previews can
+        # still open for a signed-in reader, without reissuing the grant.
+        if request.method == "GET" and (target := preview_url(request.user)):
+            return redirect(target)
+        raise Http404
     record = invite.snapshot or invite.folder
     if record.permissions != "private" or not can_manage_sharing(record, invite.created_by):
         raise Http404
@@ -85,7 +102,10 @@ def accept_share(request, token):
                 record.shared_with.add(user)
         # The guest session lives on the admin host. The web host is
         # anonymous, so keep private folder browsing on this origin.
-        target = build_snapshot_detail_url(record, request=request) if invite.snapshot_id else reverse("shared-folder", args=[record.pk])
+        if invite.snapshot_id:
+            target = build_snapshot_detail_url(record, request=request)
+        else:
+            target = preview_url(user) or reverse("shared-folder", args=[record.pk])
         if form is not None:
             return redirect_to_login(target)
         return redirect(target)
