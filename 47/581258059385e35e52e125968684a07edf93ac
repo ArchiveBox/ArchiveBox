@@ -1,0 +1,57 @@
+archivebox/plugins/host.py
+  s_99b6746b6c0d5b::t_27900fc47e8828 344-395
+archivebox/personas/importers.py
+  s_3654739f2c4914::t_c87fa6455a625e 583
+archivebox/personas/models.py
+  s_557010352b5004::t_889ed2f4bf6f15 176-182,250,254-265
+archivebox/storage/apps.py
+  s_3654739f2c4914::t_1cdf6880662063 9,11
+archivebox/storage/cleanup.py
+  s_557010352b5004::t_20043205a64704 56,58,62-129,278-281,293,357-361
+archivebox/storage/inputs.py
+  s_3654739f2c4914::t_8c6ce239eb17f5 42,46-64,92,155-156,158,160-161
+archivebox/storage/personas.py
+  s_3654739f2c4914::t_d47ba678c0020c 65,87,132,172,188,195,197-198,276-442
+archivebox/storage/s3.py
+  s_557010352b5004::t_aa84c93d42e6a4 362-392
+archivebox/tests/test_persona_casing.py
+  s_557010352b5004::t_a3b4ce53922334 125-127,132,135-140,144,159-162
+archivebox/tests/test_postgres_backend.py
+  s_557010352b5004::t_1a984188d0408a 1744-1756,1758,1772,1798-1802,1804,1825-1826,1828-1829
+archivebox/tests/test_storage_update.py
+  s_557010352b5004::t_1970e22e91c993 1727-1825
+archivebox/workers/runner.py
+  s_557010352b5004::t_a413af2d0d4a08 3194,3203,3240,3249
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "47581258059385e35e52e125968684a07edf93ac",
+  "prompts": {},
+  "sessions": {
+    "s_3654739f2c4914": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2abf9-9372-7782-a016-6d61ebd0638c",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    },
+    "s_557010352b5004": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a272de-befb-7641-b94a-9064172da766",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    },
+    "s_99b6746b6c0d5b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a733-6650-7ac0-8504-4d09f6b9a2c9",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
