@@ -2233,17 +2233,18 @@ def test_exported_hash_card_and_full_view_share_saved_data(real_hash_projection,
     before = manifest.read_bytes() if manifest.exists() else None
     snapshot.write_html_details()
     assert (manifest.read_bytes() if manifest.exists() else None) == before
+    destination = tmp_path / "offline archive"
     if in_place:
         snapshot.write_html_details()
         root = snapshot.output_dir
     else:
-        destination = tmp_path / "offline archive"
         call_command("site_export", query=f"id={snapshot.pk}", format="html", destination=str(destination))
         root = destination / snapshot.static_archive_path
     assert (root / output).read_bytes() == original
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]))
         page = browser.new_page(offline=True)
+        index_card = None
         if in_place:
             page.goto((root / "index.html").as_uri())
         else:
