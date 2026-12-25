@@ -1,9 +1,11 @@
 """Render a bounded preview for a single Share email."""
 
 from copy import copy
+from email import policy as email_policy
 from email.message import MIMEPart
 from io import BytesIO
 from stat import S_ISREG
+from typing import cast
 from urllib.parse import urlsplit
 
 from django.core.exceptions import SuspiciousFileOperation, ValidationError
@@ -15,7 +17,7 @@ from django.template.loader import render_to_string
 from django.utils.text import Truncator
 
 from archivebox.core.list_results_util import load_snapshot_list_results, snapshot_favicon_paths
-from archivebox.core.models import Snapshot
+from archivebox.core.models import Snapshot, SnapshotQuerySet
 from archivebox.core.permissions import discoverable_snapshots_queryset, folder_descendants
 from archivebox.misc.db import preview_query_budget, preview_timed_out
 from archivebox.misc.paginators import snapshot_page_count
@@ -28,7 +30,7 @@ def folder_preview(request, folder):
     snapshots = Snapshot.objects.all()
     try:
         with preview_query_budget(snapshots.db, 150):
-            snapshots = discoverable_snapshots_queryset(request, snapshots)
+            snapshots = cast(SnapshotQuerySet, discoverable_snapshots_queryset(request, snapshots))
             # A private invitation grants the physical folder tree. A public
             # link or saved search cannot share the sender's private matches.
             visible = Q(permissions="public")
@@ -58,13 +60,25 @@ def folder_preview(request, folder):
     return rows, ("4+ snapshots" if count is None else f"{count} snapshot{'s' if count != 1 else ''}")
 
 
-def inline_image(request, snapshot, path, *, icon=False):
+class ShareEmail(EmailMultiAlternatives):
+    images: list[MIMEPart]
+
+    def message(self, *, policy=email_policy.default):
+        message = super().message(policy=policy)
+        if self.images and (html := message.get_body(("html",))) is not None:
+            # Keep images with the HTML alternative. Loose attachments can
+            # appear a second time below the message in Apple Mail.
+            html.make_related()
+            for image in self.images:
+                html.attach(image)
+        return message
+
+
+def inline_image(request, snapshot, path, *, icon, width):
     from PIL import Image, ImageOps
 
     # Only embed locally available, re-encoded pixels. Never load a live site,
     # restore an evicted capture, or send a raw archived file to a mail client.
-    if not path:
-        return None
     preview_request = copy(request)
     preview_request.archivebox_snapshot = snapshot
     try:
@@ -80,7 +94,9 @@ def inline_image(request, snapshot, path, *, icon=False):
                 else:
                     # Keep the top of a full-page screenshot in the same frame
                     # as a viewport capture, without stretching the page.
-                    resized = ImageOps.fit(image, (320, 200), method=Image.Resampling.BILINEAR, centering=(0.5, 0)).convert("RGB")
+                    resized = ImageOps.fit(image, (width, width * 5 // 8), method=Image.Resampling.BILINEAR, centering=(0.5, 0)).convert(
+                        "RGB",
+                    )
                 output = BytesIO()
                 resized.save(output, "PNG" if icon else "JPEG", quality=80)
     except (OSError, ValueError, SyntaxError, Http404, SuspiciousFileOperation, Image.DecompressionBombError):
@@ -102,49 +118,68 @@ def share_message(request, record, email, url):
     snapshots, has_more = rows[:3], len(rows) > 3
     # Reuse the grid's single batch of saved screenshot and favicon paths.
     results = load_snapshot_list_results(snapshots, images_only=True, grid=True)
-    items, attachments = [], []
+    items, images = [], []
     for snapshot in snapshots:
         summary = results[snapshot.pk]
-        image_path = summary.thumbnail_image_paths[0][1] if summary.thumbnail_image_paths else None
-        icon_path = next(iter(snapshot_favicon_paths(summary.results)), None)
         # Avoid putting credentials, query tokens or fragments in an inbox.
         try:
             parsed = urlsplit(snapshot.url)
+            host = (parsed.hostname or "").removeprefix("www.")
             original = parsed._replace(netloc=parsed.netloc.rsplit("@", 1)[-1], query="", fragment="").geturl()
         except ValueError:
-            original = ""
+            host = original = ""
         title = snapshot.title_stripped
         if not title or title == snapshot.url:
             title = original or "Snapshot"
-        item = {"title": Truncator(title).chars(120), "url": original}
-        for key, path in (("thumbnail", image_path), ("icon", icon_path)):
-            if image := inline_image(request, snapshot, path, icon=key == "icon"):
-                item[key], part = image
-                attachments.append(part)
+        item = {"title": Truncator(title).chars(120), "url": original, "initial": (host or title)[:1].upper()}
+        # A full-page capture may exceed the decode limit even when a
+        # smaller viewport is saved. Bound the number of local file reads.
+        paths = [path for _, path in summary.thumbnail_image_paths[:2]]
+        for key, candidates in (("thumbnail", paths), ("icon", list(snapshot_favicon_paths(summary.results))[:2])):
+            for path in candidates:
+                if image := inline_image(request, snapshot, path, icon=key == "icon", width=672 if single else 192):
+                    item[key], part = image
+                    images.append(part)
+                    break
         items.append(item)
     title = items[0]["title"] if single else record.name
-    lines = [f"{subject} on ArchiveBox.", ""]
+    intro = "A snapshot is a saved copy of a web page. ArchiveBox lets you read it even if the original page changes or disappears."
+    if private:
+        access = f"To open this private {kind}, sign in or create a guest account with"
+    elif record.permissions == "unlisted":
+        access = "Anyone with this link can view the saved page."
+    else:
+        access = "This saved page is public." if single else "Open this public folder to browse the saved pages."
+    footer = "If you weren’t expecting this email, you can ignore it."
+    lines = [f"{subject} on ArchiveBox.", intro, ""]
     if not single:
         lines.extend([title, count, ""])
     for item in items:
         lines.extend([item["title"], item["url"], ""])
     if has_more:
         lines.extend(["…", ""])
-    if private:
-        lines.extend([f"Sign in or create an account with {email}.", ""])
-    lines.extend([action, url])
-    context = {"subject": subject, "title": title, "items": items, "count": count, "has_more": has_more, "action": action, "url": url}
-    if single:
-        context["snapshot"] = record
-    if private:
-        context["recipient"] = email
+    lines.extend([f"{access} {email}." if private else access, "", footer, "", action, url])
+    context = {
+        "subject": subject,
+        "intro": intro,
+        "title": title,
+        "items": items,
+        "count": count,
+        "has_more": has_more,
+        "access": access,
+        "action": action,
+        "url": url,
+        "footer": footer,
+        "snapshot": record if single else None,
+        "recipient": email if private else None,
+    }
     html = render_to_string("registration/share_email.html", context)
-    message = EmailMultiAlternatives(
+    message = ShareEmail(
         f"{subject} on ArchiveBox",
         "\n".join(lines),
         request.archivebox_config.DEFAULT_FROM_EMAIL,
         [email],
-        attachments=attachments,
     )
+    message.images = images
     message.attach_alternative(html, "text/html")
     return message

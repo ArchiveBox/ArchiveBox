@@ -262,6 +262,12 @@ def send(email):
     content = fromstring(delivered['HTML'])
     assert paper.title in content.text_content() and paper.title in delivered['Text']
     assert content.xpath('//a/@href') == [link]
+    for body in (content.text_content(), delivered['Text']):
+        assert 'a saved copy of a web page' in body
+        if result.json()['invitation']:
+            assert 'create a guest account' in body and email in body
+        else:
+            assert 'Anyone with this link' in body and email not in body
     assert ('Accept invitation' if result.json()['invitation'] else 'View snapshot') in content.text_content()
     assert urlsplit(link).netloc == 'testserver'
     return urlsplit(link).path, result.json()['invitation']
@@ -476,6 +482,9 @@ def test_private_email_invitation(live_server, browser_runtime, admin_user, sett
 @pytest.mark.django_db(transaction=True)
 def test_folder_email_preview(admin_client, admin_user, mailpit):
     import shutil
+    from email import policy
+    from email.parser import BytesParser
+
     import requests
     from lxml.html import fromstring
 
@@ -541,4 +550,14 @@ def test_folder_email_preview(admin_client, admin_user, mailpit):
         sources = html.xpath("//img/@src")
         assert len(sources) == 2 and all(src.startswith("cid:") for src in sources)
         assert len(message["Inline"]) == 2
+        # Mail clients can also display loose inline attachments below the card.
+        raw = requests.get(api + "message/" + latest["ID"] + "/raw").content
+        envelope = BytesParser(policy=policy.default).parsebytes(raw)
+        assert envelope.get_content_type() == "multipart/alternative"
+        plain, related = envelope.iter_parts()
+        assert plain.get_content_type() == "text/plain" and related.get_content_type() == "multipart/related"
+        body_html, *images = related.iter_parts()
+        assert body_html.get_content_type() == "text/html"
+        assert {part["Content-ID"] for part in images} == {f"<{src[4:]}>" for src in sources}
+        assert all(part.get_content_disposition() == "inline" for part in images)
         assert html.xpath('//div[normalize-space(.)="…"]') and "…" in message["Text"].splitlines()
