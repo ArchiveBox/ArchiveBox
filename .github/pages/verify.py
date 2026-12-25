@@ -107,20 +107,22 @@ def verify_translations(output, config, pages):
     locations = sitemap.findall("url/loc", {"": "http://www.sitemaps.org/schemas/sitemap/0.9"})
     urls = [item.text for item in locations]
     assert urls.count(base + "screenshots/") == 1, "Expected one screenshot gallery in the sitemap"
-    for route, ids in anchors.items():
-        assert route + "index.html" in config["pages"], f"Missing page from browser checks: /{route}"
-        paths = {lang: route if lang == "en" else f"{lang}/{route}" for lang in locales}
-        alternates = {lang: base + path for lang, path in paths.items()}
-        alternates["x-default"] = alternates["en"]
-        for lang, path in paths.items():
-            filename = output.resolve() / path / "index.html"
-            assert filename in pages, f"Missing translation: {filename}"
-            page = pages[filename]
-            assert page.lang == lang, f"{filename}: wrong language {page.lang}"
-            assert page.canonicals == [base + path], f"{filename}: wrong canonical {page.canonicals}"
-            assert sorted(page.alternates) == sorted(alternates.items()), f"{filename}: incorrect hreflang links {page.alternates}"
-            assert urls.count(base + path) == 1, f"{filename}: expected one sitemap entry"
+    paths = {lang: "" if lang == "en" else f"{lang}/" for lang in locales}
+    alternates = {lang: base + path for lang, path in paths.items()}
+    alternates["x-default"] = base
+    for lang, path in paths.items():
+        filename = output.resolve() / path / "index.html"
+        assert filename in pages, f"Missing translation: {filename}"
+        page = pages[filename]
+        assert page.lang == lang, f"{filename}: wrong language {page.lang}"
+        assert page.canonicals == [base + path], f"{filename}: wrong canonical {page.canonicals}"
+        assert sorted(page.alternates) == sorted(alternates.items()), f"{filename}: incorrect hreflang links {page.alternates}"
+        assert urls.count(base + path) == 1, f"{filename}: expected one sitemap entry"
+        for route, ids in anchors.items():
             assert ids <= page.ids, f"{filename}: missing anchors {sorted(ids - page.ids)}"
+            if route:
+                redirect = filename.parent / route / "index.html"
+                assert pages[redirect].canonicals == [base + path], f"{redirect}: wrong redirect destination"
 
 
 def verify_legacy_links(browser, origin):
@@ -128,8 +130,8 @@ def verify_legacy_links(browser, origin):
     # Fragments never reach the HTTP server. Exercise the redirect script and
     # confirm the translated install tab actually opens after navigation.
     for prefix, route, fragment in [("/", "configuration", "configuration"), ("/es/", "install", "install-compose")]:
-        page.goto(f"{origin}{prefix}#{fragment}", wait_until="commit")
-        expect(page).to_have_url(f"{origin}{prefix}{route}/#{fragment}")
+        page.goto(f"{origin}{prefix}{route}/?from=bookmark#{fragment}", wait_until="commit")
+        expect(page).to_have_url(f"{origin}{prefix}?from=bookmark#{fragment}")
         expect(page.locator(f"#{fragment}")).to_be_in_viewport()
     expect(page.locator("#install-tab-compose")).to_have_attribute("aria-selected", "true")
     # Older bookmarks can point at a tab or a collapsed command, too.
@@ -220,11 +222,9 @@ def verify(output, evidence):
                     assert page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth"), (
                         f"{name}: overflow at {width}"
                     )
-                    if route == "":
-                        expect(page.locator(".abx-marquee")).to_have_count(0)
-                    if route == "features/":
+                    if not route and "screenshots/index.html" in config["pages"]:
                         strips = page.locator(".abx-marquee")
-                        assert strips.count() > 0, "Features must use its screenshot gallery"
+                        assert strips.count() > 0, "Homepage must use its screenshot gallery"
                         for strip in strips.all():
                             strip.scroll_into_view_if_needed()
                             bounds = strip.bounding_box()
@@ -328,7 +328,7 @@ def verify(output, evidence):
                 plain.locator(".abx-apps summary").click()
                 expect(plain.locator(".abx-app-links a").first).to_be_visible()
                 expect(plain.locator(".abx-footer-column a").first).to_be_visible()
-                if route == "features/":
+                if not route and "screenshots/index.html" in config["pages"]:
                     assert plain.locator(".abx-marquee-card").count() > 0
                     for strip in plain.locator(".abx-marquee").all():
                         bounds = strip.bounding_box()

@@ -1771,14 +1771,3 @@ header nav .project-menu__links a:hover, header nav .project-menu__links a[aria-
 .desktop-download .download-arrow { margin-left: auto; font-size: 21px; }
 .desktop-download:focus-visible { outline: 3px solid #c45b83; outline-offset: 4px; }
 @media (max-width: 480px) { .desktop-downloads { grid-template-columns: 1fr; } }
-
-/* Section titles are now page titles and keep the original heading scale. */
-.section-heading h1 {
-  max-width: none;
-  margin-bottom: 18px;
-  font-size: clamp(2rem, 4.3vw, 3.5rem);
-  line-height: 1;
-  letter-spacing: 0;
-}
-.abx-footer-local > div { display: flex; flex-wrap: wrap; gap: 10px 16px }
-.abx-footer .abx-footer-local > div > a + a { margin-left: 0 }

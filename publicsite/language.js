@@ -1,4 +1,5 @@
-/* Run before the homepage paints so old section links go straight to their pages. */
+/* Optional landing-page languages. Remove this file, its script tag, and the
+   es/fr/zh/ru/ar folders to retire the feature. No shared-site dependency. */
 (() => {
   const script = document.currentScript;
   if (!script) return;
@@ -12,46 +13,30 @@
     ['ar', '🇸🇦', 'العربية', 'اختر اللغة'],
   ];
   const codes = languages.map(([code]) => code);
-  const path = location.pathname.slice(base.pathname.length).replace(/index\.html$/, '');
-  const parts = path.split('/');
-  const current = codes.includes(parts[0]) ? parts.shift() : 'en';
-  const page = parts.join('/');
+  const relative = location.pathname.startsWith(base.pathname)
+    ? location.pathname.slice(base.pathname.length) : null;
+  const current = codes.includes(relative?.split('/')[0]) ? relative.split('/')[0] : 'en';
   const key = `archivebox-language:${base.pathname}`;
-  const target = (code, destination = page) => {
-    const url = new URL(location.href);
-    url.pathname = base.pathname + (code === 'en' ? '' : `${code}/`) + destination;
-    if (url.searchParams.has('lang')) url.searchParams.delete('lang');
+  const target = code => {
+    const url = new URL(code === 'en' ? './' : `${code}/`, base);
+    url.search = location.search;
+    url.searchParams.delete('lang');
+    url.hash = location.hash;
     return url;
   };
-
-  // A hash-only navigation reuses the document, so also handle old links
-  // followed after the homepage has loaded. Keep all other home anchors local.
-  function redirectSection(code) {
-    let id;
-    try { id = decodeURIComponent(location.hash.slice(1)); } catch { return false; }
-    let section = id;
-    if (id.startsWith('install') || id === 'apt' || id === 'pip-uv') section = 'install';
-    if (id === 'marquee') section = 'features';
-    if (!['features', 'use-cases', 'install', 'configuration', 'inputs-and-outputs', 'layout-security', 'background'].includes(section)) return false;
-    location.replace(target(code, section + '/'));
-    return true;
-  }
-
   // Explicit language URLs always win; only the original entry page detects.
-  let preferred = current;
-  if (!path) {
+  if (relative === '' || relative === 'index.html') {
     let saved;
     try { saved = localStorage.getItem(key); } catch { /* Storage is optional. */ }
     const detected = (navigator.languages || [navigator.language])
       .map(language => language.toLowerCase().split('-')[0])
       .find(language => codes.includes(language));
     const requested = new URL(location.href).searchParams.get('lang');
-    preferred = codes.includes(requested) ? requested : codes.includes(saved) ? saved : detected || 'en';
-  }
-  if (!page) {
-    if (redirectSection(preferred)) return;
-    if (preferred !== current) return location.replace(target(preferred));
-    window.addEventListener('hashchange', () => redirectSection(current));
+    const preferred = codes.includes(requested) ? requested : codes.includes(saved) ? saved : detected || 'en';
+    if (preferred !== 'en') {
+      location.replace(target(preferred));
+      return;
+    }
   }
   const active = languages.find(([code]) => code === current);
   const style = document.createElement('style');
@@ -116,15 +101,9 @@
   });
   menu.addEventListener('toggle', fitMenu);
   window.addEventListener('resize', fitMenu);
-  // The header follows this script in the document.
-  document.addEventListener('DOMContentLoaded', () => {
-    const nav = document.querySelector('.abx-header .abx-nav');
-    if (nav) nav.append(menu);
-    else { menu.classList.add('abx-language-fallback'); document.body.append(menu); }
-  });
-  window.addEventListener('hashchange', () => {
-    for (const link of options.children) link.href = target(link.lang).href;
-  });
+  const nav = document.querySelector('.abx-header .abx-nav');
+  if (nav) nav.append(menu);
+  else { menu.classList.add('abx-language-fallback'); document.body.append(menu); }
   document.addEventListener('click', event => { if (!menu.contains(event.target)) menu.open = false; });
   menu.addEventListener('keydown', event => {
     if (event.key === 'Escape') { menu.open = false; summary.focus(); }

@@ -3,13 +3,6 @@
   "url": "https://archivebox.io/",
   "pages": [
     "index.html",
-    "features/index.html",
-    "use-cases/index.html",
-    "install/index.html",
-    "configuration/index.html",
-    "inputs-and-outputs/index.html",
-    "layout-security/index.html",
-    "background/index.html",
     "screenshots/index.html"
   ],
   "marquee_featured": [

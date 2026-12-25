@@ -141,6 +141,11 @@ def render_homepage_metadata(output, config):
     website = {"@type": "WebSite", "@id": base + "#website", "url": base, "name": "ArchiveBox", "publisher": publisher}
     for path in (output / "index.html", *sorted(output.glob("??/index.html"))):
         text = path.read_text()
+        # Keep the search and social titles in sync with the existing translation.
+        title = "ArchiveBox — " + re.search(r'<p class="eyebrow">([^<]+)</p>', text)[1]
+        text = text.replace("<title>ArchiveBox</title>", f"<title>{title}</title>")
+        text = re.sub(r'((?:property="og:title"|name="twitter:title") content=")ArchiveBox"', rf'\g<1>{title}"', text)
+        text = re.sub(r'content="ArchiveBox" (property="og:title"|name="twitter:title")', rf'content="{title}" \1', text)
         page = Page()
         page.feed(text)
         name = re.split(r" [·|] ", page.metadata["og:title"])[0]
@@ -170,12 +175,18 @@ def render_homepage_metadata(output, config):
         payload = json.dumps(graph, ensure_ascii=False).replace("<", "\\u003c")
         path.write_text(text.replace("</head>", f'<script type="application/ld+json">{payload}</script>\n</head>', 1))
 
-
-def page_names(output, config):
-    names = list(config["pages"])
-    for path in sorted(output.glob("??/index.html")):
-        names.extend(f"{path.parent.name}/{name}" for name in config["pages"] if name != "screenshots/index.html")
-    return names
+        # The sections briefly had standalone URLs. Keep those bookmarks in
+        # their original language, including deep links to individual install tabs.
+        for section in ("features", "use-cases", "install", "configuration", "inputs-and-outputs", "layout-security", "background"):
+            redirect = path.parent / section / "index.html"
+            redirect.parent.mkdir(exist_ok=True)
+            redirect.write_text(
+                '<!doctype html><meta charset="utf-8">\n'
+                f'<link rel="canonical" href="{escape(page.canonical)}">\n'
+                f'<script>location.replace("../" + location.search + (location.hash || "#{section}"))</script>\n'
+                f'<noscript><meta http-equiv="refresh" content="0;url=../#{section}"></noscript>\n'
+                f'<a href="../#{section}">ArchiveBox</a>\n',
+            )
 
 
 def render(output, source=None, baseurl=""):
@@ -199,42 +210,23 @@ def render(output, source=None, baseurl=""):
         shutil.copyfile(HERE / "base" / name, assets / name)
     unavailable = unavailable_gallery_paths(output, baseurl)
     if unavailable:
-        for homepage in output.rglob("index.html"):
+        for homepage in (output / "index.html", *sorted(output.glob("*/index.html"))):
             text = homepage.read_text()
             filtered = omit_unavailable_feature_shots(text, unavailable)
             if filtered != text:
                 homepage.write_text(filtered)
-    # Each translated homepage already owns a localized Apps menu and footer.
-    # Read them before substituting paths, so nested pages reuse the same copy.
-    header = (HERE / "base/header.html").read_text().replace("__SITE_NAME__", escape(config["name"]))
-    header = header.replace("__SITE_NAV__", (HERE / "nav.html").read_text().strip())
-    header = header.replace('href="https://archivebox.io/"', 'href="__SITE_BASE__"')
-    header = header.replace('href="https://archivebox.io/#install', 'href="__SITE_BASE__install/#install')
-    chrome = {
-        "": {
-            "HEADER": header,
-            "FOOTER-START": (HERE / "base/footer-start.html").read_text().strip(),
-            "FOOTER-END": (HERE / "base/footer-end.html").read_text().strip(),
-        },
-    }
-    for path in output.glob("??/index.html"):
-        source_text = path.read_text()
-        chrome[path.parent.name] = {
-            kind: source_text.split(f"<!-- ARCHIVEBOX:{kind} -->", 1)[1].split(f"<!-- /ARCHIVEBOX:{kind} -->", 1)[0].strip()
-            for kind in chrome[""]
-        }
-    for name in page_names(output, config):
+    for name in config["pages"]:
         page = output / name
         text = render_metadata(page.read_text())
         base = "../" * (len(Path(name).parts) - 1) or "./"
-        locale = name.split("/")[0] if name.split("/")[0] in chrome else ""
-        for kind, content in chrome[locale].items():
-            text = replace_block(text, kind, content)
-        # Navigation stays within the selected language. Assets live at the site root.
-        nav_base = base + locale + "/" if locale else base
-        text = text.replace("__SITE_BASE__", nav_base).replace("__SITE_REVISION__", revision)
+        header = (HERE / "base/header.html").read_text().replace("__SITE_NAME__", escape(config["name"]))
+        header = header.replace("__SITE_NAV__", (HERE / "nav.html").read_text().strip())
+        text = replace_block(text, "HEADER", header)
+        for kind in ["FOOTER-START", "FOOTER-END"]:
+            text = replace_block(text, kind, (HERE / "base" / f"{kind.lower()}.html").read_text().strip())
+        text = text.replace("__SITE_BASE__", base).replace("__SITE_REVISION__", revision)
         resources = f'<link rel="stylesheet" href="{base}site-base/chrome.css?v={revision}">\n<script src="{base}site-base/chrome.js?v={revision}" defer></script>'
-        if has_marquee and "<!-- ARCHIVEBOX:MARQUEE -->" in text:
+        if has_marquee and name == "index.html":
             resources += f'\n<link rel="stylesheet" href="{base}site-base/marquee.css?v={revision}">\n<script src="{base}site-base/marquee.js?v={revision}" defer></script>'
         if "<!-- ARCHIVEBOX:ASSETS -->" not in text:
             text = text.replace("</head>", "<!-- ARCHIVEBOX:ASSETS -->\n</head>", 1)
@@ -252,7 +244,7 @@ def render(output, source=None, baseurl=""):
     provenance_path.write_text(json.dumps(provenance, indent=2) + "\n")
     (output / ".nojekyll").touch()
     verify(output, baseurl)
-    print(f"Assembled {len(page_names(output, config))} pages at {output} from {revision}")
+    print(f"Assembled {len(config['pages'])} pages at {output} from {revision}")
 
 
 class Page(HTMLParser):
@@ -292,7 +284,7 @@ def verify(output, baseurl=""):
     config = json.loads((HERE / "site.json").read_text())
     output = output.resolve()
     prefix = "/" + baseurl.strip("/") if baseurl.strip("/") else ""
-    for name in page_names(output, config):
+    for name in config["pages"]:
         path = output / name
         text = path.read_text()
         page = Page()
@@ -314,7 +306,7 @@ def verify(output, baseurl=""):
         for asset in ["chrome.css", "chrome.js"]:
             if (output / "site-base" / asset).read_bytes() != (HERE / "base" / asset).read_bytes():
                 raise ValueError(f"{name}: stale common asset {asset}")
-    print(f"Verified shared layout and local resources for {len(page_names(output, config))} pages")
+    print(f"Verified shared layout and local resources for {len(config['pages'])} pages")
 
 
 if __name__ == "__main__":
