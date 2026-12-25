@@ -278,7 +278,7 @@ def test_video_view_streams_toolbar_before_manifest_query(client, admin_user, cr
     manifests = []
 
     def record(execute, sql, params, many, context):
-        if "json_each(" in sql or "jsonb_each(" in sql:
+        if "storage_archiveresultfile" in sql:
             manifests.append(sql)
         return execute(sql, params, many, context)
 
