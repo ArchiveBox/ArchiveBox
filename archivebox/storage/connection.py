@@ -51,23 +51,29 @@ def storage_settings(configs, secret):
         return {}
 
 
-def storage_summary():
-    """Show the saved destination in setup without exposing connection credentials."""
+def storage_summary(*, saved=False):
+    """Show the destination in setup without exposing connection credentials."""
     from django.conf import settings
 
     from archivebox.config.constants import CONSTANTS
     from archivebox.machine.models import Machine
 
     managed = settings.ARCHIVE_STORAGE_PROVIDER
-    configs = Machine.objects.filter(config__has_key=TOKEN).values_list("config", flat=True)
-    saved = {} if managed else storage_settings(configs, settings.SECRET_KEY)
-    provider = managed or saved.get("provider", "local")
+    provider = managed or settings.ARCHIVE_STORAGE_ACTIVE_PROVIDER
+    upload = settings.ARCHIVE_STORAGE_UPLOAD
+    # The collapsed wizard is on every first-run admin page. Only the storage
+    # editor needs to read changes saved since this server started.
+    if saved and not managed:
+        configs = Machine.objects.filter(config__has_key=TOKEN).values_list("config", flat=True)
+        data = storage_settings(configs, settings.SECRET_KEY)
+        provider = data.get("provider", "local")
+        upload = data.get("upload", False)
     return {
         "provider": provider,
         "name": BACKENDS[provider][0],
         "path": CONSTANTS.ARCHIVE_DIR if provider == "local" else None,
         "managed": managed,
-        "upload": settings.ARCHIVE_STORAGE_UPLOAD if managed else saved.get("upload"),
+        "upload": upload,
     }
 
 

@@ -1009,7 +1009,7 @@ def system_warnings_banner(context):
     # host. That effective policy is not an operator's completed setup choice.
     configured_mode = getattr(context.get("request"), "_archivebox_config_security_mode", config.SERVER_SECURITY_MODE)
     if not config.BASE_URL and configured_mode != "safe-onedomain-nojsreplay":
-        return get_setup_wizard_context(context.get("request"), config)
+        return get_setup_wizard_context(context.get("request"), config, storage=context.get("storage"))
     mismatch = get_base_url_mismatch_context(context.get("request"), config)
     if mismatch and not _is_web_subdomain_alias(mismatch["browser_url"], mismatch["configured_base_url"]):
         return mismatch

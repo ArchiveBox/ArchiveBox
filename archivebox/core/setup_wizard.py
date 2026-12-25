@@ -27,7 +27,7 @@ def is_setup_editor(request, config):
     )
 
 
-def get_setup_wizard_context(request, config) -> dict[str, Any]:
+def get_setup_wizard_context(request, config, *, storage=None) -> dict[str, Any]:
     """Build the first-run setup context when ``BASE_URL`` is unset."""
     context = {
         "mode": "unconfigured",
@@ -80,7 +80,7 @@ def get_setup_wizard_context(request, config) -> dict[str, Any]:
                     context["permissions"] = "private"
             context.update(
                 archivedotorg_enabled=current["ARCHIVEDOTORG_ENABLED"],
-                storage=storage_summary(),
+                storage=storage or storage_summary(),
                 persona_name=current.DEFAULT_PERSONA,
                 persona_url=reverse("admin:personas_persona_change", args=[persona.pk])
                 if persona

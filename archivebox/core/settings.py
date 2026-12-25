@@ -442,6 +442,7 @@ if ARCHIVE_STORAGE_PROVIDER:
 else:
     _storage = storage_settings(_machines, SECRET_KEY)
 del _machines
+ARCHIVE_STORAGE_ACTIVE_PROVIDER = _storage.get("provider", "local")
 ARCHIVE_STORAGE_UPLOAD = bool(_storage.get("upload"))
 ARCHIVE_STORAGE_CACHE_MAX_BYTES = _storage.get("cache_max_bytes", 0) if ARCHIVE_STORAGE_UPLOAD else 0
 if _storage.get("remote"):

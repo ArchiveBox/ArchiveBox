@@ -37,7 +37,7 @@ S3_GUIDES = (
 def index(request):
     if not request.user.is_superuser:
         raise PermissionDenied
-    storage = storage_summary()
+    storage = storage_summary(saved=True)
     return render(
         request,
         "storage/index.html",
@@ -75,7 +75,7 @@ def configure(request):
             **archivebox_admin.each_context(request),
             "title": "Storage",
             "rclone_guides": RCLONE_GUIDES,
-            "storage": storage_summary(),
+            "storage": storage_summary(saved=True),
             "provider_name": BACKENDS[provider][0],
             "guides": S3_GUIDES if provider == "s3" else [(provider, BACKENDS[provider][0], f"{STORAGE_DOCS}{provider}.html")],
             "provider": provider,
