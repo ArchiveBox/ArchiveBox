@@ -232,6 +232,8 @@ def test_base_url_controls_secure_cookies(tmp_path, base_url, secure):
 def test_sqlite_connections_use_explicit_busy_timeout():
     from archivebox.core.settings import SQLITE_CONNECTION_OPTIONS
 
+    assert isinstance(SQLITE_CONNECTION_OPTIONS["OPTIONS"], dict)
+    assert isinstance(SQLITE_CONNECTION_OPTIONS["OPTIONS"]["init_command"], str)
     assert SQLITE_CONNECTION_OPTIONS["OPTIONS"]["timeout"] == 30.0
     assert "PRAGMA busy_timeout = 30000;" in SQLITE_CONNECTION_OPTIONS["OPTIONS"]["init_command"]
     assert "PRAGMA journal_mode = WAL;" in SQLITE_CONNECTION_OPTIONS["OPTIONS"]["init_command"]

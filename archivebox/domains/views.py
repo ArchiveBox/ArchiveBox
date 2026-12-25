@@ -1,10 +1,9 @@
-from typing import cast
+from typing import Any, cast
 from django.forms import ChoiceField
 from functools import wraps
 from contextvars import copy_context
 from heapq import nlargest, nsmallest
 import logging
-from operator import itemgetter
 from threading import Thread
 from time import monotonic
 from urllib.parse import urlencode, urlsplit
@@ -216,8 +215,9 @@ def index(request):
     except ValueError as error:
         raise Http404("Invalid snapshot filters") from error
     domain_total = domain_page = previous_url = next_url = None
+    domains: list[dict[str, Any]]
     if loading:
-        domains = ()
+        domains = []
     elif field == "domain" or parent:
         domains, previous_url, next_url = _domain_index_page(request, query, ordering, snapshots, filters)
     else:
@@ -225,7 +225,10 @@ def index(request):
         page = Paginator(rows, 50).get_page(request.GET.get("page"))
         domain_total, domain_page = page.paginator.count, page.number
         start, end = max(page.start_index() - 1, 0), page.end_index()
-        sort_key = itemgetter(field, "domain")
+
+        def sort_key(row: dict[str, Any]):
+            return row[field], row["domain"]
+
         if end * 4 < len(rows):
             earliest = nlargest if descending else nsmallest
             domains = earliest(end, rows, key=sort_key)[start:]

@@ -19,7 +19,7 @@ from rich import print
 PACKAGE_DIR = Path(__file__).parent
 DATA_DIR = Path(os.getcwd()).resolve()
 LOW_DISK_THRESHOLD_GB = 1.0
-_live_io_sample = None
+_live_io_sample: dict[str, Any] | None = None
 
 
 def cgroup_paths() -> list[Path]:

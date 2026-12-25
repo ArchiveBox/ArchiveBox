@@ -5,6 +5,7 @@
 """Exercise optional monitoring through real collection commands and Django requests."""
 
 from archivebox.tests import require
+from typing import Any
 import gzip
 import json
 import os
@@ -938,7 +939,7 @@ for enabled in [False, True]:
     finally:
         stop_archivebox_process(server)
     items = []
-    spans = []
+    spans: list[dict[str, Any]] = []
     for request, response in httpserver.log:
         assert response.status_code == 200
         data = request.data

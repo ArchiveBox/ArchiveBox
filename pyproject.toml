@@ -351,7 +351,7 @@ pythonVersion = "3.13"
 pythonPlatform = "Linux"
 
 [tool.ty]
-environment = { python-version = "3.13", python-platform = "linux" }
+environment = { python-version = "3.13", python-platform = "linux", extra-paths = ["./typings"] }
 src = { include = ["archivebox"], exclude = [".venv", "**/*.pyi", "**/__init__.pyi", "**/node_modules", "**/__pycache__", "**/migrations", "archivebox/tests/data", "archivebox/tests/data/**"] }
 
 

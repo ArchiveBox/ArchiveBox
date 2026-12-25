@@ -626,6 +626,7 @@ def test_config_widget_preserves_untouched_json_values_on_save(admin_user, crawl
             config = page.locator("fieldset.crawl-admin-config")
             expect(config.locator(".key-value-rows")).to_be_hidden()
             config.locator(":scope > details > summary").click()
+            assert isinstance(original["CUSTOM_API_KEY"], str)
             secret_in_page = original["CUSTOM_API_KEY"] in page.content()
             row = page.locator(".key-value-row").filter(has=page.locator('.kv-key[value="CRAWL_MAX_SIZE"]'))
             row.locator(".kv-value").fill("10995116277760")

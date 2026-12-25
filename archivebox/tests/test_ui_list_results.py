@@ -418,7 +418,7 @@ def list_collection(admin_user, db):
 def _expected_links(snapshot):
     """Icon fragments, thumbnail card id and sizes, from full model instances."""
     results = list(snapshot.archiveresult_set.exclude(plugin="").order_by("plugin", "id"))
-    first_succeeded = {}
+    first_succeeded: dict[str, ArchiveResult] = {}
     for result in results:
         if result.status == ArchiveResult.StatusChoices.SUCCEEDED:
             first_succeeded.setdefault(result.plugin, result)

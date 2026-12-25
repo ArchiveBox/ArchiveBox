@@ -544,7 +544,7 @@ def drain_old_archive_dirs(resume_from: str | None = None, batch_size: int = 500
                         url_entries = crawl._iter_url_lines()
                         existing_urls = {url for _raw_line, url in url_entries if url}
                         crawl_url_sets[crawl_cache_key] = existing_urls
-                        crawl_url_lines[crawl_cache_key] = (crawl.urls or "").splitlines()
+                        crawl_url_lines[crawl_cache_key] = str(crawl.urls or "").splitlines()
                     if snapshot.url not in existing_urls:
                         crawl_url_lines[crawl_cache_key].append(snapshot.url)
                         existing_urls.add(snapshot.url)

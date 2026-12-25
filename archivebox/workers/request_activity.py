@@ -241,8 +241,8 @@ class RequestActivityObserver:
         if scope["type"] not in {"http", "websocket"}:
             return await self.application(scope, receive, send)
         activity = _Activity(_family(scope))
-        scope = {**scope, _KEY: activity}
         timeout_at = scope.get(REPLAY_PREHEADER_TIMEOUT_AT)
+        scope = {**scope, _KEY: activity}
 
         async def observed_receive():
             message = await receive()

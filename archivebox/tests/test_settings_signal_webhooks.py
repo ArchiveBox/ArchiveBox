@@ -71,7 +71,9 @@ class TestSignalWebhooksSettings(TestCase):
             assert snapshot.seal()
             assert snapshot.seal()
 
-        deliveries = [callback for callback in callbacks if callback.__name__ == "run_webhook"]
+        from types import FunctionType
+
+        deliveries = [callback for callback in callbacks if isinstance(callback, FunctionType) and callback.__name__ == "run_webhook"]
         payloads = [
             dict(zip(cb.__code__.co_freevars, (cell.cell_contents for cell in require(cb.__closure__))))["kwargs"] for cb in deliveries
         ]

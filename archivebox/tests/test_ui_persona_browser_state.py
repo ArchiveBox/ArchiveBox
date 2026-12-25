@@ -160,11 +160,16 @@ def test_persona_browser_state_controls_in_real_browser(initialized_archive, bro
     server = start_archivebox_server(root, port=port, env=env, log_name="browser-state-server.log")
     try:
         with sync_playwright() as playwright:
-            launch = {"executable_path": str(browser_runtime["chrome_binary"]), "args": browser_runtime["chrome_args"]}
+            binary, args = str(browser_runtime["chrome_binary"]), browser_runtime["chrome_args"]
             # Keep the browser-profile command's field trials; Playwright's
             # override makes its imported IndexedDB invisible on reopen.
-            profile_launch = {**launch, "ignore_default_args": ["--disable-field-trial-config"]}
-            profile = playwright.chromium.launch_persistent_context(str(persona_path / "chrome_profile"), **profile_launch)
+            ignore_default_args = ["--disable-field-trial-config"]
+            profile = playwright.chromium.launch_persistent_context(
+                str(persona_path / "chrome_profile"),
+                executable_path=binary,
+                args=args,
+                ignore_default_args=ignore_default_args,
+            )
             profile.add_cookies(
                 [
                     {
@@ -183,7 +188,7 @@ def test_persona_browser_state_controls_in_real_browser(initialized_archive, bro
             stored_page.goto(origin)
             stored_page.evaluate("localStorage.setItem('keep', 'profile-only-secret')")
             profile.close()
-            browser = playwright.chromium.launch(**launch)
+            browser = playwright.chromium.launch(executable_path=binary, args=args)
             page = browser.new_page(viewport={"width": 1600, "height": 1100})
             base = f"http://admin.archivebox.localhost:{port}"
             page.goto(base + "/admin/login/")
@@ -268,7 +273,12 @@ def test_persona_browser_state_controls_in_real_browser(initialized_archive, bro
             output.mkdir(parents=True, exist_ok=True)
             state.locator(".persona-extension-setup summary").click()
             page.screenshot(path=str(output / "persona-browser-state.png"), full_page=True)
-            profile = playwright.chromium.launch_persistent_context(str(persona_path / "chrome_profile"), **profile_launch)
+            profile = playwright.chromium.launch_persistent_context(
+                str(persona_path / "chrome_profile"),
+                executable_path=binary,
+                args=args,
+                ignore_default_args=ignore_default_args,
+            )
             imported = {(require(cookie.get("domain")), require(cookie.get("name"))): cookie for cookie in profile.cookies()}
             assert require(imported[(".example.com", "session")].get("value")) == "pasted-secret"
             assert require(imported[(".example.com", "session")].get("sameSite")) == "Strict"
@@ -292,7 +302,12 @@ def test_persona_browser_state_controls_in_real_browser(initialized_archive, bro
             assert all(cookie["domain"] != local_domain for cookie in remaining["cookies"])
             assert local_domain not in (persona_path / "cookies.txt").read_text()
             assert COOKIE_B.strip() in (persona_path / "cookies.txt").read_text()
-            profile = playwright.chromium.launch_persistent_context(str(persona_path / "chrome_profile"), **profile_launch)
+            profile = playwright.chromium.launch_persistent_context(
+                str(persona_path / "chrome_profile"),
+                executable_path=binary,
+                args=args,
+                ignore_default_args=ignore_default_args,
+            )
             assert all(require(cookie.get("domain")).lstrip(".") != local_domain for cookie in profile.cookies())
             assert any(require(cookie.get("value")) == "profile-secret" for cookie in profile.cookies())
             stored_page = profile.new_page()

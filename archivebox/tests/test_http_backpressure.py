@@ -55,7 +55,7 @@ def test_real_http_overload_rejects_without_queueing_and_recovers(initialized_ar
         MEMORY_MIN_FREE=str(psutil.virtual_memory().total + psutil.swap_memory().total + 1),
     )
     log_path = initialized_archive / "backpressure-uvicorn.log"
-    held = []
+    held: list[tuple[socket.socket, HTTPResponse | None]] = []
     with log_path.open("w") as log:
         # Initialize Django before Uvicorn configures its diagnostic logging;
         # Django's normal startup logging otherwise suppresses Uvicorn TRACE.

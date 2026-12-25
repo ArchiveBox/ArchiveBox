@@ -1,4 +1,5 @@
 from archivebox.tests import user_manager
+from typing import Any
 import time
 from types import SimpleNamespace
 
@@ -360,7 +361,7 @@ def test_crawl_config_projections_stay_under_hot_path_budget():
     )
     crawl = SimpleNamespace(config={"TIMEOUT": 13, "CHROME_BINARY": "crawl-chrome"})
     snapshot = SimpleNamespace(config={"TIMEOUT": 14, "CHROME_BINARY": "snapshot-chrome"})
-    runtime_kwargs = {
+    runtime_kwargs: dict[str, Any] = {
         "crawl": crawl,
         "snapshot": snapshot,
         "persona": persona,

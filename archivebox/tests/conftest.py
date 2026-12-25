@@ -24,7 +24,8 @@ from ipaddress import IPv6Address
 from pathlib import Path
 from threading import Condition, Event, Thread
 from types import SimpleNamespace
-from typing import IO, Any, Literal, TypedDict, Unpack, cast, overload
+from typing import IO, Any, Literal, Unpack, cast, overload
+import typing_extensions
 from collections.abc import Callable, Mapping
 
 from abx_plugins.plugins.opencode.archivebox.conftest import (
@@ -227,7 +228,9 @@ class ArchiveBoxCmdResult[Output = str | bytes | IO[Any] | None]:
         self._process.send_signal(sig)
 
 
-class _CommandOptions(TypedDict, total=False):
+# The implementation accepts only these extra keywords. Python 3.13 still
+# needs typing_extensions for closed TypedDicts.
+class _CommandOptions(typing_extensions.TypedDict, total=False, closed=True):
     cwd: Path | None
     input: str | bytes | None
     timeout: int

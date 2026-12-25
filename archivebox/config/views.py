@@ -7,6 +7,8 @@ from pathlib import Path
 from typing import Any, cast
 from urllib.parse import quote, urlencode
 
+# SectionData recursively nests dictionaries and lists. Cast completed sections
+# at the admin-data-views boundary so ty need not expand that union for each key.
 from admin_data_views.typing import ItemContext, SectionData, TableContext
 from admin_data_views.utils import ItemLink, render_with_item_view, render_with_table_view
 from django.db.models import Exists, OuterRef, Q
@@ -201,37 +203,43 @@ def binary_detail_view(request: HttpRequest, key: str, **kwargs) -> ItemContext:
     db_binary = get_db_binaries_by_name().get(key)
     if db_binary is not None and db_binary.is_valid:
         binary_data = db_binary.to_json()
-        section: SectionData = {
-            "name": key,
-            "description": mark_safe(render_binary_detail_description(key, binary_data, db_binary)),
-            "fields": {
+        section = cast(
+            SectionData,
+            {
                 "name": key,
-                "binprovider": db_binary.binprovider or "-",
-                "abspath": db_binary.abspath or "not found",
-                "version": db_binary.version or "unknown",
-                "sha256": db_binary.sha256,
-                "status": db_binary.status,
+                "description": mark_safe(render_binary_detail_description(key, binary_data, db_binary)),
+                "fields": {
+                    "name": key,
+                    "binprovider": db_binary.binprovider or "-",
+                    "abspath": db_binary.abspath or "not found",
+                    "version": db_binary.version or "unknown",
+                    "sha256": db_binary.sha256,
+                    "status": db_binary.status,
+                },
+                "help_texts": {},
             },
-            "help_texts": {},
-        }
+        )
         return ItemContext(
             slug=key,
             title=key,
             data=[section],
         )
 
-    section: SectionData = {
-        "name": key,
-        "description": "No persisted Binary record found",
-        "fields": {
+    section = cast(
+        SectionData,
+        {
             "name": key,
-            "binprovider": db_binary.binprovider if db_binary else "not recorded",
-            "abspath": db_binary.abspath if db_binary else "not recorded",
-            "version": db_binary.version if db_binary else "N/A",
-            "status": db_binary.status if db_binary else "unrecorded",
+            "description": "No persisted Binary record found",
+            "fields": {
+                "name": key,
+                "binprovider": db_binary.binprovider if db_binary else "not recorded",
+                "abspath": db_binary.abspath if db_binary else "not recorded",
+                "version": db_binary.version if db_binary else "N/A",
+                "status": db_binary.status if db_binary else "unrecorded",
+            },
+            "help_texts": {},
         },
-        "help_texts": {},
-    }
+    )
     return ItemContext(
         slug=key,
         title=key,
@@ -483,23 +491,26 @@ def worker_detail_view(request: HttpRequest, key: str, **kwargs) -> ItemContext:
         log_result = supervisor.tailProcessStdoutLog(key, -LOG_DETAIL_TAIL_BYTES, LOG_DETAIL_TAIL_BYTES)
         relevant_logs = str(log_result[0] if isinstance(log_result, tuple) else log_result)
 
-    section: SectionData = {
-        "name": key,
-        "description": key,
-        "fields": {
-            "Command": str(proc.get("name") or ""),
-            "PID": str(proc.get("pid") or ""),
-            "State": str(proc.get("statename") or ""),
-            "Started": format_parsed_datetime(proc.get("start")),
-            "Stopped": format_parsed_datetime(proc.get("stop")),
-            "Exit Status": str(proc.get("exitstatus") or ""),
-            "Logfile": str(proc.get("stdout_logfile") or ""),
-            "Uptime": str(str(proc.get("description") or "").split("uptime ", 1)[-1]),
-            "Config": obj_to_yaml(relevant_config) if isinstance(relevant_config, dict) else str(relevant_config),
-            "Recent Logs (last 100 KB)": relevant_logs,
+    section = cast(
+        SectionData,
+        {
+            "name": key,
+            "description": key,
+            "fields": {
+                "Command": str(proc.get("name") or ""),
+                "PID": str(proc.get("pid") or ""),
+                "State": str(proc.get("statename") or ""),
+                "Started": format_parsed_datetime(proc.get("start")),
+                "Stopped": format_parsed_datetime(proc.get("stop")),
+                "Exit Status": str(proc.get("exitstatus") or ""),
+                "Logfile": str(proc.get("stdout_logfile") or ""),
+                "Uptime": str(str(proc.get("description") or "").split("uptime ", 1)[-1]),
+                "Config": obj_to_yaml(relevant_config) if isinstance(relevant_config, dict) else str(relevant_config),
+                "Recent Logs (last 100 KB)": relevant_logs,
+            },
+            "help_texts": {"Uptime": "How long the process has been running ([days:]hours:minutes:seconds)"},
         },
-        "help_texts": {"Uptime": "How long the process has been running ([days:]hours:minutes:seconds)"},
-    }
+    )
 
     return ItemContext(
         slug=key,
@@ -555,17 +566,20 @@ def log_detail_view(request: HttpRequest, key: str, **kwargs) -> ItemContext:
     log_text = _read_text_tail(log_file)
     log_stat = log_file.stat()
 
-    section: SectionData = {
-        "name": key,
-        "description": key,
-        "fields": {
-            "Path": str(log_file),
-            "Size": f"{log_stat.st_size // 1000} kb",
-            "Last Updated": format_parsed_datetime(log_stat.st_mtime),
-            "Tail": "\n".join(log_text.split("\n")[-20:]),
-            "Recent Log (last 100 KB)": log_text,
+    section = cast(
+        SectionData,
+        {
+            "name": key,
+            "description": key,
+            "fields": {
+                "Path": str(log_file),
+                "Size": f"{log_stat.st_size // 1000} kb",
+                "Last Updated": format_parsed_datetime(log_stat.st_mtime),
+                "Tail": "\n".join(log_text.split("\n")[-20:]),
+                "Recent Log (last 100 KB)": log_text,
+            },
         },
-    }
+    )
 
     return ItemContext(
         slug=key,

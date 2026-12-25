@@ -58,7 +58,7 @@ def create_tags(names: Iterable[str]) -> int:
     is_tty = sys.stdout.isatty()
 
     # Convert to list if needed
-    name_list = list(names) if names else []
+    name_list = list(names) if names is not None else []
 
     if not name_list:
         rprint("[yellow]No tag names provided. Pass names as arguments.[/yellow]", file=sys.stderr)

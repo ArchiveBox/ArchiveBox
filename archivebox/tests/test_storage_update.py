@@ -1261,10 +1261,10 @@ def test_chrome_reopens_replicated_persona(snapshot, bucket, settings, tmp_path,
     settings.ARCHIVE_STORAGE_UPLOAD = True
     persona = Persona.objects.create(name=f"chrome-{snapshot.pk}")
     persona.ensure_dirs()
-    launch = {"executable_path": str(browser_runtime["chrome_binary"]), "args": browser_runtime["chrome_args"]}
+    binary, args = str(browser_runtime["chrome_binary"]), browser_runtime["chrome_args"]
     origin = recursive_test_site["root_url"]
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch_persistent_context(persona.CHROME_USER_DATA_DIR, **launch)
+        browser = playwright.chromium.launch_persistent_context(persona.CHROME_USER_DATA_DIR, executable_path=binary, args=args)
         page = browser.new_page()
         page.goto(origin)
         page.evaluate("localStorage.setItem('replica', 'preserved')")
@@ -1276,7 +1276,7 @@ def test_chrome_reopens_replicated_persona(snapshot, bucket, settings, tmp_path,
         persona.prepare_runtime_for_crawl(crawl)
         runtime_profile = persona.runtime_profile_dir_for_crawl(crawl)
         with sync_playwright() as playwright:
-            browser = playwright.chromium.launch_persistent_context(str(runtime_profile), **launch)
+            browser = playwright.chromium.launch_persistent_context(str(runtime_profile), executable_path=binary, args=args)
             page = browser.new_page()
             page.goto(origin)
             assert page.evaluate("localStorage.getItem('replica')") == "preserved"
@@ -1297,7 +1297,7 @@ def test_chrome_reopens_replicated_persona(snapshot, bucket, settings, tmp_path,
     env = _importer_env(source, get_config(persona=persona))
     profile = Path(env["PERSONAS_DIR"]) / env["ACTIVE_PERSONA"] / "chrome_profile"
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch_persistent_context(str(profile), **launch)
+        browser = playwright.chromium.launch_persistent_context(str(profile), executable_path=binary, args=args)
         try:
             page = browser.new_page()
             page.goto(origin)

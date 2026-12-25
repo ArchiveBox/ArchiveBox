@@ -1,5 +1,6 @@
 """Derived snapshot exports shared by library views, API requests and the CLI."""
 
+from collections.abc import Iterable
 from typing import cast, TYPE_CHECKING
 import csv
 import hashlib
@@ -280,7 +281,7 @@ def get_export_queryset(query, *, user=None, public_only=True, config=None, requ
         "archiveresult_status",
         "tag",
     }
-    lookup_params = {}
+    lookup_params: dict[str, Iterable[object]] = {}
     for key, values in params.lists():
         if key in controls:
             continue

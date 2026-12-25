@@ -240,7 +240,11 @@ class Machine(ModelWithHealthStats):
             # and hardware details. Keep GUID loaded for the existing preference
             # when both legacy and architecture-specific records match.
             machines = machines.only(*fields, "guid")
-        return min(machines, key=lambda machine: machine.guid != guid, default=None)
+
+        def is_legacy(machine: Machine) -> bool:
+            return machine.guid != guid
+
+        return min(machines, key=is_legacy, default=None)
 
     @classmethod
     def current(cls) -> Machine:

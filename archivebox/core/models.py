@@ -179,6 +179,12 @@ class Folder(models.Model):
 
     if TYPE_CHECKING:
         objects: FolderManager
+        # Populated on the instances returned by the folder tree and sidebar queries.
+        level: int
+        has_children: bool
+        sidebar_children_loaded: bool
+        sidebar_children_next: str
+        export_urls: dict[str, str]
     else:
         objects = FolderQuerySet.as_manager()
     snapshots: "RelatedManager[Snapshot]"
@@ -1493,7 +1499,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
     )
     timestamp = models.CharField(max_length=32, unique=True, db_index=True, editable=False)
     bookmarked_at = models.DateTimeField(default=timezone.now, db_index=True)
-    crawl: Crawl = models.ForeignKey(Crawl, on_delete=models.CASCADE, null=False, related_name="snapshot_set", db_index=True)  # type: ignore[assignment]
+    crawl = models.ForeignKey["Crawl", "Crawl"](Crawl, on_delete=models.CASCADE, null=False, related_name="snapshot_set", db_index=True)
     parent_snapshot = models.ForeignKey(
         "self",
         on_delete=models.SET_NULL,
@@ -2158,7 +2164,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         return False
 
     @property
-    def created_by(self):
+    def created_by(self):  # ty: ignore[incompatible-property-override]  # Ownership comes from the crawl instead of a local FK.
         """Convenience property to access the user who created this snapshot via its crawl."""
         return self.crawl.created_by
 
@@ -5148,7 +5154,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             snapshot_date = snapshot.bookmarked_at or snapshot.created_at or snapshot.downloaded_at
             if snapshot_date:
                 related_years_map.setdefault(snapshot_date.year, []).append(snapshot)
-        related_years = []
+        related_years: list[dict[str, Any]] = []
         for year, snapshots in related_years_map.items():
             snapshots.sort(
                 key=lambda snapshot: snapshot.bookmarked_at or snapshot.created_at or snapshot.downloaded_at or timezone.now(),
@@ -5617,7 +5623,7 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
         )
 
     @property
-    def created_by(self):
+    def created_by(self):  # ty: ignore[incompatible-property-override]  # Ownership comes from the crawl instead of a local FK.
         """Convenience property to access the user who created this archive result via its snapshot's crawl."""
         return self.snapshot.crawl.created_by
 
@@ -6046,7 +6052,7 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
             from archivebox.core.collection_dedupe import permitted_shared_file
             from abx_dl.services.process_service import ProcessService
 
-            options = {}
+            options: dict[str, Any] = {}
             if hasattr(ProcessService, "shared_file"):
                 options["shared_file"] = lambda path: permitted_shared_file(snapshot_dir, path, path.resolve())
             output_files = OutputManifest.scan(plugin_dir, containment_root=snapshot_dir, **options).as_mapping()

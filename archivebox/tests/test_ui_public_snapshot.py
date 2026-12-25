@@ -1169,12 +1169,11 @@ class TestPublicIndex:
             else:
                 with use_archivebox_db(tmp_path):
                     from datetime import timedelta
-                    from django.contrib.auth import get_user_model
                     from django.contrib.sessions.models import Session
                     from django.core.signing import b64_decode
                     from django.utils import timezone
 
-                    admin = get_user_model().objects.get(username="apitestadmin")
+                    admin = user_manager().get(username="apitestadmin")
                     if revocation == "user_deleted":
                         from django.db import router
 

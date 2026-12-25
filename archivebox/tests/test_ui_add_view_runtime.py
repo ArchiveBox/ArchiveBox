@@ -7,6 +7,7 @@ import requests
 
 from archivebox.core.models import ArchiveResult, Snapshot
 from archivebox.crawls.models import Crawl, CrawlSchedule
+from archivebox.tests.test_cli_add_1 import IMPORT_FORMAT_EXPECTATIONS, ImportExpectation
 from archivebox.tests.test_orm_helpers import use_archivebox_db
 from .conftest import (
     cli_env,
@@ -22,40 +23,6 @@ from .conftest import (
 )
 
 pytestmark = pytest.mark.django_db(transaction=True)
-
-
-IMPORT_FORMAT_EXPECTATIONS = {
-    "rss": {
-        "url": "https://example.com/",
-        "title": "RSS Example Import",
-        "date": "2024-01-01",
-        "tags": {"rss-tag", "metadata"},
-    },
-    "netscape": {
-        "url": "https://www.iana.org/domains/reserved",
-        "title": "IANA Reserved Domains",
-        "date": "2024-01-02",
-        "tags": {"netscape-tag", "metadata"},
-    },
-    "dom": {
-        "url": "https://www.iana.org/help/example-domains",
-    },
-    "json": {
-        "url": "https://example.com/?archivebox-json-import=1",
-        "title": "JSON Import Example",
-        "date": "2024-01-03",
-        "tags": {"json-tag", "metadata"},
-    },
-    "jsonl": {
-        "url": "https://example.com/?archivebox-jsonl-import=1",
-        "title": "JSONL Import Example",
-        "date": "2024-01-04",
-        "tags": {"jsonl-tag", "metadata"},
-    },
-    "txt": {
-        "url": "https://example.org/",
-    },
-}
 
 
 def write_import_format_files(base_dir: Path, urls: dict[str, str] | None = None) -> dict[str, Path]:
@@ -474,7 +441,9 @@ def test_public_add_view_import_text_formats_preserve_metadata_and_resume_withou
         "txt": recursive_test_site["deep_urls"][1],
     }
     import_files = write_import_format_files(tmp_path, import_urls)
-    import_expectations = {name: {**case, "url": import_urls[name]} for name, case in IMPORT_FORMAT_EXPECTATIONS.items()}
+    import_expectations: dict[str, ImportExpectation] = {
+        name: {**case, "url": import_urls[name]} for name, case in IMPORT_FORMAT_EXPECTATIONS.items()
+    }
     expected_urls = {case["url"] for case in import_expectations.values()}
 
     port = get_free_port()
@@ -582,11 +551,11 @@ def test_public_add_view_import_text_formats_preserve_metadata_and_resume_withou
         snapshot = snapshots_by_url.get(expected["url"])
         assert snapshot is not None, f"{import_name} did not create Snapshot for {expected['url']}"
         assert snapshot.status in {Snapshot.StatusChoices.QUEUED, Snapshot.StatusChoices.STARTED, Snapshot.StatusChoices.SEALED}
-        if expected.get("title"):
+        if "title" in expected and expected["title"]:
             assert snapshot.title == expected["title"]
-        if expected.get("date"):
+        if "date" in expected and expected["date"]:
             assert snapshot.bookmarked_at.date().isoformat() == expected["date"]
-        if expected.get("tags"):
+        if "tags" in expected and expected["tags"]:
             assert expected["tags"] | {"public-ui-import"} <= tags_by_url[snapshot.url]
 
 

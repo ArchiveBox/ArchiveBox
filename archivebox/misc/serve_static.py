@@ -379,7 +379,7 @@ def _cache_policy(config=None, **config_kwargs) -> str:
     return "public" if config.PERMISSIONS == "public" else "private"
 
 
-def _format_direntry_timestamp(stat_result: os.stat_result) -> str:
+def _format_direntry_timestamp(stat_result: os.stat_result | DirectoryEntryStat) -> str:
     timestamp = getattr(stat_result, "st_birthtime", stat_result.st_mtime) if sys.platform == "darwin" else stat_result.st_mtime
     return datetime.fromtimestamp(timestamp, tz=UTC).strftime("%Y-%m-%d %H:%M")
 
@@ -2261,7 +2261,7 @@ def _serve_static_response(
     # The admin player links directly to a different snapshot origin, where
     # browsers ignore the download attribute unless the server opts in.
     if request.GET.get("raw") == "1" and request.GET.get("download") == "1":
-        response.headers["Content-Disposition"] = cast(str, content_disposition_header(True, display_path.name))
+        response.headers["Content-Disposition"] = content_disposition_header(True, display_path.name)
     elif is_text_like:
         response.headers["Content-Disposition"] = cast(str, content_disposition_header(False, display_path.name))
     if content_type.startswith("image/"):

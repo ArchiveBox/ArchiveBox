@@ -97,8 +97,8 @@ def test_runner_relearns_capture_cost_while_slots_refill(crawl, replacement_mb, 
             await start("large", 128 * 1024 * 1024)
             await start("overlap", 8 * 1024 * 1024)
             await finish("large")
-            learned = runner._observed_snapshot_cost
-            assert learned and learned > 96 * 1024 * 1024
+            learned = require(runner._observed_snapshot_cost)
+            assert learned > 96 * 1024 * 1024
             assert await runner._observe_snapshot_memory()
             await start("next", 8 * 1024 * 1024)
             await finish("overlap")

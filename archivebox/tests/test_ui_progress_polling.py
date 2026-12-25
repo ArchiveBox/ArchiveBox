@@ -320,7 +320,7 @@ def test_progress_poll_serializes_slow_requests_and_recovers_after_disconnect(ad
         assert response is not None
         hostname = response.json()["server_hostname"]
         expect(web).to_have_text(re.compile(rf"^\d+ms - {re.escape(hostname)}$"))
-        assert hostname in web.get_attribute("title")
+        assert hostname in require(web.get_attribute("title"))
         assert web.locator(".metric-hostname").evaluate("el => getComputedStyle(el).textOverflow") == "ellipsis"
         page.locator("#progress-monitor .header-bar").screenshot(path=str(tmp_path / "latency.png"))
         assert "warning" in require(web.get_attribute("class")).split()

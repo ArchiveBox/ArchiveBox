@@ -12,7 +12,7 @@ import shutil
 import sys
 import threading
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager, nullcontext
 from datetime import datetime, timedelta
 from functools import partial
@@ -207,7 +207,8 @@ def _set_plugin_cache(snapshot: Snapshot, config: dict[str, Any], *, create_outp
                 if not start.exists():
                     start.touch()
                     if history.exists():
-                        os.utime(start, (history.stat().st_mtime,) * 2)
+                        mtime = history.stat().st_mtime
+                        os.utime(start, (mtime, mtime))
                 if time.time() - start.stat().st_mtime >= ttl:
                     history.unlink(missing_ok=True)
                     start.touch()
@@ -354,7 +355,7 @@ class CrawlRunner:
         self,
         crawl,
         *,
-        snapshot_ids: list[str] | None = None,
+        snapshot_ids: Sequence[str | UUID] | None = None,
         selected_plugins: list[str] | None = None,
         process_discovered_snapshots_inline: bool = True,
         show_progress: bool = True,
@@ -477,7 +478,7 @@ class CrawlRunner:
         """Owner loss preserves work; handled stops retain the owner's terminal facts."""
         # A failed setup used to precede every snapshot. Early downloads do
         # not make those incomplete attempts eligible for sealing or upload.
-        setup = self.algorithm and self.algorithm.setup
+        setup = self.algorithm.setup if self.algorithm is not None else None
         if setup and setup.done() and (setup.cancelled() or setup.exception() is not None):
             return True
         return self._execution_interrupted or crawl_claim_lost()
@@ -2242,7 +2243,7 @@ class CrawlRunner:
                 # Projection and snapshot cleanup have finished. Historical
                 # capture results now live in the database; only active work
                 # needs its event ancestry available to the downloader.
-                expired = [snapshot_event, user_config_event] if projected and snapshot_event is not None else []
+                expired: list[BaseEvent] = [snapshot_event, user_config_event] if projected and snapshot_event is not None else []
                 if projected and derived_config_event is not None:
                     expired.append(derived_config_event)
                 if projected and snapshot_event is not None:
@@ -2254,7 +2255,7 @@ class CrawlRunner:
 def run_crawl(
     crawl_id: str,
     *,
-    snapshot_ids: list[str] | None = None,
+    snapshot_ids: Sequence[str | UUID] | None = None,
     selected_plugins: list[str] | None = None,
     process_discovered_snapshots_inline: bool = True,
     show_progress: bool = True,
@@ -2284,7 +2285,7 @@ def run_crawl(
 def _run_crawl_locked(
     crawl_id: str,
     *,
-    snapshot_ids: list[str] | None = None,
+    snapshot_ids: Sequence[str | UUID] | None = None,
     selected_plugins: list[str] | None = None,
     process_discovered_snapshots_inline: bool = True,
     show_progress: bool = True,

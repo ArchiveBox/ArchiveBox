@@ -263,7 +263,10 @@ def admin_js_catalog(request, version):
     immutable = version == get_static_cache_key() and not request.GET and not settings.DEBUG
     response.headers["Cache-Control"] = "public, max-age=31536000, immutable" if immutable else "public, no-cache"
     set_response_etag(response)
-    return get_conditional_response(request, etag=response.headers["ETag"], response=response)
+    # Django returns the supplied catalog when no conditional header matches.
+    conditional = get_conditional_response(request, etag=response.headers["ETag"], response=response)
+    assert conditional is not None
+    return conditional
 
 
 @require_safe

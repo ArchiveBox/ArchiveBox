@@ -129,7 +129,7 @@ def create_personas(
     from archivebox.personas.models import Persona
 
     is_tty = sys.stdout.isatty()
-    name_list = list(names) if names else []
+    name_list = list(names) if names is not None else []
 
     if not name_list:
         rprint("[yellow]No persona names provided. Pass names as arguments.[/yellow]", file=sys.stderr)

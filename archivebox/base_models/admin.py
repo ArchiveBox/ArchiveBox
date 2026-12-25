@@ -347,7 +347,7 @@ class BaseModelAdmin(DjangoObjectActions, admin.ModelAdmin):
     def lookup_allowed(self, lookup, value, request=None):
         # Only allow the exact relation paths linked by the diagram. Django
         # already handles the direct FK filters on the immediate children.
-        return lookup in self.diagram_lookups or super().lookup_allowed(lookup, value, request=request)
+        return lookup in self.diagram_lookups or super().lookup_allowed(lookup, value, request=cast(HttpRequest, request))
 
     list_display = ("id", "created_at", "created_by")
     readonly_fields = ("id", "created_at", "modified_at")

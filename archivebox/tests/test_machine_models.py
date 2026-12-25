@@ -20,7 +20,6 @@ import time
 from datetime import datetime, timedelta
 from pathlib import Path
 from textwrap import dedent
-from typing import cast
 
 import pytest
 from django.db import IntegrityError
@@ -28,7 +27,6 @@ from django.db import transaction
 from django.utils import timezone
 
 from archivebox.machine.models import (
-    BinaryManager,
     Machine,
     NetworkInterface,
     Binary,
@@ -581,7 +579,7 @@ class TestBinaryModel:
 
         binary = install_real_binary("python", machine=self.machine)
 
-        result = cast(BinaryManager, Binary.objects).get_valid_binary("python")
+        result = Binary.objects.get_valid_binary("python")
 
         assert result is not None
         assert result.id == binary.id

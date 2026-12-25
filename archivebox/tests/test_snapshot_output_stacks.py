@@ -1,6 +1,7 @@
 """Snapshot grouping uses real stored outputs, including portable exports."""
 
 from archivebox.tests import profile_stats, require
+from typing import Any
 import cProfile
 import json
 import shutil
@@ -227,7 +228,9 @@ def save_output(snapshot, plugin, filename="content.html", *, hook="50", extra_f
     directory.mkdir(parents=True, exist_ok=True)
     for name in (filename, *extra_files):
         shutil.copyfile(captured_page(), directory / name)
-    files = {name: {"size": (directory / name).stat().st_size, "mimetype": "text/html"} for name in (filename, *extra_files)}
+    files: dict[str, dict[str, Any]] = {
+        name: {"size": (directory / name).stat().st_size, "mimetype": "text/html"} for name in (filename, *extra_files)
+    }
     return ArchiveResult.objects.create(
         snapshot=snapshot,
         plugin=plugin,

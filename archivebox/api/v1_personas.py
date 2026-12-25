@@ -1,7 +1,7 @@
 __package__ = "archivebox.api"
 
 import json
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any, Literal
 from uuid import UUID
 
@@ -93,7 +93,7 @@ class PersonaSyncResponseSchema(Schema):
 def browser_settings_to_config(extension_persona_id: str, settings: PersonaBrowserSettingsSchema) -> dict[str, Any]:
     config: dict[str, Any] = {
         "BROWSER_EXTENSION_PERSONA_ID": extension_persona_id,
-        "BROWSER_EXTENSION_SYNCED_AT": datetime.utcnow().isoformat() + "Z",
+        "BROWSER_EXTENSION_SYNCED_AT": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
     }
 
     if "user_agent" in settings.model_fields_set:

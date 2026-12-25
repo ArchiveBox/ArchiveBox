@@ -1,4 +1,5 @@
 from archivebox.tests import require
+from typing import Any
 import json
 import os
 import subprocess
@@ -697,7 +698,7 @@ def test_memory_headroom_records_signed_gaps_without_extra_reads(monkeypatch, tm
 
     monkeypatch.setattr(Path, "read_text", read)
     monkeypatch.setattr(resources, "cgroup_paths", lambda: [leaf, parent])
-    kwargs = {"minimum_free": 4 * mib, "include_swap": False, "respect_high": True, "reserve_fraction": 0.1}
+    kwargs: dict[str, Any] = {"minimum_free": 4 * mib, "include_swap": False, "respect_high": True, "reserve_fraction": 0.1}
     for host_available, expected, gaps in (
         (25, 0, {"host_memory_headroom_bytes": 15 * mib, "cgroup_memory_headroom_bytes": -6 * mib}),
         (8, 0, {"host_memory_headroom_bytes": -2 * mib}),

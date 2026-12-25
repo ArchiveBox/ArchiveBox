@@ -3,6 +3,8 @@
 __package__ = "archivebox.cli"
 
 
+from typing import Any
+
 import rich_click as click
 
 from archivebox.misc.util import docstring, enforce_types
@@ -70,7 +72,7 @@ def pluginmap(
     console = Console()
     prnt = console.print
 
-    event_phases = {
+    event_phases: dict[str, dict[str, Any]] = {
         "InstallEvent": {
             "description": "Pre-run dependency phase. Enabled plugins emit BinaryRequest events from config.json required_binaries.",
             "emits": ["BinaryRequestEvent", "BinaryEvent", "ProcessEvent"],
@@ -146,7 +148,7 @@ def pluginmap(
         has_direct_hooks = info.get("direct_hooks", True)
         hooks = discover_hooks(event_name, filter_disabled=not show_disabled) if has_direct_hooks else []
 
-        hook_infos = []
+        hook_infos: list[dict[str, Any]] = []
         for hook_path in hooks:
             plugin_name = hook_path.parent.name
             hook_infos.append(

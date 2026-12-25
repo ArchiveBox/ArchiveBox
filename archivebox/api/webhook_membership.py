@@ -3,6 +3,7 @@
 from collections.abc import Iterable, Callable
 from contextlib import contextmanager
 from contextvars import ContextVar
+from typing import cast
 
 from django.apps import apps
 from django.db.models import Q
@@ -39,7 +40,8 @@ class MembershipChange:
         self.before = {}
         if not self.folder_ids and not self.any_folder:
             return
-        ids = snapshot_ids() if callable(snapshot_ids) else snapshot_ids
+        # callable() cannot narrow the return type of an iterable that is also callable.
+        ids = cast(Iterable | None, snapshot_ids() if callable(snapshot_ids) else snapshot_ids)
         self.ids = None if ids is None else set(ids)
         self.compiler = RuleQuery(freeze_limits=True)
         if self.any_folder:

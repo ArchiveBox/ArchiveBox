@@ -104,7 +104,7 @@ def test_versioned_assets_follow_custom_static_overrides(tmp_path, present_at_st
     name = "progress-monitor.js"
     path = static(name)
     base_url = get_admin_base_url()
-    request_options = {"base_url": base_url, "headers": {"Accept-Encoding": "identity"}}
+    request_headers = {"Accept-Encoding": "identity"}
     installed_path = Path(require(finders.find(name)))
     installed = installed_path.read_bytes()
     custom_root = tmp_path / "custom_templates" / "static"
@@ -118,7 +118,7 @@ def test_versioned_assets_follow_custom_static_overrides(tmp_path, present_at_st
 
     async def run():
         app = ReplayAdmission(ASGIHandler())
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), **request_options) as client:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=base_url, headers=request_headers) as client:
             stock = await client.get(path)
             assert stock.status_code == 200 and stock.content == installed
             assert stock.headers["cache-control"] == "public, max-age=31536000, immutable"
@@ -127,7 +127,11 @@ def test_versioned_assets_follow_custom_static_overrides(tmp_path, present_at_st
                 # A restarted worker and one whose finder settings were
                 # updated must both respect new files at the same URL.
                 restarted = ReplayAdmission(ASGIHandler())
-                async with httpx.AsyncClient(transport=httpx.ASGITransport(app=restarted), **request_options) as fresh:
+                async with httpx.AsyncClient(
+                    transport=httpx.ASGITransport(app=restarted),
+                    base_url=base_url,
+                    headers=request_headers,
+                ) as fresh:
                     initial_bytes = first_override if present_at_start else installed
                     original = await fresh.get(path)
                     assert original.status_code == 200 and original.content == initial_bytes

@@ -2,6 +2,7 @@
 # ci-workers: 1
 # The upload round trips each run a server, worker and browser. Competing
 # collections on the shared disk can stall navigation between imports.
+from typing import Any
 import pytest
 
 from archivebox.crawls.models import Crawl
@@ -26,7 +27,7 @@ def test_archivebox_exports_roundtrip_through_add(initialized_archive, browser_r
     from archivebox.tests.test_orm_helpers import use_archivebox_db
     from archivebox.tests.test_ui_add_view_runtime import _stop_worker
 
-    originals = []
+    originals: list[dict[str, Any]] = []
     source_crawl = Crawl.objects.create(created_by=admin_user, urls="https://example.com/")
     for index, path in enumerate(("/Research/", "/a,b", "/quoted")):
         httpserver.expect_request(path).respond_with_data("Imported page", content_type="text/plain")
@@ -341,6 +342,7 @@ def test_upload_browser_and_native_parser(initialized_archive, browser_runtime, 
             snapshot = crawl.snapshot_set.get(url=case["url"])
             assert snapshot.depth == 0
             if "title" in case:
+                assert "date" in case and "tags" in case
                 assert snapshot.title == case["title"]
                 assert snapshot.bookmarked_at.date().isoformat() == case["date"]
                 assert case["tags"].issubset(set(snapshot.tags.values_list("name", flat=True)))

@@ -30,7 +30,7 @@ import signal
 import subprocess
 import sys
 import threading
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from time import monotonic
@@ -39,7 +39,7 @@ import psutil
 
 
 @contextmanager
-def foreground_shutdown_phase(phase: str, *, enabled: bool = True) -> Iterator[None]:
+def foreground_shutdown_phase(phase: str, *, enabled: bool = True) -> Generator[None]:
     """Show which synchronous cleanup boundary the foreground server reached."""
     if not enabled:
         yield
@@ -175,7 +175,7 @@ def foreground_shutdown_signals(
     on_signal: Callable[[signal.Signals], None] | None = None,
     interrupt_handlers: dict[signal.Signals, Callable[[], None]] | None = None,
     raise_on_first_signal: bool = True,
-) -> Iterator[ShutdownSignalState]:
+) -> Generator[ShutdownSignalState]:
     """Keep shutdown intent visible until the owning foreground command unwinds.
 
     Signal state was added because inner loops can swallow KeyboardInterrupt
@@ -243,7 +243,7 @@ def foreground_parent_watchdog(
     enabled: bool = True,
     check_interval: float = 2.0,
     shutdown_signal: signal.Signals = signal.SIGTERM,
-) -> Iterator[None]:
+) -> Generator[None]:
     """Ask a foreground command to exit if its launcher/wrapper disappears.
 
     `uv run archivebox ...` and similar wrappers can be killed without

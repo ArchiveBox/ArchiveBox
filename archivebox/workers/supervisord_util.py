@@ -1779,7 +1779,7 @@ def stop_stale_service_processes(worker, *, supervisor_pid: int | None) -> None:
                 supervisor = proc.parent()
             except (psutil.NoSuchProcess, psutil.AccessDenied):
                 supervisor = None
-            if _is_supervisord_process(supervisor) and not _has_live_archivebox_parent(supervisor):
+            if supervisor is not None and _is_supervisord_process(supervisor) and not _has_live_archivebox_parent(supervisor):
                 stale.append(supervisor)
             elif proc_ppid <= 1:
                 stale.append(proc)

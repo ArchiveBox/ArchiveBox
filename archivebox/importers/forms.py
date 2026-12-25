@@ -1,7 +1,7 @@
 from django.forms import ModelChoiceField
 import re
 from copy import deepcopy
-from typing import ClassVar, cast
+from typing import Any, ClassVar, cast
 
 from django import forms
 from django.core.validators import RegexValidator
@@ -60,7 +60,7 @@ class ImporterSourceForm(forms.ModelForm):
         )
         self.fields["schedule"].widget.attrs["placeholder"] = "e.g. daily"
         for key, schema in definition.fields.items():
-            options = {
+            options: dict[str, Any] = {
                 "label": schema.get("title") or key.replace("_", " ").title(),
                 "help_text": schema.get("description", ""),
                 "initial": (self.instance.settings or {}).get(key, schema.get("default", "")),
@@ -70,16 +70,18 @@ class ImporterSourceForm(forms.ModelForm):
             if kind == "integer":
                 field = forms.IntegerField(min_value=schema.get("minimum"), max_value=schema.get("maximum"), **options)
             elif kind == "boolean":
-                field = forms.BooleanField(**{**options, "required": False})
+                options["required"] = False
+                field = forms.BooleanField(**options)
             elif schema.get("enum"):
                 field = forms.ChoiceField(choices=[(value, value) for value in schema["enum"]], **options)
             elif kind in {"array", "object"}:
                 field = forms.JSONField(**options)
             elif schema.get("format") == "password":
+                options["required"] = options["required"] and not self._original_settings.get(key)
                 field = forms.CharField(
                     max_length=schema.get("maxLength", 4096),
                     widget=forms.PasswordInput(),
-                    **{**options, "required": options["required"] and not self._original_settings.get(key)},
+                    **options,
                 )
             elif schema.get("format") == "uri":
                 field = forms.URLField(max_length=4096, assume_scheme="https", **options)

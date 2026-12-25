@@ -248,7 +248,7 @@ class PluginConfigFormMixin(forms.BaseForm):
             | (RUNTIME_REPORTING_CONFIG_KEYS if getattr(self, "system_settings", False) else host_config_keys())
         )
         provider_keys = get_opencode_provider_keys() if getattr(self, "include_core_settings", False) else frozenset()
-        schemas = {
+        schemas: dict[str, dict[str, Any]] = {
             name: {
                 **schema,
                 "provider_key_panel": bool(
@@ -410,7 +410,7 @@ class PluginConfigFormMixin(forms.BaseForm):
                 )
         for field_name, choices in field_choices.items():
             get_choice_field(self, field_name).choices = choices
-        self.plugin_groups = [
+        groups: list[dict[str, Any]] = [
             {
                 "field_name": field_name,
                 "title": title,
@@ -423,6 +423,7 @@ class PluginConfigFormMixin(forms.BaseForm):
             for field_name, title, note, dom_id, select_all_group, plugin_names in group_specs
             if any(plugin in all_plugins for plugin in plugin_names)
         ]
+        self.plugin_groups = groups
         if getattr(self, "include_core_settings", False):
             from archivebox.config.common import find_config_section
 

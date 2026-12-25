@@ -126,12 +126,14 @@ def read_args_or_stdin(args: Iterable[str], stream: TextIO | None = None) -> Ite
     Handles both URLs and JSONL from either source.
     Does not expand local file path arguments; pipe file contents via stdin.
     """
-    if args:
-        for arg in args:
-            record = parse_line(arg)
-            if record:
-                yield record
-    else:
+    # Empty generators should read stdin just like an empty argument list.
+    supplied = False
+    for arg in args:
+        supplied = True
+        record = parse_line(arg)
+        if record:
+            yield record
+    if not supplied:
         yield from read_stdin(stream)
 
 

@@ -4,9 +4,11 @@ import html
 import json
 import re
 from collections.abc import Callable
-from typing import Any
+from typing import Any, cast
 from urllib.parse import quote
 
+# SectionData recursively nests dictionaries and lists. Cast completed sections
+# at the admin-data-views boundary so ty need not expand that union for each key.
 from admin_data_views.typing import ItemContext, SectionData, TableContext
 from admin_data_views.utils import ItemLink, render_with_item_view, render_with_table_view
 from django.http import Http404, HttpRequest
@@ -380,42 +382,57 @@ def plugin_detail_view(request: HttpRequest, key: str, **kwargs) -> ItemContext:
     machine_admin_url = get_machine_admin_url()
     docs_url = get_plugin_docs_url(plugin_name)
 
-    summary_section: SectionData = {
-        "name": "Summary",
-        "description": mark_safe(
-            str(format_html('<code>{}</code><br/><a href="{}">Plugin documentation</a>', plugin["path"], docs_url)),
-        ),
-        "fields": {
-            "id": key,
-            "name": plugin_name,
-            "source": plugin["source"],
+    summary_section = cast(
+        SectionData,
+        {
+            "name": "Summary",
+            "description": mark_safe(
+                str(format_html('<code>{}</code><br/><a href="{}">Plugin documentation</a>', plugin["path"], docs_url)),
+            ),
+            "fields": {
+                "id": key,
+                "name": plugin_name,
+                "source": plugin["source"],
+            },
+            "help_texts": {},
         },
-        "help_texts": {},
-    }
-    hooks_section: SectionData = {
-        "name": "Hooks",
-        "description": mark_safe(render_hook_links_html(plugin_name, plugin.get("hooks") or [], plugin["source"])),
-        "fields": {},
-        "help_texts": {},
-    }
-    metadata_section: SectionData = {
-        "name": "Plugin Metadata",
-        "description": mark_safe(render_plugin_metadata_html(config)),
-        "fields": {},
-        "help_texts": {},
-    }
-    config_section: SectionData = {
-        "name": "config.json",
-        "description": mark_safe(render_highlighted_json_block(config)),
-        "fields": {},
-        "help_texts": {},
-    }
-    properties_section: SectionData = {
-        "name": "Config Properties",
-        "description": mark_safe(render_config_properties_html(properties, machine_admin_url)),
-        "fields": {},
-        "help_texts": {},
-    }
+    )
+    hooks_section = cast(
+        SectionData,
+        {
+            "name": "Hooks",
+            "description": mark_safe(render_hook_links_html(plugin_name, plugin.get("hooks") or [], plugin["source"])),
+            "fields": {},
+            "help_texts": {},
+        },
+    )
+    metadata_section = cast(
+        SectionData,
+        {
+            "name": "Plugin Metadata",
+            "description": mark_safe(render_plugin_metadata_html(config)),
+            "fields": {},
+            "help_texts": {},
+        },
+    )
+    config_section = cast(
+        SectionData,
+        {
+            "name": "config.json",
+            "description": mark_safe(render_highlighted_json_block(config)),
+            "fields": {},
+            "help_texts": {},
+        },
+    )
+    properties_section = cast(
+        SectionData,
+        {
+            "name": "Config Properties",
+            "description": mark_safe(render_config_properties_html(properties, machine_admin_url)),
+            "fields": {},
+            "help_texts": {},
+        },
+    )
 
     return ItemContext(
         slug=key,

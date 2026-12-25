@@ -6,7 +6,8 @@ from gzip import GzipFile
 from secrets import randbelow
 from urllib.parse import urlsplit
 
-from asgiref.sync import iscoroutinefunction, sync_to_async
+from inspect import iscoroutinefunction
+from asgiref.sync import sync_to_async
 from django.conf import settings
 from django.contrib.auth.middleware import RemoteUserMiddleware
 from django.contrib.auth.models import AnonymousUser

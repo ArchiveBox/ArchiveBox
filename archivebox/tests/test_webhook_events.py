@@ -163,7 +163,7 @@ def test_event_catalog_uses_model_icons_and_only_valid_membership_arguments():
     from signal_webhooks.utils import model_from_reference
 
     for item in event_catalog():
-        assert item["emoji"] == model_from_reference(item["ref"]).emoji
+        assert item["emoji"] == getattr(model_from_reference(item["ref"]), "emoji")
         membership = any(event.get("membership") for event in item["events"])
         assert membership == (item["ref"] == "archivebox.core.models.Snapshot")
 

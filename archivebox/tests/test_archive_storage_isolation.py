@@ -22,7 +22,7 @@ import io
 import os
 import sys
 import types
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlencode
@@ -98,7 +98,7 @@ def _archive_path(arg: object, roots: tuple[str, ...]) -> str | None:
 
 
 @contextmanager
-def observe_archive_access(archive_dir: Path) -> Iterator[list[str]]:
+def observe_archive_access(archive_dir: Path) -> Generator[list[str]]:
     """Record every Python-level filesystem syscall into ``archive_dir``."""
     roots = tuple(dict.fromkeys((os.path.normpath(str(archive_dir)), os.path.normpath(str(archive_dir.resolve())))))
     touches: list[str] = []
@@ -132,7 +132,7 @@ def observe_archive_access(archive_dir: Path) -> Iterator[list[str]]:
 
 
 @contextmanager
-def forbid_archive_access(archive_dir: Path) -> Iterator[list[str]]:
+def forbid_archive_access(archive_dir: Path) -> Generator[list[str]]:
     """Make ``archive_dir`` unreadable and record every Python-level syscall into it."""
     original_mode = archive_dir.stat().st_mode & 0o7777
     archive_dir.chmod(0)

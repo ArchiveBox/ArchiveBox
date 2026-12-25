@@ -326,6 +326,7 @@ def test_sidebar_exports_follow_live_search_filters_and_order(live_server, admin
             # Re-submit via the real stream on every mode, after its menu was initialized.
             query = ("title:quartzneedle", 'title:"quartzneedle"', "title:quartzneedle OR title:zirconneedle")[i]
             field = page.locator('#changelist-search [role="combobox"]')
+            previous_query = query
             field.fill(query)
             field.press("Escape")
             field.press("Enter")
@@ -485,14 +486,14 @@ def test_feed_url_is_keyless_and_honors_caller_permissions(admin_client, admin_u
         assert exported_ids(public, "rss") == {str(snapshots["public"].pk)}
     token = get_or_create_api_token(admin_user)
     assert token is not None
-    headers = {"HTTP_HOST": ADMIN_TEST_HOST, "HTTP_X_ARCHIVEBOX_API_KEY": token.token}
-    authenticated = external_reader.get(urls["rss"], **headers)
+    key = token.token
+    authenticated = external_reader.get(urls["rss"], HTTP_HOST=ADMIN_TEST_HOST, HTTP_X_ARCHIVEBOX_API_KEY=key)
     assert authenticated.status_code == 200
     body = response_body(authenticated)
     assert token.token.encode() not in body
     assert exported_body_ids(body, "rss") == {str(snapshot.pk) for snapshot in snapshots.values()}
     token.delete()
-    assert external_reader.get(urls["rss"], **headers).status_code == 401
+    assert external_reader.get(urls["rss"], HTTP_HOST=ADMIN_TEST_HOST, HTTP_X_ARCHIVEBOX_API_KEY=key).status_code == 401
 
     # A copied href is a live query, not a frozen result or session-bearing URL.
     added = Snapshot.objects.create(

@@ -15,6 +15,7 @@ import subprocess
 
 import psutil
 from pathlib import Path
+from typing import TypedDict, NotRequired
 
 import pytest
 
@@ -31,7 +32,14 @@ from archivebox.tests.test_orm_helpers import use_archivebox_db
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
-IMPORT_FORMAT_EXPECTATIONS = {
+class ImportExpectation(TypedDict):
+    url: str
+    title: NotRequired[str]
+    date: NotRequired[str]
+    tags: NotRequired[set[str]]
+
+
+IMPORT_FORMAT_EXPECTATIONS: dict[str, ImportExpectation] = {
     "rss": {
         "url": "https://example.com/",
         "title": "RSS Example Import",

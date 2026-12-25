@@ -11,7 +11,7 @@ from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
 from pathlib import Path
 from typing import IO
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 
 from archivebox.config.constants import CONSTANTS
 from archivebox.misc.db import collection_read_only, sqlite_immediate_transaction_mode, uses_crawl_claims
@@ -58,7 +58,7 @@ def crawl_lifecycle_lock_path(crawl_id: str) -> Path:
 
 
 @contextmanager
-def _lifecycle_lock(key: str, lock_path: Path) -> Iterator[None]:
+def _lifecycle_lock(key: str, lock_path: Path) -> Generator[None]:
     with _registry_lock:
         state = _registry.setdefault(key, _LifecycleLockState())
         state.users += 1
@@ -182,7 +182,7 @@ def recover_expired_crawl_processes():
 
 
 @contextmanager
-def renew_queued_crawls(process) -> Iterator[None]:
+def renew_queued_crawls(process) -> Generator[None]:
     """Keep unfinished crawls local across pauses, delayed retries and local takeover."""
     from django.db import OperationalError, connections
     from django.db.models import Q
@@ -455,7 +455,7 @@ def crawl_claim_lost() -> bool:
 
 
 @contextmanager
-def crawl_lifecycle_lock(crawl_id: str, *, blocking: bool = True, concurrent: bool = False) -> Iterator[bool]:
+def crawl_lifecycle_lock(crawl_id: str, *, blocking: bool = True, concurrent: bool = False) -> Generator[bool]:
     from archivebox.uuid_compat import compact_uuid
 
     # Even an ad hoc CLI without a machine ID can share the database with
@@ -542,7 +542,7 @@ def crawl_lifecycle_lock(crawl_id: str, *, blocking: bool = True, concurrent: bo
 
 
 @contextmanager
-def binary_lifecycle_lock(binary_id: str) -> Iterator[None]:
+def binary_lifecycle_lock(binary_id: str) -> Generator[None]:
     key = str(binary_id)
     lock_path = CONSTANTS.DEFAULT_TMP_DIR / "binary-locks" / f"{key}.lock"
     with _lifecycle_lock(f"binary:{key}", lock_path):

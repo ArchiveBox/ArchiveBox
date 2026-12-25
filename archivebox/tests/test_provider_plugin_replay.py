@@ -8,6 +8,7 @@ or its owner revokes access. Plugin-local tests assert provider-specific content
 """
 
 from archivebox.tests import require
+from typing import Any
 import hashlib
 import json
 import zipfile
@@ -116,7 +117,7 @@ def capture_and_replay(plugin, root, browser_runtime, *, headless=True):
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
             page = browser.new_page(viewport={"width": 1600, "height": 1000}, accept_downloads=True)
-            replay_events = []
+            replay_events: list[dict[str, Any]] = []
             if plugin == "notion":
                 # This public fixture intermittently reaches an empty viewer in
                 # CI. Retain browser evidence without recording network bodies

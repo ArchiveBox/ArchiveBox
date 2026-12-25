@@ -1,4 +1,4 @@
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
 import asyncio
@@ -50,7 +50,7 @@ def test_use_archivebox_db_restores_thread_sensitive_connection(tmp_path: Path) 
 
 
 @contextmanager
-def use_archivebox_db(path: str | Path = ".") -> Iterator[None]:
+def use_archivebox_db(path: str | Path = ".") -> Generator[None]:
     _reset_thread_sensitive_default_connection()
     connection = connections["default"]
     original_name = connection.settings_dict["NAME"]

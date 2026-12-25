@@ -74,7 +74,8 @@ def crawl_entries_page(request, *, term, parent, cursor, limit):
     if parent:
         rows = rows.filter(**crawl_date_filters(parent))
     try:
-        selected = compact_uuid(request.GET.get("crawl") or None) if not term else None
+        raw_id = request.GET.get("crawl")
+        selected = compact_uuid(str(raw_id)) if raw_id and not term else None
     except ValueError:
         selected = None
     if not term and len(parent) < 10:

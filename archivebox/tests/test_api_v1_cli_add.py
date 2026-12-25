@@ -5,6 +5,7 @@ from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 
+from archivebox.tests.test_cli_add_1 import IMPORT_FORMAT_EXPECTATIONS
 from .conftest import (
     api_client_request,
     cli_env,
@@ -23,40 +24,6 @@ from archivebox.crawls.models import Crawl
 from archivebox.tests.test_orm_helpers import use_archivebox_db
 
 pytestmark = pytest.mark.django_db(transaction=True)
-
-
-IMPORT_FORMAT_EXPECTATIONS = {
-    "rss": {
-        "url": "https://example.com/",
-        "title": "RSS Example Import",
-        "date": "2024-01-01",
-        "tags": {"rss-tag", "metadata"},
-    },
-    "netscape": {
-        "url": "https://www.iana.org/domains/reserved",
-        "title": "IANA Reserved Domains",
-        "date": "2024-01-02",
-        "tags": {"netscape-tag", "metadata"},
-    },
-    "dom": {
-        "url": "https://www.iana.org/help/example-domains",
-    },
-    "json": {
-        "url": "https://example.com/?archivebox-json-import=1",
-        "title": "JSON Import Example",
-        "date": "2024-01-03",
-        "tags": {"json-tag", "metadata"},
-    },
-    "jsonl": {
-        "url": "https://example.com/?archivebox-jsonl-import=1",
-        "title": "JSONL Import Example",
-        "date": "2024-01-04",
-        "tags": {"jsonl-tag", "metadata"},
-    },
-    "txt": {
-        "url": "https://example.org/",
-    },
-}
 
 
 def write_import_format_files(base_dir: Path) -> dict[str, Path]:
@@ -455,11 +422,11 @@ def test_api_cli_add_import_text_formats_preserve_metadata_and_crawl_inner_urls(
         snapshot = snapshots_by_url.get(expected["url"])
         assert snapshot is not None, f"{import_name} did not create Snapshot for {expected['url']}"
         assert snapshot.status in {Snapshot.StatusChoices.QUEUED, Snapshot.StatusChoices.STARTED, Snapshot.StatusChoices.SEALED}
-        if expected.get("title"):
+        if "title" in expected and expected["title"]:
             assert snapshot.title == expected["title"]
-        if expected.get("date"):
+        if "date" in expected and expected["date"]:
             assert snapshot.bookmarked_at.date().isoformat() == expected["date"]
-        if expected.get("tags"):
+        if "tags" in expected and expected["tags"]:
             assert expected["tags"] | {"api-import"} <= tags_by_url[snapshot.url]
 
 

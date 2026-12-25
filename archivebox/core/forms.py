@@ -1,6 +1,6 @@
 __package__ = "archivebox.core"
 
-from typing import cast
+from typing import Any, cast
 from django.forms import ModelChoiceField
 import re
 from decimal import ROUND_CEILING, Decimal, InvalidOperation
@@ -385,7 +385,7 @@ class AddLinkForm(PluginConfigFormMixin, forms.Form):
         cast(ModelChoiceField, self.fields["persona"]).queryset = persona_queryset
 
         default_name = "Default"
-        machine_inputs = {}
+        machine_inputs: dict[str, Any] = {}
         if self.request is not None:
             # Persona overrides still resolve independently, but every part of
             # this request must use the same committed Machine settings.

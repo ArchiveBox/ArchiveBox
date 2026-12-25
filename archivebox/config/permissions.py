@@ -9,7 +9,6 @@ import subprocess
 import sys
 from contextlib import contextmanager, suppress
 from pathlib import Path
-from typing import cast
 
 from rich import print
 
@@ -74,7 +73,7 @@ EGID = os.getegid()
 SUDO_UID = int(os.environ.get("SUDO_UID", "0"))
 SUDO_GID = int(os.environ.get("SUDO_GID", "0"))
 USER: str = Path("~").expanduser().resolve().name
-HOSTNAME: str = cast(str, max([socket.gethostname(), platform.node()], key=len))
+HOSTNAME: str = max([socket.gethostname(), platform.node()], key=len)
 
 IS_ROOT = is_root_identity(RUNNING_AS_UID, EUID)
 IN_DOCKER = os.environ.get("IN_DOCKER", "") in ("1", "true", "True", "TRUE", "yes")

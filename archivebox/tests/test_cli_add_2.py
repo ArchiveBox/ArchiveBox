@@ -156,11 +156,11 @@ def test_add_stdin_import_formats_preserve_metadata_and_crawl_inner_urls(initial
         snapshot = snapshots_by_url.get(expected["url"])
         assert snapshot is not None, f"{import_name} did not create Snapshot for {expected['url']}"
         assert snapshot.status in {Snapshot.StatusChoices.QUEUED, Snapshot.StatusChoices.STARTED, Snapshot.StatusChoices.SEALED}
-        if expected.get("title"):
+        if "title" in expected and expected["title"]:
             assert snapshot.title == expected["title"]
-        if expected.get("date"):
+        if "date" in expected and expected["date"]:
             assert snapshot.bookmarked_at.date().isoformat() == expected["date"]
-        if expected.get("tags"):
+        if "tags" in expected and expected["tags"]:
             assert expected["tags"] | {"cli-stdin-import"} <= tags_by_url[snapshot.url]
 
 
