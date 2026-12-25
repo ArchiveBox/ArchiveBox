@@ -37,10 +37,17 @@ def move_snapshot(remote, prefixes, *, check, require_index):
                 raise ValueError(f"Invalid object in {prefix}")
             if marker and prefix == target:
                 continue
-            # LIST may report a different LastModified for identical bytes.
-            # Compare the object identity and size, not listing timestamps.
-            result[name] = {key: obj[key] for key in ("Key", "Size", "ETag") if key in obj}
+            # The uploader reuses this LIST and needs LastModified to protect
+            # outputs written after a rerun began.
+            result[name] = obj
         return result
+
+    def unchanged(before, after):
+        # LIST timestamps can vary for identical bytes. Ignore them only
+        # when comparing inventories, never when deciding to replace a file.
+        return all(
+            name in after and all(obj.get(key) == after[name].get(key) for key in ("Key", "Size", "ETag")) for name, obj in before.items()
+        )
 
     if s3:
         root = target.rstrip("/")
@@ -144,12 +151,13 @@ def move_snapshot(remote, prefixes, *, check, require_index):
     published = listing(target)
     for name, obj in plan.items():
         verify(obj, published[name])
-    for name, obj in current.items():
-        if published.get(name) != obj:
-            raise OSError(f"Destination changed during migration: {name}")
+    if not unchanged(current, published):
+        raise OSError(f"Destination changed during migration: {target}")
     for prefix, objects in old.items():
-        if objects and listing(prefix) != objects:
-            raise OSError(f"Source changed during migration: {prefix}")
+        if objects:
+            remaining = listing(prefix)
+            if len(remaining) != len(objects) or not unchanged(objects, remaining):
+                raise OSError(f"Source changed during migration: {prefix}")
     check()
     if s3 and alias is not None:
         if remote.read_link(base) != alias or not published:
