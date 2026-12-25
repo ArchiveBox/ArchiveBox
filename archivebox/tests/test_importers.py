@@ -140,6 +140,9 @@ def test_idle_importer_connection_lifetime():
 def test_daemon_discovers_work_after_capture_dispatch_stops_ticking(admin_client, import_site):
     import time
 
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
     from archivebox.importers import service
     from archivebox.importers.models import ImporterSource
 
@@ -154,7 +157,14 @@ def test_daemon_discovers_work_after_capture_dispatch_stops_ticking(admin_client
         )
         assert response.status_code == 302
         source = ImporterSource.objects.get(name="Concurrent feed")
-        response = admin_client.post(f"/admin/importers/{source.pk}/preview/", HTTP_HOST=ADMIN_TEST_HOST)
+        with CaptureQueriesContext(connection) as queries:
+            response = admin_client.post(f"/admin/importers/{source.pk}/preview/", HTTP_HOST=ADMIN_TEST_HOST)
+        if connection.vendor == "sqlite":
+            # A read before claiming the source lets a concurrent daemon write
+            # invalidate our SQLite snapshot before the UPDATE.
+            sql = [query["sql"] for query in queries]
+            claim = next(i for i, query in enumerate(sql) if query.startswith(f'UPDATE "{source._meta.db_table}"'))
+            assert sql[claim - 1].startswith("BEGIN"), sql[claim - 1]
         assert response.status_code == 302
         run = source.runs.get()
         deadline = time.monotonic() + 20

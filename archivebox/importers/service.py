@@ -41,9 +41,10 @@ def enqueue(source: ImporterSource, action: str) -> ImporterRun:
     definition = get_importer(source.plugin, source.feed)
     try:
         with transaction.atomic():
-            # Serialize source edits/reset with enqueue before reading its current
-            # checkpoint. This is a short DB-only write, including on SQLite.
-            ImporterSource.objects.filter(pk=source.pk).update(name=F("name"))
+            # Claim the source before reading its checkpoint. This no-op must
+            # bypass webhook lookups: a SELECT before the first write can leave
+            # SQLite with a stale read snapshot when the daemon commits.
+            ImporterSource._base_manager.filter(pk=source.pk).update(name=F("name"))
             source.refresh_from_db()
             if action != ImporterRun.Action.RESET_CODE and definition.auth == "persona" and not source.persona_id:
                 raise ValueError("Select a persona before running this importer.")
@@ -518,7 +519,7 @@ def source_action(source, action):
 def delete_source(source):
     # Serialize deletion with enqueue's source write. No browser or filesystem I/O.
     with transaction.atomic():
-        ImporterSource.objects.filter(pk=source.pk).update(name=F("name"))
+        ImporterSource._base_manager.filter(pk=source.pk).update(name=F("name"))
         if source.runs.filter(status__in=ACTIVE_STATUSES).exists():
             raise ValueError("Pause the importer and wait for its active run before deleting it.")
         source.delete()
