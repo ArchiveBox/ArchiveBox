@@ -1,0 +1,52 @@
+archivebox/tests/test_ui_live_progress.py
+  s_d8c1420931c668::t_a3e1c1bff23755 127,691
+  s_d8c1420931c668::t_8eab24c76e855c 128-130,146-149,162-164,659-661
+archivebox/templates/static/admin/change_form.css
+  s_d8c1420931c668::t_743ef511c8d52c 775
+archivebox/templates/static/admin/crawls/crawl_change.css
+  s_d8c1420931c668::t_04ec7ecbd49f80 1-4
+archivebox/templates/admin/crawls/crawl/change_form.html
+  s_d8c1420931c668::t_743ef511c8d52c 2,6-7,28-29,32-44
+  s_d8c1420931c668::t_04ec7ecbd49f80 30-31
+  s_d8c1420931c668::t_f1513e34a3eba2 45-46
+archivebox/templates/admin/archivebox_change_form.html
+  s_d8c1420931c668::t_04ec7ecbd49f80 319
+  s_d8c1420931c668::t_743ef511c8d52c 48
+archivebox/core/widgets.py
+  s_d8c1420931c668::t_b7d93e247c2a90 658-660
+archivebox/tests/test_ui_admin_crawl.py
+  s_d8c1420931c668::t_9a769759d7b2e4 22,30-31,33,63
+  s_d8c1420931c668::t_dc4c7c7a1bba2f 16-21,23-29,32,34-45,47-62,64-65
+  s_d8c1420931c668::t_04ec7ecbd49f80 46
+archivebox/tests/test_ui_admin_config_widget.py
+  s_d8c1420931c668::t_04ec7ecbd49f80 626,630
+archivebox/templates/static/plugins/config.js
+  s_d8c1420931c668::t_a3e1c1bff23755 92,226-243,245-247
+archivebox/crawls/admin.py
+  s_d8c1420931c668::t_50b579d24ef08d 501-503
+  s_d8c1420931c668::t_1353f57af031d4 484,487,489-500,504-505
+  s_d8c1420931c668::t_c323755cd48b26 485-486,488
+  s_d8c1420931c668::t_ca2ee007c2d2ec 22,27,46,506-531,567-568,732-736,738-744,1189
+archivebox/templates/static/key-value-editor.js
+  s_d8c1420931c668::t_50b579d24ef08d 454-455,457
+archivebox/progressmonitor/views.py
+  s_d8c1420931c668::t_36162a51c13929 1558,1624
+archivebox/templates/static/progress-monitor.js
+  s_d8c1420931c668::t_ddc7b2c87ebd9f 1033-1037,1050,1054-1067,1073,1076-1077
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "9753fba81008668662dd525a8e22b0a4fb0feb0f",
+  "prompts": {},
+  "sessions": {
+    "s_d8c1420931c668": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ac26-4f9d-75b0-a93c-e9397c36dd20",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
