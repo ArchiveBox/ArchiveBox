@@ -1,0 +1,25 @@
+archivebox/templates/admin/change_list_panel.html
+  s_be34816444db23::t_0651355969510e 59
+archivebox/tests/test_snapshot_list_tag_layout.py
+  s_be34816444db23::t_27ac6cb6d18eb1 333-359,364-384
+  s_be34816444db23::t_6826f43adc9006 360-363
+  s_be34816444db23::t_98e9e7bcdbd009 332
+archivebox/templates/admin/core/snapshot/embedded_changelist.html
+  s_be34816444db23::t_0651355969510e 6-8,16-18
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "c257b7bde72e8504b907a1b536974442adac3674",
+  "prompts": {},
+  "sessions": {
+    "s_be34816444db23": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ac2c-861d-72c3-b000-73bfa711f6bb",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
