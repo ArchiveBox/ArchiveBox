@@ -69,14 +69,12 @@
     #archivebox-migrations code {display:block;width:fit-content;white-space:normal;padding:2px 6px;user-select:all;background:var(--body-bg);border-radius:4px}
     #abx-peers {display:contents}
     @media (min-width:681px) {
-        #archivebox-system-warning-banner[role=status] {display:grid!important;grid-template-columns:132px max-content auto;column-gap:12px!important;justify-items:start}
         #archivebox-migrations .abx-db .abx-info {flex-wrap:nowrap}
         #archivebox-migrations .abx-name {min-width:4em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
         #archivebox-migrations .abx-count {flex-shrink:0}
     }
-    @media (max-width:1180px) { #archivebox-migrations,#archivebox-system-warning-banner[role=status] {padding-inline:8px!important} }
+    @media (max-width:1180px) { #archivebox-migrations {padding-inline:8px} }
     @media (min-width:681px) and (max-width:900px) {
-        #archivebox-system-warning-banner[role=status] {grid-template-columns:120px max-content auto;column-gap:6px!important}
         #archivebox-migrations .abx-row {grid-template-columns:120px 158px minmax(0,1fr);column-gap:6px}
     }
     @media (max-width:680px) {

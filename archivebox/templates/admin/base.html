@@ -138,7 +138,6 @@
             {# On narrow screens the warning takes up space. Include it in the viewport height so it cannot push pagination offscreen. #}
             {% admin_migration_notice request defer_layout=domain_table_loading as migration_notice %}
             {% if not setup_editor or request.migration_warning %}{% system_warnings_banner %}{% endif %}
-            {% if migration_notice %}{% include "admin/migration_notice.html" with m=migration_notice only %}{% endif %}
             {% if not is_popup and not setup_editor %}
                 <div id="header" role="banner">
                     <div id="branding">
@@ -156,7 +155,12 @@
                     {% endblock %}
                     {% block nav-global %}{% endblock %}
                 </div>
+            {% endif %}
 
+            {# Popups and setup pages also need the upgrade instructions, even without a navbar. #}
+            {% if migration_notice %}{% include "admin/migration_notice.html" with m=migration_notice only %}{% endif %}
+
+            {% if not is_popup and not setup_editor %}
                 {% if has_permission %}
                     {% include 'progressmonitor/progress_monitor.html' %}
                 {% endif %}

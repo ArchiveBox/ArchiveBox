@@ -738,6 +738,7 @@ def read_only(instruction):
     assert page.status_code == 200, (page.status_code, page.get('Location'))
     assert b'archivebox-system-warning-banner' in page.content and b'READ-ONLY' in page.content
     assert b'id="archivebox-system-warning-banner" role="status"' in page.content
+    assert page.content.index(b'id="header"') < page.content.index(b'id="archivebox-migrations"') < page.content.index(b'id="progress-monitor"')
     assert message.encode() in page.content
     assert instruction.encode() in page.content
     if instruction == 'DB is migrating':
