@@ -83,8 +83,13 @@ def plugin_output_sizes(results) -> dict[str, int]:
         else:
             files = {}
             for result in plugin_results:
-                for path, metadata in result.output_file_map().items():
-                    files[path] = ArchiveResult._coerce_output_file_size(metadata.get("size"))
+                manifest = result.output_file_map()
+                for path, metadata in manifest.items():
+                    # Older hooks sometimes included the plugin directory.
+                    # Count both spellings of one physical file just once.
+                    name = ArchiveResult._resolve_output_file_path(plugin, path, manifest)
+                    if name:
+                        files[name] = ArchiveResult._coerce_output_file_size(metadata.get("size"))
             size = sum(files.values())
         if size:
             sizes[plugin] = size

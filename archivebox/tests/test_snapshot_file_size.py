@@ -58,6 +58,8 @@ def test_file_browser_counts_distinct_saved_paths_without_descending(snapshot, c
 
 @pytest.mark.django_db
 def test_reconciled_snapshot_size_counts_shared_paths_once_and_keeps_legacy_bytes(snapshot):
+    from archivebox.plugins.output_groups import plugin_output_sizes
+
     for plugin, hook, paths in (
         ("wget", "capture", {"movie.mp4": {"size": 8}}),
         ("wget", "retry", {"wget/movie.mp4": {"size": 8}}),
@@ -72,6 +74,7 @@ def test_reconciled_snapshot_size_counts_shared_paths_once_and_keeps_legacy_byte
             status="succeeded",
         )
     ArchiveResult.objects.create(snapshot=snapshot, plugin="legacy", output_size=3, status="succeeded")
+    assert plugin_output_sizes(snapshot.archiveresult_set.all()) == {"wget": 8, "extractor": 8, "legacy": 3}
     ArchiveResult.refresh_snapshot_output_sizes({snapshot.pk})
     snapshot.refresh_from_db()
     assert snapshot.output_size == 11
