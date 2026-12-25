@@ -15,6 +15,18 @@ from archivebox.storage.models import File
 pytestmark = pytest.mark.django_db
 
 
+def test_reconcile_preserves_inferred_mime_without_rewriting_the_report(snapshot):
+    from archivebox.storage.inventory import reconcile_result_files
+
+    files = {"summary.txt": {"size": 8}, "empty.html": {"size": 0, "mimetype": ""}}
+    result = ArchiveResult.objects.create(snapshot=snapshot, plugin="wget", output_files=files)
+    reconcile_result_files([result], observed={}, extras={result.pk: files})
+    result.refresh_from_db()
+    assert result.output_files == files
+    assert result.output_size == 8
+    assert result.output_mimetypes == "text/plain"
+
+
 def test_truncated_wget_name_matches_catalog_at_seal(snapshot):
     import os
 

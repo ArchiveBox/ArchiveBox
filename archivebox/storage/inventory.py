@@ -3,7 +3,7 @@ import os
 from collections import defaultdict
 from itertools import batched
 
-from abx_dl.output_files import OutputManifest, guess_mimetype
+from abx_dl.output_files import guess_mimetype
 from django.conf import settings
 from django.db import connections, models, transaction
 from django.db.models import F
@@ -94,6 +94,24 @@ def finalize_output_files(snapshot, root, *, shared_file=None, cancelled=False):
     return results, file_sizes
 
 
+def output_summary(files):
+    """Match OutputManifest's MIME order without recreating all the OutputFiles."""
+    by_mime = defaultdict(int)
+    total = 0
+    for path, info in files.items():
+        if not isinstance(info, dict):
+            info = {}
+        size = ArchiveResult._coerce_output_file_size(info.get("size"))
+        mime = info.get("mimetype")
+        # OutputManifest infers an omitted MIME but keeps an explicit blank.
+        if mime is None:
+            mime = guess_mimetype(path)
+        total += size
+        if mime:
+            by_mime[mime] += size
+    return total, ",".join(sorted(by_mime, key=lambda mime: (-by_mime[mime], mime)))
+
+
 def reconcile_result_files(results, *, root=None, observed=None, complete=False, extras=None):
     """Reconcile reported references, never add files from another hook."""
     from abx_plugins.plugins.base.filesystem import resolve_contained_file
@@ -155,7 +173,7 @@ def reconcile_result_files(results, *, root=None, observed=None, complete=False,
         if dirty or removed:
             for key in removed:
                 del files[key]
-            manifest = OutputManifest.from_value(files)
+            size, mimes = output_summary(files)
             # A new capture can supersede a slow filesystem walk. Never
             # replace its metadata or apply a size delta per shared reference.
             if (
@@ -163,13 +181,13 @@ def reconcile_result_files(results, *, root=None, observed=None, complete=False,
                 .filter(pk=result.pk, modified_at=result.modified_at)
                 .update(
                     output_files=files,
-                    output_size=manifest.total_size,
-                    output_mimetypes=",".join(manifest.mimetypes),
+                    output_size=size,
+                    output_mimetypes=mimes,
                     modified_at=timezone.now(),
                 )
             ):
                 raise OSError(f"ArchiveResult {result.pk} changed during file reconciliation")
-            result.output_size = manifest.total_size
+            result.output_size = size
             changed = True
     return changed
 
