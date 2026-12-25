@@ -97,6 +97,14 @@ if (( EUID == 0 )); then
 
     export TARGET_UID="$(id -u "$ARCHIVEBOX_USER")"
     export TARGET_GID="$(id -g "$ARCHIVEBOX_USER")"
+
+    # --init-groups discards Docker's group_add, including the host's render
+    # group. Keep explicitly supplied groups without inheriting root's GID.
+    runtime_groups="$(id -G "$ARCHIVEBOX_USER")"
+    for gid in "${GROUPS[@]}"; do
+        if [[ "$gid" != 0 ]]; then runtime_groups+=" $gid"; fi
+    done
+    as_archivebox=(setpriv --reuid="$ARCHIVEBOX_USER" --regid="$ARCHIVEBOX_USER" --groups="${runtime_groups// /,}")
 else
     export TARGET_UID="$(id -u)"
     export TARGET_GID="$(id -g)"
@@ -104,7 +112,7 @@ fi
 
 run_as_archivebox() {
     if (( EUID == 0 )); then
-        setpriv --reuid="$ARCHIVEBOX_USER" --regid="$ARCHIVEBOX_USER" --init-groups "$@"
+        "${as_archivebox[@]}" "$@"
     else
         "$@"
     fi
@@ -431,7 +439,7 @@ if [[ "$1" == /* || "$1" == "bash" || "$1" == "sh" || "$1" == "echo" || "$1" == 
     #      "docker run archivebox /bin/bash -c '...'"
     #      "docker run archivebox cat /VERSION.txt"
     if (( EUID == 0 )); then
-        exec setpriv --reuid="$ARCHIVEBOX_USER" --regid="$ARCHIVEBOX_USER" --init-groups /bin/bash -c "exec $(printf ' %q' "$@")"
+        exec "${as_archivebox[@]}" /bin/bash -c "exec $(printf ' %q' "$@")"
     else
         exec /bin/bash -c "exec $(printf ' %q' "$@")"
     fi
@@ -445,7 +453,7 @@ else
     #      "docker run archivebox manage createsupseruser"
     #      "docker run archivebox server 0.0.0.0:5797"
     if (( EUID == 0 )); then
-        exec setpriv --reuid="$ARCHIVEBOX_USER" --regid="$ARCHIVEBOX_USER" --init-groups "$ARCHIVEBOX_BIN_PATH" "$@"
+        exec "${as_archivebox[@]}" "$ARCHIVEBOX_BIN_PATH" "$@"
     else
         exec "$ARCHIVEBOX_BIN_PATH" "$@"
     fi
