@@ -663,10 +663,11 @@ class CrawlRunner:
             # facts during cleanup. This watcher only translates DB changes.
             if self._signal_abort_requested:
                 return
-            # A crawl DELETE seals the crawl and requests deletion of its
-            # active snapshots together, before ordinary abort cleanup.
-            await self.stop_requested_snapshots()
+            # DELETE commits the crawl seal and child deletion requests together.
+            # Check the parent first so a commit between reads cannot trigger
+            # graceful abort before we stop the deleted snapshots' writers.
             cancelled = await self.crawl_is_cancelled()
+            await self.stop_requested_snapshots()
             # Ctrl+C can arrive while either database check yields. Do not
             # echo that local abort as a different execution owner's stop.
             if self._signal_abort_requested:
