@@ -1,3 +1,4 @@
+from archivebox.tests import require
 import json
 import os
 from pathlib import Path
@@ -263,16 +264,16 @@ def test_persona_browser_state_controls_in_real_browser(initialized_archive, bro
             saved_auth = json.loads((persona_path / "auth.json").read_text())
             assert saved_auth["origins"][0] == AUTH["origins"][0]
             assert saved_auth["origins"][1] == incoming_auth["origins"][0]
-            output = Path(os.environ.get("ARCHIVEBOX_UI_SCREENSHOT_DIR", root / "screenshots"))
+            output = Path(require(os.environ.get("ARCHIVEBOX_UI_SCREENSHOT_DIR", root / "screenshots")))
             output.mkdir(parents=True, exist_ok=True)
             state.locator(".persona-extension-setup summary").click()
             page.screenshot(path=str(output / "persona-browser-state.png"), full_page=True)
             profile = playwright.chromium.launch_persistent_context(str(persona_path / "chrome_profile"), **profile_launch)
-            imported = {(cookie["domain"], cookie["name"]): cookie for cookie in profile.cookies()}
-            assert imported[(".example.com", "session")]["value"] == "pasted-secret"
-            assert imported[(".example.com", "session")]["sameSite"] == "Strict"
-            assert imported[("example.com", "browser-session")]["value"] == "profile-secret"
-            assert imported[(local_domain, "local")]["value"] == "updated-local-secret"
+            imported = {(require(cookie.get("domain")), require(cookie.get("name"))): cookie for cookie in profile.cookies()}
+            assert require(imported[(".example.com", "session")].get("value")) == "pasted-secret"
+            assert require(imported[(".example.com", "session")].get("sameSite")) == "Strict"
+            assert require(imported[("example.com", "browser-session")].get("value")) == "profile-secret"
+            assert require(imported[(local_domain, "local")].get("value")) == "updated-local-secret"
             stored_page = profile.new_page()
             stored_page.goto(origin)
             assert stored_page.evaluate('localStorage.getItem("keep")') == "profile-only-secret"
@@ -292,8 +293,8 @@ def test_persona_browser_state_controls_in_real_browser(initialized_archive, bro
             assert local_domain not in (persona_path / "cookies.txt").read_text()
             assert COOKIE_B.strip() in (persona_path / "cookies.txt").read_text()
             profile = playwright.chromium.launch_persistent_context(str(persona_path / "chrome_profile"), **profile_launch)
-            assert all(cookie["domain"].lstrip(".") != local_domain for cookie in profile.cookies())
-            assert any(cookie["value"] == "profile-secret" for cookie in profile.cookies())
+            assert all(require(cookie.get("domain")).lstrip(".") != local_domain for cookie in profile.cookies())
+            assert any(require(cookie.get("value")) == "profile-secret" for cookie in profile.cookies())
             stored_page = profile.new_page()
             stored_page.goto(origin)
             assert stored_page.evaluate("localStorage.length") == 0
@@ -305,7 +306,7 @@ def test_persona_browser_state_controls_in_real_browser(initialized_archive, bro
             expect(state.locator("[data-state-status]")).to_have_text("Saved. Chrome sync unavailable.")
             assert "saved-while-locked" in (persona_path / "cookies.txt").read_text()
             assert json.loads((persona_path / "auth.json").read_text()) == remaining
-            assert any(cookie["value"] == "profile-secret" for cookie in profile.cookies())
+            assert any(require(cookie.get("value")) == "profile-secret" for cookie in profile.cookies())
             profile.close()
             browser.close()
     finally:

@@ -1,5 +1,6 @@
 """Metadata download bodies use bounded file streams and release ownership on disconnect."""
 
+from archivebox.tests import require
 import asyncio
 import os
 import stat
@@ -185,7 +186,8 @@ def test_public_rss_spool_matches_django_bytes_and_channel_date(client, crawl, d
     assert "Content-Disposition" not in response
     body = response.getvalue()
     channel = ElementTree.fromstring(body).find("./channel")
-    build_date = parsedate_to_datetime(channel.findtext("lastBuildDate"))
+    assert channel is not None
+    build_date = parsedate_to_datetime(require(channel.findtext("lastBuildDate")))
     rows = [] if empty else [second, first]
     reference = _snapshots_rss_response(response.wsgi_request, snapshots=rows).content
     assert [item.findtext("guid") for item in channel.findall("item")] == [str(row.pk) for row in rows]
@@ -198,8 +200,12 @@ def test_public_rss_spool_matches_django_bytes_and_channel_date(client, crawl, d
     if empty:
         assert started <= build_date <= datetime.now(UTC)
         # Match the exact dynamic RFC 2822 date if the two real renders cross a second boundary.
-        date = ElementTree.fromstring(reference).findtext("./channel/lastBuildDate").encode()
-        reference = reference.replace(b"<lastBuildDate>" + date, b"<lastBuildDate>" + channel.findtext("lastBuildDate").encode(), 1)
+        date = require(ElementTree.fromstring(reference).findtext("./channel/lastBuildDate")).encode()
+        reference = reference.replace(
+            b"<lastBuildDate>" + date,
+            b"<lastBuildDate>" + require(channel.findtext("lastBuildDate")).encode(),
+            1,
+        )
     else:
         assert build_date == latest
         assert b"&lt;p&gt; &amp; berries" in body

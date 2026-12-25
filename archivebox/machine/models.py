@@ -518,6 +518,7 @@ class NetworkInterface(ModelWithHealthStats):
                 # every later crawl blocks on public IP detection again.
                 if stale or len(updates) > 1:
                     _CURRENT_INTERFACE.save(update_fields=updates)
+        assert _CURRENT_INTERFACE is not None
         return _CURRENT_INTERFACE
 
 
@@ -1295,7 +1296,8 @@ class Process(ModelWithDeleteAfter, models.Model):
     parent_id: uuid.UUID | None
     binary_id: uuid.UUID | None
     iface_id: uuid.UUID | None
-    children: models.Manager[Process]
+    export_report: dict
+    children: models.QuerySet[Process]
     archiveresult: ArchiveResult
 
     delete_after_final_statuses = (StatusChoices.EXITED,)
@@ -1674,7 +1676,7 @@ class Process(ModelWithDeleteAfter, models.Model):
                     if existing.iface_id != (iface.pk if iface else None):
                         existing.iface = iface
                         existing.save(update_fields=["iface", "modified_at"])
-                    _CURRENT_PROCESS.ensure_log_files()
+                    existing.ensure_log_files()
                     return existing
 
         # No valid existing record - create new one
@@ -1709,6 +1711,7 @@ class Process(ModelWithDeleteAfter, models.Model):
             status=cls.StatusChoices.RUNNING,
             iface=iface,
         )
+        assert _CURRENT_PROCESS is not None
         _CURRENT_PROCESS.ensure_log_files()
         return _CURRENT_PROCESS
 

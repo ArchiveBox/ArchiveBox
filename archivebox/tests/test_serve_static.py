@@ -1,3 +1,7 @@
+from archivebox.tests import streaming_content
+from inspect import unwrap
+from typing import cast
+from django.http import StreamingHttpResponse
 from pathlib import Path
 
 import pytest
@@ -42,7 +46,7 @@ def test_replay_opens_legacy_output_without_existence_preflights(snapshot, hyphe
     try:
         response = Client().get(url.path + "?raw=1", HTTP_HOST=url.netloc, HTTP_RANGE="bytes=0-7")
         assert response.status_code == 206
-        assert b"".join(response.streaming_content) == b"captured"
+        assert b"".join(streaming_content(response)) == b"captured"
         response.close()
     finally:
         sys.monitoring.set_events(tool_id, 0)
@@ -73,7 +77,7 @@ def test_missing_replay_asset_stays_in_its_capture_directory(snapshot, folder):
     attempts = []
 
     def observe(frame, event, arg):
-        if event == "call" and frame.f_code is _open_archive_path.__wrapped__.__code__:
+        if event == "call" and frame.f_code is unwrap(_open_archive_path).__code__:
             attempts.append(Path(frame.f_locals["document_root"]) / frame.f_locals["rel_path"])
 
     client = Client()
@@ -88,7 +92,7 @@ def test_missing_replay_asset_stays_in_its_capture_directory(snapshot, folder):
     asset.write_bytes(b"window.loaded = true;")
     response = client.get(url.path + "?raw=1", HTTP_HOST=url.netloc, HTTP_RANGE="bytes=0-5")
     assert response.status_code == 206
-    assert b"".join(response.streaming_content) == b"window"
+    assert b"".join(streaming_content(response)) == b"window"
     response.close()
 
 
@@ -129,7 +133,7 @@ def test_replay_searches_the_same_timestamp_directory_only_once(snapshot, fs_ver
             url = urlsplit(build_snapshot_url(str(snapshot.id), path))
             response = client.get(url.path + "?raw=1", HTTP_HOST=url.netloc, HTTP_RANGE="bytes=0-7")
             assert response.status_code == 206
-            assert b"".join(response.streaming_content) == b"recorded"
+            assert b"".join(streaming_content(response)) == b"recorded"
             response.close()
     finally:
         sys.monitoring.set_events(tool_id, 0)
@@ -237,7 +241,7 @@ def test_original_resource_alias_preserves_snapshot_containment(snapshot, tmp_pa
     try:
         if target_kind == "captured":
             assert response.status_code == (206 if byte_range else 200)
-            body = b"".join(response.streaming_content) if response.streaming else response.content
+            body = b"".join(streaming_content(response)) if response.streaming else response.content
             assert body == (content[:6] if byte_range else content)
         else:
             assert response.status_code == 404
@@ -432,17 +436,21 @@ def test_directory_index_resolves_shared_output_with_request_owned_open(tmp_path
     alias.symlink_to("note.txt")
     observed = []
     request = RequestFactory().get("/?files=1")
-    request.archivebox_replay_preheader_deadline = True
+    setattr(request, "archivebox_replay_preheader_deadline", True)
 
     def open_file(path, flags, operation):
         observed.append((path, operation.phase))
         return os.open(path, flags)
 
-    request.scope = {
-        REPLAY_OPEN_FILES: open_file,
-        REPLAY_PREHEADER_CANCELLED: lambda: False,
-        REPLAY_PREHEADER_OPERATION: [None],
-    }
+    setattr(
+        request,
+        "scope",
+        {
+            REPLAY_OPEN_FILES: open_file,
+            REPLAY_PREHEADER_CANCELLED: lambda: False,
+            REPLAY_PREHEADER_OPERATION: [None],
+        },
+    )
     monkeypatch.setattr(serve_static, "is_fuse_path", lambda path: path == alias)
     response = serve_static._render_directory_index(request, "", root, root)
 
@@ -469,7 +477,7 @@ def test_replay_preserves_in_snapshot_symlinks(tmp_path, path, byte_range):
         document_root=document_root,
     )
     assert response.status_code == (206 if byte_range else 200)
-    assert b"".join(response.streaming_content) == (content[2:6] if byte_range else content)
+    assert b"".join(streaming_content(response)) == (content[2:6] if byte_range else content)
     response.close()
 
 
@@ -495,8 +503,8 @@ def test_replay_root_alias_resolves_with_the_active_operation(tmp_path, cancel_r
     cancelled = Event()
     workers = ReplayOpenWorkers()
     request = AsyncRequestFactory().head("/capture.txt?raw=1", headers={"Range": "bytes=0-4"})
-    request.archivebox_replay_preheader_deadline = True
-    request.scope.update(
+    setattr(request, "archivebox_replay_preheader_deadline", True)
+    getattr(request, "scope").update(
         {
             REPLAY_PREHEADER_OPERATION: [None],
             REPLAY_PREHEADER_CANCELLED: cancelled.is_set,
@@ -556,8 +564,11 @@ def test_generated_archive_preview_is_not_validated_by_source_file(tmp_path, val
         "etag": {"HTTP_IF_NONE_MATCH": f'"{digest}"'},
         "modified": {"HTTP_IF_MODIFIED_SINCE": http_date(output.stat().st_mtime)},
     }[validator]
-    request = RequestFactory().get(f"/{output.name}?preview=1", **headers)
-    request.archivebox_snapshot_url = "https://example.com/"
+    request = RequestFactory().get(
+        f"/{output.name}?preview=1",
+        headers={key.removeprefix("HTTP_").replace("_", "-"): value for key, value in headers.items()},
+    )
+    setattr(request, "archivebox_snapshot_url", "https://example.com/")
     response = serve_static_with_byterange_support(request, output.name, document_root=tmp_path)
     # A deployment can change the generated viewer without touching its archive.
     assert response.status_code == 200
@@ -566,7 +577,10 @@ def test_generated_archive_preview_is_not_validated_by_source_file(tmp_path, val
     assert "ETag" not in response
 
     raw = serve_static_with_byterange_support(
-        RequestFactory().get(f"/{output.name}?raw=1", **headers),
+        RequestFactory().get(
+            f"/{output.name}?raw=1",
+            headers={key.removeprefix("HTTP_").replace("_", "-"): value for key, value in headers.items()},
+        ),
         output.name,
         document_root=tmp_path,
     )
@@ -593,13 +607,16 @@ def test_favicons_allow_long_lived_shared_caching(tmp_path, validator, filename)
         "etag": {"HTTP_IF_NONE_MATCH": f'"{digest}"'},
         "modified": {"HTTP_IF_MODIFIED_SINCE": http_date(output.stat().st_mtime)},
     }.get(validator, {})
-    request = RequestFactory().get(f"/favicon/{filename}", **headers)
-    request.archivebox_cache_policy = "private"
+    request = RequestFactory().get(
+        f"/favicon/{filename}",
+        headers={key.removeprefix("HTTP_").replace("_", "-"): value for key, value in headers.items()},
+    )
+    setattr(request, "archivebox_cache_policy", "private")
     response = serve_static_with_byterange_support(request, f"favicon/{filename}", document_root=tmp_path, is_archive_replay=True)
     assert response.status_code == (304 if validator in ("etag", "modified") else 206 if validator == "range" else 200)
     assert response["Cache-Control"] == "public, max-age=31536000, s-maxage=31536000, immutable"
     if response.streaming:
-        assert b"".join(response.streaming_content) == (content[:4] if validator == "range" else content)
+        assert b"".join(streaming_content(response)) == (content[:4] if validator == "range" else content)
 
 
 @pytest.mark.django_db(transaction=True)
@@ -658,7 +675,7 @@ def test_favicon_cache_policy_survives_replay_and_middleware(snapshot, admin_use
 
     response = client.get(url.path, HTTP_HOST=url.netloc)
     assert response.status_code == 200
-    assert b"".join(response.streaming_content) == content
+    assert b"".join(streaming_content(response)) == content
     expected = "public, max-age=31536000, s-maxage=31536000, immutable"
     assert response["Cache-Control"] == expected
     assert not {"cookie", "authorization"} & {v.strip().lower() for v in response.get("Vary", "").split(",")}
@@ -667,7 +684,11 @@ def test_favicon_cache_policy_survives_replay_and_middleware(snapshot, admin_use
         ({"HTTP_IF_MODIFIED_SINCE": response["Last-Modified"]}, 304),
         ({"HTTP_IF_NONE_MATCH": response["ETag"]}, 304),
     ]:
-        cached = client.get(url.path, HTTP_HOST=url.netloc, **headers)
+        cached = client.get(
+            url.path,
+            HTTP_HOST=url.netloc,
+            headers={key.removeprefix("HTTP_").replace("_", "-"): value for key, value in headers.items()},
+        )
         assert cached.status_code == status
         assert cached["Cache-Control"] == expected
         cached.close()
@@ -680,7 +701,7 @@ def test_favicon_cache_policy_survives_replay_and_middleware(snapshot, admin_use
 def test_generated_favicon_preview_retains_private_cache_policy(tmp_path):
     (tmp_path / "favicon.png").write_bytes(b"\x89PNG\r\n\x1a\n")
     request = RequestFactory().get("/favicon.png?preview=1")
-    request.archivebox_cache_policy = "private"
+    setattr(request, "archivebox_cache_policy", "private")
     response = serve_static_with_byterange_support(request, "favicon.png", document_root=tmp_path)
     assert response.status_code == 200
     assert response["Content-Type"].startswith("text/html")
@@ -694,7 +715,7 @@ def test_svg_favicon_saved_with_ico_extension_uses_svg_content_type(tmp_path):
     response = serve_static_with_byterange_support(request, "favicon.ico", document_root=tmp_path, is_archive_replay=True)
     assert response.status_code == 200
     assert response["Content-Type"] == "image/svg+xml; charset=utf-8"
-    assert b"".join(response.streaming_content) == content
+    assert b"".join(streaming_content(response)) == content
 
 
 @pytest.mark.parametrize("filename", ["output.log", "hook.sh", "index.jsonl", "index.JSONL"])
@@ -702,14 +723,14 @@ def test_svg_favicon_saved_with_ico_extension_uses_svg_content_type(tmp_path):
 def test_logs_shell_scripts_and_jsonl_are_served_as_plain_text(tmp_path: Path, filename: str, byte_range: str | None):
     content = b"# Heading\n\n- item\n- another item\n\n&lt;literal&gt;\n"
     (tmp_path / filename).write_bytes(content)
-    request = RequestFactory().get(f"/{filename}", **({"HTTP_RANGE": byte_range} if byte_range else {}))
+    request = RequestFactory().get(f"/{filename}", headers={"Range": byte_range} if byte_range else {})
 
     response = serve_static_with_byterange_support(request, filename, document_root=tmp_path)
 
     assert response.status_code == (206 if byte_range else 200)
     assert response["Content-Type"] == "text/plain; charset=utf-8"
     assert response["Content-Disposition"] == f'inline; filename="{filename}"'
-    assert b"".join(response.streaming_content) == (content[2:6] if byte_range else content)
+    assert b"".join(streaming_content(response)) == (content[2:6] if byte_range else content)
 
 
 @pytest.mark.parametrize("filename", ["output.description", "output.DESCRIPTION"])
@@ -717,13 +738,13 @@ def test_logs_shell_scripts_and_jsonl_are_served_as_plain_text(tmp_path: Path, f
 def test_description_file_is_served_as_plain_text(tmp_path: Path, filename: str, byte_range: str | None):
     content = b"Title: Test Page\nAuthor: ArchiveBox\n"
     (tmp_path / filename).write_bytes(content)
-    request = RequestFactory().get(f"/{filename}", **({"HTTP_RANGE": byte_range} if byte_range else {}))
+    request = RequestFactory().get(f"/{filename}", headers={"Range": byte_range} if byte_range else {})
 
     response = serve_static_with_byterange_support(request, filename, document_root=tmp_path)
 
     assert response.status_code == (206 if byte_range else 200)
     assert response["Content-Type"] == "text/plain; charset=utf-8"
-    assert b"".join(response.streaming_content) == (content[2:6] if byte_range else content)
+    assert b"".join(streaming_content(response)) == (content[2:6] if byte_range else content)
 
 
 @pytest.mark.parametrize("filename,query", [("document.html", "?raw=1"), ("payload.bin", "")])
@@ -754,13 +775,23 @@ def test_head_file_headers_do_not_open_payload(tmp_path: Path, filename: str, qu
     sys.addaudithook(observe_open)
     try:
         phase = "head"
-        request = RequestFactory().head(f"/{filename}{query}", **headers)
-        request.scope = {"type": "http"}
+        request = RequestFactory().head(
+            f"/{filename}{query}",
+            headers={key.removeprefix("HTTP_").replace("_", "-"): value for key, value in headers.items()},
+        )
+        setattr(request, "scope", {"type": "http"})
         head = serve_static_with_byterange_support(request, filename, document_root=tmp_path)
         head.close()
         phase = "get"
-        get = serve_static_with_byterange_support(RequestFactory().get(f"/{filename}{query}", **headers), filename, document_root=tmp_path)
-        assert b"".join(get.streaming_content) == (content[2:6] if byte_range else content)
+        get = serve_static_with_byterange_support(
+            RequestFactory().get(
+                f"/{filename}{query}",
+                headers={key.removeprefix("HTTP_").replace("_", "-"): value for key, value in headers.items()},
+            ),
+            filename,
+            document_root=tmp_path,
+        )
+        assert b"".join(streaming_content(get)) == (content[2:6] if byte_range else content)
         get.close()
     finally:
         phase = ""
@@ -787,7 +818,7 @@ def test_archive_file_response_uses_async_iterator_under_asgi(tmp_path: Path):
     output.write_bytes(b"0123456789")
 
     request = RequestFactory().get("/screenshot/output.png", HTTP_RANGE="bytes=2-5")
-    request.scope = {"type": "http"}
+    setattr(request, "scope", {"type": "http"})
 
     response = serve_static_with_byterange_support(
         request,
@@ -795,7 +826,7 @@ def test_archive_file_response_uses_async_iterator_under_asgi(tmp_path: Path):
         document_root=tmp_path,
     )
 
-    assert response.is_async is True
+    assert cast(StreamingHttpResponse, response).is_async is True
     assert response.status_code == 206
     assert response["Content-Range"] == "bytes 2-5/10"
     assert response["Content-Length"] == "4"
@@ -852,11 +883,15 @@ def test_directory_preview_requests_content_fit_without_changing_saved_html(tmp_
     assert b"fitContent: true" in directory.content
 
     request = factory.get("/singlefile.html?preview=1")
-    request.archivebox_snapshot_url = "https://example.com/"
-    request.archivebox_config = get_config(
-        overrides={"SERVER_SECURITY_MODE": "safe-subdomains-fullreplay"},
-        include_machine=False,
-        resolve_plugins=False,
+    setattr(request, "archivebox_snapshot_url", "https://example.com/")
+    setattr(
+        request,
+        "archivebox_config",
+        get_config(
+            overrides={"SERVER_SECURITY_MODE": "safe-subdomains-fullreplay"},
+            include_machine=False,
+            resolve_plugins=False,
+        ),
     )
     saved_html = serve_static_with_byterange_support(request, "singlefile.html", document_root=tmp_path)
     assert saved_html.status_code == 200
@@ -915,7 +950,7 @@ def test_extensionless_file_preview_and_range_use_the_same_saved_bytes(tmp_path)
     request = RequestFactory().get("/LICENSE?preview=1&raw=1", HTTP_RANGE="bytes=0-5")
     response = serve_static_with_byterange_support(request, source.name, document_root=tmp_path)
     assert response.status_code == 206
-    assert b"".join(response.streaming_content) == original[:6]
+    assert b"".join(streaming_content(response)) == original[:6]
 
 
 @pytest.mark.parametrize("byte_range", [None, "bytes=2-25"])
@@ -923,13 +958,13 @@ def test_raw_text_file_preserves_markdown_bytes(tmp_path: Path, byte_range: str 
     source = Path(__file__).resolve().parents[2] / "README.md"
     content = source.read_bytes()
     (tmp_path / "article.txt").write_bytes(content)
-    request = RequestFactory().get("/article.txt?raw=1", **({"HTTP_RANGE": byte_range} if byte_range else {}))
+    request = RequestFactory().get("/article.txt?raw=1", headers={"Range": byte_range} if byte_range else {})
 
     response = serve_static_with_byterange_support(request, "article.txt", document_root=tmp_path)
 
     assert response.status_code == (206 if byte_range else 200)
     assert response["Content-Type"] == "text/plain; charset=utf-8"
-    assert b"".join(response.streaming_content) == (content[2:26] if byte_range else content)
+    assert b"".join(streaming_content(response)) == (content[2:26] if byte_range else content)
 
 
 def test_explicit_raw_download_streams_original_file_as_attachment(tmp_path: Path):
@@ -947,7 +982,7 @@ def test_explicit_raw_download_streams_original_file_as_attachment(tmp_path: Pat
             assert response.get("Content-Disposition") == 'attachment; filename="Track 01.wav"'
         else:
             assert not response.get("Content-Disposition", "").startswith("attachment")
-        assert b"".join(response.streaming_content) == path.read_bytes()
+        assert b"".join(streaming_content(response)) == path.read_bytes()
 
 
 def test_markdown_file_renders_short_document_and_keeps_raw_source(tmp_path: Path):
@@ -967,7 +1002,7 @@ def test_markdown_file_renders_short_document_and_keeps_raw_source(tmp_path: Pat
         "README.md",
         document_root=tmp_path,
     )
-    assert b"".join(raw.streaming_content).decode() == source
+    assert b"".join(streaming_content(raw)).decode() == source
 
 
 def test_markdown_repository_tables_and_code_render(tmp_path: Path):
@@ -996,7 +1031,7 @@ def test_complete_html_is_not_reinterpreted_as_markdown(tmp_path: Path, closing_
     output.write_text(source)
     response = serve_static_with_byterange_support(RequestFactory().get("/page.html"), "page.html", document_root=tmp_path)
     assert response.status_code == 200
-    body = b"".join(response.streaming_content) if response.streaming else response.content
+    body = b"".join(streaming_content(response)) if response.streaming else response.content
     assert body == source.encode()
     assert output.read_text() == source
 
@@ -1063,7 +1098,7 @@ def test_zip_preview_is_generic_and_raw_range_stays_seekable(tmp_path):
     assert b"downloads.json" not in preview.content
     raw = serve_static_with_byterange_support(factory.get(f"/{path}?raw=1", HTTP_RANGE="bytes=0-3"), path, document_root=tmp_path)
     assert raw.status_code == 206
-    assert b"".join(raw.streaming_content) == b"PK\x03\x04"
+    assert b"".join(streaming_content(raw)) == b"PK\x03\x04"
     listing = serve_static_with_byterange_support(
         factory.get("/arbitrary-plugin/nested/?files=1"),
         "arbitrary-plugin/nested/",
@@ -1115,7 +1150,7 @@ def test_directory_zip_excludes_symlinks_outside_export_root(tmp_path: Path):
         is_archive_replay=True,
     )
     assert response.status_code == 200
-    with zipfile.ZipFile(io.BytesIO(b"".join(response.streaming_content))) as archive:
+    with zipfile.ZipFile(io.BytesIO(b"".join(streaming_content(response)))) as archive:
         assert set(archive.namelist()) == {"export/note.txt", "export/alias.txt"}
         assert archive.read("export/note.txt") == b"inside"
         assert archive.read("export/alias.txt") == b"inside"
@@ -1152,7 +1187,7 @@ def test_directory_zip_resolves_ancestors_per_directory_not_per_file(tmp_path):
     sys.monitoring.register_callback(tool_id, sys.monitoring.events.CALL, observe)
     sys.monitoring.set_events(tool_id, sys.monitoring.events.CALL)
     try:
-        body = b"".join(response.streaming_content)
+        body = b"".join(streaming_content(response))
     finally:
         response.close()
         sys.monitoring.set_events(tool_id, 0)
@@ -1272,7 +1307,7 @@ def test_directory_index_reads_each_entry_metadata_once(tmp_path, relative):
         if callee is os.open and arg0 == listing:
             opened_paths.append(arg0)
         if callee in (os.stat, os.lstat):
-            path = Path(arg0) if isinstance(arg0, (str, bytes, os.PathLike)) else None
+            path = Path(os.fsdecode(arg0)) if isinstance(arg0, (str, bytes, os.PathLike)) else None
         elif code is scan_directory_entries.__code__ and callee is os.DirEntry.stat:
             path = listing / arg0.name
         else:
@@ -1458,7 +1493,7 @@ def test_directory_zip_head_keeps_headers_without_generating_zip(tmp_path, use_a
     head = serve(request_factory.head("/?download=zip"))
     get = serve(request_factory.get("/?download=zip"))
     assert head.status_code == get.status_code == 200
-    assert head.is_async == get.is_async == use_asgi
+    assert cast(StreamingHttpResponse, head).is_async == cast(StreamingHttpResponse, get).is_async == use_asgi
     assert dict(head.headers) == dict(get.headers)
     assert head.headers["Content-Disposition"] == 'attachment; filename="download.zip"'
     assert "Content-Length" not in head.headers

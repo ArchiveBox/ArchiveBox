@@ -1082,6 +1082,8 @@ def test_source_scan_rechecks_edits_and_missing_remote_versions(snapshot, bucket
             source.write(b"#")
         os.utime(local, ns=(info.st_atime_ns, info.st_mtime_ns))
         current = sync_sources(previous)
+        assert current is not None
+        assert previous is not None
         assert current[local.name] != previous[local.name]
         assert len(list((bucket / "sources").glob(f"*/{local.name}"))) == 2
         assert original.read_bytes() == restored
@@ -1680,7 +1682,9 @@ def test_layout_migration_preserves_published_manifest(snapshot, bucket, setting
     snapshot.fs_version = "0.9.0"
     snapshot.save(update_fields=["fs_version"])
     assert snapshot.seal()
-    root, dashed, _ = snapshot_roots(snapshot)
+    roots = snapshot_roots(snapshot)
+    assert len(roots) == 3
+    root, dashed, _ = roots
     original = (json.dumps(snapshot.to_json()) + "\n").encode()
     for directory in (dashed, bucket / root.relative_to(CONSTANTS.ARCHIVE_DIR)):
         directory.mkdir(parents=True, exist_ok=True)

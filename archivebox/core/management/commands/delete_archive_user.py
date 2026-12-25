@@ -1,5 +1,7 @@
 """Delete a user and its saved archive data from the maintenance worker."""
 
+from django.db.models import QuerySet, Model
+from typing import cast, TYPE_CHECKING
 import sys
 from uuid import UUID
 
@@ -12,7 +14,7 @@ from django.db.models.deletion import Collector, ProtectedError
 from django.http import HttpRequest
 from django.utils import timezone
 
-from archivebox.base_models.models import ModelWithOutputDir
+from archivebox.base_models.models import ModelWithOutputDir, PagedQuerySet
 from archivebox.config import CONSTANTS
 from archivebox.core.models import Snapshot
 from archivebox.crawls.models import Crawl
@@ -23,20 +25,25 @@ from archivebox.workers.archive_jobs import DELETE_COMMAND, DELETE_WORKER_TYPE
 from archivebox.workers.models import RETRY_AT_MAX
 
 
+if TYPE_CHECKING:
+    from django.utils.datastructures import _IndexableCollection
+
+
 def delete_archive_user(user_id: int, actor_id: int, admin_site: AdminSite) -> None:
     users = get_user_model()
     using = router.db_for_write(users)
     if connections[using].in_atomic_block:
         raise CommandError("Account filesystem deletion must run outside a database transaction.")
     request = HttpRequest()
-    request.user = users.objects.using(using).filter(pk=actor_id, is_active=True, is_staff=True).first()
-    if request.user is None:
+    actor = users.objects.using(using).filter(pk=actor_id, is_active=True, is_staff=True).first()
+    if actor is None:
         raise PermissionDenied("The user who queued deletion is no longer an active administrator.")
+    request.user = actor
     user = users.objects.using(using).filter(pk=user_id).first()
     if user is None:
         raise CommandError("The selected user no longer exists.")
     collector = Collector(using=using, origin=user)
-    collector.collect([user])
+    collector.collect(cast("_IndexableCollection[Model | None]", [user]))
 
     for model, instance in collector.instances_with_model():
         if admin_site.is_registered(model) and not admin_site.get_model_admin(model).has_delete_permission(request, instance):
@@ -53,7 +60,7 @@ def delete_archive_user(user_id: int, actor_id: int, admin_site: AdminSite) -> N
     for path in paths:
         owner = archive_path_owner(CONSTANTS.USERS_DIR, path)
         resolved_owner = archive_path_owner(CONSTANTS.USERS_DIR, path.parent.resolve() / path.name)
-        if owner != resolved_owner or (owner is not None and owner != user.username):
+        if owner != resolved_owner or (owner is not None and owner != user.get_username()):
             raise CommandError("Account archive output resolves outside the selected user's directory.")
 
     # Stop capture admission without enqueuing a second cleanup for these
@@ -72,24 +79,24 @@ def delete_archive_user(user_id: int, actor_id: int, admin_site: AdminSite) -> N
         archiveresult__snapshot__crawl__created_by_id=user.pk,
         status=Process.StatusChoices.RUNNING,
     )
-    for writer in writers.paged_iterator(chunk_size=100):
+    for writer in cast(PagedQuerySet, writers).paged_iterator(chunk_size=100):
         writer.kill_tree()
         if writer.is_running:
             raise OSError(f"Archive output writer is still running: {writer.pk}")
     ModelWithOutputDir.delete_output_paths(paths)
-    user._output_files_deleted = True
+    setattr(user, "_output_files_deleted", True)
     # The collector's signals read before its first SQL write. Reserve the
     # SQLite writer after filesystem work, never while waiting for storage.
     with sqlite_immediate_transaction_mode(using), transaction.atomic(using=using):
         # A new LogEntry for self-deletion would reference the very user
         # whose existing audit rows the collector has already collected.
         if actor_id != user_id:
-            admin_site.get_model_admin(users).log_deletions(request, [user])
+            admin_site.get_model_admin(users).log_deletions(request, cast(QuerySet, [user]))
         collector.delete()
 
 
 class Command(BaseCommand):
-    help = __doc__
+    help = __doc__ or ""
 
     def add_arguments(self, parser):
         parser.add_argument("user_id", type=int)

@@ -1,5 +1,6 @@
 __package__ = "archivebox.core"
 
+from typing import cast, TYPE_CHECKING, Any
 from copy import copy
 from dataclasses import replace
 from functools import partial
@@ -14,7 +15,7 @@ from django.contrib.admin.utils import unquote
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import DatabaseError, OperationalError, connection, router, transaction
 from django.http import HttpRequest, HttpResponseNotAllowed, HttpResponseRedirect, JsonResponse, QueryDict
-from django.db.models import CharField
+from django.db.models import CharField, Field, QuerySet
 from django.db.models.functions import Cast
 from django.urls import path, reverse
 from django.utils.html import format_html
@@ -29,6 +30,11 @@ from archivebox.core.widgets import TagEditorWidget
 from archivebox.core.tag_util import add_snapshot_counts, annotate_tag_snapshot_counts, build_tag_card, get_matching_tags, rename_tag
 from archivebox.core.routes_util import build_snapshot_export_urls, domain_favicon_url
 from archivebox.misc.db import preview_query_budget, preview_timed_out
+
+
+if TYPE_CHECKING:
+    from archivebox.core.admin_snapshots import SnapshotAdmin
+    from django.contrib.admin.options import _FieldsetSpec
 
 
 class TagInline(admin.TabularInline):
@@ -128,7 +134,7 @@ class TagAdmin(BaseModelAdmin):
         ),
     )
 
-    class Media:
+    class Media(BaseModelAdmin.Media):
         css = {"all": ("admin-tag-rename.css",)}
         js = ("admin-tag-rename.js",)
 
@@ -161,12 +167,13 @@ class TagAdmin(BaseModelAdmin):
                 change_url,
                 tag.name,
                 tag.name,
-                Tag._meta.get_field("name").max_length,
+                cast(Field, Tag._meta.get_field("name")).max_length,
             )
 
         return tuple(name if field == "name" else field for field in fields)
 
-    def get_list_display_links(self, request, list_display):
+    def get_list_display_links(self, request, list_display) -> Any:
+        # Django supports None to disable links, but django-stubs only allows sequences.
         # The editable name column already owns its link and adjacent button.
         if any(callable(field) and field.__name__ == "name" for field in list_display):
             return None
@@ -184,7 +191,7 @@ class TagAdmin(BaseModelAdmin):
             raise PermissionDenied
 
         try:
-            name = forms.CharField(max_length=Tag._meta.get_field("name").max_length).clean(request.POST.get("name"))
+            name = forms.CharField(max_length=cast(Field, Tag._meta.get_field("name")).max_length).clean(request.POST.get("name"))
         except ValidationError as error:
             return JsonResponse({"error": " ".join(error.messages)}, status=400)
 
@@ -219,7 +226,7 @@ class TagAdmin(BaseModelAdmin):
             if tag is None:
                 if wants_json:
                     return JsonResponse({"error": "Tag not found."}, status=404)
-                return self._get_obj_does_not_exist_redirect(request, self.opts, object_id)
+                return getattr(self, "_get_obj_does_not_exist_redirect")(request, self.opts, object_id)
             if not self._can_delete_tags(request, [tag]):
                 if wants_json:
                     return JsonResponse({"error": "The tag is still in use by protected records."}, status=409)
@@ -227,7 +234,7 @@ class TagAdmin(BaseModelAdmin):
             tag_pk = tag.pk
             obj_id = tag.serializable_value(to_field or self.opts.pk.attname)
             name = str(tag)
-            self.log_deletions(request, [tag])
+            self.log_deletions(request, cast(QuerySet, [tag]))
             self.delete_model(request, tag)
 
         if wants_json:
@@ -257,17 +264,18 @@ class TagAdmin(BaseModelAdmin):
                 self.delete_queryset(request, queryset)
                 self.message_user(request, f"Deleted {count} {'tag' if count == 1 else 'tags'}.", level=messages.SUCCESS)
 
-    def get_fieldsets(self, request: HttpRequest, obj: Tag | None = None):
-        return self.fieldsets if obj else self.add_fieldsets
+    def get_fieldsets(self, request: HttpRequest, obj: Tag | None = None) -> "_FieldsetSpec":
+        return cast("_FieldsetSpec", self.fieldsets if obj else self.add_fieldsets)
 
     def get_changelist_instance(self, request):
         changelist = super().get_changelist_instance(request)
         if not changelist.is_popup and self.has_add_permission(request):
-            changelist.inline_tag_create = TagEditorWidget(
+            inline_tag_create = TagEditorWidget(
                 create_redirect=reverse("admin:core_tag_changelist"),
             ).render("tag_list_create", None)
+            setattr(changelist, "inline_tag_create", inline_tag_create)
         if not changelist.is_popup and self.has_merge_permission(request):
-            changelist.merge_max_tags = MERGE_MAX_TAGS
+            setattr(changelist, "merge_max_tags", MERGE_MAX_TAGS)
         return changelist
 
     def get_queryset(self, request):
@@ -326,6 +334,8 @@ class TagAdmin(BaseModelAdmin):
         # The merge is all-or-nothing across each selected tag. If any linked
         # Snapshot is outside this staff member's admin scope, refuse the action.
         snapshot_admin = copy(self._snapshot_admin())
+        if snapshot_admin is None:
+            raise PermissionDenied
         snapshot_request = copy(request)
         snapshot_request.GET = QueryDict()
         snapshot_scope = snapshot_admin.get_queryset(snapshot_request)
@@ -359,7 +369,7 @@ class TagAdmin(BaseModelAdmin):
         return self._redirect_to_changelist(target.name)
 
     def _snapshot_admin(self):
-        return self.admin_site._registry.get(Snapshot)
+        return cast("SnapshotAdmin | None", self.admin_site._registry.get(Snapshot))
 
     def _snapshot_actions(self, request):
         snapshot_admin = self._snapshot_admin()
@@ -376,6 +386,8 @@ class TagAdmin(BaseModelAdmin):
         if action_location != ActionLocation.CHANGE_LIST or IS_POPUP_VAR in request.GET:
             return actions
         for name, action in self._snapshot_actions(request).items():
+            if action is None:
+                continue
             actions[name] = replace(action, name=name, func=partial(TagAdmin._apply_snapshot_action, name=name))
         return actions
 
@@ -384,6 +396,8 @@ class TagAdmin(BaseModelAdmin):
         if action is None:
             raise PermissionDenied
         snapshot_admin = copy(self._snapshot_admin())
+        if snapshot_admin is None:
+            raise PermissionDenied
         snapshot_request = copy(request)
         # Tag search, pagination and ordering are not Snapshot filters.
         snapshot_request.GET = QueryDict()
@@ -482,7 +496,9 @@ class TagAdmin(BaseModelAdmin):
 
     @admin.display(description="Snapshots")
     def snapshots(self, tag: Tag):
-        snapshots = tag._visible_snapshots.select_related("crawl__created_by").order_by("-downloaded_at", "-created_at", "-pk")[:10]
+        snapshots = (
+            getattr(tag, "_visible_snapshots").select_related("crawl__created_by").order_by("-downloaded_at", "-created_at", "-pk")[:10]
+        )
         if not snapshots:
             return mark_safe(
                 f'<p style="margin:0;color:#64748b;">No snapshots use this tag yet. '

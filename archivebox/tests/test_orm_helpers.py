@@ -26,7 +26,7 @@ def _reset_thread_sensitive_default_connection() -> None:
 
     def reset_connection() -> None:
         connections["default"].close()
-        del connections._connections.default
+        del getattr(connections, "_connections").default
 
     asyncio.run(sync_to_async(reset_connection, thread_sensitive=True)())
 
@@ -56,14 +56,14 @@ def use_archivebox_db(path: str | Path = ".") -> Iterator[None]:
     original_name = connection.settings_dict["NAME"]
     original_database_name = connections.databases["default"]["NAME"]
     original_setting_name = settings.DATABASES["default"]["NAME"]
-    original_connection = connections._connections.default
+    original_connection = getattr(connections, "_connections").default
     db_path = str(archivebox_db_path(path))
 
     connection.close()
     connection.settings_dict["NAME"] = db_path
     connections.databases["default"]["NAME"] = db_path
     settings.DATABASES["default"]["NAME"] = db_path
-    del connections._connections.default
+    del getattr(connections, "_connections").default
     try:
         yield
     finally:
@@ -71,9 +71,9 @@ def use_archivebox_db(path: str | Path = ".") -> Iterator[None]:
         connections["default"].close()
         connections.databases["default"]["NAME"] = original_database_name
         settings.DATABASES["default"]["NAME"] = original_setting_name
-        del connections._connections.default
+        del getattr(connections, "_connections").default
         original_connection.settings_dict["NAME"] = original_name
-        connections._connections.default = original_connection
+        getattr(connections, "_connections").default = original_connection
 
 
 def public_replay_snapshot(capture):

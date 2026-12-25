@@ -4,6 +4,7 @@
 # server shutdowns. Keep its SQLite writes and browser off the shared disk.
 """Exercise optional monitoring through real collection commands and Django requests."""
 
+from archivebox.tests import require
 import gzip
 import json
 import os
@@ -241,7 +242,7 @@ def test_sentry_forwarded_client_address(initialized_archive, httpserver, free_t
             for scope in resource.scope_spans:
                 for span in scope.spans:
                     if span.kind == 2:
-                        spans.append({a.key: getattr(a.value, a.value.WhichOneof("value")) for a in span.attributes})
+                        spans.append({a.key: getattr(a.value, require(a.value.WhichOneof("value"))) for a in span.attributes})
     (initialized_archive / "sentry-forwarded-spans.json").write_text(json.dumps(spans))
     logs = [item for kind, payload in items if kind == "log" for item in payload["items"]]
     failure = next(payload for kind, payload in items if kind == "event" and payload.get("logger") == "django.security.DisallowedHost")
@@ -736,7 +737,9 @@ def test_sentry_sends_logging_and_django_errors(initialized_archive, httpserver,
         assert "bundle.tracing.replay" not in response.text
         assert "replaysOnErrorSampleRate: 0" in response.text
         assert "&lt;script" not in response.text
-        browser_config = json.loads(re.search(r'<script id="sentry-config" type="application/json">(.*?)</script>', response.text).group(1))
+        browser_config = json.loads(
+            require(re.search(r'<script id="sentry-config" type="application/json">(.*?)</script>', response.text)).group(1),
+        )
         assert browser_config["release"] == installed_release
         # Continuous profiling publishes native 60-second chunks. Keep a real
         # request workload alive through that interval instead of altering SDK
@@ -888,7 +891,7 @@ for enabled in [False, True]:
             login = session.get(f"{origin}/admin/login/", timeout=10)
             assert login.status_code == 200
             assert '"user": null' in login.text
-            csrf = re.search(r'name="csrfmiddlewaretoken" value="([^"]+)"', login.text).group(1)
+            csrf = require(re.search(r'name="csrfmiddlewaretoken" value="([^"]+)"', login.text)).group(1)
             logged_in = session.post(
                 f"{origin}/admin/login/",
                 data={"csrfmiddlewaretoken": csrf, "username": "apitestadmin", "password": "testpass123", "next": "/admin/core/snapshot/"},
@@ -899,7 +902,9 @@ for enabled in [False, True]:
             assert logged_in.status_code == 302, logged_in.text
             page = session.get(f"{origin}/admin/core/snapshot/", timeout=10)
             assert page.status_code == 200, page.text
-            browser_config = json.loads(re.search(r'<script id="sentry-config" type="application/json">(.*?)</script>', page.text).group(1))
+            browser_config = json.loads(
+                require(re.search(r'<script id="sentry-config" type="application/json">(.*?)</script>', page.text)).group(1),
+            )
             assert browser_config["user"]["username"] == "apitestadmin"
             assert browser_config["user"]["email"] == "apitestadmin@example.com"
             assert browser_config["release"] == "plugin-test@1"
@@ -942,7 +947,7 @@ for enabled in [False, True]:
         if request.path.endswith("/otlp/v1/traces/"):
             batch = ExportTraceServiceRequest.FromString(data)
             for resource in batch.resource_spans:
-                resource_attributes = {a.key: getattr(a.value, a.value.WhichOneof("value")) for a in resource.resource.attributes}
+                resource_attributes = {a.key: getattr(a.value, require(a.value.WhichOneof("value"))) for a in resource.resource.attributes}
                 assert resource_attributes["service.name"] == "archivebox"
                 assert resource_attributes["deployment.environment.name"] == "plugin-test"
                 for scope in resource.scope_spans:
@@ -958,7 +963,7 @@ for enabled in [False, True]:
                                 "end_time_unix_nano": span.end_time_unix_nano,
                                 "scope": scope.scope.name,
                                 "resource": resource_attributes,
-                                "attributes": {a.key: getattr(a.value, a.value.WhichOneof("value")) for a in span.attributes},
+                                "attributes": {a.key: getattr(a.value, require(a.value.WhichOneof("value"))) for a in span.attributes},
                             },
                         )
             continue

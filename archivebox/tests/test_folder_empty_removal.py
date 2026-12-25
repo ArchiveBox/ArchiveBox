@@ -1,3 +1,4 @@
+from typing import cast, TYPE_CHECKING
 import pytest
 
 from archivebox.core.models import Folder, Snapshot
@@ -7,6 +8,10 @@ from archivebox.tests.conftest import ADMIN_TEST_HOST
 pytestmark = pytest.mark.django_db
 HOST = {"HTTP_HOST": ADMIN_TEST_HOST}
 URL = "/admin/core/folder/remove/"
+
+
+if TYPE_CHECKING:
+    from archivebox.core.admin_folders import FolderAdmin
 
 
 def state(client, folder):
@@ -162,6 +167,7 @@ def test_reference_validation_precedes_empty_removal(admin_client, populated, in
     folder = Folder.objects.create(name="Referenced target")
     rules = {"field": "folder", "lookup": "in_folder", "value": str(folder.pk)}
     dependent = Folder.objects.create(name="Saved selection", rules=rules)
+    snapshot = None
     if populated:
         crawl = Crawl.objects.create(urls="https://example.com/")
         snapshot = Snapshot.objects.create(url=crawl.urls, crawl=crawl, folder=folder, status=Snapshot.DELETING_STATE)
@@ -169,11 +175,12 @@ def test_reference_validation_precedes_empty_removal(admin_client, populated, in
     assert response.status_code == 400
     assert response.json()["error"] == "Update the rules in Saved selection before deleting this folder."
     with pytest.raises(ValidationError, match="Update the rules in Saved selection"):
-        archivebox_admin.get_model_admin(Folder).validate_empty_removal(folder)
+        cast("FolderAdmin", archivebox_admin.get_model_admin(Folder)).validate_empty_removal(folder)
     assert Folder.objects.filter(pk=folder.pk).exists()
     dependent.refresh_from_db()
     assert dependent.rules == rules
     if populated:
+        assert snapshot is not None
         snapshot.refresh_from_db()
         assert snapshot.folder_id == folder.pk
         assert snapshot.status == Snapshot.DELETING_STATE

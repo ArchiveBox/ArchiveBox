@@ -1,3 +1,4 @@
+from archivebox.tests import require
 import json
 import os
 import subprocess
@@ -48,7 +49,7 @@ def test_cpu_and_io_admission_uses_visible_cgroup_pressure():
 def test_cpu_admission_respects_process_affinity():
     admission = ResourceAdmission()
     available = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count()
-    assert 1 <= admission.snapshot_limit(100000) <= available
+    assert available is not None and 1 <= require(admission.snapshot_limit(100000)) <= available
     assert admission.snapshot_limit(1) == 1
 
 
@@ -83,6 +84,7 @@ def test_http_admission_requires_measured_pressure():
     for workers in (1, 2, 1_000_000):
         limit = admission.http_limit(workers, active=100)
         sample = admission.http_sample
+        assert sample is not None
         assert sample["cpu_capacity"] == capacity
         if sample["pressure"]:
             expected = max(2, int(capacity * 8 / workers))
@@ -141,14 +143,14 @@ def test_http_admission_prefers_valid_leaf_cpu_stalls_over_busy_host(monkeypatch
     # app starvation; observe both cumulative and current pressure.
     cpu["host"] = 100.0
     assert limit("avg10=2 total=10000") is None
-    assert admission.http_sample["cpu_utilization_percent"]["host"] == 100
+    assert require(admission.http_sample)["cpu_utilization_percent"]["host"] == 100
     assert limit("avg10=62 total=2110000") == 7
-    assert admission.http_sample["limiting_resource"] == "app CPU stalls"
+    assert require(admission.http_sample)["limiting_resource"] == "app CPU stalls"
     assert limit("avg10=62 total=2110000") is None
     # Recent wait can corroborate busy-host pressure before the rolling
     # average catches up; a low-utilization host still needs sustained stalls.
     assert limit("avg10=2 total=4210000") == 7
-    assert admission.http_sample["limiting_resource"].startswith("host CPU utilization")
+    assert require(admission.http_sample)["limiting_resource"].startswith("host CPU utilization")
     cpu["host"] = 10.0
     assert limit("avg10=2 total=6310000") is None
     cpu["host"] = 100.0
@@ -158,28 +160,28 @@ def test_http_admission_prefers_valid_leaf_cpu_stalls_over_busy_host(monkeypatch
     # PSI showing no CPU waits.
     cpu["worker"] = 95.0
     assert limit("avg10=2 total=6310000") == 7
-    assert admission.http_sample["limiting_resource"].startswith("worker CPU utilization")
+    assert require(admission.http_sample)["limiting_resource"].startswith("worker CPU utilization")
     cpu["worker"], cpu[str(leaf)] = 2.0, 96.0
     assert limit("avg10=2 total=6310000") == 7
-    assert admission.http_sample["limiting_resource"].startswith("CPU quota CPU utilization")
+    assert require(admission.http_sample)["limiting_resource"].startswith("CPU quota CPU utilization")
     cpu[str(leaf)] = 60.0
     (leaf / "cpu.stat").write_text("usage_usec 42\nnr_throttled 18\n")
     assert limit("avg10=2 total=6310000") == 7
-    assert admission.http_sample["limiting_resource"].startswith("host CPU utilization")
+    assert require(admission.http_sample)["limiting_resource"].startswith("host CPU utilization")
     assert limit("avg10=2 total=6310000") is None
     cpu[str(leaf)] = 1.0
 
     # Malformed leaf PSI and the actual hierarchy root must not suppress the
     # existing host fallback, even if an ancestor exposes a PSI file.
     assert limit("avg10=NaN total=6400000") == 7
-    assert admission.http_sample["limiting_resource"].startswith("host CPU utilization")
+    assert require(admission.http_sample)["limiting_resource"].startswith("host CPU utilization")
     assert limit("avg10=2 total=6400000") is None
     assert limit("avg10=2 total=100") == 7
-    assert admission.http_sample["limiting_resource"].startswith("host CPU utilization")
+    assert require(admission.http_sample)["limiting_resource"].startswith("host CPU utilization")
     assert limit("avg10=2 total=200") is None
     quota.unlink()
     assert limit("avg10=2 total=300") == 7
-    assert admission.http_sample["limiting_resource"].startswith("host CPU utilization")
+    assert require(admission.http_sample)["limiting_resource"].startswith("host CPU utilization")
 
 
 def test_http_cpu_utilization_requires_two_samples_and_respects_fractional_quota():
@@ -654,7 +656,7 @@ def test_admission_rejects_an_explicit_requirement_larger_than_total_memory():
     # This requirement exceeds the actual machine's entire RAM and swap;
     # no allocation, fake pressure source, or modified host limit is needed.
     cost = psutil.virtual_memory().total + psutil.swap_memory().total + 1
-    assert "memory headroom" in admission.resource_pressure(required_memory=cost)
+    assert "memory headroom" in require(admission.resource_pressure(required_memory=cost))
 
 
 def test_an_idle_capture_can_remeasure_when_the_previous_peak_no_longer_fits(monkeypatch):
@@ -731,7 +733,7 @@ def test_snapshot_admission_preserves_the_real_hook_memory_reserve():
     assert admission.memory_headroom(minimum_free=reserve, required_memory=1024**3) == 0
     assert admission.additional_snapshot_slots(2, active=0, observed_cost=None, minimum_free=reserve) == 0
     assert admission.additional_snapshot_slots(2, active=1, observed_cost=1, minimum_free=reserve) == 0
-    assert "memory headroom" in admission.resource_pressure(required_memory=0, minimum_free=reserve)
+    assert "memory headroom" in require(admission.resource_pressure(required_memory=0, minimum_free=reserve))
 
 
 def test_parallel_capture_leaves_the_same_memory_reserve_as_http(monkeypatch):

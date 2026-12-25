@@ -1,5 +1,6 @@
 """Pin an archive file in the process that owns its cancellable FUSE lookup."""
 
+from typing import TYPE_CHECKING
 import array
 import ctypes
 import errno
@@ -14,7 +15,7 @@ from pathlib import Path
 
 # The isolated child only serves the socket. Importing the parent-side thread
 # and process managers on every cold FUSE open competes with the web worker.
-if __name__ != "__main__":
+if TYPE_CHECKING or __name__ != "__main__":
     import subprocess
     from collections import namedtuple
     import threading
@@ -198,7 +199,7 @@ class ReplayOpenWorkers:
             finally:
                 if phase_fd is not None:
                     os.close(phase_fd)
-            process.lookup_stage = phase
+            setattr(process, "lookup_stage", phase)
         except BaseException as exc:
             ready.set_exception(exc)
         else:

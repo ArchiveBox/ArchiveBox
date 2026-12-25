@@ -1,5 +1,6 @@
 """Configured public aliases work without admitting unrelated public hosts."""
 
+from archivebox.tests import require
 import pytest
 
 from archivebox.machine.models import Machine
@@ -266,21 +267,24 @@ def test_public_alias_previews_render_in_real_browser(snapshot, admin_user, live
         auth_names = {settings.SESSION_COOKIE_NAME, settings.CSRF_COOKIE_NAME}
         for alias in ("demo.archivebox.localhost", "publisher.localhost"):
             response = page.goto(f"http://{alias}:{port}/public/")
+            assert response is not None
             assert response.status == 200
             assert urlsplit(page.url).hostname == alias
             card = page.locator(f'iframe[src*="/_card/{output.id}"]')
             card.scroll_into_view_if_needed()
             card_frame = card.element_handle().content_frame()
+            assert card_frame is not None
             card_frame.locator("img").wait_for()
             card_frame.wait_for_function("Array.from(document.images).some(image => image.complete && image.naturalWidth > 0)")
             response = page.goto(f"http://{alias}:{port}{snapshot.get_absolute_url()}/index.html")
+            assert response is not None
             assert response.status == 200
             main = page.frame_locator("#main-frame")
             if mode == "safe-subdomains-fullreplay":
                 main = main.frame_locator("#document")
             main.get_by_text("Reading a tide table", exact=False).wait_for()
             assert main.get_by_text("Reading a tide table", exact=False).is_visible()
-            assert auth_names.isdisjoint(cookie["name"] for cookie in page.context.cookies(f"http://{alias}:{port}/"))
+            assert auth_names.isdisjoint(require(cookie.get("name")) for cookie in page.context.cookies(f"http://{alias}:{port}/"))
             page.screenshot(path=str(tmp_path / f"{mode}-{alias}.png"))
         assert not any("frame-ancestors" in message for message in errors), errors
         admin_host = "admin.archivebox.localhost" if mode == "safe-subdomains-fullreplay" else "archivebox.localhost"
@@ -290,26 +294,33 @@ def test_public_alias_previews_render_in_real_browser(snapshot, admin_user, live
         page.locator('input[name="password"]').fill("testpassword")
         page.locator('button[type="submit"], input[type="submit"]').click()
         page.wait_for_url(f"{origin}/admin/")
-        cookies = {cookie["name"]: cookie for cookie in page.context.cookies(origin)}
+        cookies = {require(cookie.get("name")): cookie for cookie in page.context.cookies(origin)}
         assert auth_names <= cookies.keys()
-        assert cookies[settings.SESSION_COOKIE_NAME]["httpOnly"]
-        assert all(cookies[name]["domain"] == admin_host for name in auth_names)
+        assert require(cookies[settings.SESSION_COOKIE_NAME].get("httpOnly"))
+        assert all(require(cookies[name].get("domain")) == admin_host for name in auth_names)
         # The subdomain login hint intentionally redirects /public/ to
         # admin after sign-in. Revisit the snapshot itself in this session.
         for alias in ("demo.archivebox.localhost", "publisher.localhost"):
             response = page.goto(f"http://{alias}:{port}{snapshot.get_absolute_url()}/index.html")
+            assert response is not None
             assert response.status == 200
             assert urlsplit(page.url).hostname == alias
-            assert auth_names.isdisjoint(cookie["name"] for cookie in page.context.cookies(f"http://{alias}:{port}/"))
+            assert auth_names.isdisjoint(require(cookie.get("name")) for cookie in page.context.cookies(f"http://{alias}:{port}/"))
         if mode == "safe-subdomains-fullreplay":
             suffix = str(snapshot.id).replace("-", "")[-12:]
             for host in ("web.archivebox.localhost", "demo.archivebox.localhost", f"snap-{suffix}.archivebox.localhost"):
                 cookies = page.context.cookies([f"http://{host}:{port}/"])
                 # The existing GMT_OFFSET preference is not authentication.
-                assert {cookie["name"]: cookie["value"] for cookie in cookies if cookie["name"] != "GMT_OFFSET"} == {
+                assert {
+                    require(cookie.get("name")): require(cookie.get("value"))
+                    for cookie in cookies
+                    if require(cookie.get("name")) != "GMT_OFFSET"
+                } == {
                     "archivebox_admin_logged_in": "1",
                 }
-            assert {cookie["name"] for cookie in page.context.cookies([f"http://publisher.localhost:{port}/"])} <= {"GMT_OFFSET"}
+            assert {require(cookie.get("name")) for cookie in page.context.cookies([f"http://publisher.localhost:{port}/"])} <= {
+                "GMT_OFFSET",
+            }
         browser.close()
 
 
@@ -512,7 +523,7 @@ def test_single_domain_article_uses_reader_with_multiple_outputs(snapshot, live_
         page.goto(f"{origin}{snapshot.get_absolute_url()}/index.html#readability")
         viewer = page.frame_locator("#main-frame")
         expect(viewer.locator("#reader")).to_be_visible()
-        assert "allow-scripts" not in viewer.locator("#reader").get_attribute("sandbox").split()
+        assert "allow-scripts" not in require(viewer.locator("#reader").get_attribute("sandbox")).split()
         reader = viewer.frame_locator("#reader")
         expect(reader.get_by_text("Reading a tide table", exact=True)).to_be_visible()
         for plugin in ("dom", "wget"):

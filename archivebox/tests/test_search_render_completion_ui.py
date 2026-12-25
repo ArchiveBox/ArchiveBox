@@ -1,5 +1,6 @@
 """Real search must remain busy until the table finishes rendering."""
 
+from archivebox.tests import require
 from urllib.parse import urlsplit
 
 import pytest
@@ -94,6 +95,7 @@ def test_search_waits_for_final_table(live_server, admin_user, crawl, browser_ru
             # than stranding page controls directly under the only result.
             footer = page.locator(".changelist-footer").bounding_box()
             reserved = page.locator("#container").evaluate("e => parseFloat(getComputedStyle(e, '::after').height) || 0")
+            assert footer is not None
             assert footer["y"] + footer["height"] == pytest.approx(1000 - reserved, abs=2)
             expect(page.locator(".snapshot-pagination-summary")).to_have_text("Page 1 of 1 · 1 snapshot")
             expect(page.locator(".changelist-footer .snapshot-list-exports")).to_have_count(0)
@@ -105,16 +107,16 @@ def test_search_waits_for_final_table(live_server, admin_user, crawl, browser_ru
             page.goto(f"{admin_url}/admin/core/snapshot/{path}")
             expect(page.locator("#changelist-form input.action-select")).to_have_count(count)
             footer = page.locator(".changelist-footer")
-            assert footer.bounding_box()["y"] > 1000
+            assert require(footer.bounding_box())["y"] > 1000
             # Playwright can scroll clipped ancestors programmatically. Wheel over
             # a visible result to check that a person can actually reach the footer.
             first = page.locator("#result_list tbody tr, .cards > .card").first
             first.hover()
-            page.mouse.wheel(0, footer.bounding_box()["y"])
+            page.mouse.wheel(0, require(footer.bounding_box())["y"])
             expect(footer).to_be_in_viewport()
             assert (
                 page.locator("#changelist-form > .results, #changelist-form > .cards").evaluate("e => e.getBoundingClientRect().bottom")
-                <= footer.bounding_box()["y"] + 1
+                <= require(footer.bounding_box())["y"] + 1
             )
             assert footer.evaluate("e => getComputedStyle(e).position") == "static"
         browser.close()

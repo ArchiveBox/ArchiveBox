@@ -69,7 +69,7 @@ def failed_load_count():
         hook_name__contains="chrome_navigate",
         status=ArchiveResult.StatusChoices.FAILED,
     )
-    return Count("downloaded_at", filter=Q(status=Snapshot.StatusChoices.SEALED) & Exists(failed))
+    return Count("downloaded_at", filter=Q(Exists(failed), status=Snapshot.StatusChoices.SEALED))
 
 
 def crawl_summary(crawl_id, *, snapshot_id=None, completed=None, total=None, active=False):
@@ -99,7 +99,7 @@ def crawl_summary(crawl_id, *, snapshot_id=None, completed=None, total=None, act
             _refresh_lock.release()
             return summary
 
-        def refresh():
+        def refresh_counts():
             try:
                 close_old_connections()
                 from archivebox.core.models import Snapshot
@@ -135,7 +135,7 @@ def crawl_summary(crawl_id, *, snapshot_id=None, completed=None, total=None, act
         try:
             # The refresh belongs to the request that scheduled it, including
             # its trace and user context, even if the response finishes first.
-            Thread(target=copy_context().run, args=(refresh,), name="crawl-summary", daemon=True).start()
+            Thread(target=copy_context().run, args=(refresh_counts,), name="crawl-summary", daemon=True).start()
         except RuntimeError:
             _refresh_lock.release()
             logging.getLogger(__name__).exception("Could not start crawl totals refresh")
@@ -176,7 +176,7 @@ def collection_summary(user, *, public=False, refresh=True):
             _refresh_lock.release()
             return summary
 
-        def refresh():
+        def refresh_counts():
             try:
                 close_old_connections()
                 from archivebox.core.models import Snapshot
@@ -265,7 +265,7 @@ def collection_summary(user, *, public=False, refresh=True):
 
         try:
             # Plain threads otherwise drop the initiating request's context.
-            Thread(target=copy_context().run, args=(refresh,), name="collection-summary", daemon=True).start()
+            Thread(target=copy_context().run, args=(refresh_counts,), name="collection-summary", daemon=True).start()
         except RuntimeError:
             _refresh_lock.release()
             logging.getLogger(__name__).exception("Could not start collection totals refresh")
@@ -294,7 +294,7 @@ def snapshot_list_count(queryset, *, refresh=True):
             _refresh_lock.release()
             return summary
 
-        def refresh():
+        def refresh_counts():
             try:
                 close_old_connections()
                 from archivebox.misc.paginators import snapshot_page_count
@@ -310,7 +310,7 @@ def snapshot_list_count(queryset, *, refresh=True):
 
         try:
             # Attribute this count to its requesting page, not an orphan SQL span.
-            Thread(target=copy_context().run, args=(refresh,), name="snapshot-list-count", daemon=True).start()
+            Thread(target=copy_context().run, args=(refresh_counts,), name="snapshot-list-count", daemon=True).start()
         except RuntimeError:
             _refresh_lock.release()
             logging.getLogger(__name__).exception("Could not start snapshot list count refresh")

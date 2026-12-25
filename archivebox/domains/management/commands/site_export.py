@@ -1,3 +1,5 @@
+from typing import cast
+from django.contrib.auth.models import User
 import os
 from pathlib import Path
 import json
@@ -54,7 +56,9 @@ class Command(BaseCommand):
         user = None
         if options["user"]:
             user = get_user_model().objects.filter(pk=options["user"], is_active=True).first()
-            if user is None or (not options["public_only"] and (not user.is_staff or not user.has_perm("core.view_snapshot"))):
+            if user is None or (
+                not options["public_only"] and (not cast(User, user).is_staff or not cast(User, user).has_perm("core.view_snapshot"))
+            ):
                 raise CommandError("The export user no longer has permission to view these snapshots.")
         title = query.get("domain") or "Snapshots"
         destination = Path(options["destination"])
@@ -94,7 +98,7 @@ class Command(BaseCommand):
             if user is not None:
                 attributes.update({"user.id": str(user.pk), "user.name": user.get_username()})
                 if getattr(user, "email", None):
-                    attributes["user.email"] = user.email
+                    attributes["user.email"] = cast(User, user).email
             with export_lock(), plugin_operation("site_export", normalize_runtime_config(settings.CONFIG), attributes=attributes):
                 # Bound the background worker itself, including blocked file I/O.
                 # Start after queue admission so waiting does not spend its budget.

@@ -1,3 +1,5 @@
+from archivebox.tests import user_manager
+from inspect import unwrap
 import pytest
 from django.contrib.auth import get_user_model
 from django.test import RequestFactory
@@ -17,7 +19,7 @@ User = get_user_model()
 
 @pytest.fixture
 def admin_user():
-    return User.objects.create_superuser(
+    return user_manager().create_superuser(
         username="configviewadmin",
         email="configviewadmin@test.com",
         password="testpassword",
@@ -72,7 +74,7 @@ def test_binaries_list_view_uses_db_version_and_hides_youtube_dl_alias(admin_req
         overrides={"uv": {"install_args": ["youtube_dl"]}},
     )
 
-    context = config_views.binaries_list_view.__wrapped__(admin_request("/admin/environment/binaries/"))
+    context = unwrap(config_views.binaries_list_view)(admin_request("/admin/environment/binaries/"))
 
     assert len(context["table"]["Binary Name"]) == 1
     assert str(context["table"]["Binary Name"][0].link_item) == "yt-dlp"
@@ -82,7 +84,7 @@ def test_binaries_list_view_uses_db_version_and_hides_youtube_dl_alias(admin_req
 
 
 def test_binaries_list_view_only_shows_persisted_records(admin_request):
-    context = config_views.binaries_list_view.__wrapped__(admin_request("/admin/environment/binaries/"))
+    context = unwrap(config_views.binaries_list_view)(admin_request("/admin/environment/binaries/"))
 
     assert context["table"]["Binary Name"] == []
     assert context["table"]["Recorded Version"] == []
@@ -198,7 +200,7 @@ def test_binary_detail_view_uses_canonical_db_record(admin_request, machine):
         overrides={"uv": {"install_args": ["yt-dlp[default]"]}},
     )
 
-    context = config_views.binary_detail_view.__wrapped__(admin_request("/admin/environment/binaries/youtube-dl/"), key="youtube-dl")
+    context = unwrap(config_views.binary_detail_view)(admin_request("/admin/environment/binaries/youtube-dl/"), key="youtube-dl")
     section = context["data"][0]
 
     assert context["title"] == "yt-dlp"
@@ -210,7 +212,7 @@ def test_binary_detail_view_uses_canonical_db_record(admin_request, machine):
 
 
 def test_binary_detail_view_marks_unrecorded_binary(admin_request):
-    context = config_views.binary_detail_view.__wrapped__(admin_request("/admin/environment/binaries/wget/"), key="wget")
+    context = unwrap(config_views.binary_detail_view)(admin_request("/admin/environment/binaries/wget/"), key="wget")
     section = context["data"][0]
 
     assert section["description"] == "No persisted Binary record found"
@@ -219,7 +221,7 @@ def test_binary_detail_view_marks_unrecorded_binary(admin_request):
 
 
 def test_plugin_detail_view_renders_shipped_plugin_config_in_dedicated_sections(admin_request, machine):
-    context = plugin_views.plugin_detail_view.__wrapped__(admin_request("/admin/environment/plugins/builtin.wget/"), key="builtin.wget")
+    context = unwrap(plugin_views.plugin_detail_view)(admin_request("/admin/environment/plugins/builtin.wget/"), key="builtin.wget")
 
     assert context["title"] == "wget"
     assert len(context["data"]) == 5
@@ -282,7 +284,7 @@ def test_get_config_definition_link_uses_plugin_config_json_for_plugin_options()
 
 
 def test_live_config_value_view_renames_source_field_and_uses_plugin_definition_link(admin_request):
-    context = core_views.live_config_value_view.__wrapped__(
+    context = unwrap(core_views.live_config_value_view)(
         admin_request("/admin/environment/config/PARSE_DOM_OUTLINKS_ENABLED/"),
         key="PARSE_DOM_OUTLINKS_ENABLED",
     )
@@ -299,7 +301,7 @@ def test_live_config_list_view_escapes_machine_config_values(admin_request, mach
     machine.config = {"USER_AGENT": payload}
     machine.save(update_fields=["config"])
 
-    context = core_views.live_config_list_view.__wrapped__(admin_request("/admin/environment/config/"))
+    context = unwrap(core_views.live_config_list_view)(admin_request("/admin/environment/config/"))
 
     keys = [str(item.link_item) for item in context["table"]["Key"]]
     value_cell = str(context["table"]["Value"][keys.index("USER_AGENT")])
@@ -312,7 +314,7 @@ def test_live_config_value_view_escapes_machine_config_source_values(admin_reque
     machine.config = {"USER_AGENT": payload}
     machine.save(update_fields=["config"])
 
-    context = core_views.live_config_value_view.__wrapped__(
+    context = unwrap(core_views.live_config_value_view)(
         admin_request("/admin/environment/config/USER_AGENT/"),
         key="USER_AGENT",
     )
@@ -364,7 +366,7 @@ def test_live_config_value_view_priority_text_matches_runtime_precedence(admin_r
     machine.save(update_fields=["config"])
     CONSTANTS.CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
     CONSTANTS.CONFIG_FILE.write_text("[SERVER_CONFIG]\nCHECK_SSL_VALIDITY = true\n")
-    context = core_views.live_config_value_view.__wrapped__(
+    context = unwrap(core_views.live_config_value_view)(
         admin_request("/admin/environment/config/CHECK_SSL_VALIDITY/"),
         key="CHECK_SSL_VALIDITY",
     )

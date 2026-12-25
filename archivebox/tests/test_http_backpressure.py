@@ -1,5 +1,6 @@
 """Overloaded HTTP workers must reject requests before starting Django work."""
 
+from archivebox.tests import require
 from http.client import HTTPResponse
 import re
 import signal
@@ -151,7 +152,7 @@ def test_real_http_overload_rejects_without_queueing_and_recovers(initialized_ar
                 # Receiving the form does not release its ASGI slot. Complete
                 # setup requests before testing overload with held readers.
                 wait_completed()
-                csrf = re.search(r'name="csrfmiddlewaretoken" value="([^"]+)"', login.text)[1]
+                csrf = require(re.search(r'name="csrfmiddlewaretoken" value="([^"]+)"', login.text))[1]
                 logged_in = client.post(
                     admin_url + "login/",
                     headers={"Host": admin_host, "Referer": f"http://{admin_host}/admin/login/"},
@@ -183,12 +184,12 @@ def test_real_http_overload_rejects_without_queueing_and_recovers(initialized_ar
                         response = HTTPResponse(reader)
                         response.begin()
                         if response.status == 200:
-                            assert int(response.getheader("Content-Length")) == payload_stat.st_size
+                            assert int(require(response.getheader("Content-Length"))) == payload_stat.st_size
                             held.append((reader, response))
                             continue
                         assert response.status == 429
-                        assert 1 <= int(response.getheader("Retry-After")) <= 3
-                        assert "no-store" in response.getheader("Cache-Control")
+                        assert 1 <= int(require(response.getheader("Retry-After"))) <= 3
+                        assert "no-store" in require(response.getheader("Cache-Control"))
                         assert response.read()
                     finally:
                         if not held or held[-1][0] is not reader:

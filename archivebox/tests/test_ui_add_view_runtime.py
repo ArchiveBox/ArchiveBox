@@ -787,7 +787,9 @@ def test_add_view_depth_two_crawl_renders_outputs_over_server(tmp_path, recursiv
                 ArchiveResult.objects.order_by("plugin", "status").values_list("plugin", "status", "output_files", "output_size"),
             )
 
+        assert crawl is not None
         assert crawl[:3] == (2, "web-depth-two", "created from running-server web ui")
+        assert crawl is not None
         assert (crawl[3] or {})["CRAWL_MAX_URLS"] == 20
         assert depth_counts.get(0, 0) >= 1
         assert depth_counts.get(1, 0) >= len(recursive_test_site["child_urls"])

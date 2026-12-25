@@ -1,3 +1,4 @@
+from archivebox.tests import require
 from pathlib import Path
 
 import pytest
@@ -209,7 +210,7 @@ def test_machine_review_saves_wayback_opt_out(admin_client):
     from archivebox.tests.conftest import ADMIN_TEST_HOST
 
     machine = Machine.current()
-    assert get_config(machine=machine).ARCHIVEDOTORG_ENABLED is True
+    assert get_config(machine=machine)["ARCHIVEDOTORG_ENABLED"] is True
     url = reverse("admin:machine_machine_change", args=[machine.pk])
     data = MachineAdminForm(instance=machine).initial
     data.update(
@@ -224,7 +225,7 @@ def test_machine_review_saves_wayback_opt_out(admin_client):
     assert response.status_code == 302, response.context["adminform"].form.errors
     machine.refresh_from_db()
     assert machine.config["ARCHIVEDOTORG_ENABLED"] is False
-    assert get_config(machine=machine).ARCHIVEDOTORG_ENABLED is False
+    assert get_config(machine=machine)["ARCHIVEDOTORG_ENABLED"] is False
 
 
 @pytest.mark.django_db
@@ -418,6 +419,7 @@ def test_health_check_is_identifiable_across_ingress_origins():
     response = HealthCheckView.as_view()(RequestFactory().get("/health/"))
 
     assert response.status_code == 200
+    assert isinstance(response, HttpResponse)
     assert response.content == b"OK"
     assert response["Access-Control-Allow-Origin"] == "*"
     assert response["Access-Control-Expose-Headers"] == "X-ArchiveBox-Health"
@@ -469,7 +471,7 @@ def test_admin_cookie_isolation_accepts_first_run_and_external_port_mapping(base
         update={"BASE_URL": base_url, "SERVER_SECURITY_MODE": "auto"},
     )
     request = RequestFactory().get("/admin/login/", HTTP_HOST=request_host)
-    request.archivebox_config = config
+    setattr(request, "archivebox_config", config)
     response = HttpResponse()
     response.set_cookie(settings.CSRF_COOKIE_NAME, "test-token")
 
@@ -552,7 +554,7 @@ def test_configured_onedomain_base_url_warns_on_admin_alias():
     request = RequestFactory().get("/admin/", secure=True, HTTP_HOST="admin.archivebox.example.test")
     request.user = AnonymousUser()
 
-    assert get_base_url_mismatch_context(request, config)["mode"] == "base_url_mismatch"
+    assert require(get_base_url_mismatch_context(request, config))["mode"] == "base_url_mismatch"
 
 
 def test_configured_base_url_mismatch_banner_hidden_on_public_web_alias():
@@ -564,7 +566,7 @@ def test_configured_base_url_mismatch_banner_hidden_on_public_web_alias():
 
     # The underlying mismatch remains visible to routing/security code; only
     # this banner is suppressed on the conventional read-only web alias.
-    assert get_base_url_mismatch_context(request, config)["mode"] == "base_url_mismatch"
+    assert require(get_base_url_mismatch_context(request, config))["mode"] == "base_url_mismatch"
     assert system_warnings_banner({"CONFIG": config, "request": request})["mode"] != "base_url_mismatch"
 
 

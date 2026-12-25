@@ -18,7 +18,7 @@ def member(admin_user):
 def library(member):
     client = Client(HTTP_HOST=ADMIN_TEST_HOST)
     response = client.post("/admin/login/", {"username": member.username, "password": "archive-login-392", "next": "/admin/"})
-    assert response.status_code == 302 and response.url == "/public/"
+    assert response.status_code == 302 and response["Location"] == "/public/"
     assert client.get("/admin/").status_code == 302
     return client
 
@@ -206,7 +206,7 @@ def test_staff_permissions_keep_persona_and_machine_writes_with_superusers(membe
     assert machine.config == config
     member.is_staff = False
     member.save(update_fields=["is_staff"])
-    assert "/admin/login/" in editor.post(url, {"permissions": "public"}).url
+    assert "/admin/login/" in editor.post(url, {"permissions": "public"})["Location"]
     own.refresh_from_db()
     assert own.permissions == "unlisted"
 
@@ -225,7 +225,7 @@ def test_invitation_is_single_use_and_limited_to_passwordless_members(admin_clie
     confirm = visitor.get(url)
     assert confirm.status_code == 302
     password = "reading-AF2437-collection"
-    response = visitor.post(confirm.url, {"new_password1": password, "new_password2": password})
+    response = visitor.post(confirm["Location"], {"new_password1": password, "new_password2": password})
     assert response.status_code == 302
     assert not visitor.get(url).context["validlink"]
     assert visitor.login(username="alex", password=password)

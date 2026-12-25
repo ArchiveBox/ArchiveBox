@@ -1,5 +1,6 @@
 """Exercise settings navigation and saving against the real admin/server forms."""
 
+from archivebox.tests import require
 from archivebox.plugins.discovery import discover_plugin_configs
 from playwright.sync_api import expect, sync_playwright
 
@@ -41,6 +42,7 @@ def test_settings_keyboard_validation_and_persona_state(initialized_archive, bro
             machine_url = page.locator('#result_list a[href$="/change/"]').first.get_attribute("href")
             page.goto(base + "/admin/personas/persona/")
             persona_url = page.get_by_role("link", name="Navigation Review", exact=True).get_attribute("href")
+            assert machine_url and persona_url
             fallback = browser.new_context(java_script_enabled=False, storage_state=page.context.storage_state())
             plain = fallback.new_page()
             plugin_fields = """grid => [...new FormData(grid.closest('form'))]
@@ -58,6 +60,7 @@ def test_settings_keyboard_validation_and_persona_state(initialized_archive, bro
                 native_fields[route] = [key for key, _ in plain.locator("#plugin-settings").evaluate(plugin_fields)]
             fallback.close()
             # Hold the real settings script while Chromium renders the original HTML/CSS.
+            screenshot_panel = None
             for route in ("/add/", machine_url, persona_url):
                 delayed_scripts = []
                 page.route("**/plugins/config.js", lambda request: delayed_scripts.append(request))
@@ -71,12 +74,14 @@ def test_settings_keyboard_validation_and_persona_state(initialized_archive, bro
                 visible_panels = page.locator(".plugin-card:visible")
                 expect(visible_panels).to_have_count(1)
                 first_panel_id = first_tab.get_attribute("aria-controls")
+                assert first_panel_id is not None
                 expect(visible_panels).to_have_id(first_panel_id)
                 grid = page.locator("#plugin-settings")
                 if route == "/add/":
                     screenshot_panel = page.locator('[role="tab"][data-plugin="screenshot"]').get_attribute("aria-controls")
                 before = visible_panels.locator(".plugin-title-row").bounding_box()
-                top_before = before["y"] - grid.bounding_box()["y"]
+                assert before is not None
+                top_before = before["y"] - require(grid.bounding_box())["y"]
                 assert len(delayed_scripts) == 1
                 delayed_scripts[0].continue_()
                 expect(first_tab).to_be_enabled()
@@ -84,8 +89,9 @@ def test_settings_keyboard_validation_and_persona_state(initialized_archive, bro
                 deferred = page.locator("noscript[data-plugin-field-details]")
                 assert deferred.count() > 0, route
                 after = visible_panels.locator(".plugin-title-row").bounding_box()
+                assert after is not None
                 assert abs(before["width"] - after["width"]) < 2
-                top_after = after["y"] - grid.bounding_box()["y"]
+                top_after = after["y"] - require(grid.bounding_box())["y"]
                 assert abs(top_before - top_after) < 2, route
                 page.unroute("**/plugins/config.js")
 
@@ -153,13 +159,13 @@ def test_settings_keyboard_validation_and_persona_state(initialized_archive, bro
             timeout_slider = page.locator('.plugin-card[data-plugin-name="screenshot"] .config-timeout-slider')
             timeout_slider.fill("45")
             expect(timeout).to_have_value("45")
-            expected_large_timeout = int(timeout_slider.get_attribute("max")) + 137
+            expected_large_timeout = int(require(timeout_slider.get_attribute("max"))) + 137
             timeout_field = page.locator(".plugin-config-field").filter(has=timeout)
             timeout_field.locator(".config-quantity-unit").select_option("s")
             timeout_field.locator(".config-quantity-value").fill(str(expected_large_timeout))
             expect(timeout).to_have_value(str(expected_large_timeout))
             expect(timeout_slider).to_have_value(str(expected_large_timeout))
-            assert int(timeout_slider.get_attribute("max")) >= expected_large_timeout
+            assert int(require(timeout_slider.get_attribute("max"))) >= expected_large_timeout
             assert timeout.evaluate("input => input.validity.valid"), "The visual slider range must not restrict schema-valid values"
             screenshot_size = page.locator('[name="plugin_config__screenshot__SCREENSHOT_RESOLUTION"]')
             screenshot_field = page.locator(".plugin-config-field").filter(has=screenshot_size)
@@ -221,6 +227,7 @@ def test_settings_keyboard_validation_and_persona_state(initialized_archive, bro
             expect(timeout).to_have_value(str(expected_large_timeout))
             expect(timeout_slider).to_have_value(str(expected_large_timeout))
 
+            assert screenshot_panel is not None
             page.goto(f"{base}/add/#{screenshot_panel}")
             expect(screenshot_tab).to_have_attribute("aria-selected", "true")
             expect(page.locator(".plugin-card:visible")).to_have_id(screenshot_panel)

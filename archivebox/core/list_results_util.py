@@ -67,10 +67,12 @@ _UNRESOLVED = object()
 class _LinkManifest(Func):
     """Project an explicit output path; preserve the full manifest for fallback."""
 
-    output_field = TextField()
+    def __init__(self, *expressions, **extra):
+        super().__init__(*expressions, output_field=TextField(), **extra)
+
     _whitespace = " \t\n\r\v\f\x1c\x1d\x1e\x1f\x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
 
-    def as_sql(self, compiler, connection, **extra_context):
+    def as_sql(self, compiler, connection, function=None, template=None, arg_joiner=None, **extra_context):
         return compiler.compile(Cast(self.source_expressions[0], output_field=TextField()))
 
     def as_sqlite(self, compiler, connection, **extra_context):
@@ -109,11 +111,11 @@ class _LinkManifest(Func):
             # Replay reads the value directly. Avoid copying a full fallback
             # manifest to clear the JSON subtype used only by packed list rows.
             branch = [*manifest_params * 2, *requested, *manifest_params]
-            return sql, [*branch * 2, *manifest_params * 2, *output_params, self._whitespace, *plugin_params]
+            return sql, (*branch * 2, *manifest_params * 2, *output_params, self._whitespace, *plugin_params)
         # SQLite propagates json_object's JSON subtype through CASE. Clear it
         # before packing rows so the manifest stays undecoded text, just like
         # the full-manifest branches, rather than becoming a nested object.
-        return f"({sql} || '')", [*manifest_params * 6, *output_params, self._whitespace, *plugin_params]
+        return f"({sql} || '')", (*manifest_params * 6, *output_params, self._whitespace, *plugin_params)
 
     def as_postgresql(self, compiler, connection, **extra_context):
         manifest, manifest_params = compiler.compile(self.source_expressions[0])
@@ -142,17 +144,19 @@ class _LinkManifest(Func):
         )"""
         if requested:
             branch = [*manifest_params * 2, *requested, *manifest_params]
-            return sql, [*branch * 2, *manifest_params * 2, *output_params, self._whitespace, *plugin_params]
-        return sql, [*manifest_params * 6, *output_params, self._whitespace, *plugin_params]
+            return sql, (*branch * 2, *manifest_params * 2, *output_params, self._whitespace, *plugin_params)
+        return sql, (*manifest_params * 6, *output_params, self._whitespace, *plugin_params)
 
 
 class _ListPlugin(Func):
     """Read wide rows' plugin names from the index, including inside a grid subquery."""
 
-    output_field = CharField()
+    def __init__(self, *expressions, **extra):
+        super().__init__(*expressions, output_field=CharField(), **extra)
 
     def as_sqlite(self, compiler, connection, **extra_context):
         column, grid = self.source_expressions
+        assert isinstance(column, Col) and isinstance(grid, Value)
         table = compiler.quote_name(column.alias)
         # Unary + prevents SQLite from doing a rowid lookup that would
         # walk the same overflow chain to get the plugin after the manifest.
@@ -170,7 +174,8 @@ class _ListPlugin(Func):
 class _HasSavedOutput(Func):
     """Stop at one saved file; hook scripts/logs alone are not captured output."""
 
-    output_field = BooleanField(null=True)
+    def __init__(self, *expressions, **extra):
+        super().__init__(*expressions, output_field=BooleanField(null=True), **extra)
 
     def _sql(self, compiler, iterator, object_check):
         manifest, params = compiler.compile(self.source_expressions[0])
@@ -178,7 +183,7 @@ class _HasSavedOutput(Func):
             f"CASE WHEN {manifest} = '{{}}' THEN NULL ELSE EXISTS ("
             f"SELECT 1 FROM {iterator}({manifest}) AS files WHERE {object_check} "
             "AND LOWER(files.key) NOT LIKE %s AND LOWER(files.key) NOT LIKE %s AND LOWER(files.key) NOT LIKE %s) END",
-            [*params, *params, "%.pid", "%.log", "%.sh"],
+            (*params, *params, "%.pid", "%.log", "%.sh"),
         )
 
     def as_sqlite(self, compiler, connection, **extra_context):
@@ -567,6 +572,14 @@ def load_snapshot_list_results(
                 ),
                 output_field=TextField(),
             )
+    base_columns = (
+        # Ids and manifests as text: the per-row UUID and JSON field
+        # converters cost more than the rest of the page's row handling,
+        # and most manifests are never decoded (see ListResult.embed_path).
+        Cast("id", output_field=CharField()),
+        plugin,
+        "status",
+    )
     if grid:
         image_plugins = (*card_plugins, *get_snapshot_role_names("list_icon"))
         images = icon_results & Q(**{f"{plugin}__in": image_plugins})
@@ -575,17 +588,6 @@ def load_snapshot_list_results(
             size = Case(When(images, then="output_size"), default=Value(0))
             output = Case(When(images, then="output_str"), default=Value(""), output_field=TextField())
             manifest = Case(When(images, then=manifest), output_field=TextField())
-    base_columns = (
-        # Ids and manifests as text: the per-row UUID and JSON field
-        # converters cost more than the rest of the page's row handling,
-        # and most manifests are never decoded (see ListResult.embed_path).
-        Cast("id", output_field=CharField()),
-        plugin,
-        "status",
-        size,
-        output,
-    )
-    if grid:
         # The grid has no file piles. Keep every hook for live progress, but
         # sealed cards only use successful screenshots and favicons. Neither
         # needs sibling size deduplication or the saved-output existence scan.
@@ -610,6 +612,8 @@ def load_snapshot_list_results(
             results = results.filter(page, images | Q(snapshot_id__in=active))
         columns = (
             *base_columns,
+            size,
+            output,
             manifest,
             Value(False),
         )
@@ -631,6 +635,8 @@ def load_snapshot_list_results(
         )
         columns = (
             *base_columns,
+            size,
+            output,
             Case(
                 When(has_sibling_result=True, then=Cast("output_files", output_field=TextField())),
                 # Keep failed siblings above for exact shared-file sizes.

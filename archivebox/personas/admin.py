@@ -1,5 +1,7 @@
 __package__ = "archivebox.personas"
 
+from typing import cast, TYPE_CHECKING
+from django.contrib.auth.models import User
 import shutil
 from copy import deepcopy
 from urllib.parse import urlencode
@@ -20,19 +22,24 @@ from archivebox.personas.models import Persona
 from archivebox.personas.state_forms import PersonaStateForm, browser_state_summary
 
 
+if TYPE_CHECKING:
+    from django.contrib.admin.options import _FieldsetSpec
+
+
 class PersonaSnapshotDomainListFilter(admin.SimpleListFilter):
     title = "snapshot domain"
     parameter_name = "snapshot__domain"
 
     def lookups(self, request, model_admin):
-        return [(self.value(), self.value())] if self.value() else []
+        value = self.value()
+        return [(value, value)] if value else []
 
     def queryset(self, request, queryset):
         from archivebox.core.models import Snapshot
 
-        if self.value():
+        if domain := self.value():
             try:
-                return queryset.filter(pk__in=Snapshot.objects.filter_by_domain(self.value()).values("crawl__persona_id"))
+                return queryset.filter(pk__in=Snapshot.objects.filter_by_domain(domain).values("crawl__persona_id"))
             except ValueError:
                 return queryset.none()
         return queryset
@@ -41,7 +48,7 @@ class PersonaSnapshotDomainListFilter(admin.SimpleListFilter):
 class PersonaAdmin(ScopedAdminMixin, ConfigEditorMixin, BaseModelAdmin):
     # Editing host configuration or browser state requires machine administrator access.
     def has_add_permission(self, request):
-        return request.user.is_superuser
+        return cast(User, request.user).is_superuser
 
     def has_change_permission(self, request, obj=None):
         return request.user.is_superuser
@@ -155,8 +162,8 @@ class PersonaAdmin(ScopedAdminMixin, ConfigEditorMixin, BaseModelAdmin):
             },
         )
 
-    def get_fieldsets(self, request, obj=None):
-        return self.change_fieldsets if obj else self.add_fieldsets
+    def get_fieldsets(self, request, obj=None) -> "_FieldsetSpec":
+        return cast("_FieldsetSpec", self.change_fieldsets if obj else self.add_fieldsets)
 
     def get_admin_toolbar_actions(self, request, obj):
         actions = super().get_admin_toolbar_actions(request, obj)
@@ -289,8 +296,8 @@ class PersonaAdmin(ScopedAdminMixin, ConfigEditorMixin, BaseModelAdmin):
         return redirect("admin:personas_persona_change", duplicate.pk)
 
     def get_form(self, request, obj=None, change=False, **kwargs):
-        if kwargs.get("fields"):
-            kwargs["fields"] = [field for field in kwargs["fields"] if field != "permissions"]
+        if isinstance(fields := kwargs.get("fields"), (tuple, list)):
+            kwargs["fields"] = [field for field in fields if field != "permissions"]
         return super().get_form(request, obj=obj, change=change, **kwargs)
 
     def render_change_form(self, request, context, add=False, change=False, form_url="", obj=None):

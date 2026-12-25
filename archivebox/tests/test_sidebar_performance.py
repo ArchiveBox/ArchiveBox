@@ -1,5 +1,6 @@
 """Sidebar work stays bounded by navigation entries, not per-entry menus/queries."""
 
+from archivebox.tests import require
 from time import perf_counter
 
 import pytest
@@ -108,10 +109,12 @@ def test_folder_expansion_survives_refresh_and_rename(live_server, admin_user, b
         expect(caret).to_be_visible()
         name = research.locator(".folder-link > span").bounding_box()
         caret_box = caret.bounding_box()
+        assert caret_box is not None
+        assert name is not None
         assert caret_box["x"] >= name["x"] + name["width"]
         research.hover()
         assert caret.bounding_box() == caret_box
-        assert caret_box["x"] + caret_box["width"] <= research.locator(".folder-row-actions").bounding_box()["x"]
+        assert caret_box["x"] + caret_box["width"] <= require(research.locator(".folder-row-actions").bounding_box())["x"]
         tree.get_by_role("button", name="Expand Research", exact=True).click()
         expect(folder_icon).to_be_visible()
         expect(caret).to_be_visible()
@@ -165,12 +168,14 @@ def test_folder_expansion_survives_refresh_and_rename(live_server, admin_user, b
         # should navigate just like the same spot on a leaf folder.
         research.hover()
         actions = research.locator(".folder-row-actions").bounding_box()
+        assert actions is not None
         page.mouse.click(actions["x"] - 8, actions["y"] + actions["height"] / 2)
         expect(research.locator(".folder-link")).to_have_attribute("aria-current", "page")
 
         # The indentation is also highlighted, so clicking it must select
         # the nested folder without toggling its parent.
         row = leaf.locator("..").bounding_box()
+        assert row is not None
         page.mouse.click(row["x"] + 8, row["y"] + row["height"] / 2)
         expect(leaf).to_have_attribute("aria-current", "page")
         browser.close()

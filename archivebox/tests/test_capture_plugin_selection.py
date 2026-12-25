@@ -70,7 +70,9 @@ def test_empty_capture_selection_inherits_configured_defaults(
         crawl = Crawl.objects.get(pk=response.json()["result"]["crawl_id"])
     else:
         result = schedule(add=True, every="daily", import_path=httpserver_ipv4.url_for("/schedule"), config={"PLUGINS": []})
-        (schedule_id,) = result["created_schedule_ids"]
+        ids = result["created_schedule_ids"]
+        assert isinstance(ids, list)
+        (schedule_id,) = ids
         crawl = CrawlSchedule.objects.get(pk=schedule_id).enqueue()
 
     expected_config = get_config(crawl=cli("/cli-default"))

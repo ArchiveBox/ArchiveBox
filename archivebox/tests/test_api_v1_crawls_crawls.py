@@ -1,3 +1,4 @@
+from archivebox.tests import user_manager
 from django.test import RequestFactory
 
 import pytest
@@ -7,11 +8,10 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 
 def test_create_crawl_api_queues_crawl_without_spawning_runner():
-    from django.contrib.auth import get_user_model
 
     from archivebox.api.v1_crawls import CrawlCreateSchema, create_crawl
 
-    user = get_user_model().objects.create_superuser(
+    user = user_manager().create_superuser(
         username="runner-api-admin",
         email="runner-api-admin@example.com",
         password="testpassword",

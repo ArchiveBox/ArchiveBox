@@ -99,7 +99,7 @@ def test_runtime_config_model_is_separate_from_source_loading():
         os.environ["TIMEOUT"] = "1"
         assert ArchiveBoxSourceSettings().TIMEOUT == 1
         assert ArchiveBoxConfig().TIMEOUT != 1
-        assert get_all_configs()["ARCHIVING_CONFIG"].TIMEOUT == 1
+        assert get_all_configs()["ARCHIVING_CONFIG"]["TIMEOUT"] == 1
         assert not issubclass(ArchiveBoxConfig, BaseSettings)
         assert issubclass(ArchiveBoxSourceSettings, BaseSettings)
     finally:
@@ -166,13 +166,13 @@ def test_repeated_config_loads_see_every_env_and_config_file_edit():
     def assert_loaded(timeout: int, chrome_args: list[str]) -> None:
         loaded = load_source_config()
         assert loaded.model_dump(mode="json") == ArchiveBoxSourceSettings().model_dump(mode="json")
-        assert (loaded.TIMEOUT, loaded.CHROME_ARGS) == (timeout, chrome_args)
+        assert (loaded.TIMEOUT, loaded["CHROME_ARGS"]) == (timeout, chrome_args)
         for resolve_plugins in (False, True, True):
             resolved = get_config(include_machine=False, resolve_plugins=resolve_plugins)
-            assert (resolved.TIMEOUT, resolved.CHROME_ARGS) == (timeout, chrome_args)
-            resolved.CHROME_ARGS.append("--mutated-by-caller")
+            assert (resolved.TIMEOUT, resolved["CHROME_ARGS"]) == (timeout, chrome_args)
+            resolved["CHROME_ARGS"].append("--mutated-by-caller")
         # Callers own their result; mutating it must not leak into later loads.
-        loaded.CHROME_ARGS.append("--mutated-by-caller")
+        loaded["CHROME_ARGS"].append("--mutated-by-caller")
 
     config_file.write_text('[ARCHIVING_CONFIG]\nTIMEOUT = 11\nCHROME_ARGS = ["--from-file-a"]\n')
     assert_loaded(11, ["--from-file-a"])
@@ -199,7 +199,7 @@ def test_repeated_config_loads_see_every_env_and_config_file_edit():
     assert_loaded(22, ["--from-file-b"])
 
     config_file.unlink()
-    assert_loaded(ArchiveBoxSourceSettings.model_fields["TIMEOUT"].default, ArchiveBoxSourceSettings().CHROME_ARGS)
+    assert_loaded(ArchiveBoxSourceSettings.model_fields["TIMEOUT"].default, ArchiveBoxSourceSettings()["CHROME_ARGS"])
 
 
 def test_unchanged_config_file_reuses_recent_read(tmp_path):
@@ -257,12 +257,12 @@ def test_resolving_scoped_config_does_not_mutate_process_environment(tmp_path):
 def test_cookie_paths_remain_collection_relative_after_runtime_overlays(key, tmp_path):
     from archivebox.config.common import ArchiveBoxConfig
 
-    config = ArchiveBoxConfig(**{key: "auth/cookies.txt"})
+    config = ArchiveBoxConfig.model_validate({key: "auth/cookies.txt"})
     assert str(config[key]) == str(CONSTANTS.DATA_DIR / "auth/cookies.txt")
     runtime = config.for_crawl_runtime(runtime_overrides={key: "other/cookies.txt"})
     assert runtime[key] == str(CONSTANTS.DATA_DIR / "other/cookies.txt")
     absolute = tmp_path / "absolute-cookies.txt"
-    config = ArchiveBoxConfig(**{key: str(absolute)})
+    config = ArchiveBoxConfig.model_validate({key: str(absolute)})
     assert str(config[key]) == str(absolute)
 
 
@@ -320,8 +320,8 @@ def test_plugin_placeholders_still_follow_core_config_changes():
     os.environ["WGET_USER_AGENT"] = "agent-{SECRET_KEY}"
     first = get_config(include_machine=False, overrides={"SECRET_KEY": "first-config-key"})
     second = get_config(include_machine=False, overrides={"SECRET_KEY": "second-config-key"})
-    assert first.WGET_USER_AGENT == "agent-first-config-key"
-    assert second.WGET_USER_AGENT == "agent-second-config-key"
+    assert first["WGET_USER_AGENT"] == "agent-first-config-key"
+    assert second["WGET_USER_AGENT"] == "agent-second-config-key"
 
 
 def test_atomic_write_preserves_permissions_without_plugin_resolution(tmp_path):

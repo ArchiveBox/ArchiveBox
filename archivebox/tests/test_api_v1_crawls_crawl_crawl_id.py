@@ -346,7 +346,9 @@ def test_crawl_pause_resume_api_leaves_archiveresult_facts_unchanged(
         assert unchanged_rows["parse_txt_urls"] == (ArchiveResult.StatusChoices.QUEUED, None)
         assert unchanged_rows["wget"] == (ArchiveResult.StatusChoices.STARTED, None)
 
+        assert active_done is not None
         active_done_row = ArchiveResult.objects.get(id=active_done.id)
+        assert sealed_done is not None
         sealed_done_row = ArchiveResult.objects.get(id=sealed_done.id)
         active_done_path = Path(active_snapshot.output_dir) / active_done_row.plugin / next(iter(active_done_row.output_files))
         sealed_done_path = Path(sealed_snapshot.output_dir) / sealed_done_row.plugin / next(iter(sealed_done_row.output_files))

@@ -56,12 +56,17 @@ def test_schedule_folder_inheritance_and_deletion(client, api_headers):
     assert response.status_code == 200, response.content
     scheduled = CrawlSchedule.objects.get(pk=response.json()["result"]["created_schedule_ids"][0])
     assert scheduled.template.folder_id == folder.pk
+    crawl = None
+    seed = None
     for _ in range(2):
         crawl = scheduled.enqueue()
         assert crawl.folder_id == folder.pk
         seed = crawl.create_snapshots_from_urls()[0]
         assert seed.folder_id == folder.pk
+    assert crawl is not None
+    assert seed is not None
     child = crawl.create_discovered_snapshot(seed, url="https://example.com/scheduled/child", depth=1)
+    assert child is not None
     assert child.folder_id == folder.pk
     assert crawl.create_discovered_snapshot(seed, url=child.url, depth=1) is None
     folder.delete()

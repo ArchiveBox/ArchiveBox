@@ -8,6 +8,7 @@ This module provides:
 - Helper functions to run archivebox commands and verify results
 """
 
+from typing import Any
 import json
 import hashlib
 import sqlite3
@@ -676,12 +677,12 @@ def generate_timestamp() -> str:
     return datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S") + ".000000"
 
 
-def seed_0_4_data(db_path: Path) -> dict[str, list[dict]]:
+def seed_0_4_data(db_path: Path) -> dict[str, Any]:
     """Seed a 0.4.x database with realistic test data."""
     conn = sqlite3.connect(str(db_path))
     cursor = conn.cursor()
 
-    created_data = {
+    created_data: dict[str, Any] = {
         "snapshots": [],
         "tags_str": [],
     }
@@ -752,12 +753,12 @@ def seed_0_4_data(db_path: Path) -> dict[str, list[dict]]:
     return created_data
 
 
-def seed_0_7_data(db_path: Path) -> dict[str, list[dict]]:
+def seed_0_7_data(db_path: Path) -> dict[str, Any]:
     """Seed a 0.7.x database with realistic test data."""
     conn = sqlite3.connect(str(db_path))
     cursor = conn.cursor()
 
-    created_data = {
+    created_data: dict[str, Any] = {
         "users": [],
         "snapshots": [],
         "tags": [],
@@ -921,12 +922,12 @@ def seed_0_7_data(db_path: Path) -> dict[str, list[dict]]:
     return created_data
 
 
-def seed_0_8_data(db_path: Path) -> dict[str, list[dict]]:
+def seed_0_8_data(db_path: Path) -> dict[str, Any]:
     """Seed a 0.8.x database with realistic test data including Crawls."""
     conn = sqlite3.connect(str(db_path))
     cursor = conn.cursor()
 
-    created_data = {
+    created_data: dict[str, Any] = {
         "users": [],
         "seeds": [],
         "crawls": [],

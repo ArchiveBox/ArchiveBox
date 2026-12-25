@@ -1,3 +1,4 @@
+from typing import cast, TYPE_CHECKING
 from functools import wraps
 from pathlib import Path
 
@@ -26,6 +27,10 @@ from .forms import ImporterSourceForm
 from .models import ImporterRun, ImporterSource
 from .service import ACTIVE_STATUSES
 from .settings_links import importer_settings_links
+
+
+if TYPE_CHECKING:
+    from archivebox.core.admin_snapshots import SnapshotAdmin
 
 
 def importer_admin(view):
@@ -76,8 +81,12 @@ def index(request):
 @require_http_methods(["GET", "POST"])
 def configure(request, plugin=None, feed=None, source_id=None):
     source = get_object_or_404(ImporterSource, pk=source_id) if source_id else ImporterSource(created_by=request.user)
+    if source_id:
+        plugin, feed = source.plugin, source.feed
+    if plugin is None or feed is None:
+        raise Http404
     try:
-        definition = get_importer(source.plugin if source_id else plugin, source.feed if source_id else feed)
+        definition = get_importer(plugin, feed)
     except ValueError as error:
         raise Http404(str(error)) from error
     if source_id and source.runs.filter(status__in=ACTIVE_STATUSES).exists():
@@ -163,7 +172,7 @@ def run_detail(request, run_id):
             **_run_settings_context(run),
             "title": run.get_action_display(),
             "run": run,
-            "snapshots_changelist": archivebox_admin._registry[Snapshot].render_embedded_changelist(
+            "snapshots_changelist": cast("SnapshotAdmin", archivebox_admin._registry[Snapshot]).render_embedded_changelist(
                 request,
                 {"crawl_id": str(run.crawl_id)},
             )
@@ -239,7 +248,7 @@ def run_artifact(request, run_id, name, screenshot=False):
         # the last Content-Length byte with another request.
         reader = RangedFileReader(stream, stop=int(response["Content-Length"]))
         response.streaming_content = _stream_ranged_file_async(reader)
-        response._archivebox_fixed_length_file_stream = True
+        setattr(response, "_archivebox_fixed_length_file_stream", True)
     response.headers["Content-Security-Policy"] = "default-src 'none'; sandbox"
     response.headers["X-Content-Type-Options"] = "nosniff"
     return response
@@ -275,7 +284,7 @@ def plugin_image(request, plugin, filename):
         # releases its request slot, just as with run artifacts.
         reader = RangedFileReader(stream, stop=int(response["Content-Length"]))
         response.streaming_content = _stream_ranged_file_async(reader)
-        response._archivebox_fixed_length_file_stream = True
+        setattr(response, "_archivebox_fixed_length_file_stream", True)
     response.headers["Content-Security-Policy"] = "default-src 'none'; sandbox"
     return response
 

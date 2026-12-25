@@ -1,3 +1,4 @@
+from archivebox.tests import user_manager
 import time
 from types import SimpleNamespace
 
@@ -22,9 +23,8 @@ def archivebox_db(initialized_archive):
 
 
 def _user(username="frozen-config-admin"):
-    from django.contrib.auth import get_user_model
 
-    return get_user_model().objects.create_superuser(
+    return user_manager().create_superuser(
         username=username,
         email=f"{username}@example.com",
         password="testpassword",
@@ -136,10 +136,10 @@ def test_crawl_save_freezes_full_raw_persona_config_and_redacts_public_serializa
 
     runtime_config = get_config(crawl=crawl)
     assert runtime_config.USER_AGENT == "Frozen UA"
-    assert runtime_config.TWOCAPTCHA_API_KEY == UPDATED_SECRET
+    assert runtime_config["TWOCAPTCHA_API_KEY"] == UPDATED_SECRET
     redacted_runtime_config = get_config(crawl=crawl, redact_sensitive=True)
     assert redacted_runtime_config.USER_AGENT == "Frozen UA"
-    assert redacted_runtime_config.TWOCAPTCHA_API_KEY == SENSITIVE_CONFIG_VALUE_REDACTED
+    assert redacted_runtime_config["TWOCAPTCHA_API_KEY"] == SENSITIVE_CONFIG_VALUE_REDACTED
     execution_config = runtime_config.for_crawl()
     assert execution_config["DEBUG"] is False
     assert "CRAWL_DIR" not in execution_config
@@ -176,8 +176,8 @@ def test_snapshot_config_overlays_frozen_crawl_but_uses_live_persona_credentials
     runtime_config = get_config(crawl=crawl, snapshot=snapshot)
     assert runtime_config.USER_AGENT == "Crawl UA"
     assert runtime_config.TIMEOUT == 22
-    assert runtime_config.ANTHROPIC_API_KEY == "synthetic-rotated-persona-key"
-    assert get_config(crawl=crawl, snapshot=snapshot, redact_sensitive=True).ANTHROPIC_API_KEY == SENSITIVE_CONFIG_VALUE_REDACTED
+    assert runtime_config["ANTHROPIC_API_KEY"] == "synthetic-rotated-persona-key"
+    assert get_config(crawl=crawl, snapshot=snapshot, redact_sensitive=True)["ANTHROPIC_API_KEY"] == SENSITIVE_CONFIG_VALUE_REDACTED
     snapshot.refresh_from_db()
     assert snapshot.config["TIMEOUT"] == 22
     assert snapshot.config["PERMISSIONS"] == "private"
@@ -272,12 +272,14 @@ def test_search_backend_engine_derives_default_backend_enabled_without_entering_
     )
     assert sqlite_runtime_config["SEARCH_BACKEND_SQLITE_ENABLED"] is True
 
-    config = ArchiveBoxConfig(
-        SEARCH_BACKEND_ENGINE="sonic",
-        SEARCH_BACKEND_SQLITE_ENABLED=False,
-        SEARCH_BACKEND_SONIC_ENABLED=True,
-        SECRET_KEY="server-secret",
-        DATABASE_NAME="server-db.sqlite3",
+    config = ArchiveBoxConfig.model_validate(
+        {
+            "SEARCH_BACKEND_ENGINE": "sonic",
+            "SEARCH_BACKEND_SQLITE_ENABLED": False,
+            "SEARCH_BACKEND_SONIC_ENABLED": True,
+            "SECRET_KEY": "server-secret",
+            "DATABASE_NAME": "server-db.sqlite3",
+        },
     )
 
     runtime_config = config.for_crawl_runtime(extra_context={"snapshot_id": "runtime-config"})
@@ -294,7 +296,7 @@ def test_plugin_selection_enabled_keys_are_derived_from_plugins_not_frozen_or_ba
     from archivebox.crawls.models import Crawl
     from archivebox.plugins.discovery import get_plugin_special_config
 
-    process_defaults = ArchiveBoxConfig(ARCHIVEDOTORG_ENABLED=False)
+    process_defaults = ArchiveBoxConfig.model_validate({"ARCHIVEDOTORG_ENABLED": False})
     user = _user("frozen-config-enabled-admin")
     persona = _persona(user, name="Enabled Persona")
 
@@ -308,7 +310,7 @@ def test_plugin_selection_enabled_keys_are_derived_from_plugins_not_frozen_or_ba
     )
     env_default_crawl.save()
     base_default_config = get_config(crawl=env_default_crawl, include_machine=False, base_config=process_defaults)
-    assert base_default_config.ARCHIVEDOTORG_ENABLED is False
+    assert base_default_config["ARCHIVEDOTORG_ENABLED"] is False
 
     crawl = Crawl(
         urls="https://example.com/enabled",
@@ -324,8 +326,8 @@ def test_plugin_selection_enabled_keys_are_derived_from_plugins_not_frozen_or_ba
     assert "ARCHIVEDOTORG_ENABLED" not in crawl.config
     assert "DEFAULT_PERSONA" not in crawl.config
     runtime_config = get_config(crawl=crawl, include_machine=False, base_config=process_defaults)
-    assert runtime_config.ARCHIVEDOTORG_ENABLED is True
-    assert runtime_config.WGET_ENABLED is False
+    assert runtime_config["ARCHIVEDOTORG_ENABLED"] is True
+    assert runtime_config["WGET_ENABLED"] is False
     assert get_plugin_special_config("archivedotorg", runtime_config)["enabled"] is True
     assert get_plugin_special_config("wget", runtime_config)["enabled"] is False
 
@@ -339,15 +341,15 @@ def test_plugin_selection_enabled_keys_are_derived_from_plugins_not_frozen_or_ba
     )
     crawl.refresh_from_db()
     stale_runtime_config = get_config(crawl=crawl, include_machine=False, base_config=process_defaults)
-    assert stale_runtime_config.ARCHIVEDOTORG_ENABLED is True
-    assert stale_runtime_config.YTDLP_ENABLED is False
-    assert stale_runtime_config.WGET_ENABLED is False
+    assert stale_runtime_config["ARCHIVEDOTORG_ENABLED"] is True
+    assert stale_runtime_config["YTDLP_ENABLED"] is False
+    assert stale_runtime_config["WGET_ENABLED"] is False
 
 
 def test_crawl_config_projections_stay_under_hot_path_budget():
     from archivebox.config.common import ArchiveBoxConfig
 
-    config = ArchiveBoxConfig(TIMEOUT=12, USER_AGENT="Perf UA", CHROME_BINARY="perf-chrome")
+    config = ArchiveBoxConfig.model_validate({"TIMEOUT": 12, "USER_AGENT": "Perf UA", "CHROME_BINARY": "perf-chrome"})
     persona = SimpleNamespace(
         config={"USER_AGENT": "Persona UA"},
         get_derived_config=lambda: {
@@ -400,27 +402,27 @@ def test_schedule_honors_plugin_overrides_on_each_dispatch(archivebox_db, key):
     assert "gallerydl" in get_enabled_plugins(config=get_config(crawl=template))
     first = schedule.enqueue()
     first.refresh_from_db()
-    assert get_config(crawl=first).GALLERYDL_ENABLED is False
+    assert get_config(crawl=first)["GALLERYDL_ENABLED"] is False
     assert "title" in get_enabled_plugins(config=get_config(crawl=first))
     persona.config["PLUGINS"] = "gallerydl,wget"
     persona.save(update_fields=["config"])
     schedule.refresh_from_db()
     second = schedule.enqueue()
-    assert get_config(crawl=second).GALLERYDL_ENABLED is False
-    assert get_config(crawl=second).WGET_ENABLED is True
-    assert get_config(crawl=first).TITLE_ENABLED is True
+    assert get_config(crawl=second)["GALLERYDL_ENABLED"] is False
+    assert get_config(crawl=second)["WGET_ENABLED"] is True
+    assert get_config(crawl=first)["TITLE_ENABLED"] is True
     assert schedule.config == {key: False}
 
     schedule.template.persona = None
     schedule.template.save(update_fields=["persona"])
     inherited = schedule.enqueue()
-    assert not get_config(crawl=inherited).GALLERYDL_ENABLED
+    assert not get_config(crawl=inherited)["GALLERYDL_ENABLED"]
     assert "gallerydl" not in get_enabled_plugins(config=get_config(crawl=inherited))
     schedule.config = {"PLUGINS": "title,wget", key: "true", "WGET_ENABLED": False}
     explicit = schedule.enqueue()
-    assert get_config(crawl=explicit).GALLERYDL_ENABLED
-    assert not get_config(crawl=explicit).WGET_ENABLED
-    assert get_config(crawl=explicit).TITLE_ENABLED
+    assert get_config(crawl=explicit)["GALLERYDL_ENABLED"]
+    assert not get_config(crawl=explicit)["WGET_ENABLED"]
+    assert get_config(crawl=explicit)["TITLE_ENABLED"]
 
 
 def test_scheduled_media_download_history(archivebox_db):

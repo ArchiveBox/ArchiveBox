@@ -1,5 +1,6 @@
 """Read real RSS and exercise bounded observer lifecycle in small subprocesses."""
 
+from archivebox.tests import require
 import io
 import json
 import logging
@@ -56,7 +57,7 @@ def test_observer_idle_graceful_stop_and_single_start():
     started = time.monotonic()
     assert observer.stop()
     assert time.monotonic() - started < 0.2
-    assert not observer._thread.is_alive()
+    assert not require(observer._thread).is_alive()
     assert output.getvalue().count("worker_memory_baseline") == 1
     assert "growth" not in output.getvalue()
     assert "unavailable" not in output.getvalue()
@@ -133,7 +134,7 @@ def test_real_uvicorn_observer_http_and_graceful_shutdown(initialized_archive, f
             r"worker_memory_baseline pid=\d+ rss_bytes=\d+ kernel_peak_bytes=\d+",
             baseline[baseline.index("worker_memory_baseline") :],
         )
-    assert {int(re.search(r"pid=(\d+)", line)[1]) for line in baselines} == server_pids
+    assert {int(require(re.search(r"pid=(\d+)", line))[1]) for line in baselines} == server_pids
     assert sum(line.endswith("worker_memory_stopped") for line in memory_rows) == workers
     assert logs.index("worker_memory_stopped") < logs.index("Finished server process")
     assert "worker_memory_unavailable" not in logs

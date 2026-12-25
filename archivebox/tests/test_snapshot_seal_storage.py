@@ -92,7 +92,7 @@ def test_killed_manifest_writer_restarts_entire_snapshot(initialized_archive, ca
     try:
         deadline = time.monotonic() + 90
         while hook_pid is None and time.monotonic() < deadline:
-            assert runner.poll() is None, runner.stdout + runner.stderr
+            assert runner.poll() is None, runner.communicate()
             with use_archivebox_db(initialized_archive):
                 hook = Process.objects.filter(
                     process_type=Process.TypeChoices.HOOK,
@@ -110,7 +110,7 @@ def test_killed_manifest_writer_restarts_entire_snapshot(initialized_archive, ca
         reader = os.open(pipe, os.O_RDONLY | os.O_NONBLOCK)
         buffered = array.array("i", [0])
         while time.monotonic() < deadline:
-            assert runner.poll() is None, runner.stdout + runner.stderr
+            assert runner.poll() is None, runner.communicate()
             fcntl.ioctl(reader, termios.FIONREAD, buffered, True)
             if buffered[0]:
                 break

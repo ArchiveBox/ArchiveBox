@@ -1,3 +1,5 @@
+from archivebox.tests import require
+from inspect import unwrap
 import asyncio
 import gzip
 import json
@@ -51,7 +53,7 @@ def test_idle_http_requests_are_not_evidence_of_cpu_overload(snapshot, monkeypat
 
     async def run():
         app = ReplayAdmission(ASGIHandler())
-        assert app.resource_sample["pressure"] is None, app.resource_sample
+        assert require(app.resource_sample)["pressure"] is None, app.resource_sample
         assert app.max_active is None
         # These are real ASGI requests waiting for client bodies, not CPU work.
         # Their count must not prevent a ready request from using idle capacity.
@@ -151,7 +153,7 @@ def test_buffered_redirect_releases_its_slot_before_the_client_can_follow_it(sna
 
         async def disconnected(message):
             assert message["status"] == 302 and app.active == 0
-            assert request_context.get()["path"] == scope["path"]
+            assert require(request_context.get())["path"] == scope["path"]
             raise BrokenPipeError
 
         with pytest.raises(BrokenPipeError):
@@ -583,7 +585,7 @@ def test_cold_installed_assets_leave_the_ordinary_slot_free_at_the_ram_reserve(
         app = ReplayAdmission(ASGIHandler(), max_active=2)
         resources = ResourceAdmission()
         resources.http_limit(1, 0)
-        app.resource_sample = {**resources.http_sample, "memory_headroom_bytes": 0, "pressure_percent": {}, "_io_stalled": False}
+        app.resource_sample = {**require(resources.http_sample), "memory_headroom_bytes": 0, "pressure_percent": {}, "_io_stalled": False}
         send_started, finish_sending = asyncio.Event(), asyncio.Event()
         incoming, outgoing = asyncio.Queue(), asyncio.Queue()
 
@@ -688,7 +690,7 @@ def test_static_admission_distinguishes_recovered_and_live_storage_stalls(
     tick += 2
     psi.write_text(f"full avg10=11.43 total={1000000 + current_io_stall_us}\n")
     assert admission.http_limit(2, 0) == 2
-    assert admission.http_sample["memory_headroom_bytes"] == 0
+    assert require(admission.http_sample)["memory_headroom_bytes"] == 0
     assert bool(admission.io_stall_diagnostic) == bool(current_io_stall_us)
 
     # The snapshot runner must log the same measured interval it used to
@@ -1671,7 +1673,7 @@ def test_replay_slow_sample_groups_real_lexical_paths_without_logging_them(snaps
     def collect(frame, event, _arg):
         if event == "call" and frame.f_code is candidate and frame.f_back.f_code is select_output_root.__code__:
             samples.append(replay_io_sample(get_ident(), include_parent_groups=True))
-        elif event == "return" and frame.f_code is _open_archive_path.__wrapped__.__code__ and _arg is not None:
+        elif event == "return" and frame.f_code is unwrap(_open_archive_path).__code__ and _arg is not None:
             samples.append(replay_io_sample(get_ident(), include_parent_groups=True))
 
     def run():

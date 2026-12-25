@@ -1,3 +1,4 @@
+from archivebox.tests import require
 from urllib.parse import urlsplit
 
 import pytest
@@ -60,6 +61,7 @@ def test_mobile_sidebar_scroll_and_paginate(live_server, admin_user, browser_run
             page.set_viewport_size({"width": width, "height": height})
             for mode in ("folders", "tags", "domains"):
                 response = page.goto(admin + f"/admin/core/snapshot/?sidebar={mode}", wait_until="domcontentloaded")
+                assert response is not None
                 assert response.status == 200
                 nav = page.locator("#folder-sidebar")
                 tree = nav.locator(".folder-tree")
@@ -74,13 +76,15 @@ def test_mobile_sidebar_scroll_and_paginate(live_server, admin_user, browser_run
                 expect(rows).to_have_count(counts[0])
                 box = nav.bounding_box()
                 tree_metrics = tree.evaluate("el => [el.clientHeight, el.scrollHeight]")
+                assert box is not None
                 assert box["height"] <= max(124, height * 0.25) + 1, box
                 assert tree_metrics[0] >= 30 and tree_metrics[1] > tree_metrics[0]
                 footer = nav.locator(".folder-actions")
                 expect(footer.locator(".library-import-toggle")).to_be_visible()
                 expect(footer.locator(".library-export-toggle")).to_be_visible()
                 actions_before = footer.bounding_box()
-                assert tree.bounding_box()["y"] + tree_metrics[0] <= actions_before["y"] + 1
+                assert actions_before is not None
+                assert require(tree.bounding_box())["y"] + tree_metrics[0] <= actions_before["y"] + 1
                 assert actions_before["y"] + actions_before["height"] <= box["y"] + box["height"] + 1
                 tree.hover(position={"x": 14, "y": min(12, tree_metrics[0] - 1)})
                 before = page.evaluate("scrollY")
@@ -109,7 +113,7 @@ def test_mobile_sidebar_scroll_and_paginate(live_server, admin_user, browser_run
                 if (width, height) == (390, 844):
                     for kind in ("import", "export"):
                         control = footer.locator(f".library-{kind}-toggle")
-                        menu = page.locator("#" + control.get_attribute("popovertarget"))
+                        menu = page.locator("#" + require(control.get_attribute("popovertarget")))
                         control.click()
                         expect(menu).to_be_visible()
                         items = menu.get_by_role("menuitem")

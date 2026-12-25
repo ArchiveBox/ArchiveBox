@@ -10,6 +10,7 @@ They must not hold database transactions or filesystem locks while work runs.
 
 from __future__ import annotations
 
+from typing import cast, TYPE_CHECKING
 import time
 import sys
 from collections.abc import Callable
@@ -20,6 +21,10 @@ from django.db import IntegrityError
 from django.utils import timezone
 from archivebox.config import CONSTANTS
 from archivebox.config.common import rprint
+
+if TYPE_CHECKING:
+    from archivebox.base_models.models import PagedQuerySet
+
 
 RUNNER_ACTIVE_WORKER_TYPE = "worker_runner"
 RUNNER_WAITING_WORKER_TYPE = "runner_waiting"
@@ -68,7 +73,7 @@ def runtime_stack_owner(*, data_dir: str | Path, exclude_id=None):
         # not keep stealing leadership from the next foreground command.
         base_qs.filter(process_type=Process.TypeChoices.ORCHESTRATOR).exclude(parent__process_type=Process.TypeChoices.SUPERVISORD),
     ):
-        for proc in qs.order_by("-created_at", "-modified_at").paged_iterator(chunk_size=50):
+        for proc in cast("PagedQuerySet", qs.order_by("-created_at", "-modified_at")).paged_iterator(chunk_size=50):
             if proc.is_running:
                 return proc
             proc.mark_exited(exit_code=proc.exit_code if proc.exit_code is not None else 0)
@@ -101,7 +106,7 @@ def foreground_runner_owner(*, data_dir: str | Path, exclude_id=None):
     )
     if exclude_id is not None:
         qs = qs.exclude(id=exclude_id)
-    for proc in qs.defer("stdout", "stderr").order_by("-created_at", "-modified_at").paged_iterator(chunk_size=50):
+    for proc in cast("PagedQuerySet", qs.defer("stdout", "stderr").order_by("-created_at", "-modified_at")).paged_iterator(chunk_size=50):
         if proc.is_running:
             return proc
         proc.mark_exited(exit_code=proc.exit_code if proc.exit_code is not None else 0)
@@ -181,7 +186,7 @@ def live_runner_processes(*, data_dir: str | Path):
     qs = qs.filter(machine=machine)
     live = []
     foreign_namespace_ids = []
-    for process in qs.order_by("started_at", "created_at").paged_iterator(chunk_size=20):
+    for process in cast("PagedQuerySet", qs.order_by("started_at", "created_at")).paged_iterator(chunk_size=20):
         if not process.shares_pid_namespace:
             foreign_namespace_ids.append(process.id)
             continue

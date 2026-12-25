@@ -45,11 +45,14 @@ def test_chrome_lifecycle_preview(snapshot, live_server, browser_runtime):
         browser = pw.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
         page = browser.new_page()
         response = page.goto(f"{origin}/chrome/frame_loads.json?preview=1")
+        assert response is not None
         assert response.status == 200
         expect(page.get_by_role("heading", name="Capture timeline", exact=True)).to_be_visible()
         raw = page.goto(f"{origin}/chrome/frame_loads.json?raw=1")
+        assert raw is not None
         assert raw.status == 200 and raw.text() == bodies["frame_loads.json"]
         helper = page.goto(f"{origin}/chrome/diagnostic.json?preview=1")
+        assert helper is not None
         assert helper.status == 200
         assert page.get_by_role("heading", name="Capture timeline", exact=True).count() == 0
         browser.close()

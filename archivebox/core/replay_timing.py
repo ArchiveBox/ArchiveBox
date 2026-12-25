@@ -86,10 +86,11 @@ class ReplayIOOperation:
         from archivebox.misc.replay_open import LOOKUP_STAGES
 
         process = self._process
-        if process is None or process.lookup_stage is None:
+        lookup_stage = getattr(process, "lookup_stage", None)
+        if lookup_stage is None:
             return ""
         try:
-            stage = LOOKUP_STAGES[process.lookup_stage[0]]
+            stage = LOOKUP_STAGES[lookup_stage[0]]
         except ValueError:  # The worker retired during this slow-path sample.
             return ""
         return stage if self._process is process else ""
@@ -102,7 +103,7 @@ class ReplayIOOperation:
 @contextmanager
 def measure_replay_io(request, operation, *, storage=True):
     pending = getattr(request, "scope", {}).get(REPLAY_PREHEADER_OPERATION)
-    active = None
+    active = previous = None
     if pending is not None:
         active = ReplayIOOperation(operation, perf_counter(), threading.get_ident(), threading.get_native_id(), storage=storage)
         previous, pending[0] = pending[0], active
@@ -110,7 +111,7 @@ def measure_replay_io(request, operation, *, storage=True):
         with measure_replay_phase(request, operation):
             yield active
     finally:
-        if pending is not None:
+        if pending is not None and active is not None:
             pending[0] = previous
             if active.reported:
                 log_format = (

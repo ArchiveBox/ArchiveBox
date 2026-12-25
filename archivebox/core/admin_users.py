@@ -1,5 +1,7 @@
 __package__ = "archivebox.core"
 
+from typing import cast, TYPE_CHECKING
+from django.contrib.auth.models import User
 from django.contrib import admin, messages
 from django.contrib.admin.actions import delete_selected as preview_delete_selected
 from django.contrib.admin.exceptions import DisallowedModelAdminToField
@@ -26,6 +28,10 @@ from archivebox.workers.archive_jobs import enqueue_archive_user_delete
 from archivebox.core.widgets import PermissionWidget
 
 
+if TYPE_CHECKING:
+    from django.contrib.admin.options import _FieldsetSpec
+
+
 def _recent_records(queryset):
     # The preview needs just one extra row to distinguish ten from more.
     records = list(queryset.order_by("-modified_at")[:11])
@@ -43,10 +49,14 @@ class CustomUserAdmin(UserAdmin):
     add_fieldsets = UserAdmin.add_fieldsets
 
     # Extend fieldsets for change form only (not user creation)
-    fieldsets = [
-        (title, {**options, "fields": tuple(field for field in options["fields"] if field != "groups")})
-        for title, options in UserAdmin.fieldsets
-    ] + [("Data", {"fields": readonly_fields})]
+    fieldsets = cast(
+        "_FieldsetSpec",
+        [
+            (title, {**options, "fields": tuple(field for field in options["fields"] if field != "groups")})
+            for title, options in UserAdmin.fieldsets or ()
+        ]
+        + [("Data", {"fields": readonly_fields})],
+    )
     filter_horizontal = ()
 
     actions = ("delete_selected", "invite")
@@ -59,10 +69,10 @@ class CustomUserAdmin(UserAdmin):
 
     # The Django account editor includes staff status and permission assignments.
     def has_change_permission(self, request, obj=None):
-        return request.user.is_superuser
+        return cast(User, request.user).is_superuser
 
     def has_add_permission(self, request):
-        return request.user.is_superuser
+        return cast(User, request.user).is_superuser
 
     @admin.action(permissions=["change"], description="Create invitation links")
     def invite(self, request, queryset):
@@ -91,13 +101,13 @@ class CustomUserAdmin(UserAdmin):
         if not self.has_delete_permission(request, obj):
             raise PermissionDenied
         if obj is None:
-            return self._get_obj_does_not_exist_redirect(request, self.opts, object_id)
+            return getattr(self, "_get_obj_does_not_exist_redirect")(request, self.opts, object_id)
         try:
-            process = enqueue_archive_user_delete(obj.pk, request.user.pk)
+            process = enqueue_archive_user_delete(obj.pk, cast(int, request.user.pk))
         except ValidationError as error:
             return HttpResponseBadRequest(error.messages[0])
         self.message_user(request, "Account deletion queued. The worker will remove its archive data.", messages.SUCCESS)
-        if request.user.has_perm("machine.view_process"):
+        if cast(User, request.user).has_perm("machine.view_process"):
             return redirect("admin:machine_process_change", process.pk)
         return redirect("admin:auth_user_changelist")
 
@@ -165,7 +175,7 @@ class CustomUserAdmin(UserAdmin):
                 ),
             )
 
-        fields = super().get_list_display(request)
+        fields = list(super().get_list_display(request))
         return [fields[0], snapshot_exports, *fields[1:]]
 
     def render_change_form(self, request, context, add=False, change=False, form_url="", obj=None):

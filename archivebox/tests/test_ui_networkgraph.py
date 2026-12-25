@@ -1,5 +1,6 @@
 """Graph touch gestures through the real admin page and browser input pipeline."""
 
+from archivebox.tests import require
 from urllib.parse import urlsplit
 
 import pytest
@@ -30,6 +31,7 @@ def test_graph_pinch_continues_with_one_finger(admin_user, snapshot, live_server
             canvas = frame.locator("#plot canvas")
             expect(canvas).to_be_visible()
             box = canvas.bounding_box()
+            assert box is not None
             x, y = box["x"] + box["width"] * 0.25, box["y"] + box["height"] * 0.85
             cdp = page.context.new_cdp_session(page)
             for layer in ("domains", "urls", "domains"):
@@ -193,7 +195,7 @@ def test_graph_viewer_switch_and_edit_rules(admin_user, crawl, live_server, brow
         page.get_by_role("menuitemradio", name="Graph", exact=True).click()
         expect(frame.locator("#metrics b").first).to_have_text("1")
         expect(frame.locator("#detail .site")).to_contain_text("python.org")
-        assert page.locator('iframe[title="Graph"]').bounding_box()["width"] >= 380
+        assert require(page.locator('iframe[title="Graph"]').bounding_box())["width"] >= 380
         page.screenshot(path=tmp_path / "graph-mobile.png")
         page.goto(admin + f"/admin/graph/?snapshot={root.pk.hex}")
         expect(frame.locator("#story")).to_have_text("Django")

@@ -8,6 +8,7 @@ users paste either. Those forms must find and dedupe against each other, and
 hooks must receive a URL they can actually fetch.
 """
 
+from archivebox.tests import require
 import base64
 import json
 import re
@@ -337,7 +338,7 @@ def test_cli_add_fetches_iri_with_credentials_and_dedupes_encoded_twin(initializ
     run_queued_crawls(initialized_archive, cli_env(disable_extractors=True))
     with use_archivebox_db(initialized_archive):
         assert list(Snapshot.objects.values_list("url", flat=True)) == [url]
-        assert Crawl.objects.order_by("-created_at").first().urls == twin
+        assert require(Crawl.objects.order_by("-created_at").first()).urls == twin
 
     # Re-running extractors by the encoded URL targets the stored IRI snapshot.
     result = run_archivebox_cmd(["extract", "--plugins=wget", twin], cwd=initialized_archive, env=env, timeout=200)

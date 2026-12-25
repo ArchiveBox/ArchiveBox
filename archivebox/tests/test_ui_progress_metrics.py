@@ -1,5 +1,6 @@
 """Real progress polling workload and operational badge integration checks."""
 
+from archivebox.tests import require, user_manager
 import gc
 import json
 import statistics
@@ -30,7 +31,6 @@ def await_metrics(user, **scope):
 
 
 def test_metrics_scope_finished_attempts_and_cached_read_only_access(admin_user, crawl, snapshot):
-    from django.contrib.auth import get_user_model
     from archivebox.core.models import Snapshot
     from archivebox.crawls.models import Crawl
     from archivebox.progressmonitor.metrics import progress_metrics
@@ -45,7 +45,7 @@ def test_metrics_scope_finished_attempts_and_cached_read_only_access(admin_user,
             modified_at=now,
             downloaded_at=now - timedelta(minutes=minutes) if index < 2 else None,
         )
-    other = get_user_model().objects.create_user(username="other-metrics-owner", is_staff=True)
+    other = user_manager().create_user(username="other-metrics-owner", is_staff=True)
     other_crawl = Crawl.objects.create(created_by=other, urls="https://example.org/other-metrics")
     other_snapshot = Snapshot.objects.create(crawl=other_crawl, url="https://example.org/other-metrics", status="sealed", downloaded_at=now)
     assert other_snapshot.modified_at >= now
@@ -251,8 +251,8 @@ def test_browser_reuses_telemetry_between_real_samples(admin_user, crawl, live_s
             expect(nodes).to_have_text("2")
             expect(storage.locator("#metric-size")).to_be_hidden()
             expect(storage.locator("svg:visible")).to_have_count(1)
-            assert "warning" in nodes.get_attribute("class").split()
-            assert "test-host" in nodes.get_attribute("aria-label")
+            assert "warning" in require(nodes.get_attribute("class")).split()
+            assert "test-host" in require(nodes.get_attribute("aria-label"))
             tooltip = page.locator("#metric-nodes-tooltip")
             nodes.hover()
             expect(tooltip).to_be_visible()
@@ -287,8 +287,8 @@ def test_browser_reuses_telemetry_between_real_samples(admin_user, crawl, live_s
             assert storage.text_content() == before
             assert page.evaluate("window.telemetryMutations") == 0
             page.locator("#metric-throughput").focus()
-            assert "seconds ago" in page.locator("#metric-throughput").get_attribute("title")
-            first_sample = json.loads(page.locator("#metric-throughput").get_attribute("data-sample-times"))[0]
+            assert "seconds ago" in require(page.locator("#metric-throughput").get_attribute("title"))
+            first_sample = json.loads(require(page.locator("#metric-throughput").get_attribute("data-sample-times")))[0]
 
             def queue_capture():
                 try:
@@ -333,7 +333,7 @@ def test_browser_reuses_telemetry_between_real_samples(admin_user, crawl, live_s
                         badge = page.locator(f"#metric-{name}")
                         expect(badge).to_have_js_property("hidden", not visible)
                         if visible:
-                            assert {"warning", "error"} & set(badge.get_attribute("class").split())
+                            assert {"warning", "error"} & set(require(badge.get_attribute("class")).split())
                     expect(page.locator("#metric-iops")).to_have_attribute("data-sample-times", json.dumps([system["sampled_at"]]))
                     break
             else:
@@ -370,6 +370,7 @@ def test_large_crawl_cached_progress_workload(client, admin_user, crawl):
         ],
     )
     client.force_login(admin_user)
+    response = None
     for _ in range(10):
         response = client.get("/progress.json", {"collection": "1", "metrics": "1"}, HTTP_HOST=ADMIN_TEST_HOST)
         assert response.status_code == 200, response.content
@@ -411,6 +412,7 @@ def test_large_crawl_cached_progress_workload(client, admin_user, crawl):
                 assert payload["active_crawls"][0]["completed_snapshots"] == 23
     assert not wrote
     assert query_count <= 22 * 200
+    assert response is not None
     print(
         "large crawl poll benchmark "
         + json.dumps(
@@ -530,12 +532,12 @@ def test_queue_eta_from_real_completion_rate(admin_user, crawl, live_server, bro
                 interval = f"~{int(3600 / successful + 0.5)}s/URL"
                 expect(rate).to_have_text(hourly if successful > 60 else interval)
                 rate.hover()
-                assert (interval if successful > 60 else hourly) in rate.get_attribute("title")
+                assert (interval if successful > 60 else hourly) in require(rate.get_attribute("title"))
             else:
                 expect(rate).to_have_text("0 URLs/hr")
             if completed:
-                assert f"{completed} attempts, 2 Chrome navigation failures" in rate.get_attribute("title")
-                assert "stale" not in rate.get_attribute("class").split()
+                assert f"{completed} attempts, 2 Chrome navigation failures" in require(rate.get_attribute("title"))
+                assert "stale" not in require(rate.get_attribute("class")).split()
         finally:
             browser.close()
 
@@ -544,7 +546,6 @@ def test_monitor_poll_shares_tree_and_keeps_background_queries_cheap(client, adm
     from concurrent.futures import ThreadPoolExecutor
     from threading import Barrier
 
-    from django.contrib.auth import get_user_model
     from django.db import connections
     from django.test import Client
     from archivebox.core.models import Snapshot
@@ -582,7 +583,7 @@ def test_monitor_poll_shares_tree_and_keeps_background_queries_cheap(client, adm
     assert "active_crawls" not in compact
     assert all("core_archiveresult" not in q["sql"] and "COUNT(" not in q["sql"].upper() for q in warm)
     staff = Client()
-    staff.force_login(get_user_model().objects.create_user(username="other-progress-viewer", is_staff=True))
+    staff.force_login(user_manager().create_user(username="other-progress-viewer", is_staff=True))
     scoped = staff.get("/progress.json", {"poll": 1}, HTTP_HOST=ADMIN_TEST_HOST).json()
     assert scoped["active_crawls"] == [] and scoped["snapshots_queued"] == 0
     # The same URL must recheck current snapshot permissions even on a cache hit.

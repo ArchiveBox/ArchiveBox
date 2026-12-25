@@ -133,6 +133,7 @@ def test_next_tab_opens_while_previous_snapshot_is_indexed(initialized_archive, 
     )
     assert result.returncode == 0, result.stderr
     run_queued_crawls(initialized_archive, env=env)
+    browsers = None
     with sqlite3.connect(initialized_archive / "index.sqlite3") as db:
         rows = db.execute(
             "SELECT s.status, tab.started_at, tab.ended_at, hashes.end_ts, idx.start_ts "
@@ -158,6 +159,7 @@ def test_next_tab_opens_while_previous_snapshot_is_indexed(initialized_archive, 
     # A dedicated browser takes the slot at launch. Its tab can take
     # seconds to open, by which time hashing may have already finished.
     if isolation == "snapshot":
+        assert browsers is not None
         assert len(browsers) == 2
         for (start, end), (_, opened, closed, hashed, _) in zip(browsers, rows, strict=True):
             assert start <= opened < closed <= end <= hashed

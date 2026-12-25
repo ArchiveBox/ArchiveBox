@@ -1,5 +1,6 @@
 """Run the query interpreter through registered plugin executables and real snapshot storage."""
 
+from archivebox.tests import require
 import json
 import os
 import subprocess
@@ -292,7 +293,7 @@ def test_metadata_waves_preserve_boolean_membership_and_explicit_sort(crawl):
         "~(meta:wikipedia AND domain:archive.org)",
         "(meta:wikipedia OR title:unmatched) AND (meta:catalog OR meta:algorithms)",
     ):
-        expected = sql_snapshot_search(scope, expression).order_by("url")
+        expected = require(sql_snapshot_search(scope, expression)).order_by("url")
         ids = list(expected.values_list("pk", flat=True))
         ranked = list(SnapshotSearch(scope, expression, streaming=True).stream())
         assert len(ranked) == len(set(ranked)) and set(ranked) == set(ids)

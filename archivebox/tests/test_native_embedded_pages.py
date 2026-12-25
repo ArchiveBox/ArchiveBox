@@ -1,3 +1,4 @@
+from archivebox.tests import require
 import asyncio
 from urllib.parse import urlsplit
 
@@ -30,7 +31,8 @@ def test_native_add_header_and_tip_dismissal(admin_user, live_server, browser_ru
         back = page.get_by_role("link", name="Back", exact=True)
         expect(back).to_have_attribute("href", "archivebox://back")
         logo = back.locator("img").bounding_box()
-        assert logo["x"] >= back.bounding_box()["x"] + 18
+        assert logo is not None
+        assert logo["x"] >= require(back.bounding_box())["x"] + 18
         label = page.locator(".persona-field label")
         expect(label.locator("small")).to_have_text("(logins & configuration profile)")
         assert label.get_attribute("for") == "id_persona"
@@ -66,8 +68,9 @@ def test_native_add_header_and_tip_dismissal(admin_user, live_server, browser_ru
                 expect(heading).to_be_visible()
                 assert page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth")
                 badge = heading.bounding_box()
-                assert badge["width"] < page.locator(".library-empty p").bounding_box()["width"]
-                assert badge["x"] + badge["width"] / 2 == pytest.approx(page.viewport_size["width"] / 2, abs=1)
+                assert badge is not None
+                assert badge["width"] < require(page.locator(".library-empty p").bounding_box())["width"]
+                assert badge["x"] + badge["width"] / 2 == pytest.approx(require(page.viewport_size)["width"] / 2, abs=1)
         browser.close()
 
 
@@ -126,7 +129,7 @@ def test_server_owns_native_header_and_progress(platform, admin_user, snapshot, 
                 expect(back.locator("img")).to_be_visible()
                 expect(page.locator("#header .breadcrumbs")).to_contain_text("Domains")
                 assert page.evaluate("window.testNativeHeaderReady") == "ready"
-                assert back.bounding_box()["height"] >= 44
+                assert require(back.bounding_box())["height"] >= 44
         page.locator("#header").screenshot(path=str(tmp_path / f"domains-{platform}.png"))
 
         page.goto(f"http://web.archivebox.localhost:{port}{snapshot.get_absolute_url()}/index.html", wait_until="domcontentloaded")

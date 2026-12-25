@@ -287,7 +287,7 @@ class ResourceAdmission:
         if headroom <= 0:
             # Preserve admitted work and the save reserve, without increasing
             # ordinary concurrency while the measured RAM reserve is exhausted.
-            limit = min(limit, max(1, active) + 1)
+            limit = min(limit, max(1, active) + 1) if limit is not None else max(1, active) + 1
         # Publish one completed sample for HTTP diagnostics. Rejected requests
         # must never trigger /proc, cgroup, psutil or database measurements.
         self.http_sample = {
@@ -486,6 +486,7 @@ class ResourceAdmission:
             host_ram_available = meminfo["MemAvailable"]
             host_ram_total = meminfo["MemTotal"]
         except (OSError, ValueError, KeyError):
+            meminfo = {}
             required_memory = 0
             host_swap_free = 0 if sys.platform.startswith("linux") or not include_swap else psutil.swap_memory().free
             memory = psutil.virtual_memory()
@@ -696,7 +697,7 @@ class ResourceAdmission:
         # Only capture admission consumes these reasons. HTTP and cleanup can
         # keep running while queued work waits for the next pressure sample.
         try:
-            free = psutil.disk_usage(DATA_DIR).free
+            free = psutil.disk_usage(str(DATA_DIR)).free
             if free < LOW_DISK_THRESHOLD_GB * 1024**3:
                 reasons.append(f"low disk space on {DATA_DIR} ({free} bytes free)")
         except (OSError, psutil.Error):

@@ -1,5 +1,6 @@
 """User admin UI tests."""
 
+from archivebox.tests import user_manager
 import pytest
 from urllib.parse import parse_qs, urlsplit
 from archivebox.tests.export_helpers import export_action_urls
@@ -52,7 +53,6 @@ def test_user_delete_reserves_sqlite_writer_before_webhook_lookup(tmp_path, clie
     import sqlite3
     from contextlib import closing
 
-    from django.contrib.auth import get_user_model
     from django.core.management import call_command
     from django.db import connection
 
@@ -71,7 +71,7 @@ def test_user_delete_reserves_sqlite_writer_before_webhook_lookup(tmp_path, clie
     with use_archivebox_db(tmp_path), closing(sqlite3.connect(path, isolation_level=None, timeout=0)) as independent:
         assert independent.execute("pragma journal_mode=wal").fetchone() == ("wal",)
         independent.execute("create table unrelated_capture_write (value integer)")
-        users = get_user_model().objects
+        users = user_manager()
         admin = users.create_superuser(username="deletion-admin")
         target = users.create_user(username="deletion-target")
         folder = Folder.objects.create(name="retained", created_by=target)
@@ -90,7 +90,7 @@ def test_user_delete_reserves_sqlite_writer_before_webhook_lookup(tmp_path, clie
                     blocked.append("committed")
             return result
 
-        previous_mode = connection.transaction_mode
+        previous_mode = getattr(connection, "transaction_mode")
         if bulk:
             response = client.post(
                 reverse("admin:auth_user_changelist"),
@@ -110,7 +110,7 @@ def test_user_delete_reserves_sqlite_writer_before_webhook_lookup(tmp_path, clie
         assert not users.filter(pk=target.pk).exists()
         folder.refresh_from_db()
         assert folder.created_by_id is None
-        assert connection.transaction_mode == previous_mode
+        assert getattr(connection, "transaction_mode") == previous_mode
         independent.execute("insert into unrelated_capture_write values(1)")
 
 
@@ -206,6 +206,7 @@ def test_user_admin_deletes_owned_archive_data(client, admin_user, django_user_m
     assert physical_crawl_dir.exists()
     assert link.resolve() == output
     job = Process.objects.get(worker_type=DELETE_WORKER_TYPE, status=Process.StatusChoices.QUEUED)
+    delayed_target = None
     if not bulk and not legacy:
         duplicate = client.post(reverse("admin:auth_user_delete", args=[target.pk]), {"post": "yes"}, HTTP_HOST=ADMIN_TEST_HOST)
         assert duplicate.status_code == 302
@@ -232,6 +233,7 @@ def test_user_admin_deletes_owned_archive_data(client, admin_user, django_user_m
     assert wrote_after_removal == [(True, Snapshot.StatusChoices.QUEUED, Crawl.StatusChoices.PAUSED)]
     if not bulk and not legacy:
         with pytest.raises(CommandError, match="selected user no longer exists"):
+            assert delayed_target is not None
             call_command("delete_archive_user", target.pk, admin_user.pk, process_id=delayed_target.pk)
     job.refresh_from_db()
     assert job.status == Process.StatusChoices.EXITED and job.exit_code == 0

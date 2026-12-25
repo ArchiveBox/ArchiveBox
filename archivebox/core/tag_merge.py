@@ -1,5 +1,7 @@
 """Bounded, atomic consolidation of tag identities and their Snapshot links."""
 
+from typing import cast
+from django.db.models import Field
 from html import unescape
 
 from django.db import transaction
@@ -116,7 +118,8 @@ def merge_selected_tags(queryset, name, *, user, can_create, selected_count, sna
     """Merge an admin-scoped selection, without firing per-snapshot capture actions."""
     name = normalize_tag_name(name)
     stored_name = unescape(name).strip()
-    if not stored_name or len(stored_name) > Tag._meta.get_field("name").max_length:
+    max_length = cast(Field, Tag._meta.get_field("name")).max_length
+    if not stored_name or (max_length is not None and len(stored_name) > max_length):
         raise ValueError("Enter a tag name between 1 and 100 characters.")
     selected = list(queryset.order_by("pk").values_list("pk", "name").distinct()[: MERGE_MAX_TAGS + 1])
     if sidebar:

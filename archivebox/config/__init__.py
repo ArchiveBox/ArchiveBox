@@ -3,6 +3,7 @@
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from . import common as common
     from .constants import CONSTANTS as CONSTANTS, CONSTANTS_CONFIG as CONSTANTS_CONFIG
     from .paths import PACKAGE_DIR as PACKAGE_DIR, DATA_DIR as DATA_DIR
     from .version import VERSION as VERSION

@@ -1,5 +1,7 @@
 """Repeat replay should use the engine's persistent archived-response cache."""
 
+from django.http import HttpResponse
+from archivebox.tests import require
 import shutil
 import hashlib
 import json
@@ -167,6 +169,7 @@ def test_repeat_replay_reuses_archived_payloads(snapshot, admin_user, live_serve
     def record_worker_response(handler, request):
         response = get_response(handler, request)
         if request.path_info.endswith("/replay/sw-index.js"):
+            assert isinstance(response, HttpResponse)
             worker_responses.append((request.META["QUERY_STRING"], response.status_code, len(response.content)))
         return response
 
@@ -226,7 +229,7 @@ def test_repeat_replay_reuses_archived_payloads(snapshot, admin_user, live_serve
             revision = parse_qs(urlsplit(viewer.url).query)["_abx_rev"]
             assert revision[0].endswith(f"-{get_static_cache_key()}")
             link = page.locator('.thumb-card[data-plugin-name="archivewebpage"] a[target="preview"]').first
-            assert parse_qs(urlsplit(link.get_attribute("href")).query)["_abx_rev"] == revision
+            assert parse_qs(urlsplit(require(link.get_attribute("href"))).query)["_abx_rev"] == revision
             link.click()
             assert page.evaluate("location.hash") == f"#{path}"
         finally:

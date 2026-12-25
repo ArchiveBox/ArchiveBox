@@ -1,6 +1,7 @@
 __package__ = "archivebox.personas"
 
-from typing import Any
+from django.forms import ChoiceField
+from typing import Any, cast
 from copy import copy
 
 from django import forms
@@ -133,11 +134,11 @@ class PersonaAdminForm(PluginConfigFormMixin, forms.ModelForm):
         self.fields["permissions"].initial = str((self.instance.config or {}).get("PERMISSIONS") or "public").strip().lower()
 
         if self.discovered_profiles:
-            self.fields["import_discovered_profile"].choices = [
+            cast(ChoiceField, self.fields["import_discovered_profile"]).choices = [
                 (profile.choice_value, profile.as_choice_label()) for profile in self.discovered_profiles
             ]
         else:
-            self.fields["import_discovered_profile"].choices = []
+            cast(ChoiceField, self.fields["import_discovered_profile"]).choices = []
             self.fields["import_discovered_profile"].help_text = (
                 "No local Chromium profiles were detected on this host right now. "
                 "Use the custom path/CDP option if the browser data lives elsewhere."
@@ -163,7 +164,8 @@ class PersonaAdminForm(PluginConfigFormMixin, forms.ModelForm):
         return self.instance.validate_name(name)
 
     def clean(self) -> dict[str, Any]:
-        cleaned_data = super().clean()
+        super().clean()
+        cleaned_data = self.cleaned_data
         self._resolved_import_source = None
 
         import_mode = str(cleaned_data.get("import_mode") or "none").strip() or "none"

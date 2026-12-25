@@ -6,6 +6,7 @@ Tests for archivebox server command.
 Verify server can start (basic smoke tests only, no full server testing).
 """
 
+from archivebox.tests import require
 import json
 import os
 import shlex
@@ -504,7 +505,7 @@ def test_archivebox_worker_environment_clears_stale_venv_for_global_executable()
     executable = Path("/usr/bin/env")
     worker = {"environment": archivebox_worker_environment([str(executable)])}
     assert _worker_environment_value(worker, "VIRTUAL_ENV") == ""
-    assert _worker_environment_value(worker, "PATH").split(os.pathsep)[0] == str(executable.parent)
+    assert require(_worker_environment_value(worker, "PATH")).split(os.pathsep)[0] == str(executable.parent)
 
 
 def test_runtime_binary_wins_over_ambient_system_path(tmp_path):
@@ -1064,7 +1065,7 @@ def test_supervisord_sync_does_not_start_duplicate_sonic_listener(initialized_ar
             state = sync_supervisord_workers(supervisor, [(worker, False)], prune=True)
             sonic_state = state["worker_sonic"]
             assert sonic_state["statename"] != "RUNNING", sonic_state
-            assert get_worker(supervisor, "worker_sonic")["statename"] != "RUNNING"
+            assert require(get_worker(supervisor, "worker_sonic"))["statename"] != "RUNNING"
     finally:
         listener.close()
         with use_archivebox_db(initialized_archive):

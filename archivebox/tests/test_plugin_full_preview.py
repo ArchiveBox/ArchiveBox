@@ -1,5 +1,6 @@
 """Plugin previews use the same registered template tags as detail cards."""
 
+from archivebox.tests import require
 import json
 import shutil
 from pathlib import Path
@@ -156,7 +157,7 @@ def test_chrome_full_preview_loads_plugin_ui_tags(snapshot, client, live_server,
     assert b"{% plugin_ui" not in preview.content
     assert b"{% load" not in preview.content
     record_urls = json.loads(
-        re.search(r'<script id="record-urls" type="application/json">(.*?)</script>', preview.content.decode(), re.DOTALL)[1],
+        require(re.search(r'<script id="record-urls" type="application/json">(.*?)</script>', preview.content.decode(), re.DOTALL))[1],
     )
     result_url = build_admin_url(reverse("admin:core_archiveresult_change", args=[result.pk]))
     assert record_urls["ArchiveResult"][str(result.pk)] == result_url
@@ -251,7 +252,7 @@ def test_opendataloader_full_preview_preserves_requested_format(snapshot, live_s
         expect(reader.locator("body")).to_contain_text("The complete final paragraph.")
         assert reader.locator("img").evaluate("img => img.complete && img.naturalWidth > 0")
         assert page.locator("body").get_attribute("data-archived-script") is None
-        assert "allow-scripts" not in page.locator("#reader").get_attribute("sandbox")
+        assert "allow-scripts" not in require(page.locator("#reader").get_attribute("sandbox"))
         page.screenshot(path=str(tmp_path / "opendataloader-markdown.png"), full_page=True)
         assert page.locator("#download").get_attribute("href") == base + "content.md?raw=1"
         page.locator("#document").select_option("content.txt")

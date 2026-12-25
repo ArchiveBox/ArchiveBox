@@ -1,5 +1,6 @@
 """Shared admin controls remain usable in narrow screens and plugin settings."""
 
+from archivebox.tests import require
 import os
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -20,7 +21,7 @@ def test_admin_controls_and_plugin_presets_on_mobile(live_server, browser_runtim
     machine.save(update_fields=["config"])
     Snapshot.objects.create(url="https://example.com/controls", title="Button layout capture", crawl=crawl)
     base = live_server.url.replace("localhost", "admin.archivebox.localhost")
-    output = Path(os.environ.get("ARCHIVEBOX_UI_SCREENSHOT_DIR", tmp_path))
+    output = Path(require(os.environ.get("ARCHIVEBOX_UI_SCREENSHOT_DIR", tmp_path)))
     output.mkdir(parents=True, exist_ok=True)
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
@@ -63,6 +64,7 @@ def test_admin_controls_and_plugin_presets_on_mobile(live_server, browser_runtim
             assert folder_select.evaluate("node => node.tagName") == "SELECT"
             for control in (folder_search, folder_select):
                 box = control.bounding_box()
+                assert box is not None
                 assert box["x"] >= 0 and box["x"] + box["width"] <= width + 1
                 if width <= 390:
                     assert box["height"] >= 44
@@ -76,6 +78,7 @@ def test_admin_controls_and_plugin_presets_on_mobile(live_server, browser_runtim
             expect(folder_select).to_be_visible()
             for control in buttons.all():
                 box = control.bounding_box()
+                assert box is not None
                 assert box["x"] >= 0 and box["x"] + box["width"] <= width + 1
                 if width <= 390:
                     size = control.evaluate("node => parseFloat(getComputedStyle(node).getPropertyValue('--library-control-size'))")
@@ -110,6 +113,7 @@ def test_admin_controls_and_plugin_presets_on_mobile(live_server, browser_runtim
             expect(buttons.first).to_be_visible()
             for control in buttons.all():
                 box = control.bounding_box()
+                assert box is not None
                 assert box["x"] >= 0 and box["x"] + box["width"] <= width + 1
                 if width == 390:
                     assert box["height"] >= 44
@@ -134,6 +138,7 @@ def test_admin_controls_and_plugin_presets_on_mobile(live_server, browser_runtim
                 expect(resolution).to_have_value(value)
                 expect(preset).to_have_attribute("aria-pressed", "true")
                 box = preset.bounding_box()
+                assert box is not None
                 assert box["x"] >= 0 and box["x"] + box["width"] <= width + 1
                 assert preset.evaluate("button => button.scrollWidth <= button.clientWidth")
                 if width == 390:
@@ -145,6 +150,7 @@ def test_admin_controls_and_plugin_presets_on_mobile(live_server, browser_runtim
             if available > 350:
                 assert columns == 4
             panel = page.locator("#plugin-settings").bounding_box()
+            assert panel is not None
             assert panel["x"] >= 0 and panel["x"] + panel["width"] <= width + 1
             page.locator("#plugin-settings").screenshot(path=str(output / f"plugin-controls-{width}.png"))
         desktop_button = card.get_by_role("button", name="Desktop")
@@ -256,7 +262,10 @@ def test_add_crawl_tip_dismisses_after_three_background_clicks(live_server, brow
             page.set_viewport_size({"width": width, "height": 900})
             assert tip.evaluate("el => el.scrollWidth <= el.clientWidth")
             button, close, glyph = (element.bounding_box() for element in (link, dismiss, icon))
+            assert button is not None
+            assert close is not None
             assert button["x"] + button["width"] < close["x"]
+            assert glyph is not None
             assert abs(button["y"] + button["height"] / 2 - glyph["y"] - glyph["height"] / 2) < 1
         icon.click()
         link.press("Enter")

@@ -58,10 +58,10 @@ def read_links(root, snapshot, byte_limit, file_limit, streaming=False):
                             break
                         observed = True
                         usage["files"] += 1
+                        heartbeat = start = time.monotonic()
+                        total = 0
                         if streaming:
                             # Pace large files and report liveness while keeping the same cursor.
-                            heartbeat = start = time.monotonic()
-                            total = 0
                             lines = iter(lambda: stream.readline((4 << 20) + 1), b"")
                         else:
                             data = stream.read(min(512 << 10, byte_limit - usage["bytes"]))

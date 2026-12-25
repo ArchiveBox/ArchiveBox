@@ -1,5 +1,6 @@
 """Bounded, keyset-paginated navigation shared by the two snapshot libraries."""
 
+from typing import cast
 from collections import defaultdict, deque
 from urllib.parse import urlencode
 
@@ -18,7 +19,7 @@ from archivebox.config.common import get_request_config
 from archivebox.core.domain_grouping import domain_row_data
 from archivebox.core.exports import normalize_export_query
 from archivebox.core.list_results_util import favicon_results, snapshot_favicon_data
-from archivebox.core.models import Folder, Snapshot, Tag
+from archivebox.core.models import Folder, Snapshot, Tag, FolderQuerySet, SnapshotQuerySet
 from archivebox.core.permissions import discoverable_snapshots_queryset, public_snapshots_queryset, scoped_records
 from archivebox.core.routes_util import build_snapshot_export_urls
 from archivebox.core.sidebar_ranked import ranked_domains_page, ranked_tags_page
@@ -285,9 +286,9 @@ def sidebar_page(request, *, mode, public=False, folder_tree=None, adapters=None
             )
     elif mode == "domains":
         if parent:
-            choices, next_key = snapshots.domain_children_page(
+            choices, next_key = cast(SnapshotQuerySet, snapshots).domain_children_page(
                 parent,
-                sort={"name": "domain", "count": "-count", "newest": "-newest", "size": "-size"}[sort],
+                sort={"name": "domain", "count": "-count", "newest": "-newest", "size": "-size"}[sort or "name"],
                 cursor=cursor,
                 limit=DOMAIN_SIDEBAR_PAGE_SIZE,
             )
@@ -301,7 +302,7 @@ def sidebar_page(request, *, mode, public=False, folder_tree=None, adapters=None
                 limit=DOMAIN_SIDEBAR_PAGE_SIZE,
                 member=member,
             )
-        ids = snapshots.domain_representative_ids(key for scope, key in choices.values())
+        ids = cast(SnapshotQuerySet, snapshots).domain_representative_ids(key for scope, key in choices.values())
         roots = dict(snapshots.filter(pk__in=ids.values()).values_list("pk", "reversed_domain"))
         results = defaultdict(list)
         for result in favicon_results().filter(snapshot_id__in=roots if not parent else []):
@@ -349,7 +350,7 @@ def sidebar_page(request, *, mode, public=False, folder_tree=None, adapters=None
             rows = candidates[: SIDEBAR_PAGE_SIZE + 1]
         else:
             candidates = Folder.objects.annotate(has_children=Exists(Folder.objects.filter(parent_id=OuterRef("pk"))))
-            candidates = candidates.matching_name(term) if term else candidates.filter(parent_id=parent or None)
+            candidates = cast(FolderQuerySet, candidates).matching_name(term) if term else candidates.filter(parent_id=parent or None)
             if cursor:
                 position, name, pk = cursor
                 candidates = candidates.filter(
@@ -364,7 +365,7 @@ def sidebar_page(request, *, mode, public=False, folder_tree=None, adapters=None
         preload = folder_tree is not None and not (term or parent or cursor)
         children = defaultdict(list)
         preloaded_ids = set()
-        if preload:
+        if preload and folder_tree is not None:
             for folder in folder_tree:
                 children[folder.parent_id].append(folder)
             for siblings in children.values():

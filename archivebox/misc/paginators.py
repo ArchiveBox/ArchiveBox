@@ -1,5 +1,7 @@
 __package__ = "archivebox.misc"
 
+from collections.abc import Callable
+from typing import cast
 from django.core.paginator import Paginator
 from django.db import DatabaseError, connections
 from django.db.models import Exists, F, OrderBy, OuterRef, QuerySet
@@ -23,7 +25,7 @@ class AcceleratedPaginator(Paginator):
     """Paginator that accepts exact count hints for already-optimized query paths."""
 
     @cached_property
-    def count(self):
+    def count(self) -> int:
         if not isinstance(self.object_list, QuerySet):
             return super().count
 
@@ -33,8 +35,8 @@ class AcceleratedPaginator(Paginator):
             count_hint = query.__dict__.get("_archivebox_count_hint")
         if count_hint is not None:
             if callable(count_hint):
-                return count_hint()
-            return count_hint
+                return cast(Callable[[], int], count_hint)()
+            return cast(int, count_hint)
 
         return super().count
 
@@ -54,7 +56,7 @@ def indexed_order_field(queryset):
         return None
     first = ordering[0]
     if isinstance(first, OrderBy) and isinstance(first.expression, F):
-        first = first.expression.name
+        first = getattr(first.expression, "name")
     if not isinstance(first, str):
         return None
     name = first.lstrip("-")
@@ -136,7 +138,7 @@ def iter_snapshot_page(queryset, *, base_queryset, start, size, count=None, chun
         and indexed_order_field(queryset) is not None
         and all(
             (isinstance(field, str) and field.lstrip("-") in fields)
-            or (isinstance(field, OrderBy) and isinstance(field.expression, F) and field.expression.name in fields)
+            or (isinstance(field, OrderBy) and isinstance(field.expression, F) and getattr(field.expression, "name") in fields)
             for field in ordering
         )
     ):

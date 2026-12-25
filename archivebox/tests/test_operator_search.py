@@ -1,5 +1,6 @@
 """Query semantics at the ORM, CLI, HTTP and permission boundaries."""
 
+from archivebox.tests import require, user_manager
 import json
 from datetime import UTC, datetime
 from itertools import permutations
@@ -113,7 +114,7 @@ def test_manifest_search_checks_each_required_plugin_once(crawl):
     ArchiveResult.objects.create(snapshot=other, plugin="screenshot", status="succeeded", output_files={"index.html": {"title": "PDF"}})
     scope = Snapshot.objects.filter(crawl=crawl)
     query = "plugins:screenshot AND filetype:pdf"
-    matches = SnapshotSearch(scope, query).sql_queryset().values_list("pk", flat=True)
+    matches = require(SnapshotSearch(scope, query).sql_queryset()).values_list("pk", flat=True)
     assert list(matches) == [paper.pk]
     sql, params = matches.query.sql_with_params()
     assert sql.count('FROM "core_archiveresult"') == 2, sql
@@ -326,7 +327,7 @@ def test_nested_sql_predicates_keep_membership_across_operand_orders(crawl):
         # date comparison to short-circuit the correlated manifest lookup.
         conjunction = f"({a} AND ({b} AND {c})) AND ({d} AND {e})"
         search = SnapshotSearch(scope, conjunction)
-        ids = search.sql_queryset().values_list("pk", flat=True)
+        ids = require(search.sql_queryset()).values_list("pk", flat=True)
         assert list(ids) == [match.pk]
         sql, _ = ids.query.sql_with_params()
         assert sql.index("bookmarked_at") < sql.index("core_archiveresult")
@@ -349,9 +350,10 @@ def test_grouped_domain_and_tag_alternatives_on_known_snapshots(crawl):
     }
     for expr, expected in expressions.items():
         matches = SnapshotSearch(scope, expr).sql_queryset()
+        assert matches is not None
         assert set(matches.values_list("pk", flat=True)) == expected
         candidate = matches.filter(pk=OuterRef("pk"))
-        candidate.query._archivebox_candidate_row = True
+        setattr(candidate.query, "_archivebox_candidate_row", True)
         probe = scope.filter(Exists(candidate))
         assert set(probe.values_list("pk", flat=True)) == expected
         assert str(matches.query).count("SELECT DISTINCT") == 1
@@ -403,11 +405,10 @@ def test_rest_search_and_validation(client, api_headers, crawl):
 
 
 def test_cli_query_and_explicit_sort(initialized_archive):
-    from django.contrib.auth import get_user_model
     from archivebox.crawls.models import Crawl
 
     with use_archivebox_db(initialized_archive):
-        owner = get_user_model().objects.create_user(username="operator-cli")
+        owner = user_manager().create_user(username="operator-cli")
         crawl = Crawl.objects.create(urls="https://solarcity.com/", created_by=owner)
         for title in ["Atlas", "Panels"]:
             snap = Snapshot.objects.create(crawl=crawl, url="https://solarcity.com/" + title, title=title)
@@ -443,7 +444,7 @@ def test_folder_search_uses_tree_membership_and_public_picker(client, crawl):
     smart = Folder.objects.create(name="Recent studies", rules={"query": 'folder:"Some folder name" AND title:Study', "limit": 1})
     for value in [child.name, "Papers / Some folder name", parent.name, smart.name, str(child.pk)]:
         plan = SnapshotSearch(Snapshot.objects.all(), f'folder:"{value}"')
-        assert list(plan.sql_queryset().values_list("pk", flat=True)) == [row.pk]
+        assert list(require(plan.sql_queryset()).values_list("pk", flat=True)) == [row.pk]
     choices = client.get(reverse("search-suggestions"), {"operator": "folder"}, HTTP_HOST=WEB_TEST_HOST).json()["values"]
     assert "Papers / Some folder name" in choices and smart.name in choices and hidden.name not in choices
     with pytest.raises(ValidationError, match="cycle"):
@@ -462,6 +463,7 @@ def test_hostname_page_probes_only_the_selected_rows(crawl):
     scope = Snapshot.objects.order_by("-created_at", "-pk").values_list("pk", flat=True)
     query = SnapshotSearch(scope, " OR ".join(f"domain:{part}" for part in fragments)).sql_queryset()
     expected = [row.pk for index, row in reversed(list(enumerate(rows))) if index % len(hosts)]
+    assert query is not None
     assert list(query.all()) == expected
     with CaptureQueriesContext(connection) as queries:
         assert snapshot_page(query, base_queryset=scope, start=0, size=3) == expected[:3]

@@ -18,7 +18,7 @@ from collections.abc import Callable
 from contextlib import AbstractContextManager, ExitStack
 from functools import cache
 from pathlib import Path
-from typing import cast
+from typing import Any, Protocol, cast, TYPE_CHECKING
 from xmlrpc.client import Error as XmlRpcError
 from xmlrpc.client import Fault, ServerProxy
 
@@ -39,6 +39,10 @@ from archivebox.core.shutdown_util import (
     wait_psutil_and_kill_children,
 )
 from archivebox.misc.logging_util import pretty_path
+
+if TYPE_CHECKING:
+    from archivebox.base_models.models import PagedQuerySet
+
 
 logger = logging.getLogger(__name__)
 
@@ -286,7 +290,7 @@ def _live_supervisord_processes_from_db():
         live = []
         # Release each read before OS inspection or exit-state writes; supervisor
         # cleanup must not hold a cursor while other processes enqueue work.
-        for process in rows.order_by("pk").paged_iterator(chunk_size=20):
+        for process in cast("PagedQuerySet", rows.order_by("pk")).paged_iterator(chunk_size=20):
             proc = process.proc
             if proc is not None:
                 live.append((process, proc))
@@ -639,18 +643,15 @@ def _current_foreground_supervisord_watchdog_args():
         from archivebox.machine.models import Machine, Process
 
         current = Process.current()
-        for process in (
-            Process.objects.filter(
-                machine=Machine.current(),
-                process_type=Process.TypeChoices.SUPERVISORD,
-                status=Process.StatusChoices.RUNNING,
-                pwd=str(CONSTANTS.DATA_DIR),
-                pid=_supervisord_proc.pid,
-                parent=current,
-            )
-            .order_by("pk")
-            .paged_iterator(chunk_size=10)
-        ):
+        rows = Process.objects.filter(
+            machine=Machine.current(),
+            process_type=Process.TypeChoices.SUPERVISORD,
+            status=Process.StatusChoices.RUNNING,
+            pwd=str(CONSTANTS.DATA_DIR),
+            pid=_supervisord_proc.pid,
+            parent=current,
+        ).order_by("pk")
+        for process in cast("PagedQuerySet", rows).paged_iterator(chunk_size=10):
             if process.is_running:
                 owner = psutil.Process(current.pid)
                 supervisord = psutil.Process(process.pid)
@@ -665,7 +666,7 @@ def _current_foreground_supervisord_watchdog_args():
     return None
 
 
-def sync_supervisord_workers(supervisor, workers: list[tuple[dict[str, str], bool]], *, prune: bool = True):
+def sync_supervisord_workers(supervisor, workers: list[tuple[dict[str, Any], bool]], *, prune: bool = True):
     """Project desired workers into supervisord from ArchiveBox-owned state.
 
     The worker conf files are generated supervisor input only. They are never
@@ -753,6 +754,21 @@ def sync_supervisord_workers(supervisor, workers: list[tuple[dict[str, str], boo
     return procs_by_name
 
 
+class Supervisor(Protocol):
+    """The supervisor XML-RPC namespace. ServerProxy alone only describes the wire types."""
+
+    def getPID(self) -> int: ...
+    def getState(self) -> dict[str, int | str]: ...
+    def getProcessInfo(self, name: str) -> dict[str, Any]: ...
+    def getAllProcessInfo(self) -> list[dict[str, Any]]: ...
+    def getAllConfigInfo(self) -> list[dict[str, Any]]: ...
+    def tailProcessStdoutLog(self, name: str, offset: int, length: int) -> tuple[str, int, bool]: ...
+    def signalProcess(self, name: str, signal: str) -> bool: ...
+    def stopProcess(self, name: str, wait: bool = True) -> bool: ...
+    def stopAllProcesses(self, wait: bool = True) -> list[dict[str, Any]]: ...
+    def shutdown(self) -> bool: ...
+
+
 def get_existing_supervisord_process(*, quiet: bool = False, waiting_for_startup: bool = False):
     SOCK_FILE = get_sock_file()
     try:
@@ -761,12 +777,13 @@ def get_existing_supervisord_process(*, quiet: bool = False, waiting_for_startup
             "http://localhost",
             transport=transport,
         )  # user:pass@localhost doesn't work for some reason with unix://.sock, cant seem to silence CRIT no-auth warning
-        current_state = cast(dict[str, int | str], server.supervisor.getState())
+        supervisor = cast(Supervisor, server.supervisor)
+        current_state = supervisor.getState()
         if current_state["statename"] == "RUNNING":
-            pid = server.supervisor.getPID()
+            pid = supervisor.getPID()
             if not quiet:
                 logger.info(f"[*] Supervisord connected (pid={pid}) via unix://{pretty_path(SOCK_FILE, color=False)}.")
-            return server.supervisor
+            return supervisor
     except FileNotFoundError:
         return None
     except Fault as err:
@@ -1000,17 +1017,14 @@ def stop_own_supervisord_process(*, record_exit: bool = True):
             try:
                 from archivebox.machine.models import Machine, Process
 
-                for process in (
-                    Process.objects.filter(
-                        machine=Machine.current(),
-                        process_type=Process.TypeChoices.SUPERVISORD,
-                        status=Process.StatusChoices.RUNNING,
-                        pwd=str(CONSTANTS.DATA_DIR),
-                        pid=stopped_pid,
-                    )
-                    .order_by("pk")
-                    .paged_iterator(chunk_size=10)
-                ):
+                rows = Process.objects.filter(
+                    machine=Machine.current(),
+                    process_type=Process.TypeChoices.SUPERVISORD,
+                    status=Process.StatusChoices.RUNNING,
+                    pwd=str(CONSTANTS.DATA_DIR),
+                    pid=stopped_pid,
+                ).order_by("pk")
+                for process in cast("PagedQuerySet", rows).paged_iterator(chunk_size=10):
                     process.mark_exited(exit_code=0)
             except _PROCESS_STATE_ERRORS as err:
                 _warn_background_cleanup("Could not mark supervisord process exited", err)
@@ -1431,10 +1445,10 @@ def worker_runtime_component(worker_name: str) -> str | None:
 
 
 def runtime_components_for_worker_names(worker_names: set[str] | list[str] | tuple[str, ...]) -> list[str]:
-    components = {worker_runtime_component(worker_name) for worker_name in worker_names}
+    components = {component for name in worker_names if (component := worker_runtime_component(name)) is not None}
     return [
         component
-        for component in (*_RUNTIME_COMPONENT_ORDER, *sorted(components - {*_RUNTIME_COMPONENT_ORDER, None}))
+        for component in (*_RUNTIME_COMPONENT_ORDER, *sorted(components - set(_RUNTIME_COMPONENT_ORDER)))
         if component in components
     ]
 
@@ -1455,7 +1469,7 @@ def build_server_worker_plan(*, config, host: str, port: str, debug: bool, reloa
 
     if debug:
         server_worker = RUNSERVER_WORKER(host=host, port=port, reload=reload, nothreading=nothreading)
-        bg_workers: list[tuple[dict[str, str], bool]] = (
+        bg_workers: list[tuple[dict[str, Any], bool]] = (
             [(RUNNER_WORKER(), True), (RUNNER_WATCH_WORKER(bind_url), False)] if reload else [(RUNNER_WORKER(), False)]
         )
         log_files = ["logs/worker_runserver.log", "logs/worker_runner.log"]
@@ -1852,7 +1866,7 @@ def start_server_workers(
                     keep_running=keep_running,
                 )
             except (KeyboardInterrupt, OSError):
-                if not shutdown_state.signal_name:
+                if shutdown_state is None or not shutdown_state.signal_name:
                     logger.info("[🛑] Got CTRL+C, stopping gracefully...")
             except SystemExit:
                 pass

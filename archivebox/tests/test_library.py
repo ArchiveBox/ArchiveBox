@@ -1,5 +1,7 @@
 """Library organization exercised through the real admin and database."""
 
+from archivebox.tests import response_body
+from datetime import timedelta
 import pytest
 
 from archivebox.tests.conftest import ADMIN_TEST_HOST
@@ -235,7 +237,7 @@ def test_nested_folders_filter_and_export(admin_client, admin_user):
     response = admin_client.get("/admin/core/snapshot/export.rss", {"folder": parent.pk}, HTTP_HOST=ADMIN_TEST_HOST)
     assert response.status_code == 200
     assert response["Content-Type"].startswith("application/rss+xml")
-    body = response.getvalue()
+    body = response_body(response)
     assert b"A paper" in body and b"Unfiled" not in body
 
 
@@ -294,10 +296,10 @@ def test_public_only_folder_feed_stays_public_even_with_admin_session(admin_clie
         )
     response = Client().get("/admin/core/snapshot/export.rss", HTTP_HOST=ADMIN_TEST_HOST)
     assert response.status_code == 200
-    assert [item.findtext("title") for item in ElementTree.fromstring(response.getvalue()).findall("./channel/item")] == ["public"]
+    assert [item.findtext("title") for item in ElementTree.fromstring(response_body(response)).findall("./channel/item")] == ["public"]
     response = admin_client.get("/admin/core/snapshot/export.rss", {"public_only": "1"}, HTTP_HOST=ADMIN_TEST_HOST)
     assert response.status_code == 200
-    assert [item.findtext("title") for item in ElementTree.fromstring(response.getvalue()).findall("./channel/item")] == ["public"]
+    assert [item.findtext("title") for item in ElementTree.fromstring(response_body(response)).findall("./channel/item")] == ["public"]
 
 
 def test_folder_feed_search_resolves_without_browser_cache(admin_client, admin_user):
@@ -323,7 +325,7 @@ def test_folder_feed_search_resolves_without_browser_cache(admin_client, admin_u
         HTTP_HOST=ADMIN_TEST_HOST,
     )
     assert response.status_code == 200
-    items = ElementTree.fromstring(response.getvalue()).findall("./channel/item")
+    items = ElementTree.fromstring(response_body(response)).findall("./channel/item")
     assert [item.findtext("title") for item in items] == [matching.title]
 
 
@@ -384,7 +386,7 @@ def test_native_rss_uses_current_filters_and_existing_api_auth(client, api_token
     assert response.status_code == 200
     assert response["Cache-Control"].find("no-store") >= 0
     assert response["Referrer-Policy"] == "no-referrer"
-    items = ElementTree.fromstring(response.getvalue()).findall("./channel/item")
+    items = ElementTree.fromstring(response_body(response)).findall("./channel/item")
     assert [item.findtext("guid") for item in items] == [str(first.pk)]
     second = Snapshot.objects.create(
         url="https://news.ycombinator.com/newest",
@@ -396,13 +398,13 @@ def test_native_rss_uses_current_filters_and_existing_api_auth(client, api_token
     second.tags.add(tag)
     response = client.get(endpoint, {**query, "api_key": api_token.token, "p": "999"}, HTTP_HOST=ADMIN_TEST_HOST)
     assert response.status_code == 200
-    body = response.getvalue()
+    body = response_body(response)
     assert api_token.token.encode() not in body
     assert {item.findtext("guid") for item in ElementTree.fromstring(body).findall("./channel/item")} == {
         str(first.pk),
         str(second.pk),
     }
-    api_token.expires = timezone.now() - timezone.timedelta(seconds=1)
+    api_token.expires = timezone.now() - timedelta(seconds=1)
     api_token.save(update_fields=["expires"])
     assert client.get(endpoint, {**query, "api_key": api_token.token}, HTTP_HOST=ADMIN_TEST_HOST).status_code == 401
 
@@ -466,7 +468,7 @@ def test_native_list_downloads_are_complete_and_public_only_when_requested(admin
         assert response.status_code == 200
         assert "no-store" in response["Cache-Control"]
         assert response["Content-Disposition"] == f'attachment; filename="snapshots.{format}"'
-        content = response.getvalue().decode()
+        content = response_body(response).decode()
         assert "not-for-export" not in content and "private notes" not in content and api_token.token not in content
         return list(csv.DictReader(io.StringIO(content))) if format == "csv" else [json.loads(line) for line in content.splitlines()]
 
@@ -602,6 +604,7 @@ def test_public_folder_browser_keeps_navigation_readonly(live_server, admin_user
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
         response = page.goto(f"http://archivebox.localhost:{port}/public/?folder={folder.pk}")
+        assert response is not None
         assert response.status == 200
         expect(page.locator(".snapshot-title")).to_have_text([snapshot.title])
         expect(page.locator(".folder-new,.folder-edit,.folder-drop-target,#folder-dialog,[draggable=true]")).to_have_count(0)
@@ -844,6 +847,7 @@ def test_browser_folder_reordering_and_nesting(live_server, admin_user, browser_
             reveal(source)
             reveal(target)
             box = row(target).bounding_box()
+            assert box is not None
             y = {"before": 2, "inside": box["height"] / 2, "after": box["height"] - 2}[placement]
             with page.expect_navigation():
                 row(source).locator(".folder-link").drag_to(row(target), target_position={"x": 80, "y": y})
@@ -902,8 +906,10 @@ def test_browser_folder_reordering_and_nesting(live_server, admin_user, browser_
         expect(row(child)).to_be_hidden()
         source = row(second).locator(".folder-link").bounding_box()
         target = row(first).bounding_box()
+        assert source is not None
         page.mouse.move(source["x"] + 45, source["y"] + source["height"] / 2)
         page.mouse.down()
+        assert target is not None
         page.mouse.move(target["x"] + 80, target["y"] + target["height"] / 2, steps=12)
         page.mouse.move(target["x"] + 81, target["y"] + target["height"] / 2)
         expect(row(first)).to_have_class(re.compile("drop-active"))
@@ -918,8 +924,10 @@ def test_browser_folder_reordering_and_nesting(live_server, admin_user, browser_
         page.on("request", lambda request: invalid_moves.append(request.url) if request.url.endswith("/folder/move/") else None)
         source = row(first).locator(".folder-link").bounding_box()
         target = row(child).bounding_box()
+        assert source is not None
         page.mouse.move(source["x"] + 45, source["y"] + source["height"] / 2)
         page.mouse.down()
+        assert target is not None
         page.mouse.move(target["x"] + 80, target["y"] + target["height"] / 2, steps=12)
         page.mouse.move(target["x"] + 81, target["y"] + target["height"] / 2)
         expect(row(child)).not_to_have_class(re.compile("drop-active"))

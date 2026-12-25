@@ -1,5 +1,6 @@
 """Folder entry/exit is a difference of the existing snapshot queries, not state."""
 
+from collections.abc import Iterable, Callable
 from contextlib import contextmanager
 from contextvars import ContextVar
 
@@ -11,7 +12,7 @@ _active = ContextVar("folder_membership_change", default=False)
 
 
 class MembershipChange:
-    def __init__(self, snapshot_ids=None, *, deleted=None):
+    def __init__(self, snapshot_ids: Iterable | Callable[[], Iterable | None] | None = None, *, deleted=None):
         from archivebox.api.webhook_events import executing_webhook
 
         if executing_webhook.get():
@@ -38,7 +39,8 @@ class MembershipChange:
         self.before = {}
         if not self.folder_ids and not self.any_folder:
             return
-        self.ids = None if snapshot_ids is None else set(snapshot_ids() if callable(snapshot_ids) else snapshot_ids)
+        ids = snapshot_ids() if callable(snapshot_ids) else snapshot_ids
+        self.ids = None if ids is None else set(ids)
         self.compiler = RuleQuery(freeze_limits=True)
         if self.any_folder:
             self.folder_ids = list(self.compiler.folders)
@@ -208,7 +210,8 @@ def tags_changed(sender, instance, action, reverse, pk_set, **kwargs):
     if action == "pre_add":
 
         def affected():
-            ids = set(related_snapshot_ids(instance))
+            related = related_snapshot_ids(instance)
+            ids = set(related) if related is not None else set()
             if reverse:
                 ids.update(pk_set or ())
             return ids

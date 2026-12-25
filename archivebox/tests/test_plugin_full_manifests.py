@@ -136,6 +136,7 @@ def test_full_viewers_render_saved_sibling_files(snapshot, live_server, browser_
         page.on("pageerror", lambda error: errors.append(str(error)))
         for plugin in ("gallerydl", "responses", "liteparse", "seo", "git", "ytdlp"):
             response = page.goto(f"{origin}/{plugin}/{next(iter(outputs[plugin]))}?preview=1")
+            assert response is not None
             assert response.status == 200
             if plugin in {"gallerydl", "responses", "liteparse"}:
                 expect(page.get_by_role("button", name="Icon grid")).to_have_attribute("aria-pressed", "true")
@@ -235,6 +236,7 @@ def test_ytdlp_viewer_pairs_trimmed_media_with_metadata(snapshot, live_server, b
         )
         page = browser.new_page()
         response = page.goto(f"{origin}/ytdlp/clip...wav?preview=1")
+        assert response is not None
         assert response.status == 200
         expect(page.locator("#count")).to_have_text("2 items · 2 playable · 0:01" if exact_media else "1 item · 1 playable · 0:01")
         if exact_media:

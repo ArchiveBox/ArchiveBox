@@ -4,6 +4,7 @@
 # and workers the runner while measuring when the live server becomes reachable.
 """Takeover utility tests and live command handoff flows."""
 
+from archivebox.tests.conftest import ArchiveBoxCmdResult
 import os
 import signal
 import subprocess
@@ -301,10 +302,11 @@ def test_runtime_stack_owner_keeps_server_over_newer_update(tmp_path, initialize
     from archivebox.machine.models import Machine
     from archivebox.core.takeover_util import runtime_stack_owner
 
-    procs: list[subprocess.Popen[str]] = []
+    procs: list[ArchiveBoxCmdResult] = []
     try:
         for process_type in (Process.TypeChoices.SERVER, Process.TypeChoices.UPDATE):
             proc = _start_archivebox_shell(tmp_path)
+            assert proc is not None
             procs.append(proc)
             Process.objects.create(
                 machine=Machine.current(),
@@ -329,13 +331,14 @@ def test_runtime_stack_owner_keeps_server_over_newer_supervised_runner(tmp_path,
     from archivebox.machine.models import Machine
     from archivebox.core.takeover_util import RUNNER_ACTIVE_WORKER_TYPE, runtime_stack_owner
 
-    procs: list[subprocess.Popen[str]] = []
+    procs: list[ArchiveBoxCmdResult] = []
     try:
         for process_type, worker_type in (
             (Process.TypeChoices.SERVER, ""),
             (Process.TypeChoices.ORCHESTRATOR, RUNNER_ACTIVE_WORKER_TYPE),
         ):
             proc = _start_archivebox_shell(tmp_path)
+            assert proc is not None
             procs.append(proc)
             Process.objects.create(
                 machine=Machine.current(),
@@ -360,12 +363,13 @@ def test_runtime_stack_owner_reaps_dead_server_without_promoting_update(tmp_path
     from archivebox.machine.models import Machine
     from archivebox.core.takeover_util import runtime_stack_owner
 
-    procs: list[subprocess.Popen[str]] = []
+    procs: list[ArchiveBoxCmdResult] = []
     older_row = None
     newer_row = None
     try:
         for process_type in (Process.TypeChoices.UPDATE, Process.TypeChoices.SERVER):
             proc = _start_archivebox_shell(tmp_path)
+            assert proc is not None
             procs.append(proc)
             row = Process.objects.create(
                 machine=Machine.current(),

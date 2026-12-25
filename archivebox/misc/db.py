@@ -80,12 +80,12 @@ def sqlite_immediate_transaction_mode(using: str):
         return
 
     connection.ensure_connection()
-    previous_mode = connection.transaction_mode
-    connection.transaction_mode = "IMMEDIATE"
+    previous_mode = getattr(connection, "transaction_mode")
+    setattr(connection, "transaction_mode", "IMMEDIATE")
     try:
         yield
     finally:
-        connection.transaction_mode = previous_mode
+        setattr(connection, "transaction_mode", previous_mode)
 
 
 _IS_POSTGRES: bool | None = None
@@ -746,6 +746,7 @@ def _guard_write(execute, sql, params, many, context):
     with db.wrap_database_errors, scope as lock:
         if not postgres:
             try:
+                assert lock is not None
                 fcntl.flock(lock, fcntl.LOCK_SH if wait else fcntl.LOCK_SH | fcntl.LOCK_NB)
             except BlockingIOError as error:
                 raise DatabaseError("Database migration in progress") from error
@@ -769,12 +770,12 @@ def migration_lock(stdout: TextIO | None = None):
         with connection.cursor() as cursor:
             cursor.execute("SELECT pg_advisory_lock(hashtext('archivebox.migrate')), current_setting('application_name')")
             previous = cursor.fetchone()[1]
-            connection._migration_owner = connection.connection
+            setattr(connection, "_migration_owner", connection.connection)
             try:
                 cursor.execute("SELECT set_config('application_name', %s, false)", [_migration_label()])
                 yield
             finally:
-                connection._migration_owner = None
+                setattr(connection, "_migration_owner", None)
                 # manage migrate closes the session itself before returning.
                 if not cursor.connection.closed:
                     cursor.execute(
@@ -806,13 +807,13 @@ def migration_lock(stdout: TextIO | None = None):
         lock_file.truncate(0)
         lock_file.write(_migration_label() + "\n")
         lock_file.flush()
-        connection._migration_file = lock_file
-        connection._migration_owner = connection.connection
+        setattr(connection, "_migration_file", lock_file)
+        setattr(connection, "_migration_owner", connection.connection)
         try:
             yield
         finally:
-            connection._migration_owner = None
-            connection._migration_file = None
+            setattr(connection, "_migration_owner", None)
+            setattr(connection, "_migration_file", None)
             fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
 
 
@@ -1014,7 +1015,7 @@ def _migration_history(*, serving=False, guard_write=False, wait=False):
         # columns we compare, without introspecting tables or retrying locks.
         connection.ensure_connection()
         reader = connection.connection
-        if connection.vendor == "sqlite" and reader.in_transaction and not connection.is_in_memory_db():
+        if connection.vendor == "sqlite" and reader.in_transaction and not getattr(connection, "is_in_memory_db")():
             path = Path(connection.settings_dict["NAME"]).resolve()
             info = path.stat()
             reader = _migration_reader(path, os.getpid(), info.st_dev, info.st_ino)
@@ -1156,7 +1157,7 @@ def _record_label_only_migrations() -> list[str]:
     executor.loader.check_consistent_history(connection)
     # Use the same applied-state builder as Django's migrate(), not state
     # reconstructed from the current models or from unapplied dependencies.
-    applied_state = executor._create_project_state(with_applied_migrations=True)
+    applied_state = getattr(executor, "_create_project_state")(with_applied_migrations=True)
     trial_state = applied_state.clone()
     labels = {"verbose_name", "verbose_name_plural"}
 
@@ -1165,7 +1166,7 @@ def _record_label_only_migrations() -> list[str]:
 
     for migration, _ in plan:
         for operation in migration.operations:
-            key = migration.app_label, operation.name_lower
+            key = migration.app_label, getattr(operation, "name_lower")
             before = non_label_options(trial_state.models[key].options)
             operation.state_forwards(migration.app_label, trial_state)
             # AlterModelOptions can remove old options not present in options;

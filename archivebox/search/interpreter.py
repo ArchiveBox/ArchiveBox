@@ -1,5 +1,7 @@
 """Plan one search against an already permission-filtered Snapshot queryset."""
 
+from threading import Event
+from typing import Any
 import json
 import logging
 import math
@@ -142,7 +144,7 @@ def prefetch_sql(rows, stop_event, ready, *, scope=None, concurrency=None):
     exhausted = False
     input_counts = {}
 
-    def materialize(expression):
+    def materialize(expression) -> Any:
         # IN subqueries normally run once per SQL statement. Windowing must not
         # repeat a shared relation scan for every window. Keep only genuinely
         # small, independent results; large sets and correlated queries retain
@@ -157,7 +159,7 @@ def prefetch_sql(rows, stop_event, ready, *, scope=None, concurrency=None):
         if isinstance(expression, In) and isinstance(expression.rhs, Query) and not expression.rhs.get_external_cols():
             query = expression.rhs
             fields = (*query.values_select, *query.annotation_select)
-            if len(fields) == 1:
+            if len(fields) == 1 and query.model is not None:
                 if sql_predicate_cost(query)[0]:
                     # LIMIT on matching output does not bound a sparse scan.
                     # Only prepare expensive shared sets from a bounded input
@@ -199,7 +201,7 @@ def prefetch_sql(rows, stop_event, ready, *, scope=None, concurrency=None):
             connection.ensure_connection()
             driver = connection.connection
             with state_lock:
-                drivers[id(driver)] = (driver, connection.Database.Error)
+                drivers[id(driver)] = (driver, getattr(connection, "Database").Error)
             if connection.vendor == "sqlite":
                 # This connection is private to a read-only search producer.
                 # Cancellation also interrupts a sparse scan between matches.
@@ -209,6 +211,7 @@ def prefetch_sql(rows, stop_event, ready, *, scope=None, concurrency=None):
             # A sparse scan can take seconds to fill a batch. Buffer rows as
             # they arrive; the consumer assembles only what is already ready.
             current = rows
+            timing = None
             if scope is not None:
                 # Reserve disjoint input ranges before doing expensive work.
                 # Completing a later range first must neither skip an earlier
@@ -242,8 +245,7 @@ def prefetch_sql(rows, stop_event, ready, *, scope=None, concurrency=None):
                     current = current.filter(pk__lte=cursor)
                 # Relation preparation and waiting for an input range are not
                 # per-row work, so exclude them from adaptive slice timing.
-                started = time.monotonic()
-                cpu_started = time.thread_time()
+                timing = time.monotonic(), time.thread_time(), size
             iterator = current.iterator(chunk_size=1)
             try:
                 for row in iterator:
@@ -258,7 +260,8 @@ def prefetch_sql(rows, stop_event, ready, *, scope=None, concurrency=None):
                         return
             finally:
                 iterator.close()
-            if scope is not None:
+            if timing is not None:
+                started, cpu_started, size = timing
                 # Adapt by measured work, not field names. Cheap predicates
                 # cover larger windows; costly JSON keeps short slices. Bound
                 # growth and setup overhead while aiming for 100ms slices.
@@ -609,7 +612,9 @@ class SnapshotSearch:
                 # Separate schemes preserve URL-index order with LIMIT. An
                 # OR over both can require sorting every matching URL.
                 for scheme in ("https://", "http://"):
-                    hints |= url_substring_hint(scheme + value, self.scope.db) & substring("url", value)
+                    scheme_hint = url_substring_hint(scheme + value, self.scope.db)
+                    if scheme_hint is not None:
+                        hints |= scheme_hint & substring("url", value)
             if "://" in value or "." in value:
                 hints |= url_hint & substring("url", value)
         # SQLite's BINARY indexes cannot seek a case-insensitive LIKE. Probe
@@ -662,13 +667,13 @@ class SnapshotSearch:
         complete = sql_bounds(self.tree, self.sql, db=self.scope.db)[1]
         if sql_predicate_cost(complete)[0]:
             _, possible = sql_bounds(self.tree, self.sql, db=self.scope.db, max_cost=(0, math.inf, math.inf))
-            if isinstance(possible, Q) and possible != complete:
+            if isinstance(complete, Q) and isinstance(possible, Q) and possible != complete:
                 # A cheap upper bound rejects impossible rows before any JSON
                 # work, including beneath NOT where no cheap positive exists.
                 # sql_bounds already sorts conjuncts by cost. Don't repeat
                 # required checks (including correlated subqueries) ahead of
                 # themselves. Keep OR and NOT groups intact as single checks.
-                if isinstance(complete, Q) and not complete.negated and complete.connector == Q.AND:
+                if not complete.negated and complete.connector == Q.AND:
                     checks = possible.children if not possible.negated and possible.connector == Q.AND else [possible]
                     possible = Q(*(check for check in checks if check not in complete.children))
                 return possible & complete
@@ -762,7 +767,7 @@ class SnapshotSearch:
         last_activity = time.monotonic()
         cancellation = self.stop_event
 
-        class ScanCancellation:
+        class ScanCancellation(Event):
             def is_set(self):
                 if cancellation and cancellation.is_set():
                     return True
@@ -1248,6 +1253,7 @@ class SnapshotSearch:
                 "crawl__created_by__username",
             )
         )
+        confirmed = set()
         if not ordered:
             # Postings are a small, ranked starting set. A selective term can
             # have dozens of indexed hits while evaluating a broad SQL operand
@@ -1257,7 +1263,6 @@ class SnapshotSearch:
             # Provider IDs use compact strings. Share the same set with both
             # index readers so metadata/index overlap does not repeat SQL,
             # JSON checks or candidate subprocesses for an emitted row.
-            confirmed = set()
             words = tuple(dict.fromkeys(t for t in positive_terms(self.tree) if t.field == "word" and not has_uppercase(t.value)))
             quick, narrow = self.indexed_bounds
             if not isinstance(quick, Q) and isinstance(narrow, Q) and isinstance(certain, Q):
@@ -1273,6 +1278,8 @@ class SnapshotSearch:
             sql_started = time.monotonic()
             postings = self.indexed_hits(stack, qs, flags, words, confirmed, sql_ready)
             sql_readers = []
+            metadata_certain = metadata_possible = None
+            candidate_scope = self.scope
             if text and isinstance(certain, Q):
                 # Any JSON traversal can hold cheap SQL or ready index matches
                 # behind a full scan. Cost bounds keep the affordable proofs
@@ -1284,7 +1291,6 @@ class SnapshotSearch:
                     self.indexed_evidence | self.evidence,
                     max_cost=(0, math.inf, math.inf),
                 )
-                candidate_scope = self.scope
                 necessary = self.complete_sql_predicate
                 if isinstance(necessary, Q) and sql_predicate_cost(necessary)[0]:
                     # Offer required membership as an input restriction. The
@@ -1565,7 +1571,7 @@ class SnapshotSearch:
             # scans extra readers; the last operand can then use the free slots.
             return 1 if len(readers) > 1 else SQL_READERS._max_workers
 
-        for node in sorted(predicates, key=costs.get):
+        for node in sorted(predicates, key=costs.__getitem__):
             rows = scope.filter(predicates[node]).order_by().values_list("pk", flat=True)
             # Costly predicates share input windows across readers, including
             # when they are the only operand left. Cheap scans keep one cursor
@@ -1605,7 +1611,9 @@ class SnapshotSearch:
                     continue
                 progressed |= bool(page)
                 seen[node].update(page)
-                matches = bounds(tree, set(page)) - emitted
+                bounded = bounds(tree, set(page))
+                assert bounded is not None
+                matches = bounded - emitted
                 emitted.update(matches)
                 yield from matches
             if not progressed:
@@ -1923,7 +1931,7 @@ class SnapshotSearch:
         unchecked = set(pending) if self.progress and offset is not None else None
 
         def checked(pk=None):
-            if unchecked is not None:
+            if unchecked is not None and offset is not None and self.progress is not None:
                 unchecked.discard(pk)
                 self.progress.checked = offset + len(page) - len(unchecked)
 

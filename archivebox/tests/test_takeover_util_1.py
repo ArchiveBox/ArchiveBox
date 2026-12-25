@@ -3,6 +3,7 @@
 # Each takeover already starts competing processes and a browser under the same host admission budget.
 """Takeover utility tests and live command handoff flows."""
 
+from archivebox.tests import require
 import os
 import signal
 import subprocess
@@ -177,7 +178,8 @@ def test_interactive_add_takeover(initialized_archive, interrupt_before_takeover
             assert pid_is_alive(server.pid)
             assert get_http_response(port, host=f"archivebox.localhost:{port}").status_code < 500
         else:
-            read_until(lambda: active_hook_for(server.pid) is not None)
+            assert server is not None
+            read_until(lambda: active_hook_for(require(server).pid) is not None)
             stop_archivebox_process(server, signal.SIGTERM)
             server = None
             read_until(lambda: active_hook_for(add.pid) is not None)

@@ -174,6 +174,7 @@ class RemoteFileReader(RangedFileReader):
             return
         try:
             if self.iterator is not None:
+                assert self.first_chunk is not None
                 yield self.first_chunk
                 yield from self.iterator
             elif self.body is not None:
@@ -203,7 +204,7 @@ class RemoteFileReader(RangedFileReader):
 
     def close(self):
         if self.iterator is not None:
-            self.iterator.close()
+            getattr(self.iterator, "close")()
             self.iterator = self.first_chunk = None
         if self.body is not None:
             self.body.close()

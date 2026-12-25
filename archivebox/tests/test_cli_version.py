@@ -4,6 +4,7 @@ Tests for archivebox version command.
 Verify version output and system information reporting.
 """
 
+from archivebox.tests import require
 import os
 import re
 import tempfile
@@ -128,7 +129,7 @@ def test_version_verifies_plugin_binary_instead_of_database_record(tmp_path):
     lib_dir = tmp_path / "lib"
     lib_dir.mkdir()
     binary_path = lib_dir / "git"
-    shutil.copy2(shutil.which("git"), binary_path)
+    shutil.copy2(require(shutil.which("git")), binary_path)
     actual_version = subprocess.run([str(binary_path), "--version"], capture_output=True, text=True, check=True).stdout.split()[2]
     env = cli_env(PLUGINS="git", GIT_BINARY=str(binary_path), ABXPKG_LIB_DIR=str(lib_dir), COLUMNS="500")
     result = run_archivebox_cmd(["init", "--quick"], cwd=data_dir, env=env)
@@ -287,7 +288,7 @@ def test_version_includes_disabled_plugin_dependencies(tmp_path):
     """Every plugin declaration stays visible even when all plugins are disabled."""
     data_dir = tmp_path / "no-plugins"
     data_dir.mkdir()
-    env = cli_env(PLUGINS="__archivebox_test_no_plugins__", COLUMNS="500", **NO_MACHINE_SEARCH)
+    env = cli_env(PLUGINS="__archivebox_test_no_plugins__", COLUMNS="500", overrides=NO_MACHINE_SEARCH)
 
     init_result = run_archivebox_cmd(["init"], cwd=data_dir, env=env)
     assert init_result.returncode == 0, init_result.stderr

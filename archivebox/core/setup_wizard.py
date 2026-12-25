@@ -80,7 +80,7 @@ def get_setup_wizard_context(request, config) -> dict[str, Any]:
                 elif persona:
                     context["permissions"] = "private"
             context.update(
-                archivedotorg_enabled=current.ARCHIVEDOTORG_ENABLED,
+                archivedotorg_enabled=current["ARCHIVEDOTORG_ENABLED"],
                 storage_provider=BACKENDS[settings.ARCHIVE_STORAGE_PROVIDER][0] if settings.ARCHIVE_STORAGE_PROVIDER else "",
                 persona_name=current.DEFAULT_PERSONA,
                 persona_url=reverse("admin:personas_persona_change", args=[persona.pk])

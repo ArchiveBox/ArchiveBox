@@ -1,5 +1,6 @@
 """Plugin templates select only their needed stored result manifests."""
 
+from archivebox.tests import profile_stats, require
 import pytest
 from django.db import connection
 from django.db.models import prefetch_related_objects
@@ -48,7 +49,7 @@ def test_only_scriptless_live_cards_select_passive_thumbnail(snapshot, plugin, s
             if tag == "iframe":
                 attrs = dict(attrs)
                 if "srcdoc" in attrs:
-                    Frames().feed(attrs["srcdoc"])
+                    Frames().feed(require(attrs["srcdoc"]))
                 else:
                     frames.append(attrs)
 
@@ -170,7 +171,6 @@ def test_plugin_card_reuses_compilation_but_renders_live_values(snapshot):
 
 def test_full_repository_preview_normalizes_manifest_once_per_render(snapshot, client):
     import cProfile
-    import pstats
 
     from abx_dl.output_files import OutputManifest
     from archivebox.core.routes_util import get_snapshot_host
@@ -201,7 +201,7 @@ def test_full_repository_preview_normalizes_manifest_once_per_render(snapshot, c
     assert escapejs("module-063.txt") in response.content.decode()
     normalizations = sum(
         values[1]
-        for (filename, _line, function), values in pstats.Stats(profile).stats.items()
+        for (filename, _line, function), values in profile_stats(profile).items()
         if filename.endswith("core/models.py") and function == "_normalize_output_files"
     )
     # Replay selection reuses canonical metadata; only the template normalizes

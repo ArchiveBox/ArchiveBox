@@ -1,5 +1,5 @@
+from archivebox.tests import user_manager
 import pytest
-from django.contrib.auth import get_user_model
 
 from archivebox.core.models import Snapshot
 from archivebox.crawls.models import Crawl
@@ -12,7 +12,8 @@ def test_cache_candidates_isolate_owner_persona_and_find_siblings(admin_user):
     url = origin + "/owner/repo/blob/a"
     persona = Persona.objects.create(name="cache", created_by=admin_user)
     isolated = []
-    for who in (admin_user, get_user_model().objects.create_user(username="elsewhere")):
+    current = None
+    for who in (admin_user, user_manager().create_user(username="elsewhere")):
         for profile in (None, persona):
             crawl = Crawl.objects.create(created_by=who, persona=profile, urls=url)
             Snapshot.objects.create(crawl=crawl, url=url, status="sealed")
@@ -21,6 +22,7 @@ def test_cache_candidates_isolate_owner_persona_and_find_siblings(admin_user):
             else:
                 isolated.append(crawl)
     for path in ("/owner/repo/issues/1", "/owner/repo", "/", "/owner/repository/foo"):
+        assert current is not None
         Snapshot.objects.create(crawl=current, url=origin + path, status="sealed")
     prior = [
         Snapshot.objects.create(crawl=Crawl.objects.create(created_by=admin_user, persona=persona, urls=url), url=url, status="sealed")

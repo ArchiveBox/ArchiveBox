@@ -161,7 +161,7 @@ def test_run_rejects_file_url_injected_directly_into_crawl_urls_with_db_update(i
     local_source = initialized_archive / "not_owned_by_crawl_urls.txt"
     local_source.write_text(f"{secret_url}\n", encoding="utf-8")
     file_url = local_source.resolve().as_uri()
-    env = cli_env(**{**IMPORT_FORMAT_ENV, "PLUGINS": "parse_txt_urls", "SAVE_HEADERS": "False", "SAVE_WGET": "False"})
+    env = cli_env(overrides={**IMPORT_FORMAT_ENV, "PLUGINS": "parse_txt_urls", "SAVE_HEADERS": "False", "SAVE_WGET": "False"})
 
     with use_archivebox_db(initialized_archive):
         crawl = Crawl.objects.create(

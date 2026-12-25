@@ -1,5 +1,6 @@
 """Bulk Resume must requeue paused captures without rewriting their history."""
 
+from archivebox.tests import user_manager
 import os
 import signal
 import sqlite3
@@ -240,11 +241,10 @@ def test_crawl_resume_without_save_does_not_change_persisted_children(admin_user
 
 
 def test_bulk_resume_restarts_real_runner_captures(initialized_archive, recursive_test_site, client):
-    from django.contrib.auth import get_user_model
 
     env = cli_env(wget=True)
     with use_archivebox_db(initialized_archive):
-        user = get_user_model().objects.create_superuser(username="resume_admin", password="testpassword")
+        user = user_manager().create_superuser(username="resume_admin", password="testpassword")
         crawl = Crawl.objects.create(urls=recursive_test_site["root_url"], created_by=user, config={"PLUGINS": "wget"})
         child = crawl.create_snapshots_from_urls()[0]
         assert crawl.pause()
@@ -272,7 +272,6 @@ def test_bulk_resume_restarts_real_runner_captures(initialized_archive, recursiv
 
 @pytest.mark.timeout(180)
 def test_bulk_resume_restarts_every_hook_of_interrupted_snapshot(initialized_archive, client):
-    from django.contrib.auth import get_user_model
 
     from archivebox.machine.models import Process
 
@@ -297,6 +296,9 @@ def test_bulk_resume_restarts_every_hook_of_interrupted_snapshot(initialized_arc
     )
     runner = None
     hook_pid = None
+    favicon = None
+    finished = None
+    interrupted = None
     try:
         created = run_archivebox_cmd(
             ["crawl", "create", base_url + "/first.html", base_url + "/second.html"],
@@ -335,8 +337,10 @@ def test_bulk_resume_restarts_every_hook_of_interrupted_snapshot(initialized_arc
         wait_for_pid_to_disappear(runner.pid)
         wait_for_pid_to_disappear(hook_pid)
         with use_archivebox_db(initialized_archive):
+            assert interrupted is not None
             interrupted.refresh_from_db()
             assert interrupted.status == Snapshot.StatusChoices.STARTED
+            assert finished is not None
             old_finished = Snapshot.objects.filter(pk=finished.pk).values().get()
             old_finished_results = list(finished.archiveresult_set.order_by("pk").values())
             old_finished_files = {
@@ -346,9 +350,10 @@ def test_bulk_resume_restarts_every_hook_of_interrupted_snapshot(initialized_arc
                 if path.is_file()
             }
             old_results = {result.plugin: (result.pk, result.process_id) for result in interrupted.archiveresult_set.all()}
+            assert favicon is not None
             saved_icon = Path(favicon.pwd) / "favicon.ico"
             assert saved_icon.read_bytes() == b"first favicon"
-            user = get_user_model().objects.create_superuser(username="restart_admin", password="testpassword")
+            user = user_manager().create_superuser(username="restart_admin", password="testpassword")
             client.force_login(user)
             response = client.post(
                 reverse("admin:crawls_crawl_changelist"),

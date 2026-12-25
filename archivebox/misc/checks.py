@@ -1,5 +1,6 @@
 __package__ = "archivebox.misc"
 
+from typing import Any
 import os
 import re
 import signal
@@ -179,7 +180,7 @@ def migration_notice(*, read_only=False, admin=False, defer_layout=False):
             layouts = " · ".join(filter(None, ("No snapshots in DB", layouts)))
         if not admin and groups and target not in sources["DB"].split("–"):
             layouts += f" → {target}"
-        result = dict(action=action, command=command, pending=pending, **stage)
+        result: dict[str, Any] = dict(action=action, command=command, pending=pending, **stage)
         if admin:
             result.update(node=node, version=CONSTANTS.VERSION, db=db, layouts=layouts, target=target, versions=sources.get("DB"))
         else:
@@ -191,7 +192,7 @@ def migration_notice(*, read_only=False, admin=False, defer_layout=False):
         owner = migration_in_progress(details=True)
         if owner:
             label = str(owner).partition("\n")[0]
-            stage = {"updating": True}
+            stage: dict[str, Any] = {"updating": True}
             if match := re.fullmatch(r"abx (\d{1,10}) (\S+) (.+)", label):
                 started, release, host = match.groups()
                 stage.update(

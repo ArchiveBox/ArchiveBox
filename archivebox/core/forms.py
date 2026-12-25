@@ -1,5 +1,7 @@
 __package__ = "archivebox.core"
 
+from typing import cast
+from django.forms import ModelChoiceField
 import re
 from decimal import ROUND_CEILING, Decimal, InvalidOperation
 
@@ -361,12 +363,16 @@ class AddLinkForm(PluginConfigFormMixin, forms.Form):
         super().__init__(*args, **kwargs)
 
         if self.can_override_crawl_config:
-            self.fields["folder"].queryset = Folder.objects.destinations()
+            cast(ModelChoiceField, self.fields["folder"]).queryset = Folder.objects.destinations()
         else:
             if self.request and self.request.user.is_staff and self.request.user.has_perm("core.view_folder"):
                 from archivebox.core.permissions import scoped_records
 
-                self.fields["folder"].queryset = scoped_records(self.request.user, Folder.objects.destinations(), "change")
+                cast(ModelChoiceField, self.fields["folder"]).queryset = scoped_records(
+                    self.request.user,
+                    Folder.objects.destinations(),
+                    "change",
+                )
             else:
                 self.fields.pop("folder")
             # A missing Persona would otherwise select Default in the CLI.
@@ -376,7 +382,7 @@ class AddLinkForm(PluginConfigFormMixin, forms.Form):
         persona_queryset = Persona.objects.order_by("name")
         if not self.can_override_crawl_config:
             persona_queryset = persona_queryset.filter(permissions=PERMISSIONS_PUBLIC)
-        self.fields["persona"].queryset = persona_queryset
+        cast(ModelChoiceField, self.fields["persona"]).queryset = persona_queryset
 
         default_name = "Default"
         machine_inputs = {}

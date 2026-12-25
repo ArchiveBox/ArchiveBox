@@ -1,3 +1,4 @@
+from archivebox.tests import require
 import pytest
 import uuid
 from datetime import timedelta
@@ -14,6 +15,7 @@ def test_snapshot_suffix_lookup_seeks_suffix_index(snapshot):
     suffix = str(snapshot.id).replace("-", "")[-12:]
     with CaptureQueriesContext(connection) as queries:
         found = _find_snapshot_by_ref(suffix)
+    assert found is not None
     assert found.id == snapshot.id
     assert found.crawl.created_by_id == snapshot.crawl.created_by_id
     with connection.cursor() as cursor:
@@ -32,20 +34,21 @@ def test_snapshot_suffix_collision_keeps_newest_match(snapshot):
         crawl=snapshot.crawl,
     )
     Snapshot.objects.filter(pk=other.pk).update(created_at=snapshot.created_at + timedelta(seconds=1))
-    assert _find_snapshot_by_ref(suffix).id == other.id
-    assert _find_snapshot_by_ref(str(snapshot.id)).id == snapshot.id
+    assert require(_find_snapshot_by_ref(suffix)).id == other.id
+    assert require(_find_snapshot_by_ref(str(snapshot.id))).id == snapshot.id
 
 
 @pytest.mark.django_db(transaction=True)
 def test_snapshot_suffix_lookup_rereads_current_permissions(snapshot):
     suffix = str(snapshot.id).replace("-", "")[-12:]
-    assert _find_snapshot_by_ref(suffix).id == snapshot.id
+    assert require(_find_snapshot_by_ref(suffix)).id == snapshot.id
 
     # Permission edits must apply on the very next snap-* request.
     snapshot.config = {**(snapshot.config or {}), "PERMISSIONS": "private"}
     snapshot.save(update_fields=["config"])
     with CaptureQueriesContext(connection) as queries:
         found = _find_snapshot_by_ref(suffix)
+    assert found is not None
     assert found.id == snapshot.id
     assert found.permissions == "private"
     assert len(queries) == 1
@@ -59,16 +62,16 @@ def test_snapshot_suffix_lookup_rereads_current_permissions(snapshot):
 def test_snapshot_suffix_lookup_sees_new_collisions_and_rejects_prefixes(snapshot):
     suffix = str(snapshot.id).replace("-", "")[-12:]
     # A newly imported collision must be visible even after a unique lookup.
-    assert _find_snapshot_by_ref(suffix).id == snapshot.id
+    assert require(_find_snapshot_by_ref(suffix)).id == snapshot.id
     other = Snapshot.objects.create(
         id=uuid.UUID("eeeeeeeeeeeeeeeeeeee" + suffix),
         url="https://example.org/ambiguous",
         crawl=snapshot.crawl,
     )
     Snapshot.objects.filter(pk=other.pk).update(created_at=snapshot.created_at + timedelta(seconds=1))
-    assert _find_snapshot_by_ref(suffix).id == other.id
+    assert require(_find_snapshot_by_ref(suffix)).id == other.id
     Snapshot.objects.filter(pk=other.pk).delete()
-    assert _find_snapshot_by_ref(suffix).id == snapshot.id
+    assert require(_find_snapshot_by_ref(suffix)).id == snapshot.id
 
     # A 12-hex *prefix* is not a suffix: it must never resolve as an unlisted link.
     prefix = str(snapshot.id).replace("-", "")[:12]
@@ -81,8 +84,9 @@ def test_snapshot_prefix_lookup_preserves_unlisted_access_rules(snapshot, client
     snapshot.save(update_fields=["config"])
     prefix = snapshot.id.hex[:19]
     found = _find_snapshot_by_ref(prefix)
+    assert found is not None
     assert found.id == snapshot.id
-    assert found.matched_by_prefix is True
+    assert getattr(found, "matched_by_prefix") is True
 
     # Guessable prefixes must not disclose the full ID, even in an auth redirect.
     path = "/" + snapshot.url_path.rsplit("/", 1)[0]

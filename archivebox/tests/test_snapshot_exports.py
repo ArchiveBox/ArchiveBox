@@ -1,5 +1,6 @@
 """Shared derived exports through real API requests and CLI subprocesses."""
 
+from archivebox.tests import require, user_manager, response_body
 import csv
 import gzip
 import io
@@ -10,7 +11,6 @@ from urllib.parse import urlencode
 from xml.etree import ElementTree
 
 import pytest
-from django.contrib.auth import get_user_model
 from django.test import Client
 
 from archivebox.core.models import ArchiveResult, Folder, Snapshot
@@ -23,7 +23,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 
 def exported_ids(response, format):
-    return exported_body_ids(response.getvalue(), format)
+    return exported_body_ids(response_body(response), format)
 
 
 def exported_body_ids(body, format):
@@ -84,7 +84,11 @@ def test_api_and_list_exports_share_selection_and_permissions(admin_client, api_
         (admin_client, api_url, {"HTTP_HOST": API_TEST_HOST}, {str(visible.pk), str(private.pk), str(unlisted.pk)}),
         (admin_client, web_url, {"HTTP_HOST": ADMIN_TEST_HOST}, {str(visible.pk), str(private.pk), str(unlisted.pk)}),
     ):
-        response = http_client.get(url, query, **headers)
+        response = http_client.get(
+            url,
+            query,
+            headers={key.removeprefix("HTTP_").replace("_", "-"): value for key, value in headers.items()},
+        )
         assert response.status_code == 200
         assert exported_ids(response, format) == expected
         assert "no-store" in response["Cache-Control"]
@@ -92,7 +96,11 @@ def test_api_and_list_exports_share_selection_and_permissions(admin_client, api_
     assert keyed.status_code == 200
     assert exported_ids(keyed, format) == {str(visible.pk), str(private.pk), str(unlisted.pk)}
     for http_client, url, headers in ((admin_client, web_url, {"HTTP_HOST": ADMIN_TEST_HOST}), (client, api_url, api_headers)):
-        response = http_client.get(url, {**query, "public_only": "1"}, **headers)
+        response = http_client.get(
+            url,
+            {**query, "public_only": "1"},
+            headers={key.removeprefix("HTTP_").replace("_", "-"): value for key, value in headers.items()},
+        )
         assert response.status_code == 200
         assert exported_ids(response, format) == {str(visible.pk)}
     invalid = admin_client.get(api_url, {**query, "api_key": "invalid"}, HTTP_HOST=API_TEST_HOST)
@@ -104,7 +112,7 @@ def test_list_exports_reuse_query_and_writers_with_native_cli_filters(initialize
     captures = Path(__file__).parent / "fixtures/original-domain-replay"
     records = json.loads((captures / "captures.json").read_text())
     with use_archivebox_db(initialized_archive):
-        user = get_user_model().objects.create_user(username="derived-export-cli")
+        user = user_manager().create_user(username="derived-export-cli")
         folder = Folder.objects.create(name="Saved news", created_by=user)
         child = Folder.objects.create(name="Recent", parent=folder, created_by=user)
         crawl = Crawl.objects.create(urls="\n".join(record["url"] for record in records), created_by=user)
@@ -124,7 +132,7 @@ def test_list_exports_reuse_query_and_writers_with_native_cli_filters(initialize
                 output_size=len(body),
             )
         query = urlencode({"folder": str(folder.pk), "q": "Hacker News", "search_mode": "meta"})
-        expected = str(Snapshot.objects.filter(folder=child).order_by("url").first().pk)
+        expected = str(require(Snapshot.objects.filter(folder=child).order_by("url").first()).pk)
     base = ["list", "--export-query", query, "--sort", "url", "--limit", "1"]
     for format in ("rss", "csv", "jsonl"):
         output = tmp_path / f"snapshots.{format}"
@@ -197,6 +205,7 @@ def test_streamed_search_updates_live_export_links(live_server, admin_user, brow
                 observer.observe(document, {childList: true, subtree: true});
             })()""")
         response = page.goto(url)
+        assert response is not None
         assert response.status == 200
         export_action_urls(response.text(), public=view != "admin")
         if view == "public":
@@ -235,7 +244,7 @@ def test_streamed_search_updates_live_export_links(live_server, admin_user, brow
                 parsed = parse_qs(link.get_attribute("data-export-query"))
                 assert parsed.get("q") == [query], link.evaluate("node => node.outerHTML")
                 assert parsed["search_mode"] == ["query"]
-            parsed = parse_qs(urlsplit(menu_link.get_attribute("href")).query)
+            parsed = parse_qs(urlsplit(require(menu_link.get_attribute("href"))).query)
             assert parsed["folder"] == [str(parent.pk)]
             ordinary = page.locator('.folder-actions a[data-export-format="jsonl"]').first
             parsed = parse_qs(ordinary.get_attribute("data-export-query"))
@@ -293,7 +302,7 @@ def test_sidebar_exports_follow_live_search_filters_and_order(live_server, admin
         page.locator('[name="username"]').fill(admin_user.username)
         page.locator('[name="password"]').fill("testpassword")
         page.get_by_role("button", name="Log in", exact=True).click()
-        assert page.goto(f"{admin_url}/admin/core/snapshot/?{urlencode(selection)}").status == 200
+        assert require(page.goto(f"{admin_url}/admin/core/snapshot/?{urlencode(selection)}")).status == 200
         sort_link = page.locator("th.column-title_str .text a")
         with page.expect_navigation():
             sort_link.click()
@@ -336,7 +345,7 @@ def test_sidebar_exports_follow_live_search_filters_and_order(live_server, admin
             expect(menu).to_be_visible()
             for group in (footer, menu):
                 link = group.locator('a[data-export-format="jsonl"]')
-                params = parse_qs(urlsplit(link.get_attribute("href")).query)
+                params = parse_qs(urlsplit(require(link.get_attribute("href"))).query)
                 assert {key: params[key] for key in selection} == {key: [value] for key, value in selection.items()}
                 assert params["q"] == [query]
                 assert params["search_mode"] == ["query"]
@@ -418,9 +427,9 @@ def test_export_controls_preserve_request_and_csrf_context(admin_user, surface):
         response = client.get(reverse("importers:run", args=[run.pk]), HTTP_HOST=ADMIN_TEST_HOST)
         body = response.content.decode()
     assert response.status_code == 200
-    controls = re.search(r'<span class="snapshot-export-links[^>]*>', body).group()
+    controls = require(re.search(r'<span class="snapshot-export-links[^>]*>', body)).group()
     assert 'data-export-session="1"' in controls
-    csrf = re.search(r'data-export-csrf="([^"]+)"', controls).group(1)
+    csrf = require(re.search(r'data-export-csrf="([^"]+)"', controls)).group(1)
     assert csrf and csrf != "NOTPROVIDED"
     url = next(url for url, format in export_action_urls(body) if format == "html_zip")
     post = {"session": "1", "directory": "relative/path", "format": "html_zip"}
@@ -475,10 +484,11 @@ def test_feed_url_is_keyless_and_honors_caller_permissions(admin_client, admin_u
         assert public.status_code == 200
         assert exported_ids(public, "rss") == {str(snapshots["public"].pk)}
     token = get_or_create_api_token(admin_user)
+    assert token is not None
     headers = {"HTTP_HOST": ADMIN_TEST_HOST, "HTTP_X_ARCHIVEBOX_API_KEY": token.token}
     authenticated = external_reader.get(urls["rss"], **headers)
     assert authenticated.status_code == 200
-    body = authenticated.getvalue()
+    body = response_body(authenticated)
     assert token.token.encode() not in body
     assert exported_body_ids(body, "rss") == {str(snapshot.pk) for snapshot in snapshots.values()}
     token.delete()
@@ -513,7 +523,7 @@ def test_feed_url_is_keyless_and_honors_caller_permissions(admin_client, admin_u
         feed = http_client.get(href, HTTP_HOST=ADMIN_TEST_HOST)
         assert feed.status_code == 200
         assert "no-store" in feed["Cache-Control"]
-        assert [item.findtext("guid") for item in ElementTree.fromstring(feed.getvalue()).findall("./channel/item")] == [
+        assert [item.findtext("guid") for item in ElementTree.fromstring(response_body(feed)).findall("./channel/item")] == [
             str(snapshot.pk) for snapshot in ordered
         ]
 
@@ -568,7 +578,7 @@ def test_feed_links_keep_the_dropdown_and_use_request_permissions(live_server, a
                 action = page.locator(f'a[data-export-format="{format}"]').first
                 action.focus()
                 url = action.get_attribute("href")
-                query = parse_qs(urlsplit(url).query)
+                query = parse_qs(urlsplit(require(url)).query)
                 assert not {"api_key", "token", "password"}.intersection(query)
                 if format == "rss_public":
                     assert query["public_only"] == ["1"]
@@ -588,6 +598,7 @@ def test_feed_links_keep_the_dropdown_and_use_request_permissions(live_server, a
             private = page.locator('a[data-export-format="rss"]').first
             private.focus()
             url = private.get_attribute("href")
+            assert url is not None
             assert "api_key=" not in url
             for credentials, expected in (("same-origin", {str(public.pk), str(private_snapshot.pk)}), ("omit", {str(public.pk)})):
                 body = page.evaluate(
@@ -622,7 +633,7 @@ def test_private_feed_links_do_not_use_stored_keys(admin_client, admin_user, sur
         endpoint = "/admin/core/snapshot/"
     else:
         for index in range(20):
-            get_user_model().objects.create_user(username=f"export-owner-{index}")
+            user_manager().create_user(username=f"export-owner-{index}")
         endpoint = "/admin/auth/user/"
     with CaptureQueriesContext(connection) as queries:
         response = admin_client.get(endpoint, HTTP_HOST=ADMIN_TEST_HOST)
@@ -632,6 +643,7 @@ def test_private_feed_links_do_not_use_stored_keys(admin_client, admin_user, sur
 
     urls = [url for url, format in export_action_urls(response.content) if format == "rss"]
     assert len(urls) >= 20
+    assert token is not None
     assert all("api_key=" not in url and token.token not in url for url in urls)
     # Other admin widgets may resolve a key for API requests; export menus never add a per-row lookup.
     assert len(key_queries) <= 2
@@ -724,7 +736,7 @@ def test_exports_preserve_admin_ordering_and_repeated_filters(admin_client, admi
     expected = [str(snapshot.pk) for snapshot in listing.context["cl"].result_list]
     exported = admin_client.get(f"/admin/core/snapshot/export.jsonl?{query}", HTTP_HOST=ADMIN_TEST_HOST)
     assert exported.status_code == 200
-    assert [json.loads(line)["id"] for line in exported.getvalue().splitlines()] == expected
+    assert [json.loads(line)["id"] for line in response_body(exported).splitlines()] == expected
     assert set(expected) == {str(snapshot.pk) for snapshot in snapshots[1:]}
 
 
@@ -764,7 +776,7 @@ def test_exports_preserve_named_filter_last_value_and_invalid_status(admin_clien
     expected = [str(snapshot.pk) for snapshot in listing.context["cl"].result_list]
     exported = admin_client.get(f"/admin/core/snapshot/export.jsonl?{query}", HTTP_HOST=ADMIN_TEST_HOST)
     assert exported.status_code == 200
-    assert [json.loads(line)["id"] for line in exported.getvalue().splitlines()] == expected == [str(snapshots[1].pk)]
+    assert [json.loads(line)["id"] for line in response_body(exported).splitlines()] == expected == [str(snapshots[1].pk)]
 
 
 def test_saved_operator_export_urls_refresh_results_and_preserve_public_scope(client, admin_user, tmp_path):
@@ -794,12 +806,12 @@ def test_saved_operator_export_urls_refresh_results_and_preserve_public_scope(cl
     expected = [str(zulu.pk), str(alpha.pk)]
     csv_response = client.get(urls["csv"], HTTP_HOST=API_TEST_HOST)
     assert csv_response.status_code == 200
-    assert [row["id"] for row in csv.DictReader(io.StringIO(csv_response.getvalue().decode()))] == expected
+    assert [row["id"] for row in csv.DictReader(io.StringIO(response_body(csv_response).decode()))] == expected
 
     def read_feed():
         response = Client().get(urls["rss_public"], HTTP_HOST=API_TEST_HOST)
         assert response.status_code == 200
-        return [item.findtext("guid") for item in ElementTree.fromstring(response.getvalue()).findall("./channel/item")]
+        return [item.findtext("guid") for item in ElementTree.fromstring(response_body(response)).findall("./channel/item")]
 
     assert read_feed() == expected
     zip_response = client.get(urls["html_zip"], HTTP_HOST=API_TEST_HOST)

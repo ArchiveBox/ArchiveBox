@@ -1,5 +1,6 @@
 """Crawl display totals must aggregate without hydrating capture history."""
 
+from archivebox.tests import require
 from threading import enumerate as threads
 
 import pytest
@@ -47,7 +48,7 @@ def test_failed_load_count_ignores_plugin_misses_and_cancelled_snapshots(crawl):
     for thread in threads():
         if thread.name == "crawl-summary":
             thread.join(timeout=10)
-    assert crawl_summary(crawl.pk)["failed"] == 2
+    assert require(crawl_summary(crawl.pk))["failed"] == 2
     cache.clear()
 
 
@@ -94,6 +95,7 @@ def test_crawl_summary_aggregates_sealed_rows_once(crawl, scope):
     assert "COUNT(" in reads[0].upper() and "SUM(" in reads[0].upper(), reads
     summary = crawl_summary(crawl.pk, snapshot_id=snapshot_id)
     expected = {"crawl": (201, 67, 20100), "snapshot": (1, 1, 12), "empty": (0, 0, 0)}[scope]
+    assert summary is not None
     assert tuple(summary[key] for key in ("snapshots", "cancelled", "bytes")) == expected
     assert summary["sampled_at"] > 0
     Snapshot.objects.filter(pk=snapshots[12].pk).update(output_size=99999)

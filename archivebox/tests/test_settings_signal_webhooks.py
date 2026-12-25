@@ -1,3 +1,4 @@
+from archivebox.tests import require, user_manager
 from django.test import TestCase
 
 
@@ -8,13 +9,12 @@ class TestSignalWebhooksSettings(TestCase):
         assert webhook_settings.TASK_HANDLER.__name__ == "transaction_on_commit_task_handler"
 
     def test_webhook_authentication_token_round_trips_encrypted(self):
-        from django.contrib.auth import get_user_model
         from django.db import connection
 
         from archivebox.api.models import Rule
 
         token = "Bearer local-webhook-regression-test"
-        user = get_user_model().objects.create_superuser(username="rules-admin", password="rules-test-password")
+        user = user_manager().create_superuser(username="rules-admin", password="rules-test-password")
         assert self.client.login(username=user.username, password="rules-test-password")
         host = "admin.archivebox.localhost:5797"
         payload = {
@@ -72,7 +72,9 @@ class TestSignalWebhooksSettings(TestCase):
             assert snapshot.seal()
 
         deliveries = [callback for callback in callbacks if callback.__name__ == "run_webhook"]
-        payloads = [dict(zip(cb.__code__.co_freevars, (cell.cell_contents for cell in cb.__closure__)))["kwargs"] for cb in deliveries]
+        payloads = [
+            dict(zip(cb.__code__.co_freevars, (cell.cell_contents for cell in require(cb.__closure__))))["kwargs"] for cb in deliveries
+        ]
         assert [payload["method"] for payload in payloads] == ["UPDATE", "CAPTURE_COMPLETED"]
         snapshot.refresh_from_db()
         for payload in payloads:

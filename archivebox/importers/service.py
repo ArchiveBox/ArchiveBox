@@ -327,6 +327,7 @@ def run_next_importer(stop_event=None, *, run_id=None, daemon_machine_id=None) -
         started_at=timezone.now(),
     ):
         return False
+    output_dir = None
     try:
         if run.action == ImporterRun.Action.RESET_CODE:
             # The active-run constraint excludes discovery while its state is
@@ -358,7 +359,7 @@ def run_next_importer(stop_event=None, *, run_id=None, daemon_machine_id=None) -
         items, result = _read_output(run, command, config, output_dir, cancellation)
         _finish(run, items, result)
     except (Exception, KeyboardInterrupt) as error:  # - isolate optional plugin failures from capture dispatch
-        if isinstance(error, subprocess.CalledProcessError) and error.stderr:
+        if isinstance(error, subprocess.CalledProcessError) and error.stderr and output_dir is not None:
             (output_dir / "command-error.log").write_text(str(error.stderr))
         # Command arguments never contain cookies or source settings; those use env/stdin.
         message: str | Case = (
@@ -487,7 +488,7 @@ def save_source(source, values):
     unknown = set(settings) - set(definition.fields)
     if unknown:
         raise ValueError(f"Unknown importer settings: {', '.join(sorted(unknown))}")
-    data = {key: values.get(key, getattr(source, key)) for key in ImporterSourceForm._meta.fields if key not in {"persona", "folder"}}
+    data = {key: values.get(key, getattr(source, key)) for key in ImporterSourceForm.Meta.fields if key not in {"persona", "folder"}}
     data["persona"] = values.get("persona_id", source.persona_id)
     data["folder"] = values.get("folder_id", source.folder_id)
     data.update({f"setting_{key}": settings.get(key, spec.get("default", "")) for key, spec in definition.fields.items()})

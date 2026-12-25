@@ -1,5 +1,6 @@
 """Versioned UI assets cache publicly and legacy URLs can revalidate."""
 
+from archivebox.tests import require
 import asyncio
 import gzip
 from pathlib import Path
@@ -104,7 +105,7 @@ def test_versioned_assets_follow_custom_static_overrides(tmp_path, present_at_st
     path = static(name)
     base_url = get_admin_base_url()
     request_options = {"base_url": base_url, "headers": {"Accept-Encoding": "identity"}}
-    installed_path = Path(finders.find(name))
+    installed_path = Path(require(finders.find(name)))
     installed = installed_path.read_bytes()
     custom_root = tmp_path / "custom_templates" / "static"
     custom_root.parent.mkdir()

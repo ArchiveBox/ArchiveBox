@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Takeover utility tests and live command handoff flows."""
 
+from archivebox.tests.conftest import ArchiveBoxCmdResult
 import os
 import re
 import shlex
 import shutil
 import signal
-import subprocess
 import sys
 import pty
 import select
@@ -79,6 +79,7 @@ def test_interactive_add_borrowing_server_supervisor_can_abort(initialized_archi
                     return hook
         return None
 
+    forced_at = None
     try:
         server = start_archivebox_server(initialized_archive, port=port, log_name="add-borrows-server.log", env=env)
         assert get_http_response(port, host=f"archivebox.localhost:{port}").status_code < 500
@@ -115,6 +116,7 @@ def test_interactive_add_borrowing_server_supervisor_can_abort(initialized_archi
             add.send_signal(signal.SIGINT)
         read_until(lambda: add.poll() is not None)
         if force_abort:
+            assert forced_at is not None
             assert time.monotonic() - forced_at < 2.0, output.decode(errors="replace")
             assert b"Forcing aborted crawl to exit now" in output
         assert add.returncode == 130, output.decode(errors="replace")
@@ -317,10 +319,11 @@ def test_foreground_runner_owner_prefers_newer_update_over_server(tmp_path, init
     from archivebox.machine.models import Machine
     from archivebox.core.takeover_util import foreground_runner_owner, runtime_stack_owner
 
-    procs: list[subprocess.Popen[str]] = []
+    procs: list[ArchiveBoxCmdResult] = []
     try:
         for process_type in (Process.TypeChoices.SERVER, Process.TypeChoices.UPDATE):
             proc = _start_archivebox_shell(tmp_path)
+            assert proc is not None
             procs.append(proc)
             Process.objects.create(
                 machine=Machine.current(),
@@ -348,10 +351,11 @@ def test_runtime_stack_owner_ignores_supervised_orphan_runner(tmp_path, initiali
     from archivebox.machine.models import Machine
     from archivebox.core.takeover_util import RUNNER_ACTIVE_WORKER_TYPE, runtime_stack_owner
 
-    procs: list[subprocess.Popen[str]] = []
+    procs: list[ArchiveBoxCmdResult] = []
     try:
         for _ in range(2):
             proc = _start_archivebox_shell(tmp_path)
+            assert proc is not None
             procs.append(proc)
 
         supervisor_row = Process.objects.create(

@@ -20,6 +20,8 @@ def move_snapshot(remote, prefixes, *, check, require_index):
 
     target, *sources = prefixes
     s3 = isinstance(remote, ArchiveS3Storage)
+    root = target.rstrip("/")
+    base = remote._normalize_name(root, resolve=False) if s3 else None
     alias = None
 
     def listing(prefix):
@@ -50,8 +52,6 @@ def move_snapshot(remote, prefixes, *, check, require_index):
         )
 
     if s3:
-        root = target.rstrip("/")
-        base = remote._normalize_name(root, resolve=False)
         # The alias and the three physical prefixes are independent reads.
         # Keep writes behind the complete inventory and conflict checks.
         link = _small_s3_uploads.submit(remote.read_link, base)
@@ -159,7 +159,7 @@ def move_snapshot(remote, prefixes, *, check, require_index):
             if len(remaining) != len(objects) or not unchanged(objects, remaining):
                 raise OSError(f"Source changed during migration: {prefix}")
     check()
-    if s3 and alias is not None:
+    if base is not None and alias is not None:
         if remote.read_link(base) != alias or not published:
             raise OSError(f"Changed or empty directory link: {target}")
         remote.transfer_client.delete_object(Bucket=remote.bucket_name, Key=base + remote.link_suffix)

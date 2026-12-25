@@ -127,6 +127,7 @@ def _resolve_existing_path(path: Path, *, request=None, operation=None, strict: 
         flags = os.O_PATH | os.O_CLOEXEC
         isolated = _use_replay_open_process(request, operation, path)
         if isolated:
+            assert request is not None
             fd = request.scope[REPLAY_OPEN_FILES](path, flags, operation)
         else:
             fd = os.open(path, flags)
@@ -291,9 +292,9 @@ def _open_archive_path(
                 flags = os.O_PATH | os.O_CLOEXEC
                 with measure_replay_io(request, "output_path_open") as operation:
                     isolated = _use_replay_open_process(request, operation, fullpath)
-                    if isolated and not case_sensitive and rel_path:
+                    if isolated and request is not None and not case_sensitive and rel_path:
                         fullpath, rel_path, fd = request.scope[REPLAY_CASEFOLD_PATH](root, rel_path, flags, operation)
-                    elif isolated:
+                    elif isolated and request is not None:
                         fd = request.scope[REPLAY_OPEN_FILES](fullpath, flags, operation)
                     else:
                         try:
@@ -514,8 +515,7 @@ def _build_directory_zip_response(
     remote: bool = False,
 ) -> StreamingHttpResponse:
     root_name = _safe_zip_stem(fullpath.name or Path(path).name or "archivebox")
-    sentinel = object()
-    output_queue: queue.Queue[bytes | BaseException | object] = queue.Queue(maxsize=8)
+    output_queue: queue.Queue[bytes | BaseException | None] = queue.Queue(maxsize=8)
     cancelled = threading.Event()
     initial_chunk_target = 64 * 1024
     initial_chunk_wait = 0.05
@@ -564,7 +564,7 @@ def _build_directory_zip_response(
                 # A sentinel alone would silently return a partial archive.
                 enqueue(err)
             finally:
-                enqueue(sentinel)
+                enqueue(None)
         except queue.ShutDown:
             # Closing the response also interrupts ZIP writes/error delivery.
             pass
@@ -595,7 +595,7 @@ def _build_directory_zip_response(
                         continue
                     chunk = output_queue.get()
 
-                if chunk is sentinel:
+                if chunk is None:
                     if first_chunk:
                         yield bytes(first_chunk)
                     break
@@ -660,7 +660,7 @@ def _build_directory_zip_response(
                 else:
                     chunk = await read_chunk()
 
-                if chunk is sentinel:
+                if chunk is None:
                     if first_chunk:
                         yield bytes(first_chunk)
                     return
@@ -683,7 +683,7 @@ def _build_directory_zip_response(
         content_type="application/zip",
     )
     # Django closes responses even when the body iterator was never started.
-    response._resource_closers.append(close_stream)
+    getattr(response, "_resource_closers").append(close_stream)
     response.headers["Content-Disposition"] = content_disposition_header(True, f"{root_name}.zip")
     response.headers["Cache-Control"] = f"{_cache_policy(config=config)}, max-age=60, stale-while-revalidate=300"
     response.headers["Last-Modified"] = http_date(mtime)
@@ -899,6 +899,7 @@ def _render_directory_index(
         from archivebox.core.context_processors import get_static_cache_key
 
         static_cache_key = get_static_cache_key()
+        assert request is not None
         zip_query = request.GET.copy()
         zip_query["download"] = "zip"
         zip_url = quote(request.path, safe="/")
@@ -1387,8 +1388,8 @@ def authorize_viewer_scripts(request, source):
     )
 
 
-def _apply_archive_replay_headers(
-    response: HttpResponse,
+def _apply_archive_replay_headers[Response: HttpResponse | StreamingHttpResponse](
+    response: Response,
     *,
     fullpath: Path,
     content_type: str,
@@ -1398,7 +1399,7 @@ def _apply_archive_replay_headers(
     display_path: Path | None = None,
     trusted_viewer=False,
     **config_kwargs,
-) -> HttpResponse:
+) -> Response:
     if (display_path or fullpath).suffix.lower() in get_file_preview_providers():
         # A browser must not satisfy a raw Range read from cached viewer HTML.
         patch_vary_headers(response, ("Range",))
@@ -1407,7 +1408,13 @@ def _apply_archive_replay_headers(
 
     config = config or get_config(resolve_plugins=False, **config_kwargs)
     original_url = getattr(request, "archivebox_snapshot_url", "")
-    if original_url and not response.streaming and response.get("Content-Type", "").startswith("text/html") and response.content:
+    if (
+        original_url
+        and isinstance(response, HttpResponse)
+        and not response.streaming
+        and response.get("Content-Type", "").startswith("text/html")
+        and response.content
+    ):
         response.content = add_replay_document_metadata(
             response.content.decode(response.charset),
             original_url,
@@ -1427,6 +1434,7 @@ def _apply_archive_replay_headers(
         # must never inherit the viewer's script policy.
         from archivebox.core.views import _trusted_snapshot_frame_csp
 
+        assert request is not None
         response.headers["Content-Security-Policy"] = _trusted_snapshot_frame_csp(request)
         response.headers["Referrer-Policy"] = "no-referrer"
     # A tab, embedded preview and byte range can share a URL, but
@@ -1856,7 +1864,7 @@ def _serve_static_response(
         raw_query["raw"] = "1"
         viewer = loader.get_template("static/directory_index.html")
         if is_archive_replay and config.SHOULD_NEUTER_RISKY_REPLAY:
-            authorize_viewer_scripts(request, viewer.template.source)
+            authorize_viewer_scripts(request, getattr(viewer, "template").source)
         wrapped = viewer.render(
             {
                 "request": request,
@@ -2016,7 +2024,7 @@ def _serve_static_response(
             config=config,
         )
 
-    if enrich_document and request.method != "HEAD":
+    if enrich_document and document_root is not None and request.method != "HEAD":
         try:
             source_text = read_source().decode("utf-8", errors="replace")
             with measure_replay_io(request, "document_transform", storage=False):
@@ -2236,14 +2244,14 @@ def _serve_static_response(
             content_type=content_type,
         )
     )
-    if ranged_file is not None and response.is_async:
+    if ranged_file is not None and isinstance(response, StreamingHttpResponse) and response.is_async:
         # Django registers close() for synchronous streaming iterators, but an
         # async generator only exposes aclose(). A disconnect before its first
         # iteration (or after its last chunk) need not run the generator's
         # finally block, so the response must also own the already-open file.
         # ASGI calls response.close() in a worker thread, preserving the rule
         # that a slow FUSE close must never block the event loop.
-        response._resource_closers.append(ranged_file.close)
+        getattr(response, "_resource_closers").append(ranged_file.close)
     response.headers["Last-Modified"] = http_date(statobj.st_mtime)
     if etag:
         response.headers["ETag"] = etag
@@ -2298,9 +2306,15 @@ def _serve_static_response(
                 response.status_code = 206
         if remote_reader is not None:
             remote_reader.open()
-        if is_archive_replay and ranged_file is not None and response.is_async and response.status_code == 200:
+        if (
+            is_archive_replay
+            and ranged_file is not None
+            and isinstance(response, StreamingHttpResponse)
+            and response.is_async
+            and response.status_code == 200
+        ):
             # Only this reader owns a regular full-file body bounded by Content-Length.
-            response._archivebox_fixed_length_file_stream = True
+            setattr(response, "_archivebox_fixed_length_file_stream", True)
     if encoding:
         response.headers["Content-Encoding"] = encoding
     if enrich_document:

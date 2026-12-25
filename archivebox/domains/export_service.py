@@ -53,7 +53,7 @@ def launch_next_export():
 def export_log_prefix(scope=None, *, query=None, user=None, public_only=False):
     from archivebox.core.exports import normalize_export_query
 
-    query = normalize_export_query(query if query is not None else site_snapshot_filters(scope))
+    query = normalize_export_query(query if query is not None else site_snapshot_filters(scope or ""))
     principal = str(user.pk) if user is not None and user.is_authenticated else None
     selection = [sorted(query.lists()), principal, bool(public_only)]
     key = hashlib.sha256(json.dumps(selection, separators=(",", ":")).encode()).hexdigest()

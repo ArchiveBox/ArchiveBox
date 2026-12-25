@@ -1,3 +1,4 @@
+from archivebox.tests import require
 import importlib.util
 import json
 import os
@@ -143,8 +144,9 @@ Module._load = function(name, ...args) {
 def test_gallery_recipe_settings_reach_the_running_supervisor():
     helper = Path(__file__).resolve().parents[2] / "bin/screenshot_gallery_helpers.py"
     spec = importlib.util.spec_from_file_location("screenshot_gallery_helpers", helper)
+    assert spec is not None
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    require(spec.loader).exec_module(module)
 
     plan = module.plugin_screenshot_plan()
     config, persona_overrides = module.capture_settings(plan, ["puppeteer"])
@@ -166,8 +168,9 @@ def test_gallery_recipe_settings_reach_the_running_supervisor():
 def test_unavailable_gallery_recipe_uses_sealed_plugin_result(snapshot, tmp_path, snapshot_status, owner_status, expected):
     helper = Path(__file__).resolve().parents[2] / "bin/screenshot_gallery_helpers.py"
     spec = importlib.util.spec_from_file_location("screenshot_gallery_helpers", helper)
+    assert spec is not None
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    require(spec.loader).exec_module(module)
 
     owner = "wget"
     view = f"Snapshot View ({owner})"
@@ -201,8 +204,9 @@ def test_gallery_captures_new_and_saved_importer_configuration(admin_client, mon
 
     helper = Path(__file__).resolve().parents[2] / "bin/screenshot_gallery_helpers.py"
     spec = importlib.util.spec_from_file_location("screenshot_gallery_helpers", helper)
+    assert spec is not None
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    require(spec.loader).exec_module(module)
     monkeypatch.setenv("UI_SCREENSHOT_PLUGINS", "importer_rss")
 
     plan = module.plugin_screenshot_plan()

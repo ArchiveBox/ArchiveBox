@@ -1,5 +1,7 @@
 __package__ = "archivebox.core"
 
+from django.forms.models import ModelChoiceIterator
+from typing import cast
 import json
 import re
 from django import forms
@@ -60,12 +62,13 @@ class FolderPicker(forms.Select):
         from archivebox.uuid_compat import compact_uuid
 
         choices = []
-        if self.choices.field.empty_label is not None:
-            choices.append(("", self.choices.field.empty_label))
+        iterator = cast(ModelChoiceIterator, self.choices)
+        if iterator.field.empty_label is not None:
+            choices.append(("", iterator.field.empty_label))
         try:
             value = [str(compact_uuid(item)) if item else "" for item in value]
             selected = [item for item in value if item]
-            choices.extend((item["id"], item["name"]) for item in Folder.picker_choices(self.choices.queryset.filter(pk__in=selected)))
+            choices.extend((item["id"], item["name"]) for item in Folder.picker_choices(iterator.queryset.filter(pk__in=selected)))
         except (ValidationError, ValueError):
             pass  # The bound field displays the invalid-choice error.
         widget = forms.Select(choices=choices)

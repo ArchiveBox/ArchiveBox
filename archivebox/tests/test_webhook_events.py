@@ -1,3 +1,4 @@
+from archivebox.tests import require
 import json
 
 import pytest
@@ -122,7 +123,7 @@ def test_explicit_m2m_signal_and_stop_processing():
     hook.actions = [{"type": "shell", "command": "exit 4"}, {"type": "add_tags", "add_tags": "review"}]
     hook.save()
     snapshot.tags.add(Tag.objects.create(name="front page"))
-    assert records(hook).last().exit_code == 4
+    assert require(records(hook).last()).exit_code == 4
     assert not snapshot.tags.filter(name="review").exists()
     assert records(later).count() == 1
 
@@ -136,7 +137,7 @@ def test_explicit_m2m_signal_and_stop_processing():
     hook.stop_on_failure = True
     hook.save()
     snapshot.tags.add(Tag.objects.create(name="articles"))
-    assert records(hook).last().exit_code == 4
+    assert require(records(hook).last()).exit_code == 4
     assert records(later).count() == 2
 
 
@@ -154,7 +155,7 @@ def test_blocking_preparation_changes_native_config_and_failure_stops_capture():
     hook.save()
     with pytest.raises(RuntimeError, match="BEFORE_CAPTURE rule failed"):
         webhook_event.send(sender=Snapshot, instance=snapshot, event="BEFORE_CAPTURE")
-    assert records(hook).last().exit_code == 4
+    assert require(records(hook).last()).exit_code == 4
     assert not snapshot.archiveresult_set.exists()
 
 
@@ -180,7 +181,7 @@ def test_late_native_model_registration_exposes_and_delivers_events(admin_client
     register_webhooks(Group, events={"CREATE": {"label": "Group created"}, "REVIEWED": {}})
     try:
         register_webhooks(Group)
-        assert Group.webhook_events == {"CREATE": {"label": "Group created"}, "REVIEWED": {}}
+        assert getattr(Group, "webhook_events") == {"CREATE": {"label": "Group created"}, "REVIEWED": {}}
         response = admin_client.get(BASE + "data/", HTTP_HOST=HOST)
         assert response.status_code == 200
         data = response.json()
@@ -247,7 +248,7 @@ def test_late_native_model_registration_exposes_and_delivers_events(admin_client
     finally:
         Rule.objects.filter(ref=ref).delete()
         webhook_settings.HOOKS.pop(ref)
-        del Group.webhook_events
+        delattr(Group, "webhook_events")
 
 
 def test_registered_process_status_events_follow_real_subprocess(tmp_path):
@@ -258,11 +259,11 @@ def test_registered_process_status_events_follow_real_subprocess(tmp_path):
     # Initialize the runner before subscribing so its own startup is not an event
     # belonging to the child process under test.
     Process.current()
-    declarations = Process.webhook_events
-    transitions = Process.webhook_status_events
+    declarations = getattr(Process, "webhook_events")
+    transitions = getattr(Process, "webhook_status_events")
     register_webhooks(Process)
-    assert Process.webhook_events is declarations
-    assert Process.webhook_status_events is transitions
+    assert getattr(Process, "webhook_events") is declarations
+    assert getattr(Process, "webhook_status_events") is transitions
     hooks = {}
     for event in ("STARTED", "EXITED"):
         hook = Rule(

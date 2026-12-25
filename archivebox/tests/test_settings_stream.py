@@ -1,3 +1,5 @@
+from django.http import StreamingHttpResponse
+from archivebox.tests import require, async_streaming_content
 from zlib import MAX_WBITS, decompressobj
 
 import pytest
@@ -119,7 +121,7 @@ def test_settings_streaming_preserves_the_complete_form(client, admin_user, page
             headers=[(b"host", ADMIN_TEST_HOST.encode()), (b"accept-encoding", b"gzip")],
         )
         assert response.status_code == 200
-        assert response.streaming and response.is_async
+        assert isinstance(response, StreamingHttpResponse) and response.streaming and response.is_async
         assert response["Content-Encoding"] == "gzip"
         assert "Accept-Encoding" in response["Vary"]
         assert {"private", "no-store"} <= set(response["Cache-Control"].split(", "))
@@ -139,7 +141,7 @@ def test_settings_streaming_preserves_the_complete_form(client, admin_user, page
         sys.monitoring.register_callback(tool_id, sys.monitoring.events.CALL, observe)
         sys.monitoring.set_events(tool_id, sys.monitoring.events.CALL)
         try:
-            decoded = [decoder.decompress(chunk) async for chunk in response.streaming_content]
+            decoded = [decoder.decompress(chunk) async for chunk in async_streaming_content(response)]
         finally:
             sys.monitoring.set_events(tool_id, 0)
             sys.monitoring.register_callback(tool_id, sys.monitoring.events.CALL, None)
@@ -192,7 +194,7 @@ def test_add_stream_builds_plugin_choices_only_after_the_url_field(client, admin
         response = await browser.request(method="GET", path="/add/", headers=[(b"host", ADMIN_TEST_HOST.encode())])
         assert response.status_code == 200 and response.streaming
         assert not calls
-        body = response.streaming_content
+        body = async_streaming_content(response)
         prefix = await anext(body)
         assert b'id="id_url"' in prefix and b'id="plugin-settings"' not in prefix
         assert not calls
@@ -228,7 +230,7 @@ def test_settings_streaming_leaves_timing_custom_templates_and_validation_buffer
 
     invalid = request(method="POST", path="/add/", headers=[*headers])
     assert invalid.status_code == 200 and not invalid.streaming
-    assert "url" in invalid.context_data["form"].errors
+    assert "url" in require(invalid.context_data)["form"].errors
 
     settings.CUSTOM_TEMPLATES_ENABLED = True
     custom = request(method="GET", path="/add/", headers=[*headers])
@@ -248,9 +250,9 @@ def _snapshot_chunks(browser, path, host):
     async def read():
         nonlocal reading_body
         response = await browser.request(method="GET", path=path, headers=[(b"host", host.encode())])
-        assert response.status_code == 200 and response.streaming and response.is_async
+        assert response.status_code == 200 and isinstance(response, StreamingHttpResponse) and response.streaming and response.is_async
         reading_body = True
-        return [block async for block in response.streaming_content]
+        return [block async for block in async_streaming_content(response)]
 
     with connection.execute_wrapper(record_query):
         chunks = async_to_sync(read)()
@@ -287,8 +289,8 @@ def test_video_view_streams_toolbar_before_manifest_query(client, admin_user, cr
             query_string=params.encode(),
             headers=[(b"host", ADMIN_TEST_HOST.encode())],
         )
-        assert response.status_code == 200 and response.streaming and response.is_async
-        stream = aiter(response.streaming_content)
+        assert response.status_code == 200 and isinstance(response, StreamingHttpResponse) and response.streaming and response.is_async
+        stream = aiter(async_streaming_content(response))
         first = await anext(stream)
         assert b'id="snapshot-view-toggle"' in first and b'id="changelist-search"' in first
         assert not manifests

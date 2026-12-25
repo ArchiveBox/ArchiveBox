@@ -1,3 +1,4 @@
+from archivebox.tests import require
 import asyncio
 import threading
 from urllib.parse import urlencode
@@ -55,6 +56,7 @@ def test_next_page_uses_confirmed_rows_while_search_is_running(admin_client, cra
                 # progress cadence. The bounded producer keeps working.
                 await asyncio.sleep(0.06)
             state = await asyncio.to_thread(search_state, response.wsgi_request, key)
+            assert state is not None
             assert not state["done"]
             second = await asyncio.to_thread(admin_client.get, path, {**params, "p": "2"}, HTTP_HOST=ADMIN_TEST_HOST)
             assert second.status_code == 200
@@ -129,6 +131,7 @@ def test_superseded_meta_search_cannot_overwrite_replacement(admin_client, crawl
                 assert search_state(old.wsgi_request, key) == expected
                 await iterator.aclose()
                 release_after_progress.set()
+            assert stalled_worker is not None
             await asyncio.to_thread(stalled_worker.join, 5)
             assert not stalled_worker.is_alive()
             assert search_state(old.wsgi_request, key) == expected
@@ -343,11 +346,13 @@ def test_sql_search_stream_and_sorted_pages_never_transfer_the_match_set(admin_c
     path = complete_search(admin_client, params)
     first = admin_client.get(path, params, HTTP_HOST=ADMIN_TEST_HOST)
     state = search_state(first.wsgi_request, get_admin_search_cache_key(first.wsgi_request))
+    assert state is not None
     assert state["ids"][:50] == [row.pk.hex for row in first.context["cl"].result_list]
     with CaptureQueriesContext(connection) as queries:
         response = admin_client.get(path + "grid/", {**params, "o": "4", "p": 2}, HTTP_HOST=ADMIN_TEST_HOST)
     cl = response.context["cl"]
     state = search_state(response.wsgi_request, get_admin_search_cache_key(response.wsgi_request))
+    assert state is not None
     assert len(state["ids"]) <= cl.list_per_page + 1
     assert cl.pagination_pending and not cl.result_count_exact and cl.result_count == 101
     assert not any("COUNT(*)" in q["sql"] and 'FROM "core_snapshot"' in q["sql"] for q in queries)
@@ -471,7 +476,7 @@ def test_metadata_indexed_matches_obey_scope_and_boolean_operators(crawl, django
         quick, _ = search.indexed_bounds
         assert set(search.indexed_witnesses(quick)) == {s.pk for s in early}
         assert set(search.stream()) == {s.pk for s in all_hits}
-        assert set(search.sql_queryset(ranked=True, settled=True).values_list("pk", flat=True)) == {s.pk for s in all_hits}
+        assert set(require(search.sql_queryset(ranked=True, settled=True)).values_list("pk", flat=True)) == {s.pk for s in all_hits}
     search = SnapshotSearch(Snapshot.objects.filter(pk=tagged.pk), "meta:quartz", public=True)
     assert list(search.indexed_witnesses(search.indexed_bounds[0])) == [tagged.pk]
 
@@ -503,6 +508,7 @@ def test_ordered_stream_continues_past_sparse_related_matches(crawl, field):
     base = Snapshot.objects.values_list("pk", flat=True)
     scope = base.filter(permissions="public").order_by("-created_at", "-pk")
     query = SnapshotSearch(scope, f"({field} OR title:unmatched) AND ~title:Omit").sql_queryset()
+    assert query is not None
     expected = list(query[:22])
     assert len(expected) == 22 and expected[0] == rows[-1].pk
     with CaptureQueriesContext(connection) as queries:
@@ -534,7 +540,7 @@ def test_indexed_search_proofs_compose_with_other_operators(crawl):
         search = SnapshotSearch(scope, expr, streaming=True)
         proof = search.indexed_bounds[0]
         assert proof and set(search.indexed_witnesses(proof)) == early
-        expected = set(search.sql_queryset().values_list("pk", flat=True))
+        expected = set(require(search.sql_queryset()).values_list("pk", flat=True))
         assert early <= expected
         assert set(search.stream()) == expected
 

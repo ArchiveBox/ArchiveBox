@@ -1,5 +1,6 @@
 """Git cards summarize real manifests without embedding their file browser."""
 
+from archivebox.tests import streaming_content
 import html
 import subprocess
 
@@ -116,4 +117,4 @@ def test_manifest_count_preserves_valid_paths_exclusions_and_deduplication(snaps
     assert escapejs("module-1023.txt") in html.unescape(full.content.decode())
     raw = client.get("/git/src/module-1023.txt?raw=1", HTTP_HOST=host)
     assert raw.status_code == 200
-    assert b"".join(raw.streaming_content) == (repo / "src/module-1023.txt").read_bytes()
+    assert b"".join(streaming_content(raw)) == (repo / "src/module-1023.txt").read_bytes()

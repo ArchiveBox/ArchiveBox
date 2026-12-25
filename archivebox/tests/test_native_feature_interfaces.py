@@ -1,5 +1,6 @@
 """Native folder/importer interfaces use the same persisted selection and lifecycle."""
 
+from archivebox.tests import require
 import csv
 import io
 import json
@@ -274,7 +275,7 @@ def test_folder_and_importer_ui_downloads(live_server, admin_user, browser_runti
         page.locator('[name="username"]').fill(admin_user.username)
         page.locator('[name="password"]').fill("testpassword")
         page.get_by_role("button", name="Log in", exact=True).click()
-        assert page.goto(f"{origin}/admin/importers/new/importer_rss/feed/").status == 200
+        assert require(page.goto(f"{origin}/admin/importers/new/importer_rss/feed/")).status == 200
         page.locator('[name="setting_IMPORTER_RSS_URL"]').fill("https://example.com/feed.xml")
         page.get_by_text("Advanced options", exact=True).click()
         page.locator('[name="name"]').fill("UI feed")
@@ -290,14 +291,14 @@ def test_folder_and_importer_ui_downloads(live_server, admin_user, browser_runti
             button = page.get_by_role("button", name=label, exact=True)
             expect(button).to_be_visible()
             expect(button.locator("xpath=ancestor::details")).to_have_count(0)
-        assert page.goto(f"{origin}/admin/importers/").status == 200
+        assert require(page.goto(f"{origin}/admin/importers/")).status == 200
         with page.expect_download() as download:
             page.get_by_role("link", name="CSV", exact=True).click()
         path = tmp_path / "importers.csv"
         download.value.save_as(path)
         rows = list(csv.DictReader(path.open()))
         assert rows[0]["folder_id"] == str(folder.pk) and rows[0]["name"] == "UI feed"
-        assert page.goto(f"{origin}/admin/core/folder/").status == 200
+        assert require(page.goto(f"{origin}/admin/core/folder/")).status == 200
         with page.expect_download() as download:
             page.get_by_role("link", name="JSONL", exact=True).click()
         path = tmp_path / "folders.jsonl"

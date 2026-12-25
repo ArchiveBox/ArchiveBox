@@ -1,5 +1,6 @@
 """Rendered metadata and accessibility through real detail/list/form routes."""
 
+from archivebox.tests import require
 import json
 import os
 import sys
@@ -274,6 +275,7 @@ def test_browser_accessibility_tree_and_keyboard(snapshot, admin_user, live_serv
             ]
             for host, path in routes:
                 response = page.goto(f"http://{host}.archivebox.localhost:{port}{path}", wait_until="networkidle")
+                assert response is not None
                 assert response.status == 200, (path, response.status)
                 tree = cdp.send("Accessibility.getFullAXTree")["nodes"]
                 controls = [
@@ -325,7 +327,7 @@ def test_browser_accessibility_tree_and_keyboard(snapshot, admin_user, live_serv
             page.get_by_role("button", name="Collapse stack", exact=True).click()
             assert stack.get_attribute("aria-expanded") == "false"
             assert stack.evaluate("e => e === document.activeElement")
-            assert page.locator("#main-frame").get_attribute("title").startswith("Archived content:")
+            assert require(page.locator("#main-frame").get_attribute("title")).startswith("Archived content:")
             (tmp_path / "accessibility-tree.json").write_text(json.dumps(cdp.send("Accessibility.getFullAXTree"), indent=2))
             page.screenshot(path=str(tmp_path / "snapshot-accessibility.png"))
         finally:

@@ -93,7 +93,7 @@ def config(
 
         # Display core config sections
         for config_section in CONFIGS.values():
-            section_header = config_section.toml_section_header
+            section_header = config_section["toml_section_header"]
             if isinstance(section_header, str) and section_header:
                 print(f"[grey53]\\[{section_header}][/grey53]")
             else:

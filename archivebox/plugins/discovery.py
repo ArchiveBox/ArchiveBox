@@ -420,6 +420,8 @@ def get_snapshot_detail_cards(request, snapshot):
         render_card = getattr(app, "snapshot_detail_card", None)
         if not callable(render_card) or not (card := render_card(host, request, snapshot_id=str(snapshot.pk))):
             continue
+        if not isinstance(card, dict):
+            raise TypeError(f"{name}: snapshot_detail_card must return a mapping")
         path = card["path"]
         parts = urlsplit(path)
         if parts.scheme or parts.netloc or not parts.path.startswith("/admin/") or "\\" in path:
@@ -715,7 +717,7 @@ class _ReplayMetadataHead(HTMLParser):
             return
         line, column = self.getpos()
         start = self.offsets[line - 1] + column
-        end = start + len(self.get_starttag_text())
+        end = start + len(self.get_starttag_text() or "")
         if tag in {"html", "head"}:
             self.insertion = end
         elif tag not in {"base", "basefont", "bgsound", "link", "meta", "title", "noframes", "script", "style", "template", "noscript"}:
@@ -741,7 +743,7 @@ class _ReplayMetadataHead(HTMLParser):
             # policy without granting CORS access to the archived files.
             from abx_plugins.plugins.base.html import Resources
 
-            for attr in Resources.attribute.finditer(self.get_starttag_text()):
+            for attr in Resources.attribute.finditer(self.get_starttag_text() or ""):
                 if attr[1].lower() == "crossorigin":
                     self.removals.append((start + attr.start(), start + attr.end(), ""))
                     break

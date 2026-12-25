@@ -101,6 +101,7 @@ def test_real_hook_persists_exact_runtime_logs_across_completion(tmp_path, cache
     bus = create_bus(name=f"exact_runtime_logs_{tmp_path.name}")
     HookProcessService(bus, emit_jsonl=False, interactive_tty=False)
     persistence = ProcessService(bus)
+    exit_rule = None
     if subscribed:
         exit_rule = Rule(
             name="process exit",
@@ -208,6 +209,7 @@ def test_real_hook_persists_exact_runtime_logs_across_completion(tmp_path, cache
     # Redelivering an exit must not pull the full hook environment and both
     # logs back across the network or poll Rules in a separate round trip.
     if subscribed:
+        assert exit_rule is not None
         actions = Process.objects.filter(worker_type="rule", env__ARCHIVEBOX_RULE_ID=str(exit_rule.pk))
         assert sorted(json.loads(action.stdout)["id"] for action in actions) == sorted(str(p.pk) for p in processes)
     else:

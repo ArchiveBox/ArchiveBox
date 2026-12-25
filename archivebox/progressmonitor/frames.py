@@ -27,6 +27,7 @@ async def serve_frames(crawl_id, previews, tmp_dir):
     """One subscription per active crawl, never one per tab or page viewer."""
 
     import psycopg
+    from psycopg import sql
     from archivebox.plugins.discovery import get_screenshot_filenames
 
     params = connection.settings_dict
@@ -41,7 +42,7 @@ async def serve_frames(crawl_id, previews, tmp_dir):
             autocommit=True,
             connect_timeout=3,
         ) as db:
-            await db.execute(f"LISTEN abx_frames_{crawl_id.hex}")
+            await db.execute(sql.SQL("LISTEN {}").format(sql.Identifier(f"abx_frames_{crawl_id.hex}")))
             pending = deque()
             while True:
                 # psycopg yields a whole packet even with stop_after=1. Drain

@@ -43,15 +43,17 @@ def test_import_download_uses_shared_browser_identity(tmp_path, httpserver, over
         return Response("saved bookmark input")
 
     httpserver.expect_request("/bookmarks").respond_with_handler(serve_bookmarks)
-    config = ArchiveBoxConfig(
-        USER_AGENT=override,
-        ABXPKG_LIB_DIR=tmp_path,
-        TMP_DIR=scratch,
-        CHROME_BINARY=executable,
-        CHROME_HEADLESS=headless,
-        CHROME_IS_LOCAL=not remote,
-        CHROME_ARGS=args,
-        CHROME_ARGS_EXTRA=extra,
+    config = ArchiveBoxConfig.model_validate(
+        {
+            "USER_AGENT": override,
+            "ABXPKG_LIB_DIR": tmp_path,
+            "TMP_DIR": scratch,
+            "CHROME_BINARY": executable,
+            "CHROME_HEADLESS": headless,
+            "CHROME_IS_LOCAL": not remote,
+            "CHROME_ARGS": args,
+            "CHROME_ARGS_EXTRA": extra,
+        },
     )
     assert download_url(httpserver.url_for("/bookmarks"), config=config) == "saved bookmark input"
     httpserver.check_assertions()

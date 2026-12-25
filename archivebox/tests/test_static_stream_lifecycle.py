@@ -1,5 +1,6 @@
 """An HTTP response owns its payload even outside body iteration."""
 
+from archivebox.tests import streaming_content, async_streaming_content
 import asyncio
 import os
 
@@ -29,11 +30,11 @@ def test_file_response_does_not_send_appended_bytes(tmp_path, asgi, size):
         if asgi:
 
             async def consume():
-                return b"".join([chunk async for chunk in response.streaming_content])
+                return b"".join([chunk async for chunk in async_streaming_content(response)])
 
             body = asyncio.run(consume())
         else:
-            body = b"".join(response.streaming_content)
+            body = b"".join(streaming_content(response))
         assert body == data
     finally:
         response.close()
@@ -63,7 +64,7 @@ def test_file_response_close_releases_payload(tmp_path, asgi, consumed_chunks):
     if asgi:
 
         async def check_async():
-            iterator = response.streaming_content
+            iterator = async_streaming_content(response)
             try:
                 chunks = [await anext(iterator) for _ in range(consumed_chunks)]
                 assert_closed(chunks)
@@ -73,7 +74,7 @@ def test_file_response_close_releases_payload(tmp_path, asgi, consumed_chunks):
 
         asyncio.run(check_async())
     else:
-        iterator = iter(response.streaming_content)
+        iterator = iter(streaming_content(response))
         try:
             assert_closed([next(iterator) for _ in range(consumed_chunks)])
         finally:

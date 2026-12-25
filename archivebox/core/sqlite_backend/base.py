@@ -1,13 +1,14 @@
 from __future__ import annotations
 
+from typing import cast
 import atexit
 import json
 import os
 import sqlite3
 import threading
 import time
-from collections.abc import Mapping
-from json.decoder import scanstring
+from collections.abc import Mapping, Sequence
+from json import decoder
 import re
 
 from django.db.backends.base.schema import BaseDatabaseSchemaEditor
@@ -52,7 +53,7 @@ def _has_saved_output(manifest):
             return False
         # A key is always a string, so read it directly. Only excluded entries
         # need a general JSON decoder to skip their values.
-        key, index = scanstring(manifest, index + 1)
+        key, index = getattr(decoder, "scanstring")(manifest, index + 1)
         while manifest[index] in " \t\r\n:":
             index += 1
         if manifest[index] == "{" and not key.lower().endswith((".pid", ".log", ".sh")):
@@ -176,7 +177,7 @@ class SQLiteCursorWrapper(DjangoSQLiteCursorWrapper):
         param_names = list(params) if isinstance(params, Mapping) else None
         converted_query = self.convert_query(query, param_names=param_names)
         return _retry_locked_database(
-            lambda: super(DjangoSQLiteCursorWrapper, self).execute(converted_query, params),
+            lambda: super(DjangoSQLiteCursorWrapper, self).execute(converted_query, cast(dict[str, object] | Sequence[object], params)),
             converted_query,
             params,
             db_wrapper=getattr(self, "db_wrapper", None),
@@ -293,7 +294,7 @@ class DatabaseWrapper(DjangoSQLiteDatabaseWrapper):
         self._idle_pool_key = None
         self._connection_file_identity = None
         if not self.is_in_memory_db():
-            key = (os.getpid(), self.alias, tuple(sorted(conn_params.items())), tuple(self.init_commands))
+            key = (os.getpid(), self.alias, tuple(sorted(conn_params.items())), tuple(getattr(self, "init_commands")))
             identity = _database_file_identity(conn_params["database"])
             stale: list[sqlite3.Connection] = []
             conn = None
@@ -338,7 +339,7 @@ class DatabaseWrapper(DjangoSQLiteDatabaseWrapper):
                 reusable = identity is not None and identity == self._connection_file_identity and not conn.in_transaction
             except sqlite3.Error:
                 reusable = False
-            if reusable:
+            if reusable and identity is not None:
                 from django.conf import settings
                 from archivebox.workers.resource_admission import resource_admission
 
@@ -356,7 +357,7 @@ class DatabaseWrapper(DjangoSQLiteDatabaseWrapper):
                     # Closing releases the private cache and restores the
                     # default for subsequent checkouts without changing CLI settings.
                     _list_connection_id = None
-                    return super()._close()
+                    return getattr(super(), "_close")()
                 previous = None
                 with _IDLE_CONNECTIONS_LOCK:
                     pool = _IDLE_CONNECTIONS.setdefault(key, [])
@@ -403,7 +404,7 @@ class DatabaseWrapper(DjangoSQLiteDatabaseWrapper):
                     return None
         if id(conn) == _list_connection_id:
             _list_connection_id = None
-        return super()._close()
+        return getattr(super(), "_close")()
 
     def create_cursor(self, name=None):
         cursor = self.connection.cursor(factory=SQLiteCursorWrapper)

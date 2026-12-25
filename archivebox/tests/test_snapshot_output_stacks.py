@@ -1,8 +1,8 @@
 """Snapshot grouping uses real stored outputs, including portable exports."""
 
+from archivebox.tests import profile_stats, require
 import cProfile
 import json
-import pstats
 import shutil
 import re
 from pathlib import Path
@@ -91,7 +91,7 @@ def test_icon_piles_match_detail_stack_priority(snapshot, client, settings, surf
 
         model_admin = SnapshotAdmin(Snapshot, AdminSite())
         model_admin.request = RequestFactory().get("/admin/core/snapshot/", HTTP_HOST=ADMIN_TEST_HOST)
-        model_admin.request.archivebox_config = ServerConfig()
+        setattr(model_admin.request, "archivebox_config", ServerConfig())
         rendered = str(model_admin.files(snapshot))
         article_pile = fromstring(rendered).find_class("files-icon-pile--article_text")[0]
         assert ["readability", "#readability/content.html"] in json.loads(article_pile.get("data-files-icons"))
@@ -146,11 +146,13 @@ def test_public_icon_pile_popover_is_created_on_hover(snapshot, live_server, bro
         card = popup.bounding_box()
         for icon in popup.locator("a").all():
             box = icon.bounding_box()
+            assert box is not None
+            assert card is not None
             assert card["x"] <= box["x"] and box["x"] + box["width"] <= card["x"] + card["width"]
             assert card["y"] <= box["y"] and box["y"] + box["height"] <= card["y"] + card["height"]
         popup.locator(".files-icon-plugin--singlefile").hover()
         expect(popup).to_be_visible()
-        assert "#singlefile" in popup.locator(".files-icon-plugin--singlefile").get_attribute("href")
+        assert "#singlefile" in require(popup.locator(".files-icon-plugin--singlefile").get_attribute("href"))
         browser.close()
 
 
@@ -282,7 +284,7 @@ def test_detail_render_normalizes_each_result_once_without_stale_reruns(snapshot
         assert output["path"] == f"{result.plugin}/content.html"
     normalizations = sum(
         values[1]
-        for (filename, _line, function), values in pstats.Stats(profile).stats.items()
+        for (filename, _line, function), values in profile_stats(profile).items()
         if filename.endswith("core/models.py") and function == "_normalize_output_files"
     )
     # WHY: grouping, sizes, folder links and cards share the same read-only
@@ -290,7 +292,7 @@ def test_detail_render_normalizes_each_result_once_without_stale_reruns(snapshot
     assert normalizations == len(results), normalizations
     path_resolutions = sum(
         values[1]
-        for (filename, _line, function), values in pstats.Stats(profile).stats.items()
+        for (filename, _line, function), values in profile_stats(profile).items()
         if filename.endswith("core/models.py") and function == "embed_path_db"
     )
     assert path_resolutions == len(results), "Folder links must reuse the output path already selected for each card"
@@ -759,14 +761,17 @@ def test_snapshot_header_tags_overflow_without_hiding_url(snapshot, live_server,
             bounds = summary.bounding_box()
             pills = summary.locator(".tag-pill:visible")
             more = summary.locator(".header-tags-more")
+            assert bounds is not None
             assert bounds["height"] == 20
             for pill in pills.all():
                 box = pill.bounding_box()
+                assert box is not None
                 assert box["x"] >= bounds["x"] - 1
                 assert box["x"] + box["width"] <= bounds["x"] + bounds["width"] + 1
                 assert box["y"] == bounds["y"]
             visible_items = summary.locator(".tag-pill:visible, .header-tags-more:visible")
             last = visible_items.last.bounding_box()
+            assert last is not None
             assert abs(last["x"] + last["width"] - bounds["x"] - bounds["width"]) <= 1
             if width >= 768:
                 assert summary.evaluate("el => el.clientWidth <= el.closest('.header-page-metadata').clientWidth * 0.4 + 1")
@@ -777,21 +782,22 @@ def test_snapshot_header_tags_overflow_without_hiding_url(snapshot, live_server,
                 assert more.is_visible()
             url = page.locator(".header-url-text")
             if long_url:
-                assert url.bounding_box()["width"] >= 120
+                assert require(url.bounding_box())["width"] >= 120
                 if width >= 768:
                     # Long metadata must retain its share instead of being
                     # squeezed out by the URL's newly reclaimed spare space.
                     metadata = page.locator(".header-page-metadata").bounding_box()
-                    assert abs(url.bounding_box()["width"] / metadata["width"] - 9 / 11) < 0.01
+                    assert metadata is not None
+                    assert abs(require(url.bounding_box())["width"] / metadata["width"] - 9 / 11) < 0.01
             else:
                 assert url.evaluate("el => el.scrollWidth <= el.clientWidth")
             page.locator(".header-top").screenshot(path=str(tmp_path / f"header-{width}.png"))
-            height = page.locator(".header-top").bounding_box()["height"]
+            height = require(page.locator(".header-top").bounding_box())["height"]
             summary.click()
             menu = page.locator(".header-tags .snapshot-variants-list")
             assert menu.is_visible()
             assert sorted(menu.locator(".tag-pill").all_text_contents()) == sorted(tag_names)
-            assert page.locator(".header-top").bounding_box()["height"] == height
+            assert require(page.locator(".header-top").bounding_box())["height"] == height
             if width == 1440:
                 page.screenshot(path=str(tmp_path / "tags-menu-1440.png"))
             summary.click()
@@ -823,7 +829,7 @@ def test_snapshot_header_url_uses_space_left_by_short_metadata(snapshot, live_se
             args=browser_runtime["chrome_args"],
         )
         page = browser.new_page(
-            **({"user_agent": "Mozilla/5.0 (iPad; CPU OS 26_0 like Mac OS X) ArchiveBoxNative/iOS"} if native_app else {}),
+            user_agent="Mozilla/5.0 (iPad; CPU OS 26_0 like Mac OS X) ArchiveBoxNative/iOS" if native_app else None,
         )
         page.goto(f"http://web.archivebox.localhost:{port}{snapshot.get_absolute_url()}/index.html")
         for width in (1062, 1280, 1920):
@@ -839,8 +845,8 @@ def test_snapshot_header_url_uses_space_left_by_short_metadata(snapshot, live_se
                 text.selectNodeContents(el);
                 return text.getBoundingClientRect().width <= el.getBoundingClientRect().width;
             }""")
-            assert abs(url.bounding_box()["y"] - title.bounding_box()["y"]) < 5
-            assert title.bounding_box()["x"] + title.bounding_box()["width"] <= tag.bounding_box()["x"]
+            assert abs(require(url.bounding_box())["y"] - require(title.bounding_box())["y"]) < 5
+            assert require(title.bounding_box())["x"] + require(title.bounding_box())["width"] <= require(tag.bounding_box())["x"]
         browser.close()
 
 
@@ -899,8 +905,10 @@ def test_mobile_snapshot_header_fits_short_title_tags_and_keeps_output_toggle_se
         toggle = page.get_by_role("button", name="Toggle saved outputs")
         assert toggle.evaluate("el => getComputedStyle(el).position") == "static"
         box = toggle.bounding_box()
+        assert box is not None
         assert box["width"] >= 32 and box["height"] >= 44 and box["x"] + box["width"] <= 440
         count_box = counter.bounding_box()
+        assert count_box is not None
         assert count_box["x"] + count_box["width"] <= box["x"]
         for selector in (".header-url-text", ".header-capture-row"):
             bounds = page.locator(selector).bounding_box()
@@ -925,6 +933,7 @@ def test_mobile_snapshot_header_fits_short_title_tags_and_keeps_output_toggle_se
         summary.click()
         expect(menu).to_be_visible()
         menu_box = menu.bounding_box()
+        assert menu_box is not None
         assert menu_box["x"] >= 0 and menu_box["x"] + menu_box["width"] <= 320
         browser.close()
 
@@ -1216,7 +1225,7 @@ def test_archivewebpage_screenshot_fills_card_on_snapshot_origin(snapshot, live_
             image = frame.content_frame.locator("img.screenshot-thumbnail")
             image.evaluate("img => img.decode()")
             assert image.evaluate("img => getComputedStyle(img).objectFit") == "cover"
-            assert image.bounding_box()["height"] == pytest.approx(frame.bounding_box()["height"], abs=1)
+            assert require(image.bounding_box())["height"] == pytest.approx(require(frame.bounding_box())["height"], abs=1)
         browser.close()
 
 
@@ -1270,7 +1279,7 @@ def test_stack_cover_and_expanded_card_load_same_document(snapshot, live_server,
         assert cover_viewer.get_attribute("src") == expanded_viewer.get_attribute("src")
         assert cover_viewer.content_frame.locator("body > header").is_hidden()
         assert expanded_viewer.content_frame.locator("body > header").is_hidden()
-        assert cover.bounding_box()["height"] > 0
+        assert require(cover.bounding_box())["height"] > 0
         page.screenshot(path="/tmp/stack-cover-mobile.png")
         browser.close()
 
@@ -1553,47 +1562,64 @@ def test_responsive_header_and_expanded_stack_scroll_with_page(
             })"""), width
             if width >= 1000:
                 article = page.locator(".output-stack-article_text")
-                assert article.locator(".stack-size").bounding_box()["y"] == article.locator("strong").first.bounding_box()["y"]
+                assert (
+                    require(article.locator(".stack-size").bounding_box())["y"]
+                    == require(article.locator("strong").first.bounding_box())["y"]
+                )
             logo = page.locator(".header-archivebox img").bounding_box()
             url = page.locator(
                 ".header-url" if width > 1100 else ".header-url-location" if width > 600 else ".header-url-text",
             ).bounding_box()
+            assert logo is not None
             assert logo["x"] >= 0 and logo["width"] >= 30
+            assert url is not None
             assert logo["x"] + logo["width"] <= url["x"]
             if width > 1100:
                 assert url["x"] == 104
             favicon = page.locator(".header-url-favicon").bounding_box()
+            assert favicon is not None
             assert favicon["width"] == favicon["height"] == 22
             if width > 600:
                 assert favicon["x"] >= url["x"]
-                assert favicon["x"] + favicon["width"] <= page.locator(".header-url-text").bounding_box()["x"]
+                assert favicon["x"] + favicon["width"] <= require(page.locator(".header-url-text").bounding_box())["x"]
             else:
                 title_box = page.locator(".header-title-text").bounding_box()
                 assert favicon["y"] >= url["y"] + url["height"]
+                assert title_box is not None
                 assert abs(favicon["y"] + favicon["height"] / 2 - title_box["y"] - title_box["height"] / 2) < 1
                 assert "." not in actions.locator(".mobile-size").inner_text()
             if width > 480:
                 assert url["height"] == 28
             if width > 1100:
-                assert page.locator(".header-top").bounding_box()["height"] == 44
+                assert require(page.locator(".header-top").bounding_box())["height"] == 44
             assert page.locator(".header-url .header-title-text").count() == 1
             status_box = actions.locator(".header-status").bounding_box()
             permission_box = actions.locator(".header-permission").bounding_box()
+            assert status_box is not None
             assert status_box["height"] == 22
-            assert permission_box["height"] == actions.get_by_role("link", name="Search Archive.org", exact=True).bounding_box()["height"]
+            assert permission_box is not None
+            assert (
+                permission_box["height"]
+                == require(actions.get_by_role("link", name="Search Archive.org", exact=True).bounding_box())["height"]
+            )
             download_box = actions.locator(".header-url-download").bounding_box()
+            assert download_box is not None
             assert status_box["x"] >= download_box["x"]
             assert status_box["x"] + status_box["width"] <= download_box["x"] + download_box["width"]
             assert actions.locator(".header-status").evaluate("e => e.tagName") == "SPAN"
             action_box = actions.bounding_box()
             if width > 1100:
+                assert action_box is not None
                 assert action_box["x"] >= url["x"]
                 assert action_box["x"] + action_box["width"] <= url["x"] + url["width"]
             else:
+                assert action_box is not None
                 assert action_box["y"] >= url["y"] + url["height"]
                 captures_box = page.locator(".header-capture-row").bounding_box()
+                assert captures_box is not None
                 assert abs(captures_box["y"] - action_box["y"]) <= 1
                 assert action_box["x"] + action_box["width"] <= captures_box["x"]
+            assert action_box is not None
             assert action_box["x"] >= 0
             expected_toggle_width = 32 if width <= 600 else 20
             assert action_box["x"] + action_box["width"] <= width - expected_toggle_width
@@ -1603,11 +1629,13 @@ def test_responsive_header_and_expanded_stack_scroll_with_page(
             )
             for control in controls.all():
                 if control.is_visible():
-                    assert control.bounding_box()["height"] == 28
+                    assert require(control.bounding_box())["height"] == 28
             toggle = page.get_by_role("button", name="Toggle saved outputs", exact=True)
             toggle_box = toggle.bounding_box()
             header_box = page.locator(".header-top").bounding_box()
+            assert toggle_box is not None
             assert toggle_box["width"] == expected_toggle_width
+            assert header_box is not None
             assert toggle_box["height"] == header_box["height"]
             assert toggle_box["x"] + toggle_box["width"] == width
             toggle.click()
@@ -1635,7 +1663,8 @@ def test_responsive_header_and_expanded_stack_scroll_with_page(
             stack = page.locator(".header-bottom")
             assert stack.evaluate("e => getComputedStyle(e).overflowY") == "visible"
             frame = page.locator("#main-frame-wrapper").bounding_box()
-            assert frame["y"] >= stack.bounding_box()["y"] + stack.bounding_box()["height"] - 1
+            assert frame is not None
+            assert frame["y"] >= require(stack.bounding_box())["y"] + require(stack.bounding_box())["height"] - 1
             assert frame["height"] > 0
             assert frame["height"] >= height * 0.4 - 1
             assert stack.evaluate("e => e.scrollHeight === e.clientHeight && e.scrollTop === 0")
@@ -1677,9 +1706,9 @@ def test_responsive_header_and_expanded_stack_scroll_with_page(
                 assert page.evaluate("scrollY") > 0
             link = bottom_card.locator('a[target="preview"]').first
             link.click()
-            assert "selected-card" in bottom_card.get_attribute("class")
+            assert "selected-card" in require(bottom_card.get_attribute("class"))
             selected_path = bottom_card.get_attribute("data-output-path")
-            selection = parse_qs(urlsplit(page.locator("#main-frame").get_attribute("src")).query)
+            selection = parse_qs(urlsplit(require(page.locator("#main-frame").get_attribute("src"))).query)
             assert selection["file"] == [selected_path]
             assert selection["card"] == ["article"]
             assert selection["layout"] == ["preview"]
@@ -1690,6 +1719,7 @@ def test_responsive_header_and_expanded_stack_scroll_with_page(
             assert abs(scrolled_header["top"] + scrolled_header["scrollY"]) <= 1, (baseline_header, scrolled_header)
             preview_box = page.locator("#main-frame").bounding_box()
             wrapper_box = page.locator("#main-frame-wrapper").bounding_box()
+            assert preview_box is not None
             assert preview_box["height"] >= height * 0.4 - 1, (width, height, preview_box)
             progress = page.locator("#snapshot-progress-wrapper")
             monitor = progress.locator("#progress-monitor")
@@ -1733,6 +1763,7 @@ def test_responsive_header_and_expanded_stack_scroll_with_page(
                 progress_size,
                 expected_progress,
             )
+            assert wrapper_box is not None
             assert wrapper_box["height"] >= height * 0.4 - 1
             # Loading the selected output can resize the page and scroll-anchor it.
             # Compare geometry from the same layout, not an earlier viewport rect.
@@ -1751,8 +1782,8 @@ def test_responsive_header_and_expanded_stack_scroll_with_page(
         # Even paused/idle details should get a readable line when the output
         # tray is collapsed, rather than shrinking to a few pixels beside a
         # preview that unnecessarily requested the entire remaining height.
-        assert details.bounding_box()["height"] >= 31
-        assert page.locator("#main-frame").bounding_box()["height"] > 0
+        assert require(details.bounding_box())["height"] >= 31
+        assert require(page.locator("#main-frame").bounding_box())["height"] > 0
         assert page.evaluate("scrollY") == 0
         page.get_by_role("button", name="Toggle saved outputs", exact=True).click()
         page.locator(".output-stack-other").click()
@@ -1790,12 +1821,16 @@ def test_ios_phone_header_keeps_actions_and_capture_date_on_one_row(snapshot, li
                 page.set_viewport_size({"width": width, "height": 844})
                 actions = page.locator(".header-url-actions").bounding_box()
                 captures = page.locator(".header-capture-row").bounding_box()
+                assert actions is not None
+                assert captures is not None
                 assert abs(actions["y"] - captures["y"]) < 1
                 assert actions["x"] + actions["width"] <= captures["x"]
                 assert captures["x"] + captures["width"] <= width
                 assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
                 header = page.locator(".header-top").bounding_box()
                 toggle = page.get_by_role("button", name="Toggle saved outputs").bounding_box()
+                assert header is not None
+                assert toggle is not None
                 assert abs(toggle["x"] + toggle["width"] - header["x"] - header["width"]) <= 1
                 assert toggle["width"] == 32
                 if width <= 600:
@@ -1848,6 +1883,8 @@ def test_capture_badge_lists_all_dates_and_marks_selected_capture(snapshot, live
                 page.set_viewport_size({"width": width, "height": height})
                 year = group.locator(".year-label").bounding_box()
                 date = group.locator(".header-date").bounding_box()
+                assert date is not None
+                assert year is not None
                 assert abs(year["y"] - date["y"]) < 1
                 assert abs(year["x"] + year["width"] - date["x"]) < 1
                 assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
@@ -1926,7 +1963,7 @@ def test_refreshed_output_replaces_warm_replay_without_disabling_cache(snapshot,
             revision = parse_qs(urlsplit(first_src).query)["_abx_rev"]
             assert revision[0].endswith(f"-{get_static_cache_key()}")
             direct = page.locator('.thumb-card[data-plugin-name="singlefile"] a[target="preview"]').first.get_attribute("href")
-            assert parse_qs(urlsplit(direct).query)["_abx_rev"] == revision
+            assert parse_qs(urlsplit(require(direct)).query)["_abx_rev"] == revision
             # The thumbnail and main viewer render the same saved bytes. Their
             # cache version must agree even when the snapshot row changed later.
             card = page.locator('.stack-cover iframe[title="singlefile card"]')
@@ -2316,6 +2353,8 @@ def test_mobile_snapshot_long_title_uses_space_before_tags(snapshot, live_server
 
         title_box, _, first_tag_box = measure(snapshot, "one-tag")
         expect(summary.locator(".tag-pill:visible")).to_have_count(1)
+        assert first_tag_box is not None
+        assert title_box is not None
         sparse_gap = first_tag_box["x"] - (title_box["x"] + title_box["width"])
 
         page.set_viewport_size({"width": 320, "height": 568})
@@ -2332,6 +2371,8 @@ def test_mobile_snapshot_long_title_uses_space_before_tags(snapshot, live_server
         gap = row.evaluate("el => parseFloat(getComputedStyle(el).columnGap)")
         assert sparse_gap <= gap + 1
         expect(summary.locator(".header-tags-more")).to_be_visible()
-        assert tags_box["width"] <= (row.bounding_box()["width"] - gap) * 0.4 + 1
+        assert tags_box is not None
+        assert tags_box["width"] <= (require(row.bounding_box())["width"] - gap) * 0.4 + 1
+        assert first_tag_box is not None and title_box is not None
         assert first_tag_box["x"] - (title_box["x"] + title_box["width"]) <= gap + 1
         browser.close()

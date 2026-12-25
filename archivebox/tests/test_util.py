@@ -43,6 +43,7 @@ def test_parse_date_normalizes_datetime_and_string_identically(value):
     for source in (value, datetime.fromisoformat(value)):
         parsed = parse_date(source)
         assert parsed == expected
+        assert parsed is not None
         assert parsed.tzinfo is timezone.utc
 
 

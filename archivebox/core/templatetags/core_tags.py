@@ -177,7 +177,7 @@ def plugin_has_full_preview(result, path: str) -> bool:
         # Custom renderers select individual outputs. Only declare the installed
         # viewer for a matching path, never raw files from the same plugin.
         matches = getattr(get_plugin_presentation_module(plugin), "is_replay_target", None)
-        return callable(matches) and matches(path)
+        return callable(matches) and bool(matches(path))
     return True
 
 
@@ -1535,7 +1535,7 @@ class PassiveCardFrames(HTMLParser):
         )
         line, column = self.getpos()
         start = self.offsets[line - 1] + column
-        self.edits.append((start, start + len(self.get_starttag_text()), f"<iframe{attributes}>"))
+        self.edits.append((start, start + len(self.get_starttag_text() or ""), f"<iframe{attributes}>"))
 
 
 def _viewer_template(source, context):
@@ -1597,7 +1597,7 @@ def render_plugin_full_document(snapshot, rel_path, result, *, output_url, snaps
     document = (
         template.Engine(
             debug=False,
-            dirs=[*plugin_dirs, *engine.dirs],
+            dirs=[str(path) for path in (*plugin_dirs, *engine.dirs)],
             libraries=engine.libraries,
         )
         .from_string(_viewer_template(source, context))
@@ -1630,7 +1630,10 @@ def write_static_ui_assets(export_root):
     import shutil
     from django.contrib.staticfiles import finders
 
-    stylesheet = Path(finders.find("typography.css"))
+    stylesheet_path = finders.find("typography.css")
+    if not stylesheet_path:
+        raise FileNotFoundError("typography.css")
+    stylesheet = Path(stylesheet_path)
     fonts = stylesheet.parent / "fonts" / "open-sans"
     target = Path(export_root) / "_archivebox" / "ui"
     # Stable assets are shared by every detail page in this export.

@@ -1,5 +1,6 @@
 """Saved HTML must not recursively expand a viewport-dependent layout."""
 
+from archivebox.tests import require
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -65,10 +66,10 @@ def test_saved_html_viewport_sizing_cannot_feed_back_into_frame_height(snapshot,
                 document.get_by_role("button", name="Add content").click()
                 document.locator("footer").scroll_into_view_if_needed()
                 assert document.locator("footer").is_visible()
-                assert frame.bounding_box()["height"] <= 900
+                assert require(frame.bounding_box())["height"] <= 900
                 page.set_viewport_size({"width": 390, "height": 700})
                 page.wait_for_function("document.getElementById('main-frame').clientHeight === 560")
-                assert frame.bounding_box()["height"] == 560
+                assert require(frame.bounding_box())["height"] == 560
             assert output.read_bytes() == original
         finally:
             browser.close()

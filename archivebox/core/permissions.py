@@ -1,8 +1,13 @@
 from __future__ import annotations
 
+from typing import cast, TYPE_CHECKING
 from django.db.models import Q, QuerySet
 from django.http import HttpRequest
 from django.utils.html import format_html
+
+if TYPE_CHECKING:
+    from django.contrib.auth.models import User
+
 
 PERMISSIONS_PUBLIC = "public"
 PERMISSIONS_UNLISTED = "unlisted"
@@ -54,7 +59,7 @@ def normalize_permissions(permissions: object, *, default: str = PERMISSIONS_PRI
 
 def is_admin_user(request: HttpRequest) -> bool:
     user = request.user
-    return bool(user.is_authenticated and user.is_active and user.is_staff)
+    return bool(user.is_authenticated and user.is_active and cast("User", user).is_staff)
 
 
 def sharing_owner(record):
@@ -156,7 +161,7 @@ def can_read_private_snapshot(user, snapshot) -> bool:
 
 
 def can_add_crawl(request: HttpRequest) -> bool:
-    return is_admin_user(request) and request.user.has_perm("crawls.add_crawl")
+    return is_admin_user(request) and cast("User", request.user).has_perm("crawls.add_crawl")
 
 
 def get_snapshot_permissions(snapshot) -> str:
@@ -175,7 +180,7 @@ def public_snapshots_queryset(queryset: QuerySet) -> QuerySet:
 
 def discoverable_snapshots_queryset(request: HttpRequest | None, queryset: QuerySet, *, direct=False) -> QuerySet:
     # Only a complete, direct reference includes unlisted captures. Local exports have no request.
-    if request is None or (is_admin_user(request) and request.user.is_superuser):
+    if request is None or (is_admin_user(request) and cast("User", request.user).is_superuser):
         return queryset
     visible = Q(permissions__in=[PERMISSIONS_PUBLIC, PERMISSIONS_UNLISTED]) if direct else Q(permissions=PERMISSIONS_PUBLIC)
     if request.user.is_active:

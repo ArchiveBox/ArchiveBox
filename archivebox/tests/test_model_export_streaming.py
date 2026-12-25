@@ -84,6 +84,7 @@ def test_admin_model_export_links_work_without_javascript(live_server, admin_use
         page.get_by_role("button", name="Log in", exact=True).click()
         for path, route, args, query, expected in pages:
             response = page.goto(origin + path)
+            assert response is not None
             assert response.status == 200
             for format in ("csv", "jsonl"):
                 direct_url = reverse(route, args=[*args, format]) + query

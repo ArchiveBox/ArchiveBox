@@ -1,5 +1,6 @@
 """Replay recorded HTML dependencies through the actual saved-response index."""
 
+from archivebox.tests import require, streaming_content
 import json
 import gzip
 import re
@@ -39,7 +40,7 @@ def test_passive_thumbnail_omits_both_script_preload_forms(tmp_path, rel):
     output = tmp_path / "page.html"
     output.write_text(source)
     request = RequestFactory().get("/page.html?preview=thumbnail")
-    request.archivebox_snapshot_url = "https://notion.notion.site/"
+    setattr(request, "archivebox_snapshot_url", "https://notion.notion.site/")
     response = serve_static_with_byterange_support(request, "page.html", document_root=tmp_path)
     links = [attrs for tag, attrs in ResourceTags(response.content.decode()).tags if tag == "link" and attrs.get("rel") == rel]
     assert len(links) == 2
@@ -66,9 +67,9 @@ def test_passive_thumbnail_omits_script_fetches_without_changing_raw_or_full_rep
 
     def get(query="", **headers):
         request = RequestFactory().get("/" + path + query, **headers)
-        request.archivebox_snapshot_url = "https://crontab.guru/"
+        setattr(request, "archivebox_snapshot_url", "https://crontab.guru/")
         response = serve_static_with_byterange_support(request, path, document_root=tmp_path, is_archive_replay=True)
-        body = b"".join(response.streaming_content) if response.streaming else response.content
+        body = b"".join(streaming_content(response)) if response.streaming else response.content
         return response, body
 
     raw, body = get("?raw=1")
@@ -117,7 +118,7 @@ def test_passive_thumbnail_enforces_existing_html_size_limit(tmp_path, extra_byt
         stream.write(source)
         stream.truncate(limit + extra_bytes)
     request = RequestFactory().get("/page.html?preview=thumbnail")
-    request.archivebox_snapshot_url = "https://crontab.guru/"
+    setattr(request, "archivebox_snapshot_url", "https://crontab.guru/")
     observed_opens = []
     phase = "thumbnail"
 
@@ -145,14 +146,14 @@ def test_passive_thumbnail_enforces_existing_html_size_limit(tmp_path, extra_byt
         assert not head.has_header("Content-Length")
         assert not head.has_header("Accept-Ranges")
         assert head.streaming
-        assert list(head.streaming_content) == []
+        assert list(streaming_content(head)) == []
         assert head["Cache-Control"] == response["Cache-Control"]
         phase = "full"
         full_request = RequestFactory().get("/page.html")
-        full_request.archivebox_snapshot_url = "https://crontab.guru/"
+        setattr(full_request, "archivebox_snapshot_url", "https://crontab.guru/")
         full = serve_static_with_byterange_support(full_request, "page.html", document_root=tmp_path)
         assert full.status_code == 200
-        assert b"".join(full.streaming_content) == output.read_bytes()
+        assert b"".join(streaming_content(full)) == output.read_bytes()
         full.close()
     finally:
         phase = ""
@@ -177,7 +178,7 @@ def test_passive_thumbnail_enforces_existing_html_size_limit(tmp_path, extra_byt
         document_root=tmp_path,
     )
     assert raw.status_code == 206
-    assert b"".join(raw.streaming_content) == source[:256]
+    assert b"".join(streaming_content(raw)) == source[:256]
 
 
 @pytest.mark.django_db
@@ -271,7 +272,7 @@ def test_saved_lazy_image_uses_captured_body_without_script(tmp_path, attribute,
         json.dumps({"method": "GET", "status": 200, "url": "https://bablosoft.com/landing2/work-1.png", "path": "work-1.png"}) + "\n",
     )
     request = RequestFactory().get("/wget/bablosoft.com/shop/BrowserAutomationStudio.html")
-    request.archivebox_snapshot_url = "https://bablosoft.com/shop/BrowserAutomationStudio"
+    setattr(request, "archivebox_snapshot_url", "https://bablosoft.com/shop/BrowserAutomationStudio")
     body, _ = _rewrite_replay_document_for_request(request, source, tmp_path, "wget/bablosoft.com/shop/BrowserAutomationStudio.html")
     images = []
 
@@ -340,6 +341,7 @@ def test_captured_lazy_image_renders_without_javascript(snapshot, live_server, b
         try:
             page = browser.new_page(java_script_enabled=False)
             response = page.goto(origin + (f"/_card/{result.id}" if card else "/" + path), wait_until="load")
+            assert response is not None
             assert response.status == 200
             content = page.frame_locator("iframe") if card else page
             picture = content.locator('img[alt="A problem"]')
@@ -382,9 +384,9 @@ def test_saved_html_stylesheets_and_scripts_resolve_locally_and_raw_stays_exact(
     output.write_bytes(original)
     request = RequestFactory().get("/" + path)
     # A responses document must use its own recorded URL, not the crawl URL.
-    request.archivebox_snapshot_url = "https://crontab.guru/" if path.startswith("dom/") else "https://archivebox.io/tests/"
+    setattr(request, "archivebox_snapshot_url", "https://crontab.guru/" if path.startswith("dom/") else "https://archivebox.io/tests/")
     response = serve_static_with_byterange_support(request, path, document_root=tmp_path)
-    body = b"".join(response.streaming_content) if response.streaming else response.content
+    body = b"".join(streaming_content(response)) if response.streaming else response.content
     prefix = "../responses/all/" if path.startswith("dom/") else ""
     assert f"href='{prefix}styles.css'".encode() in body
     assert f'src="{prefix}index.js"'.encode() in body
@@ -396,7 +398,7 @@ def test_saved_html_stylesheets_and_scripts_resolve_locally_and_raw_stays_exact(
     )
     assert b"archivebox-static-html-preview-style" not in body
     raw = serve_static_with_byterange_support(RequestFactory().get("/" + path + "?raw=1"), path, document_root=tmp_path)
-    assert b"".join(raw.streaming_content) == original
+    assert b"".join(streaming_content(raw)) == original
     assert output.read_bytes() == original
 
 
@@ -443,6 +445,7 @@ def test_recorded_crontab_styles_and_script_render_on_snapshot_origin(
     )
     captured.write_bytes(captured.read_bytes().replace(b"<head>", b"<head>" + metadata, 1))
     path = "/responses/all/page.html#@daily"
+    output = None
     if card:
         from archivebox.core.models import ArchiveResult
         from django.utils import timezone
@@ -500,8 +503,9 @@ def test_recorded_crontab_styles_and_script_render_on_snapshot_origin(
                 # A self-closing script in foreign content must not consume
                 # the following SVG markup when its unusable src is omitted.
                 expect(content.locator("svg > #thumbnail-svg-marker")).to_be_visible()
+                assert output is not None
                 assert http.get(origin + "/dom/output.html?raw=1", timeout=30).content == output.read_bytes()
-                head = http.head(page.locator("iframe").get_attribute("src"), timeout=30, allow_redirects=True)
+                head = http.head(require(page.locator("iframe").get_attribute("src")), timeout=30, allow_redirects=True)
                 assert head.status_code == 200
                 assert "content-length" not in head.headers
                 assert "accept-ranges" not in head.headers
@@ -542,7 +546,7 @@ def test_resource_mapping_respects_base_and_ignores_markup_in_data(tmp_path):
 <!-- <script src="/index.js"></script> -->
 <script src="/index.js"></script></head></html>"""
     request = RequestFactory().get("/web/snapshot/dom/output.html")
-    request.archivebox_snapshot_url = "https://archivebox.io/tests/"
+    setattr(request, "archivebox_snapshot_url", "https://archivebox.io/tests/")
     body, count = _rewrite_replay_document_for_request(request, source, tmp_path, "dom/output.html")
     assert count == 2
     assert 'href="http://testserver/web/snapshot/responses/all/styles.css"' in body
@@ -566,7 +570,7 @@ def test_resource_mapping_never_uses_escape_or_failed_response(tmp_path, bad_pat
     ]
     (root / "responses/index.jsonl").write_text("\n".join(json.dumps(x) for x in records))
     request = RequestFactory().get("/dom/output.html")
-    request.archivebox_snapshot_url = "https://crontab.guru/"
+    setattr(request, "archivebox_snapshot_url", "https://crontab.guru/")
     source = '<link rel="stylesheet" href="/css/styles.css?cb=1"><script src="/index.js"></script>'
     assert _rewrite_replay_document_for_request(request, source, root, "dom/output.html") == (source, 0)
 
@@ -577,7 +581,7 @@ def test_enriched_stylesheet_integrity_and_raw_css(tmp_path):
 
     install_responses(tmp_path)
     request = RequestFactory().get("/dom/output.html")
-    request.archivebox_snapshot_url = "https://crontab.guru/"
+    setattr(request, "archivebox_snapshot_url", "https://crontab.guru/")
     source = '<link integrity="sha256-captured" rel="stylesheet" href="/css/styles.css?cb=1"><script integrity="sha256-script" src="/index.js"></script>'
     body, count = _rewrite_replay_document_for_request(request, source, tmp_path, "dom/output.html")
     assert count == 2
@@ -607,7 +611,7 @@ def test_enriched_stylesheet_integrity_and_raw_css(tmp_path):
         "responses/all/styles.css",
         document_root=tmp_path,
     )
-    assert b"".join(raw.streaming_content) == (FIXTURE / "styles.css").read_bytes()
+    assert b"".join(streaming_content(raw)) == (FIXTURE / "styles.css").read_bytes()
 
 
 def test_response_css_head_and_range_preserve_payload_boundary(tmp_path):
@@ -645,7 +649,7 @@ def test_response_css_head_and_range_preserve_payload_boundary(tmp_path):
     )
     assert response.status_code == 206
     assert response["Content-Range"] == f"bytes 0-3/{output.stat().st_size}"
-    assert b"".join(response.streaming_content) == output.read_bytes()[:4]
+    assert b"".join(streaming_content(response)) == output.read_bytes()[:4]
 
 
 @pytest.mark.parametrize("validator", ["HTTP_IF_MODIFIED_SINCE", "HTTP_IF_NONE_MATCH"])
@@ -667,13 +671,13 @@ def test_response_css_revalidates_new_captured_assets_without_source_change(tmp_
         "responses/all/styles.css",
         document_root=tmp_path,
     )
-    first_body = b"".join(first.streaming_content) if first.streaming else first.content
+    first_body = b"".join(streaming_content(first)) if first.streaming else first.content
     assert first_body == original
     modified = output.stat().st_mtime_ns
     font.write_bytes(font_bytes)
     header = http_date(output.stat().st_mtime) if validator == "HTTP_IF_MODIFIED_SINCE" else f'"{digest}"'
     response = serve_static_with_byterange_support(
-        RequestFactory().get("/responses/all/styles.css", **{validator: header}),
+        RequestFactory().get("/responses/all/styles.css", headers={validator.removeprefix("HTTP_").replace("_", "-"): header}),
         "responses/all/styles.css",
         document_root=tmp_path,
     )
@@ -681,7 +685,7 @@ def test_response_css_revalidates_new_captured_assets_without_source_change(tmp_
     assert b'url("JetBrainsMono-Regular.woff2")' in response.content
     assert output.stat().st_mtime_ns == modified
     raw = serve_static_with_byterange_support(
-        RequestFactory().get("/responses/all/styles.css?raw=1", **{validator: header}),
+        RequestFactory().get("/responses/all/styles.css?raw=1", headers={validator.removeprefix("HTTP_").replace("_", "-"): header}),
         "responses/all/styles.css",
         document_root=tmp_path,
     )
@@ -720,7 +724,7 @@ def test_dom_aliases_use_original_source_before_display_transform(tmp_path, esca
     # the original DOM. Raw serving and both saved files remain byte-identical.
     assert body == expected
     raw = serve_static_with_byterange_support(RequestFactory().get("/" + path + "?raw=1"), path, document_root=tmp_path)
-    assert b"".join(raw.streaming_content) == original.encode()
+    assert b"".join(streaming_content(raw)) == original.encode()
     assert dom.read_bytes() == output.read_bytes() == original.encode()
 
 

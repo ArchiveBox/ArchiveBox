@@ -149,7 +149,9 @@ def test_mcp_invalid_action_is_a_protocol_error():
         },
     )
 
+    assert response is not None
     assert response["error"]["code"] == -32602
+    assert response is not None
     assert "Choose one of: create, delete, list, update" in response["error"]["message"]
 
 

@@ -1,5 +1,6 @@
 """ZIP outputs use the generic static-file explorer and bounded range reads."""
 
+from archivebox.tests import require
 import zipfile
 from urllib.parse import urlsplit
 
@@ -52,12 +53,14 @@ def test_zip64_browser_seeks_saved_output_from_any_plugin(snapshot, live_server,
             ),
         )
         response = page.goto(listing)
+        assert response is not None
         assert response.status == 200
         assert "script-src 'none'" not in response.headers.get("content-security-policy", "")
         with page.expect_navigation() as opened:
             page.locator(".directory-link").filter(has_text="short.zip").click()
         if mode == "safe-onedomain-nojsreplay":
             for document in (response, opened.value):
+                assert document is not None
                 csp = document.headers["content-security-policy"]
                 assert "'nonce-" in csp
                 assert "'unsafe-inline'" not in csp.split("script-src ", 1)[1].split(";", 1)[0]
@@ -204,6 +207,7 @@ def test_directory_filter_and_row_downloads(snapshot, live_server, browser_runti
         page = browser.new_page(accept_downloads=True, locale="tr-TR")
         listing_url = f"http://{host}:{port}/dropbox/files/?files=1"
         listing = page.goto(listing_url)
+        assert listing is not None
         assert "download=zip" not in listing.text()
         expect(page.locator('a[href*="download=zip"]')).to_have_count(0)
         expect(page.locator(".entry-download")).to_have_count(5)
@@ -344,7 +348,7 @@ def test_git_repository_fits_listing_and_readme(snapshot, live_server, browser_r
         expect(listing.get_by_role("heading", name="repository.zip")).to_have_count(0)
         # Filename, layout and preview actions share one bar above both panes.
         controls = [listing.locator(f".toolbar {selector}").bounding_box() for selector in ["#filename", "#layouts", "#close"]]
-        centers = [control["y"] + control["height"] / 2 for control in controls]
+        centers = [require(control)["y"] + require(control)["height"] / 2 for control in controls]
         assert max(centers) - min(centers) <= 1
         assert listing.locator("#preview .preview-head").count() == 0
         expect(listing.locator("#close")).to_be_visible()
@@ -402,8 +406,8 @@ def test_git_repository_fits_listing_and_readme(snapshot, live_server, browser_r
         expect(viewer.content_frame.get_by_role("link", name="Download ZIP")).to_have_text("ZIP")
         expect(offline_reader).to_be_visible()
         page.wait_for_function("document.querySelector('#main-frame').clientHeight > 900", timeout=4000)
-        assert offline_reader.bounding_box()["height"] > 900
-        assert viewer.bounding_box()["height"] > offline_reader.bounding_box()["height"]
+        assert require(offline_reader.bounding_box())["height"] > 900
+        assert require(viewer.bounding_box())["height"] > require(offline_reader.bounding_box())["height"]
         exported = destination / snapshot.static_archive_path
         assert (exported / "git/common.sh").read_bytes() == script.read_bytes()
         page.goto((exported / "git/index.html").as_uri())

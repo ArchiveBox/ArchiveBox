@@ -35,7 +35,8 @@ class MachineAdminForm(PluginConfigFormMixin, forms.ModelForm):
         return self.__dict__["plugin_groups"]
 
     def clean(self):
-        cleaned = super().clean()
+        super().clean()
+        cleaned = self.cleaned_data
         config = cleaned.get("config") if "config" in self.data else self.machine.config
         if config is not None and not isinstance(config, dict):
             self.add_error("config", "Enter a JSON object.")

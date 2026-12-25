@@ -1,5 +1,6 @@
 """File browsing keeps the snapshot URL and browser history in sync."""
 
+from archivebox.tests import require
 import zipfile
 from urllib.parse import quote, urlsplit
 
@@ -111,15 +112,18 @@ def test_snapshot_file_navigation(snapshot, live_server, browser_runtime, surfac
         # Generated file views share the outer page's scroll, including when
         # navigation shrinks the directory below the selected preview's minimum.
         child = page.locator("#main-frame").element_handle().content_frame()
+        assert child is not None
         child.wait_for_function(
             "minimum => Math.abs(innerHeight - Math.max(Math.ceil(document.body.getBoundingClientRect().height), minimum)) <= 1",
             arg=viewport[1] * 0.4,
         )
         frame_box = page.locator("#main-frame-wrapper").bounding_box()
+        assert frame_box is not None
         assert frame_box["height"] > viewport[1]
         assert child.evaluate("document.documentElement.scrollHeight <= innerHeight + 1 && scrollY === 0")
         assert page.evaluate("document.documentElement.scrollHeight > innerHeight")
         header = page.locator("header").bounding_box()
+        assert header is not None
         assert frame_box["y"] >= header["y"] + header["height"] - 1
         page.evaluate("scrollTo(0, 0)")
         page.screenshot(path=str(tmp_path / "file-browser-long.png"))
@@ -141,14 +145,16 @@ def test_snapshot_file_navigation(snapshot, live_server, browser_runtime, surfac
         files.get_by_role("link", name="ytdlp/", exact=True).click()
         expect(files.get_by_role("heading", name="ytdlp/", level=1, exact=True)).to_be_visible()
         child = page.locator("#main-frame").element_handle().content_frame()
+        assert child is not None
         child.wait_for_function(
             "minimum => Math.abs(innerHeight - Math.max(Math.ceil(document.body.getBoundingClientRect().height), minimum)) <= 1",
             arg=viewport[1] * 0.4,
         )
-        assert page.locator("#main-frame-wrapper").bounding_box()["height"] < frame_box["height"]
+        assert require(page.locator("#main-frame-wrapper").bounding_box())["height"] < frame_box["height"]
         assert child.evaluate("document.documentElement.scrollHeight <= innerHeight + 1 && scrollY === 0")
         header = page.locator("header").bounding_box()
-        assert page.locator("#main-frame").bounding_box()["y"] >= header["y"] + header["height"] - 1
+        assert header is not None
+        assert require(page.locator("#main-frame").bounding_box())["y"] >= header["y"] + header["height"] - 1
         page.screenshot(path=str(tmp_path / "file-browser.png"))
         files.get_by_role("link", name="⌂ Snapshot Page", exact=True).click()
         expect(page).to_have_url(shell)

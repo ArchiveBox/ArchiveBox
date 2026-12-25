@@ -259,7 +259,7 @@ def test_collection_configuration_rejects_non_durable_journals(mode):
     from pydantic import ValidationError
 
     with pytest.raises(ValidationError, match="SQLITE_JOURNAL_MODE"):
-        DatabaseConfig(SQLITE_JOURNAL_MODE=mode)
+        DatabaseConfig.model_validate({"SQLITE_JOURNAL_MODE": mode})
 
 
 def test_connection_closed_inside_transaction_is_really_closed(db_path):

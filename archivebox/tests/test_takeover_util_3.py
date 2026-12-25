@@ -3,8 +3,8 @@
 # Reserve CPU for real Supervisor and Uvicorn startup on the test runner.
 """Takeover utility tests and live command handoff flows."""
 
+from archivebox.tests.conftest import ArchiveBoxCmdResult
 import signal
-import subprocess
 
 import pytest
 import psutil
@@ -175,7 +175,7 @@ def test_live_repeated_server_startups_take_over_cleanly(tmp_path, initialized_a
 
     env = cli_env(live=True, SEARCH_BACKEND_SONIC_PORT=str(free_tcp_port_factory()))
     port = get_free_port()
-    servers: list[subprocess.Popen[str]] = []
+    servers: list[ArchiveBoxCmdResult] = []
     server_pids: list[int] = []
     uvicorn_pids: list[int] = []
     runner_pids: list[int] = []
@@ -183,6 +183,7 @@ def test_live_repeated_server_startups_take_over_cleanly(tmp_path, initialized_a
         for index in range(5):
             server = start_archivebox_server(tmp_path, port=port, log_name=f"server-chaos-{index}.log", env=env)
             log_path = server.log_path
+            assert server is not None
             servers.append(server)
             server_pids.append(server.pid)
             uvicorn_pids.append(worker_pid_from_log(log_path, "worker_uvicorn"))
@@ -325,10 +326,11 @@ def test_runtime_stack_owner_prefers_newer_server_over_older_update(tmp_path, in
     from archivebox.machine.models import Machine
     from archivebox.core.takeover_util import runtime_stack_owner
 
-    procs: list[subprocess.Popen[str]] = []
+    procs: list[ArchiveBoxCmdResult] = []
     try:
         for process_type in (Process.TypeChoices.UPDATE, Process.TypeChoices.SERVER):
             proc = _start_archivebox_shell(tmp_path)
+            assert proc is not None
             procs.append(proc)
             Process.objects.create(
                 machine=Machine.current(),
@@ -362,10 +364,11 @@ def test_foreground_runner_owner_prefers_newer_server_over_update(tmp_path, init
     from archivebox.machine.models import Machine
     from archivebox.core.takeover_util import foreground_runner_owner, runtime_stack_owner
 
-    procs: list[subprocess.Popen[str]] = []
+    procs: list[ArchiveBoxCmdResult] = []
     try:
         for process_type in (Process.TypeChoices.UPDATE, Process.TypeChoices.SERVER):
             proc = _start_archivebox_shell(tmp_path)
+            assert proc is not None
             procs.append(proc)
             Process.objects.create(
                 machine=Machine.current(),

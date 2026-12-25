@@ -79,8 +79,9 @@ def status(out_dir: Path = CONSTANTS.DATA_DIR) -> None:
     # Reuse snapshot totals without a full scan of files or JSON manifests.
     remote = "archive_remote" in settings.STORAGES
     do_precise_fs_scan = not remote and num_sql_links <= MAX_STATUS_FS_DIR_SCAN
+    num_files = 0
     if do_precise_fs_scan:
-        num_bytes = num_dirs = num_files = 0
+        num_bytes = num_dirs = 0
         for root in scan_roots:
             root_bytes, root_dirs, root_files = get_dir_size(root)
             num_bytes += root_bytes

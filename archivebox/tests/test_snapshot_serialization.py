@@ -175,13 +175,14 @@ def test_snapshot_metadata_http_exports_project_only_exported_fields(serialized_
     queryset = Snapshot.objects.filter(pk=snapshot.pk)
     with CaptureQueriesContext(connection) as backup_queries:
         backup_record = next(iter_snapshot_json(queryset))
+    assert isinstance(backup_record["config"], dict)
     assert backup_record["config"]["API_KEY"] == "********"
     assert backup_record["notes"] == "Private notes"
     assert any('"core_snapshot"."config"' in query["sql"] and '"core_snapshot"."notes"' in query["sql"] for query in backup_queries)
     exported = {field: backup_record[field] for field in EXPORT_FIELDS}
     expected = io.StringIO()
     if format == "csv":
-        writer = csv.DictWriter(expected, fieldnames=EXPORT_FIELDS, quoting=csv.QUOTE_ALL)
+        writer = csv.DictWriter[str](expected, fieldnames=EXPORT_FIELDS, quoting=csv.QUOTE_ALL)
         writer.writeheader()
         writer.writerow(exported)
     else:

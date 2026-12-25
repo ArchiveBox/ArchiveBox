@@ -233,7 +233,7 @@ def transfer_inactive_crawl_owner(crawl_id: UUID, owner_id: int, *, expected_own
         revision = _crawl_revision(crawl)
         before_name, before_id = crawl.created_by.username, crawl.created_by_id
         before_account = CONSTANTS.USERS_DIR / before_name
-        after_account = CONSTANTS.USERS_DIR / new_owner.username
+        after_account = CONSTANTS.USERS_DIR / new_owner.get_username()
         with TemporaryDirectory(prefix=".crawl-transfer-", dir=CONSTANTS.ARCHIVE_DIR) as temporary:
             copies = prepare_crawl_owner_transfer(crawl, new_owner, Path(temporary), operation_id=uuid4())
             paths = {after: before_account / after.relative_to(after_account) for after in copies.values()}
@@ -268,7 +268,7 @@ def transfer_inactive_crawl_owner(crawl_id: UUID, owner_id: int, *, expected_own
                         not users.filter(pk=before_id, username=before_name).exists()
                         or not users.filter(
                             pk=owner_id,
-                            username=new_owner.username,
+                            username=new_owner.get_username(),
                         ).exists()
                     ):
                         raise ValidationError("One of the accounts changed during the transfer.")

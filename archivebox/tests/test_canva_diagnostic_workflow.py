@@ -1,5 +1,6 @@
 """The temporary native crash probe cannot inherit a provider persona."""
 
+from typing import Any
 import os
 from pathlib import Path
 import subprocess
@@ -95,7 +96,7 @@ def test_capture_failure_classifier_keeps_only_fixed_labels():
     code = capture.split("<<'VERIFY'", 1)[1].split("VERIFY\n", 1)[0].lstrip()
     tree = ast.parse(code)
     function = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "classify_capture")
-    namespace = {"re": re}
+    namespace: dict[str, Any] = {"re": re}
     exec(compile(ast.Module(body=[function], type_ignores=[]), "diagnostic-classifier", "exec"), namespace)
     sentinel = "private-cookie-url-sentinel"
     report = namespace["classify_capture"](

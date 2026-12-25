@@ -11,6 +11,7 @@ Tests cover:
 7. Process tracking methods (replacing pid_utils)
 """
 
+from archivebox.tests import require, user_manager
 import os
 import signal
 import subprocess
@@ -217,17 +218,16 @@ class TestMachineModel:
 
         # Another process commits the edit, then rewrites ArchiveBox.conf.
         Machine.objects.filter(pk=registered.pk).update(config={**(registered.config or {}), "USER_AGENT": "edited-elsewhere"})
-        assert Machine.current_readonly().config["USER_AGENT"] == "edited-elsewhere"
+        assert require(Machine.current_readonly()).config["USER_AGENT"] == "edited-elsewhere"
         CONSTANTS.CONFIG_FILE.write_text("[GENERAL_CONFIG]\nUSER_AGENT = edited-elsewhere\n", encoding="utf-8")
-        assert Machine.current_readonly().config["USER_AGENT"] == "edited-elsewhere"
+        assert require(Machine.current_readonly()).config["USER_AGENT"] == "edited-elsewhere"
 
         edited = Machine.objects.get(pk=registered.pk)
         edited.config = {**edited.config, "USER_AGENT": "edited-here"}
         edited.save(update_fields=["config"])
-        assert Machine.current_readonly().config["USER_AGENT"] == "edited-here"
+        assert require(Machine.current_readonly()).config["USER_AGENT"] == "edited-here"
 
     def test_add_requests_see_machine_config_committed_by_another_process(self, client):
-        from django.contrib.auth import get_user_model
         from django.db import connection
         from django.test.utils import CaptureQueriesContext
         from django.urls import reverse
@@ -235,7 +235,7 @@ class TestMachineModel:
         from archivebox.personas.models import Persona
         import archivebox.machine.models as models
 
-        user = get_user_model().objects.create_superuser(username="machine-config-reader", password="testpassword")
+        user = user_manager().create_superuser(username="machine-config-reader", password="testpassword")
         Persona.get_or_create_default()
         alternative = Persona.get_or_create_named("Research")
         alternative.config = {"TIMEOUT": 63}
@@ -468,8 +468,8 @@ class TestMachineModel:
 
         config = get_config()
 
-        assert config.CHROME_BINARY == str(chrome_path)
-        assert config.CHROME_ISOLATION == "snapshot"
+        assert config["CHROME_BINARY"] == str(chrome_path)
+        assert config["CHROME_ISOLATION"] == "snapshot"
 
     def test_machine_manager_current(self):
         """Machine.objects.current() should return current machine."""
@@ -870,7 +870,7 @@ print("process registration passed")
                 cmd=[str(script), "shell"],
                 pid=process.pid,
                 status=Process.StatusChoices.RUNNING,
-                started_at=timezone.datetime.fromtimestamp(os_proc.create_time(), tz=timezone.get_current_timezone()),
+                started_at=datetime.fromtimestamp(os_proc.create_time(), tz=timezone.get_current_timezone()),
             )
 
             resolved_proc = proc.proc

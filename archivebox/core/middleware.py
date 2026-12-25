@@ -13,7 +13,7 @@ from django.contrib.auth.models import AnonymousUser
 from django.contrib.sessions.backends.signed_cookies import SessionStore as SignedCookieSession
 from django.contrib.sessions.middleware import SessionMiddleware
 from django.core.exceptions import DisallowedHost, ImproperlyConfigured
-from django.http import HttpResponseForbidden
+from django.http import HttpResponseForbidden, StreamingHttpResponse
 from django.http.request import MediaType
 from django.middleware.gzip import GZipMiddleware
 from django.shortcuts import redirect
@@ -62,10 +62,12 @@ def HealthCheckMiddleware(get_response):
     health_view = HealthCheckView.as_view()
     if iscoroutinefunction(get_response):
 
-        async def middleware(request):
+        async def async_middleware(request):
             if request.path == "/health/" and request.method in {"GET", "HEAD"}:
                 return health_view(request)
             return await get_response(request)
+
+        return async_middleware
 
     else:
 
@@ -350,7 +352,7 @@ class UIGZipMiddleware(GZipMiddleware):
             if not any(encoding.main_type == "gzip" and not encoding.sub_type and encoding.quality > 0 for encoding in encodings):
                 return response
         if response.status_code == 200 and (asset or snapshot_list or add or settings_form):
-            if response.streaming and response.is_async and not response.has_header("Content-Encoding"):
+            if isinstance(response, StreamingHttpResponse) and response.is_async and not response.has_header("Content-Encoding"):
                 patch_vary_headers(response, ("Accept-Encoding",))
                 encodings = map(MediaType, request.headers.get("Accept-Encoding", "").split(","))
                 if not any(encoding.main_type == "gzip" and not encoding.sub_type and encoding.quality > 0 for encoding in encodings):
@@ -708,7 +710,7 @@ class ReverseProxyAuthMiddleware(RemoteUserMiddleware):
         if getattr(request, "archivebox_public_alias", False):
             return
         config = get_request_config(request, resolve_plugins=False)
-        self.header = "HTTP_{normalized}".format(normalized=config.REVERSE_PROXY_USER_HEADER.replace("-", "_").upper())
+        setattr(self, "header", "HTTP_" + config.REVERSE_PROXY_USER_HEADER.replace("-", "_").upper())
         if config.REVERSE_PROXY_WHITELIST == "":
             return
 

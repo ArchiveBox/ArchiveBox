@@ -121,7 +121,7 @@ def _stream_ui_response(request, response):
 
     # Admin's native csrf_protect callback only sets headers and cookies. It
     # can run on the shell, but other callbacks may need the complete HTML.
-    callbacks = list(response._post_render_callbacks)
+    callbacks = list(getattr(response, "_post_render_callbacks"))
     if not all(_csrf_callback(callback, request) for callback in callbacks):
         return response
 
@@ -143,7 +143,10 @@ def _stream_ui_response(request, response):
         return response
     if any(plugin.path.parent != BUILTIN_PLUGINS_DIR for plugin in get_plugin_catalog().values()):
         return response
-    if Path(response.resolve_template(name).origin.name) != _TEMPLATES / _STREAM_TEMPLATES[name]:
+    if (
+        response.context_data is None
+        or Path(getattr(response.resolve_template(name), "origin").name) != _TEMPLATES / _STREAM_TEMPLATES[name]
+    ):
         return response
 
     marker = f"archivebox-render-{token_hex(16)}"
@@ -155,7 +158,7 @@ def _stream_ui_response(request, response):
 
     # Template conditions may check whether a deferred block is available.
     # Only the corresponding template tag should invoke its renderer.
-    defer.do_not_call_in_templates = True
+    setattr(defer, "do_not_call_in_templates", True)
 
     def after_render(rendered):
         rendered.context_data.pop(defer_key, None)
@@ -199,12 +202,12 @@ def _stream_ui_response(request, response):
             # A reverse proxy must forward the toolbar while the query runs.
             streamed["X-Accel-Buffering"] = "no"
         streamed.cookies = rendered.cookies
-        streamed.context_data = rendered.context_data
-        streamed._resource_closers.extend(rendered._resource_closers)
+        setattr(streamed, "context_data", rendered.context_data)
+        getattr(streamed, "_resource_closers").extend(rendered._resource_closers)
         if defer_key == "defer_settings_grid":
             # A browser can submit once the streamed form finishes. Finish
             # cleanup first when the form occupies the only ordinary slot.
-            streamed._archivebox_defer_stream_end = True
+            setattr(streamed, "_archivebox_defer_stream_end", True)
         return streamed
 
     response.context_data[defer_key] = defer

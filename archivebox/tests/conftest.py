@@ -259,6 +259,19 @@ def run_archivebox_cmd(
 def run_archivebox_cmd(
     args: list[str],
     *,
+    wait: Literal[False],
+    text: Literal[True] = True,
+    capture_output: Literal[True] = True,
+    stdout: None = None,
+    stderr: None = None,
+    **options: Unpack[_CommandOptions],
+) -> ArchiveBoxCmdResult[IO[str]]: ...
+
+
+@overload
+def run_archivebox_cmd(
+    args: list[str],
+    *,
     wait: bool = True,
     text: bool = True,
     capture_output: bool = True,
@@ -953,6 +966,7 @@ def cleanup_process_group(group_pid: int | None, *child_pids: int | None) -> Non
 
 
 def cli_env(
+    overrides: Mapping[str, str] | None = None,
     *,
     port: int | None = None,
     plugins_root: Path | None = None,
@@ -1024,6 +1038,8 @@ def cli_env(
     if plugins_root is not None:
         env["ABX_PLUGINS_DIR"] = str(plugins_root)
 
+    if overrides:
+        env.update(overrides)
     env.update(extra)
     return env
 
@@ -1922,7 +1938,7 @@ def get_depth_counts(cwd: Path) -> dict[int, int]:
         return {depth: Snapshot.objects.filter(depth=depth).count() for depth in set(Snapshot.objects.values_list("depth", flat=True))}
 
 
-def get_crawl_runtime_state(cwd: Path, crawl_id: str) -> dict[str, object]:
+def get_crawl_runtime_state(cwd: Path, crawl_id: str) -> dict[str, Any]:
     from archivebox.core.models import ArchiveResult
     from archivebox.crawls.models import Crawl
     from archivebox.tests.test_orm_helpers import use_archivebox_db

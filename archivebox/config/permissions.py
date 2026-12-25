@@ -272,7 +272,7 @@ def handoff_root_owned_data_dir() -> None:
         return
 
     handoff_paths = root_data_dir_handoff_paths(DATA_DIR, sys.argv)
-    if not handoff_paths:
+    if not handoff_paths or ARCHIVEBOX_ACCOUNT is None:
         return
 
     # Never walk collection contents. This only grants execute-only traversal

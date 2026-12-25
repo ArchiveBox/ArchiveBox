@@ -1,5 +1,6 @@
 """The action toolbar renders its final controls before JavaScript starts."""
 
+from archivebox.tests import require
 import pytest
 from django.urls import reverse
 from lxml.html import fromstring
@@ -38,6 +39,7 @@ def test_snapshot_action_toolbar_in_browser(live_server, browser_runtime, admin_
     machine.save(update_fields=["config"])
     admin_url = live_server.url.replace("localhost", "admin.archivebox.localhost")
     tags = [Tag.objects.create(name=name) for name in ("research", "software-engineering", "read-later", "long-term-reference")]
+    snapshot = None
     for index in range(50):
         snapshot = Snapshot.objects.create(
             url=f"https://example.com/article/{index}",
@@ -123,10 +125,12 @@ def test_snapshot_action_toolbar_in_browser(live_server, browser_runtime, admin_
                 editor.focus()
                 editor.press("Escape")
             thumbnail = row.locator(".snapshot-thumbnail")
-            if thumbnail.bounding_box()["height"] <= 64:
+            if require(thumbnail.bounding_box())["height"] <= 64:
                 expect(thumbnail.locator(".snapshot-thumbnail-caption").first).to_be_hidden()
                 letter = thumbnail.locator(".snapshot-thumbnail-initial").bounding_box()
                 box = thumbnail.bounding_box()
+                assert box is not None
+                assert letter is not None
                 assert letter["y"] >= box["y"] and letter["y"] + letter["height"] <= box["y"] + box["height"]
         tag_input = row.locator(".tag-inline-input-sm")
         tag_input.fill("new-test-tag")
@@ -150,6 +154,7 @@ def test_snapshot_action_toolbar_in_browser(live_server, browser_runtime, admin_
         expect(page.get_by_role("button", name="Add folder in New sidebar folder", exact=True)).to_be_visible()
         assert page.evaluate("performance.timeOrigin") == navigation_start
         browser.close()
+    assert snapshot is not None
     snapshot.refresh_from_db()
     assert snapshot.permissions == "private"
     assert snapshot.status == "sealed"
@@ -238,6 +243,7 @@ def test_streamed_search_rows_drag_checked_snapshots(live_server, browser_runtim
             source.locator(".field-title_str").drag_to(target)
         else:
             box = source.bounding_box()
+            assert box is not None
             source.drag_to(target, source_position={"x": box["width"] - 3, "y": box["height"] / 2})
         moved = 3 if drag_source == "all" else 2
         expect(page.locator(".messagelist")).to_contain_text(f"Moved {moved} snapshot(s) to Dragged results")

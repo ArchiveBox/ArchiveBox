@@ -59,7 +59,8 @@ def test_add_renders_live_progress_in_foreground_terminal(initialized_archive, t
             ["add", "--plugins=parse_txt_urls", progress_page],
             cwd=initialized_archive,
             env=cli_env(USE_COLOR="True", SHOW_PROGRESS="True"),
-            **{terminal_stream: slave},
+            stdout=slave if terminal_stream == "stdout" else None,
+            stderr=slave if terminal_stream == "stderr" else None,
             wait=False,
             start_new_session=True,
         )
@@ -104,7 +105,7 @@ def test_add_stdin_import_formats_preserve_metadata_and_crawl_inner_urls(initial
     """`archivebox add < import-file` should normalize rich import formats before crawling URLs."""
     import_files = write_import_format_files(initialized_archive)
     expected_urls = {case["url"] for case in IMPORT_FORMAT_EXPECTATIONS.values()}
-    env = cli_env(**IMPORT_FORMAT_ENV)
+    env = cli_env(overrides=IMPORT_FORMAT_ENV)
 
     for import_path in import_files.values():
         source_text = import_path.read_text(encoding="utf-8")
@@ -248,6 +249,7 @@ def test_add_title_hook_env_gets_canonical_runtime_config_without_archivebox_sel
             result.terminate()
             result.wait(timeout=10)
     assert result.returncode == 0, result.stderr or result.stdout
+    assert isinstance(result.stdout, str) and isinstance(result.stderr, str)
     assert "Crawl.save() outside runner process" not in result.stdout + result.stderr
 
     with use_archivebox_db(initialized_archive):
@@ -469,6 +471,7 @@ def test_cli_recursive_crawl_processes_discovered_html_urls(initialized_archive,
             .values_list("snapshot__url", "plugin", "status", "output_files"),
         )
 
+    assert crawl is not None
     assert crawl[0] == 2
     assert crawl[1] == "recursive-flow"
     crawl_config = crawl[2] or {}

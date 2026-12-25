@@ -1,3 +1,4 @@
+from django.contrib.sessions.backends.db import SessionStore
 import pytest
 import subprocess
 from datetime import datetime, timezone as dt_timezone
@@ -130,8 +131,8 @@ def _create_iface(machine):
 
 def _admin_post_request(path):
     request = RequestFactory().post(path)
-    request.session = {}
-    request._messages = FallbackStorage(request)
+    request.session = SessionStore()
+    setattr(request, "_messages", FallbackStorage(request))
     return request
 
 
@@ -139,7 +140,7 @@ def _admin_get_request(path="/"):
     from archivebox.config.common import get_config
 
     request = RequestFactory().get(path, HTTP_HOST="admin.archivebox.localhost:5797")
-    request.archivebox_config = get_config()
+    setattr(request, "archivebox_config", get_config())
     return request
 
 
@@ -323,7 +324,7 @@ def test_snapshot_file_icons_link_to_migrated_root_outputs_and_show_all_plugins(
     assert result_admin.get_output_files_url(root_result) == build_snapshot_files_url(
         str(snapshot.id),
         request=admin.request,
-        config=admin.request.archivebox_config,
+        config=getattr(admin.request, "archivebox_config"),
     )
     assert result_admin.get_output_zip_url(root_result).endswith("/?files=1&download=zip")
     file_icons = str(admin.files(snapshot))
@@ -368,6 +369,7 @@ def test_snapshot_file_icons_link_to_migrated_root_outputs_and_show_all_plugins(
         page.keyboard.press("Tab")
         expect(member).to_be_focused()
         cover.click()
+        assert output_url is not None
         expect(page).to_have_url(output_url)
         expect(page.locator('.selected-card[data-plugin-name="singlefile"]')).to_be_visible()
         browser.close()
@@ -390,7 +392,7 @@ def test_snapshot_file_icons_link_to_migrated_root_outputs_and_show_all_plugins(
         str(snapshot.id),
         "screenshot",
         request=admin.request,
-        config=admin.request.archivebox_config,
+        config=getattr(admin.request, "archivebox_config"),
     )
     ArchiveResult.objects.create(
         snapshot=snapshot,
@@ -506,7 +508,7 @@ def test_archiveresult_admin_summary_and_view_link_are_result_scoped(real_hook_r
         snapshot.archive_path_from_db,
         output_path=result.embed_path(),
         request=admin.request,
-        config=admin.request.archivebox_config,
+        config=getattr(admin.request, "archivebox_config"),
     )
     assert admin.get_output_view_url(result) == expected_view_url
     assert admin.get_output_view_url(no_file_result).endswith("#title")

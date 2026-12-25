@@ -1,5 +1,5 @@
+from archivebox.tests import user_manager
 import pytest
-from django.contrib.auth import get_user_model
 from django.db import connection, models
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
@@ -17,6 +17,7 @@ def tag_membership_schema(request):
         yield
         return
     original = SnapshotTag._meta.get_field("tag")
+    assert isinstance(original, models.ForeignKey)
     legacy = models.CharField(max_length=32, db_column="tag_id", db_index=True)
     legacy.set_attributes_from_name("tag")
     with connection.schema_editor() as editor:
@@ -127,7 +128,7 @@ def test_tag_search_api_default_includes_empty_tags_and_counts_linked_snapshots(
 def test_tag_search_api_respects_sort_and_filters(client, api_token, admin_user, crawl, tagged_data):
     from datetime import datetime
 
-    other_user = get_user_model().objects.create_user(
+    other_user = user_manager().create_user(
         username="tagother",
         email="tagother@test.com",
         password="unused",

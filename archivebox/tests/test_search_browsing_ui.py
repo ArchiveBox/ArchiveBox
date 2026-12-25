@@ -50,6 +50,7 @@ def test_completed_search_browsing(live_server, admin_user, crawl, browser_runti
         selected = "private" if current != "private" else "unlisted"
         action_url = permissions.get_attribute("data-permissions-url")
         permissions.locator(".snapshot-permissions-button").click()
+        assert current is not None
         expect(permissions.get_by_role("menuitemradio", name=current.title())).to_have_attribute("aria-checked", "true")
         with page.expect_response(
             lambda response: urlsplit(response.url).path == action_url and response.request.method == "POST",

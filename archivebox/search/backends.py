@@ -28,16 +28,17 @@ def iter_backend_content_ids(command, query, *, environ, timeout, stop_event=Non
             first_trace = progress.first_result_trace if progress else None
             options = {"environ": environ, "timeout": timeout}
             native_pages = pages
-            if first_trace is not None and (observed := getattr(app, "search_word_pages_with_availability", None)):
+            if progress is not None and first_trace is not None and (observed := getattr(app, "search_word_pages_with_availability", None)):
                 native_pages = observed
-                options["observe"] = lambda connected: progress.mark_first_result(
+                mark = progress.mark_first_result
+                options["observe"] = lambda connected: mark(
                     "native_handshake" if connected else "native_unavailable",
                 )
             with closing(native_pages(query, **options)) as results:
                 while not stop_event.is_set():
                     if time.monotonic() >= deadline:
                         raise TimeoutError(f"{command.plugin_name} search exceeded {timeout}s")
-                    if first_trace is None:
+                    if first_trace is None or progress is None:
                         page = next(results, None)
                     else:
                         progress.mark_first_result("native_page_started")

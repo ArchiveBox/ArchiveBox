@@ -85,6 +85,7 @@ def test_add_interrupts_background_only_capture(initialized_archive, choice):
         elif choice != "noninteractive":
             read_until(lambda: b"Choice [skip]:" in output, timeout=20)
             read_until(lambda: not termios.tcgetattr(slave)[3] & termios.ICANON)
+            assert hook is not None
             assert not psutil.pid_exists(hook.pid)
             if choice == "retry":
                 os.write(master, b"r")
@@ -98,6 +99,7 @@ def test_add_interrupts_background_only_capture(initialized_archive, choice):
         read_until(lambda: result.poll() is not None, timeout=30)
         assert result.returncode == (0 if choice == "skip" else 130), output.decode(errors="replace")
         assert not [child.pid for child in children if child.is_running() and child.status() != psutil.STATUS_ZOMBIE]
+        assert hook is not None
         assert not psutil.pid_exists(hook.pid)
         assert b"Traceback" not in output
         if choice == "noninteractive":
@@ -267,7 +269,7 @@ def test_add_rejects_file_path_and_shell_injection_payloads(initialized_archive)
     """CLI add must not turn user-supplied local paths or shell payloads into snapshots."""
     safe_url = "https://example.com/?archivebox-cli-security=1"
     inputs, canary = malicious_add_inputs(initialized_archive, safe_url=safe_url)
-    env = cli_env(**IMPORT_FORMAT_ENV)
+    env = cli_env(overrides=IMPORT_FORMAT_ENV)
 
     result = run_archivebox_cmd(
         ["add", "--bg", "--depth=0", "--tag=cli-security"],
@@ -301,7 +303,7 @@ def test_run_rejects_depth_two_file_url_snapshot_injected_directly_with_db_updat
     local_source = initialized_archive / "not_owned_by_depth_two_snapshot.txt"
     local_source.write_text(f"{secret_url}\n", encoding="utf-8")
     file_url = local_source.resolve().as_uri()
-    env = cli_env(**{**IMPORT_FORMAT_ENV, "PLUGINS": "parse_txt_urls", "SAVE_HEADERS": "False", "SAVE_WGET": "False"})
+    env = cli_env(overrides={**IMPORT_FORMAT_ENV, "PLUGINS": "parse_txt_urls", "SAVE_HEADERS": "False", "SAVE_WGET": "False"})
 
     with use_archivebox_db(initialized_archive):
         crawl = Crawl.objects.create(

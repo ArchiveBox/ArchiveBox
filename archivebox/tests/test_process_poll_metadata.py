@@ -1,5 +1,6 @@
 """Exit polling must not restore stale foreign keys from a loaded row."""
 
+from archivebox.tests import require
 import subprocess
 import sys
 from datetime import datetime, timedelta
@@ -83,13 +84,13 @@ def test_wait_handles_child_reaped_during_identity_lookup(tmp_path, lookup):
             if (
                 event == "call"
                 and frame.f_code is identity_lookup
-                and frame.f_back.f_code is Process.proc.fget.__code__
+                and frame.f_back.f_code is require(Process.proc.fget).__code__
                 and frame.f_locals["self"].pid == child.pid
                 and not reaped
             ):
                 # Reap after psutil identifies the PID so the subsequent
                 # real lookup sees that the child is already gone.
-                child.stdin.close()
+                require(child.stdin).close()
                 assert child.wait(timeout=5) == 0
                 reaped = True
 

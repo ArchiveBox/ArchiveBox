@@ -2,6 +2,10 @@
 # Reserve CPU for real Supervisor and Uvicorn startup on the test runner.
 """Directory ZIPs release their real file handles when HTTP clients leave."""
 
+from collections.abc import Generator
+from archivebox.tests import streaming_content, async_streaming_content
+from typing import cast
+from django.http import StreamingHttpResponse
 import hashlib
 import os
 import time
@@ -82,6 +86,7 @@ def test_uvicorn_zip_has_bounded_memory_and_releases_source_file(archivebox_daem
                 health = client.get(f"http://127.0.0.1:{server.port}/health/", timeout=5)
                 assert health.status_code == 200
                 assert health.content == b"OK"
+            assert isinstance(chunks, Generator)
             chunks.close()
             deadline = time.monotonic() + 5
             while str(payload) in {entry.path for entry in uvicorn.open_files()}:
@@ -100,6 +105,7 @@ def test_uvicorn_zip_has_bounded_memory_and_releases_source_file(archivebox_daem
             assert archive.namelist() == ["staticfile/payload.bin"]
             assert archive.getinfo("staticfile/payload.bin").file_size == payload.stat().st_size
             with archive.open("staticfile/payload.bin") as source:
+                assert isinstance(source, zipfile.ZipExtFile)
                 assert hashlib.file_digest(source, "sha256").digest() == digest.digest()
             assert archive.testzip() is None
         print(f"ZIP payload={payload.stat().st_size} bytes; peak worker RSS growth={peak_growth} bytes")
@@ -114,7 +120,7 @@ def test_directory_zip_does_not_start_work_before_body_consumption(tmp_path: Pat
     (root / "payload.bin").write_bytes(os.urandom(2 * 1024 * 1024))
     request = RequestFactory().get("/?download=zip")
     if use_async_stream:
-        request.scope = {"type": "http"}
+        setattr(request, "scope", {"type": "http"})
     before = set(threading.enumerate())
     response = serve_static_with_byterange_support(request, "", document_root=root, show_indexes=True)
     try:
@@ -143,18 +149,18 @@ def test_directory_zip_close_stops_producer(tmp_path: Path, use_async_stream: bo
     (root / "payload.bin").write_bytes(os.urandom(2 * 1024 * 1024))
     request = RequestFactory().get("/?download=zip")
     if use_async_stream:
-        request.scope = {"type": "http"}
+        setattr(request, "scope", {"type": "http"})
     before = set(threading.enumerate())
     response = serve_static_with_byterange_support(request, "", document_root=root, show_indexes=True)
     producers = [thread for thread in threading.enumerate() if thread not in before and thread.name.startswith("zip-stream-")]
     assert not producers
-    assert response.is_async is use_async_stream
+    assert cast(StreamingHttpResponse, response).is_async is use_async_stream
     try:
         if read_first_chunk:
             if use_async_stream:
 
                 async def read_and_close():
-                    iterator = aiter(response.streaming_content)
+                    iterator = async_streaming_content(response)
                     assert (await anext(iterator)).startswith(b"PK")
                     producers.extend(
                         thread for thread in threading.enumerate() if thread not in before and thread.name.startswith("zip-stream-")
@@ -164,7 +170,7 @@ def test_directory_zip_close_stops_producer(tmp_path: Path, use_async_stream: bo
 
                 asyncio.run(read_and_close())
             else:
-                assert next(iter(response.streaming_content)).startswith(b"PK")
+                assert next(iter(streaming_content(response))).startswith(b"PK")
                 producers.extend(
                     thread for thread in threading.enumerate() if thread not in before and thread.name.startswith("zip-stream-")
                 )
@@ -189,17 +195,17 @@ def test_directory_zip_complete_stream_preserves_bytes(tmp_path: Path, use_async
     (root / "payload.bin").write_bytes(content)
     request = RequestFactory().get("/?download=zip")
     if use_async_stream:
-        request.scope = {"type": "http"}
+        setattr(request, "scope", {"type": "http"})
     response = serve_static_with_byterange_support(request, "", document_root=root, show_indexes=True)
     try:
         if use_async_stream:
 
             async def collect():
-                return b"".join([chunk async for chunk in response.streaming_content])
+                return b"".join([chunk async for chunk in async_streaming_content(response)])
 
             body = asyncio.run(collect())
         else:
-            body = b"".join(response.streaming_content)
+            body = b"".join(streaming_content(response))
         with zipfile.ZipFile(io.BytesIO(body)) as archive:
             assert archive.namelist() == ["complete-export/payload.bin"]
             assert archive.read("complete-export/payload.bin") == content
@@ -219,7 +225,7 @@ def test_disconnected_zip_stops_walking_empty_directories(tmp_path):
     for index in range(32):
         (root / str(index)).mkdir()
     request = RequestFactory().get("/?download=zip")
-    request.scope = {"type": "http"}
+    setattr(request, "scope", {"type": "http"})
     response = serve_static_with_byterange_support(request, "", document_root=root, show_indexes=True)
 
     async def run():
@@ -237,8 +243,8 @@ def test_disconnected_zip_stops_walking_empty_directories(tmp_path):
 
         previous = threading.getprofile()
         threading.setprofile(observe)
-        chunks = aiter(response.streaming_content)
-        reading = asyncio.create_task(anext(chunks))
+        chunks = async_streaming_content(response)
+        reading = asyncio.ensure_future(anext(chunks))
         try:
             await asyncio.wait_for(walking.wait(), timeout=5)
             response.close()
@@ -274,10 +280,11 @@ def test_waiting_directory_zip_does_not_block_raw_file_reads(tmp_path: Path, clo
     factory = RequestFactory()
     zip_request = factory.get("/?download=zip")
     raw_request = factory.get("/payload.bin?raw=1")
-    zip_request.scope = raw_request.scope = {"type": "http"}
+    setattr(zip_request, "scope", {"type": "http"})
+    setattr(raw_request, "scope", {"type": "http"})
     archive = serve_static_with_byterange_support(zip_request, "", document_root=root, show_indexes=True)
     raw = serve_static_with_byterange_support(raw_request, "payload.bin", document_root=root, show_indexes=True)
-    assert archive.is_async and raw.is_async
+    assert cast(StreamingHttpResponse, archive).is_async and cast(StreamingHttpResponse, raw).is_async
 
     async def run():
         loop = asyncio.get_running_loop()
@@ -290,11 +297,11 @@ def test_waiting_directory_zip_does_not_block_raw_file_reads(tmp_path: Path, clo
                 loop.call_soon_threadsafe(producer_started.set)
                 finish_write.wait(timeout=10)
 
-        zip_chunks = aiter(archive.streaming_content)
-        raw_chunks = aiter(raw.streaming_content)
+        zip_chunks = async_streaming_content(archive)
+        raw_chunks = async_streaming_content(raw)
         previous = threading.getprofile()
         threading.setprofile(delay_zip_io)
-        chunk = asyncio.create_task(anext(zip_chunks))
+        chunk = asyncio.ensure_future(anext(zip_chunks))
         raw_chunk = None
         closed_waiter = False
         try:
@@ -302,7 +309,7 @@ def test_waiting_directory_zip_does_not_block_raw_file_reads(tmp_path: Path, clo
             # different real file must not have to wait for its executor slot.
             await asyncio.wait_for(producer_started.wait(), timeout=5)
             assert not chunk.done()
-            raw_chunk = asyncio.create_task(anext(raw_chunks))
+            raw_chunk = asyncio.ensure_future(anext(raw_chunks))
             done, _ = await asyncio.wait({raw_chunk}, timeout=1)
             assert raw_chunk in done, "Waiting for ZIP bytes occupied the only file-read executor thread"
             assert raw_chunk.result() == payload

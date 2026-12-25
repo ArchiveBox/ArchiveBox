@@ -23,16 +23,16 @@ def test_login_csrf_failure_refreshes_form(failure, admin_user):
         data["csrfmiddlewaretoken"] = token
     response = client.post(path, data)
     assert response.status_code == 302
-    assert response.url == path
+    assert response["Location"] == path
     assert "no-store" in response["Cache-Control"]
     assert "_auth_user_id" not in client.session
-    response = client.get(response.url)
+    response = client.get(response["Location"])
     assert response.status_code == 200
     assert b'id="login-form"' in response.content
     data["csrfmiddlewaretoken"] = client.cookies[settings.CSRF_COOKIE_NAME].value
     response = client.post(path, data)
     assert response.status_code == 302
-    assert response.url == "/admin/auth/user/"
+    assert response["Location"] == "/admin/auth/user/"
     assert client.session["_auth_user_id"] == str(admin_user.pk)
 
 
@@ -49,8 +49,8 @@ def test_first_admin_csrf_failure_refreshes_setup_without_creating_user():
 
     client = Client(enforce_csrf_checks=True, HTTP_HOST=ADMIN_TEST_HOST)
     response = client.post("/admin/login/", {"username": "bootstrap", "next": "https://attacker.invalid/"})
-    assert response.status_code == 302 and response.url == "/admin/login/"
-    response = client.get(response.url)
+    assert response.status_code == 302 and response["Location"] == "/admin/login/"
+    response = client.get(response["Location"])
     assert response.status_code == 200 and b'id="first-admin-form"' in response.content
     assert settings.CSRF_COOKIE_NAME in client.cookies
     assert not get_user_model().objects.filter(username="bootstrap").exists()

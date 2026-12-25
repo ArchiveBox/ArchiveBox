@@ -1,5 +1,6 @@
 # ci-workers: 2
 # Reserve CPU for real Supervisor and Uvicorn startup on the test runner.
+from archivebox.tests import require
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
@@ -316,7 +317,7 @@ def test_capture_representations_link_original_canonical(client, captures, dated
     assert links["timemap"] == capture_url(snapshot) + "?format=link"
     assert urlsplit(links["timegate"]).path == "/archive/" + quote(snapshot.url, safe=":/")
     if dated and representation != "redirect":
-        assert response["Memento-Datetime"] == http_date(snapshot.downloaded_at.timestamp())
+        assert response["Memento-Datetime"] == http_date(require(snapshot.downloaded_at).timestamp())
     else:
         assert "Memento-Datetime" not in response
     response.close()
@@ -622,7 +623,10 @@ def test_timegate_bounded_projection_preserves_ties_and_permissions(admin_user, 
     for seconds in [None, -10, 0, 5, 10, 15, 25, 35]:
         user = request.user
         headers = {} if seconds is None else {"HTTP_ACCEPT_DATETIME": http_date((dt + timedelta(seconds=seconds)).timestamp())}
-        request = RequestFactory().get("/archive/" + url, **headers)
+        request = RequestFactory().get(
+            "/archive/" + url,
+            headers={key.removeprefix("HTTP_").replace("_", "-"): value for key, value in headers.items()},
+        )
         request.user = user
         expected = visible[-1] if seconds is None else min(visible, key=lambda x: abs((x.downloaded_at - dt).total_seconds() - seconds))
         with CaptureQueriesContext(connection) as queries:

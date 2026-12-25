@@ -76,6 +76,7 @@ if TYPE_CHECKING:
 
 
 class ShareInvitation(models.Model):
+    snapshot_id: uuid.UUID | None
     # Pending email invitations must be revocable before an account exists.
     # Only accepting the invitation creates a normal, individual Viewer grant.
     email = models.EmailField()
@@ -166,12 +167,25 @@ class FolderQuerySet(models.QuerySet):
             return super().update(**kwargs)
 
 
+if TYPE_CHECKING:
+    # as_manager() copies these queryset methods onto the manager at runtime.
+    class FolderManager(models.Manager["Folder"]):
+        def matching_name(self, term: str) -> FolderQuerySet: ...
+        def destinations(self) -> FolderQuerySet: ...
+
+
 class Folder(models.Model):
     """A virtual collection; organizing captures never moves their archived files."""
 
-    objects = FolderQuerySet.as_manager()
+    if TYPE_CHECKING:
+        objects: FolderManager
+    else:
+        objects = FolderQuerySet.as_manager()
+    snapshots: "RelatedManager[Snapshot]"
+    path_label: str
     parent_id: uuid.UUID | None
     created_by_id: int | None
+    owner_id: int | None
     children: "RelatedManager[Folder]"
     importer_sources: "RelatedManager[ImporterSource]"
     emoji: str = "📁"
@@ -536,6 +550,7 @@ class TagQuerySet(PagedQuerySet):
 
 
 class Tag(ModelWithUUID):
+    num_snapshots: int
     emoji: str = "🏷️"
     objects = TagQuerySet.as_manager()
     # Keep AutoField for compatibility with main branch migrations
@@ -644,6 +659,7 @@ class Tag(ModelWithUUID):
 
 
 class SnapshotTag(models.Model):
+    tag_id: int
     id = models.AutoField(primary_key=True)
     snapshot = models.ForeignKey("Snapshot", db_column="snapshot_id", on_delete=models.CASCADE, to_field="id")
     tag = models.ForeignKey(Tag, db_column="tag_id", on_delete=models.CASCADE, to_field="id")
@@ -1425,6 +1441,18 @@ class SnapshotQuerySet(PagedQuerySet):
 
 class SnapshotManager(models.Manager.from_queryset(SnapshotQuerySet)):  # ty: ignore[unsupported-base]
     """Manager for Snapshot model - uses SnapshotQuerySet for chainable methods"""
+
+    if TYPE_CHECKING:
+        # Django forwards the public SnapshotQuerySet methods to this manager.
+        def in_folder(self, folder_id, *, folders=None) -> SnapshotQuerySet: ...
+        def filter_by_domain(self, pattern: str) -> SnapshotQuerySet: ...
+        def filter_by_patterns(self, patterns: list[str], filter_type: str = "exact") -> SnapshotQuerySet: ...
+        def domain_children_page(self, parent, *, sort="domain", cursor=None, limit=50) -> tuple: ...
+        def domain_rule_q(self, lookup, value) -> Q: ...
+        def domain_q(self, pattern: str) -> Q: ...
+        def domain_summary(self, *, domain_scope=None) -> list[dict]: ...
+        def filter(self, *args, **kwargs) -> SnapshotQuerySet: ...
+        def all(self) -> SnapshotQuerySet: ...
 
     def get_queryset(self) -> SnapshotQuerySet:
         # Don't prefetch by default - it causes "too many open files" during bulk operations

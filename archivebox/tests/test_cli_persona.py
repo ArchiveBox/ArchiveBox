@@ -159,6 +159,7 @@ def test_persona_open_background_returns_ready_and_reuses_browser(initialized_ar
     finally:
         browser.terminate()
         browser.wait(timeout=15)
+        assert owner is not None
         owner.wait(timeout=15)
 
 

@@ -41,7 +41,7 @@ def replay_scope(snapshot):
     }
 
 
-async def exchange(observer, scope, body_delay=0):
+async def exchange(observer, scope, body_delay: float = 0):
     client = ApplicationCommunicator(observer, scope)
     assert not client.future.done()
     if body_delay:

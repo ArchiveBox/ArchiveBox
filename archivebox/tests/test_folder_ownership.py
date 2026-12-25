@@ -1,3 +1,4 @@
+from archivebox.tests import user_manager
 import pytest
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
@@ -10,7 +11,7 @@ HOST = {"HTTP_HOST": ADMIN_TEST_HOST}
 
 
 def test_inline_folder_records_creator_and_preserves_it_on_edit(admin_client, admin_user):
-    other = get_user_model().objects.create_user(username="other-folder-owner")
+    other = user_manager().create_user(username="other-folder-owner")
     response = admin_client.post("/admin/core/folder/save/", {"name": "Reading", "created_by": other.pk}, **HOST)
     assert response.status_code == 200, response.content
     folder = Folder.objects.get(pk=response.json()["id"])
@@ -37,7 +38,7 @@ def test_share_defaults_to_creator_or_system_and_preserves_transfers(admin_clien
     endpoint = f"/admin/core/folder/{folder.pk}/set-permissions/"
     assert admin_client.get(endpoint, **HOST).json()["owner"] == str(system.pk)
     assert admin_client.post(endpoint, {"recipient": system.pk, "access": "read"}, **HOST).status_code == 400
-    creator = get_user_model().objects.create_user(username="librarian", is_staff=True)
+    creator = user_manager().create_user(username="librarian", is_staff=True)
     folder.created_by = creator
     folder.save()
     assert admin_client.get(endpoint, **HOST).json()["owner"] == str(creator.pk)

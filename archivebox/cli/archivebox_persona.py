@@ -318,6 +318,7 @@ def update_personas(name: str | None = None) -> int:
             if persona_id:
                 persona = Persona.objects.get(id=persona_id)
             else:
+                assert old_name is not None
                 persona = Persona.find_named(old_name)
                 if persona is None:
                     raise Persona.DoesNotExist

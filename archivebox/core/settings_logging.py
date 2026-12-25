@@ -35,7 +35,7 @@ class NoisyRequestsFilter(logging.Filter):
             # Apply the existing secret redaction and quiet-route policy to
             # Uvicorn's structured access records before any handler emits them.
             client, method, path, version, status = record.args
-            path = SENSITIVE_QUERY_PARAM_RE.sub(r"\1[REDACTED]", path)
+            path = SENSITIVE_QUERY_PARAM_RE.sub(r"\1[REDACTED]", str(path))
             record.args = (client, method, path, version, status)
             logline = f'"{method} {path} HTTP/{version}" {status} 0'
         else:

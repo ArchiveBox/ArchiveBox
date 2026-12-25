@@ -1,5 +1,6 @@
 """Short-lived, visibility-scoped counts for Library sidebar ordering."""
 
+from collections.abc import Iterable, Callable
 from datetime import datetime, timezone
 from heapq import nsmallest
 from hashlib import sha256
@@ -39,7 +40,7 @@ def _sort_value(sort, metric):
     return -metric.timestamp() if metric is not None else 1e20
 
 
-def _rank(entries, order, cursor, limit):
+def _rank[T](entries: Iterable[T], order: Callable[[T], tuple], cursor, limit):
     if cursor is not None:
         boundary = tuple(cursor)
         entries = (entry for entry in entries if order(entry) > boundary)

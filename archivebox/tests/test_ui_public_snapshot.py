@@ -1,5 +1,6 @@
 """Public snapshot UI tests."""
 
+from archivebox.tests import profile_stats, require, user_manager
 import json
 import re
 from urllib.parse import parse_qs, urlsplit
@@ -384,7 +385,6 @@ class TestPublicIndex:
     @override_settings(PUBLIC_INDEX=True)
     def test_public_rows_share_plugin_icon_metadata(self, client, crawl):
         import cProfile
-        import pstats
 
         from archivebox.core.models import Snapshot
         from archivebox.tests.test_snapshot_output_stacks import save_output
@@ -402,7 +402,7 @@ class TestPublicIndex:
                 assert f"/{snapshot.archive_path_from_db}#{plugin}".encode() in response.content
         lookups = sum(
             values[1]
-            for (source, _line, function), values in pstats.Stats(profile).stats.items()
+            for (source, _line, function), values in profile_stats(profile).items()
             if source.endswith("plugins/output_groups.py") and function == "plugin_icon_is_hidden"
         )
         assert lookups == 3, "A page should resolve each plugin's icon metadata only once"
@@ -1050,11 +1050,11 @@ class TestPublicIndex:
                 payload = json.loads(b64_decode(credential.rsplit(":", 2)[0].encode()))
                 assert "session_key" not in payload, "Replay credential exposes the admin session key"
                 assert "auth_hash" not in payload, "Replay credential exposes the admin authentication hash"
-                assert admin_session_key not in json.dumps(payload)
+                assert admin_session_key is not None and admin_session_key not in json.dumps(payload)
 
             # A stolen replay reference must not become an admin session, even
             # if an attacker puts it under the real Django session cookie name.
-            replay_payload = json.loads(b64_decode(replay_cookies[0].value.rsplit(":", 2)[0].encode()))
+            replay_payload = json.loads(b64_decode(require(replay_cookies[0].value).rsplit(":", 2)[0].encode()))
             admin_cookie = next(cookie for cookie in session.cookies if cookie.name.startswith("archivebox_sessionid_"))
             attacker = localhost_session()
             attacker.cookies.set(admin_cookie.name, replay_payload["replay_session"], domain=admin_cookie.domain, path="/")
@@ -1181,7 +1181,7 @@ class TestPublicIndex:
                         from archivebox.crawls.models import Crawl
                         from archivebox.misc.db import sqlite_immediate_transaction_mode
 
-                        owner = get_user_model().objects.create_user(username="retained-snapshot-owner")
+                        owner = user_manager().create_user(username="retained-snapshot-owner")
                         Crawl.objects.filter(created_by=admin).update(created_by=owner)
                         with sqlite_immediate_transaction_mode(router.db_for_write(type(admin), instance=admin)):
                             admin.delete()
@@ -1194,7 +1194,7 @@ class TestPublicIndex:
                     else:
                         key = next(cookie.value for cookie in session.cookies if cookie.name.startswith("archivebox_sessionid_"))
                         if revocation == "replay_expired":
-                            payload = json.loads(b64_decode(_replay_cookies(session)[0].value.rsplit(":", 2)[0].encode()))
+                            payload = json.loads(b64_decode(require(_replay_cookies(session)[0].value).rsplit(":", 2)[0].encode()))
                             key = payload["replay_session"]
                         Session.objects.filter(session_key=key).update(expire_date=timezone.now() - timedelta(seconds=1))
 
@@ -1311,7 +1311,7 @@ def test_public_web_routing_and_auth_cookie_behavior_over_real_server_in_all_sec
             assert admin_login.status_code == 200, admin_login.text[:500]
             session = _login_admin_session_over_http(port, admin_host)
             assert any(cookie.name.startswith("archivebox_sessionid_") for cookie in session.cookies)
-            for cookie in list(session.cookies):
+            for cookie in list(iter(session.cookies)):
                 if cookie.name == ADMIN_LOGIN_HINT_COOKIE:
                     session.cookies.clear(domain=cookie.domain, path=cookie.path, name=cookie.name)
 

@@ -1,6 +1,7 @@
 # ruff: noqa: F811 - pytest injects the imported shared capture fixture by name.
 """Portable site exports from real captured pages through the native command."""
 
+from archivebox.tests import require, user_manager
 import json
 
 import pytest
@@ -244,9 +245,8 @@ def test_wacz_export_fills_limit_across_accessible_owners(saved_site, admin_user
     small = (fixtures / "memento/iframetest.wacz").read_bytes()
     large = (fixtures / "responsive-images/google-drive.wacz").read_bytes()
     assert len(large) > 2 * len(small) + 4096
-    from django.contrib.auth import get_user_model
 
-    owner = get_user_model().objects.create_user(username="recording-owner")
+    owner = user_manager().create_user(username="recording-owner")
     crawl = saved_site[0][0].crawl
     crawl.created_by = owner
     crawl.save(update_fields=["created_by"])
@@ -655,7 +655,7 @@ def test_domain_metadata_export_uses_shared_native_selection(admin_client, saved
     body = response.getvalue()
     if format == "rss":
         urls = [
-            item.findtext("description").splitlines()[0].removeprefix("Original URL: ")
+            require(item.findtext("description")).splitlines()[0].removeprefix("Original URL: ")
             for item in ElementTree.fromstring(body).findall("channel/item")
         ]
     elif format == "csv":
@@ -871,7 +871,7 @@ def test_snapshot_export_formats_share_query_and_sort(admin_client, saved_site, 
     rss_response = admin_client.get(links["rss"], HTTP_HOST=ADMIN_TEST_HOST)
     assert rss_response.status_code == 200
     rss_items = ElementTree.fromstring(rss_response.getvalue()).findall("./channel/item")
-    assert [item.findtext("description").splitlines()[0].removeprefix("Original URL: ") for item in rss_items] == expected
+    assert [require(item.findtext("description")).splitlines()[0].removeprefix("Original URL: ") for item in rss_items] == expected
     assert admin_client.get(links["html_zip"], HTTP_HOST=ADMIN_TEST_HOST).json()["count"] == len(expected)
     destination = tmp_path / "snapshot-export"
     call_command("site_export", query=urlsplit(links["html_zip"]).query, format="html_zip", destination=str(destination))
@@ -901,7 +901,7 @@ def test_archive_parts_preserve_selection_and_finished_downloads(export_replay_b
     queryset = Snapshot.objects.filter(pk__in=[snapshot.pk for snapshot, _, _ in saved_site]).order_by("created_at", "pk")
     # Measure a real single-page export to use the same code with a small budget.
     single = tmp_path / "single"
-    export_snapshot_part(queryset.filter(pk=queryset.first().pk), destination=single, format=format, max_bytes=1024**3)
+    export_snapshot_part(queryset.filter(pk=require(queryset.first()).pk), destination=single, format=format, max_bytes=1024**3)
     limit = (single / ("site.wacz" if format == "wacz" else "site.zip")).stat().st_size * 2 + 1024
     if format == "html_zip":
         # The static writer budgets uncompressed files, including replay copies.
@@ -938,7 +938,7 @@ def test_archive_parts_preserve_selection_and_finished_downloads(export_replay_b
         if number == 1:
             with pytest.raises(ValueError, match="remaining selection changed"):
                 export_snapshot_part(
-                    queryset.exclude(pk=queryset.last().pk),
+                    queryset.exclude(pk=require(queryset.last()).pk),
                     destination=tmp_path / "changed-selection",
                     format=format,
                     max_bytes=limit,

@@ -445,7 +445,9 @@ def snapshot_search_stream_response(
         except (ValueError, ValidationError) as err:
             return HttpResponseBadRequest(str(err), content_type="text/plain")
         page_query = search.sql_queryset(
-            ranked=not base_queryset.query.order_by if not ordered_page else "o" not in QueryDict(urlsplit(list_request[1]).query),
+            ranked=not base_queryset.query.order_by
+            if not ordered_page or not list_request
+            else "o" not in QueryDict(urlsplit(list_request[1]).query),
         )
         if page_query is None:
             ranked_query = search.sql_queryset(ranked=True, settled=True)
@@ -460,7 +462,7 @@ def snapshot_search_stream_response(
         page_query = base_queryset.filter(url_search_q(query.strip()))
 
     if page_query is not None:
-        if not ordered_page:
+        if not ordered_page or not list_request:
             return HttpResponse(status=204)
         request, list_url = list_request
         page_token = uuid4().hex
@@ -475,7 +477,7 @@ def snapshot_search_stream_response(
     generation = uuid4().hex
 
     stream_fragments = bool(list_request and list_request[0].headers.get("X-ArchiveBox-Search-Fragments") == "1")
-    preview_only = bool(ordered_page and list_request[0].headers.get("X-ArchiveBox-Search-First-Row") == "1")
+    preview_only = bool(ordered_page and list_request and list_request[0].headers.get("X-ArchiveBox-Search-First-Row") == "1")
     requested_sort = bool(list_request and "o" in QueryDict(urlsplit(list_request[1]).query))
     page_size = config.SNAPSHOTS_PER_PAGE
 
@@ -484,6 +486,7 @@ def snapshot_search_stream_response(
         # A second HTTP request would compete with this stream's own slot.
         from django.urls import resolve, reverse
 
+        assert list_request is not None
         request, list_url = list_request
         target = urlsplit(list_url)
         allowed = (reverse("public-index"),) if public else (reverse("admin:core_snapshot_changelist"), reverse("admin:grid"))
@@ -518,8 +521,8 @@ def snapshot_search_stream_response(
                 # permissions as publishing it via a new list request.
                 fragment.__dict__.pop("_cached_user", None)
                 fragment.__dict__.pop("_acached_user", None)
-                SessionMiddleware(lambda request: None).process_request(fragment)
-                AuthenticationMiddleware(lambda request: None).process_request(fragment)
+                SessionMiddleware(lambda request: HttpResponse()).process_request(fragment)
+                AuthenticationMiddleware(lambda request: HttpResponse()).process_request(fragment)
             response = fragment.resolver_match.func(fragment)
             if response.status_code != 200 or not hasattr(response, "render"):
                 return None
@@ -590,7 +593,7 @@ def snapshot_search_stream_response(
 
         def produce():
             iterator = None
-            raw_sqlite = None
+            db = raw_sqlite = None
             try:
                 close_old_connections()
                 db = connections[base_queryset.db]
@@ -679,7 +682,7 @@ def snapshot_search_stream_response(
                         iterator.close()
                     except AttributeError:
                         pass
-                if raw_sqlite is not None and db.connection is raw_sqlite:
+                if raw_sqlite is not None and db is not None and db.connection is raw_sqlite:
                     raw_sqlite.set_progress_handler(None, 0)
                 close_old_connections()
                 emit(None)
@@ -715,7 +718,7 @@ def snapshot_search_stream_response(
                 now = time.monotonic()
                 if now - last_cached_at >= SEARCH_RESULT_CACHE_TTL / 2:
                     await asyncio.to_thread(cache_results, False)
-                fragment_due = False
+                needs_preview = fragment_due = False
                 if stream_fragments:
                     added = len(ids) - fragment_count
                     needs_preview = not fragment_at and bool(ids or indexed_match) and not done
@@ -803,7 +806,7 @@ def snapshot_search_stream_response(
                 progress.print_first_result_trace()
 
     response = StreamingHttpResponse(snapshot_ids(), content_type="text/plain")
-    response._archivebox_defer_stream_end = True
+    setattr(response, "_archivebox_defer_stream_end", True)
     response["X-ArchiveBox-Search-Generation"] = generation
     if page_token:
         response["X-ArchiveBox-Search-Page"] = page_token
@@ -847,7 +850,7 @@ def snapshot_view_scope(request, list_url, *, model_admin=None, ordered=False, i
         view = PublicIndexView()
         view.setup(filtered)
         qs = view.get_queryset().defer(None).select_related(None)
-        return qs.order_by(*view.ordering, "pk") if ordered else qs.order_by()
+        return qs.order_by(*(view.ordering or ()), "pk") if ordered else qs.order_by()
 
     # SnapshotAdmin uses the current request to render columns. A per-request
     # copy keeps simultaneous streams and keystrokes off the shared admin object.

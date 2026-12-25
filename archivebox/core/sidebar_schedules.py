@@ -58,7 +58,7 @@ def _schedule_name(row):
             hostnames[hostname] = None
     label = ",".join(hostnames) or f"Scheduled Crawl {str(row['pk'])[-8:]}"
     frequency = FREQUENCIES.get(normalize_schedule(row["schedule"]), row["schedule"])
-    return f"{label} ({frequency.lower()})"
+    return f"{label} ({frequency.lower()})" if frequency else label
 
 
 def _selection(request, parent):

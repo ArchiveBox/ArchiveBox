@@ -1,6 +1,7 @@
+from django.forms import ModelChoiceField
 import re
 from copy import deepcopy
-from typing import ClassVar
+from typing import ClassVar, cast
 
 from django import forms
 from django.core.validators import RegexValidator
@@ -43,19 +44,19 @@ class ImporterSourceForm(forms.ModelForm):
         self._original_enabled = self.instance.enabled
         self.fields["name"].required = False
         self.fields["name"].initial = self.instance.name or f"{definition.provider} · {definition.title}"
-        self.fields["folder"].queryset = Folder.objects.destinations()
-        self.fields["persona"].queryset = Persona.objects.order_by("name")
+        cast(ModelChoiceField, self.fields["folder"]).queryset = Folder.objects.destinations()
+        cast(ModelChoiceField, self.fields["persona"]).queryset = Persona.objects.order_by("name")
         self.fields["persona"].required = definition.auth == "persona"
         self.fields["persona"].help_text = "Authentication and capture settings from this server persona."
         if definition.settings_fields:
-            self.fields["persona"].widget = ImporterPersonaSelect(choices=self.fields["persona"].choices)
+            self.fields["persona"].widget = ImporterPersonaSelect(choices=getattr(self.fields["persona"], "choices"))
             self.fields["persona"].help_text = "With no Persona selected, this importer uses server defaults."
         self.fields["limit"] = forms.IntegerField(
             min_value=1,
             max_value=500,
             initial=100,
             required=False,
-            help_text=self._meta.help_texts["limit"],
+            help_text=self.Meta.help_texts["limit"],
         )
         self.fields["schedule"].widget.attrs["placeholder"] = "e.g. daily"
         for key, schema in definition.fields.items():
@@ -131,7 +132,8 @@ class ImporterSourceForm(forms.ModelForm):
             raise forms.ValidationError(str(error)) from error
 
     def clean(self):
-        data = super().clean()
+        super().clean()
+        data = self.cleaned_data
         for key, schema in self.definition.fields.items():
             value = data.get(f"setting_{key}")
             if schema.get("format") == "password" and not value and self._original_settings.get(key):
@@ -169,7 +171,7 @@ class ImporterSourceForm(forms.ModelForm):
                 saved = (
                     ImporterSource.objects.filter(pk=source.pk, checkpoint=self._original_checkpoint, enabled=self._original_enabled)
                     .exclude(runs__status__in=ACTIVE_STATUSES)
-                    .update(**{key: getattr(source, key) for key in (*self._meta.fields, "settings", "enabled", "next_run_at")})
+                    .update(**{key: getattr(source, key) for key in (*self.Meta.fields, "settings", "enabled", "next_run_at")})
                 )
                 if not saved:
                     raise ValueError("The importer is active or its progress or schedule changed. Pause it and reload before editing.")

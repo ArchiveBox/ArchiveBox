@@ -386,7 +386,7 @@ class ArchiveResultInline(admin.TabularInline):
     def get_formset(self, request, obj=None, **kwargs):
         formset = super().get_formset(request, obj, **kwargs)
         snapshot = self.get_parent_object_from_request(request)
-        base_fields = formset.form.base_fields
+        base_fields = getattr(formset, "form").base_fields
         snapshot_output_dir = str(snapshot.output_dir) if snapshot else ""
 
         # formset.form.base_fields['id'].widget = formset.form.base_fields['id'].hidden_widget()
@@ -710,7 +710,7 @@ class ArchiveResultAdmin(ScopedAdminMixin, BaseModelAdmin):
                     return redirect(build_snapshot_detail_url(snapshot, request=request) if snapshot else request.path)
             except (ValidationError, ValueError):
                 return redirect(request.path)
-            return delete_selected(self, request, queryset)
+            return delete_selected(self, request, queryset) or redirect(request.path)
         handoff_snapshot = (
             request.GET.get("snapshot") if request.method == "POST" and request.GET.get("action") == "delete_selected" else None
         )
@@ -723,7 +723,7 @@ class ArchiveResultAdmin(ScopedAdminMixin, BaseModelAdmin):
             except (ValidationError, ValueError):
                 handoff_snapshot = None
         saved_list_per_page = self.list_per_page
-        self.list_per_page = request.archivebox_config.SNAPSHOTS_PER_PAGE
+        setattr(self, "list_per_page", request.archivebox_config.SNAPSHOTS_PER_PAGE)
         try:
             response = super().changelist_view(request, extra_context)
             if (
@@ -736,7 +736,7 @@ class ArchiveResultAdmin(ScopedAdminMixin, BaseModelAdmin):
                 return redirect(build_snapshot_detail_url(handoff_snapshot, request=request))
             return response
         finally:
-            self.list_per_page = saved_list_per_page
+            setattr(self, "list_per_page", saved_list_per_page)
 
     def get_queryset(self, request):
         ordering = request.GET.get("o")

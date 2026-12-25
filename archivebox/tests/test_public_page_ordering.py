@@ -48,6 +48,7 @@ def test_public_pages_preserve_timestamp_ties_and_sparse_visibility(client, craw
     expected = sorted(public, key=lambda row: (-row.bookmarked_at.timestamp(), -row.created_at.timestamp(), row.pk))
     found = []
     pages = max(1, (public_count + 4) // 5)
+    response = None
     for page in range(1, pages + 1):
         with CaptureQueriesContext(connection) as queries:
             response = client.get("/public/", {"page": page}, HTTP_HOST=WEB_TEST_HOST)
@@ -59,5 +60,6 @@ def test_public_pages_preserve_timestamp_ties_and_sparse_visibility(client, craw
         assert not any("COUNT(" in query["sql"].upper() and "core_snapshot" in query["sql"] for query in queries)
         found.extend(row.pk for row in rows)
     assert len(found) == len(set(found)) == public_count
+    assert response is not None
     assert response.context["public_snapshot_count"] == public_count
     assert client.get("/public/", {"page": pages + 1}, HTTP_HOST=WEB_TEST_HOST).status_code == 404

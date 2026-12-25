@@ -1,3 +1,4 @@
+from archivebox.tests import require
 import asyncio
 
 import pytest
@@ -26,7 +27,7 @@ def test_wayback_uses_persisted_snapshot_permissions(permissions, wayback_server
         config_overrides={"PERMISSIONS": "public", "ARCHIVEDOTORG_ENABLED": True},
     )
     configs = []
-    runner.bus.on(MachineEvent, lambda event: configs.append(dict(event.config)) if event.config_type == "user" else None)
+    runner.bus.on(MachineEvent, lambda event: configs.append(dict(require(event.config))) if event.config_type == "user" else None)
     asyncio.run(runner.run())
     snapshot.refresh_from_db()
     assert snapshot.permissions == permissions

@@ -185,6 +185,7 @@ def progress_metrics(user, *, crawl_id=None, snapshot_id=None, system_only=False
                 close_old_connections()
                 from archivebox.core.models import ArchiveResult, Snapshot
 
+                throughput = nodes = None
                 if not system_only:
                     from archivebox.plugins.discovery import get_archive_result_names, get_plugin_catalog
 

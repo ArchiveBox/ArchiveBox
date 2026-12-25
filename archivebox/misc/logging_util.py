@@ -227,10 +227,11 @@ def printable_filesize(num_bytes: int | float, decimal_places: int = 1, *, base:
     """Whole B/KB/MB, at most one decimal for GB and above."""
     for unit in ("B", "KB", "MB", "GB", "TB"):
         if abs(num_bytes) < base or unit == "TB":
-            precision = 1 if unit in ("B", "KB", "MB") or decimal_places <= 0 else 10
-            size = floor(num_bytes * precision + 0.5) / precision
-            return f"{size:.1f}".removesuffix(".0") + f" {unit}"
+            break
         num_bytes /= base
+    precision = 1 if unit in ("B", "KB", "MB") or decimal_places <= 0 else 10
+    size = floor(num_bytes * precision + 0.5) / precision
+    return f"{size:.1f}".removesuffix(".0") + f" {unit}"
 
 
 @enforce_types

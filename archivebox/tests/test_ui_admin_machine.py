@@ -1,5 +1,6 @@
 """Machine, binary, and process admin UI tests."""
 
+from sys import executable
 import uuid
 import asyncio
 import os
@@ -82,7 +83,7 @@ def real_projected_hash_result(snapshot, cached_abxpkg_lib_dir):
                         **binary_env,
                         "ABXPKG_LIB_DIR": str(cached_abxpkg_lib_dir),
                         "SNAP_DIR": str(snapshot.output_dir),
-                        "PATH": f"{Path(os.sys.executable).parent}{os.pathsep}{os.environ['PATH']}",
+                        "PATH": f"{Path(executable).parent}{os.pathsep}{os.environ['PATH']}",
                     },
                     output_dir=str(output_dir),
                     timeout=60,
@@ -436,7 +437,7 @@ def test_machine_edit_reserves_sqlite_writer_before_reading(admin_client, admin_
                 and connection.in_atomic_block
             ):
                 if begin is not None:
-                    transaction.on_commit(lambda: lock_times.append(perf_counter() - begin))
+                    transaction.on_commit(lambda start=begin: lock_times.append(perf_counter() - start))
                 # A separate WAL writer must not commit between this request's
                 # first read and first write, or SQLite cannot upgrade its snapshot.
                 try:
@@ -456,7 +457,7 @@ def test_machine_edit_reserves_sqlite_writer_before_reading(admin_client, admin_
             assert not any('FROM "machine_binary"' in query["sql"] for query in queries)
             assert len(lock_times) == 1
             print(f"Machine change SQLite writer held {lock_times[0] * 1000:.1f} ms (display prewarmed: {prewarm_display})")
-            assert connection.transaction_mode == previous_mode
+            assert getattr(connection, "transaction_mode") == previous_mode
             other.execute("UPDATE auth_user SET last_name='competing writer' WHERE id=?", (admin_user.pk,))
         finally:
             other.close()

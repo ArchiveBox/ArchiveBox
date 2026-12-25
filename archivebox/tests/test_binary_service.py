@@ -465,6 +465,7 @@ def test_warm_crawl_reuses_installed_binary(initialized_archive, recursive_test_
     from archivebox.tests.conftest import cli_env
 
     env = cli_env(wget=True, ABXPKG_LIB_DIR=str(hermetic_lib_dir))
+    first_ids = None
     for attempt in range(2):
         result = run_archivebox_cmd(
             ["add", "--no-only-new", "--plugins=wget", recursive_test_site["root_url"]],
@@ -482,4 +483,5 @@ def test_warm_crawl_reuses_installed_binary(initialized_archive, recursive_test_
             if not attempt:
                 first_ids = set(installs.values_list("id", flat=True))
             else:
+                assert first_ids is not None
                 assert set(installs.values_list("id", flat=True)) == first_ids

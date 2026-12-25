@@ -1,5 +1,6 @@
 """Exercise dev reloads against real supervisord workers and CLI ownership."""
 
+from archivebox.tests import require
 import signal
 import re
 import subprocess
@@ -56,11 +57,12 @@ def test_reload_restarts_only_server_runner_once(initialized_archive, recursive_
                 if hook.is_running:
                     process = psutil.Process(hook.pid)
                     ancestors = {parent.pid for parent in process.parents()}
-                    if require_foreground and work == "foreground-run" and add.pid not in ancestors:
+                    if require_foreground and work == "foreground-run" and require(add).pid not in ancestors:
                         continue
                     if require_foreground and work == "foreground-add":
                         # add borrows the server's supervisor; its one-shot
                         # worker is not an OS child of the add CLI parent.
+                        assert add is not None
                         owners = {
                             int(pid)
                             for pid in re.findall(
@@ -82,6 +84,7 @@ def test_reload_restarts_only_server_runner_once(initialized_archive, recursive_
         while time.monotonic() < deadline:
             if predicate():
                 return
+            assert server is not None
             assert server.poll() is None, log_path.read_text()
             time.sleep(0.1)
         raise AssertionError(log_path.read_text()[-16000:])
@@ -174,7 +177,9 @@ def test_reload_restarts_only_server_runner_once(initialized_archive, recursive_
         assert len(runner_pids()) == len(original) + 1, supervisor_log.read_text()
         assert not any(pid_is_alive(int(pid)) for pid in original)
         if work.startswith("foreground-"):
+            assert add is not None
             assert add.poll() is None, (initialized_archive / "reload-add.log").read_text()
+            assert hook is not None
             assert hook.is_running(), "Web reload interrupted the foreground add's hook"
             stop_archivebox_process(add, signal.SIGTERM, timeout=45)
             add = None
@@ -183,8 +188,10 @@ def test_reload_restarts_only_server_runner_once(initialized_archive, recursive_
             wait_until(lambda: not hook.is_running())
             wait_until(lambda: active_navigation(require_foreground=False) is not None)
             resumed = active_navigation(require_foreground=False)
+            assert resumed is not None
             assert {parent.pid for parent in resumed.parents()}.intersection(int(pid) for pid in runner_pids())
         elif work == "server-crawl":
+            assert hook is not None
             assert not hook.is_running(), "Reload left the old runner's hook orphaned"
             wait_until(lambda: active_navigation() is not None)
     finally:

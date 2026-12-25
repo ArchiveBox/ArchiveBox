@@ -23,7 +23,7 @@ def merge_records(crawl):
     return first, second, target, other, snapshots
 
 
-def post_merge(client, tags, name, *, across=False, query=None, confirmed=True, expected_count=None):
+def post_merge(client, tags, name, *, across: bool | str = False, query=None, confirmed=True, expected_count=None):
     path = reverse("admin:core_tag_changelist")
     if query:
         path += f"?q={query}"

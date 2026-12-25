@@ -1,11 +1,11 @@
 __package__ = "archivebox.api"
 
-from typing import Any
+from typing import Any, cast
 from collections.abc import Callable
 import logging
 
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Q, QuerySet
 from django.db.models.signals import pre_delete
 from asgiref.sync import async_to_sync
 from signal_webhooks.handlers import build_client_kwargs_by_hook_id, default_hook_handler, fire_webhooks
@@ -188,8 +188,11 @@ def deliver_webhooks(instance, data, method, *, metadata=None, subscriptions=Non
             else:
                 # Preserve the original payload, HTTP client settings and delivery
                 # status semantics for already configured endpoint-only webhooks.
-                client_kwargs = build_client_kwargs_by_hook_id([subscription])
-                async_to_sync(fire_webhooks)([subscription], data, client_kwargs)
+                # Both upstream handlers only iterate hooks. Keep the selected
+                # instance so the delivery result below observes its updated status.
+                hooks = cast(QuerySet, [subscription])
+                client_kwargs = build_client_kwargs_by_hook_id(hooks)
+                async_to_sync(fire_webhooks)(hooks, data, client_kwargs)
                 success = not subscription.last_failure or bool(
                     subscription.last_success and subscription.last_success > subscription.last_failure,
                 )

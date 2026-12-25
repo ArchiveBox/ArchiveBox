@@ -1,7 +1,7 @@
 """Installed replay viewers attribute originals without changing saved outputs."""
 
+from archivebox.tests import profile_stats, require
 import cProfile
-import pstats
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -61,7 +61,7 @@ def test_replay_metadata_does_not_parse_large_saved_body(head):
         document = add_replay_document_metadata(head + body + "</body></html>", "https://example.org/")
     callbacks = sum(
         values[1]
-        for (source, _line, function), values in pstats.Stats(profile).stats.items()
+        for (source, _line, function), values in profile_stats(profile).items()
         if source.endswith("plugins/discovery.py") and function == "handle_starttag"
     )
     assert callbacks < 300
@@ -114,12 +114,14 @@ def test_custom_wacz_renderer_attributes_original_and_preserves_archive():
     source = Path(__file__).parent / "fixtures/memento/iframetest.wacz"
     saved = source.read_bytes()
     original = "https://example.org/original?one=1&two=2"
-    document, content_type, headers = render_plugin_full_response(
-        source.name,
-        "/archivewebpage/capture.wacz",
-        source_path=source,
-        fallback_url=original,
-        replay_base="/replay/",
+    document, content_type, headers = require(
+        render_plugin_full_response(
+            source.name,
+            "/archivewebpage/capture.wacz",
+            source_path=source,
+            fallback_url=original,
+            replay_base="/replay/",
+        ),
     )
     assert content_type == "text/html; charset=utf-8"
     assert_metadata(document, original)

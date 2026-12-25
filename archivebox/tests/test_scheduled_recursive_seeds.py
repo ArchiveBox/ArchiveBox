@@ -41,6 +41,7 @@ def test_scheduled_only_new_refreshes_recursive_seed_only(initialized_archive, t
                     candidate: Snapshot.objects.filter(url=candidate).count() for candidate in (url, url + "old.html", url + "new.html")
                 }
 
+        saved_root = None
         try:
             command("schedule", "--every=daily", f"--depth={depth}", "--only-new", url)
             command("schedule", "--run-all")
@@ -63,6 +64,7 @@ def test_scheduled_only_new_refreshes_recursive_seed_only(initialized_archive, t
                     assert child.parent_snapshot_id == newest.id
                     assert child.depth == 1
             if depth:
+                assert saved_root is not None
                 assert any("Second edition" in path.read_text() for path in saved_root.glob("wget/**/*.html"))
 
             # An ordinary add retains global ONLY_NEW even when recursive.

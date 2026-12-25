@@ -1,5 +1,7 @@
 __package__ = "archivebox.api"
 
+from collections.abc import Callable
+from django.core.files.uploadedfile import UploadedFile
 import math
 import json
 import mimetypes
@@ -11,7 +13,7 @@ from tempfile import TemporaryFile
 from collections import defaultdict
 from pathlib import Path, PurePosixPath
 from uuid import UUID
-from typing import Union, Any, Annotated
+from typing import Union, Any, Annotated, cast
 from datetime import datetime
 
 from django.db import IntegrityError, transaction
@@ -27,7 +29,7 @@ from django.utils import timezone
 from django.utils.feedgenerator import Rss201rev2Feed
 from django.utils.xmlutils import SimplerXMLGenerator
 
-from ninja import Router, Schema, FilterLookup, FilterSchema, Query, Form, UploadedFile
+from ninja import Router, Schema, FilterLookup, FilterSchema, Query, Form
 from ninja.pagination import paginate, PaginationBase
 from ninja.errors import HttpError
 from ninja.security import django_auth_is_staff
@@ -86,8 +88,8 @@ def start_snapshot_export(request: HttpRequest, format: str, data: SnapshotExpor
         query = QueryDict(data.query, mutable=True)
         for key, values in request.GET.lists():
             query.setlist(key, values)
-        request.GET = query
-    request.POST = QueryDict(mutable=True)
+        setattr(request, "GET", query)
+    setattr(request, "POST", QueryDict(mutable=True))
     if data.directory is not None:
         request.POST["directory"] = data.directory
     return snapshot_export_view(request, format=format, api=True)
@@ -340,7 +342,7 @@ def _normalize_uploaded_archiveresult_plugin(plugin: str) -> str:
     return normalized
 
 
-def _normalize_uploaded_archiveresult_output_path(output_path: str, *, filename: str) -> str:
+def _normalize_uploaded_archiveresult_output_path(output_path: str, *, filename: str | None) -> str:
     raw_path = str(output_path or filename or "").strip().replace("\\", "/")
     if not raw_path:
         raise HttpError(400, "ArchiveResult output path is required")
@@ -371,7 +373,7 @@ def _get_archiveresult_upload_data(request: HttpRequest):
     if cached is not None:
         return cached
 
-    if request.method.upper() == "PATCH" and request.content_type.startswith("multipart/"):
+    if (request.method or "").upper() == "PATCH" and (request.content_type or "").startswith("multipart/"):
         try:
             data = MultiPartParser(request.META, request, request.upload_handlers, request.encoding).parse()
         except MultiPartParserError as err:
@@ -606,12 +608,12 @@ def _write_archiveresult_files(
 )
 def create_archiveresult(
     request: HttpRequest,
-    snapshot_id: str = Form(...),
-    plugin: str = Form(...),
-    output_str: str = Form(""),
-    hook_name: str = Form(ARCHIVERESULT_UPLOAD_HOOK_NAME),
-    status: str = Form(str(ArchiveResult.StatusChoices.SUCCEEDED)),
-    output_json: str = Form(""),
+    snapshot_id: Form[str],
+    plugin: Form[str],
+    output_str: Form[str] = "",
+    hook_name: Form[str] = ARCHIVERESULT_UPLOAD_HOOK_NAME,
+    status: Form[str] = str(ArchiveResult.StatusChoices.SUCCEEDED),
+    output_json: Form[str] = "",
 ):
     """Create or update an ArchiveResult with one or more output files."""
     snapshot = _get_snapshot_by_ref(snapshot_id)
@@ -771,7 +773,7 @@ class SnapshotSchema(Schema):
             request = (info.context or {}).get("request")
             restricted = getattr(getattr(request, "_api_token", None), "restricted", False)
             record = value.serialize_record(value, [tag.name for tag in value.tags.all()])
-            if restricted and value.folder_id:
+            if restricted and request is not None and value.folder_id:
                 if not hasattr(request, "_visible_folder_ids"):
                     request._visible_folder_ids = {folder.pk for folder in Folder.tree(public=True, request=request)}
                 if value.folder_id not in request._visible_folder_ids:
@@ -866,7 +868,7 @@ class _SpooledSnapshotRssFeed(Rss201rev2Feed):
         copyfileobj(self.item_file, self.output, length=64 * 1024)
 
 
-def _snapshots_rss_feed(request, *, snapshots, title, feed_factory=Rss201rev2Feed):
+def _snapshots_rss_feed(request, *, snapshots, title, feed_factory: Callable[..., Rss201rev2Feed] = Rss201rev2Feed):
     web_base_url = build_web_url("/", request=request).rstrip("/")
     from archivebox.core.exports import CREDENTIAL_PARAMETERS
 
@@ -973,7 +975,7 @@ def get_snapshots(request: HttpRequest, response: HttpResponse, filters: Query[S
     """List all Snapshot entries matching these filters."""
     # Clients can select exact-ID batching without guessing a server version.
     response["X-ArchiveBox-Snapshot-ID-Query"] = "id__in"
-    if request._api_token.restricted:
+    if getattr(request, "_api_token").restricted:
         with_archiveresults = False
     setattr(request, "with_archiveresults", with_archiveresults)
     from archivebox.search.query import apply_snapshot_filters
@@ -991,7 +993,7 @@ def get_snapshots(request: HttpRequest, response: HttpResponse, filters: Query[S
         )
     except ValueError as err:
         raise HttpError(400, str(err)) from err
-    if request._api_token.restricted:
+    if getattr(request, "_api_token").restricted:
         queryset = queryset.filter(personal_snapshots(request.user))
     # Prefetch only the paginated snapshots. Without this, serialization reads
     # tags and result counts once per item on every client metadata poll.
@@ -1014,7 +1016,7 @@ def get_snapshots(request: HttpRequest, response: HttpResponse, filters: Query[S
     if not query:
         return queryset
 
-    runtime_config = request.archivebox_config
+    runtime_config = getattr(request, "archivebox_config")
     search_mode = get_search_mode(filters.search_mode or "query", config=runtime_config)
     try:
         matches = apply_snapshot_search(
@@ -1022,7 +1024,7 @@ def get_snapshots(request: HttpRequest, response: HttpResponse, filters: Query[S
             query,
             search_mode=search_mode,
             config=runtime_config,
-            public=request._api_token.restricted,
+            public=getattr(request, "_api_token").restricted,
             include_id_matches=True,
         )
         if getattr(matches, "search_partial", False):
@@ -1041,7 +1043,7 @@ def get_snapshots(request: HttpRequest, response: HttpResponse, filters: Query[S
             search_mode="meta",
             config=runtime_config,
             include_id_matches=True,
-            public=request._api_token.restricted,
+            public=getattr(request, "_api_token").restricted,
         )
 
 
@@ -1070,8 +1072,8 @@ def peer_screencast(request: HttpRequest, snapshot_id: UUID, after: float):
 def get_snapshot(request: HttpRequest, snapshot_id: str, with_archiveresults: bool = True):
     """Get a specific Snapshot by id."""
     setattr(request, "with_archiveresults", with_archiveresults)
-    if request._api_token.restricted:
-        request.with_archiveresults = False
+    if getattr(request, "_api_token").restricted:
+        setattr(request, "with_archiveresults", False)
         return _get_snapshot_by_ref(snapshot_id, owner=request.user)
     return _get_snapshot_by_ref(snapshot_id)
 
@@ -1093,7 +1095,7 @@ def create_snapshot(request: HttpRequest, data: SnapshotCreateSchema):
         raise HttpError(400, "depth must be between 0 and 4")
 
     crawl_options = {}
-    if request._api_token.restricted:
+    if getattr(request, "_api_token").restricted:
         from archivebox.personas.models import Persona
         from archivebox.misc.util import validate_url
 
@@ -1101,7 +1103,7 @@ def create_snapshot(request: HttpRequest, data: SnapshotCreateSchema):
             raise HttpError(403, "Submit a URL and optional title")
         try:
             data.url = validate_url(data.url)
-            persona = Persona.find_named(request.archivebox_config.ANONYMOUS_PERSONA)
+            persona = Persona.find_named(getattr(request, "archivebox_config").ANONYMOUS_PERSONA)
         except (ValidationError, ValueError) as err:
             raise HttpError(400, "Invalid URL or Persona") from err
         if not persona or persona.permissions != "public":
@@ -1197,9 +1199,9 @@ def patch_snapshot(request: HttpRequest, snapshot_id: str, data: SnapshotUpdateS
     The legacy resume/unpause actions queue a full capture restart; they do not
     continue an interrupted attempt from its previous hook results.
     """
-    if request._api_token.restricted and (data.model_fields_set != {"action"} or not data.action):
+    if getattr(request, "_api_token").restricted and (data.model_fields_set != {"action"} or not data.action):
         raise HttpError(403, "Choose pause, resume or cancel")
-    snapshot = _get_snapshot_by_ref(snapshot_id, owner=request.user if request._api_token.restricted else None)
+    snapshot = _get_snapshot_by_ref(snapshot_id, owner=request.user if getattr(request, "_api_token").restricted else None)
     crawl_id = str(snapshot.crawl_id)
 
     payload = data.dict(exclude_unset=True)
@@ -1287,7 +1289,7 @@ def delete_snapshot(request: HttpRequest, snapshot_id: str):
     # Use the same durable queue as the admin delete action. Stopping writers
     # and removing archive files belongs to the runner, never the HTTP request.
     selected = Snapshot.objects.filter(pk=snapshot.pk)
-    if request._api_token.restricted:
+    if getattr(request, "_api_token").restricted:
         selected = selected.filter(personal_snapshots(request.user))
     queued_count = selected.request_delete()
     return {
@@ -1321,7 +1323,7 @@ class TagSchema(Schema):
     def resolve_created_by_username(obj):
         user_model = get_user_model()
         user = user_model.objects.get(id=obj.created_by_id)
-        username = user.username
+        username = user.get_username()
         return username if isinstance(username, str) else str(user)
 
     @staticmethod
@@ -1547,7 +1549,7 @@ def tags_autocomplete(request: HttpRequest, q: str = ""):
 
     queryset = get_matching_tags(q).select_related(None).only("pk", "name")
     scope = None
-    if not (request.user.is_staff and request.user.is_superuser):
+    if not (cast(User, request.user).is_staff and cast(User, request.user).is_superuser):
         # Suggestions and counts must be scoped to exactly the same captures.
         scope = discoverable_snapshots_queryset(request, Snapshot.objects.all())
         # Stop at the first visible assignment for each matching name. Only
@@ -1564,12 +1566,12 @@ def tags_autocomplete(request: HttpRequest, q: str = ""):
 @router.post("/tags/create/", response=TagCreateResponseSchema, url_name="tags_create", auth=[*API_AUTH_METHODS, django_auth_is_staff])
 def tags_create(request: HttpRequest, data: TagCreateSchema):
     """Create a new tag or return existing one."""
-    if not request.user.has_perm("core.add_tag"):
+    if not cast(User, request.user).has_perm("core.add_tag"):
         raise HttpError(403, "Permission to add tags required")
     try:
         tag, created = get_or_create_tag(
             data.name,
-            created_by=request.user if request.user.is_authenticated else None,
+            created_by=cast(User, request.user) if request.user.is_authenticated else None,
         )
     except ValueError as err:
         raise HttpError(400, str(err)) from err
@@ -1623,7 +1625,7 @@ def tags_add_to_snapshot(request: HttpRequest, data: TagSnapshotRequestSchema):
         try:
             tag, _ = get_or_create_tag(
                 data.tag_name,
-                created_by=request.user if request.user.is_authenticated else None,
+                created_by=cast(User, request.user) if request.user.is_authenticated else None,
             )
         except ValueError as err:
             raise HttpError(400, str(err)) from err

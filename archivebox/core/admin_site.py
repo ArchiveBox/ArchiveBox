@@ -1,5 +1,6 @@
 __package__ = "archivebox.core"
 
+from django.contrib.auth.models import User
 from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import urlsplit
 
@@ -55,7 +56,11 @@ class ArchiveBoxLoginView(LoginView):
         # the staff login loop after following an admin bookmark.
         target = super().get_success_url()
         path = urlsplit(target).path
-        if not self.request.user.is_staff and path.startswith("/admin/") and not path.startswith("/admin/core/snapshot/replay-auth/"):
+        if (
+            not cast(User, self.request.user).is_staff
+            and path.startswith("/admin/")
+            and not path.startswith("/admin/core/snapshot/replay-auth/")
+        ):
             return "/public/"
         return target
 
@@ -206,7 +211,7 @@ class ArchiveBoxAdmin(admin.AdminSite):
         models_by_table: dict[str, list[dict[str, Any]]] = {}
         for app in response.context_data.get("app_list", []):
             for model in app.get("models", []):
-                if model.get("name") == "Logs" and request.user.is_superuser:
+                if model.get("name") == "Logs" and cast(User, request.user).is_superuser:
                     count, label, _ = self._format_object_count(sum(path.is_file() for path in CONSTANTS.LOGS_DIR.glob("*.log")))
                     model.update(object_count=count, object_count_label=label, object_count_title=f"Log files: {count:,}")
                 model_class = model.get("model")
@@ -310,4 +315,4 @@ def _register_admin_models(admin_site):
 # Keep the concrete site in Django's all_sites set from startup. Its normal
 # system check touches _registry and loads every model admin before validation,
 # while non-HTTP processes never pay for those UI imports.
-archivebox_admin._registry = SimpleLazyObject(lambda: register_admin_site()._registry)
+setattr(archivebox_admin, "_registry", SimpleLazyObject(lambda: register_admin_site()._registry))

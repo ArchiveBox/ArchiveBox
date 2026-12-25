@@ -58,9 +58,10 @@ def normalize_created_year_filter(year: str = "") -> str:
 
 
 class _TagAssignmentID(Func):
-    output_field = IntegerField()
+    def __init__(self, *expressions, **extra):
+        super().__init__(*expressions, output_field=IntegerField(), **extra)
 
-    def as_sql(self, compiler, connection, **extra_context):
+    def as_sql(self, compiler, connection, function=None, template=None, arg_joiner=None, **extra_context):
         return compiler.compile(self.get_source_expressions()[0])
 
     def as_sqlite(self, compiler, connection, **extra_context):

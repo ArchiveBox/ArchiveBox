@@ -38,8 +38,8 @@ def test_native_folder_picker_paths_and_destination_filters(admin_user, admin_cl
         assert form.fields["folder"].clean(str(child.pk)).pk == child.pk
         with pytest.raises(ValidationError, match="valid choice"):
             form.fields["folder"].clean(str(smart.pk))
-    assert list(add.fields["folder"].choices)[0] == ("", "No folder")
-    assert list(crawl.fields["folder"].choices)[0] == ("", "No folder")
+    assert list(getattr(add.fields["folder"], "choices"))[0] == ("", "No folder")
+    assert list(getattr(crawl.fields["folder"], "choices"))[0] == ("", "No folder")
     choices = admin_client.get("/api/v1/core/folders/autocomplete/", {"q": "Papers", "destination": "true"})
     assert choices.status_code == 200
     assert {row["id"]: row["name"] for row in choices.json()["choices"]} == {str(pk): label for pk, label in expected.items()}

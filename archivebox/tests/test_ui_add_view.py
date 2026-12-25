@@ -1,3 +1,4 @@
+from archivebox.tests import profile_stats, require, user_manager
 import json
 from abx_plugins.plugins.base.testing import install_binary_with_abxpkg
 from abx_plugins.plugins.opencode.archivebox.host_cases import (
@@ -57,7 +58,7 @@ def initialized_persona(db):
 
 @pytest.fixture
 def admin_user(db):
-    return User.objects.create_superuser(
+    return user_manager().create_superuser(
         username="addviewadmin",
         email="addviewadmin@test.com",
         password="testpassword",
@@ -73,7 +74,7 @@ def public_add_enabled():
 def add_staff():
     from django.contrib.auth.models import Permission
 
-    user = User.objects.create_user("submitter", password="testpassword", is_staff=True)
+    user = user_manager().create_user("submitter", password="testpassword", is_staff=True)
     user.user_permissions.add(Permission.objects.get(content_type__app_label="crawls", codename="add_crawl"))
     return user
 
@@ -214,7 +215,7 @@ def test_add_view_admin_renders_plugin_settings(client, admin_user):
 
 
 def test_add_view_staff_user_cannot_override_raw_or_plugin_config(client):
-    staff_user = User.objects.create_user(
+    staff_user = user_manager().create_user(
         username="addviewstaff",
         email="addviewstaff@test.com",
         password="testpassword",
@@ -419,7 +420,6 @@ def test_add_view_persona_cookie_visibility_and_explicit_selection(client, add_s
 def test_public_add_does_not_resolve_hidden_plugin_settings(client, add_staff, admin_user, public_add_enabled):
     client.force_login(add_staff)
     import cProfile
-    import pstats
 
     persona = Persona.objects.create(
         name="Public profile",
@@ -437,7 +437,7 @@ def test_public_add_does_not_resolve_hidden_plugin_settings(client, add_staff, a
     assert alternate.json()["effective_config"] == {key: effective[key] for key in public_keys}
     assert response.context["required_search_plugin"] == f"search_backend_{effective.SEARCH_BACKEND_ENGINE}"
     assert response.context["FOOTER_INFO"] == effective.FOOTER_INFO
-    calls = sum(stats[1] for (_filename, _line, name), stats in pstats.Stats(profiler).stats.items() if name == "resolve_plugin_configs")
+    calls = sum(stats[1] for (_filename, _line, name), stats in profile_stats(profiler).items() if name == "resolve_plugin_configs")
     assert calls == 0, f"Public Add resolved hidden plugin settings {calls} times"
 
 
@@ -582,15 +582,17 @@ def test_add_view_persona_switch_restores_automatic_concurrency(public_add_enabl
             persona.select_option(limited)
         assert alternate.value.status == 200
         expect(concurrency).to_have_value("3")
-        [preference] = [cookie for cookie in page.context.cookies(add_url) if cookie["name"] == "archivebox_add_persona"]
-        assert preference["value"] == quote(limited, safe="")
-        assert preference["path"] == "/add/"
-        assert preference["domain"] == "admin.archivebox.localhost"
-        assert preference["sameSite"] == "Lax"
+        [preference] = [cookie for cookie in page.context.cookies(add_url) if require(cookie.get("name")) == "archivebox_add_persona"]
+        assert require(preference.get("value")) == quote(limited, safe="")
+        assert require(preference.get("path")) == "/add/"
+        assert require(preference.get("domain")) == "admin.archivebox.localhost"
+        assert require(preference.get("sameSite")) == "Lax"
         assert not any(
-            cookie["name"] == "archivebox_add_persona" for cookie in page.context.cookies(add_url.removesuffix("/add/") + "/admin/")
+            require(cookie.get("name")) == "archivebox_add_persona"
+            for cookie in page.context.cookies(add_url.removesuffix("/add/") + "/admin/")
         )
         navigation = page.reload()
+        assert navigation is not None
         document = fromstring(navigation.body())
         assert document.xpath('//select[@name="persona"]/option[@selected]/@value') == [limited]
         assert document.xpath('//input[@name="crawl_max_concurrent_snapshots"]/@value') == ["3"]
@@ -604,7 +606,7 @@ def test_add_view_persona_switch_restores_automatic_concurrency(public_add_enabl
         with page.expect_response(lambda response: response.url.endswith(alternate_query)):
             page.reload()
         expect(concurrency).to_have_value("3")
-        assert any(cookie["name"] == "archivebox_add_persona" for cookie in page.context.cookies(add_url))
+        assert any(require(cookie.get("name")) == "archivebox_add_persona" for cookie in page.context.cookies(add_url))
         persona.select_option("Anonymous")
         expect(concurrency).to_have_value("0")
         expect(concurrency).to_have_attribute("min", "0")
@@ -710,6 +712,7 @@ def test_add_view_linked_persona_config_wins_over_saved_persona(public_add_enabl
         expect(page.locator('input[name="timeout"]')).to_have_value("23")
         assert page.evaluate("JSON.parse(localStorage.getItem('archivebox_add_form_state')).persona") == "Saved"
         saved = page.reload()
+        assert saved is not None
         assert fromstring(saved.body()).xpath('//select[@name="persona"]/option[@selected]/@value') == ["Saved"]
         page.get_by_role("textbox", name="URLs:", exact=True).fill("https://lobste.rs/")
         expect(page.locator("#url-counter")).to_have_text("1 URL detected")
@@ -718,7 +721,10 @@ def test_add_view_linked_persona_config_wins_over_saved_persona(public_add_enabl
         expect(page.locator('select[name="persona"]')).to_have_value("Linked")
         expect(page.locator('input[name="timeout"]')).to_have_value("61")
         expect(page.locator('input[name="crawl_max_concurrent_snapshots"]')).to_have_value("7")
-        assert any(cookie["name"] == "archivebox_add_persona" and cookie["value"] == "Linked" for cookie in page.context.cookies(base))
+        assert any(
+            require(cookie.get("name")) == "archivebox_add_persona" and require(cookie.get("value")) == "Linked"
+            for cookie in page.context.cookies(base)
+        )
         config = page.locator('input[name="config"]')
         assert json.loads(config.input_value())["TIMEOUT"] == 61
         assert "PLUGINS" not in json.loads(config.input_value())
@@ -959,8 +965,8 @@ def test_add_view_selection_wins_over_persona_enable_default(public_add_enabled,
     assert "WGET_ENABLED" not in prefilled
     assert prefilled["WGET_TIMEOUT"] == 77
     assert crawl.config["PLUGINS"] == "wget"
-    assert get_config(crawl=crawl).WGET_ENABLED is True
-    assert get_config(crawl=crawl).WGET_TIMEOUT == 77
+    assert get_config(crawl=crawl)["WGET_ENABLED"] is True
+    assert get_config(crawl=crawl)["WGET_TIMEOUT"] == 77
 
 
 def test_add_view_applies_plugin_config_overrides(client, admin_user):
@@ -986,7 +992,7 @@ def test_add_view_applies_plugin_config_overrides(client, admin_user):
     crawl = Crawl.objects.order_by("-created_at").first()
     assert crawl is not None
     assert crawl.config["PLUGINS"] == "wget"
-    assert get_config(crawl=crawl).WGET_ENABLED is True
+    assert get_config(crawl=crawl)["WGET_ENABLED"] is True
     assert crawl.config["WGET_TIMEOUT"] == 77
     assert crawl.config["WGET_WARC_ENABLED"] is False
     assert "WGET_ENABLED" not in crawl.config
@@ -1079,6 +1085,7 @@ def test_add_view_public_submission_ignores_plugin_and_custom_config(client, add
         )
         assert response.status_code == 302, response.context["form"].errors if response.context else response.content.decode()
         cleared = Crawl.objects.order_by("-created_at").first()
+        assert cleared is not None
         assert cleared.config["URL_ALLOWLIST"] == ""
         assert cleared.config["URL_DENYLIST"] == ""
         assert cleared.url_passes_filters("https://other.example/admin-cleared")
@@ -1530,9 +1537,9 @@ def test_web_add_uses_synced_anonymous_persona(client, api_headers, public_add_e
     assert snapshot.crawl.persona == anonymous
     assert snapshot.permissions == "public"
     config = get_config(crawl=snapshot.crawl)
-    assert config.BROWSER_LANGUAGE == "en-US"
+    assert config["BROWSER_LANGUAGE"] == "en-US"
     assert config.COOKIES_FILE == anonymous.path / "cookies.txt"
-    assert config.COOKIES_FILE.read_text() == cookies
+    assert require(config.COOKIES_FILE).read_text() == cookies
 
 
 @pytest.mark.parametrize("host", ["192.168.1.25", "[::1]", "localhost", "unresolved.invalid"])

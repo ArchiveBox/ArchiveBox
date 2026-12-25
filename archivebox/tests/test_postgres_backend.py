@@ -9,6 +9,7 @@ add --index-only, list, remove, and a full schema-vs-models parity check.
 Requires PostgreSQL server binaries (initdb/pg_ctl) to be installed.
 """
 
+from archivebox.tests import require
 import json
 import os
 import shlex
@@ -936,8 +937,8 @@ with migration_lock():
         assert blocked.returncode == 3 and "read-only" in blocked.stderr and "Traceback" not in blocked.stderr, blocked.stderr
         # This worker misses the entire schema change while suspended.
         writers[0].send_signal(signal.SIGSTOP)
-        owner.stdin.write("migrate\n")
-        owner.stdin.flush()
+        require(owner.stdin).write("migrate\n")
+        require(owner.stdin).flush()
         ready(owner)
         owner.send_signal(signal.SIGKILL)
         assert owner.wait(timeout=15) == -signal.SIGKILL
@@ -1116,7 +1117,7 @@ assert first.status == Crawl.StatusChoices.QUEUED, first.status
 """
     running = run_archivebox_cmd(["manage", "shell", "-c", owner], cwd=tmp_path, env=env, wait=False, stdin=subprocess.PIPE)
     try:
-        assert any(line.strip() == "OWNED" for line in running.stdout), running.stderr.read()
+        assert any(line.strip() == "OWNED" for line in require(running.stdout)), require(running.stderr).read()
         contender = """
 from archivebox.crawls.locks import crawl_lifecycle_lock
 from archivebox.crawls.models import Crawl
@@ -1172,7 +1173,7 @@ with crawl_lifecycle_lock(str(Crawl.objects.order_by("pk").first().pk)) as claim
         stdin=subprocess.PIPE,
     )
     try:
-        assert any(line.strip() == "MAINTENANCE" for line in running.stdout), running.stderr.read()
+        assert any(line.strip() == "MAINTENANCE" for line in require(running.stdout)), require(running.stderr).read()
         check = contender.replace("get(status='started')", "order_by('pk').first()")
         run_archivebox_cmd(["manage", "shell", "-c", check], cwd=other, env=peer, check=True)
     finally:
@@ -2386,7 +2387,7 @@ for snapshot in Snapshot.objects.all():
     assert search("pomegranate", environ=server.env) == []
     with IngestClient(
         "127.0.0.1",
-        int(server.env["SEARCH_BACKEND_SONIC_PORT"]),
+        server.env["SEARCH_BACKEND_SONIC_PORT"],
         server.env.get("SEARCH_BACKEND_SONIC_PASSWORD", "SecretPassword"),
     ) as client:
         client.flush_bucket("archivebox", "snapshots")

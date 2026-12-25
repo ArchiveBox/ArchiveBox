@@ -7,6 +7,7 @@ These network acceptance tests deliberately fail when a public fixture changes
 or its owner revokes access. Plugin-local tests assert provider-specific content.
 """
 
+from archivebox.tests import require
 import hashlib
 import json
 import zipfile
@@ -240,7 +241,7 @@ def capture_and_replay(plugin, root, browser_runtime, *, headless=True):
                 assert rendered.evaluate(
                     "el => el.tagName.toLowerCase() === 'svg' ? el.getBoundingClientRect().width > 0 : el.complete && el.naturalWidth > 0",
                 )
-                assert rendered.bounding_box()["width"] <= page.locator("#main-frame").bounding_box()["width"]
+                assert require(rendered.bounding_box())["width"] <= require(page.locator("#main-frame").bounding_box())["width"]
             elif selected["format"] in {"md", "txt"} and selected["size"] < 65536:
                 expect(preview.locator("pre").filter(has_text=(output / selected["path"]).read_text().strip()[:60])).to_be_visible()
                 if selected["format"] == "md":

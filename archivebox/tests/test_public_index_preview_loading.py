@@ -1,5 +1,6 @@
 """Public snapshot rows request replay media only as it enters the viewport."""
 
+from playwright.sync_api import ViewportSize
 import shutil
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
@@ -61,7 +62,7 @@ def test_public_index_loads_media_on_scroll_and_streamed_search(crawl, live_serv
 
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
-        viewport = {"width": 1366, "height": 768}
+        viewport: ViewportSize = {"width": 1366, "height": 768}
         page = browser.new_page(viewport=viewport)
         page.goto(f"{origin}/public/", wait_until="load")
         rows = page.locator("tr.snapshot-row")

@@ -1,5 +1,5 @@
+from archivebox.tests import profile_stats, require
 import cProfile
-import pstats
 import re
 import time
 
@@ -19,7 +19,7 @@ PATH = "/admin/core/snapshot/"
 
 def table(response):
     nodes = fromstring(response.content).xpath('//table[@id="result_list"]')
-    return tostring(nodes[0]) if nodes else None
+    return tostring(nodes[0], encoding="ascii") if nodes else None
 
 
 def assert_metrics(response):
@@ -70,7 +70,7 @@ def test_english_admin_render_avoids_global_translation_state(admin_client, snap
     assert b"Snapshots" in response.content
     translation_calls = {
         function: stats[1]
-        for (filename, _line, function), stats in pstats.Stats(profile).stats.items()
+        for (filename, _line, function), stats in profile_stats(profile).items()
         if filename.endswith("django/utils/translation/trans_real.py")
         and function in {"get_language", "gettext", "pgettext", "ngettext", "npgettext"}
     }
@@ -152,7 +152,9 @@ def test_admin_timing_query_preserves_filter_scope_without_leaking_marker(admin_
     assert "_admin_timing" not in measured.content.decode()
     assert "history.replaceState(history.state" in measured.content.decode()
     if use_folder:
-        assert b"outside-folder.example" not in table(measured)
+        contents = require(table(measured))
+        assert isinstance(contents, bytes)
+        assert b"outside-folder.example" not in contents
     assert set(measured["Cache-Control"].replace(" ", "").split(",")) >= {"private", "no-store"}
     assert measured.wsgi_request.get_full_path() == plain.wsgi_request.get_full_path()
 

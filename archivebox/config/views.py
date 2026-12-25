@@ -1,9 +1,10 @@
 __package__ = "archivebox.config"
 
+from django.contrib.auth.models import User
 import inspect
 import os
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from urllib.parse import quote, urlencode
 
 from admin_data_views.typing import ItemContext, SectionData, TableContext
@@ -31,7 +32,7 @@ def _read_text_tail(path: Path, max_bytes: int = LOG_DETAIL_TAIL_BYTES) -> str:
 
 
 def is_superuser(request: HttpRequest) -> bool:
-    return bool(request.user.is_superuser)
+    return bool(cast(User, request.user).is_superuser)
 
 
 def format_parsed_datetime(value: object) -> str:
@@ -178,7 +179,7 @@ def binaries_list_view(request: HttpRequest, **kwargs) -> TableContext:
     all_binary_names = sorted(db_binaries.keys())
 
     for name in all_binary_names:
-        binary = db_binaries.get(name)
+        binary = db_binaries[name]
         rows["Binary Name"].append(ItemLink(name, key=name))
         rows["Recorded Version"].append(binary.version or "-")
         rows["Provided By"].append(binary.binprovider or "-")
@@ -198,8 +199,7 @@ def binary_detail_view(request: HttpRequest, key: str, **kwargs) -> ItemContext:
         "youtube-dl": "yt-dlp",
     }.get(key, key)
     db_binary = get_db_binaries_by_name().get(key)
-    binary_is_valid = bool(db_binary and db_binary.is_valid)
-    if binary_is_valid:
+    if db_binary is not None and db_binary.is_valid:
         binary_data = db_binary.to_json()
         section: SectionData = {
             "name": key,

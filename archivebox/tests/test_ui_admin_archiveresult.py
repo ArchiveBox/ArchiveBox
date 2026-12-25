@@ -312,6 +312,8 @@ class TestArchiveResultAdminListView:
                     cell = page.locator("td.field-plugin_with_icon").filter(has=page.get_by_text(plugin, exact=True))
                     icon = cell.locator(".abx-output-icon").bounding_box()
                     name = cell.locator("code").bounding_box()
+                    assert icon is not None
+                    assert name is not None
                     assert abs(icon["y"] + icon["height"] / 2 - name["y"] - name["height"] / 2) < 2
                     assert icon["x"] + icon["width"] <= name["x"]
                     assert cell.locator("code").inner_text() == plugin
@@ -417,7 +419,7 @@ class TestArchiveResultAdminListView:
                 HTTP_HOST=ADMIN_TEST_HOST,
             )
             deleted_inside_transaction = not ArchiveResult.objects.filter(pk=result.pk).exists()
-            callbacks = [func for _sids, func, _robust in connection.run_on_commit[callback_offset:]]
+            callbacks = [func for _sids, func, _robust in getattr(connection, "run_on_commit")[callback_offset:]]
             transaction.set_rollback(True)
 
         assert response.status_code == 302

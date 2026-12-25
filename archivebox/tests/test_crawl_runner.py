@@ -1,3 +1,4 @@
+from archivebox.tests import require
 import asyncio
 import json
 from importlib.resources import files
@@ -36,7 +37,11 @@ def test_runner_relearns_capture_cost_while_slots_refill(crawl, replacement_mb, 
             stdout=asyncio.subprocess.PIPE,
         )
         children[name] = child
-        runner.snapshot_tasks[name] = asyncio.create_task(child.wait())
+
+        async def wait_for_child():
+            await child.wait()
+
+        runner.snapshot_tasks[name] = asyncio.create_task(wait_for_child())
         assert child.stdout is not None
         assert (await asyncio.wait_for(child.stdout.readline(), 10)).strip() == str(size).encode()
         growth = await runner._observe_snapshot_memory()
@@ -75,7 +80,7 @@ def test_runner_relearns_capture_cost_while_slots_refill(crawl, replacement_mb, 
             remaining = "replacement" if first_done == "lighter" else "lighter"
             await finish(first_done)
             assert not runner.snapshot_tasks[remaining].done()
-            assert growth <= runner._observed_snapshot_cost < peak
+            assert growth <= require(runner._observed_snapshot_cost) < peak
             assert resource_admission.observed_snapshot_cost == runner._observed_snapshot_cost
             # Finishing the last sibling without any additional growth gives
             # no new measurement. The idle process tree is already resident.
@@ -100,7 +105,7 @@ def test_runner_relearns_capture_cost_while_slots_refill(crawl, replacement_mb, 
             assert resource_admission.observed_snapshot_cost == learned
             await start("last", 8 * 1024 * 1024)
             await finish("next")
-            assert 0 < runner._observed_snapshot_cost < learned
+            assert 0 < require(runner._observed_snapshot_cost) < learned
             await finish("last")
         finally:
             for child in children.values():
@@ -142,7 +147,7 @@ def test_runner_measures_active_growth_without_crediting_idle_memory(crawl):
             resource_admission.observed_snapshot_cost = None
             runner._finish_warmup_snapshot("heavy")
             assert resource_admission.observed_snapshot_cost == active_memory
-            child.stdin.close()
+            require(child.stdin).close()
             assert child.wait(timeout=10) == 0
             runner._memory_peak_cost = 0
             smaller = subprocess.Popen(

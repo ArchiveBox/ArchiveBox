@@ -15,7 +15,7 @@ class APIConfig(AppConfig):
         from abx_plugins.plugins.base.django import register_webhooks
 
         # User is supplied by Django; keep its icon on the class like our models.
-        get_user_model().emoji = "👤"
+        setattr(get_user_model(), "emoji", "👤")
         register_webhooks(get_user_model())
         for model in ("APIToken", "Rule"):
             register_webhooks(self.get_model(model))

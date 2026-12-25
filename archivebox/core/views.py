@@ -1,5 +1,7 @@
 __package__ = "archivebox.core"
 
+from collections.abc import Generator
+from django.contrib.auth.models import User
 import json
 import operator
 import os
@@ -9,7 +11,7 @@ from contextlib import closing
 from copy import deepcopy
 from functools import cached_property, lru_cache, reduce
 from pathlib import Path
-from typing import Any, ClassVar, cast
+from typing import Any, cast
 from urllib.parse import quote, unquote, urlparse, urlsplit
 from uuid import UUID
 
@@ -27,7 +29,7 @@ from django.core.exceptions import ValidationError
 from django.core.handlers.asgi import ASGIRequest
 from django.core.paginator import InvalidPage
 from django.db import connection
-from django.db.models import Case, Q, When
+from django.db.models import Case, Q, When, Field
 from django.http import Http404, HttpRequest, HttpResponse, HttpResponseForbidden, JsonResponse, QueryDict
 from django.shortcuts import redirect, render
 from django.utils.decorators import method_decorator
@@ -67,7 +69,7 @@ from archivebox.config.common import (
 from archivebox.config.configset import RUNTIME_REPORTING_CONFIG_KEYS
 from archivebox.core.admin_timing import timed_admin_view
 from archivebox.core.forms import AddLinkForm, SavePageNowForm
-from archivebox.core.models import ArchiveResult, Folder, Snapshot, SnapshotTag
+from archivebox.core.models import ArchiveResult, Folder, Snapshot, SnapshotTag, SnapshotQuerySet
 from archivebox.memento.views import add_memento_headers, timegate_response, timemap_response
 from archivebox.core.permissions import (
     PERMISSIONS_PUBLIC,
@@ -274,7 +276,7 @@ def _replay_payload_is_valid(request, payload: dict, snapshot: Snapshot) -> bool
         return False
     # A replay host has no Django user cookie. Carry the cache decision,
     # never the admin identity, across the replay authorization boundary.
-    if not user.is_superuser:
+    if not cast(User, user).is_superuser:
         request.archivebox_revalidate_replay = True
     return (
         str(replay.get("user_id")) == user_id
@@ -349,7 +351,10 @@ class SnapshotReplayAuthView(View):
         requested_domain = request.GET.get("original_domain")
         original_domain = urlsplit(snapshot.url).hostname if requested_domain else None
         if requested_domain and (
-            requested_domain != original_domain or original_domain in {"admin", "web", "api"} or is_snapshot_subdomain(original_domain)
+            not original_domain
+            or requested_domain != original_domain
+            or original_domain in {"admin", "web", "api"}
+            or is_snapshot_subdomain(original_domain)
         ):
             raise Http404
 
@@ -361,7 +366,7 @@ class SnapshotReplayAuthView(View):
             "snapshot_id": str(snapshot.id),
             "user_id": str(request.user.pk),
             "session_key": request.session.session_key,
-            "auth_hash": request.user.get_session_auth_hash(),
+            "auth_hash": cast(User, request.user).get_session_auth_hash(),
             **({"original_domain": original_domain} if original_domain else {}),
         }
         replay_session.set_expiry(request.session.get_expiry_date())
@@ -536,6 +541,7 @@ class SnapshotView(View):
 
         # slug is a timestamp
         if slug.replace(".", "").isdigit():
+            snapshots = None
             try:
                 try:
                     try:
@@ -605,6 +611,8 @@ class SnapshotView(View):
             except Snapshot.MultipleObjectsReturned:
                 # A choice list needs only link fields, never one copy of the
                 # crawl intake and snapshot payload for every matching row.
+                if snapshots is None:
+                    snapshots = self.find_snapshots_for_id(slug, request=request)
                 snapshot_hrefs = mark_safe("<br/>").join(
                     format_html(
                         '{} <a href="{}"><b><code>{}</code></b></a> {} <b>{}</b>',
@@ -836,7 +844,7 @@ class SnapshotPathView(View):
                 # rows still makes SQLite sort their large payloads. Fetch one
                 # model afterward, with no cursor held while serving files.
                 candidates_qs = qs.order_by("-bookmarked_at", "-created_at").values_list("pk", "url")
-                with closing(candidates_qs.iterator(chunk_size=128)) as candidates:
+                with closing(cast(Generator, candidates_qs.iterator(chunk_size=128))) as candidates:
                     matched_pk = next(
                         (pk for pk, candidate_url in candidates if Snapshot.extract_domain_from_url(candidate_url) == requested_domain),
                         None,
@@ -1101,11 +1109,13 @@ def _plugin_full_preview_response(
             candidates = snapshot.storage_path_candidates()
             select_root = getattr(request, "scope", {}).get(REPLAY_SELECT_OUTPUT_ROOT) if operation is not None else None
             if select_root is not None and len(candidates) > 1 and any(is_fuse_path(path) for path in candidates):
-                if request.scope[REPLAY_PREHEADER_CANCELLED]():
+                if getattr(request, "scope")[REPLAY_PREHEADER_CANCELLED]():
                     raise ReplayOpenCancelled
                 document_root = select_root(candidates, operation)
             else:
                 document_root = snapshot.output_dir
+            if not candidates:
+                raise Http404
             if document_root not in candidates:
                 _validate_archive_root(request, candidates[0], document_root)
         _resolve_archive_path(document_root, rel_path, request=request)
@@ -1144,7 +1154,7 @@ def _plugin_full_preview_response(
     response = HttpResponse(rendered, content_type="text/html; charset=utf-8")
     response.headers["Content-Disposition"] = cast(str, content_disposition_header(False, f"{Path(rel_path).stem}.html"))
     response.headers["X-Content-Type-Options"] = "nosniff"
-    response.headers["X-ArchiveBox-Security-Mode"] = request.archivebox_config.SERVER_SECURITY_MODE
+    response.headers["X-ArchiveBox-Security-Mode"] = getattr(request, "archivebox_config").SERVER_SECURITY_MODE
     response.headers["Referrer-Policy"] = "no-referrer"
     # Full plugin viewers are trusted code, but must fetch saved data from the
     # isolated snapshot origin. The outer collection UI stays on web.*.
@@ -1166,7 +1176,7 @@ def _trusted_snapshot_frame_csp(request: HttpRequest) -> str:
         # Only scripts from the installed card/full template may execute.
         # The more specific element policy also blocks unrelated same-host
         # script URLs. An image fallback gets only its declared handler hash.
-        hashes = " ".join(f"'sha256-{digest}'" for digest in sorted(request.archivebox_viewer_handlers))
+        hashes = " ".join(f"'sha256-{digest}'" for digest in sorted(getattr(request, "archivebox_viewer_handlers")))
         handlers = f"'unsafe-hashes' {hashes}" if hashes else "'none'"
         scripts = f"script-src 'self' 'nonce-{nonce}'; script-src-elem 'nonce-{nonce}'; script-src-attr {handlers}; "
     elif get_request_config(request).SHOULD_NEUTER_RISKY_REPLAY:
@@ -1211,11 +1221,11 @@ def _plugin_card_document_response(request: HttpRequest, snapshot: Snapshot, res
         # Derived cards have no ArchiveResult. Resolve only an installed app
         # and let it authorize the same card for this snapshot on every load.
         render = getattr(get_plugin_apps().get(result_id), "snapshot_detail_card", None)
-        if not callable(render) or not request.archivebox_config.CONTROL_PLANE_ENABLED:
+        if not callable(render) or not getattr(request, "archivebox_config").CONTROL_PLANE_ENABLED:
             raise Http404 from None
         host = ArchiveBoxHost(detail_request=request, detail_snapshot=snapshot)
         card = render(host, request, snapshot_id=str(snapshot.pk))
-        if not card or not callable(card.get("thumbnail")):
+        if not isinstance(card, dict) or not callable(card.get("thumbnail")):
             raise Http404 from None
         fragment = card["thumbnail"]()
     else:
@@ -1328,7 +1338,7 @@ def _visible_replay_snapshots_for_domain(request: HttpRequest, domain: str, *, s
         .order_by("-bookmarked_at", "-created_at", "-timestamp")
     )
     domain_authorized = _has_original_domain_replay_cookie(request, requested_domain)
-    request.archivebox_original_authorized = domain_authorized
+    setattr(request, "archivebox_original_authorized", domain_authorized)
     return [
         snapshot
         for snapshot in candidates
@@ -1428,16 +1438,16 @@ def _build_snapshot_replay_response(request: HttpRequest, snapshot: Snapshot, pa
             request,
             resolve_plugins=rel_path.startswith("replay/") or rel_path == "replay",
         )
-    request.archivebox_config = request_config
-    request.archivebox_snapshot_url = snapshot.url
-    request.archivebox_snapshot = snapshot
-    request.archivebox_cache_policy = "public" if snapshot.permissions == PERMISSIONS_PUBLIC else "private"
+    setattr(request, "archivebox_config", request_config)
+    setattr(request, "archivebox_snapshot_url", snapshot.url)
+    setattr(request, "archivebox_snapshot", snapshot)
+    setattr(request, "archivebox_cache_policy", "public" if snapshot.permissions == PERMISSIONS_PUBLIC else "private")
     snapshot._runtime_config = request_config
 
     if request.__dict__.get("archivebox_crawler_raw"):
         # Host authorization has already selected this snapshot. A declared
         # crawler output needs only its saved file, never manifests or fallbacks.
-        request.archivebox_output_revision = ""
+        setattr(request, "archivebox_output_revision", "")
         for root in dict.fromkeys(snapshot.storage_path_candidates()):
             try:
                 response = serve_static_with_byterange_support(request, rel_path, document_root=root, is_archive_replay=True)
@@ -1465,7 +1475,7 @@ def _build_snapshot_replay_response(request: HttpRequest, snapshot: Snapshot, pa
                 return add_memento_headers(request, snapshot, response, primary=False)
             if request.method in {"GET", "HEAD"} and (etag := response.get("ETag")):
                 conditional = get_conditional_response(request, etag=etag, response=response)
-                if conditional.status_code == 304:
+                if conditional is not None and conditional.status_code == 304:
                     # Django retains ordinary cache validators, but plugin
                     # assets also need their worker scope and security headers.
                     # Authorization above still runs before any revalidation.
@@ -1537,12 +1547,12 @@ def _build_snapshot_replay_response(request: HttpRequest, snapshot: Snapshot, pa
     has_hashes = isinstance(hashes_files, dict) and any(
         isinstance(hashes_files.get(path), dict) for path in ("hashes.json", "hashes/hashes.json")
     )
-    revision = f"{hashes_result['id'].hex}-{hashes_result['modified_at'].isoformat()}" if has_hashes else ""
-    if revision and archive_result and archive_result.modified_at > hashes_result["modified_at"]:
+    revision = f"{hashes_result['id'].hex}-{hashes_result['modified_at'].isoformat()}" if has_hashes and hashes_result else ""
+    if revision and hashes_result and archive_result and archive_result.modified_at > hashes_result["modified_at"]:
         # A hook can republish this asset after hashing. Invalidate its ETag
         # without expiring unrelated files or reading their bytes on replay.
         revision += f"-{archive_result.pk.hex}-{archive_result.modified_at.isoformat()}"
-    request.archivebox_output_revision = revision
+    setattr(request, "archivebox_output_revision", revision)
 
     plugin_preview = _plugin_full_preview_response(request, snapshot, rel_path, archive_result) if plugin_preview_requested else None
     # All replay pages identify their source; only the primary representation is a Memento.
@@ -1632,11 +1642,13 @@ def _serve_snapshot_replay(request: HttpRequest, snapshot: Snapshot, path: str =
     from archivebox.workers.request_activity import mark_request_family
 
     mark_request_family(request, "snapshot_replay")
-    request.archivebox_replay_preheader_deadline = True
+    setattr(request, "archivebox_replay_preheader_deadline", True)
     mark_replay_phase(request, "replay_entry")
     started, cpu_started = time.perf_counter(), time.thread_time()
     try:
         response = _build_snapshot_replay_response(request, snapshot, path)
+        if response is None:
+            raise Http404
     except ReplayOpenCancelled:
         return HttpResponse(status=504, headers={"Cache-Control": "no-store"})
     mark_replay_phase(request, "replay_built")
@@ -1663,7 +1675,7 @@ def _serve_original_domain_replay(request: HttpRequest, domain: str, path: str =
 
     mark_request_family(request, "original_replay")
     request_config = get_request_config(request, resolve_plugins=False)
-    request.archivebox_config = request_config
+    setattr(request, "archivebox_config", request_config)
     domain = domain.split(":", 1)[0].lower()
     if domain in {"admin", "web", "api"} or is_snapshot_subdomain(domain):
         raise Http404
@@ -1703,11 +1715,11 @@ def _serve_original_domain_replay(request: HttpRequest, domain: str, path: str =
         snapshots = _visible_replay_snapshots_for_domain(request, domain, snapshot_id=snapshot_id)
         if not snapshots or str(snapshots[0].id) != parts[2]:
             raise Http404
-        request.archivebox_original_domain = domain
+        setattr(request, "archivebox_original_domain", domain)
         return _serve_snapshot_replay(request, snapshots[0], parts[3])
 
     snapshots = _visible_replay_snapshots_for_domain(request, domain)
-    request.archivebox_original_links = {
+    original_links = {
         urlsplit(snapshot.url)._replace(scheme="", fragment="").geturl(): build_original_url(
             domain,
             (urlsplit(snapshot.url).path or "/") + (f"?{urlsplit(snapshot.url).query}" if urlsplit(snapshot.url).query else ""),
@@ -1716,7 +1728,8 @@ def _serve_original_domain_replay(request: HttpRequest, domain: str, path: str =
         for snapshot in reversed(snapshots)
         if snapshot.output_size > 0
     }
-    request.archivebox_original_domain = domain
+    setattr(request, "archivebox_original_links", original_links)
+    setattr(request, "archivebox_original_domain", domain)
     if path.startswith("_archivebox/files/"):
         parts = path.split("/", 3)
         if len(parts) != 4:
@@ -1757,7 +1770,7 @@ def _serve_original_domain_replay(request: HttpRequest, domain: str, path: str =
     root_match = (match[0], match[1]) if match else _latest_replay_root(snapshots, domain)
     replay_root = root_match[1] if root_match else None
     if root_match:
-        request.archivebox_cache_policy = "public" if root_match[0].permissions == PERMISSIONS_PUBLIC else "private"
+        setattr(request, "archivebox_cache_policy", "public" if root_match[0].permissions == PERMISSIONS_PUBLIC else "private")
     if request_config.USES_SUBDOMAIN_ROUTING and request.path.startswith("/original/"):
         snapshot = root_match[0] if root_match else (snapshots[0] if requested_root_index and snapshots else None)
         if snapshot:
@@ -1769,16 +1782,16 @@ def _serve_original_domain_replay(request: HttpRequest, domain: str, path: str =
     show_indexes = bool(request.GET.get("files"))
     if match:
         snapshot, replay_root, rel_to_root = match
-        request.archivebox_snapshot_url = snapshot.url
-        request.archivebox_snapshot = snapshot
+        setattr(request, "archivebox_snapshot_url", snapshot.url)
+        setattr(request, "archivebox_snapshot", snapshot)
         response = _serve_replay_path(request, Path(snapshot.output_dir), replay_root, str(rel_to_root), show_indexes)
         if response is not None:
             return add_memento_headers(request, snapshot, response, path=str(rel_to_root), primary=False)
 
     if root_match:
-        request.archivebox_snapshot_url = root_match[0].url
-        request.archivebox_snapshot = root_match[0]
-        response = _serve_replay_path(request, Path(root_match[0].output_dir), replay_root, rel_path, show_indexes)
+        setattr(request, "archivebox_snapshot_url", root_match[0].url)
+        setattr(request, "archivebox_snapshot", root_match[0])
+        response = _serve_replay_path(request, Path(root_match[0].output_dir), root_match[1], rel_path, show_indexes)
         if response is not None:
             return add_memento_headers(request, root_match[0], response, path=rel_path, primary=False)
 
@@ -1883,7 +1896,7 @@ class PublicIndexView(ListView):
 
     template_name = "public_index.html"
     model = Snapshot
-    ordering: ClassVar[list[str]] = ["-bookmarked_at", "-created_at"]
+    ordering = ["-bookmarked_at", "-created_at"]
     paginator_class = AcceleratedPaginator
     public_search_uses_sql = False
     search_fragment = None
@@ -1936,14 +1949,14 @@ class PublicIndexView(ListView):
             else:
                 snapshots = snapshots.filter(permissions=PERMISSIONS_PUBLIC)
             page_ids = list(
-                snapshots.order_by(*self.ordering, "id").values_list("id", flat=True)[start : start + page_size + 1],
+                snapshots.order_by(*(self.ordering or ()), "id").values_list("id", flat=True)[start : start + page_size + 1],
             )
         else:
             # Folder/smart-folder predicates can prefer their own indexes or
             # custom ordering. Keep the bounded probe and fallback for them.
             page_ids = snapshot_page(
                 Snapshot.objects.filter(self.folder_query, permissions=PERMISSIONS_PUBLIC)
-                .order_by(*self.ordering, "id")
+                .order_by(*(self.ordering or ()), "id")
                 .values_list("id", flat=True),
                 base_queryset=Snapshot.objects.values_list("id", flat=True),
                 start=start,
@@ -1952,16 +1965,17 @@ class PublicIndexView(ListView):
         return list(
             Snapshot.objects.filter(pk__in=page_ids, permissions=PERMISSIONS_PUBLIC)
             .select_related("crawl__created_by")
-            .order_by(*self.ordering, "id")
+            .order_by(*(self.ordering or ()), "id")
             .only(*self._base_public_snapshot_fields()),
         )
 
     def paginate_queryset(self, queryset, page_size):
+        queryset = cast(SnapshotQuerySet, queryset)
         query = self.request.GET.get("q", default="").strip()
         page_number = self.kwargs.get(self.page_kwarg) or self.request.GET.get(self.page_kwarg) or 1
         state = self.__dict__.get("public_search_state")
         if query:
-            mode = get_search_mode(self.request.GET.get("search_mode") or "query", config=self.request.archivebox_config)
+            mode = get_search_mode(self.request.GET.get("search_mode") or "query", config=getattr(self.request, "archivebox_config"))
             direct = mode == "url" or self.public_search_uses_sql
             if not direct and (state is None or not state.get("done")):
                 # An in-flight search cannot validate a later page. Keep the
@@ -1989,7 +2003,7 @@ class PublicIndexView(ListView):
         hydration = queryset
         if (sql_page := getattr(self.request, "_archivebox_sql_page", None)) is not None and not self.selected_folder:
             page_ids = [UUID(pk) for pk in sql_page[:limit]]
-        elif hasattr(self, "public_rank_scope"):
+        elif state is not None and hasattr(self, "public_rank_scope"):
             # Intersect provider IDs only up to the first visible lookahead.
             # Counting the full cached membership would repeat the search
             # before the first row could be rendered.
@@ -2007,7 +2021,7 @@ class PublicIndexView(ListView):
             # Recheck visibility and the complete expression on just these rows.
             page_ids = page_ids[:limit]
             hydration = hydration.filter(pk__in=page_ids).order_by()
-            hydration.query._archivebox_candidate_row = True
+            setattr(hydration.query, "_archivebox_candidate_row", True)
             by_id = {snapshot.pk: snapshot for snapshot in hydration}
             snapshots = [by_id[pk] for pk in page_ids if pk in by_id]
         elif query or self.request.user.is_authenticated:
@@ -2178,7 +2192,7 @@ class PublicIndexView(ListView):
             self.folder_query = self._folder_rules.folder(selected.pk)
             folder_sort = selected.is_smart
             if folder_sort:
-                self.ordering = RuleQuery.ordering(selected)
+                setattr(self, "ordering", RuleQuery.ordering(selected))
             while selected:
                 self.folder_breadcrumbs.insert(0, selected)
                 selected = by_id.get(str(selected.parent_id))
@@ -2207,7 +2221,7 @@ class PublicIndexView(ListView):
         if not query:
             return qs
 
-        search_mode = get_search_mode(self.request.GET.get("search_mode") or "query", config=self.request.archivebox_config)
+        search_mode = get_search_mode(self.request.GET.get("search_mode") or "query", config=getattr(self.request, "archivebox_config"))
         if search_mode == "url":
             return qs.filter(url_search_q(query))
         if search_mode == "query":
@@ -2216,7 +2230,7 @@ class PublicIndexView(ListView):
             filtered = sql_snapshot_search(qs, query, public=True, ranked="o" not in self.request.GET)
             if filtered is not None:
                 self.public_search_uses_sql = True
-                return filtered.order_by(*self.ordering, "pk")
+                return filtered.order_by(*(self.ordering or ()), "pk")
 
         cached_state = get_cached_public_search_state(self.request)
         self.public_search_state = cached_state
@@ -2224,9 +2238,11 @@ class PublicIndexView(ListView):
             if search_mode == "meta":
                 filtered = metadata_queryset(qs, query, ranked=not folder_sort, public=True)
             else:
+                from archivebox.search.interpreter import sql_snapshot_search
+
                 filtered = sql_snapshot_search(qs, query, public=True, ranked=not folder_sort, settled=True)
             if filtered is not None:
-                return filtered.order_by(*self.ordering, "pk") if folder_sort else filtered
+                return filtered.order_by(*(self.ordering or ()), "pk") if folder_sort else filtered
         if cached_state is not None:
             cached_ids = cached_state.get("ids") or []
             if not cached_ids:
@@ -2235,7 +2251,7 @@ class PublicIndexView(ListView):
 
             filtered = filter_search_ids(qs, cached_ids)
             if folder_sort:
-                return filtered.order_by(*self.ordering)
+                return filtered.order_by(*(self.ordering or ()))
             self.public_rank_scope = qs
             return filtered.order_by("pk")
 
@@ -2297,7 +2313,7 @@ class AddView(UserPassesTestMixin, FormView):
 
     def _preferred_persona(self) -> str | None:
         saved_persona = self.request.COOKIES.get("archivebox_add_persona", "")
-        name_limit = Persona._meta.get_field("name").max_length
+        name_limit = cast(Field, Persona._meta.get_field("name")).max_length
         # UTF-8 percent encoding can use twelve bytes per character.
         # AddLinkForm still resolves this hint through its visible queryset.
         if name_limit and 0 < len(saved_persona) <= name_limit * 12:
@@ -2334,10 +2350,14 @@ class AddView(UserPassesTestMixin, FormView):
                     if field in self.request.GET:
                         initial[field] = self.request.GET[field]
                 if any(key.startswith("url_filters_") for key in self.request.GET):
-                    initial["url_filters"] = self.form_class.base_fields["url_filters"].widget.value_from_datadict(
-                        self.request.GET,
-                        {},
-                        "url_filters",
+                    initial["url_filters"] = (
+                        self.get_form_class()
+                        .base_fields["url_filters"]
+                        .widget.value_from_datadict(
+                            self.request.GET,
+                            {},
+                            "url_filters",
+                        )
                     )
 
         return initial
@@ -2365,7 +2385,7 @@ class AddView(UserPassesTestMixin, FormView):
         if persona is None:
             response = JsonResponse({}, status=404)
         else:
-            machine = request._archivebox_config_machine
+            machine = getattr(request, "_archivebox_config_machine")
             config = get_config(persona=persona, resolve_plugins=can_override, machine=machine, include_machine=machine is not None)
             binary_urls = build_required_binary_url_lookup(discover_plugin_configs(), [config], machine=machine) if can_override else {}
             response = JsonResponse(self._persona_config_data(persona, config, binary_urls, can_override=can_override))
@@ -2552,7 +2572,7 @@ class AddView(UserPassesTestMixin, FormView):
 
     def _can_override_crawl_config(self) -> bool:
         user = self.request.user
-        return bool(user.is_authenticated and user.is_active and user.is_superuser)
+        return bool(user.is_authenticated and user.is_active and cast(User, user).is_superuser)
 
     def _get_custom_config_overrides(self, form: AddLinkForm) -> dict:
         custom_config = form.cleaned_data.get("config") or {}
@@ -2606,7 +2626,7 @@ class AddView(UserPassesTestMixin, FormView):
         persona_field.widget.choices = [(persona_field.prepare_value(p), persona_field.label_from_instance(p)) for p in personas]
         # Personas share this request's Machine row; resolving their overrides
         # must not re-fetch the same config once for every Persona in the menu.
-        machine = self.request._archivebox_config_machine
+        machine = getattr(self.request, "_archivebox_config_machine")
         # The stock form needs only the selected Persona before it can render.
         # Custom templates and validation errors still receive the full context.
         configured_personas = personas
@@ -2957,7 +2977,7 @@ class WebAddView(AddView):
         # once, and ask again if the user left the login page open too long.
         pending = request.session.get("savepagenow") if signed_in else None
         returning = pending and pending["url"] == add_url
-        if returning:
+        if returning and pending is not None:
             del request.session["savepagenow"]
             # A LAN save must still wait for confirmation after login.
             if pending.get("auto_submit") and public_target and time.time() - pending["time"] < 600:
@@ -2996,7 +3016,7 @@ class WebAddView(AddView):
 def live_config_list_view(request: HttpRequest, **kwargs) -> TableContext:
     CONFIGS = get_all_configs()
 
-    assert request.user.is_superuser, "Must be a superuser to view configuration settings."
+    assert cast(User, request.user).is_superuser, "Must be a superuser to view configuration settings."
 
     merged_config = get_config(redact_sensitive=True)
 
@@ -3059,7 +3079,7 @@ def live_config_list_view(request: HttpRequest, **kwargs) -> TableContext:
 def live_config_value_view(request: HttpRequest, key: str, **kwargs) -> ItemContext:
     from archivebox.machine.models import Machine
 
-    assert request.user.is_superuser, "Must be a superuser to view configuration settings."
+    assert cast(User, request.user).is_superuser, "Must be a superuser to view configuration settings."
 
     machine = Machine.current_readonly() or Machine.current()
     merged_config = get_config(machine=machine, redact_sensitive=True)

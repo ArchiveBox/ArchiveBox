@@ -1,5 +1,6 @@
 """Verify provider controls in both real browser configuration forms."""
 
+from archivebox.tests import require
 import os
 from pathlib import Path
 
@@ -48,7 +49,7 @@ def test_config_widget_overrides_in_browser(initialized_archive, browser_runtime
             page.get_by_role("button", name="Log in", exact=True).click()
             expect(page.locator(".navbar-username")).to_have_text(env["DJANGO_SUPERUSER_USERNAME"])
             expect(page.locator(".navbar-username")).to_be_visible()
-            output = Path(os.environ.get("ARCHIVEBOX_UI_SCREENSHOT_DIR", root / "screenshots"))
+            output = Path(require(os.environ.get("ARCHIVEBOX_UI_SCREENSHOT_DIR", root / "screenshots")))
             output.mkdir(parents=True, exist_ok=True)
             for surface in ("add", "persona"):
                 if surface == "add":
@@ -60,9 +61,14 @@ def test_config_widget_overrides_in_browser(initialized_archive, browser_runtime
                     primary = page.locator(".persona-card-primary").bounding_box()
                     settings = page.locator("#plugin-settings").bounding_box()
                     browser_state = page.locator(".field-import_artifact_status").bounding_box()
+                    assert primary is not None
                     assert primary["height"] <= 200, "Persona identity fields should form one compact desktop row"
+                    assert browser_state is not None
+                    assert settings is not None
                     assert primary["y"] < settings["y"] < browser_state["y"], "Plugin settings should precede browser state"
-                    assert page.locator("#id_created_by").bounding_box()["width"] >= 150, "The owner selector must keep its value readable"
+                    assert require(page.locator("#id_created_by").bounding_box())["width"] >= 150, (
+                        "The owner selector must keep its value readable"
+                    )
                 for plugin in PROVIDERS:
                     card = page.locator(f'.plugin-card[data-plugin-name="{plugin}"]')
                     page.locator(f'[role="tab"][data-plugin="{plugin}"]').click()
@@ -157,10 +163,11 @@ def test_config_widget_overrides_in_browser(initialized_archive, browser_runtime
                 if surface == "add":
                     page.locator("#plugin-settings").scroll_into_view_if_needed()
                     content.evaluate("element => element.scrollTop = 0")
-                    assert page.locator("#plugin-settings").bounding_box()["height"] <= 760
+                    assert require(page.locator("#plugin-settings").bounding_box())["height"] <= 760
                     sidebar_before = page.locator(".plugin-settings-sidebar").bounding_box()
                     page_scroll = page.evaluate("window.scrollY")
                     bounds = content.bounding_box()
+                    assert bounds is not None
                     page.mouse.move(bounds["x"] + 8, bounds["y"] + bounds["height"] / 2)
                     page.mouse.wheel(0, 400)
                     page.wait_for_function("document.querySelector('.plugin-settings-content').scrollTop > 0")

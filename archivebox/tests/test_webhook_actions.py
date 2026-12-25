@@ -1,5 +1,6 @@
 """Real webhook actions, subprocess IO, native updates and admin-visible logs."""
 
+from signal_webhooks.typing import SignalChoices
 import json
 import shlex
 
@@ -184,7 +185,7 @@ def test_append_config_preserves_inherited_patterns_and_repeated_actions(admin_u
         assert snapshot.config["DISCOVERED_URL_DENYLIST"] == "/new$"
         assert not snapshot.crawl.url_passes_filters("https://news.ycombinator.com/item?id=43113050", snapshot=snapshot)
     allowed = get_config(crawl=snapshot.crawl, snapshot=snapshot).URL_ALLOWLIST_PTN
-    assert allowed.search("https://news.ycombinator.com/") and allowed.search("https://archivebox.io/")
+    assert allowed is not None and allowed.search("https://news.ycombinator.com/") and allowed.search("https://archivebox.io/")
     assert not allowed.search("https://archive.org/")
     records = action_processes(hook)
     assert len(records) == 8
@@ -286,7 +287,7 @@ def test_endpoint_only_webhook_increments_preserved_counters(admin_user, live_se
 
     # The token endpoint accepts a POST without credentials and returns a
     # predictable JSON body, so we can exercise the real HTTP response path.
-    hook.signal = "UPDATE"
+    hook.signal = SignalChoices.UPDATE
     hook.endpoint = f"{live_server.url}/api/v1/auth/get_api_token"
     hook.save(update_fields=["signal", "endpoint"])
     with transaction.atomic():
@@ -296,7 +297,7 @@ def test_endpoint_only_webhook_increments_preserved_counters(admin_user, live_se
         assert hook.last_success is None
 
     hook.refresh_from_db()
-    assert hook.last_success > hook.last_failure
+    assert hook.last_success is not None and hook.last_failure is not None and hook.last_success > hook.last_failure
     assert (hook.num_uses_succeeded, hook.num_uses_failed) == (8, 4)
     assert json.loads(hook.last_response) == {"success": False, "errors": ["Invalid credentials"]}
 
@@ -386,7 +387,7 @@ def test_self_api_action_does_not_recurse_and_unsigned_marker_cannot_suppress(ad
             ],
             auth_token=f"Bearer {token.token}",
         )
-        hook.signal = "UPDATE"
+        hook.signal = SignalChoices.UPDATE
         hook.save(update_fields=["signal"])
         emit_event(snapshot, "UPDATE")
         processes = action_processes(hook)
@@ -479,7 +480,7 @@ def test_post_event_sequence_waits_for_outer_lock_across_sync_to_async(admin_use
         admin_user,
         [{"type": "add_tags", "add_tags": "after-release"}, {"type": "shell", "command": f"printf released > {shlex.quote(str(marker))}"}],
     )
-    hook.signal = "UPDATE"
+    hook.signal = SignalChoices.UPDATE
     hook.save(update_fields=["signal"])
 
     async def update_from_worker():

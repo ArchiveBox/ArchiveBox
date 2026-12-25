@@ -48,6 +48,7 @@ def test_sqlite_maintenance_refreshes_missing_and_grown_statistics_only(empty_da
         return cursor.fetchone()
 
     connection.connection.set_trace_callback(statements.append)
+    initial_count = None
     try:
         run_db_optimize()
         with connection.cursor() as cursor:
@@ -73,6 +74,7 @@ def test_sqlite_maintenance_refreshes_missing_and_grown_statistics_only(empty_da
             grown_stat = read_index_stat(cursor, "maintenance_category")
             if expects_analysis:
                 assert grown_stat is not None
+                assert initial_count is not None
                 assert int(grown_stat[0].split()[0]) > initial_count * 10
             else:
                 assert grown_stat is None

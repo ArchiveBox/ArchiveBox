@@ -572,6 +572,7 @@ def import_persona_from_source(
     if source.kind == "browser-profile" and not portable_import and (import_cookies or capture_storage):
         if not native_cookie_import:
             browser_binary = resolve_source_browser_binary(source)
+        assert source.profile_path is not None
         for cookie_db in (source.profile_path / "Network" / "Cookies", source.profile_path / "Cookies"):
             if cookie_db.is_file():
                 with sqlite3.connect(f"{cookie_db.as_uri()}?mode=ro", uri=True) as conn:
@@ -600,6 +601,7 @@ def import_persona_from_source(
 
         if import_cookies or capture_storage:
             if portable_import:
+                assert source.user_data_dir is not None
                 export_dir = source.user_data_dir.parent
                 if not all((export_dir / name).is_file() for name in ("auth.json", "cookies.txt")):
                     raise ValueError("This persona has no portable cookie export. Re-import it on the original browser host first.")
@@ -725,7 +727,8 @@ def export_profile_cookies(source: PersonaImportSource, staged_profile: Path, ou
             if cookie.expires:
                 item["expires"] = cookie.expires
             row = rows.get((cookie.domain, cookie.path, cookie.name), {})
-            same_site = {0: "None", 1: "Lax", 2: "Strict"}.get(row.get("samesite"))
+            site = row.get("samesite")
+            same_site = {0: "None", 1: "Lax", 2: "Strict"}.get(site) if site is not None else None
             if same_site:
                 item["sameSite"] = same_site
             if row.get("top_frame_site_key"):

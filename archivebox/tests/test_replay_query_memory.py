@@ -4,6 +4,7 @@
 # alone exceeded the readiness budget during other crawls.
 """Replay lookups must not duplicate a crawl's intake for every candidate."""
 
+from archivebox.tests import user_manager
 import sys
 import threading
 from datetime import timedelta
@@ -12,7 +13,6 @@ import django
 import psutil
 import pytest
 import requests
-from django.contrib.auth import get_user_model
 from django.utils import timezone
 
 from archivebox.core.models import Snapshot
@@ -29,7 +29,7 @@ def test_replay_candidates_do_not_duplicate_crawl_intake(archivebox_daemon_serve
     worker = psutil.Process(state["worker_uvicorn"]["pid"])
     saved = b"The newest public capture, not the newer private capture.\n"
     with use_archivebox_db(server.data_dir):
-        owner_user = get_user_model().objects.create_user(username="replay-memory-owner")
+        owner_user = user_manager().create_user(username="replay-memory-owner")
         crawl = Crawl.objects.create(urls="https://news.ycombinator.com/", created_by=owner_user, status="sealed", retry_at=None)
         bookmarked_at = timezone.now().replace(hour=0, minute=0, second=0, microsecond=0)
         # Different domains exercise the owner alias's Python-side filtering.
@@ -139,7 +139,7 @@ def test_owner_domain_lookup_keeps_large_history_bounded(archivebox_daemon_serve
     server = archivebox_daemon_server(SEARCH_BACKEND_ENGINE="sqlite", BASE_URL="http://archivebox.localhost")
     worker = psutil.Process(server.wait_for_workers(("worker_uvicorn",))["worker_uvicorn"]["pid"])
     with use_archivebox_db(server.data_dir):
-        owner = get_user_model().objects.create_user(username="large-history-owner")
+        owner = user_manager().create_user(username="large-history-owner")
         crawl = Crawl.objects.create(created_by=owner, urls="https://news.ycombinator.com/", status="sealed", retry_at=None)
         selected = Snapshot.objects.create(
             crawl=crawl,

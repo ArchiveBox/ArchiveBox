@@ -98,7 +98,7 @@ print(json.dumps(result))
     result = run_archivebox_cmd(
         ["shell", "-c", script],
         cwd=initialized_archive,
-        env=cli_env(**resolve_abxpkg_chrome_env(cached_abxpkg_lib_dir)),
+        env=cli_env(overrides=resolve_abxpkg_chrome_env(cached_abxpkg_lib_dir)),
         timeout=60,
     )
     assert result.returncode == 0, result.stdout + result.stderr
@@ -110,7 +110,7 @@ def test_recovery_preserves_live_and_out_of_scope_browsers(initialized_archive, 
     plugin = get_plugin_catalog()["chrome"]
     processes = []
     browsers = []
-    env = cli_env(**resolve_abxpkg_chrome_env(cached_abxpkg_lib_dir))
+    env = cli_env(overrides=resolve_abxpkg_chrome_env(cached_abxpkg_lib_dir))
     # Match the real runtime's short local path requirement for Unix sockets;
     # long pytest collection paths are deliberately replaced during CLI setup.
     runtime_dir = tempfile.TemporaryDirectory(prefix="abx-recovery-", dir="/tmp")

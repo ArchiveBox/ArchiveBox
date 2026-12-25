@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from typing import Any
 import json
 import logging
 import re
@@ -174,6 +175,8 @@ def _apply_capture_action(action, instance):
     config = dict(instance.config or {})
     kind = action["type"]
     if kind == "max_depth":
+        if isinstance(instance, Snapshot):
+            raise ValueError("Maximum depth belongs to a crawl.")
         instance.max_depth = action[kind]
         instance.save(update_fields=["max_depth", "modified_at"])
         return {"max_depth": instance.max_depth}
@@ -249,7 +252,7 @@ def _apply_model_action(action, instance, hook, payload):
     raise ValueError(f"Unknown action: {kind}")
 
 
-def rendered_request(action, payload):
+def rendered_request(action, payload) -> dict[str, Any]:
     """Resolve the same event fields for Preview and delivery, before adding authentication."""
     method = action.get("method", "POST")
     body = _render(action.get("body"), payload)
@@ -297,7 +300,7 @@ def _request(action, hook, payload):
     # Use the existing encrypted token; never silently create a root API key.
     body = request["body"]
     with httpx.Client(timeout=webhook_settings.TIMEOUT, follow_redirects=False) as client:
-        response = client.request(method, endpoint, headers=headers, **({"json": body} if body is not None else {}))
+        response = client.request(method, endpoint, headers=headers, json=body)
     if response.is_error:
         raise RuntimeError(f"HTTP {response.status_code}: {truncate(response.text)}")
     response.raise_for_status()
@@ -316,6 +319,7 @@ def execute_actions(hook, instance, signal, payload) -> bool:
     # The search already selected the snapshot. Only executed actions
     # receive a Process log and a position in the editor.
     actions = hook.actions[1:] if hook.query else hook.actions
+    index = 0
     for index, action in enumerate(actions, 1):
         kind = action["type"]
         process = Process(
@@ -359,7 +363,8 @@ def execute_actions(hook, instance, signal, payload) -> bool:
                 process.mark_running()
                 result = _request(action, hook, payload) if kind == "http_request" else _apply_model_action(action, instance, hook, payload)
                 process.stdout = json.dumps(result, cls=DjangoJSONEncoder, indent=2)
-                process.stdout_file.write_text(process.stdout + "\n")
+                if stdout_path := process.stdout_file:
+                    stdout_path.write_text(process.stdout + "\n")
                 process.save(update_fields=["stdout", "started_at", "modified_at"])
                 process.mark_exited()
         except Exception as error:
@@ -370,7 +375,8 @@ def execute_actions(hook, instance, signal, payload) -> bool:
             if hook.auth_token:
                 message = message.replace(hook.auth_token, "[REDACTED]")
             process.stderr = (process.stderr + "\n" + message).strip()
-            process.stderr_file.write_text(process.stderr + "\n")
+            if stderr_path := process.stderr_file:
+                stderr_path.write_text(process.stderr + "\n")
             process.save(update_fields=["stderr", "modified_at"])
             process.mark_exited(exit_code=process.exit_code or 1)
             logger.error(

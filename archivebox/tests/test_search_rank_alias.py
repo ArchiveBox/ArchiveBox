@@ -108,8 +108,10 @@ def test_ranked_page_rechecks_prior_batches_without_limiting_action_membership(a
     assert async_to_sync(consume)()[-1] == 624
     cache_key = get_admin_search_cache_key(stream.wsgi_request, path + "?" + urlencode(params))
     state = search_state(stream.wsgi_request, cache_key)
+    assert state is not None
     assert state["done"]
     by_hex = {s.pk.hex: s.pk for s in snapshots}
+    assert state is not None
     ranked = [by_hex[ident] for ident in state["ids"]]
     assert len(ranked) == 624 and set(ranked) == set(by_hex.values())
     original_ranks = {ident: index for index, ident in enumerate(ranked)}

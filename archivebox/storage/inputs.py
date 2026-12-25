@@ -270,13 +270,13 @@ def sync_sources(previous=None):
 
     storage = archive_storage()
     root = CONSTANTS.SOURCES_DIR
-    if not settings.ARCHIVE_STORAGE_UPLOAD or storage.remote is None or root.is_symlink():
+    if not settings.ARCHIVE_STORAGE_UPLOAD or (remote := storage.remote) is None or root.is_symlink():
         return
     root.mkdir(parents=True, exist_ok=True)
     versions = defaultdict(dict)
     # B2 lacks conditional create. Including the keyed digest keeps identically
     # named imports on different hosts from overwriting each other.
-    for name, size in remote_files(storage.remote, "sources/"):
+    for name, size in remote_files(remote, "sources/"):
         prefix, version, relative = name.split("/", 2) if name.count("/") >= 2 else ("", "", "")
         if prefix == "sources" and re.fullmatch("[a-f0-9]{64}", version) and valid_name(relative):
             versions[relative][version] = size
@@ -304,7 +304,7 @@ def sync_sources(previous=None):
             version = salted_hmac(key, data, algorithm="sha256").hexdigest()
             if version not in known:
                 name = f"sources/{version}/{relative}"
-                if storage.remote.save(name, ContentFile(_encode(name, data))) != name:
+                if remote.save(name, ContentFile(_encode(name, data))) != name:
                     raise OSError("Storage changed the source object name")
             return version
         elif not path.exists() and len(known) == 1:

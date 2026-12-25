@@ -1,3 +1,4 @@
+from archivebox.tests import require
 from urllib.parse import urlsplit
 
 import pytest
@@ -38,7 +39,7 @@ def test_same_color_for_web_tag_badges(browser_runtime, live_server, admin_user,
             pill = page.locator("#result_list .tag-pill").filter(has_text=name)
             palette = badge_colors(pill)
             link = pill.get_by_role("link", name=name)
-            assert link.get_attribute("href").endswith(f"tags__id__exact={tag.pk}")
+            assert require(link.get_attribute("href")).endswith(f"tags__id__exact={tag.pk}")
             assert link.evaluate("el => getComputedStyle(el).color") == palette[0]
             assert link.evaluate("el => getComputedStyle(el).textDecorationLine") == "none"
             link.hover()

@@ -2,7 +2,7 @@ __package__ = "archivebox.api"
 
 import secrets
 from typing import TYPE_CHECKING
-from uuid import NAMESPACE_URL, uuid5
+from uuid import NAMESPACE_URL, uuid5, UUID
 from archivebox.uuid_compat import CompactUUIDField, uuid7
 
 from django.conf import settings
@@ -75,6 +75,14 @@ DEFAULT_RULE_IDS = frozenset(
 )
 
 
+if TYPE_CHECKING:
+    # Django removes Meta from concrete models at runtime. The stubs retain
+    # both abstract bases, so the override must be compatible with both.
+    class _RuleMeta(WebhookBase.Meta, ModelWithHealthStats.Meta): ...
+else:
+    _RuleMeta = WebhookBase.Meta
+
+
 class Rule(WebhookBase, ModelWithHealthStats):
     emoji: str = "🪝"
     id = CompactUUIDField(primary_key=True, default=uuid7, editable=False, unique=True)
@@ -83,13 +91,17 @@ class Rule(WebhookBase, ModelWithHealthStats):
     modified_at = models.DateTimeField(auto_now=True)
     # Retain endpoint/token fields for existing HTTP subscriptions. New sequences
     # use actions; credentials remain in WebhookBase's encrypted TokenField.
-    endpoint = models.URLField(max_length=2047, blank=True)
-    last_success = models.DateTimeField(null=True, blank=True, default=None)
-    last_failure = models.DateTimeField(null=True, blank=True, default=None)
     from archivebox.api.webhook_events import signal_choices
 
-    signal = models.CharField(max_length=255, choices=signal_choices)
+    # WebhookBase annotates the values read from instances. Django replaces the
+    # inherited descriptors here to customize validation and event choices.
+    if not TYPE_CHECKING:
+        endpoint = models.URLField(max_length=2047, blank=True)
+        last_success = models.DateTimeField(null=True, blank=True, default=None)
+        last_failure = models.DateTimeField(null=True, blank=True, default=None)
+        signal = models.CharField(max_length=255, choices=signal_choices)
     actions = models.JSONField(default=list, blank=True)
+    folder_id: UUID | None
     folder = models.ForeignKey("core.Folder", null=True, blank=True, on_delete=models.CASCADE)
     any_folder = models.BooleanField(default=False)
     relationship = models.CharField(max_length=255, blank=True, default="")
@@ -97,7 +109,7 @@ class Rule(WebhookBase, ModelWithHealthStats):
     stop_processing = models.BooleanField(default=False)
     stop_on_failure = models.BooleanField(default=True)
 
-    class Meta(WebhookBase.Meta):
+    class Meta(_RuleMeta):
         app_label = "api"
         db_table = "api_outboundwebhook"
         verbose_name = "Rule"

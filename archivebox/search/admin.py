@@ -1,5 +1,6 @@
 __package__ = "archivebox.search"
 
+from typing import Any
 import json
 
 from django.contrib import admin
@@ -23,7 +24,7 @@ class CachedSearchRank(Expression):
         super().__init__(output_field=IntegerField())
         self.ids = tuple(ids)
 
-    def as_sql(self, compiler, connection):
+    def as_sql(self, compiler, connection) -> tuple[str, Any]:
         if len(self.ids) > MAX_SEARCH_RANK_IDS:
             # Bulk actions can consume the complete ranked queryset. Avoid
             # generating two parameters and a WHEN branch per result there.
@@ -71,7 +72,7 @@ class SearchResultsChangeList(ChangeList):
             self.opts.model_name == "snapshot"
             and self.query
             and self.result_count == 0
-            and get_search_mode_base(self.search_mode, config=request.archivebox_config) == "contents"
+            and get_search_mode_base(self.search_mode, config=getattr(request, "archivebox_config")) == "contents"
             and self.search_mode_backend,
         )
 
@@ -100,7 +101,7 @@ class SearchResultsAdminMixin(admin.ModelAdmin):
 
     def get_search_mode_options(self):
         """Return selector options for the current request config."""
-        return get_search_mode_options(config=self.request.archivebox_config)
+        return get_search_mode_options(config=getattr(self, "request").archivebox_config)
 
     def get_search_results(self, request, queryset, search_term: str):
         """Apply admin search semantics to a changelist queryset."""
@@ -108,9 +109,9 @@ class SearchResultsAdminMixin(admin.ModelAdmin):
         search_term = search_term.strip()
         if not search_term:
             return super().get_search_results(request, queryset, search_term)
-        search_mode = get_search_mode(request.GET.get("search_mode") or "query", config=request.archivebox_config)
-        if get_search_mode_base(search_mode, config=request.archivebox_config) == "url":
-            request._archivebox_search_complete = True
+        search_mode = get_search_mode(request.GET.get("search_mode") or "query", config=getattr(request, "archivebox_config"))
+        if get_search_mode_base(search_mode, config=getattr(request, "archivebox_config")) == "url":
+            setattr(request, "_archivebox_search_complete", True)
             return queryset.filter(url_search_q(search_term)), False
         if queryset.model._meta.label_lower == "core.snapshot" and request.GET.get("_embedded") != "crawl":
             state = get_cached_admin_search_state(request)
@@ -124,38 +125,38 @@ class SearchResultsAdminMixin(admin.ModelAdmin):
             elif search_mode == "meta" and settled:
                 filtered = metadata_queryset(queryset, search_term, ranked=ranked)
             if filtered is not None:
-                request._archivebox_search_complete = True
+                setattr(request, "_archivebox_search_complete", True)
                 if settled:
                     # The producer only supplied a preview. Membership, order
                     # and actions use the live predicate across the full scope.
-                    request._archivebox_search_sql = True
-                    request._archivebox_search_rank_scope = queryset
+                    setattr(request, "_archivebox_search_sql", True)
+                    setattr(request, "_archivebox_search_rank_scope", queryset)
                 return filtered, False
-            request._archivebox_search_complete = settled
+            setattr(request, "_archivebox_search_complete", settled)
             if state is not None:
                 cached_ids = state.get("ids") or []
                 if not cached_ids:
                     return queryset.none(), False
-                request._archivebox_search_ranks = {snapshot_id: index for index, snapshot_id in enumerate(cached_ids)}
-                request._archivebox_search_rank_scope = queryset
+                setattr(request, "_archivebox_search_ranks", {snapshot_id: index for index, snapshot_id in enumerate(cached_ids)})
+                setattr(request, "_archivebox_search_rank_scope", queryset)
                 ranked = filter_search_ids(queryset, cached_ids).alias(search_rank=CachedSearchRank(cached_ids))
                 return (ranked if "o" in request.GET else ranked.order_by("search_rank")), False
             return queryset.none(), False
 
-        if get_search_mode_base(search_mode, config=request.archivebox_config) == "meta":
+        if get_search_mode_base(search_mode, config=getattr(request, "archivebox_config")) == "meta":
             qs, use_distinct = super().get_search_results(request, queryset, search_term)
             return qs, use_distinct
         if request.GET.get("_embedded") == "crawl":
             if search_mode == "query":
                 from archivebox.search.query import apply_snapshot_search
 
-                return apply_snapshot_search(queryset, search_term, config=request.archivebox_config), False
+                return apply_snapshot_search(queryset, search_term, config=getattr(request, "archivebox_config")), False
             try:
                 return queryset.filter(
                     pk__in=query_search_index(
                         search_term,
                         search_mode=search_mode,
-                        config=request.archivebox_config,
+                        config=getattr(request, "archivebox_config"),
                         scope=queryset,
                     ).values("pk"),
                 ), False

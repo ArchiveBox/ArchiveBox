@@ -1,5 +1,6 @@
 """Regression coverage for the 0.9 OSINT deployment and notification workflow."""
 
+from archivebox.tests import user_manager
 import json
 import re
 import subprocess
@@ -164,30 +165,29 @@ def test_privacy_alias_scope_and_source_reporting():
 
 @pytest.mark.django_db(transaction=True)
 def test_privacy_legacy_alias_in_machine_and_persona_config(initialized_archive):
-    from django.contrib.auth import get_user_model
 
     from archivebox.config.common import get_config
     from archivebox.machine.models import Machine
     from archivebox.personas.models import Persona
 
     with use_archivebox_db(initialized_archive):
-        user = get_user_model().objects.create_user(username="privacy-alias-regression")
+        user = user_manager().create_user(username="privacy-alias-regression")
         machine = Machine.current()
         machine.config = {"SAVE_ARCHIVE_DOT_ORG": False}
         machine.save(update_fields=["config"])
-        assert get_config(machine=machine).ARCHIVEDOTORG_ENABLED is False
+        assert get_config(machine=machine)["ARCHIVEDOTORG_ENABLED"] is False
         machine.config["ARCHIVEDOTORG_ENABLED"] = True
         machine.save(update_fields=["config"])
-        assert get_config(machine=machine).ARCHIVEDOTORG_ENABLED is True
+        assert get_config(machine=machine)["ARCHIVEDOTORG_ENABLED"] is True
         persona = Persona.objects.create(
             name="Privacy alias regression",
             created_by=user,
             config={"PERMISSIONS": "private", "SAVE_ARCHIVE_DOT_ORG": False},
         )
-        assert get_config(persona=persona, include_machine=False).ARCHIVEDOTORG_ENABLED is False
+        assert get_config(persona=persona, include_machine=False)["ARCHIVEDOTORG_ENABLED"] is False
         persona.config["ARCHIVEDOTORG_ENABLED"] = True
         persona.save(update_fields=["config"])
-        assert get_config(persona=persona, include_machine=False).ARCHIVEDOTORG_ENABLED is True
+        assert get_config(persona=persona, include_machine=False)["ARCHIVEDOTORG_ENABLED"] is True
 
 
 @pytest.mark.django_db(transaction=True)

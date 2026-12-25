@@ -1,5 +1,7 @@
 """Slow HTTP readers must not turn archived files into server-sized buffers."""
 
+from typing import cast
+from archivebox.tests import require
 import hashlib
 import asyncio
 import io
@@ -20,13 +22,13 @@ from archivebox.tests.test_orm_helpers import use_archivebox_db
 
 
 def test_async_file_stream_close_does_not_block_event_loop_during_pending_read(tmp_path):
-    from archivebox.misc.serve_static import _stream_ranged_file_async
+    from archivebox.misc.serve_static import RangedFileReader, _stream_ranged_file_async
 
     read_fd, write_fd = os.pipe()
     # A real buffered pipe exercises the helper's iterable/close protocol while
     # the kernel blocks next(); the timer bounds the regression on old code.
     source = io.BufferedReader(os.fdopen(read_fd, "rb", buffering=0))
-    iterator = _stream_ranged_file_async(source)
+    iterator = _stream_ranged_file_async(cast(RangedFileReader, source))
     release = threading.Event()
     release_at = []
     timer_started = False
@@ -194,7 +196,7 @@ def test_server_rejects_oversized_websocket_message(agent_server, live_opencode)
             with pytest.raises(ConnectionClosedError) as error:
                 while True:
                     await socket.recv()
-            assert error.value.rcvd.code == 1009
+            assert require(error.value.rcvd).code == 1009
 
     try:
         asyncio.run(check_socket())

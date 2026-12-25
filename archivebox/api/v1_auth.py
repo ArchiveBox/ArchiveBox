@@ -80,12 +80,12 @@ def browser_session(request: HttpRequest):
     from ninja.errors import HttpError
     from archivebox.core.routes_util import get_admin_base_url
 
-    user = request.auth
+    user = getattr(request, "auth")
     if not user.is_active or not user.is_staff or not user.is_superuser:
         raise HttpError(403, "An active administrator is required")
     login(request, user, backend="django.contrib.auth.backends.ModelBackend")
     # A browser session must not outlive the key used to establish it.
-    token = request._api_token
+    token = getattr(request, "_api_token")
     lifetime = settings.SESSION_COOKIE_AGE
     if token.expires:
         lifetime = min(lifetime, max(0, int((token.expires - timezone.now()).total_seconds())))

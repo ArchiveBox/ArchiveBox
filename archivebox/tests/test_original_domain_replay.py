@@ -1,5 +1,6 @@
 """Native original-domain replay using unchanged real Hacker News captures."""
 
+from archivebox.tests import streaming_content
 import gzip
 import hashlib
 import json
@@ -199,6 +200,7 @@ def test_original_domain_replay_browser_navigation(saved_site, live_server, brow
         page.on("request", lambda request: requests.append(urlsplit(request.url)))
         page.on("response", lambda response: responses.append((urlsplit(response.url), response.status)))
         response = page.goto(start, wait_until="domcontentloaded")
+        assert response is not None
         assert response.status == 200
         page.get_by_role("link", name="new", exact=True).click()
         page.wait_for_url(origin + "/newest")
@@ -418,6 +420,7 @@ def test_snapshot_replay_defers_wide_crawl_fields_but_keeps_owner_joined(saved_s
     reference = snapshot.id.hex[-12:] if short_ref else str(snapshot.id)
     with django_assert_num_queries(1):
         row = _find_snapshot_by_ref(reference)
+        assert row is not None
         assert row.pk == snapshot.pk
         assert {"urls", "config", "notes"} <= row.crawl.get_deferred_fields()
         assert row.crawl.created_by_id == snapshot.crawl.created_by_id
@@ -437,7 +440,7 @@ def test_original_domain_raw_replay_keeps_exact_host_visibility_and_ranges(admin
         response = admin_client.get(path, HTTP_HOST=DOMAIN_HOST, HTTP_RANGE="bytes=11-52")
     assert response.status_code == 206
     assert response["Content-Range"] == f"bytes 11-52/{len(original)}"
-    assert b"".join(response.streaming_content) == original[11:53]
+    assert b"".join(streaming_content(response)) == original[11:53]
     requesting_client = admin_client if permissions == "private" else anonymous
     head = requesting_client.head(path, HTTP_HOST=DOMAIN_HOST.upper())
     assert head.status_code == 200

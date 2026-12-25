@@ -43,7 +43,7 @@ def test_archivewebpage_capture_supplies_readability_without_other_html_producer
     }
     disabled_plugins.update(CHROME_ENABLED="True", ARCHIVEWEBPAGE_ENABLED="True", READABILITY_ENABLED="True")
     env = cli_env(
-        **disabled_plugins,
+        overrides=disabled_plugins,
         PLUGINS="",
         URL_ALLOWLIST=r"127\.0\.0\.1[:/].*",
         ABXPKG_LIB_DIR=str(lib_dir),

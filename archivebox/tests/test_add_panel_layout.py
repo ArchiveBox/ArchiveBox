@@ -1,5 +1,6 @@
 """The URL editor and filter panel share a CSS grid row."""
 
+from archivebox.tests import require
 from urllib.parse import urlsplit
 
 import pytest
@@ -99,24 +100,30 @@ def test_add_filter_panel_tracks_native_textarea_resize(live_server, browser_run
         assert typography[0] == typography[1]
 
         before = editor.bounding_box()
+        assert before is not None
         page.mouse.move(before["x"] + before["width"] - 3, before["y"] + before["height"] - 3)
         page.mouse.down()
         page.mouse.move(before["x"] + before["width"] - 3, before["y"] + before["height"] + 100, steps=5)
         page.mouse.up()
         after = editor.bounding_box()
         box = panel.bounding_box()
+        assert after is not None
         assert after["height"] > before["height"] + 50
+        assert box is not None
         assert box["x"] > after["x"] + after["width"]
         assert abs(box["y"] - after["y"]) <= 1
         assert abs(box["height"] - after["height"]) <= 1
         assert not panel.evaluate("element => element.style.height")
         page.set_viewport_size({"width": 390, "height": 844})
-        assert panel.bounding_box()["y"] > editor.bounding_box()["y"]
-        assert panel.bounding_box()["height"] >= 240
+        assert require(panel.bounding_box())["y"] > require(editor.bounding_box())["y"]
+        assert require(panel.bounding_box())["height"] >= 240
+        add = None
         for width in (390, 556, 768, 1024, 1600):
             page.set_viewport_size({"width": width, "height": 900})
             header = page.locator("#header").bounding_box()
             toolbar = page.locator("#user-tools").bounding_box()
+            assert header is not None
+            assert toolbar is not None
             assert toolbar["y"] >= header["y"]
             assert toolbar["y"] + toolbar["height"] <= header["y"] + header["height"], f"Toolbar outside header at {width}px"
             assert toolbar["x"] + toolbar["width"] <= width
@@ -134,6 +141,7 @@ def test_add_filter_panel_tracks_native_textarea_resize(live_server, browser_run
                     page.mouse.up()
                 expect(add).to_have_css("transform", "none")
         page.emulate_media(reduced_motion="reduce")
+        assert add is not None
         add.hover()
         page.mouse.down()
         try:

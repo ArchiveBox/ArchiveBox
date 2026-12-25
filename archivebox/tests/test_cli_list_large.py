@@ -8,7 +8,7 @@ roughly 700 MB of JSONL. Use a dedicated runner because one pytest worker
 still shares CPU and storage with other jobs on the self-hosted machines.
 """
 
-from django.contrib.auth import get_user_model
+from archivebox.tests import user_manager
 from django.db import connection
 from django.utils import timezone
 import pytest
@@ -24,7 +24,7 @@ def test_list_limit_zero_streams_one_million_snapshots_without_materializing(ini
     from archivebox.crawls.models import Crawl
 
     with use_archivebox_db(initialized_archive):
-        user = get_user_model().objects.create_user(username="million-snapshot-list")
+        user = user_manager().create_user(username="million-snapshot-list")
         crawl = Crawl.objects.create(
             urls="https://example.com",
             created_by=user,

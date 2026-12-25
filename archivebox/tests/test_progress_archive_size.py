@@ -1,6 +1,7 @@
 # ci-runner: hosted
 # Keep the initial live metrics request within the browser's render budget
 # while unrelated captures are blocking on shared archive storage.
+from archivebox.tests import user_manager
 import time
 import json
 import subprocess
@@ -64,13 +65,12 @@ def test_progress_archive_size(client, admin_user, snapshot, size, cache):
 
 @pytest.mark.django_db(transaction=True)
 def test_archive_size_only_counts_staff_owners_snapshots(client, admin_user, snapshot, cache):
-    from django.contrib.auth import get_user_model
     from archivebox.core.models import Snapshot
     from archivebox.crawls.models import Crawl
 
     cache.clear()
     Snapshot.objects.filter(pk=snapshot.pk).update(output_size=123)
-    other_user = get_user_model().objects.create_user(username="other-archive-size-owner")
+    other_user = user_manager().create_user(username="other-archive-size-owner")
     other_crawl = Crawl.objects.create(created_by=other_user, urls="https://private.example/")
     Snapshot.objects.create(crawl=other_crawl, url="https://private.example/", output_size=1024**4)
     admin_user.is_superuser = False

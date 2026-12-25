@@ -1,7 +1,7 @@
 """Replay and progress reuse manifests only within one real request."""
 
+from archivebox.tests import profile_stats
 import cProfile
-import pstats
 
 import pytest
 from django.test import override_settings
@@ -51,7 +51,7 @@ def test_replay_uses_saved_manifest_and_reads_replaced_metadata(snapshot, client
             assert body == (snapshot.output_dir / "readability" / filename).read_bytes()
         normalizations = sum(
             values[1]
-            for (source, _line, function), values in pstats.Stats(profile).stats.items()
+            for (source, _line, function), values in profile_stats(profile).items()
             if source.endswith(("core/models.py", "core/templatetags/core_tags.py")) and function == "_normalize_output_files"
         )
         assert normalizations == expected_normalizations, normalizations
@@ -95,13 +95,13 @@ def test_progress_reads_saved_manifests_without_rebuilding_them(snapshot, admin_
             assert output["output_url"].endswith(f"#{result.plugin}/{filename}")
         normalizations = sum(
             values[1]
-            for (source, _line, function), values in pstats.Stats(profile).stats.items()
+            for (source, _line, function), values in profile_stats(profile).items()
             if source.endswith("core/models.py") and function == "_normalize_output_files"
         )
         assert normalizations == 0, normalizations
         path_resolutions = sum(
             values[1]
-            for (source, _line, function), values in pstats.Stats(profile).stats.items()
+            for (source, _line, function), values in profile_stats(profile).items()
             if source.endswith("core/models.py") and function == "embed_path_db"
         )
         assert path_resolutions == len(results), path_resolutions
@@ -133,7 +133,7 @@ def test_public_index_reads_saved_manifests_without_rebuilding_them(snapshot, cl
         assert f"/_card/{results[1].id}" in body
         normalizations = sum(
             values[1]
-            for (source, _line, function), values in pstats.Stats(profile).stats.items()
+            for (source, _line, function), values in profile_stats(profile).items()
             if source.endswith("core/models.py") and function == "_normalize_output_files"
         )
         assert normalizations == 0, normalizations

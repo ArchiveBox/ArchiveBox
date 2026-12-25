@@ -1,8 +1,8 @@
 """Stored output paths keep their legacy precedence without repeated path parsing."""
 
+from archivebox.tests import profile_stats
 import cProfile
 import json
-import pstats
 from urllib.parse import quote
 
 import pytest
@@ -51,7 +51,7 @@ def test_replay_resolves_manifest_paths_without_constructing_path_objects(snapsh
     assert body == (snapshot.output_dir / "readability/content.html").read_bytes()
     path_calls = sum(
         calls[0]
-        for (source, _line, _function), values in pstats.Stats(profile).stats.items()
+        for (source, _line, _function), values in profile_stats(profile).items()
         if "pathlib" in source
         for (_caller_source, _caller_line, caller), calls in values[4].items()
         if caller == "_resolve_output_file_path"
@@ -87,7 +87,7 @@ def test_replay_reuses_normalized_large_manifest(snapshot, client, django_assert
         assert body == output.read_bytes()
     normalized_files = sum(
         calls[0]
-        for (_source, _line, function), values in pstats.Stats(profile).stats.items()
+        for (_source, _line, function), values in profile_stats(profile).items()
         if function == "model_validate"
         for (caller_source, _caller_line, caller), calls in values[4].items()
         if caller == "from_files" and caller_source.endswith("output_files.py")
@@ -138,7 +138,7 @@ def test_replay_reuses_fallback_across_assets_until_manifest_changes(snapshot, c
         assert read("index.html")
         assert not read("article.html")
         assert not read("article.html", preview="1")
-    calls = sum(values[0] for (_, _, name), values in pstats.Stats(profile).stats.items() if name == "_fallback_output_file_path")
+    calls = sum(values[0] for (_, _, name), values in profile_stats(profile).items() if name == "_fallback_output_file_path")
     assert calls == 1
 
     # A bulk rewrite can leave both modified_at and the serialized length unchanged.

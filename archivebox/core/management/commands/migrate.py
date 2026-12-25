@@ -7,7 +7,7 @@ from django.apps import apps
 from django.core.management.commands.migrate import Command as Migrate
 from django.db.models.signals import pre_migrate
 
-from archivebox.misc.progress import current_progress, migration_progress
+from archivebox.misc.progress import DatabaseProgress, current_progress, migration_progress
 
 
 class Command(Migrate):
@@ -22,7 +22,7 @@ class Command(Migrate):
             # Django has already resolved squashes and migration targets.
             # Reuse its plan once instead of building a second migration graph.
             def capture_plan(sender, plan, **kwargs):
-                if current_progress.get() is progress:
+                if isinstance(progress, DatabaseProgress) and current_progress.get() is progress:
                     progress.steps_total = len(plan)
                     progress.plan_started = monotonic()
 
@@ -35,7 +35,7 @@ class Command(Migrate):
 
     def migration_progress_callback(self, action, migration=None, fake=False):
         progress = current_progress.get()
-        if progress and migration:
+        if isinstance(progress, DatabaseProgress) and migration:
             if action in ("apply_start", "unapply_start"):
                 progress.step += 1
                 progress.read = None

@@ -1,5 +1,6 @@
 """Article viewers use the snapshot page's scroller without changing saved bytes."""
 
+from archivebox.tests import require
 import gzip
 import hashlib
 import shutil
@@ -73,6 +74,7 @@ def test_article_viewer_height_grows_and_shrinks_without_nested_scrolling(snapsh
                 for width, height in ((1440, 900), (390, 844), (844, 390), (320, 700), (1440, 900)):
                     page.set_viewport_size({"width": width, "height": height})
                     article.locator("body").evaluate("() => document.fonts.ready")
+                    assert viewer_frame is not None
                     viewer_frame.wait_for_function(
                         """width => {
                             const reader = document.getElementById('reader');
@@ -92,12 +94,12 @@ def test_article_viewer_height_grows_and_shrinks_without_nested_scrolling(snapsh
                         assert article.locator("table").evaluate_all(
                             "tables => tables.every(t => getComputedStyle(t).overflow === 'visible')",
                         )
-                    content_height = viewer.locator("body").bounding_box()["height"]
+                    content_height = require(viewer.locator("body").bounding_box())["height"]
                     page.wait_for_function(
                         "expected => Math.abs(document.getElementById('main-frame').getBoundingClientRect().height - Math.max(expected, innerHeight * .4)) <= 1",
                         arg=content_height,
                     )
-                    frame_height = page.locator("#main-frame").bounding_box()["height"]
+                    frame_height = require(page.locator("#main-frame").bounding_box())["height"]
                     assert frame_height >= content_height - 1
                     heights.append(frame_height)
                     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")

@@ -1,5 +1,6 @@
 __package__ = "archivebox.api"
 
+from typing import cast
 from datetime import timedelta
 
 from django.utils import timezone
@@ -66,7 +67,7 @@ def token_from_request(request: HttpRequest) -> str:
 def authenticated_user_from_request(request: HttpRequest) -> User | None:
     user = request.user
     if user.is_authenticated and user.is_active:
-        return user
+        return cast(User, user)
 
     token = token_from_request(request)
     token_user = auth_using_token(token=token, request=request) if token else None
@@ -110,10 +111,10 @@ def snapshot_token_auth(request: HttpRequest):
     user = auth_using_token(token_from_request(request), request, allow_restricted=True)
     if not user:
         return None
-    token = request._api_token
+    token = getattr(request, "_api_token")
     if not token.restricted:
         return _require_superuser(user, request, "APIToken")
-    action = {"GET": "view", "POST": "add", "PATCH": "change", "DELETE": "delete"}.get(request.method)
+    action = {"GET": "view", "POST": "add", "PATCH": "change", "DELETE": "delete"}.get(request.method or "")
     code = f"{action}_snapshot"
     if (
         not action
@@ -122,7 +123,7 @@ def snapshot_token_auth(request: HttpRequest):
     ):
         raise HttpError(403, "Snapshot permission required")
     request.user = user
-    request._api_auth_method = "APIToken"
+    setattr(request, "_api_auth_method", "APIToken")
     return user
 
 

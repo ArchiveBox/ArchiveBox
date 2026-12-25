@@ -1,5 +1,6 @@
 """Real browser polling against Django under slow and disconnected transport."""
 
+from archivebox.tests import require
 import re
 import time
 from urllib.parse import urlsplit
@@ -168,7 +169,7 @@ def test_compact_progress_header_reveals_overflow_on_expand(admin_user, snapshot
             boxes = badges.evaluate_all("els => els.map(el => el.getBoundingClientRect().toJSON())")
             assert compact[:2] == ["metric-status", "metric-storage"]
             assert max(b["top"] for b in boxes) - min(b["top"] for b in boxes) <= 1
-            assert boxes[-1]["right"] <= toggle.bounding_box()["x"]
+            assert boxes[-1]["right"] <= require(toggle.bounding_box())["x"]
 
             header.tap(position={"x": 2, "y": 2})
             expect(toggle).to_have_attribute("aria-expanded", "true")
@@ -302,6 +303,7 @@ def test_progress_poll_serializes_slow_requests_and_recovers_after_disconnect(ad
         # Django still handles every request and supplies unmodified responses.
         cdp.send("Network.emulateNetworkConditions", {"offline": False, "latency": 2200, "downloadThroughput": -1, "uploadThroughput": -1})
         page.goto(f"{origin}/admin/core/snapshot/", wait_until="domcontentloaded")
+        response = None
         for _ in range(2):
             with page.expect_response(lambda response: urlsplit(response.url).path == "/progress.json") as response_info:
                 pass
@@ -315,18 +317,19 @@ def test_progress_poll_serializes_slow_requests_and_recovers_after_disconnect(ad
         web = page.locator("#metric-web")
         expect(web).to_be_hidden()
         expect(web).to_be_visible(timeout=15000)
+        assert response is not None
         hostname = response.json()["server_hostname"]
         expect(web).to_have_text(re.compile(rf"^\d+ms - {re.escape(hostname)}$"))
         assert hostname in web.get_attribute("title")
         assert web.locator(".metric-hostname").evaluate("el => getComputedStyle(el).textOverflow") == "ellipsis"
         page.locator("#progress-monitor .header-bar").screenshot(path=str(tmp_path / "latency.png"))
-        assert "warning" in web.get_attribute("class").split()
+        assert "warning" in require(web.get_attribute("class")).split()
         assert durations and min(durations) > 1, durations
         assert not overlaps, f"Started new progress requests while {overlaps} requests were pending"
 
         cdp.send("Network.emulateNetworkConditions", {"offline": True, "latency": 0, "downloadThroughput": -1, "uploadThroughput": -1})
         expect(web).to_have_text("Web unavailable")
-        assert "error" in web.get_attribute("class").split()
+        assert "error" in require(web.get_attribute("class")).split()
         cdp.send("Network.emulateNetworkConditions", {"offline": False, "latency": 0, "downloadThroughput": -1, "uploadThroughput": -1})
         with page.expect_response(lambda response: urlsplit(response.url).path == "/progress.json") as recovered_info:
             pass

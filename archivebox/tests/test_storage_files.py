@@ -1,5 +1,6 @@
 """Archive names are relative to the existing archive mount on every backend."""
 
+from archivebox.storage.backends import ArchiveStorage
 import hashlib
 import json
 from pathlib import Path
@@ -98,6 +99,7 @@ def test_shared_output_metadata_matches_final_bytes(snapshot, stage):
         output_files={proof.name: {"size": proof.stat().st_size, "mimetype": ""}},
         output_size=proof.stat().st_size,
     )
+    selected = None
     if stage == "seal":
         snapshot.finalize_output_metadata()
     else:
@@ -130,6 +132,7 @@ def test_shared_output_metadata_matches_final_bytes(snapshot, stage):
         ids = set(files.values_list("pk", flat=True))
         files.filter(path__endswith="/hashes.json.ots").update(mimetype="application/vnd.oasis.opendocument.spreadsheet-template")
         files.filter(path__endswith="/frame_loads.json").update(size=2)
+        assert selected is not None
         update_storage(selected, "backfill", batch_size=1)
         assert set(files.values_list("pk", flat=True)) == ids
         assert files.get(path__endswith="/hashes.json.ots").mimetype == "application/vnd.opentimestamps.ots"
@@ -784,7 +787,9 @@ def test_restore_creates_only_missing_directories(snapshot, settings, tmp_path, 
         return mkdir(path, *args, **kwargs)
 
     monkeypatch.setattr(Path, "mkdir", count_output_mkdir)
-    restored = storages["archive"].restore(name, recorded=False)
+    backend = storages["archive"]
+    assert isinstance(backend, ArchiveStorage)
+    restored = backend.restore(name, recorded=False)
     assert restored == output
     assert restored.read_bytes() == payload
     assert len(output_mkdirs) == (0 if directory_exists else 1)
@@ -1324,6 +1329,7 @@ def test_late_outputs_share_one_upload_batch_across_checkpointed_files(snapshot,
     assert upload_capture(snapshot, storage)
     # Use the real filesystem's traversal order. Three changed files span
     # three pages of entries, but only one page of outstanding transfers.
+    assert isinstance(storage, ArchiveStorage)
     names = [name for name, _ in local_outputs(root, Path(storage.location)) if "/responses/" in name]
 
     def publish(changed):
@@ -1663,7 +1669,7 @@ def test_cold_replay_checks_non_range_backend_before_sending_headers(snapshot, s
         return client.generic(method, url, headers=headers)
 
     opened = []
-    inner_open = FileSystemStorage._open
+    inner_open = getattr(FileSystemStorage, "_open")
 
     def record_open(storage, path, mode):
         if Path(storage.location) != bucket:
@@ -1780,7 +1786,7 @@ def test_remote_directory_zip_aborts_response_without_completing_partial_archive
     assert snapshot.seal()
 
     first_body_sent = Event()
-    open_file = FileSystemStorage._open
+    open_file = getattr(FileSystemStorage, "_open")
 
     def open_remote(storage, name, mode="rb"):
         if Path(storage.location) == bucket and name.endswith("/two.bin"):
@@ -1815,7 +1821,7 @@ def test_remote_directory_zip_aborts_response_without_completing_partial_archive
             if not received:
                 received = True
                 return {"type": "http.request", "body": b"", "more_body": False}
-            await asyncio.Future()
+            return await asyncio.Future()
 
         async def send(message):
             messages.append(message)

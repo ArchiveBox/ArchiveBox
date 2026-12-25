@@ -1,3 +1,4 @@
+from archivebox.tests import require
 import pytest
 from django.urls import reverse
 from django.test import Client
@@ -129,7 +130,7 @@ def test_folder_picker_on_admin_forms_and_add(live_server, browser_runtime, admi
             (reverse("admin:crawls_crawl_change", args=[snapshot.crawl_id]), "#id_folder", True),
             (reverse("admin:core_folder_change", args=[root.pk]), "#id_parent", False),
         ):
-            assert page.goto(admin + path).ok
+            assert require(page.goto(admin + path)).ok
             select = page.locator(selector)
             if path == "/add/":
                 with page.expect_response(lambda response: "/folders/autocomplete/?q=&destination=true" in response.url) as response:
@@ -162,6 +163,8 @@ def test_folder_picker_on_admin_forms_and_add(live_server, browser_runtime, admi
         if output := os.environ.get("ARCHIVEBOX_UI_SCREENSHOT_DIR"):
             panel = destination.locator("../..").bounding_box()
             control = move.bounding_box()
+            assert control is not None
+            assert panel is not None
             left = max(0, min(panel["x"], control["x"]) - 200)
             top = min(panel["y"], control["y"]) - 12
             page.screenshot(
@@ -169,7 +172,7 @@ def test_folder_picker_on_admin_forms_and_add(live_server, browser_runtime, admi
                 clip={
                     "x": left,
                     "y": top,
-                    "width": min(660, page.viewport_size["width"] - left),
+                    "width": min(660, require(page.viewport_size)["width"] - left),
                     "height": max(panel["y"] + panel["height"], control["y"] + control["height"]) - top + 16,
                 },
             )
@@ -183,7 +186,7 @@ def test_folder_picker_on_admin_forms_and_add(live_server, browser_runtime, admi
         page.get_by_role("button", name=smart.name, exact=True).click()
         expect(page).to_have_url(re.compile(f"folder={smart.pk}"))
 
-        assert page.goto(admin + reverse("admin:personas_persona_change", args=[persona.pk])).ok
+        assert require(page.goto(admin + reverse("admin:personas_persona_change", args=[persona.pk]))).ok
         expect(page.locator("#persona_form")).to_be_visible()
         # Persona configures browser profiles. Filesystem paths are not archive folder IDs.
         expect(page.locator('#persona_form select[data-picker="folder"], #persona_form select[name="folder"]')).to_have_count(0)

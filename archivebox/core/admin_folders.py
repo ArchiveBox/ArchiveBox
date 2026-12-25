@@ -1,3 +1,5 @@
+from typing import cast
+from django.forms import ModelChoiceField
 import json
 from copy import copy
 from html import unescape
@@ -8,7 +10,7 @@ from django.apps import apps
 from django.core import signing
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import IntegrityError, OperationalError, router, transaction
-from django.db.models import Exists, Max, OuterRef, Q
+from django.db.models import Exists, Max, OuterRef, Q, Field, QuerySet
 from django.http import JsonResponse, HttpResponseNotAllowed
 from django.shortcuts import get_object_or_404
 from django.template.loader import render_to_string
@@ -106,7 +108,7 @@ class FolderForm(forms.ModelForm):
 
 
 class FolderAdmin(PermissionsAdminMixin):
-    permission_choices = Folder._meta.get_field("permissions").choices
+    permission_choices = cast(Field, Folder._meta.get_field("permissions")).choices
     change_form_template = "admin/archivebox_change_form.html"
     change_list_template = "admin/core/folder/change_list.html"
     list_display = ("name", "permissions_badge", "parent", "position", "created_by")
@@ -180,7 +182,7 @@ class FolderAdmin(PermissionsAdminMixin):
             if has_children:
                 return JsonResponse({"error": "Move or delete child folders first."}, status=409)
             try:
-                self.log_deletions(request, [folder])
+                self.log_deletions(request, cast(QuerySet, [folder]))
                 self.delete_model(request, folder)
             except ValidationError as error:
                 return JsonResponse({"error": " ".join(error.messages)}, status=400)
@@ -450,13 +452,17 @@ class FolderAdmin(PermissionsAdminMixin):
             target = get_object_or_404(scoped_records(request.user, Folder.objects.all(), "change"), pk=target_id) if target_id else None
             if target == folder or (not target and placement != "inside"):
                 return JsonResponse({"error": "Choose another folder."}, status=400)
-            folder.parent = target if placement == "inside" else target.parent
+            folder.parent = target if placement == "inside" or target is None else target.parent
             try:
                 folder.full_clean()
             except ValidationError as error:
                 return JsonResponse({"error": " ".join(error.messages)}, status=400)
             siblings = list(scoped_records(request.user, Folder.objects.all(), "change").filter(parent=folder.parent).exclude(pk=folder.pk))
-            index = len(siblings) if placement == "inside" else next(i for i, sibling in enumerate(siblings) if sibling.pk == target.pk)
+            index = (
+                len(siblings)
+                if placement == "inside" or target is None
+                else next(i for i, sibling in enumerate(siblings) if sibling.pk == target.pk)
+            )
             if placement == "after":
                 index += 1
             siblings.insert(index, folder)
@@ -501,9 +507,9 @@ class FolderAdmin(PermissionsAdminMixin):
                 return JsonResponse({"error": "Choose a folder to rename."}, status=400)
             return self.rename_folder(request, folder)
         form = FolderForm(request.POST, instance=folder)
-        form.fields["parent"].queryset = scoped_records(request.user, Folder.objects.all(), "change")
+        cast(ModelChoiceField, form.fields["parent"]).queryset = scoped_records(request.user, Folder.objects.all(), "change")
         if not form.is_valid():
-            return JsonResponse({"error": " ".join(error for errors in form.errors.values() for error in errors)}, status=400)
+            return JsonResponse({"error": " ".join(str(error) for errors in form.errors.values() for error in errors)}, status=400)
         folder = form.save(commit=False)
         if not folder_id:
             last_position = Folder.objects.filter(parent=folder.parent).aggregate(last=Max("position"))["last"]

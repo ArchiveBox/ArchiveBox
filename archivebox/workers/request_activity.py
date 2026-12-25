@@ -106,7 +106,7 @@ def _replay_shape(attrs, family):
     query = attrs.get("GET")
     if name in {"snapshot-path-url", "snapshot-path-url-nodate"}:
         return "url_lookup"
-    if name in {"snapshot-path", "snapshot-path-nodate"}:
+    if view is not None and name in {"snapshot-path", "snapshot-path-nodate"}:
         if not view.kwargs.get("snapshot_id"):
             return "domain_lookup"
         if query is None:

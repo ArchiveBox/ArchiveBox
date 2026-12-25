@@ -67,6 +67,7 @@ def test_reported_title_does_not_wait_for_storage_or_block_other_results(recursi
             assert independent in done, "A blocked title read held another real hook's DB projection"
             process, result = independent.result()
             assert process.exit_code == 0
+            assert result is not None
             assert result.status == ArchiveResult.StatusChoices.SUCCEEDED
             done, _pending = await asyncio.wait({replay}, timeout=1)
             assert replay in done, "Persisting a reported title unnecessarily waited for archive storage"
@@ -127,6 +128,7 @@ def test_depth_zero_result_does_not_probe_url_discovery(cached_abxpkg_lib_dir):
         sys.setprofile(prior_profile)
         _cleanup_machine_process_rows()
     assert process.exit_code == 0
+    assert result is not None
     assert result.status == ArchiveResult.StatusChoices.SUCCEEDED
     assert not probes, "A depth-zero hook unnecessarily probed remote archive storage for discovered URLs"
     hashes = json.loads((source.parent / "hashes/hashes.json").read_text())

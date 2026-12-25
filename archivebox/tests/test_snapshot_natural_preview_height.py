@@ -1,5 +1,6 @@
 """Generated text and image previews size the selected frame from real content."""
 
+from archivebox.tests import require
 import hashlib
 import os
 import shutil
@@ -61,7 +62,7 @@ def test_text_and_image_preview_heights_follow_content(snapshot, live_server, br
                         "async () => { await document.fonts.ready; await Promise.all([...document.images].map(image => image.decode())); }",
                     )
                     page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
-                    page.locator("#main-frame").element_handle().content_frame().wait_for_function(
+                    require(page.locator("#main-frame").element_handle().content_frame()).wait_for_function(
                         "minimum => Math.abs(innerHeight - Math.max(Math.ceil(document.body.getBoundingClientRect().height), minimum)) <= 1",
                         arg=height * 0.4,
                         polling=100,
@@ -69,7 +70,8 @@ def test_text_and_image_preview_heights_follow_content(snapshot, live_server, br
                     assert viewer.locator("html").evaluate("e => e.scrollHeight <= e.clientHeight + 1"), (filename, width)
                     assert viewer.locator("html").evaluate("e => e.scrollWidth <= e.clientWidth"), (filename, width)
                     frame = page.locator("#main-frame").bounding_box()
-                    assert frame["height"] >= viewer.locator("body").bounding_box()["height"] - 1
+                    assert frame is not None
+                    assert frame["height"] >= require(viewer.locator("body").bounding_box())["height"] - 1
                     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
                     heights.append(frame["height"])
                 assert abs(heights[0] - heights[-1]) <= 1, heights
@@ -128,12 +130,13 @@ def test_file_browser_embeds_the_same_wacz_and_source_as_direct_file_links(snaps
             # the WACZ index. Check its result, not just the outer iframe load.
             pane.locator("#replay-root").wait_for(state="attached")
             viewer = main.locator("#content iframe").element_handle().content_frame()
+            assert viewer is not None
             viewer.wait_for_function("window.archiveboxReplayReady || window.archiveboxReplayError")
             assert not viewer.evaluate("window.archiveboxReplayError")
             expect(pane.locator("replay-web-page")).to_have_count(1)
             replay = next(frame for frame in page.frames if "/replay/w/" in frame.url)
             assert "Outside iframe" in replay.locator("body").inner_text()
-            assert "preview=1" in main.locator("#content iframe").get_attribute("src")
+            assert "preview=1" in require(main.locator("#content iframe").get_attribute("src"))
             with page.expect_download() as download:
                 main.get_by_role("button", name="Download", exact=True).click()
             assert download.value.path().read_bytes() == (fixtures / "memento/iframetest.wacz").read_bytes()

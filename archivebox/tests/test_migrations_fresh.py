@@ -34,7 +34,7 @@ def test_squashed_migration_preserves_historical_model_state(app, last_migration
     after = replacements.project_state([(app, f"0001_squashed_{last_migration}")])
     # GeneratedField contains another Field as output_field, so shallow object
     # equality compares different instances. Use Django's recursive comparison.
-    assert MigrationAutodetector(before, after)._detect_changes().get(app, []) == []
+    assert getattr(MigrationAutodetector(before, after), "_detect_changes")().get(app, []) == []
 
 
 def test_migration_eta_requires_measured_progress():

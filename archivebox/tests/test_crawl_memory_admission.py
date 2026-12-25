@@ -179,6 +179,7 @@ def test_foreground_crawl_finishes_after_transient_memory_pressure(fresh_memory_
         def emit(self, record):
             if (
                 record.msg == "Capture admission deferred for crawl %s: %s"
+                and isinstance(record.args, tuple)
                 and str(record.args[0]) == str(crawl.id)
                 and runner.config_overrides["MEMORY_MIN_FREE"] == reserve
             ):

@@ -1,5 +1,6 @@
 __package__ = "archivebox.cli"
 __command__ = "archivebox"
+from click.exceptions import Exit
 import os
 import sys
 from contextlib import redirect_stdout
@@ -235,7 +236,7 @@ def main(args=None, prog_name=None):
     except click.ClickException as err:
         err.show()
         raise SystemExit(err.exit_code) from None
-    except click.exceptions.Exit as err:
+    except Exit as err:
         raise SystemExit(err.exit_code) from None
     except KeyboardInterrupt:
         STDERR.print("\n[red][X] Got CTRL+C. Exiting...[/red]")

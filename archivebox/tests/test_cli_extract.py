@@ -4,6 +4,7 @@
 # cold browser launches on the same runner without changing readiness limits.
 """Tests for archivebox extract command."""
 
+from archivebox.tests import streaming_content, require
 import shutil
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -142,7 +143,7 @@ def test_wget_literal_percent_output_url_serves_captured_file(initialized_archiv
         assert "%253A" in target.path and "%252F" in target.path
         response = Client().get(target.path, {"raw": "1"}, HTTP_HOST=target.netloc)
         assert response.status_code == 200, (target, response.status_code)
-        assert b"".join(response.streaming_content) == captured_bytes
+        assert b"".join(streaming_content(response)) == captured_bytes
         preview = Client().get(f"{target.path}?preview=1", HTTP_HOST=target.netloc)
         assert preview.status_code == 200
         card = Client().get(f"/_card/{wget.id}", HTTP_HOST=target.netloc)
@@ -196,9 +197,9 @@ def test_wget_literal_percent_output_url_serves_captured_file(initialized_archiv
         page.wait_for_function("window.__previewHashChanges > 0")
 
         link = page.locator('.stack-tray .thumb-card[data-plugin-name="wget"] a[target="preview"]').first
-        assert expected_path in link.get_attribute("href")
+        assert expected_path in require(link.get_attribute("href"))
         frame = page.locator("#main-frame")
-        assert expected_path in frame.get_attribute("src")
+        assert expected_path in require(frame.get_attribute("src"))
         preview = page.frame_locator("#main-frame").frame_locator("#document")
         # Setting the iframe src does not mean its document has finished loading.
         expect(preview.locator("body")).to_contain_text("External link")
@@ -206,7 +207,7 @@ def test_wget_literal_percent_output_url_serves_captured_file(initialized_archiv
 
         page.reload(wait_until="domcontentloaded")
         frame = page.locator("#main-frame")
-        assert expected_path in frame.get_attribute("src")
+        assert expected_path in require(frame.get_attribute("src"))
         preview = page.frame_locator("#main-frame").frame_locator("#document")
         expect(preview.locator("body")).to_contain_text("External link")
         expect(preview.locator("body")).to_contain_text("Continue to external page")

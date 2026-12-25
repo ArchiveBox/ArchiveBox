@@ -1,12 +1,13 @@
 __package__ = "archivebox.plugins"
 
+from django.http import QueryDict
 import json
 import os
 import re
 from collections.abc import Iterable, Mapping
 from functools import cached_property
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from django import forms
 from django.urls import reverse
@@ -14,7 +15,7 @@ from django.utils.html import format_html
 from django.utils.safestring import mark_safe
 
 from archivebox.config import CONSTANTS_CONFIG
-from archivebox.config.common import ArchiveBoxConfig, get_config, UI_MANAGED_CONFIG_KEYS
+from archivebox.config.common import ArchiveBoxBaseConfig, ArchiveBoxConfig, get_config, UI_MANAGED_CONFIG_KEYS
 from archivebox.plugins.documentation import get_plugin_documentation
 from archivebox.plugins.discovery import (
     BUILTIN_PLUGINS_DIR,
@@ -82,7 +83,7 @@ def get_plugin_choice_label(plugin_name: str, plugin_configs: dict[str, dict]) -
     )
 
 
-def get_choice_field(form: forms.Form, name: str) -> forms.ChoiceField:
+def get_choice_field(form: forms.BaseForm, name: str) -> forms.ChoiceField:
     field = form.fields[name]
     if not isinstance(field, forms.ChoiceField):
         raise TypeError(f"{name} must be a ChoiceField")
@@ -194,11 +195,15 @@ def _coerce_plugin_config_value(raw_value: Any, schema: Mapping[str, Any]) -> An
     return value
 
 
-class PluginConfigFormMixin:
-    plugin_groups: list[dict[str, Any]]
+class PluginConfigFormMixin(forms.BaseForm):
+    if TYPE_CHECKING:
+        instance: Any
+
+        def resolve_settings(self, config) -> ArchiveBoxBaseConfig: ...
+
     plugin_group_specs = PLUGIN_GROUPS
     allow_crawl_execution_config_fields = True
-    settings_scopes = None
+    settings_scopes: set[str] | None = None
     setup_editor = False
 
     @cached_property
@@ -230,7 +235,7 @@ class PluginConfigFormMixin:
 
     def submitted_setting(self, name, schema):
         if "array" in _schema_types(schema) and _schema_enum(schema):
-            return [value for value in self.data.getlist(name) if value != ""]
+            return [value for value in cast(QueryDict, self.data).getlist(name) if value != ""]
         return self.data.get(name)
 
     def settings_schemas(self):
@@ -290,7 +295,7 @@ class PluginConfigFormMixin:
     def merge_settings(self, config, inherited):
         """Patch only edited fields; opening and saving never pins inherited defaults."""
         merged = dict(config or {})
-        changed = self.data.getlist("settings_changed") if "settings_editor" in self.data else None
+        changed = cast(QueryDict, self.data).getlist("settings_changed") if "settings_editor" in self.data else None
         overrides = self.clean_plugin_config_overrides(inherited, omit_inherited=False)
         for plugin, schema in self.settings_schemas().items():
             for key, prop in schema.get("properties", {}).items():
@@ -379,7 +384,7 @@ class PluginConfigFormMixin:
 
     def build_plugin_groups(
         self,
-        runtime_config: Mapping[str, Any] | None = None,
+        runtime_config: Mapping[str, Any] | ArchiveBoxBaseConfig | None = None,
         *,
         binary_url_lookup: Mapping[str, str] | None = None,
     ) -> None:
@@ -497,7 +502,7 @@ class PluginConfigFormMixin:
         if first_card:
             first_card["selected"] = True
         if self.plugin_groups:
-            self.plugin_groups[0]["changed_keys"] = self.data.getlist("settings_changed") if self.is_bound else []
+            self.plugin_groups[0]["changed_keys"] = cast(QueryDict, self.data).getlist("settings_changed") if self.is_bound else []
         for group in self.plugin_groups:
             for card in group["plugins"]:
                 fields = [field for field in card["config_fields"] if field["key"] != card.get("enabled_config_key")]
@@ -509,13 +514,17 @@ class PluginConfigFormMixin:
         field_name: str,
         plugin_names: Iterable[str],
         plugin_configs: dict[str, dict[str, Any]],
-        runtime_config: Mapping[str, Any],
+        runtime_config: Mapping[str, Any] | ArchiveBoxBaseConfig,
         binary_url_lookup: Mapping[str, str] | None = None,
     ) -> list[dict[str, Any]]:
         plugin_names = tuple(plugin_names)
         if field_name in self.fields:
-            choices = list(get_choice_field(self, field_name).choices)
-            selected_values = set(self.data.getlist(field_name)) if self.is_bound else set(get_choice_field(self, field_name).initial or [])
+            choices = list(cast(Iterable[tuple[str, str]], get_choice_field(self, field_name).choices))
+            selected_values = (
+                set(cast(QueryDict, self.data).getlist(field_name))
+                if self.is_bound
+                else set(get_choice_field(self, field_name).initial or [])
+            )
         else:
             all_plugins = get_plugins()
             choices = [(p, get_plugin_choice_label(p, plugin_configs)) for p in plugin_names if p in all_plugins]
@@ -573,7 +582,7 @@ class PluginConfigFormMixin:
         plugin_name: str,
         config_key: str,
         prop_schema: Mapping[str, Any],
-        runtime_config: Mapping[str, Any],
+        runtime_config: Mapping[str, Any] | ArchiveBoxBaseConfig,
     ) -> dict[str, Any]:
         if "anyOf" in prop_schema:
             prop_schema = {**next((part for part in prop_schema["anyOf"] if part.get("type") != "null"), {}), **prop_schema}
@@ -696,7 +705,7 @@ class PluginConfigFormMixin:
 
     def clean_plugin_config_overrides(
         self,
-        effective_config: Mapping[str, Any] | None = None,
+        effective_config: Mapping[str, Any] | ArchiveBoxBaseConfig | None = None,
         *,
         omit_inherited: bool = True,
     ) -> dict[str, Any]:
@@ -707,7 +716,7 @@ class PluginConfigFormMixin:
         overrides: dict[str, Any] = {}
         sources: dict[str, str] = {}
 
-        changed = self.data.getlist("settings_changed") if "settings_editor" in self.data else None
+        changed = cast(QueryDict, self.data).getlist("settings_changed") if "settings_editor" in self.data else None
         for plugin_name, schema in self.settings_schemas().items():
             for config_key, prop_schema in (schema.get("properties") or {}).items():
                 if not isinstance(prop_schema, dict):
@@ -777,7 +786,7 @@ class PluginConfigFormMixin:
 _BINARY_TEMPLATE_PATTERN = re.compile(r"\{([A-Z_][A-Z0-9_]*)\}")
 
 
-def _resolve_required_binary_name(template_name: str, runtime_config: Mapping[str, Any]) -> str:
+def _resolve_required_binary_name(template_name: str, runtime_config: Mapping[str, Any] | ArchiveBoxBaseConfig) -> str:
     if "{" not in template_name:
         return template_name
 
@@ -799,7 +808,7 @@ def _resolve_required_binary_name(template_name: str, runtime_config: Mapping[st
 
 def _iter_required_binary_names(
     required_binaries: Iterable[Any],
-    runtime_config: Mapping[str, Any],
+    runtime_config: Mapping[str, Any] | ArchiveBoxBaseConfig,
 ) -> Iterable[str]:
     for item in required_binaries or []:
         if not isinstance(item, dict):
@@ -814,7 +823,7 @@ def _iter_required_binary_names(
 
 def build_required_binary_url_lookup(
     plugin_configs: Mapping[str, dict[str, Any]],
-    runtime_configs: Iterable[Mapping[str, Any]],
+    runtime_configs: Iterable[Mapping[str, Any] | ArchiveBoxBaseConfig],
     *,
     machine: "Machine | None" = None,
 ) -> dict[str, str]:
@@ -869,7 +878,7 @@ def build_required_binary_url_lookup(
 
 def _build_required_binary_links(
     required_binaries: list[dict[str, Any]],
-    runtime_config: Mapping[str, Any],
+    runtime_config: Mapping[str, Any] | ArchiveBoxBaseConfig,
     binary_url_lookup: Mapping[str, str] | None = None,
 ) -> list[dict[str, str]]:
     from archivebox.config.views import get_environment_binary_url
@@ -886,7 +895,7 @@ def _build_required_binary_links(
 
 
 def get_plugin_config_binary_urls(
-    runtime_config: Mapping[str, Any],
+    runtime_config: Mapping[str, Any] | ArchiveBoxBaseConfig,
     binary_url_lookup: Mapping[str, str] | None = None,
 ) -> dict[str, str]:
     plugin_configs = discover_plugin_configs()

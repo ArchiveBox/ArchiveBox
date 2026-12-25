@@ -15,7 +15,8 @@ class SearchProgress:
         self.first_result_trace = {"created_ns": time.monotonic_ns()} if os.environ.get("ARCHIVEBOX_PERF_TRACE") == "1" else None
 
     def mark_first_result(self, phase):
-        self.first_result_trace.setdefault(phase, time.monotonic_ns())
+        if self.first_result_trace is not None:
+            self.first_result_trace.setdefault(phase, time.monotonic_ns())
 
     def print_first_result_trace(self):
         if self.first_result_trace is None:

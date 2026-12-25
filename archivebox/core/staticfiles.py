@@ -259,6 +259,7 @@ def admin_js_catalog(request, version):
     # The fixed English catalog only depends on the deployed Django code and
     # formats. Use Django's generator so its JS contract follows the installed version.
     response = JavaScriptCatalog.as_view(packages=["django.contrib.admin"])(request)
+    assert isinstance(response, HttpResponse)
     immutable = version == get_static_cache_key() and not request.GET and not settings.DEBUG
     response.headers["Cache-Control"] = "public, max-age=31536000, immutable" if immutable else "public, no-cache"
     set_response_etag(response)

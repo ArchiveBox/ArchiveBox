@@ -1,5 +1,6 @@
 """Django mail delivery using the current machine's SMTP settings."""
 
+from typing import Any
 from collections.abc import Sequence
 from copy import copy
 from email.utils import make_msgid
@@ -61,7 +62,7 @@ class EmailBackend(BaseEmailBackend):
         )
         # Django accepts an open connection, but its open() does not take
         # smtplib's local_hostname. Keep its TLS context and message handling.
-        options = {"context": backend.ssl_context} if backend.use_ssl else {}
+        options: dict[str, Any] = {"context": backend.ssl_context} if backend.use_ssl else {}
         try:
             backend.connection = backend.connection_class(backend.host, backend.port, local_hostname=domain, **options)
             if backend.use_tls:

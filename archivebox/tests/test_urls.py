@@ -1,3 +1,4 @@
+from archivebox.tests import streaming_content
 import os
 import subprocess
 import sys
@@ -50,10 +51,10 @@ print("admin and API passed")
 
 @pytest.mark.parametrize("host", ["[::1]", "[::1]:5797", "[2001:db8::1]", "[2001:db8::1]:8000"])
 def test_ipv6_hosts_retain_brackets_in_generated_urls(host):
-    from archivebox.config.common import ServerConfig
+    from archivebox.config.common import ArchiveBoxBaseConfig
     from archivebox.core.routes_util import build_admin_url, build_web_url, canonical_base_host_for_request, strip_role_subdomain
 
-    config = ServerConfig(BASE_URL=f"http://{host}", SERVER_SECURITY_MODE="auto")
+    config = ArchiveBoxBaseConfig(BASE_URL=f"http://{host}", SERVER_SECURITY_MODE="auto")
     assert strip_role_subdomain(host) == host
     assert build_admin_url("/admin/", config=config) == f"http://{host}/admin/"
     assert build_web_url("/", config=config) == f"http://{host}/"
@@ -106,8 +107,8 @@ def test_private_snapshot_image_response_is_not_publicly_cacheable(tmp_path):
 
     (tmp_path / "screenshot.png").write_bytes(b"\x89PNG\r\n\x1a\nprivate")
     request = RequestFactory().get("/snapshot/private/screenshot.png")
-    request.archivebox_config = SimpleNamespace(PERMISSIONS="public")
-    request.archivebox_cache_policy = "private"
+    setattr(request, "archivebox_config", SimpleNamespace(PERMISSIONS="public"))
+    setattr(request, "archivebox_cache_policy", "private")
 
     response = serve_static_with_byterange_support(request, "screenshot.png", document_root=tmp_path)
 
@@ -130,11 +131,12 @@ def test_private_snapshot_replay_never_returns_public_cache_headers(snapshot):
 
     response = _serve_snapshot_replay(request, snapshot, "screenshot.png")
 
+    assert response is not None
     assert response.status_code == 200
     assert response["Cache-Control"].startswith("private,")
     assert "public" not in response["Cache-Control"]
     assert "Cookie" in response["Vary"]
-    assert b"".join(response.streaming_content).endswith(b"private-replay")
+    assert b"".join(streaming_content(response)).endswith(b"private-replay")
 
 
 @pytest.mark.django_db
@@ -254,7 +256,7 @@ def test_static_html_and_markdown_preview_images_rewrite_to_captured_responses(t
     html_path.write_text('<img src="images/twitter.png"><img width="48" src="images/twitter.png">', encoding="utf-8")
 
     request = RequestFactory().get("/web/20260722/sweeting.me/snapshot/extractor/content.html")
-    request.archivebox_snapshot_url = "https://sweeting.me/"
+    setattr(request, "archivebox_snapshot_url", "https://sweeting.me/")
 
     response = serve_static_with_byterange_support(request, "extractor/content.html", document_root=tmp_path)
 
@@ -285,7 +287,7 @@ def test_static_html_and_markdown_preview_images_rewrite_to_captured_responses(t
     )
 
     request = RequestFactory().get("/web/20260722/sweeting.me/snapshot/article/content.txt")
-    request.archivebox_snapshot_url = "https://sweeting.me/"
+    setattr(request, "archivebox_snapshot_url", "https://sweeting.me/")
 
     response = serve_static_with_byterange_support(request, "article/content.txt", document_root=tmp_path)
 

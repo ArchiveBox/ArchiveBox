@@ -3,6 +3,7 @@
 __package__ = "archivebox.cli"
 __command__ = "archivebox remove"
 
+from typing import cast, TYPE_CHECKING
 import time
 from pathlib import Path
 from collections.abc import Iterable
@@ -23,6 +24,9 @@ from archivebox.misc.logging_util import (
     TimedProgress,
 )
 from archivebox.cli.archivebox_snapshot import snapshot_filter_options
+
+if TYPE_CHECKING:
+    from archivebox.core.models import SnapshotQuerySet
 
 
 @enforce_types
@@ -59,7 +63,7 @@ def remove(
     timer = TimedProgress(360, prefix="      ")
     try:
         if snapshots is None:
-            snapshots = Snapshot.objects.order_by("-created_at").search(**filter_kwargs)
+            snapshots = cast("SnapshotQuerySet", Snapshot.objects.order_by("-created_at")).search(**filter_kwargs)
         # Freeze the target set up-front so a concurrent daemon writing new
         # snapshots can't extend the deletion under us, and so the cursor isn't
         # held open across the per-row deletes below.

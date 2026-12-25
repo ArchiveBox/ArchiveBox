@@ -3,7 +3,7 @@ __package__ = "archivebox.search"
 import json
 from copy import copy
 from subprocess import CalledProcessError
-from types import SimpleNamespace
+from django.http import HttpRequest
 from typing import Any
 
 from django.core.exceptions import PermissionDenied
@@ -47,7 +47,7 @@ def require_snapshot_provenance_permissions(provenance, *, user, request=None):
         from archivebox.core.admin_site import archivebox_admin
         from archivebox.personas.models import Persona
 
-        principal = copy(request) if request is not None else SimpleNamespace()
+        principal = copy(request) if request is not None else HttpRequest()
         principal.user = user
         if not archivebox_admin.is_registered(Persona) or not archivebox_admin.get_model_admin(Persona).has_view_or_change_permission(
             principal,

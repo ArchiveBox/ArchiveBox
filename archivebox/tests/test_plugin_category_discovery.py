@@ -31,15 +31,15 @@ class SettingsControls(HTMLParser):
         self.switches = []
         self.feed(html)
 
-    def handle_starttag(self, tag, attributes):
-        attrs = dict(attributes)
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
         if tag == "div" and attrs.get("class") == "plugin-settings-category":
             self.in_category = True
         if tag == "button" and attrs.get("role") == "tab" and (attrs.get("aria-controls") or "").startswith("plugin-panel-"):
             self.tabs[attrs["data-plugin"]] = self.category
         if "data-plugin-name" in attrs:
             self.panels.append(attrs["data-plugin-name"])
-        if tag == "input" and "plugin-section-toggle" in attrs.get("class", "").split():
+        if tag == "input" and "plugin-section-toggle" in (attrs.get("class") or "").split():
             self.switches.append(attrs)
 
     def handle_data(self, data):

@@ -1,5 +1,6 @@
 """Takeover preserves a capture; an explicit user abort ends its attempt."""
 
+from archivebox.tests import require
 import asyncio
 
 import pytest
@@ -91,8 +92,8 @@ def test_crawl_setup_includes_pending_snapshot_plugin_selections(crawl):
     try:
         assert len(runner.load_run_state()) == 2
         assert runner.default_plugins == ["hashes"]
-        assert set(runner.selected_plugins) == {"hashes", "wget", "git"}
-        assert runner.algorithm.initial == max(get_plugin_app(name).MAX_CONCURRENT_SNAPSHOTS for name in ("wget", "git"))
+        assert set(require(runner.selected_plugins)) == {"hashes", "wget", "git"}
+        assert require(runner.algorithm).initial == max(require(get_plugin_app(name)).MAX_CONCURRENT_SNAPSHOTS for name in ("wget", "git"))
     finally:
         asyncio.run(runner.bus.destroy(clear=False))
 
@@ -510,10 +511,11 @@ def test_snapshot_interrupted_by_process_death_starts_over_on_recovery(
     crawl_id = _create_crawl(initialized_archive, env, url)
     runner = run_archivebox_cmd(["run", f"--crawl-id={crawl_id}"], cwd=initialized_archive, env=env, wait=False, start_new_session=True)
     hook_pid = None
+    hook = None
     try:
         deadline = time.monotonic() + 90
         while hook_pid is None and time.monotonic() < deadline:
-            assert runner.poll() is None, runner.stdout + runner.stderr
+            assert runner.poll() is None, runner.communicate()
             with use_archivebox_db(initialized_archive):
                 hook = Process.objects.filter(
                     process_type=Process.TypeChoices.HOOK,
@@ -547,6 +549,7 @@ def test_snapshot_interrupted_by_process_death_starts_over_on_recovery(
     with use_archivebox_db(initialized_archive):
         snapshot = Snapshot.objects.get(crawl_id=crawl_id)
         assert snapshot.status == Snapshot.StatusChoices.STARTED
+        assert hook is not None
         first_hook_id = hook.id
 
     restart_args = ["run", "--no-stdin"]

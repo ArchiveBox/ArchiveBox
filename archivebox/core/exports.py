@@ -1,5 +1,6 @@
 """Derived snapshot exports shared by library views, API requests and the CLI."""
 
+from typing import cast, TYPE_CHECKING
 import csv
 import hashlib
 import json
@@ -15,12 +16,16 @@ from django.core.exceptions import SuspiciousOperation, ValidationError
 from django.db.models import Prefetch
 from django.apps import apps
 from django.utils.dateparse import parse_datetime
-from django.http import FileResponse, Http404, HttpResponse, HttpResponseBadRequest, JsonResponse, QueryDict
+from django.http import FileResponse, Http404, HttpResponse, HttpResponseBadRequest, JsonResponse, QueryDict, HttpRequest
 from django.shortcuts import get_object_or_404
 from django.urls import reverse
 from django.views.decorators.cache import never_cache
 
 from archivebox.misc.serve_static import RangedFileReader, _is_asgi_request, _stream_ranged_file_async
+
+if TYPE_CHECKING:
+    from archivebox.core.models import SnapshotQuerySet
+
 
 EXPORT_FORMATS = {"rss": "RSS", "csv": "CSV", "jsonl": "JSONL", "html_zip": "Static HTML ZIP", "wacz": "Unified WACZ"}
 ALL_EXPORT_FORMATS = {**EXPORT_FORMATS, "html": "Static HTML to Disk"}
@@ -102,7 +107,7 @@ def normalize_export_query(query):
     source = QueryDict(query) if isinstance(query, str) else query
     source = source or {}
     result = QueryDict(mutable=True)
-    entries = source.lists() if hasattr(source, "lists") else source.items()
+    entries = source.lists() if isinstance(source, QueryDict) else source.items()
     for key, values in sorted(entries):
         if key.lower() not in OMITTED_PARAMETERS and values is not None:
             result.setlist(key, [str(value) for value in (values if isinstance(values, (list, tuple)) else [values])])
@@ -116,7 +121,7 @@ def snapshot_admin_sort(value, request=None, user=None):
     from archivebox.core.models import Snapshot
 
     model_admin = archivebox_admin._registry[Snapshot]
-    columns = list(model_admin.get_list_display(request))
+    columns = list(model_admin.get_list_display(cast(HttpRequest, request)))
     has_actions = (
         bool(model_admin.get_actions(request))
         if request is not None
@@ -132,9 +137,9 @@ def snapshot_admin_sort(value, request=None, user=None):
         if not index.isascii() or not index.isdecimal() or len(index) > 4 or int(index) >= len(columns):
             continue
         name = columns[int(index)]
-        attr = getattr(model_admin, name, None) or getattr(Snapshot, name, None)
+        attr = (getattr(model_admin, name, None) or getattr(Snapshot, name, None)) if isinstance(name, str) else name
         field = getattr(attr, "admin_order_field", None)
-        if not field:
+        if not field and isinstance(name, str):
             try:
                 field = Snapshot._meta.get_field(name).name
             except FieldDoesNotExist:
@@ -245,9 +250,7 @@ def get_export_queryset(query, *, user=None, public_only=True, config=None, requ
             domain_search=params.get("domain_search"),
             folder_id=params.get("folder"),
             provenance=params if not public_only else None,
-            status=params.get("snapshot_status")
-            if params.get("snapshot_status") in dict(Snapshot._meta.get_field("status").choices)
-            else None,
+            status=params.get("snapshot_status") if params.get("snapshot_status") in Snapshot.StatusChoices.values else None,
             archive_state=params.get("archive_state"),
             size=params.get("size"),
             archiveresult_status=params.get("archiveresult_status"),
@@ -287,6 +290,8 @@ def get_export_queryset(query, *, user=None, public_only=True, config=None, requ
         except FieldDoesNotExist as error:
             raise ValueError(f"Invalid snapshot field: {key}") from error
         if field.is_relation and "__" in lookup:
+            if field.related_model is None:
+                raise ValueError(f"Invalid related snapshot field: {key}")
             suffix = lookup.split("__", 1)[1]
             related_key = suffix.split("__", 1)[0]
             serialized = tuple(path for path in Snapshot.SERIALIZED_FIELDS.values() if "__" in path)
@@ -297,12 +302,15 @@ def get_export_queryset(query, *, user=None, public_only=True, config=None, requ
                 if lookup != path and not lookup.startswith(path + "__"):
                     continue
                 model = Snapshot
+                terminal = field
                 for part in path.split("__"):
+                    if model is None:
+                        raise ValueError(f"Invalid related snapshot field: {key}")
                     terminal = model._meta.get_field(part)
                     model = terminal.related_model
                 # Django permits relation traversal through FK attnames too.
                 # An exported ID supports its scalar lookups, never user secrets.
-                terminal = terminal.target_field if terminal.is_relation else terminal
+                terminal = getattr(terminal, "target_field") if terminal.is_relation else terminal
                 suffix = lookup[len(path) :].removeprefix("__")
                 permitted = permitted or not suffix or terminal.get_lookup(suffix) is not None
             if not permitted:
@@ -329,7 +337,13 @@ def get_export_queryset(query, *, user=None, public_only=True, config=None, requ
         queryset = queryset.order_by(*ordering, "-pk")
     partial = False
     if params.get("q"):
-        queryset = apply_snapshot_search(queryset, params["q"], search_mode=params.get("search_mode"), config=config, public=public_only)
+        queryset = apply_snapshot_search(
+            queryset,
+            params.get("q", ""),
+            search_mode=params.get("search_mode"),
+            config=config,
+            public=public_only,
+        )
         partial = getattr(queryset, "search_partial", False)
     queryset = queryset.distinct()
     if limit := params.get("max_results"):
@@ -340,7 +354,7 @@ def get_export_queryset(query, *, user=None, public_only=True, config=None, requ
         if limit <= 0:
             raise ValueError("Invalid snapshot export limit.")
         queryset = queryset.filter(pk__in=Subquery(queryset.values("pk")[:limit]))
-    queryset.search_partial = partial
+    cast("SnapshotQuerySet", queryset).search_partial = partial
     return queryset
 
 
@@ -387,10 +401,10 @@ def write_snapshot_metadata(snapshots, format, output, *, request=None):
                 },
             )
             request.user = AnonymousUser()
-            request.archivebox_config = get_config()
+            setattr(request, "archivebox_config", get_config())
         public_only = request.GET.get("public_only") == "1"
         request = copy(request)
-        request.GET = normalize_export_query(request.GET)
+        setattr(request, "GET", normalize_export_query(request.GET))
         if public_only:
             request.GET["public_only"] = "1"
         # A crawl can hold megabytes of intake. Select only the fields needed
@@ -428,7 +442,7 @@ def write_snapshot_metadata(snapshots, format, output, *, request=None):
         return
     if format not in {"csv", "jsonl"}:
         raise ValueError("Select RSS, CSV, or JSONL.")
-    writer = csv.DictWriter(output, fieldnames=EXPORT_FIELDS, quoting=csv.QUOTE_ALL) if format == "csv" else None
+    writer = csv.DictWriter(output, fieldnames=list[str](EXPORT_FIELDS), quoting=csv.QUOTE_ALL) if format == "csv" else None
     if writer:
         writer.writeheader()
     # Web exports drop these fields below; do not fetch or serialize them.
@@ -607,6 +621,7 @@ def snapshot_export_view(request, format, *, api=False):
     )
     if error is not None:
         return error
+    assert user is not None
     public_only = not user.is_authenticated or request.GET.get("public_only") == "1"
     if public_only and format == "html":
         return HttpResponse(status=403)
@@ -697,6 +712,7 @@ def snapshot_export_job_view(request, process_id, *, action="status", api=False)
     user, error = _principal(request, session_authorized=not public_only)
     if error is not None:
         return error
+    assert user is not None
     if not public_only and (not user.is_authenticated or str(user.pk) != value("--user")):
         return HttpResponse(status=403)
     principal = user if not public_only else None

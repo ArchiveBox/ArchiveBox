@@ -7,6 +7,9 @@ For more information on this file, see
 https://docs.djangoproject.com/en/stable/howto/deployment/asgi/
 """
 
+from django.http import HttpResponse
+from collections.abc import Callable, Awaitable
+from typing import cast
 import os
 from copy import deepcopy
 from io import BytesIO
@@ -54,6 +57,7 @@ class ArchiveBoxASGIHandler(ASGIHandler):
         except RequestAborted:
             return
         response = await self._render_card(scope, body)
+        assert response is not None
         try:
             await self.send_response(response, send)
         finally:
@@ -70,15 +74,15 @@ class ArchiveBoxASGIHandler(ASGIHandler):
                 if request is not None:
                     batch = scope["archivebox.card_batch"]
                     if "machine" in batch:
-                        request._archivebox_config_machine = deepcopy(batch["machine"])
+                        setattr(request, "_archivebox_config_machine", deepcopy(batch["machine"]))
                     response = card_handler.get_response(request)
                     capture_card(request, response)
                     if scope["archivebox.card_response"] and "machine" not in batch:
-                        batch["machine"] = request._archivebox_config_machine
+                        batch["machine"] = getattr(request, "_archivebox_config_machine")
                 return response
             finally:
                 if response is not None:
-                    response._handler_class = type(self)
+                    setattr(response, "_handler_class", type(self))
                     # A buffered response owns its bytes after close. Finish
                     # cleanup even if the caller disconnects during the render.
                     if not response.streaming:
@@ -87,7 +91,7 @@ class ArchiveBoxASGIHandler(ASGIHandler):
                     signals.request_finished.send(sender=type(self))
 
     async def handle(self, scope, receive, send):
-        close = None
+        close: Callable[[], Awaitable[None]] | None = None
 
         def own(closer):
             nonlocal close
@@ -101,12 +105,12 @@ class ArchiveBoxASGIHandler(ASGIHandler):
         try:
             await super().handle({**scope, "archivebox.own_response_stream": own}, receive, send)
         finally:
-            if close is not None:
-                await close()
+            if closer := cast(Callable[[], Awaitable[None]] | None, close):
+                await closer()
 
     async def run_get_response(self, request):
         response = await super().run_get_response(request)
-        defer = request.scope.get(DEFER_BUFFERED_RESPONSE)
+        defer = getattr(request, "scope").get(DEFER_BUFFERED_RESPONSE)
         if defer is not None:
             if response.streaming:
                 if getattr(response, "_archivebox_defer_stream_end", False):
@@ -122,7 +126,7 @@ class ArchiveBoxASGIHandler(ASGIHandler):
                         if size > 0 and (full_file or size <= MAX_DEFERRED_RESPONSE_BYTES):
                             defer(stream_end=True, content_length=size, status=status)
             else:
-                defer(stream_end=len(response.content) > min(self.chunk_size, MAX_DEFERRED_RESPONSE_BYTES))
+                defer(stream_end=len(cast(HttpResponse, response).content) > min(self.chunk_size, MAX_DEFERRED_RESPONSE_BYTES))
         return response
 
     def create_request(self, scope, body_file):
@@ -136,9 +140,11 @@ class ArchiveBoxASGIHandler(ASGIHandler):
         request, error = super().create_request(scope, body_file)
         if request is not None:
             if REQUEST_CONFIG_MACHINE in scope:
-                request._archivebox_config_machine = scope[REQUEST_CONFIG_MACHINE]
+                setattr(request, "_archivebox_config_machine", scope[REQUEST_CONFIG_MACHINE])
             bind_request_activity(request)
-        return request, error
+            return request, None
+        assert error is not None
+        return None, error
 
 
 card_handler = BaseHandler()
@@ -149,12 +155,12 @@ liveness_response = convert_exception_to_response(SecurityMiddleware(HealthCheck
 
 
 @RequestActivityObserver
-async def application(scope, receive, send):
+async def django_request(scope, receive, send):
     if is_liveness_request(scope):
         # Keep transport tracing and the existing security response headers,
         # without waking the collection's request-start and cleanup signals.
         with BytesIO() as body:
-            response = liveness_response(ASGIRequest(scope, body))
+            response = cast(HttpResponse, liveness_response(ASGIRequest(scope, body)))
             if scope["method"] == "HEAD":
                 response.content = b""
             return await django_handler.send_response(response, send)
@@ -177,4 +183,4 @@ async def application(scope, receive, send):
     return await django_application(scope, receive, send)
 
 
-application = ReplayAdmission(wrap_plugin_asgi(application, settings.CONFIG.model_dump(mode="json")))
+application = ReplayAdmission(wrap_plugin_asgi(django_request, settings.CONFIG.model_dump(mode="json")))

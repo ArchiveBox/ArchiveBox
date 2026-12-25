@@ -1,5 +1,5 @@
+from archivebox.tests import require, profile_stats
 from cProfile import Profile
-from pstats import Stats
 
 import pytest
 
@@ -94,7 +94,7 @@ def test_discover_persona_template_profiles_finds_data_dir_personas():
     assert matching[0].browser == "persona"
     assert matching[0].profile_dir == "Default"
     assert matching[0].user_data_dir == source.user_data_dir
-    assert matching[0].user_data_dir.parent.parent == CONSTANTS.PERSONAS_DIR.resolve()
+    assert require(matching[0].user_data_dir).parent.parent == CONSTANTS.PERSONAS_DIR.resolve()
 
 
 def test_persona_admin_add_view_skips_unreadable_chrome_profile_entries(admin_client):
@@ -124,12 +124,12 @@ def test_persona_admin_add_view_renders_import_ui(admin_client, admin_user, sett
 
     profile = Profile()
     response = profile.runcall(admin_client.get, reverse("admin:personas_persona_add"), HTTP_HOST=ADMIN_TEST_HOST)
-    discovery_calls = sum(record[1] for (_, _, name), record in Stats(profile).stats.items() if name == "discover_local_browser_profiles")
+    discovery_calls = sum(record[1] for (_, _, name), record in profile_stats(profile).items() if name == "discover_local_browser_profiles")
 
     assert response.status_code == 200
     assert discovery_calls == 1
     assert response.context["detected_profile_count"] == len(response.context["adminform"].form.discovered_profiles)
-    assert source.source_name.encode() in response.content
+    assert require(source.source_name).encode() in response.content
     assert b"Persona Template" in response.content
     assert b"auth.json" in response.content
     assert b'aria-label="Plugin settings"' in response.content
@@ -144,8 +144,8 @@ def test_persona_admin_add_view_renders_import_ui(admin_client, admin_user, sett
     change_url = reverse("admin:personas_persona_change", args=[existing.pk])
     changed = profile.runcall(admin_client.get, change_url, HTTP_HOST=ADMIN_TEST_HOST)
     assert changed.status_code == 200
-    assert not any(name == "discover_local_browser_profiles" for (_, _, name) in Stats(profile).stats)
-    assert source.source_name.encode() not in changed.content
+    assert not any(name == "discover_local_browser_profiles" for (_, _, name) in profile_stats(profile))
+    assert require(source.source_name).encode() not in changed.content
 
     settings.CUSTOM_TEMPLATES_ENABLED = True
     custom = admin_client.get(change_url, HTTP_HOST=ADMIN_TEST_HOST)
@@ -212,7 +212,11 @@ def test_persona_admin_unset_cookie_paths_stay_unset(admin_client, admin_user):
         def handle_starttag(self, tag, attrs):
             field = dict(attrs)
             name = field.get("name", "")
-            if tag == "input" and name.startswith("plugin_config__") and name.endswith(("__COOKIES_FILE", "__AUTH_STORAGE_FILE")):
+            if (
+                tag == "input"
+                and require(name).startswith("plugin_config__")
+                and require(name).endswith(("__COOKIES_FILE", "__AUTH_STORAGE_FILE"))
+            ):
                 paths[name] = field.get("value", "")
 
     url = reverse("admin:personas_persona_add")
@@ -393,7 +397,7 @@ def test_persona_edit_reserves_sqlite_writer_before_reading(admin_client, admin_
             assert competing_writer_results == ["reserved"]
             assert any(query["sql"] == "BEGIN IMMEDIATE" for query in queries)
             assert not any('FROM "machine_binary"' in query["sql"] for query in queries)
-            assert connection.transaction_mode == previous_mode
+            assert getattr(connection, "transaction_mode") == previous_mode
             other.execute("UPDATE auth_user SET last_name='competing writer' WHERE id=?", (admin_user.pk,))
         finally:
             other.close()

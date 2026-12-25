@@ -383,7 +383,7 @@ def test_api_cli_add_import_text_formats_preserve_metadata_and_crawl_inner_urls(
     import_files = write_import_format_files(tmp_path)
     expected_urls = {case["url"] for case in IMPORT_FORMAT_EXPECTATIONS.values()}
     port = get_free_port()
-    env = cli_env(port=port, server=True, **IMPORT_FORMAT_ENV)
+    env = cli_env(port=port, server=True, overrides=IMPORT_FORMAT_ENV)
     api_token = create_admin_and_token(tmp_path)
 
     api_server = start_api_server_without_runner(tmp_path, env, port)
@@ -551,7 +551,7 @@ def test_api_cli_add_rejects_file_path_and_shell_injection_payloads(tmp_path):
     safe_url = "https://example.com/?archivebox-api-security=1"
     inputs, canary = malicious_add_inputs(tmp_path, safe_url=safe_url)
     port = get_free_port()
-    env = cli_env(port=port, server=True, **IMPORT_FORMAT_ENV)
+    env = cli_env(port=port, server=True, overrides=IMPORT_FORMAT_ENV)
     api_token = create_admin_and_token(tmp_path)
 
     api_server = start_api_server_without_runner(tmp_path, env, port)

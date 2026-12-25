@@ -1,5 +1,6 @@
 """Server-owned operator menu and permission-scoped value completion."""
 
+from typing import cast
 from datetime import date, timedelta
 from urllib.parse import urlsplit
 
@@ -15,7 +16,7 @@ from django.views.decorators.http import require_GET
 from archivebox.core.permissions import scoped_records
 from archivebox.config.common import get_request_config
 from archivebox.core.domain_grouping import domain_authority_from_key
-from archivebox.core.models import ArchiveResult, Folder, Snapshot, Tag
+from archivebox.core.models import ArchiveResult, Folder, Snapshot, Tag, SnapshotQuerySet
 from archivebox.core.permissions import discoverable_snapshots_queryset, is_admin_user
 from archivebox.search.language import ALIASES, FILETYPE_EXTENSIONS, literal_pattern, substring
 
@@ -105,7 +106,7 @@ def suggestions(request):
     elif key == "domain":
         hosts = scope.exclude(reversed_domain="")
         if prefix:
-            hosts = hosts.filter(hosts.domain_rule_q("icontains", prefix))
+            hosts = hosts.filter(cast(SnapshotQuerySet, hosts).domain_rule_q("icontains", prefix))
         keys = hosts.order_by("reversed_domain").values_list("reversed_domain", flat=True).distinct()[:12]
         values = [domain_authority_from_key(k) for k in keys]
     elif key in ("url", "linksto", "linkedfrom"):

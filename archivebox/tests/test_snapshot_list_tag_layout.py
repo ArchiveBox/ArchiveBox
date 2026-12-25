@@ -166,6 +166,7 @@ def test_switch_folder_while_results_are_arriving(browser_runtime, live_server, 
         page.wait_for_url(target, wait_until="commit")
         page.wait_for_function("!!window.reveal")
         assert page.evaluate("window.reveal") == {"transition": False, "sidebar": True, "rows": False, "collapsed": True}
+        assert box is not None
         page.mouse.click(box["x"] + 35, box["y"] + box["height"] / 2)
         page.wait_for_url(destination)
         expect(bookmarks).to_have_attribute("aria-current", "page")
@@ -198,11 +199,14 @@ def test_switch_folder_while_results_are_arriving(browser_runtime, live_server, 
         assert page.evaluate("document.querySelector('#folder-sidebar') === null")
         requests = []
         page.on("request", lambda request: requests.append(request.url) if request.is_navigation_request() else None)
+        assert actions is not None
         page.mouse.click(actions["x"] + actions["width"] / 2, actions["y"] + actions["height"] / 2)
         page.keyboard.down("Shift")
+        assert box is not None
         page.mouse.click(box["x"] + 35, box["y"] + box["height"] / 2)
         page.keyboard.up("Shift")
         with page.expect_request(destination):
+            assert box is not None
             page.mouse.click(box["x"] + 35, box["y"] + box["height"] / 2)
         page.wait_for_url(destination)
         expect(bookmarks).to_have_attribute("aria-current", "page")
@@ -216,6 +220,7 @@ def test_switch_folder_while_results_are_arriving(browser_runtime, live_server, 
             page.locator("#snapshot-view-toggle").select_option("list" if path else "grid", no_wait_after=True)
         page.wait_for_url(destination.replace(library, other_view), wait_until="commit")
         assert page.evaluate("document.querySelector('#folder-sidebar') === null")
+        assert reading_box is not None
         page.mouse.click(reading_box["x"] + 35, reading_box["y"] + reading_box["height"] / 2)
         page.wait_for_url(target.replace(library, other_view), timeout=5000)
         expect(reading).to_have_attribute("aria-current", "page")

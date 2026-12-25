@@ -1,5 +1,6 @@
 """Exercise object sidebar modes through the native Snapshot library UI."""
 
+from archivebox.tests import require
 import re
 from datetime import timedelta
 from urllib.parse import parse_qs, urlencode, urljoin, urlsplit
@@ -152,7 +153,7 @@ def test_snapshot_object_sidebar_modes_in_browser(live_server, admin_user, brows
             footer.get_by_role("button", name="Export", exact=True).click()
             menu = footer.get_by_role("menu", name="Export current view")
             csv_path = menu.get_by_role("menuitem", name="CSV", exact=True).get_attribute("href")
-            csv_query = parse_qs(urlsplit(csv_path).query)
+            csv_query = parse_qs(urlsplit(require(csv_path)).query)
             assert name not in csv_query
             assert csv_query[parameter] == [str(pk)] and csv_query["q"] == [search]
             exported = browser_loopback_get(page, urljoin(page.url, csv_path))
@@ -164,7 +165,7 @@ def test_snapshot_object_sidebar_modes_in_browser(live_server, admin_user, brows
             previous = page.url
             menu = action_menu(row(pk))
             link = menu.get_by_role("menuitem", name="Delete Snapshots", exact=True)
-            href = urlsplit(link.get_attribute("href"))
+            href = urlsplit(require(link.get_attribute("href")))
             assert href.fragment == "delete-snapshots"
             params = parse_qs(href.query)
             assert params[parameter] == [str(pk)] and params["q"] == [search]

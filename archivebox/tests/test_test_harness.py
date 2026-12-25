@@ -24,7 +24,7 @@ def test_in_process_archivebox_config_uses_temp_data_dir():
     assert CONSTANTS.DATA_DIR != test_harness.REPO_ROOT
 
     config = get_config(include_machine=False)
-    assert config.DATA_DIR in ("", str(data_dir))
+    assert config["DATA_DIR"] in ("", str(data_dir))
     assert Path(config.TMP_DIR).is_relative_to(data_dir)
     assert "ARCHIVE_DIR" not in config
     assert "USERS_DIR" not in config

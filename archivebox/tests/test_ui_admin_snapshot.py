@@ -1,5 +1,6 @@
 """Snapshot model and admin UI tests."""
 
+from archivebox.tests import require
 import csv
 import json
 import os
@@ -104,6 +105,7 @@ def test_failed_hook_partial_file_does_not_become_successful_card(snapshot, cach
         expected_exit_codes=(1,),
     )
     assert "404" in process.stderr
+    assert result is not None
     assert result.status == "failed"
     assert "info.json" in result.output_files
     assert "previous.json" not in result.output_files
@@ -170,9 +172,9 @@ def test_isolated_snapshot_delete_button_hands_off_to_admin_without_sharing_admi
         page.locator('input[type="submit"]').click()
         page.wait_for_url(f"{admin_origin}/admin/")
 
-        admin_cookies = {cookie["name"] for cookie in context.cookies([admin_origin])}
-        web_cookies = {cookie["name"] for cookie in context.cookies([web_origin])}
-        snap_cookies = {cookie["name"] for cookie in context.cookies([snap_origin])}
+        admin_cookies = {require(cookie.get("name")) for cookie in context.cookies([admin_origin])}
+        web_cookies = {require(cookie.get("name")) for cookie in context.cookies([web_origin])}
+        snap_cookies = {require(cookie.get("name")) for cookie in context.cookies([snap_origin])}
         assert any(name.startswith("archivebox_sessionid_") for name in admin_cookies)
         assert ADMIN_LOGIN_HINT_COOKIE in web_cookies & snap_cookies
         assert not any(name.startswith("archivebox_sessionid_") or "csrf" in name.lower() for name in web_cookies | snap_cookies)
@@ -760,7 +762,7 @@ def test_snapshot_admin_thumbnail_uses_extension_screenshot_when_standard_screen
 
     admin = SnapshotAdmin(Snapshot, archivebox_admin)
     request = RequestFactory().get("/", HTTP_HOST="admin.archivebox.localhost:5797")
-    request.archivebox_config = get_config()
+    setattr(request, "archivebox_config", get_config())
     admin.request = request
 
     result.refresh_from_db()
@@ -861,7 +863,7 @@ class TestSnapshotProgressStats:
         admin = SnapshotAdmin(Snapshot, archivebox_admin)
         request = RequestFactory().get("/", HTTP_HOST="archivebox.localhost:5797")
         request.resolver_match = resolve("/")
-        request.archivebox_config = get_config()
+        setattr(request, "archivebox_config", get_config())
         admin.request = request
         expected_total = admin._get_expected_hook_total(prefetched_snapshot)
 
@@ -1363,10 +1365,11 @@ class TestSnapshotProgressStats:
                     expect(toggle).to_have_attribute("aria-expanded", str(expanded).lower())
                     page.evaluate("scrollTo(0, 0)")
                     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-                    assert page.locator(".header-top").bounding_box()["y"] == 0
+                    assert require(page.locator(".header-top").bounding_box())["y"] == 0
                     box = frame.bounding_box()
+                    assert box is not None
                     assert box["height"] > 0
-                    assert box["y"] >= page.locator("header").bounding_box()["height"] - 1
+                    assert box["y"] >= require(page.locator("header").bounding_box())["height"] - 1
                     expect(toggle).to_be_in_viewport()
                     frame.scroll_into_view_if_needed()
                     expect(frame).to_be_in_viewport()
@@ -1396,7 +1399,9 @@ class TestSnapshotProgressStats:
             hook_name="on_Snapshot__37_favicon.finite.bg.py",
             lib_dir=cached_abxpkg_lib_dir,
         )
+        assert wget_result is not None
         assert wget_result.status == "succeeded"
+        assert favicon_result is not None
         assert favicon_result.status == "succeeded"
         output_path = wget_result.embed_path()
         assert output_path and (Path(snapshot.output_dir) / output_path).is_file()
@@ -1866,6 +1871,7 @@ class TestAdminSnapshotListView:
         assert reverse("admin:grid").encode() in response.content
 
         assert list(views)[:2] == ["list", "grid"]
+        article = None
         if "articlegrid" in views:
             assert list(views)[:4] == ["list", "grid", "vidgrid", "articlegrid"]
             assert views["articlegrid"]["title"] == "Articles"
@@ -1903,6 +1909,7 @@ class TestAdminSnapshotListView:
                 (preview,) = card.find_class("card-thumbnail")
                 assert preview.get("href").endswith("?header=collapsed#defuddle/content.html")
                 assert card.find_class("card-title")[0].find("a").get("href") == preview.get("href")
+                assert article is not None
                 assert f"/_card/{article.pk}?" in preview.find(".//iframe").get("src")
 
     def test_change_view_renders_real_redo_failed_action(self, client, admin_user, snapshot):
@@ -1950,7 +1957,7 @@ class TestAdminSnapshotListView:
         admin = SnapshotAdmin(snapshot.__class__, archivebox_admin)
 
         request = RequestFactory().get("/", HTTP_HOST="admin.archivebox.localhost:5797")
-        request.archivebox_config = get_config(overrides={"SERVER_SECURITY_MODE": mode})
+        setattr(request, "archivebox_config", get_config(overrides={"SERVER_SECURITY_MODE": mode}))
         admin.request = request
         assert admin.get_snapshot_view_url(snapshot) == f"http://{host}/{snapshot.archive_path_from_db}"
 
@@ -2044,6 +2051,7 @@ class TestAdminSnapshotListView:
             hook_name="on_Snapshot__93_hashes.py",
             lib_dir=cached_abxpkg_lib_dir,
         )
+        assert succeeded is not None
         succeeded_output = succeeded.output_str
 
         client.force_login(admin_user)
@@ -2497,6 +2505,8 @@ def test_snapshot_rows_on_mobile_tablet_and_desktop(configured_snapshot_admin, b
                     heading = page.locator(".folder-section-heading").bounding_box()
                     for selector in (".snapshot-view-icon-toggle", ".filter-pane-toggle"):
                         button = page.locator(selector).bounding_box()
+                        assert button is not None
+                        assert heading is not None
                         assert heading["y"] <= button["y"]
                         assert button["y"] + button["height"] <= heading["y"] + heading["height"]
             original_url = today_row.locator(".snapshot-original-url")
@@ -2506,7 +2516,9 @@ def test_snapshot_rows_on_mobile_tablet_and_desktop(configured_snapshot_admin, b
             assert today_row.locator(".field-title_str b").evaluate("(node) => getComputedStyle(node).fontFamily").startswith('"Open Sans"')
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
             results = page.locator("#changelist-form > .results")
-            compact = results.bounding_box()["width"] <= 900 or (height >= width and width <= 1024) or (width <= 939 and height <= 500)
+            compact = (
+                require(results.bounding_box())["width"] <= 900 or (height >= width and width <= 1024) or (width <= 939 and height <= 500)
+            )
             if compact:
                 assert results.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
             assert page.locator("#result_list thead").is_visible() != compact
@@ -2526,8 +2538,13 @@ def test_snapshot_rows_on_mobile_tablet_and_desktop(configured_snapshot_admin, b
                     assert row.locator(".snapshot-created-at__time").is_visible()
                     assert not row.locator(".snapshot-created-at__relative").is_visible()
                     assert not row.locator(".snapshot-row-permission").is_visible()
-                    boxes = [cell.bounding_box() for cell in row.locator("td").all() if cell.is_visible()]
-                    assert all(a["x"] + a["width"] <= b["x"] + 1 for a, b in zip(boxes, boxes[1:]))
+                    # Opening the sidebar moves the whole table. Sample all
+                    # edges in one frame so adjacent cells share an origin.
+                    boxes = row.locator("td:visible").evaluate_all(
+                        "cells => cells.map(cell => cell.getBoundingClientRect().toJSON())",
+                    )
+                    assert len(boxes) >= 2
+                    assert all(a["right"] <= b["left"] + 1 for a, b in zip(boxes, boxes[1:])), (width, boxes)
                 today_row.locator(".action-select").check()
                 assert today_row.locator(".action-select").is_checked()
                 today_row.locator(".action-select").uncheck()
@@ -2542,37 +2559,51 @@ def test_snapshot_rows_on_mobile_tablet_and_desktop(configured_snapshot_admin, b
             assert today_row.locator(".snapshot-row-permission").is_visible()
             assert older_row.locator(".snapshot-row-permission").is_visible()
             assert today_row.locator(".action-select").is_visible()
-            assert today_row.bounding_box()["height"] < 100
+            assert require(today_row.bounding_box())["height"] < 100
             short_title = older_row.locator(".field-title_str > a:not(.snapshot-title-detail-hitbox)").bounding_box()
             short_url = older_row.locator(".snapshot-title-url").bounding_box()
+            assert short_title is not None
             assert short_title["height"] < 22
+            assert short_url is not None
             assert 0 <= short_url["y"] - (short_title["y"] + short_title["height"]) <= 6
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
             title_box = today_row.locator(".field-title_str > a:not(.snapshot-title-detail-hitbox)").bounding_box()
             date_box = today_row.locator(".field-created_at_display").bounding_box()
             url_box = today_row.locator(".snapshot-title-url").bounding_box()
             checkbox_box = today_row.locator(".action-select").bounding_box()
+            assert checkbox_box is not None
+            assert url_box is not None
             assert abs((checkbox_box["y"] + checkbox_box["height"] / 2) - (url_box["y"] + url_box["height"] / 2)) < 0.5
             tags_box = today_row.locator(".field-tags_inline").bounding_box()
+            assert tags_box is not None
+            assert title_box is not None
             assert title_box["y"] < url_box["y"] < tags_box["y"]
+            assert date_box is not None
             assert abs((tags_box["y"] + tags_box["height"] / 2) - (date_box["y"] + date_box["height"] / 2)) < 2
             older_date = older_row.locator(".snapshot-created-at__date").bounding_box()
             permission = older_row.locator(".snapshot-row-permission").bounding_box()
+            assert older_date is not None
+            assert permission is not None
             assert abs((older_date["y"] + older_date["height"] / 2) - (permission["y"] + permission["height"] / 2)) < 2
             assert max(abs(title_box["x"] - box["x"]) for box in (url_box, tags_box)) < 2
             preview_box = today_row.locator(".field-preview_icon").bounding_box()
+            assert preview_box is not None
             assert preview_box["x"] > title_box["x"]
             assert abs((preview_box["x"] + preview_box["width"] / 2) - (date_box["x"] + date_box["width"] / 2)) < 2
             permission_box = today_row.locator(".snapshot-row-permission").bounding_box()
             relative_date = today_row.locator(".snapshot-created-at__relative").bounding_box()
+            assert permission_box is not None
+            assert relative_date is not None
             assert relative_date["x"] - (permission_box["x"] + permission_box["width"]) == pytest.approx(4, abs=0.5)
             assert older_date["x"] - (permission["x"] + permission["width"]) == pytest.approx(4, abs=0.5)
             tag_editor = today_row.locator(".tag-editor-inline").bounding_box()
+            assert tag_editor is not None
             assert abs(tag_editor["x"] - title_box["x"]) < 2
             if width == 390:
                 checkbox = today_row.locator(".action-select").bounding_box()
                 assert date_box["x"] > title_box["x"]
-                assert checkbox["x"] >= today_row.bounding_box()["x"]
+                assert checkbox is not None
+                assert checkbox["x"] >= require(today_row.bounding_box())["x"]
             toggle = today_row.locator(".library-tags-toggle")
             assert 0 < today_row.locator(".tag-pill:visible").count() <= 5
             if toggle.is_visible():
@@ -2584,26 +2615,28 @@ def test_snapshot_rows_on_mobile_tablet_and_desktop(configured_snapshot_admin, b
             else:
                 assert today_row.locator(".tag-pill:visible").count() == 5
             summary = page.locator(".actions-top .action-summary")
-            summary_top = summary.bounding_box()["y"]
+            summary_top = require(summary.bounding_box())["y"]
             today_row.locator(".action-select").check()
             assert today_row.locator(".action-select").is_checked()
             # Selection must expose controls below search without moving its counts.
-            assert summary.bounding_box()["y"] == pytest.approx(summary_top, abs=1)
+            assert require(summary.bounding_box())["y"] == pytest.approx(summary_top, abs=1)
             toolbar = page.locator("#toolbar").bounding_box()
             if width <= 767:
-                assert summary.bounding_box()["x"] + summary.bounding_box()["width"] <= toolbar["x"] + 1
+                assert toolbar is not None
+                assert require(summary.bounding_box())["x"] + require(summary.bounding_box())["width"] <= toolbar["x"] + 1
             else:
-                assert summary.bounding_box()["x"] >= toolbar["x"] + toolbar["width"] - 1
+                assert toolbar is not None
+                assert require(summary.bounding_box())["x"] >= toolbar["x"] + toolbar["width"] - 1
             tag_toggle = page.locator(".actions-top .action-tags-toggle")
             if width <= 767:
                 assert tag_toggle.is_visible()
                 assert not page.locator(".actions-top .actions-tags-with-buttons").is_visible()
                 buttons = page.locator(".actions-top .action-buttons > *").all()
                 assert len(buttons) == 5
-                tops = [button.bounding_box()["y"] for button in buttons]
+                tops = [require(button.bounding_box())["y"] for button in buttons]
                 assert max(tops) - min(tops) < 1
                 for button in page.locator(".actions-top .action-buttons .button").all():
-                    assert button.bounding_box()["height"] == pytest.approx(44, abs=1)
+                    assert require(button.bounding_box())["height"] == pytest.approx(44, abs=1)
                 tag_toggle.click()
                 assert page.locator(".actions-top .actions-tags-with-buttons").is_visible()
             else:
@@ -2632,8 +2665,8 @@ def test_snapshot_rows_on_mobile_tablet_and_desktop(configured_snapshot_admin, b
                 for _ in range(2):
                     with page.expect_navigation(wait_until="domcontentloaded"):
                         link.click()
-                    direction = "ascending" if "ascending" in header.get_attribute("class").split() else "descending"
-                    assert direction in header.get_attribute("class").split()
+                    direction = "ascending" if "ascending" in require(header.get_attribute("class")).split() else "descending"
+                    assert direction in require(header.get_attribute("class")).split()
                     directions.add(direction)
                     assert rows.evaluate_all("(inputs) => inputs.map((input) => input.value)") == (
                         ascending if direction == "ascending" else ascending[::-1]
@@ -2724,8 +2757,11 @@ def test_compact_snapshot_grid_and_svg_permissions(live_server, browser_runtime,
             assert card.locator(".snapshot-row-permission svg").is_visible()
             assert not card.locator(".snapshot-status-sealed").is_visible()
             assert old_card.locator(".card-status").is_visible()
-            assert card.locator(".card-info").bounding_box()["height"] < 45
-            assert card.locator(".card-media").bounding_box()["height"] > 2 * card.locator(".card-info").bounding_box()["height"]
+            assert require(card.locator(".card-info").bounding_box())["height"] < 45
+            assert (
+                require(card.locator(".card-media").bounding_box())["height"]
+                > 2 * require(card.locator(".card-info").bounding_box())["height"]
+            )
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
             title_box = card.locator(".card-title").bounding_box()
             url_box = card.locator(".card-url").bounding_box()
@@ -2733,24 +2769,32 @@ def test_compact_snapshot_grid_and_svg_permissions(live_server, browser_runtime,
             preview_box = card.locator(".card-media").bounding_box()
             date_box = card.locator(".card-date").bounding_box()
             url_text_box = card.locator(".card-url code").bounding_box()
+            assert title_box is not None
+            assert url_text_box is not None
             assert abs(title_box["x"] + 6 - url_text_box["x"]) < 1
+            assert date_box is not None
+            assert tags_box is not None
             assert abs(date_box["y"] + date_box["height"] / 2 - tags_box["y"] - tags_box["height"] / 2) < 1
             assert abs(date_box["x"] + date_box["width"] - tags_box["x"] - tags_box["width"] + 5) < 1
             assert (
-                card.locator(".tags-inline-editor").bounding_box()["x"] + card.locator(".tags-inline-editor").bounding_box()["width"]
+                require(card.locator(".tags-inline-editor").bounding_box())["x"]
+                + require(card.locator(".tags-inline-editor").bounding_box())["width"]
                 <= date_box["x"] - 6
             )
+            assert preview_box is not None
             assert abs(tags_box["y"] + tags_box["height"] - preview_box["y"] - preview_box["height"]) < 1
+            assert url_box is not None
             assert title_box["y"] < url_box["y"] < preview_box["y"] < tags_box["y"]
             assert 0 <= url_box["y"] - title_box["y"] - title_box["height"] <= 6
             assert old_card.locator('.tag-pill[data-tag="reading-list"]').is_visible()
             assert 0 < card.locator(".tag-pill:visible").count() < 6
             tag_boxes = [tag.bounding_box() for tag in card.locator(".tag-pill:visible").all()]
-            assert max(box["y"] for box in tag_boxes) - min(box["y"] for box in tag_boxes) < 1
+            assert max(require(box)["y"] for box in tag_boxes) - min(require(box)["y"] for box in tag_boxes) < 1
             for selector in (".library-tags-toggle", ".tag-inline-input-sm", ".snapshot-row-permission", ".card-date"):
                 control = card.locator(selector)
                 box = control.bounding_box()
-                assert abs(box["y"] + box["height"] / 2 - tag_boxes[0]["y"] - tag_boxes[0]["height"] / 2) < 1, (
+                assert box is not None
+                assert abs(box["y"] + box["height"] / 2 - require(tag_boxes[0])["y"] - require(tag_boxes[0])["height"] / 2) < 1, (
                     width,
                     selector,
                     control.evaluate(
@@ -2761,7 +2805,7 @@ def test_compact_snapshot_grid_and_svg_permissions(live_server, browser_runtime,
             assert card.locator(".tag-pill:visible").count() == 6
             card.locator(".library-tags-toggle").click()
             card.locator(".action-select").check()
-            assert "selected-card" in card.get_attribute("class")
+            assert "selected-card" in require(card.get_attribute("class"))
             card.locator(".action-select").uncheck()
             card.locator(".tag-inline-input-sm").focus()
             assert card.locator(".tag-remove-btn").first.is_visible()
@@ -2784,7 +2828,7 @@ def test_compact_snapshot_grid_and_svg_permissions(live_server, browser_runtime,
         row = page.locator("#result_list tbody tr").filter(has_text=title)
         button = row.locator(".snapshot-permissions-button")
         assert button.locator("svg").is_visible()
-        assert button.locator("svg").bounding_box()["width"] == 18
+        assert require(button.locator("svg").bounding_box())["width"] == 18
         assert button.locator(".snapshot-permissions-icon").evaluate("(node) => getComputedStyle(node).color") == "rgb(148, 163, 184)"
         expect(page.locator("template[data-snapshot-permissions-menu]")).to_have_count(1)
         expect(page.locator(".snapshot-permissions-menu")).to_have_count(0)
@@ -2852,12 +2896,14 @@ def test_compact_rows_keep_untitled_capture_readable(configured_snapshot_admin, 
             title = row.locator(".snapshot-title-fallback")
             assert title.is_visible()
             assert title.inner_text() == "youtube_telu_1.0.txt"
-            assert title.get_attribute("href").endswith(f"/{snapshot.archive_path_from_db}")
+            assert require(title.get_attribute("href")).endswith(f"/{snapshot.archive_path_from_db}")
             date = row.locator(".field-created_at_display").bounding_box()
             status = row.locator(".field-status_with_progress").bounding_box()
+            assert date is not None
+            assert status is not None
             assert abs(date["y"] + date["height"] / 2 - status["y"] - status["height"] / 2) < 2
             assert date["x"] + date["width"] <= status["x"]
-            assert row.bounding_box()["height"] < 85
+            assert require(row.bounding_box())["height"] < 85
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
             row.locator(".action-select").check()
             assert row.locator(".action-select").is_checked()

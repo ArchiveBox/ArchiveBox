@@ -1,5 +1,6 @@
 """ArchiveBox data and request operations supplied to plugin web integrations."""
 
+from django.http import HttpResponse
 import json
 import os
 from io import BytesIO
@@ -173,13 +174,15 @@ class ArchiveBoxHost:
             }
         else:
             try:
+                if not crawl_id:
+                    raise HttpError(404, "Crawl not found")
                 crawl = filter_queryset_by_uuid_substring(Crawl.objects.all(), crawl_id).get()
             except Crawl.DoesNotExist:
                 raise HttpError(404, "Crawl not found")
             user = authenticated_user_from_request(request)
             if not is_admin_user(request):
                 permissions = normalize_permissions(crawl.permissions)
-                is_owner = bool(user and crawl.created_by_id == user.id)
+                is_owner = bool(user and crawl.created_by_id == user.pk)
                 # UUIDv7 prefixes are guessable timestamps, not unlisted links.
                 ref, full_id = crawl_id.replace("-", "").lower(), str(crawl.id).replace("-", "")
                 by_prefix = ref != full_id and full_id.startswith(ref)
@@ -224,16 +227,16 @@ class ArchiveBoxHost:
                 BytesIO(),
             )
             config = get_request_config(request, resolve_plugins=False)
-            request.archivebox_config = config
+            setattr(request, "archivebox_config", config)
             if not config.CONTROL_PLANE_ENABLED or (
                 config.USES_SUBDOMAIN_ROUTING
                 and config.BASE_URL
                 and not host_matches(request.get_host(), get_admin_host(config=config, request=request))
             ):
                 raise PermissionDenied
-            SessionMiddleware(lambda request: None).process_request(request)
-            AuthenticationMiddleware(lambda request: None).process_request(request)
-            ReverseProxyAuthMiddleware(lambda request: None).process_request(request)
+            SessionMiddleware(lambda request: HttpResponse()).process_request(request)
+            AuthenticationMiddleware(lambda request: HttpResponse()).process_request(request)
+            ReverseProxyAuthMiddleware(lambda request: HttpResponse()).process_request(request)
             return request
         finally:
             close_old_connections()
@@ -275,7 +278,7 @@ class ArchiveBoxHost:
             persona.ensure_dirs()
         config = get_config(snapshot=snapshot, crawl=crawl, persona=persona).model_dump(mode="json")
         config["ABX_RUNTIME"] = "archivebox"
-        if persona_name:
+        if persona_name and persona is not None:
             config.update(persona.get_derived_config())
             config.update(
                 CHROME_USER_DATA_DIR=persona.CHROME_USER_DATA_DIR,
@@ -286,7 +289,7 @@ class ArchiveBoxHost:
             "config": config,
             "persona_name": persona.name if persona else persona_name,
             "persona_dir": str(persona.path) if persona else None,
-            "output_dir": str((snapshot or crawl).output_dir) if (snapshot or crawl) else None,
+            "output_dir": str(target.output_dir) if (target := snapshot or crawl) else None,
             "scope": "snapshot" if snapshot else "crawl" if crawl else "persona",
             "browser_id": browser_id,
             "current": current,
@@ -637,7 +640,7 @@ class ArchiveBoxHost:
             if not (root := roots.get(str(pk))) or not valid_name(str(path)):
                 continue
             try:
-                with resolve_contained_file(root, path) as (source, info):
+                with resolve_contained_file(Path(root), path) as (source, info):
                     if not 0 < info.st_size <= limit:
                         continue
                     data = source.read_bytes()

@@ -1,5 +1,6 @@
 """Installed replay assets revalidate without resending unchanged worker bytes."""
 
+from archivebox.tests import require
 import hashlib
 import shutil
 from pathlib import Path
@@ -62,7 +63,7 @@ def test_replay_assets_revalidate_final_bytes_after_authorization(snapshot, admi
     etag = f'"{hashlib.sha256(response.content).hexdigest()}"'
     assert response["ETag"] == etag
     if asset != "ui.js":
-        original, _type, _headers = serve_replay_asset(f"replay/{asset}", get_config())
+        original, _type, _headers = require(serve_replay_asset(f"replay/{asset}", get_config()))
         assert hashlib.sha256(original).hexdigest() != hashlib.sha256(response.content).hexdigest()
         # The shared origin must keep the worker within the snapshot viewer directory.
         assert response["Service-Worker-Allowed"] == ("./" if mode == "safe-onedomain-nojsreplay" else "/")

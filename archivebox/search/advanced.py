@@ -140,7 +140,7 @@ def regex_term(field, lookup, text, db):
         test = (IRegex if lookup == "iregex" else Regex)(column, Value(text))
     # A regex can read an entire log. Schedule it behind scalar comparisons
     # and let the existing bounded SQL readers measure and adapt their windows.
-    test.sql_cost = (1, 0, 0)
+    setattr(test, "sql_cost", (1, 0, 0))
     if result:
         return result_predicate(filters, test, db)
     if not multi:

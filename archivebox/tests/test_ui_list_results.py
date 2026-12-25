@@ -9,6 +9,7 @@ Plugin icons use stored success/size and canonical card anchors. Favicons,
 thumbnail selection and exact shared-file sizes still use full model metadata.
 """
 
+from archivebox.tests import require
 import re
 import json
 from datetime import timedelta
@@ -173,7 +174,9 @@ def test_thumbnail_projection_keeps_shared_file_sizes(list_collection):
     )
     summary = load_snapshot_list_results([snapshot])[snapshot.pk]
     assert summary.output_sizes["responses"] == first.output_size + 50
-    assert all(len(json.loads(row.output_files_json)) >= BIG_MANIFEST_ENTRIES for row in summary.results if row.plugin == "responses")
+    assert all(
+        len(json.loads(require(row.output_files_json))) >= BIG_MANIFEST_ENTRIES for row in summary.results if row.plugin == "responses"
+    )
 
 
 @pytest.mark.parametrize("plugin", ["git", "wget", "liteparse", "headers", "dns", "hashes"])
@@ -339,7 +342,7 @@ def test_branded_icon_namespace_does_not_duplicate_artwork_per_row(plugin):
     assert symbol.get("fill") == original.get("fill")
 
 
-def _result(snapshot, plugin, status=ArchiveResult.StatusChoices.SUCCEEDED, *, hook="50", output_str="", output_files=None):
+def _result(snapshot, plugin, status: str = ArchiveResult.StatusChoices.SUCCEEDED, *, hook="50", output_str="", output_files=None):
     output_files = output_files or {}
     return ArchiveResult.objects.create(
         snapshot=snapshot,

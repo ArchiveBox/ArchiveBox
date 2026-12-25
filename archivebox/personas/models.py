@@ -85,6 +85,7 @@ class Persona(ModelWithConfig):
     id = CompactUUIDField(primary_key=True, default=uuid7, editable=False, unique=True)
     name = models.CharField(max_length=64, unique=True)
     created_at = models.DateTimeField(default=timezone.now, db_index=True)
+    created_by_id: int
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, default=get_or_create_system_user_pk)
     permissions = models.GeneratedField(
         expression=KT("config__PERMISSIONS"),
@@ -99,7 +100,7 @@ class Persona(ModelWithConfig):
 
     def save(self, *args, **kwargs):
         # Adopt the spelling on disk, never rename a Chrome profile just to fix case.
-        self.__dict__.pop("_persona_path", None)
+        vars(self).pop("_persona_path", None)
         canonical_name = self.validate_name(self.name)
         if canonical_name != self.name:
             self.name = canonical_name
@@ -128,7 +129,7 @@ class Persona(ModelWithConfig):
         if cached is None or cached[0] != self.name:
             directory_name = self.directory_name(self.name)
             cached = (self.name, CONSTANTS.PERSONAS_DIR / directory_name)
-            self.__dict__["_persona_path"] = cached
+            vars(self)["_persona_path"] = cached
         return cached[1]
 
     @staticmethod
@@ -235,7 +236,7 @@ class Persona(ModelWithConfig):
     def ensure_dirs(self) -> None:
         """Create persona directories if they don't exist."""
         # Recheck at profile preparation, including changes made outside this process.
-        self.__dict__.pop("_persona_path", None)
+        vars(self).pop("_persona_path", None)
         self.validate_name(self.name)
         profile = Path(self.CHROME_USER_DATA_DIR)
         self.path.mkdir(parents=True, exist_ok=True)

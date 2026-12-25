@@ -1,3 +1,4 @@
+from archivebox.tests import require
 import re
 
 import pytest
@@ -9,7 +10,7 @@ from archivebox.machine.models import Machine
 
 
 def _hue(name):
-    return int(re.search(r"hsl\((\d+)", tag_color_style(name)).group(1))
+    return int(require(re.search(r"hsl\((\d+)", tag_color_style(name))).group(1))
 
 
 def _current_hash(name):

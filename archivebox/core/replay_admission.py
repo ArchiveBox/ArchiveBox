@@ -1,5 +1,6 @@
 """Keep replay bursts from exhausting the shared web worker."""
 
+from typing import cast
 import asyncio
 import io
 import json
@@ -422,6 +423,7 @@ class ReplayAdmission:
         if asset_receive is None:
             return False, ordinary_receive
 
+        assert pending is not None
         self.active_static += 1
         qualification = None
         try:
@@ -554,6 +556,7 @@ class ReplayAdmission:
                 # pending headers and before scheduling a separate send task.
                 stage = "buffered_headers" if buffered.headers_buffered else "built_no_headers" if replay_built else "replay_preheaders"
             buffered.discard()
+            assert replay_classified_at is not None and arm_scheduled_at is not None and armed_at is not None
             # All offsets use the same monotonic clock as call_at(), never the log time.
             timing = (
                 f"admission_to_replay_ms={(replay_classified_at - admitted_at) * 1000:.1f}"
@@ -655,7 +658,7 @@ class ReplayAdmission:
             if storage_timer is not None:
                 storage_timer.cancel()
             if timeout_response is not None:
-                await timeout_response
+                await cast(asyncio.Task, timeout_response)
 
     def _observe_admin_headers(self, buffered, send):
         async def observe(message):

@@ -110,7 +110,8 @@ class PersonaStateForm(forms.Form):
     payload = forms.CharField(required=False, strip=False)
 
     def clean(self):
-        cleaned = super().clean()
+        super().clean()
+        cleaned = self.cleaned_data
         if cleaned.get("action") == "inspect-domains":
             return cleaned
         if cleaned.get("action") == "remove-domain":

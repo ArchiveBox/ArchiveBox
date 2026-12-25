@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from threading import Event
+from typing import cast
 import asyncio
 import os
 from contextlib import closing
@@ -215,6 +217,8 @@ class SnapshotService(snapshot_service.SnapshotService):
     def __init__(self, *args, queues: AlgorithmURLsAllAtOnce, **kwargs):
         super().__init__(*args, **kwargs)
         self.queues = queues
+        assert queues.refill is not None
+        self.refill = queues.refill
         self.promote_at = asyncio.get_running_loop().time() + self.snapshot_phase_timeout / 2
         self.useful: set[str] = set()
         self.held: set[str] = set()
@@ -267,7 +271,7 @@ class SnapshotService(snapshot_service.SnapshotService):
             self.queues.wake(name)
             if name in self.queues.shared and not self.held & self.queues.shared:
                 self.queues.finishing.add(self.snapshot.id)
-                self.queues.refill.set()
+                self.refill.set()
 
     async def on_ProcessStdoutEvent(self, event):
         if event.line.startswith("{") and '"Snapshot"' in event.line:
@@ -289,7 +293,7 @@ class SnapshotService(snapshot_service.SnapshotService):
             return created
 
         if not self.queues.full and not self._abort_signal.is_set() and self.snapshot.depth < self.queues.depth and await project():
-            self.queues.refill.set()
+            self.refill.set()
 
     async def parse(self, command, path: str) -> None:
         # Commands consume one saved input, stream records and never replace
@@ -300,7 +304,7 @@ class SnapshotService(snapshot_service.SnapshotService):
             args = {"url": self.url, "source": self.output_dir / path, "depth": self.snapshot.depth}
             env = {**os.environ, "SNAP_DIR": str(self.output_dir)}
             with closing(
-                iter_plugin_command(command, arguments=args, env=env, cwd=self.output_dir, stop_event=self._abort_signal),
+                iter_plugin_command(command, arguments=args, env=env, cwd=self.output_dir, stop_event=cast(Event, self._abort_signal)),
             ) as lines:
                 for line in lines:
                     if self.queues.full:
@@ -349,7 +353,7 @@ class SnapshotService(snapshot_service.SnapshotService):
         elif not event.cancelled and name in self.held:
             self.release(name)
             if not self.held:
-                self.queues.refill.set()
+                self.refill.set()
         await super().on_ProcessCompletedEvent(event)
 
     async def on_SnapshotCleanupEvent(self, event: events.SnapshotCleanupEvent) -> None:

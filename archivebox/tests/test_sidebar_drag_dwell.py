@@ -1,3 +1,4 @@
+from archivebox.tests import require
 import re
 from urllib.parse import urlsplit
 
@@ -43,6 +44,7 @@ def test_snapshot_drag_dwell_reopens_hidden_folder_sidebar(live_server, admin_us
         # Native mouse gestures, including moving twice for Chromium dragover.
         def start_drag():
             point = row.bounding_box()
+            assert point is not None
             x, y = point["x"] + 20, point["y"] + point["height"] / 2
             page.mouse.move(x, y)
             page.mouse.down()
@@ -63,7 +65,7 @@ def test_snapshot_drag_dwell_reopens_hidden_folder_sidebar(live_server, admin_us
         brand = page.locator("#site-name .branding-label")
         brand.hover()
         page.mouse.down()
-        move_to_edge(brand.bounding_box()["y"] + 8)
+        move_to_edge(require(brand.bounding_box())["y"] + 8)
         page.mouse.wheel(0, 80)
         page.wait_for_timeout(1100)
         expect(sidebar).to_be_hidden()
@@ -112,6 +114,7 @@ def test_snapshot_drag_dwell_reopens_hidden_folder_sidebar(live_server, admin_us
         assert page.evaluate("localStorage.getItem('archivebox.sidebar-hidden')") == "false"
         expect(child_row).to_be_hidden()
         point = parent_row.bounding_box()
+        assert point is not None
         x, y = point["x"] + point["width"] / 2, point["y"] + point["height"] / 2
         page.mouse.move(x, y)
         page.mouse.move(x + 1, y)

@@ -1,3 +1,5 @@
+from typing import cast
+from django.contrib.auth.models import User
 from smtplib import SMTPException
 
 from django import forms
@@ -68,7 +70,7 @@ class ScopedAdminMixin(admin.ModelAdmin):
     def response_action(self, request, queryset, action_location=ActionLocation.CHANGE_LIST):
         # Django checks permissions on the model for bulk actions. Intersect
         # the selected rows once in SQL instead of checking each object.
-        if not request.user.is_superuser:
+        if not cast(User, request.user).is_superuser:
             actions = request.POST.getlist("action")
             try:
                 name = actions[int(request.POST.get("index", 0))]
@@ -78,14 +80,14 @@ class ScopedAdminMixin(admin.ModelAdmin):
             permissions = getattr(action.func, "allowed_permissions", ()) if action else ()
             if "view" not in permissions:
                 required = "delete" if "delete" in permissions else "change"
-                if not request.user.has_perm(f"{self.opts.app_label}.{required}_{self.opts.model_name}"):
+                if not cast(User, request.user).has_perm(f"{self.opts.app_label}.{required}_{self.opts.model_name}"):
                     raise PermissionDenied
                 queryset = scoped_records(request.user, queryset, required)
         return super().response_action(request, queryset, action_location=action_location)
 
     def get_readonly_fields(self, request, obj=None):
         fields = super().get_readonly_fields(request, obj)
-        if obj and not request.user.is_superuser:
+        if obj and not cast(User, request.user).is_superuser:
             if self.opts.model_name in {"crawl", "crawlschedule"}:
                 return (*fields, "created_by")
             if self.opts.model_name == "archiveresult":
@@ -95,20 +97,20 @@ class ScopedAdminMixin(admin.ModelAdmin):
         return fields
 
     def formfield_for_foreignkey(self, db_field, request, **kwargs):
-        if not request.user.is_superuser:
+        if not cast(User, request.user).is_superuser:
             related = db_field.related_model
             if db_field.name == "created_by":
                 kwargs["queryset"] = related.objects.filter(pk=request.user.pk)
             elif related._meta.model_name in {"snapshot", "folder", "crawl", "crawlschedule", "persona"}:
                 rows = kwargs.get("queryset", related.objects.all())
-                if related._meta.model_name == "persona" and not request.user.has_perm("personas.view_persona"):
+                if related._meta.model_name == "persona" and not cast(User, request.user).has_perm("personas.view_persona"):
                     kwargs["queryset"] = rows.filter(permissions="public")
                 else:
                     kwargs["queryset"] = scoped_records(request.user, rows)
         return super().formfield_for_foreignkey(db_field, request, **kwargs)
 
     def save_model(self, request, obj, form, change):
-        if not request.user.is_superuser:
+        if not cast(User, request.user).is_superuser:
             if change and not self.has_change_permission(request, obj):
                 raise PermissionDenied
             if not change:
@@ -160,7 +162,7 @@ class PermissionsAdminMixin(ScopedAdminMixin):
         if permissions not in dict(self.permission_choices):
             return HttpResponseBadRequest("Invalid permissions value")
         if crawl:
-            self.update_crawl_permissions(self.model.objects.filter(pk=record.pk), permissions)
+            getattr(self, "update_crawl_permissions")(self.model.objects.filter(pk=record.pk), permissions)
         elif isinstance(record, Snapshot):
             record.config = {**record.config, "PERMISSIONS": permissions}
             record.ensure_permissions_config()
@@ -190,7 +192,7 @@ class PermissionsAdminMixin(ScopedAdminMixin):
         return build_web_url(f"/public/?folder={record.pk}", request=request)
 
     def invitations(self, record):
-        return ShareInvitation.objects.filter(**{self.opts.model_name: record})
+        return ShareInvitation.objects.filter(**{str(self.opts.model_name): record})
 
     def email_share(self, request, record):
         # Use the same machine configuration as the open page. Never send a
@@ -206,7 +208,7 @@ class PermissionsAdminMixin(ScopedAdminMixin):
         if record.permissions != "private":
             url = self.share_url(request, record, record.permissions)
         else:
-            invitation = ShareInvitation.objects.create(email=email, created_by=request.user, **{self.opts.model_name: record})
+            invitation = ShareInvitation.objects.create(email=email, created_by=request.user, **{str(self.opts.model_name): record})
             token = signing.dumps(invitation.pk, salt="archivebox.share")
             url = build_admin_url(reverse("accept-share", args=[token]), request=request)
         # SMTP can take seconds. Keep network I/O outside database transactions.
@@ -233,7 +235,7 @@ class PermissionsAdminMixin(ScopedAdminMixin):
         crawl = self.opts.model_name == "crawl"
         owner = self.sharing_owner_id(record)
         folder = record if isinstance(record, Folder) else None
-        parent = record.parent if folder else record.folder
+        parent = record.parent if isinstance(record, Folder) else record.folder
         inherited = {}
         if parent:
             # Strongest grant wins, with the nearest ancestor breaking ties.
@@ -346,7 +348,7 @@ class PermissionsAdminMixin(ScopedAdminMixin):
         # A concurrent transfer must invalidate this operation.
         rows = self.model.objects.filter(pk=record.pk, owner_id=record.owner_id)
         creator_id = record.crawl.created_by_id if isinstance(record, Snapshot) else record.created_by_id
-        changes = {"owner_id": pk if pk != creator_id else None}
+        changes: dict[str, object] = {"owner_id": pk if pk != creator_id else None}
         if isinstance(record, Snapshot):
             rows = rows.filter(crawl__created_by_id=creator_id, modified_at=record.modified_at)
             changes["modified_at"] = timezone.now()

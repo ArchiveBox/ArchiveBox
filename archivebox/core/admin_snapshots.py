@@ -1,10 +1,11 @@
 __package__ = "archivebox.core"
 
+from django.forms import ModelChoiceField
 import json
 import re
 from copy import copy
 from html import escape
-from typing import cast
+from typing import cast, TYPE_CHECKING
 from urllib.parse import urlsplit
 
 from django.contrib import admin, messages
@@ -14,7 +15,7 @@ from django.core.exceptions import EmptyResultSet, PermissionDenied, ValidationE
 from django.core.paginator import InvalidPage
 from django.urls import path, re_path, reverse
 from django.shortcuts import get_object_or_404, redirect, render
-from django.http import HttpResponse, HttpResponseBadRequest, Http404
+from django.http import HttpResponse, HttpResponseBadRequest, Http404, HttpRequest
 from django.utils import timezone
 from django.utils.dateformat import DateFormat
 from django.utils.html import format_html
@@ -28,7 +29,7 @@ from django.db.models.sql.where import WhereNode
 from django import forms
 from django.template import Context, Template, RequestContext
 from django.template.loader import render_to_string
-from django.contrib.admin.helpers import ActionForm
+from django.contrib.admin.helpers import ActionForm, ACTION_CHECKBOX_NAME
 from django.contrib.admin.options import ActionLocation
 
 from archivebox.core.permissions import personal_snapshots, scoped_records
@@ -99,6 +100,12 @@ GLOBAL_CONTEXT = {}
 SNAPSHOT_PERMISSION_META = PERMISSIONS_META
 
 
+if TYPE_CHECKING:
+    from archivebox.core.list_results_util import ListResult
+    from django.contrib.admin.options import _FieldOpts
+    from django.contrib.admin.options import _FieldsetSpec
+
+
 class SnapshotActionForm(ActionForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -130,11 +137,12 @@ class SnapshotDomainListFilter(admin.SimpleListFilter):
     parameter_name = "domain"
 
     def lookups(self, request, model_admin):
-        return [(self.value(), self.value())] if self.value() else []
+        value = self.value()
+        return [(value, value)] if value else []
 
     def queryset(self, request, queryset):
         try:
-            return apply_snapshot_filters(queryset, domain=request.GET.getlist(self.parameter_name))
+            return apply_snapshot_filters(queryset, domain=request.GET.getlist("domain"))
         except (ValueError, ValidationError):
             return queryset.none()
 
@@ -229,11 +237,11 @@ class SnapshotStatusListFilter(admin.SimpleListFilter):
     parameter_name = "snapshot_status"
 
     def lookups(self, request, model_admin):
-        return Snapshot._meta.get_field("status").choices
+        return Snapshot.StatusChoices.choices
 
     def queryset(self, request, queryset):
         value = self.value()
-        return apply_snapshot_filters(queryset, status=value if value in dict(Snapshot._meta.get_field("status").choices) else None)
+        return apply_snapshot_filters(queryset, status=value if value in dict(Snapshot.StatusChoices.choices) else None)
 
 
 class SnapshotArchiveStateListFilter(admin.SimpleListFilter):
@@ -398,7 +406,7 @@ class SnapshotChangeList(SearchResultsChangeList):
         if not search and not 512 <= rows <= 100_000:
             return None
         seek = order_field is not None and indexed is not None and rows >= 1024 and (offset + limit) * 8 < rows
-        if seek and not order_field.unique and len(ordering) > 1:
+        if seek and order_field is not None and not order_field.unique and len(ordering) > 1:
             # With long runs of equal keys SQLite must visit the whole run
             # and sort by the remaining keys before LIMIT can stop it. Read
             # only the leading index, stopping at eight distinct keys. For
@@ -651,7 +659,7 @@ class SnapshotChangeList(SearchResultsChangeList):
         page_ids = page_ids[:1] if preview else page_ids
         hydration = rank_scope.filter(pk__in=page_ids[:size]).order_by()
         # Membership must still be checked, but the PKs are already bounded.
-        hydration.query._archivebox_candidate_row = True
+        setattr(hydration.query, "_archivebox_candidate_row", True)
         rows = {obj.pk: obj for obj in hydration}
         self.result_list = [rows[pk] for pk in page_ids[:size] if pk in rows]
         # Rank is a presentation attribute only on displayed rows. Keep the
@@ -729,7 +737,7 @@ class SnapshotAdminForm(forms.ModelForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         if "folder" in self.fields:
-            self.fields["folder"].empty_label = "No folder"
+            cast(ModelChoiceField, self.fields["folder"]).empty_label = "No folder"
         # A UUID is assigned before insert. Django also builds an unsaved
         # source form when returning a new folder from its related popup.
         if not self.instance._state.adding:
@@ -761,7 +769,7 @@ class SnapshotAdminForm(forms.ModelForm):
         # Handle tags_editor field
         if commit:
             instance.save()
-            self._save_m2m()
+            self.save_m2m()
 
             # Parse and save tags from tags_editor
             tags_str = self.cleaned_data.get("tags_editor", "")
@@ -826,13 +834,13 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
         TagNameListFilter,
     )
 
-    def get_fieldsets(self, request, obj=None):
+    def get_fieldsets(self, request, obj=None) -> "_FieldsetSpec":
         # The editor already renders the tag pills. Only view-only users need
         # the separate linked badges and the stored visibility field.
         editable = obj is None or self.has_change_permission(request, obj)
         tags = "tags_editor" if editable else "tags_badges"
         permissions = "permissions_config" if editable and "permissions" not in self.get_readonly_fields(request, obj) else "permissions"
-        sections = [
+        sections: list[tuple[str | None, "_FieldOpts"]] = [
             ("Snapshot", {"fields": ("title", "url", tags, ("folder", permissions))}),
         ]
         if obj:
@@ -848,7 +856,7 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
         sections.append(("Config", {"fields": ("config",), "classes": ("wide", "collapse")}))
         if obj:
             sections.append(("Output directory", {"fields": ("output_dir",), "classes": ("wide", "collapse")}))
-        return sections
+        return tuple(sections)
 
     def get_admin_toolbar_actions(self, request, obj):
         if not obj or not self.has_change_permission(request, obj):
@@ -904,7 +912,7 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
         # Keep its field name, attributes, translated label and escaping intact.
         return format_html(
             '<input type="checkbox" name="{}" value="{}" class="action-select" aria-label="{}">',
-            admin.helpers.ACTION_CHECKBOX_NAME,
+            ACTION_CHECKBOX_NAME,
             str(obj.pk),
             gettext("Select this object for an action - {}").format(str(obj)),
         )
@@ -1024,9 +1032,9 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
                 requested_per_page = int(request.GET.get("per_page", "200"))
             except ValueError:
                 requested_per_page = 200
-            self.list_per_page = min(max(200, requested_per_page), 500)
+            setattr(self, "list_per_page", min(max(200, requested_per_page), 500))
         else:
-            self.list_per_page = request.archivebox_config.SNAPSHOTS_PER_PAGE
+            setattr(self, "list_per_page", request.archivebox_config.SNAPSHOTS_PER_PAGE)
         if request.method == "GET" and request.headers.get("X-ArchiveBox-Search-Fragment") == "pagination":
             if not self.has_view_or_change_permission(request):
                 raise PermissionDenied
@@ -1157,7 +1165,7 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
                 self.message_user(request, f"Error occurred while loading the page: {str(e)} {request.GET} {request.POST}")
                 return super().changelist_view(request, GLOBAL_CONTEXT)
         finally:
-            self.list_per_page = saved_list_per_page
+            setattr(self, "list_per_page", saved_list_per_page)
 
     def get_actions(self, request, action_location=ActionLocation.CHANGE_LIST):
         actions = super().get_actions(request, action_location=action_location)
@@ -1176,7 +1184,7 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
             # Tag and Domains links preserve tag-ID filters, not other relation lookups.
             tag_ids = value.split(",") if lookup == "tags__id__in" else (value,)
             return all(tag_id.isascii() and tag_id.isdecimal() for tag_id in tag_ids)
-        return super().lookup_allowed(lookup, value, request=request)
+        return super().lookup_allowed(lookup, value, request=cast(HttpRequest, request))
 
     def get_snapshot_view_url(self, obj: Snapshot) -> str:
         # Preview, title and every file pile point to the same request host.
@@ -1357,7 +1365,7 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
                     and snapshot.status == Snapshot.StatusChoices.STARTED
                     and (is_favicon or (plugin == "screenshot" and name in get_screenshot_filenames(plugin)))
                 ):
-                    if is_postgres() and (data := request_frame(snapshot.crawl_id, snapshot.pk, name)):
+                    if name and is_postgres() and (data := request_frame(snapshot.crawl_id, snapshot.pk, name)):
                         from archivebox.misc.serve_static import favicon_content_type
 
                         response = HttpResponse(data, content_type=favicon_content_type(data) if is_favicon else "image/jpeg")
@@ -1759,7 +1767,7 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
         if results is None:
             results = load_snapshot_list_results([obj])[obj.pk].results
 
-        plugins_with_output: dict[str, ArchiveResult] = {}
+        plugins_with_output: dict[str, ArchiveResult | ListResult] = {}
         for result in results:
             if result.status != ArchiveResult.StatusChoices.SUCCEEDED:
                 continue
@@ -2101,6 +2109,8 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
             roots = {}
             for url in urls:
                 parts = urlsplit(iri_to_uri(validate_url(url)))
+                if not parts.hostname:
+                    raise ValueError("Missing domain")
                 host = parts.hostname.lower()
                 host = f"[{host}]" if ":" in host else host
                 authority = f"{host}:{parts.port}" if parts.port is not None else host

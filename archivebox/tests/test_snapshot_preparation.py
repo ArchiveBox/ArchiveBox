@@ -69,6 +69,7 @@ def test_persona_copy_does_not_block_another_hooks_result(cached_abxpkg_lib_dir)
             payload = await preparing
             preparation_elapsed = time.monotonic() - started
             print(f"Native result projected in {result_elapsed:.3f}s; profile preparation {preparation_elapsed:.3f}s")
+            assert result is not None
             assert result.status == ArchiveResult.StatusChoices.SUCCEEDED
             assert process.exit_code == 0
             assert still_preparing, "Another capture's filesystem preparation blocked the real hook result"

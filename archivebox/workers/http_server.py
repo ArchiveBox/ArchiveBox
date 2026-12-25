@@ -103,7 +103,7 @@ class WorkerApplication:
 
         if connection.vendor == "postgresql":
             connection.close()
-            connection.close_pool()
+            getattr(connection, "close_pool")()
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "lifespan":

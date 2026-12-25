@@ -20,7 +20,7 @@ class ConnectionForm(forms.Form):
 
         if provider not in BACKENDS:
             raise ImproperlyConfigured("Invalid ARCHIVEBOX_STORAGE_PROVIDER")
-        fields = {
+        fields: dict[str, str | bool] = {
             key.removeprefix("ARCHIVEBOX_STORAGE_").lower(): value
             for key, value in os.environ.items()
             if key.startswith("ARCHIVEBOX_STORAGE_")

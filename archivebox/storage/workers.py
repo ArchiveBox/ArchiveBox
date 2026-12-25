@@ -66,14 +66,13 @@ def local_outputs(root, base, *, since=0, previews=False, known=None, directorie
     from archivebox.plugins.output_groups import output_plugin_order, plugin_card_is_hidden
     from archivebox.storage.backends import valid_name
 
-    if known is not None:
-        from abx_dl.output_files import OUTPUT_FILE_METADATA_SUFFIXES
+    from abx_dl.output_files import OUTPUT_FILE_METADATA_SUFFIXES
 
     # The shelf and tray may fetch the same document from different nodes.
     # Publish small card inputs alongside list covers, without walking the
     # page's response tree or making large documents hold up the next seal.
     preview_files = list_preview_files()
-    priority = {name: (0,) for name in preview_files}
+    priority: dict[str, tuple] = {name: (0,) for name in preview_files}
     remaining = UPLOAD_BATCH_SIZE - sum(map(len, preview_files.values()))
     if not root.resolve(strict=True).is_relative_to(base.resolve()):
         raise ValueError(f"Invalid capture directory: {root}")
@@ -88,6 +87,7 @@ def local_outputs(root, base, *, since=0, previews=False, known=None, directorie
         plugin = os.path.basename(directory)
         if previews and directory != root and plugin not in preview_files and remaining <= 0:
             continue
+        signature = None
         if directories is not None:
             # Several hooks can share a directory. A new child changes the
             # directory itself, but a nested addition leaves its ancestors
@@ -457,10 +457,12 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
     from archivebox.storage.models import File
     from archivebox.storage.s3 import ArchiveS3Storage
 
+    from archivebox.config.constants import CONSTANTS
+
+    legacy = []
     upgrading = False
     if isinstance(capture, Snapshot):
         from .inventory import migrate_local, snapshot_roots
-        from archivebox.config.constants import CONSTANTS
 
         root, *legacy = snapshot_roots(capture)
         # Cached previews on a cold peer don't establish a layout. Leave
@@ -547,7 +549,7 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
         nonlocal failure, checkpoint_size, checkpoint_changed
         if not jobs and not manifest:
             return
-        if claim.is_set():
+        if claim is None or claim.is_set():
             raise UploadBusy(str(capture.pk))
         replaced = []
         published = []
@@ -594,12 +596,12 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
                 capture._state.db,
             )
         if publish and manifest and failure is None:
-            if claim.is_set() or not settled_capture(capture).exists():
+            if claim is None or claim.is_set() or not settled_capture(capture).exists():
                 raise UploadBusy(str(capture.pk))
             name, signature, replacement, source_name = manifest
             try:
                 digest = upload_file(storage, name, signature, existing, replacement, source_name)
-                if name in known:
+                if known is not None and name in known:
                     catalog.filter(snapshot=capture, path=name).update(size=signature[2])
                     replaced.append(name)
                 else:
@@ -686,7 +688,7 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
                 return False
             request = read_checkpoint(marker)
             started = request.get("started")
-        if claim.is_set():
+        if claim is None or claim.is_set():
             raise RuntimeError(f"Lost upload claim for {capture.pk}")
         if isinstance(capture, Snapshot):
             if known is None:
@@ -772,7 +774,11 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
                     from .move import move_snapshot
 
                     def check():
-                        if claim.is_set() or not settled(Snapshot).filter(pk=capture.pk, modified_at=capture.modified_at).exists():
+                        if (
+                            claim is None
+                            or claim.is_set()
+                            or not settled(Snapshot).filter(pk=capture.pk, modified_at=capture.modified_at).exists()
+                        ):
                             raise UploadBusy(str(capture.pk))
 
                     prefixes = [path.relative_to(storage.location).as_posix() + "/" for path in (root, *legacy)]
@@ -860,7 +866,7 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
             if name.startswith(prefix) and not (name in existing if existing is not None else storage.remote.exists(name))
         ]
         for names in batched(stale, 500):
-            if claim.is_set() or not settled_capture(capture).exists():
+            if claim is None or claim.is_set() or not settled_capture(capture).exists():
                 raise UploadBusy(str(capture.pk))
             catalog.filter(snapshot=capture, path__in=names).delete()
     if started:
@@ -936,8 +942,10 @@ def local_capture_pages(rows):
     # and upload_capture validates the canonical path before touching files.
     snapshots = rows.model is Snapshot
     kind = CONSTANTS.SNAPSHOTS_DIR_NAME if snapshots else CONSTANTS.CRAWLS_DIR_NAME
+    from django.db.models import Exists, F, OuterRef
+
+    unpublished = None
     if snapshots:
-        from django.db.models import Exists, F, OuterRef
         from .maintenance import root_indexes
         from .models import File
 
@@ -961,7 +969,7 @@ def local_capture_pages(rows):
             if pk not in seen:
                 paths[pk] = path
         seen.update(dict.fromkeys(paths))
-        if snapshots:
+        if unpublished is not None:
             # Static files may have no preview at all. Resume when the local
             # manifest is ready but unpublished. Only stat missing manifests,
             # so imports and empty directories still yield to live seals.

@@ -1,5 +1,6 @@
 """Exercise URL rule generation and preview through the authenticated server."""
 
+from archivebox.tests import require
 import json
 import os
 import re
@@ -103,7 +104,7 @@ def test_url_rule_composer_uses_crawl_filter_semantics(initialized_archive):
 
         anonymous = requests.Session()
         login = anonymous.get(f"http://127.0.0.1:{port}/admin/login/", headers={"Host": host}, timeout=10)
-        anonymous_csrf = re.search(r'name="csrfmiddlewaretoken" value="([^"]+)"', login.text).group(1)
+        anonymous_csrf = require(re.search(r'name="csrfmiddlewaretoken" value="([^"]+)"', login.text)).group(1)
         forbidden = anonymous.post(
             endpoint,
             headers={**headers, "X-CSRFToken": anonymous_csrf},
@@ -134,7 +135,7 @@ def test_url_rule_composer_uses_crawl_filter_semantics(initialized_archive):
         assert logged_in.status_code == 302
         staff_page = anonymous.get(f"http://127.0.0.1:{port}/add/", headers={"Host": host}, timeout=10)
         assert staff_page.status_code == 200
-        staff_csrf = re.search(r'name="csrfmiddlewaretoken" value="([^"]+)"', staff_page.text).group(1)
+        staff_csrf = require(re.search(r'name="csrfmiddlewaretoken" value="([^"]+)"', staff_page.text)).group(1)
         forbidden = anonymous.post(
             endpoint,
             headers={**headers, "X-CSRFToken": staff_csrf},
@@ -429,12 +430,15 @@ def test_add_rule_composer_and_concurrency_save_existing_values(initialized_arch
             limit.fill("48")
             expect(canonical_limit).to_have_value("48")
             expect(parallel.locator(".limit-value")).to_have_text("48")
-            assert allow.locator("[data-rule-regex]").bounding_box()["height"] < 160
+            assert require(allow.locator("[data-rule-regex]").bounding_box())["height"] < 160
             allow.get_by_role("tab", name="Normal").click()
             expect(allow.locator("[data-rule-entries]")).to_have_value("*.example.com\nhttps://example.org/docs/*")
             expect(allow.locator("[data-rule-regex]")).to_be_hidden()
-            assert allow.locator("[data-rule-entries]").bounding_box()["height"] < 120
-            assert concurrency.bounding_box()["x"] + concurrency.bounding_box()["width"] <= page.viewport_size["width"]
+            assert require(allow.locator("[data-rule-entries]").bounding_box())["height"] < 120
+            assert (
+                require(concurrency.bounding_box())["x"] + require(concurrency.bounding_box())["width"]
+                <= require(page.viewport_size)["width"]
+            )
             if artifact_dir := os.environ.get("ABX_SETTINGS_ARTIFACT_DIR"):
                 artifacts = Path(artifact_dir)
                 artifacts.mkdir(parents=True, exist_ok=True)

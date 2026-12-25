@@ -1,3 +1,4 @@
+from typing import Any
 from pathlib import Path
 
 import pytest
@@ -11,7 +12,7 @@ from .conftest import cli_env, get_free_port, init_archive
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
-def _crawl_state(cwd: Path, crawl_id: str) -> dict[str, object]:
+def _crawl_state(cwd: Path, crawl_id: str) -> dict[str, Any]:
     with use_archivebox_db(cwd):
         crawl = Crawl.objects.select_related("created_by").get(id=crawl_id)
         snapshots = list(

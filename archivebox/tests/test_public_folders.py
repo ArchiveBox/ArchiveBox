@@ -120,6 +120,7 @@ def test_public_sidebar_never_compiles_unrelated_rules(public_folder_data):
         Folder.objects.create(name=f"Links {index}", rules=rule(index, 4))
     # Exercise SQLite's real variable cap. Each folder fits individually,
     # but three such rules cannot be combined in one 999-parameter statement.
+    previous = None
     if connection.vendor == "sqlite":
         Folder.objects.create(name="Links oversized", rules={"op": "OR", "rules": [rule(0, 5), rule(1, 5)]})
         previous = connection.connection.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, 999)
@@ -131,6 +132,7 @@ def test_public_sidebar_never_compiles_unrelated_rules(public_folder_data):
         assert {folder.name for folder in visible} == expected
     finally:
         if connection.vendor == "sqlite":
+            assert previous is not None
             connection.connection.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, previous)
 
 

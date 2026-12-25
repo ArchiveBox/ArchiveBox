@@ -223,9 +223,12 @@ class ArchiveStorage(FileSystemStorage):
             raise FileNotFoundError(name)
         # django-storages issues two HEADs and spools the GET. A sequential
         # reader can stream a single GET unless it needs decoding or options.
-        stream = isinstance(backend, ArchiveS3Storage) and not backend.gzip and not backend.get_object_parameters(name)
-        with read_remote(name, lambda: backend.open_body(name) if stream else backend.open(name, "rb")) as remote:
-            yield remote.iter_chunks(chunk_size=1024 * 1024) if stream else remote.chunks()
+        if isinstance(backend, ArchiveS3Storage) and not backend.gzip and not backend.get_object_parameters(name):
+            with read_remote(name, lambda: backend.open_body(name)) as body:
+                yield body.iter_chunks(chunk_size=1024 * 1024)
+        else:
+            with read_remote(name, lambda: backend.open(name, "rb")) as remote:
+                yield remote.chunks()
 
     def restore(self, name, *, recorded=True):
         """Publish a complete file only if a local producer hasn't beaten us."""

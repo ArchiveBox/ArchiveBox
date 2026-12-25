@@ -1,8 +1,8 @@
+from archivebox.tests import user_manager
 import json
 from pathlib import Path
 
 import pytest
-from django.contrib.auth import get_user_model
 from django.urls import reverse
 
 from archivebox.tests.conftest import run_archivebox_cmd, run_queued_crawls, cli_env
@@ -192,8 +192,7 @@ def test_delete_after_real_add_page_and_rest_create_paths(client, recursive_test
 
     # Match init/server startup; visiting /add/ must not create persona records.
     Persona.get_or_create_default()
-    User = get_user_model()
-    admin_user = User.objects.create_superuser(
+    admin_user = user_manager().create_superuser(
         username="retentionadmin",
         email="retentionadmin@test.com",
         password="testpassword",

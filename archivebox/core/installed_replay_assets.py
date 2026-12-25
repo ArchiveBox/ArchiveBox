@@ -65,7 +65,7 @@ class InstalledReplayAsset:
                 raise Http404
             reader = RangedFileReader(file, stop=self.stat_result.st_size)
             streamed = StreamingHttpResponse(_stream_ranged_file_async(reader), headers=response.headers)
-            streamed._resource_closers.append(reader.close)
+            getattr(streamed, "_resource_closers").append(reader.close)
         except BaseException:
             file.close()
             raise

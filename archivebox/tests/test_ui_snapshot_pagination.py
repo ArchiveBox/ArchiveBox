@@ -1,5 +1,6 @@
 """Snapshot lists retain full display totals without counting on every request."""
 
+from archivebox.tests import profile_stats, require
 from threading import enumerate as threads
 from urllib.parse import parse_qs, urlsplit
 
@@ -135,7 +136,7 @@ def test_unfiltered_snapshot_list_reuses_collection_total_without_starting_a_sec
         if thread.name == "collection-summary":
             thread.join(timeout=10)
             assert not thread.is_alive()
-    assert collection_summary(admin_user, refresh=False)["snapshots"] == 123
+    assert require(collection_summary(admin_user, refresh=False))["snapshots"] == 123
 
     count_connections = []
 
@@ -173,7 +174,7 @@ def test_unfiltered_snapshot_list_prefers_a_hydrated_list_total_to_planner_stati
         if thread.name == "snapshot-list-count":
             thread.join(timeout=10)
             assert not thread.is_alive()
-    assert snapshot_list_count(queryset, refresh=False)["count"] == 123
+    assert require(snapshot_list_count(queryset, refresh=False))["count"] == 123
 
     try:
         with transaction.atomic():
@@ -409,7 +410,7 @@ def test_snapshot_page_links_navigate_real_rows(live_server, browser_runtime, ad
         if thread.name == "collection-summary":
             thread.join(timeout=10)
             assert not thread.is_alive()
-    assert collection_summary(admin_user, refresh=False)["snapshots"] == (124 if scope else 123)
+    assert require(collection_summary(admin_user, refresh=False))["snapshots"] == (124 if scope else 123)
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
         page = browser.new_page()
@@ -456,7 +457,7 @@ def test_snapshot_pagination_fits_the_table(live_server, browser_runtime, admin_
         if thread.name == "collection-summary":
             thread.join(timeout=10)
             assert not thread.is_alive()
-    assert collection_summary(admin_user, refresh=False)["snapshots"] == 1323
+    assert require(collection_summary(admin_user, refresh=False))["snapshots"] == 1323
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
         page = browser.new_page(viewport={"width": 1600, "height": 900})
@@ -530,7 +531,6 @@ def test_smart_folder_pagination_without_reloading_rows(admin_client, crawl, pag
 
 def test_filtered_snapshot_cells_match_django_without_per_cell_field_discovery(admin_client, paginated_snapshots):
     import cProfile
-    import pstats
 
     from django.contrib.admin.templatetags.admin_list import results
     from archivebox.core.models import Folder
@@ -545,7 +545,7 @@ def test_filtered_snapshot_cells_match_django_without_per_cell_field_discovery(a
     assert len(native) == 50
     assert all(str(cell).encode() in response.content for row in native for cell in row)
     assert "_changelist_filters=" in "".join(native[0])
-    calls = sum(stats[0] for (_, _, name), stats in pstats.Stats(profile).stats.items() if name == "lookup_field")
+    calls = sum(stats[0] for (_, _, name), stats in profile_stats(profile).items() if name == "lookup_field")
     assert calls < len(native)
 
 

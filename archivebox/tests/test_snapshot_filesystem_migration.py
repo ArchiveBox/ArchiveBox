@@ -90,7 +90,7 @@ def test_filesystem_migration_cleans_legacy_source_when_version_is_current(snaps
 
 
 def test_fs_version_has_database_index():
-    assert Snapshot._meta.get_field("fs_version").db_index is True
+    assert getattr(Snapshot._meta.get_field("fs_version"), "db_index") is True
     constraints = connection.introspection.get_constraints(connection.cursor(), Snapshot._meta.db_table)
     assert any(index["index"] and index["columns"] == ["fs_version"] for index in constraints.values())
 

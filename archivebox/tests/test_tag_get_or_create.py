@@ -1,5 +1,6 @@
 """Regression tests for Tag.get_or_create_by_name and get_or_create_tag normalization."""
 
+from archivebox.tests import require
 import pytest
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
@@ -25,7 +26,7 @@ def test_get_or_create_tag_reuses_ampersand_and_html_variants(admin_user):
     direct_existing, direct_created = Tag.get_or_create_by_name("  <b>R&amp;D</b>  ")
     assert direct_created is False
     assert direct_existing.pk == tag.pk
-    assert Tag.from_json({"name": "R&D"}).pk == tag.pk
+    assert require(Tag.from_json({"name": "R&D"})).pk == tag.pk
     assert Tag.objects.filter(name__iexact="R&D").count() == 1
 
 
@@ -111,6 +112,7 @@ def test_snapshot_from_json_only_adds_incoming_tag_ids(snapshot):
 
     imported = Snapshot.from_json(record, overrides, queue_for_extraction=False)
 
+    assert imported is not None
     assert imported.pk == snapshot.pk
     added = Tag.objects.get(name="New Tag")
     links = dict(SnapshotTag.objects.filter(snapshot=snapshot).values_list("tag_id", "pk"))

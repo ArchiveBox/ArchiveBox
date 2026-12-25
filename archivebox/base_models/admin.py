@@ -264,12 +264,12 @@ class ConfigEditorMixin(admin.ModelAdmin):
         # Reserve the SQLite writer before the admin reads the object and
         # its masked config; another commit would invalidate a deferred read.
         connection.ensure_connection()
-        previous_mode = connection.transaction_mode
-        connection.transaction_mode = "IMMEDIATE"
+        previous_mode = getattr(connection, "transaction_mode")
+        setattr(connection, "transaction_mode", "IMMEDIATE")
         try:
             return super().change_view(request, object_id, form_url, extra_context)
         finally:
-            connection.transaction_mode = previous_mode
+            setattr(connection, "transaction_mode", previous_mode)
 
     def config_excluded_keys(self) -> frozenset[str]:
         from archivebox.config.common import host_config_keys, RUNTIME_REPORTING_CONFIG_KEYS, UI_MANAGED_CONFIG_KEYS
@@ -386,9 +386,10 @@ class BaseModelAdmin(DjangoObjectActions, admin.ModelAdmin):
 
             # The provider dialog loads the ordinary Machine form during
             # first-run setup. Django builds a fresh class for each request.
-            form.setup_editor = request.GET.get("setup") == "1" or (
+            setup_editor = request.GET.get("setup") == "1" or (
                 getattr(form, "system_settings", False) and not get_request_config(request).BASE_URL
             )
+            setattr(form, "setup_editor", setup_editor)
         if "created_by" in form.base_fields:
             form.base_fields["created_by"].initial = request.user
         return form

@@ -41,6 +41,7 @@ time.sleep(120)
         stderr = caught.value.stderr
         assert "command-started" in (stdout.decode() if isinstance(stdout, bytes) else stdout)
         if shutdown == "flush":
+            assert stderr is not None
             assert ":cleanup-finished" in (stderr.decode() if isinstance(stderr, bytes) else stderr)
         pids = json.loads(pid_file.read_text())
         assert all(not psutil.pid_exists(pid) or psutil.Process(pid).status() == psutil.STATUS_ZOMBIE for pid in pids)

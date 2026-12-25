@@ -1,5 +1,6 @@
 """Shared library navigation uses real snapshot metadata and public permissions."""
 
+from archivebox.tests import require
 import pytest
 from django.test import Client
 
@@ -313,7 +314,7 @@ def test_sidebar_modes_in_browser(live_server, admin_user, browser_runtime, tmp_
         tag_delete = menu.get_by_role("menuitem", name="Delete tag", exact=True)
         assert tag_delete.evaluate("(button) => new URL(button.form.action).pathname") == f"/admin/core/tag/{python_tag_id}/delete/"
         assert tag_delete.evaluate("(button) => button.form.method") == "post"
-        assert "tag=" in menu.get_by_role("menuitem", name="CSV", exact=True).get_attribute("href")
+        assert "tag=" in require(menu.get_by_role("menuitem", name="CSV", exact=True).get_attribute("href"))
         page.screenshot(path=str(evidence / "tag-actions.png"))
         menu.get_by_role("menuitem", name="Share", exact=True).click()
         share = page.get_by_role("dialog", name="Share")
@@ -326,6 +327,8 @@ def test_sidebar_modes_in_browser(live_server, admin_user, browser_runtime, tmp_
         anchor = trigger.bounding_box()
         bubble = share.bounding_box()
         caret = share.evaluate("el => parseFloat(getComputedStyle(el,'::before').left)")
+        assert anchor is not None
+        assert bubble is not None
         assert bubble["x"] + caret == pytest.approx(anchor["x"] + anchor["width"] / 2, abs=2)
         assert bubble["y"] == pytest.approx(anchor["y"] + anchor["height"] + 9, abs=2)
         assert parse_qs(urlsplit(tag_link).query)["tag"] == [str(python_tag_id)]
@@ -354,7 +357,9 @@ def test_sidebar_modes_in_browser(live_server, admin_user, browser_runtime, tmp_
         sidebar.get_by_role("button", name="Actions for docs.djangoproject.com", exact=True).click()
         child_menu = page.get_by_role("menu", name="docs.djangoproject.com", exact=True)
         expect(child_menu).to_be_visible()
-        assert parse_qs(urlsplit(child_menu.get_by_role("menuitem", name="CSV", exact=True).get_attribute("href")).query)["domain"] == [
+        assert parse_qs(urlsplit(require(child_menu.get_by_role("menuitem", name="CSV", exact=True).get_attribute("href"))).query)[
+            "domain"
+        ] == [
             "docs.djangoproject.com",
         ]
         page.screenshot(path=str(evidence / "domain-sidebar-children.png"))
@@ -456,9 +461,9 @@ def test_sidebar_modes_in_browser(live_server, admin_user, browser_runtime, tmp_
         child_row.get_by_role("button", name="Actions for docs.djangoproject.com", exact=True).press("ArrowDown")
         child_menu = page.get_by_role("menu", name="docs.djangoproject.com", exact=True)
         expect(child_menu).to_be_visible()
-        assert parse_qs(urlsplit(child_menu.get_by_role("menuitem", name="Delete snapshots", exact=True).get_attribute("href")).query)[
-            "domain"
-        ] == ["docs.djangoproject.com"]
+        assert parse_qs(
+            urlsplit(require(child_menu.get_by_role("menuitem", name="Delete snapshots", exact=True).get_attribute("href"))).query,
+        )["domain"] == ["docs.djangoproject.com"]
         page.screenshot(path=str(evidence / "admin-domain-children.png"))
         page.keyboard.press("Escape")
         django_row.get_by_role("button", name="Collapse djangoproject.com", exact=True).click()
@@ -474,8 +479,8 @@ def test_sidebar_modes_in_browser(live_server, admin_user, browser_runtime, tmp_
             page.locator(".action-summary"),
         ]
         boxes = [control.bounding_box() for control in controls]
-        assert max(box["y"] for box in boxes) < min(box["y"] + box["height"] for box in boxes)
-        assert len({box["height"] for box in boxes[:3]}) == 1
+        assert max(require(box)["y"] for box in boxes) < min(require(box)["y"] + require(box)["height"] for box in boxes)
+        assert len({require(box)["height"] for box in boxes[:3]}) == 1
         page.screenshot(path=str(evidence / "admin-domain-actions-tablet.png"))
         with page.expect_download() as bulk_export:
             page.get_by_role("button", name="Export", exact=True).click()
@@ -514,6 +519,8 @@ def test_sidebar_modes_in_browser(live_server, admin_user, browser_runtime, tmp_
         expect(editor).to_be_focused()
         expect(editor.locator("..")).to_have_css("background-color", background)
         edit_box = editor.locator("..").bounding_box()
+        assert edit_box is not None
+        assert original_box is not None
         assert abs(edit_box["x"] - original_box["x"]) <= 1
         assert abs(edit_box["y"] - original_box["y"]) <= 1
         assert abs(edit_box["height"] - original_box["height"]) <= 1

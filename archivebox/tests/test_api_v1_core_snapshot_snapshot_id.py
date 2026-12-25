@@ -1,3 +1,4 @@
+from typing import Any
 import json
 from datetime import timedelta
 from pathlib import Path
@@ -32,7 +33,7 @@ from .conftest import (
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
-def _snapshot_state(cwd: Path, url: str) -> dict[str, object]:
+def _snapshot_state(cwd: Path, url: str) -> dict[str, Any]:
     with use_archivebox_db(cwd):
         snapshot = Snapshot.objects.select_related("crawl", "crawl__created_by").get(url=url)
         snapshot_dir = Path(snapshot.output_dir)
@@ -57,7 +58,7 @@ def _snapshot_state(cwd: Path, url: str) -> dict[str, object]:
         }
 
 
-def _paused_snapshot_state(cwd: Path, snapshot_id: str) -> dict[str, object]:
+def _paused_snapshot_state(cwd: Path, snapshot_id: str) -> dict[str, Any]:
     with use_archivebox_db(cwd):
         snapshot = Snapshot.objects.select_related("crawl").get(id=snapshot_id)
         succeeded_results = ArchiveResult.objects.filter(snapshot=snapshot, status=ArchiveResult.StatusChoices.SUCCEEDED).count()
@@ -308,6 +309,7 @@ def test_snapshot_pause_resume_api_leaves_archiveresult_facts_unchanged(
             },
             expected_exit_codes=(1,),
         )
+        assert failed_result is not None
         assert failed_result.status == ArchiveResult.StatusChoices.FAILED
         assert failed_result.output_str == "git fetch failed (exit=128): fatal: transport 'https' not allowed"
         install_result = run_archivebox_cmd(["install", "wget"], cwd=tmp_path, timeout=600)
@@ -381,6 +383,7 @@ def test_snapshot_pause_resume_api_leaves_archiveresult_facts_unchanged(
                 "wget": (ArchiveResult.StatusChoices.STARTED, None),
             }
 
+            assert succeeded_result is not None
             finished_rows = {
                 row.plugin: (row.status, row.retry_at, row.output_size)
                 for row in ArchiveResult.objects.filter(id__in=[succeeded_result.id, failed_result.id])
@@ -471,6 +474,7 @@ def test_targeted_extract_retries_one_failed_archiveresult_through_normal_snapsh
             env={"WGET_WARC_ENABLED": "False"},
             expected_exit_codes=(1,),
         )
+        assert wget_result is not None
         assert wget_result.status == ArchiveResult.StatusChoices.FAILED
         assert "wget failed (exit=4)" in wget_result.output_str
         Snapshot.objects.filter(pk=snapshot.pk).update(url=recursive_test_site["root_url"])
@@ -505,6 +509,7 @@ def test_targeted_extract_retries_one_failed_archiveresult_through_normal_snapsh
         assert snapshot.retry_at == RETRY_AT_MAX
         assert ArchiveResult.objects.get(id=wget_result.id).status == ArchiveResult.StatusChoices.FAILED
         assert ArchiveResult.objects.get(id=unrelated_result.id).status == ArchiveResult.StatusChoices.QUEUED
+        assert finished_result is not None
         finished_row = ArchiveResult.objects.get(id=finished_result.id)
         finished_output_path = Path(snapshot.output_dir) / finished_row.plugin / next(iter(finished_row.output_files))
         assert finished_output_path.is_file()
@@ -516,6 +521,7 @@ def test_targeted_extract_retries_one_failed_archiveresult_through_normal_snapsh
         WGET_WARC_ENABLED="False",
         URL_ALLOWLIST=r"127\.0\.0\.1[:/].*",
     )
+    assert wget_result is not None
     extract = run_archivebox_cmd(
         ["extract", str(wget_result.id)],
         cwd=tmp_path,
@@ -539,6 +545,7 @@ def test_targeted_extract_retries_one_failed_archiveresult_through_normal_snapsh
         assert unrelated.status == ArchiveResult.StatusChoices.QUEUED
         assert unrelated.retry_at is None
 
+        assert finished_result is not None
         finished = ArchiveResult.objects.get(id=finished_result.id)
         assert finished.status == ArchiveResult.StatusChoices.SUCCEEDED
         assert finished.retry_at is None

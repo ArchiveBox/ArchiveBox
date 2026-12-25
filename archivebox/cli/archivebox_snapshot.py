@@ -30,6 +30,7 @@ Examples:
 __package__ = "archivebox.cli"
 __command__ = "archivebox snapshot"
 
+from typing import cast
 import sys
 import json
 from pathlib import Path
@@ -361,22 +362,15 @@ def list_snapshots(
         return 0
 
     count = 0
-    if as_json:
-        queryset = queryset.select_related("folder", "crawl__created_by", "crawl__persona").prefetch_related("tags")
-        output = queryset.to_json(with_headers=with_headers)
-        sys.stdout.write(output)
-        if output and not output.endswith("\n"):
-            sys.stdout.write("\n")
-        rprint(f"[dim]Listed {queryset.count()} snapshots[/dim]", file=sys.stderr)
-        return 0
+    if as_json or as_html:
+        from archivebox.core.models import SnapshotQuerySet
 
-    if as_html:
-        queryset = queryset.select_related("folder", "crawl__created_by", "crawl__persona").prefetch_related("tags")
-        output = queryset.to_html(with_headers=with_headers)
-        sys.stdout.write(output)
-        if output and not output.endswith("\n"):
+        rows = cast(SnapshotQuerySet, queryset.select_related("folder", "crawl__created_by", "crawl__persona").prefetch_related("tags"))
+        rendered = rows.to_json(with_headers=with_headers) if as_json else rows.to_html(with_headers=with_headers)
+        sys.stdout.write(rendered)
+        if rendered and not rendered.endswith("\n"):
             sys.stdout.write("\n")
-        rprint(f"[dim]Listed {queryset.count()} snapshots[/dim]", file=sys.stderr)
+        rprint(f"[dim]Listed {rows.count()} snapshots[/dim]", file=sys.stderr)
         return 0
 
     if csv:

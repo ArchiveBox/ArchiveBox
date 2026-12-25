@@ -551,9 +551,12 @@ def download_url(url: str, timeout: int | None = None, config: "ArchiveBoxBaseCo
             "CHROME_ARGS_EXTRA",
         },
     )
+    if agent := resolve_user_agent(browser_identity_config):
+        session.headers["User-Agent"] = agent
+    else:
+        session.headers.pop("User-Agent", None)
     response = session.get(
         url,
-        headers={"User-Agent": resolve_user_agent(browser_identity_config) or None},
         verify=config.CHECK_SSL_VALIDITY,
         timeout=timeout,
     )
@@ -606,7 +609,7 @@ class ExtendedEncoder(pyjson.JSONEncoder):
         cls_name = o.__class__.__name__
 
         if isinstance(o, tuple) and "_asdict" in vars(type(o)):
-            return o._asdict()
+            return getattr(o, "_asdict")()
 
         elif isinstance(o, bytes):
             return o.decode()

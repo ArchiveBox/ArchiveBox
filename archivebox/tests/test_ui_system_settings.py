@@ -1,3 +1,4 @@
+from archivebox.tests import require
 import json
 import os
 import sqlite3
@@ -83,7 +84,7 @@ print(json.dumps({'timeout': baseline.WGET_TIMEOUT, 'machine_id': str(machine.pk
 
     initial_machine = stored_config("system")
     initial_persona = stored_config("persona")
-    output = Path(os.environ.get("ARCHIVEBOX_UI_SCREENSHOT_DIR", root / "screenshots"))
+    output = Path(os.environ.get("ARCHIVEBOX_UI_SCREENSHOT_DIR", str(root / "screenshots")))
     output.mkdir(parents=True, exist_ok=True)
     server = start_archivebox_server(root, port=port, env=env, log_name="settings-server.log")
     try:
@@ -128,6 +129,8 @@ print(json.dumps({'timeout': baseline.WGET_TIMEOUT, 'machine_id': str(machine.pk
                         sidebar = page.locator(".plugin-settings-sidebar").bounding_box()
                         panel_bounds = page.locator("#plugin-settings").bounding_box()
                         sticky_top = page.locator(".plugin-settings-sidebar").evaluate("el => parseFloat(getComputedStyle(el).top)")
+                        assert panel_bounds is not None
+                        assert sidebar is not None
                         expected_top = max(
                             panel_bounds["y"] + 1,
                             min(sticky_top, panel_bounds["y"] + panel_bounds["height"] - sidebar["height"] - 1),
@@ -332,7 +335,7 @@ print(json.dumps({'timeout': baseline.WGET_TIMEOUT, 'machine_id': str(machine.pk
                 lambda request: request.method == "POST" and request.url.endswith(f"/admin/machine/machine/{machine_id}/change/"),
             ) as submission:
                 page.locator('button[name="_continue"]').click()
-            assert "settings_editor=1" in submission.value.post_data
+            assert "settings_editor=1" in require(submission.value.post_data)
             expect(page.locator(".success")).to_be_visible()
             assert stored_config("system") == final_config
             network.detach()

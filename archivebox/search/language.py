@@ -1,5 +1,6 @@
 """Snapshot search expressions shared by web, API, CLI and Smart Folders."""
 
+from typing import Any, cast
 import json
 import logging
 import re
@@ -124,7 +125,10 @@ def parse(source):
             except ValueError as error:
                 raise ValueError(f"Invalid quoted text at {start}") from error
         else:
-            end = TOKEN.match(source, start).end()
+            match = TOKEN.match(source, start)
+            if match is None:
+                raise ValueError(f"Invalid token at {start}")
+            end = match.end()
         token = source[start:end]
         if not token.isspace():
             tokens.append((token, start, end))
@@ -155,7 +159,7 @@ def parse(source):
         if not sep or word.lower().startswith(("https://", "http://")):
             return Term("word", word)
         field = field.lower()
-        field = ALIASES.get(field, field)
+        field = ALIASES.get(field) or field
         if (
             field != "deep"
             and field not in OPERATORS
@@ -196,8 +200,8 @@ def parse(source):
                 decoded,
                 tuple(values) if any("," in part for part in values) else (),
             )
-        if not value and peek() and peek().startswith('"') and tokens[i][1] == tokens[i - 1][2]:
-            value = json.loads(peek())
+        if not value and (quoted := peek()) and quoted.startswith('"') and tokens[i][1] == tokens[i - 1][2]:
+            value = json.loads(quoted)
             if field == "deep":
                 field = "literal"
             i += 1
@@ -309,11 +313,11 @@ def sql_predicate_cost(predicate):
                 count(child)
         elif isinstance(expr, tuple) and len(expr) == 2 and isinstance(expr[0], str):
             count(expr[1])
-        elif hasattr(expr, "get_cost_expressions"):
-            for child in expr.get_cost_expressions():
+        elif get_cost := getattr(expr, "get_cost_expressions", None):
+            for child in get_cost():
                 count(child)
-        elif hasattr(expr, "get_source_expressions"):
-            for child in expr.get_source_expressions():
+        elif get_sources := getattr(expr, "get_source_expressions", None):
+            for child in get_sources():
                 count(child)
 
     count(predicate)
@@ -448,9 +452,10 @@ def literal_pattern(value):
 
 
 class InsensitiveLiteral(Func):
-    output_field = BooleanField()
+    def __init__(self, *expressions, **extra):
+        super().__init__(*expressions, output_field=BooleanField(), **extra)
 
-    def as_sql(self, compiler, connection, **extra_context):
+    def as_sql(self, compiler, connection, function=None, template=None, arg_joiner=None, **extra_context):
         text, needle = self.get_source_expressions()
         return compiler.compile(IRegex(text, Value(re.escape(needle.value))))
 
@@ -482,7 +487,9 @@ def domain_substring(value, db):
     from archivebox.core.domain_grouping import domain_authority_from_key
     from archivebox.misc.util import equivalent_urls
 
-    hosts = Snapshot.objects.using(db)
+    from archivebox.core.models import SnapshotQuerySet
+
+    hosts = cast(SnapshotQuerySet, Snapshot.objects.using(db))
     keys = hosts.none()
     point = Q(pk__in=[])
     matching = Q(pk__in=[])
@@ -588,7 +595,6 @@ def json_substring_guard(column, params, needles, *, match_case, keys_only=False
 class ConfigContains(Func):
     """Django can address a known JSON path; here we need every scalar value."""
 
-    output_field = BooleanField()
     arity = 2
     # Recursive scalar traversal cannot use an ordinary fixed-path lookup.
     # Costs are (JSON iterations, related queries, additional expression work).
@@ -597,9 +603,9 @@ class ConfigContains(Func):
     def __init__(self, field, needle):
         self.needle = needle
         self.match_case = has_uppercase(needle)
-        super().__init__(field, Value(re.escape(needle)))
+        super().__init__(field, Value(re.escape(needle)), output_field=BooleanField())
 
-    def as_sql(self, compiler, connection, **extra_context):
+    def as_sql(self, compiler, connection, function=None, template=None, arg_joiner=None, **extra_context):
         # Let Django qualify the column and bind the needle even inside a joined
         # or aliased subquery. Only the set-returning JSON primitive is vendor SQL.
         column, lhs_params = compiler.compile(self.source_expressions[0])
@@ -710,13 +716,13 @@ class MatchingOutputFiles(Func):
 
     sql_cost = (1, 0, 0)
 
-    def __init__(self, filetype, *, exists=False):
+    def __init__(self, filetype: str, *, exists=False):
         self.filetype = filetype
         self.exists = exists
         expressions = [audio_source()] if filetype in ("music", "podcast") else []
         super().__init__("output_files", *expressions, output_field=BooleanField() if exists else JSONField())
 
-    def as_sql(self, compiler, connection, **extra_context):
+    def as_sql(self, compiler, connection, function=None, template=None, arg_joiner=None, **extra_context) -> tuple[str, tuple[Any, ...]]:
         column, params = compiler.compile(self.source_expressions[0])
         # A response manifest can have thousands of paths. Stop at the first
         # match for search and transfer just the requested files for rendering.
@@ -772,16 +778,15 @@ class MatchingOutputFiles(Func):
 class OutputPathExists(Func):
     """Apply a text predicate to recorded paths, which are JSON keys, never metadata values."""
 
-    output_field = BooleanField()
     # Enumerating JSON keys has the same scheduling cost as enumerating values.
     sql_cost = (1, 0, 0)
 
     def __init__(self, field, predicate, *, needles=(), match_case=False):
         self.needles = needles
         self.match_case = match_case
-        super().__init__(field, predicate)
+        super().__init__(field, predicate, output_field=BooleanField())
 
-    def as_sql(self, compiler, connection, **extra_context):
+    def as_sql(self, compiler, connection, function=None, template=None, arg_joiner=None, **extra_context):
         column, params = compiler.compile(self.source_expressions[0])
         predicate, values = compiler.compile(self.source_expressions[1])
         if connection.vendor == "postgresql":
@@ -814,11 +819,10 @@ def matching_tag_assignments(value, *, match_case=None):
 class _CandidateRowPredicate(Func):
     """Use an equivalent point lookup when the paginator has already chosen snapshot IDs."""
 
-    output_field = BooleanField()
     arity = 2
 
     def __init__(self, indexed, point, *, candidates=None):
-        super().__init__(indexed, point)
+        super().__init__(indexed, point, output_field=BooleanField())
         self.candidates = candidates
 
     def get_cost_expressions(self):
@@ -826,7 +830,7 @@ class _CandidateRowPredicate(Func):
         # planning costs the indexed form; bounded verification uses the other.
         return self.source_expressions[:1]
 
-    def as_sql(self, compiler, connection, **extra_context):
+    def as_sql(self, compiler, connection, function=None, template=None, arg_joiner=None, **extra_context):
         indexed, point = self.source_expressions
         return compiler.compile(point if getattr(compiler.query, "_archivebox_candidate_row", False) else indexed)
 
@@ -999,9 +1003,9 @@ def sql_leaf(term, db, *, rules=None, stack=(), public=False):
             # lack the fragment altogether. Keep Unicode paths eligible for the
             # final comparison because LIKE only folds ASCII case. Non-ASCII
             # needles can also match ASCII paths, so they bypass this prefilter.
-            possible = reduce(or_, (Q(IContains(path, part)) for part in extensions))
+            path_hint = reduce(or_, (Q(IContains(path, part)) for part in extensions))
             unicode_path = Q(GreaterThan(Length(Cast(path, BinaryField())), Length(path)))
-            keys = (possible | unicode_path) & keys
+            keys = (path_hint | unicode_path) & keys
         return grouped | Q(Exists(results.filter(OutputPathExists("output_files", keys, needles=extensions, match_case=match_case))))
     if f == "meta":
         fields = (
@@ -1038,7 +1042,7 @@ def sql_leaf(term, db, *, rules=None, stack=(), public=False):
             def possible(name):
                 field = Snapshot._meta.pk if name == "pk" else Snapshot._meta.get_field(name)
                 if field.is_relation:
-                    field = field.target_field
+                    field = getattr(field, "target_field")
                 if isinstance(field, DateTimeField):
                     return not re.search("[a-su-yA-SU-Y]", v)
                 return not isinstance(field, (IntegerField, UUIDField))

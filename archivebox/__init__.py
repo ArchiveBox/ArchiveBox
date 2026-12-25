@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, cast
 
 if TYPE_CHECKING:
+    from . import config as config
     from .config.constants import CONSTANTS as CONSTANTS
     from .config.paths import DATA_DIR as DATA_DIR
     from .config.version import VERSION as VERSION

@@ -1,3 +1,4 @@
+from archivebox.tests import require
 import os
 import json
 import sqlite3
@@ -80,7 +81,7 @@ def test_machine_admin_uses_shared_settings_and_preserves_custom_config(live_ser
         page.get_by_role("tab", name="Server", exact=True).click()
         assert page.locator(".plugin-settings-content").evaluate("el => el.scrollHeight <= el.clientHeight + 1")
         page.evaluate("window.scrollTo(0, 0)")
-        output = Path(os.environ.get("ARCHIVEBOX_UI_SCREENSHOT_DIR", tmp_path))
+        output = Path(require(os.environ.get("ARCHIVEBOX_UI_SCREENSHOT_DIR", tmp_path)))
         output.mkdir(parents=True, exist_ok=True)
         page.screenshot(path=str(output / "machine-admin-settings.png"), full_page=True)
         # Setup review edits the switch during DOMContentLoaded, before the
@@ -124,6 +125,8 @@ def test_machine_and_persona_save_at_both_right_edges(live_server, admin_user, b
                     assert button.evaluate("input => input.form.id") == f"{model_name}_form"
                     parent = page.locator(container).bounding_box()
                     control = button.bounding_box()
+                    assert control is not None
+                    assert parent is not None
                     assert 0 <= parent["x"] + parent["width"] - control["x"] - control["width"] < 16
                 if model_name == "persona":
                     search = page.get_by_role("searchbox", name="Search plugin settings")
@@ -135,7 +138,7 @@ def test_machine_and_persona_save_at_both_right_edges(live_server, admin_user, b
                     toggle.click()
                     bottom.scroll_into_view_if_needed()
                     expect(top).to_be_in_viewport(ratio=1)
-                    assert top.bounding_box()["y"] < 160
+                    assert require(top.bounding_box())["y"] < 160
                     toggle.click()
                     bottom.scroll_into_view_if_needed()
                     expect(top).not_to_be_in_viewport()

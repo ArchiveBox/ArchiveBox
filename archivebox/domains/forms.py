@@ -1,3 +1,5 @@
+from typing import cast
+from django.forms import ModelChoiceField
 import ipaddress
 import re
 from math import ceil
@@ -69,7 +71,7 @@ class DomainCrawlForm(forms.Form):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         personas = Persona.objects.order_by("name")
-        self.fields["persona"].queryset = personas if self.is_bound else personas.only("id", "name")
+        cast(ModelChoiceField, self.fields["persona"]).queryset = personas if self.is_bound else personas.only("id", "name")
 
     def clean_url(self):
         value = self.cleaned_data["url"]
@@ -96,7 +98,8 @@ class DomainCrawlForm(forms.Form):
         return value
 
     def clean(self):
-        data = super().clean()
+        super().clean()
+        data = self.cleaned_data
         if data.get("url") and data.get("include_subdomains"):
             try:
                 ipaddress.ip_address(urlsplit(data["url"]).hostname)
@@ -149,7 +152,7 @@ class DomainCrawlForm(forms.Form):
             # A deferred WAL snapshot cannot upgrade after a concurrent commit.
             # The normal domains POST owns this outer transaction; nested
             # callers retain their existing transaction and savepoint semantics.
-            connection.transaction_mode = "IMMEDIATE"
+            setattr(connection, "transaction_mode", "IMMEDIATE")
         try:
             with transaction.atomic(using=alias):
                 crawl = Crawl.objects.using(alias).create(
@@ -172,4 +175,4 @@ class DomainCrawlForm(forms.Form):
                 return crawl
         finally:
             if connection.vendor == "sqlite":
-                connection.transaction_mode = previous_mode
+                setattr(connection, "transaction_mode", previous_mode)

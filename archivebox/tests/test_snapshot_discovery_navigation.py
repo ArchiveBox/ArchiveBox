@@ -67,6 +67,7 @@ def test_discovered_cards_and_browse_all_files(snapshot, live_server, browser_ru
             expect(files.get_by_role("link", name="content.html", exact=True)).to_be_visible()
             if target == "card":
                 bounds = files_card.bounding_box()
+                assert bounds is not None
                 files_card.click(position={"x": bounds["width"] - 8, "y": bounds["height"] - 8})
             else:
                 files_card.get_by_role("link", name="📁 Browse all files", exact=True).click()

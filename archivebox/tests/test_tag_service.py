@@ -65,6 +65,7 @@ def test_shipped_hook_stdout_tags_reach_snapshot(tmp_path):
     (root / "staticfile").mkdir(parents=True, exist_ok=True)
     (root / "staticfile/stdin.txt").write_text(json.dumps({"url": "https://news.ycombinator.com/", "tags": ["Native hook tag"]}) + "\n")
     plugin = get_plugin_catalog().get("parse_jsonl_urls")
+    assert plugin is not None
     hook = plugin.filter_hooks("Snapshot")[0]
     bus = create_bus(name="test_native_tag_stdout")
     TagService(bus)

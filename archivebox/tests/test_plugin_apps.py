@@ -64,5 +64,5 @@ def test_removed_apps_are_not_installed_or_routed(admin_client, app, route):
 
 
 def test_installed_storage_app_owns_admin_route(admin_client):
-    assert resolve("/admin/storage/").func.func.__module__.startswith("abx_plugins.plugins.storage.")
+    assert getattr(resolve("/admin/storage/").func, "func").__module__.startswith("abx_plugins.plugins.storage.")
     assert admin_client.get("/admin/storage/", HTTP_HOST=ADMIN_TEST_HOST).status_code == 200

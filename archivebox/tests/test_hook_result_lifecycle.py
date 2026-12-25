@@ -68,6 +68,7 @@ def test_cancelled_hook_preserves_result_and_partial_files_until_rerun(snapshot,
         lib_dir=cached_abxpkg_lib_dir,
     )
     assert retry_process.id != process.id
+    assert retry_result is not None
     assert retry_result.id == result.id
     assert retry_result.status == "succeeded"
     assert ArchiveResult.objects.filter(snapshot=snapshot, plugin="wget").count() == 1
@@ -83,6 +84,7 @@ def test_stopped_hook_reconciles_its_earlier_success(initialized_archive, stop_m
     output = initialized_archive / "crash-check.log"
     cli = None
     with output.open("w") as log:
+        result = None
         try:
             cli = run_archivebox_cmd(
                 ["add", "--plugins=chrome", "https://example.com"],
@@ -147,6 +149,7 @@ def test_stopped_hook_reconciles_its_earlier_success(initialized_archive, stop_m
                 if result.status == "failed" and result.process.exit_code == -signal.SIGKILL:
                     break
                 time.sleep(0.1)
+            assert result is not None
             assert result.status == "failed", output.read_text()
             assert result.process.exit_code == -signal.SIGKILL
             assert result.notes

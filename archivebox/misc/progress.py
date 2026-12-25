@@ -201,7 +201,8 @@ class DatabaseProgress(MigrationProgress):
     postgres_sample = None
     read = None
     migration = ""
-    step = steps_total = plan_started = 0
+    step = steps_total = 0
+    plan_started = 0.0
 
     def status(self):
         label, percent, text = super().status()
@@ -372,6 +373,7 @@ class DatabaseProgress(MigrationProgress):
 
         with ExitStack() as stack:
             self.estimates = approximate_row_counts(connection)
+            raw = None
             with suppress(Exception):
                 raw = connection.connection
                 lock_file = getattr(connection, "_migration_file", None)
@@ -386,7 +388,7 @@ class DatabaseProgress(MigrationProgress):
             try:
                 yield
             finally:
-                if connection.vendor == "sqlite":
+                if raw is not None and connection.vendor == "sqlite":
                     with suppress(Exception):
                         raw.set_progress_handler(None, 0)
 

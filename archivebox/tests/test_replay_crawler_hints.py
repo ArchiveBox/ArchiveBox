@@ -1,5 +1,6 @@
 """Crawler hints cover generated replay views without disabling downloads."""
 
+from archivebox.tests import profile_stats
 import io
 import zipfile
 from urllib.parse import urlsplit
@@ -177,7 +178,6 @@ def test_real_replay_crawler_hints_preserve_raw_outputs_and_zip_downloads(snapsh
 @pytest.mark.django_db
 def test_crawlers_are_refused_before_database_or_replay_work(client, user_agent):
     import cProfile
-    import pstats
     from django.db import connection
     from django.test.utils import CaptureQueriesContext
 
@@ -190,7 +190,7 @@ def test_crawlers_are_refused_before_database_or_replay_work(client, user_agent)
     assert response["Cache-Control"] == "private, no-store"
     assert "User-Agent" in response["Vary"]
     assert len(queries) == 0, [query["sql"] for query in queries]
-    calls = {name for (_filename, _line, name) in pstats.Stats(profile).stats}
+    calls = {name for (_filename, _line, name) in profile_stats(profile)}
     assert calls.isdisjoint({"_build_snapshot_replay_response", "_resolve_archive_path", "resolve", "_iter_visible_files"}), calls
 
 
@@ -258,7 +258,6 @@ def test_crawler_html_is_exact_saved_bytes_without_manifest_or_rewrite_work(
     crawler_agent,
 ):
     import cProfile
-    import pstats
     from django.db import connection
     from django.test.utils import CaptureQueriesContext
 
@@ -282,7 +281,7 @@ def test_crawler_html_is_exact_saved_bytes_without_manifest_or_rewrite_work(
     assert "User-Agent" in response["Vary"]
     assert response["X-Robots-Tag"] == "noindex, follow"
     assert not any('"core_archiveresult"' in query["sql"] for query in queries), [query["sql"] for query in queries]
-    calls = {name for (_filename, _line, name) in pstats.Stats(profile).stats}
+    calls = {name for (_filename, _line, name) in profile_stats(profile)}
     assert calls.isdisjoint(
         {
             "_resolve_archiveresult_relpath",
@@ -321,7 +320,7 @@ def test_crawler_html_is_exact_saved_bytes_without_manifest_or_rewrite_work(
     with missing_profile:
         missing = client.get(f"/{plugin}/{filename}", HTTP_HOST=host, HTTP_USER_AGENT=crawler_agent)
     assert missing.status_code == 404
-    missing_calls = {name for (_filename, _line, name) in pstats.Stats(missing_profile).stats}
+    missing_calls = {name for (_filename, _line, name) in profile_stats(missing_profile)}
     assert "iterdir" not in missing_calls, missing_calls
     output.write_bytes(content)
 

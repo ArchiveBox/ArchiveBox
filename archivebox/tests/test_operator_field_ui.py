@@ -3,6 +3,7 @@
 # them together can starve the server while the browser waits for progress.
 """Exercise the actual mobile editor, including remounts after a streamed search."""
 
+from archivebox.tests import user_manager, require
 import re
 from urllib.parse import urlsplit
 
@@ -235,7 +236,7 @@ def test_standalone_mobile_search_submits_from_keyboard(live_server, crawl, brow
         url = f"http://web.archivebox.localhost:{port}/public/search-field/"
         desktop = browser.new_page()
         desktop.goto(url)
-        assert "archiveresult" not in desktop.locator(".abx-search-field").get_attribute("data-lookups")
+        assert "archiveresult" not in require(desktop.locator(".abx-search-field").get_attribute("data-lookups"))
         expect(desktop.get_by_role("button", name="Search", exact=True)).to_be_visible()
         assert desktop.evaluate("typeof window.archiveBoxFocusSearch") == "undefined"
         for width in (320, 430, 844):
@@ -449,7 +450,7 @@ def test_editor_searches_only_within_active_view(live_server, admin_user, crawl,
         assert streams[1:] == ["title:Match", query]
         with page.expect_event("requestfailed", predicate=lambda req: req == automatic.value, timeout=5000):
             editor.press("Enter")
-        assert "ABORTED" in automatic.value.failure
+        assert "ABORTED" in require(automatic.value.failure)
         network.detach()
         expect(rows).to_have_count(len(expected) - 1)
         expect(rows.filter(has_text="Match")).to_have_count(1)
@@ -489,14 +490,14 @@ def test_progress_stays_visible_until_late_file_hit(archivebox_daemon_server, br
     from archivebox.core.models import ArchiveResult, Snapshot
     from archivebox.tests.test_orm_helpers import use_archivebox_db
     from archivebox.crawls.models import Crawl
-    from django.contrib.auth import get_user_model
 
     server = archivebox_daemon_server(SEARCH_BACKEND_ENGINE="sqlite", PUBLIC_INDEX="true", BASE_URL="http://archivebox.localhost")
     server.wait_for_workers(("worker_uvicorn",))
     port = server.port
     with use_archivebox_db(server.data_dir):
-        owner = get_user_model().objects.create_superuser(username="stream-reader", password="testpassword")
+        owner = user_manager().create_superuser(username="stream-reader", password="testpassword")
         crawl = Crawl.objects.create(urls="https://www.jonashietala.se", created_by=owner, status="sealed", retry_at=None)
+        snap = None
         for i in range(15):
             snap = Snapshot.objects.create(
                 id=UUID(int=i + 1),
@@ -522,6 +523,7 @@ def test_progress_stays_visible_until_late_file_hit(archivebox_daemon_server, br
         # article arrives in a later read window, after the first SQL result.
         from archivebox.tests.test_search import index_text
 
+        assert snap is not None
         index_text(snap, "details " * 650_000 + " sunrise", server.data_dir)
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
@@ -598,6 +600,8 @@ def test_progress_stays_visible_until_late_file_hit(archivebox_daemon_server, br
             return removed;
         }""")
         original = preview.element_handle()
+        browsing_context = None
+        image_state = None
         if view == "public":
             browsing_context = original.evaluate_handle("el => el.contentWindow")
         else:
@@ -613,8 +617,10 @@ def test_progress_stays_visible_until_late_file_hit(archivebox_daemon_server, br
         expect(rows).to_have_count(2)
         assert original.evaluate("el => el.isConnected")
         if view == "public":
+            assert browsing_context is not None
             assert original.evaluate("(el, previous) => el.contentWindow === previous", browsing_context)
         else:
+            assert image_state is not None
             assert original.evaluate("image => [image.currentSrc, image.naturalWidth, image.naturalHeight]") == image_state
             assert original.evaluate("image => image.complete")
         assert first_row.evaluate("row => row.isConnected && row === row.parentElement.firstElementChild")

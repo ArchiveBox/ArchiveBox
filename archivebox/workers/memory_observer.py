@@ -27,8 +27,8 @@ _FRAME_GROUPS = (
 
 def thread_activity() -> tuple[dict[str, int], dict[str, int]]:
     """Count active code families, NOT owners of RSS. Never inspect locals."""
-    counts = dict.fromkeys(("replay", "search", "export", "render", "database", "view", "plugin", "other", "unobserved"), 0)
-    outer = dict.fromkeys(
+    counts: dict[str, int] = dict.fromkeys(("replay", "search", "export", "render", "database", "view", "plugin", "other", "unobserved"), 0)
+    outer: dict[str, int] = dict.fromkeys(
         ("original_replay", "snapshot_replay", "static", "admin", "search", "opencode", "other", "unobserved", "depth_limited"),
         0,
     )

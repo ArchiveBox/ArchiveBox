@@ -1,3 +1,5 @@
+from typing import cast
+from django.forms import ChoiceField
 from functools import wraps
 from contextvars import copy_context
 from heapq import nlargest, nsmallest
@@ -345,7 +347,7 @@ def index(request):
             },
         )
     action_form = ActionForm(initial={"select_across": False})
-    action_form.fields["action"].choices = [
+    cast(ChoiceField, action_form.fields["action"]).choices = [
         ("", "---------"),
         ("resnapshot_snapshot", "Re-Snapshot"),
         ("update_snapshots", "Retry failed"),

@@ -1,5 +1,6 @@
 """Exercise browser importer connection ownership through real command runs."""
 
+from archivebox.tests import user_manager
 import fcntl
 import json
 import time
@@ -22,8 +23,6 @@ def test_browser_importer_preserves_connection_ownership_on_cancel(initialized_a
         install = run_archivebox_cmd(["install", "importers_browser"], cwd=initialized_archive, timeout=1200)
     assert install.returncode == 0, install.stderr or install.stdout
 
-    from django.contrib.auth import get_user_model
-
     from archivebox.importers.models import ImporterRun, ImporterSource
     from archivebox.importers.service import enqueue, pause
     from archivebox.personas.models import Persona
@@ -34,7 +33,7 @@ def test_browser_importer_preserves_connection_ownership_on_cancel(initialized_a
     assert command.path.name == "importer.py"
     assert get_plugin_catalog().command("importers_browser", "import_archivebox") is None
     with use_archivebox_db(initialized_archive):
-        user = get_user_model().objects.create_user(username="importer-reader")
+        user = user_manager().create_user(username="importer-reader")
         persona = Persona.get_or_create_named("Importer command acceptance")
         existing = None
         owner = None
@@ -58,10 +57,12 @@ def test_browser_importer_preserves_connection_ownership_on_cancel(initialized_a
             settings={"IMPORTERS_BROWSER_ACCOUNT": "", "IMPORTERS_BROWSER_URL": ""},
         )
         run = enqueue(source, ImporterRun.Action.CHECK)
+        if connection == "cdp":
+            assert endpoint is not None
         process = run_archivebox_cmd(
             ["shell", "-c", "from archivebox.importers.service import run_next_importer; assert run_next_importer()"],
             cwd=initialized_archive,
-            env={"BU_CDP_URL": endpoint} if connection == "cdp" else {},
+            env={"BU_CDP_URL": endpoint} if connection == "cdp" and endpoint is not None else {},
             wait=False,
         )
         try:

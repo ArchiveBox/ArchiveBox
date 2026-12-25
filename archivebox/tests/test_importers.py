@@ -1,5 +1,6 @@
 """Import UI and real standalone connectors against a real static HTTP server."""
 
+from archivebox.tests import user_manager
 import json
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -44,7 +45,6 @@ def test_import_catalog_is_rendered_from_real_plugins(admin_client):
 
 @pytest.mark.parametrize("scenario", ["failure", "selected-source", "drain"])
 def test_importer_cli_reports_outcomes_and_preserves_source_scope(initialized_archive, import_site, scenario):
-    from django.contrib.auth import get_user_model
     from django.test import Client
 
     from archivebox.crawls.models import Crawl
@@ -54,7 +54,7 @@ def test_importer_cli_reports_outcomes_and_preserves_source_scope(initialized_ar
 
     _, url = import_site
     with use_archivebox_db(initialized_archive):
-        user = get_user_model().objects.create_superuser(username="importer-cli", password="test-importer-cli")
+        user = user_manager().create_superuser(username="importer-cli", password="test-importer-cli")
         client = Client()
         client.force_login(user)
         for name, path in [("First feed", "missing.xml" if scenario != "selected-source" else "feed.xml"), ("Selected feed", "feed.xml")]:
@@ -131,7 +131,7 @@ def test_idle_importer_connection_lifetime():
         connection_created.disconnect(observe_worker)
     # File-backed SQLite returns its handle to the pool. The same handle
     # can be checked out again, so count Django opens instead of object IDs.
-    if connection.vendor == "sqlite" and not connection.is_in_memory_db():
+    if connection.vendor == "sqlite" and not getattr(connection, "is_in_memory_db")():
         assert polls[1] == polls[0] + 1
     else:
         assert polls[1] == polls[0]
@@ -466,7 +466,7 @@ def test_schedule_and_pause_use_one_durable_run(admin_client, import_site):
     admin_client.post(f"/admin/importers/{source.pk}/resume/", HTTP_HOST=ADMIN_TEST_HOST)
     source.refresh_from_db()
     assert source.enabled
-    assert source.next_run_at > timezone.now()
+    assert source.next_run_at is not None and source.next_run_at > timezone.now()
 
 
 def test_run_pages_escape_imported_content_and_export_provenance(admin_client, import_site):
@@ -498,10 +498,9 @@ def test_run_pages_escape_imported_content_and_export_provenance(admin_client, i
 
 
 def test_staff_cannot_access_importers_and_mutations_require_csrf(admin_user):
-    from django.contrib.auth import get_user_model
     from django.test import Client
 
-    staff = get_user_model().objects.create_user("importer-staff", is_staff=True, password="testpassword")
+    staff = user_manager().create_user("importer-staff", is_staff=True, password="testpassword")
     client = Client(enforce_csrf_checks=True)
     client.force_login(staff)
     assert client.get("/admin/importers/", HTTP_HOST=ADMIN_TEST_HOST).status_code == 403

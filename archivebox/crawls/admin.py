@@ -471,7 +471,8 @@ class CrawlAdminForm(PluginConfigFormMixin, forms.ModelForm):
         core["properties"] = {
             key: prop
             for key, prop in core["properties"].items()
-            if ArchiveBoxConfig.scope_for_key(key) in self.settings_scopes and key not in {"URL_ALLOWLIST", "URL_DENYLIST", "ONLY_NEW"}
+            if ArchiveBoxConfig.scope_for_key(key) in (self.settings_scopes or ())
+            and key not in {"URL_ALLOWLIST", "URL_DENYLIST", "ONLY_NEW"}
         }
         return schemas
 
@@ -495,7 +496,8 @@ class CrawlAdminForm(PluginConfigFormMixin, forms.ModelForm):
         return self.__dict__["plugin_groups"]
 
     def clean(self):
-        cleaned = super().clean()
+        super().clean()
+        cleaned = self.cleaned_data
         if "config" in cleaned and "settings_editor" in self.data:
             config = cleaned["config"] or {}
             if not isinstance(config, dict):

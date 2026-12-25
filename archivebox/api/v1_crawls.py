@@ -65,7 +65,7 @@ class CrawlSchema(Schema):
     def resolve_created_by_username(obj):
         user_model = get_user_model()
         user = user_model.objects.get(id=obj.created_by_id)
-        username = user.username
+        username = user.get_username()
         return username if isinstance(username, str) else str(user)
 
     @staticmethod
@@ -212,7 +212,7 @@ def crawl_file(request: HttpRequest, crawl_id: str, path: str):
         # advertised length so the client observes completion after cleanup.
         reader = RangedFileReader(file, stop=int(response["Content-Length"]))
         response.streaming_content = _stream_ranged_file_async(reader)
-        response._archivebox_fixed_length_file_stream = True
+        setattr(response, "_archivebox_fixed_length_file_stream", True)
     response["Cache-Control"] = "no-store, no-cache, max-age=0, must-revalidate"
     response["Pragma"] = "no-cache"
     response["Expires"] = "0"

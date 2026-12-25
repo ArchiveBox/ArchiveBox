@@ -1,5 +1,6 @@
 """Model-derived, parameterized snapshot predicates shared by folder views and exports."""
 
+from typing import cast
 from datetime import timedelta
 from decimal import Decimal, InvalidOperation
 from functools import cached_property, lru_cache
@@ -7,7 +8,7 @@ from functools import cached_property, lru_cache
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
-from django.db.models import Q, Exists, OuterRef, F, Value
+from django.db.models import Q, Exists, OuterRef, F, Value, Field
 from django.db.models.functions import Cast, Concat, MD5
 from django.utils import timezone
 
@@ -68,13 +69,16 @@ def field_spec(name, field):
     from archivebox.core.models import Snapshot
 
     model, labels = Snapshot, []
+    descriptor = field
     for part in name.split("__"):
+        if model is None:
+            raise ValueError(name)
         descriptor = model._meta.get_field(part)
-        if descriptor.is_relation:
+        if descriptor.is_relation and descriptor.related_model is not None:
             model = descriptor.related_model
             label = model._meta.verbose_name_plural if descriptor.one_to_many or descriptor.many_to_many else model._meta.verbose_name
         else:
-            label = descriptor.verbose_name
+            label = cast(Field, descriptor).verbose_name
         labels.append(str(label).capitalize())
     if isinstance(field, models.BooleanField):
         kind, lookups = "boolean", ["exact", "not_exact", "isnull", "present"]
@@ -95,7 +99,7 @@ def field_spec(name, field):
         "type": kind,
         "operators": lookups,
         "choices": list(field.flatchoices) if field.choices else [],
-        "related_model": descriptor.related_model._meta.label_lower if descriptor.is_relation else None,
+        "related_model": descriptor.related_model._meta.label_lower if descriptor.related_model is not None else None,
         "units": list(UNITS) if kind == "number" and ("bytes" in str(field.help_text).lower() or name.endswith("_size")) else [],
     }
 
@@ -421,7 +425,7 @@ class RuleQuery:
                 return result
             name, lookup, value = node.get("field"), node.get("lookup"), node.get("value")
             spec = self.specs.get(name)
-            if not spec or lookup not in spec["operators"]:
+            if not spec or not isinstance(lookup, str) or lookup not in spec["operators"]:
                 raise ValidationError("Choose a supported model field and comparison.")
             if name in PLUGIN_COUNTS:
                 if isinstance(value, str) and value in PLUGIN_COUNTS:
@@ -429,7 +433,10 @@ class RuleQuery:
                 else:
                     rhs = models.PositiveIntegerField().clean(value, None)
                 lhs = plugin_count(name)
-                return Q(lhs.get_lookup(lookup)(lhs, rhs))
+                comparison = lhs.get_lookup(lookup)
+                if comparison is None:
+                    raise ValidationError("Choose a supported comparison.")
+                return Q(comparison(lhs, rhs))
             negative = lookup in NEGATIVE_LOOKUPS
             lookup = NEGATIVE_LOOKUPS.get(lookup, lookup)
             if name == "folder":

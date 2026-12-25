@@ -1,5 +1,6 @@
 """Tag admin UI and API tests."""
 
+from archivebox.tests import require
 import pytest
 from django.urls import reverse
 
@@ -81,7 +82,10 @@ def test_tagged_snapshot_delete_confirmation_binds_tag_selection(admin_user, rf,
 
     path = reverse("admin:core_tag_changelist") + "?q=releasecandidate"
     snapshots = Snapshot.objects.filter(pk=snapshot.pk)
+    from archivebox.core.admin_snapshots import SnapshotAdmin
+
     model_admin = archivebox_admin._registry[Snapshot]
+    assert isinstance(model_admin, SnapshotAdmin)
     args = {"confirmation_action": "delete_tagged_snapshots", "confirmation_selected": ["123"], "confirmation_across": False}
     request = rf.post(path)
     request.user = admin_user
@@ -122,21 +126,26 @@ def test_tag_list_inline_create_and_native_actions_in_browser(live_server, admin
         expect(field).to_be_visible()
         search = page.get_by_role("textbox", name="Search", exact=True)
         left, right = field.bounding_box(), search.bounding_box()
+        assert left is not None
+        assert right is not None
         assert left["x"] + left["width"] < right["x"]
         assert abs(left["y"] + left["height"] / 2 - right["y"] - right["height"] / 2) <= 3
         page.set_viewport_size({"width": 390, "height": 844})
 
         def check_mobile_layout():
             # Both toolbar layouts keep the same inset, while the table scrolls edge to edge.
-            assert field.bounding_box()["x"] == 4
+            assert require(field.bounding_box())["x"] == 4
             search_box = page.locator(".search-input-wrap").bounding_box()
+            assert search_box is not None
             assert search_box["x"] == 4
             filters = page.locator("#changelist-toolbar-filter-toggle").bounding_box()
+            assert filters is not None
             assert filters["x"] + filters["width"] == 386
-            assert field.bounding_box()["height"] == search_box["height"] == filters["height"] == 44
+            assert require(field.bounding_box())["height"] == search_box["height"] == filters["height"] == 44
             assert filters["y"] == search_box["y"]
-            assert search_box["y"] - field.bounding_box()["y"] == 52
+            assert search_box["y"] - require(field.bounding_box())["y"] == 52
             table = page.locator(".results").bounding_box()
+            assert table is not None
             assert table["x"] == 0 and table["width"] == 390
 
         check_mobile_layout()
@@ -221,7 +230,7 @@ def test_tag_create_api_keeps_staff_permissions_and_csrf(django_user_model, admi
     session.logout()
     assert create("fixture anonymous", HTTP_X_CSRFTOKEN=csrf).status_code in {401, 403}
 
-    assert create("fixture legacy token", HTTP_X_ARCHIVEBOX_API_KEY=get_or_create_api_token(admin_user).token).json()["created"]
+    assert create("fixture legacy token", HTTP_X_ARCHIVEBOX_API_KEY=require(get_or_create_api_token(admin_user)).token).json()["created"]
     assert set(Tag.objects.filter(name__startswith="fixture").values_list("name", flat=True)) == {"fixture legacy token", "fixture scoped"}
 
 
@@ -307,7 +316,7 @@ def test_tag_delete_checks_csrf_permissions_and_redirect_target(django_user_mode
         HTTP_X_CSRFTOKEN=csrf,
     )
     assert response.status_code == 302
-    assert response.url == tags_url
+    assert response["Location"] == tags_url
     assert not Tag.objects.filter(pk=tag.pk).exists()
 
 

@@ -98,7 +98,7 @@ def CrawlerMiddleware(get_response):
 
     if iscoroutinefunction(get_response):
 
-        async def middleware(request):
+        async def async_middleware(request):
             response, vary = inspect(request)
             if response is None:
                 response = await get_response(request)
@@ -106,6 +106,8 @@ def CrawlerMiddleware(get_response):
             if vary:
                 patch_vary_headers(response, ("User-Agent",))
             return response
+
+        return async_middleware
 
     else:
 

@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING
 from .permissions import SudoPermission, IS_ROOT, ARCHIVEBOX_USER, ARCHIVEBOX_GROUP
 
 if TYPE_CHECKING:
-    from archivebox.config.common import ArchiveBoxConfig
+    from archivebox.config.common import ArchiveBoxBaseConfig
 
 #############################################################################################
 
@@ -254,7 +254,7 @@ def tmp_dir_socket_path_is_short_enough(dir_path: Path) -> bool:
     return len(f"file://{socket_file}") < MAX_TMP_SOCKET_URL_LENGTH
 
 
-def tmp_dir_candidates(config: "ArchiveBoxConfig") -> list[Path]:
+def tmp_dir_candidates(config: "ArchiveBoxBaseConfig") -> list[Path]:
     from archivebox.config.constants import CONSTANTS
 
     collection_id = get_collection_id()
@@ -286,7 +286,7 @@ def tmp_dir_candidates(config: "ArchiveBoxConfig") -> list[Path]:
     return unique_candidates
 
 
-def get_or_create_working_tmp_dir(autofix=True, quiet=True, config: "ArchiveBoxConfig | None" = None, **config_kwargs):
+def get_or_create_working_tmp_dir(autofix=True, quiet=True, config: "ArchiveBoxBaseConfig | None" = None, **config_kwargs):
     from archivebox.config.common import get_config
     from archivebox.misc.checks import check_tmp_dir
 
@@ -334,7 +334,7 @@ def get_abxpkg_env_root() -> Path:
     return Path(os.environ.get("ABXPKG_LIB_DIR") or get_config(include_machine=False).ABXPKG_LIB_DIR) / "env"
 
 
-def get_or_create_working_lib_dir(autofix=True, quiet=False, config: "ArchiveBoxConfig | None" = None, **config_kwargs):
+def get_or_create_working_lib_dir(autofix=True, quiet=False, config: "ArchiveBoxBaseConfig | None" = None, **config_kwargs):
     from archivebox.config.common import get_config
     from archivebox.misc.checks import check_lib_dir
 
@@ -357,7 +357,7 @@ def get_or_create_working_lib_dir(autofix=True, quiet=False, config: "ArchiveBox
         raise OSError(f"ArchiveBox is unable to open ABXPKG_LIB_DIR, tried {CANDIDATES}!")
 
 
-def _sql_index_location(config: "ArchiveBoxConfig") -> dict:
+def _sql_index_location(config: "ArchiveBoxBaseConfig") -> dict:
     from archivebox.misc.db import database_display_location, database_exists, is_postgres
 
     if is_postgres(config):
@@ -376,7 +376,7 @@ def _sql_index_location(config: "ArchiveBoxConfig") -> dict:
     }
 
 
-def get_data_locations(config: "ArchiveBoxConfig | None" = None, **config_kwargs):
+def get_data_locations(config: "ArchiveBoxBaseConfig | None" = None, **config_kwargs):
     from archivebox.config.constants import CONSTANTS
     from archivebox.config.common import get_config
     from archivebox.misc.logging import AttrDict
@@ -452,7 +452,7 @@ def get_data_locations(config: "ArchiveBoxConfig | None" = None, **config_kwargs
     )
 
 
-def get_code_locations(config: "ArchiveBoxConfig | None" = None, **config_kwargs):
+def get_code_locations(config: "ArchiveBoxBaseConfig | None" = None, **config_kwargs):
     from archivebox.config.constants import CONSTANTS
     from archivebox.config.common import get_config
     from archivebox.misc.logging import AttrDict

@@ -1,3 +1,6 @@
+from typing import cast
+from django.db.models import Field
+from archivebox.tests import require
 import pytest
 from django.core.exceptions import ValidationError
 from archivebox.core.models import Folder, Snapshot, Tag
@@ -347,7 +350,7 @@ def test_nested_binary_domain_and_status_rules(admin_user):
     )
     assert set(Snapshot.objects.filter(RuleQuery().compile(rule))) == set(included)
     status = next(field for field in RuleQuery.schema() if field["name"] == "status")
-    assert dict(status["choices"]) == dict(Snapshot._meta.get_field("status").flatchoices)
+    assert dict(status["choices"]) == dict(cast(Field, Snapshot._meta.get_field("status")).flatchoices)
 
 
 @pytest.mark.parametrize("sort", ["-created_at", "title", "-title", "?"])
@@ -666,6 +669,7 @@ def test_browser_smart_folder_preview_updates_without_saving(live_server, admin_
     with sync_playwright() as playwright:
         exe = os.environ.get("ARCHIVEBOX_REVIEW_BROWSER")
         runtime = request.getfixturevalue("browser_runtime") if not exe else None
+        assert runtime is not None
         browser = playwright.chromium.launch(
             executable_path=exe or str(runtime["chrome_binary"]),
             args=runtime["chrome_args"] if runtime else ["--disable-background-networking"],
@@ -686,9 +690,12 @@ def test_browser_smart_folder_preview_updates_without_saving(live_server, admin_
         expect(dialog.get_by_text("Advanced rules", exact=True)).to_be_visible()
         desktop = dialog.locator(".folder-rule-panel").bounding_box()
         desktop_preview = dialog.locator(".folder-match-panel").bounding_box()
+        assert desktop is not None
+        assert desktop_preview is not None
         assert desktop["x"] + desktop["width"] < desktop_preview["x"]
         option = dialog.get_by_label("Sort by", exact=True).bounding_box()
-        assert abs(dialog.get_by_label("Name", exact=True).bounding_box()["y"] - option["y"]) <= 1
+        assert option is not None
+        assert abs(require(dialog.get_by_label("Name", exact=True).bounding_box())["y"] - option["y"]) <= 1
 
         if output := os.environ.get("ARCHIVEBOX_REVIEW_SCREENSHOTS"):
             dialog.screenshot(path=Path(output) / "smart-folder-desktop.png")
@@ -696,6 +703,8 @@ def test_browser_smart_folder_preview_updates_without_saving(live_server, admin_
         expect(matches).to_have_count(3)
         mobile = dialog.locator(".folder-rule-panel").bounding_box()
         mobile_preview = dialog.locator(".folder-match-panel").bounding_box()
+        assert mobile is not None
+        assert mobile_preview is not None
         assert mobile["y"] + mobile["height"] < mobile_preview["y"]
         assert dialog.evaluate("(el) => el.scrollWidth <= el.clientWidth")
         assert dialog.locator(".folder-rule-layout").evaluate("(el) => el.scrollWidth <= el.clientWidth")

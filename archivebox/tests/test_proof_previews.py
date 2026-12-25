@@ -1,5 +1,6 @@
 """Proof viewers use installed templates and actual saved cryptographic evidence."""
 
+from archivebox.tests import require
 import json
 import os
 import shutil
@@ -167,6 +168,8 @@ def test_opentimestamps_preview_reads_raw_proof_generation(snapshot, client, liv
     plugins = Path(get_plugins_dir())
     shutil.copytree(PROOF_FIXTURE, snapshot.output_dir / "tlsnotary")
     code, record, stderr = run_plugin("hashes", snapshot.output_dir, HASHES_ENABLED="true")
+    assert record is not None
+    assert record is not None, stderr
     assert code == 0 and record["status"] == "succeeded", stderr
     binary = install_required_binary_from_config(plugins / "opentimestamps", "ots")
     code, record, stderr = run_plugin(
@@ -176,6 +179,7 @@ def test_opentimestamps_preview_reads_raw_proof_generation(snapshot, client, liv
         OPENTIMESTAMPS_ENABLED="true",
         OPENTIMESTAMPS_BINARY=str(binary.abspath),
     )
+    assert record is not None, stderr
     assert code == 0 and record["status"] == "succeeded", stderr
     snapshot.permissions = "public"
     snapshot.save(update_fields=["permissions"])
@@ -211,7 +215,7 @@ def test_opentimestamps_preview_reads_raw_proof_generation(snapshot, client, liv
         topology = page.locator("#proof-tree")
         assert "Hash submitted to OpenTimestamps" in topology.inner_text()
         inventory = topology.locator("#manifest-sha256")
-        assert inventory.get_attribute("href").endswith("#hashes")
+        assert require(inventory.get_attribute("href")).endswith("#hashes")
         assert topology.locator("details").count() == 0
         nonce = bytes.fromhex(page.locator("#submission-nonce").inner_text())
         assert len(nonce) == 16
@@ -226,7 +230,9 @@ def test_opentimestamps_preview_reads_raw_proof_generation(snapshot, client, liv
         page.screenshot(path=str(tmp_path / "opentimestamps-mobile.png"), full_page=True)
         print(f"OpenTimestamps screenshots: {tmp_path}")
         manifest_link = topology.get_by_role("link", name="hashes.json", exact=True).get_attribute("href")
+        assert manifest_link is not None
         assert "preview=1" in manifest_link and "raw=1" in manifest_link
+        assert manifest_link is not None
         page.goto(manifest_link)
         assert page.locator("pre").inner_text() == manifest.decode()
         page.goto(f"http://{hostname}:{port}{path}")

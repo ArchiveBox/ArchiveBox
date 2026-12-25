@@ -1,4 +1,5 @@
-from typing import ClassVar
+from typing import TYPE_CHECKING, ClassVar
+from uuid import UUID
 from urllib.parse import urlsplit
 
 from django.conf import settings
@@ -7,6 +8,10 @@ from django.urls import reverse
 from django.utils import timezone
 
 from archivebox.uuid_compat import CompactUUIDField, uuid7
+
+
+if TYPE_CHECKING:
+    from django.db.models.fields.related_descriptors import RelatedManager
 
 
 class ImporterQuerySet(models.QuerySet):
@@ -23,6 +28,10 @@ class ImporterSource(models.Model):
     emoji: str = "📥"
     id = CompactUUIDField(primary_key=True, default=uuid7, editable=False)
     created_at = models.DateTimeField(default=timezone.now)
+    created_by_id: int
+    persona_id: UUID | None
+    folder_id: UUID | None
+    runs: "RelatedManager[ImporterRun]"
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
     name = models.CharField(max_length=200)
     plugin = models.CharField(max_length=100)
@@ -92,6 +101,13 @@ class ImporterRun(models.Model):
         RESET_CODE = "reset_code", "Reset learned code"
 
     id = CompactUUIDField(primary_key=True, default=uuid7, editable=False)
+    source_id: UUID
+    owner_id: UUID | None
+    crawl_id: UUID | None
+    if TYPE_CHECKING:
+
+        def get_status_display(self) -> str: ...
+
     source = models.ForeignKey(ImporterSource, related_name="runs", on_delete=models.CASCADE)
     created_at = models.DateTimeField(default=timezone.now)
     started_at = models.DateTimeField(null=True)

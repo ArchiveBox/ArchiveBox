@@ -4,8 +4,7 @@ __package__ = "archivebox.api"
 
 import json
 from io import StringIO
-from typing import Any
-from enum import Enum
+from typing import Any, cast
 
 from django.http import HttpRequest
 from django.shortcuts import get_object_or_404
@@ -35,13 +34,6 @@ class CLICommandResponseSchema(Schema):
     result_format: str = "str"
     stdout: str
     stderr: str
-
-
-FilterTypeChoices = Enum(
-    "FilterTypeChoices",
-    {filter_type: filter_type for filter_type in SnapshotQuerySet.FILTER_TYPE_CHOICES},
-    type=str,
-)
 
 
 class AddCommandSchema(Schema):
@@ -88,7 +80,6 @@ class SnapshotFilterCommandSchema(Schema):
     folder_id: UUID | None = None
     after: float | None = 0
     before: float | None = None
-    filter_type: str | None = FilterTypeChoices.substring
     filter_patterns: list[str] | None = Field(default=None, examples=FILTER_PATTERNS_EXAMPLES)
     status: str | None = None
     url__icontains: str | None = None
@@ -101,6 +92,7 @@ class SnapshotFilterCommandSchema(Schema):
 
 
 class UpdateCommandSchema(SnapshotFilterCommandSchema):
+    filter_type: str | None = "substring"
     resume: str | None = None
     batch_size: int = 100
     continuous: bool = False
@@ -126,6 +118,7 @@ class ScheduleCommandSchema(Schema):
 
 
 class ListCommandSchema(SnapshotFilterCommandSchema):
+    filter_type: str | None = "substring"
     as_json: bool = True
     as_html: bool = False
     as_csv: str | None = "timestamp,url"
@@ -133,7 +126,7 @@ class ListCommandSchema(SnapshotFilterCommandSchema):
 
 
 class RemoveCommandSchema(SnapshotFilterCommandSchema):
-    filter_type: str = FilterTypeChoices.exact
+    filter_type: str = "exact"
     timeout: float = 60.0
 
 
@@ -223,7 +216,7 @@ def cli_update(request: HttpRequest, args: UpdateCommandSchema):
     except ValueError as err:
         raise HttpError(400, str(err)) from err
 
-    update_kwargs = snapshot_filter_kwargs(args, default_filter_type=FilterTypeChoices.substring)
+    update_kwargs = snapshot_filter_kwargs(args, default_filter_type="substring")
     update_kwargs["status"] = status
     update_kwargs["stop_daemon_stack"] = False
 
@@ -298,7 +291,7 @@ def cli_schedule(request: HttpRequest, args: ScheduleCommandSchema):
 def cli_search(request: HttpRequest, args: ListCommandSchema):
     from archivebox.cli.archivebox_snapshot import build_snapshot_queryset
 
-    search_kwargs = snapshot_filter_kwargs(args, default_filter_type=FilterTypeChoices.substring)
+    search_kwargs = snapshot_filter_kwargs(args, default_filter_type="substring")
     as_json = search_kwargs.pop("as_json")
     as_html = search_kwargs.pop("as_html")
     as_csv = search_kwargs.pop("as_csv")
@@ -343,11 +336,11 @@ def cli_remove(request: HttpRequest, args: RemoveCommandSchema):
     from archivebox.cli.archivebox_remove import remove
     from archivebox.core.models import Snapshot
 
-    remove_kwargs = snapshot_filter_kwargs(args, default_filter_type=FilterTypeChoices.exact)
+    remove_kwargs = snapshot_filter_kwargs(args, default_filter_type="exact")
     timeout_arg = remove_kwargs.pop("timeout")
     timeout = min(float(timeout_arg if timeout_arg is not None else 60.0), 60.0)
     try:
-        snapshots_to_remove = Snapshot.objects.order_by("-created_at").search(**remove_kwargs)
+        snapshots_to_remove = cast(SnapshotQuerySet, Snapshot.objects.order_by("-created_at")).search(**remove_kwargs)
     except ValueError as err:
         raise HttpError(400, str(err)) from err
 

@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
 from itertools import batched
-from typing import Any
+from typing import Any, ClassVar
 
 from asgiref.sync import sync_to_async
 from django.db import transaction
@@ -24,7 +24,7 @@ class ArchiveBoxBinaryService(BaseService):
     """Preserve ArchiveBox's legacy Binary Process rows around abxpkg requests."""
 
     LISTENS_TO = [BinaryRequestEvent, BinaryEvent]
-    EMITS: list[type[BaseEvent]] = []
+    EMITS: ClassVar[list[type[BaseEvent]]] = []
 
     def __init__(self, bus: EventBus, *, crawl: bool = False):
         super().__init__(bus)
@@ -95,7 +95,9 @@ class ArchiveBoxBinaryService(BaseService):
             if (binary_name, resolve_env_projection(event.abspath), event.version, event.sha256) in self.installed:
                 return
             await self.on_BinaryRequestEvent__project_process(request)
-        process_id = self.process_ids_by_request_id.get(request.event_id, "") if request is not None else ""
+        if request is None:
+            return
+        process_id = self.process_ids_by_request_id.get(request.event_id, "")
         if not process_id:
             return
         process = await Process.objects.filter(id=process_id).select_related("binary").afirst()

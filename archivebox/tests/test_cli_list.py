@@ -3,13 +3,13 @@ Tests for archivebox list command.
 Verify list emits snapshot JSONL and applies the documented filters.
 """
 
+from archivebox.tests import user_manager
 import csv
 import io
 import json
 from pathlib import Path
 
 import pytest
-from django.contrib.auth import get_user_model
 
 from archivebox.core.models import Snapshot
 from archivebox.cli.archivebox_snapshot import iter_snapshot_json
@@ -166,7 +166,7 @@ def test_streaming_json_matches_snapshot_serializer(initialized_archive):
     from archivebox.crawls.models import Crawl
 
     with use_archivebox_db(initialized_archive):
-        user = get_user_model().objects.create_user(username="streaming-json-parity")
+        user = user_manager().create_user(username="streaming-json-parity")
         crawl = Crawl.objects.create(
             urls="https://example.com/a\nhttps://example.com/b",
             created_by=user,

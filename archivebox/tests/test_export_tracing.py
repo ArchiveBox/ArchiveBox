@@ -1,5 +1,6 @@
 """Native export subprocesses retain the request's trace and registered Process."""
 
+from archivebox.tests import require
 import gzip
 import time
 from pathlib import Path
@@ -62,6 +63,7 @@ ArchiveResult.objects.create(snapshot=snapshot, plugin='dom', status='succeeded'
         },
         log_name="sentry-export-server.log",
     )
+    status = None
     try:
         headers = {
             "X-ArchiveBox-API-Key": token,
@@ -78,6 +80,7 @@ ArchiveResult.objects.create(snapshot=snapshot, plugin='dom', status='succeeded'
             if status.json()["status"] == "exited":
                 break
             time.sleep(0.1)
+        assert status is not None
         assert status.json()["exit_code"] == 0, status.text
         download = requests.get(origin + job["download_url"], headers=headers, timeout=10)
         assert download.status_code == 200, download.text
@@ -107,7 +110,7 @@ ArchiveResult.objects.create(snapshot=snapshot, plugin='dom', status='succeeded'
         for resource in ExportTraceServiceRequest.FromString(data).resource_spans:
             for scope in resource.scope_spans:
                 for span in scope.spans:
-                    spans.append((span, {a.key: getattr(a.value, a.value.WhichOneof("value")) for a in span.attributes}))
+                    spans.append((span, {a.key: getattr(a.value, require(a.value.WhichOneof("value"))) for a in span.attributes}))
     launch, launch_attrs = next((span, attrs) for span, attrs in spans if span.name == "site_export.launch")
     exported, attrs = next((span, attrs) for span, attrs in spans if span.name == "site_export")
     assert launch.trace_id == exported.trace_id, [

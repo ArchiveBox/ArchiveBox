@@ -1,8 +1,8 @@
 """Output discovery preserves real files without repeating filesystem metadata reads."""
 
+from archivebox.tests import profile_stats
 import cProfile
 import os
-import pstats
 import shutil
 import sys
 from pathlib import Path
@@ -31,7 +31,7 @@ def test_output_scan_reuses_directory_entry_metadata(tmp_path):
     # work. Count explicit native stat/lstat calls, not noisy elapsed-time limits.
     metadata_calls = {
         function: values[1]
-        for (filename, _line, function), values in pstats.Stats(profile).stats.items()
+        for (filename, _line, function), values in profile_stats(profile).items()
         if filename == "~" and (function.endswith(".stat>") or function.endswith(".lstat>") or "'stat' of" in function)
     }
     assert sum(metadata_calls.values()) <= len(expected), metadata_calls
@@ -96,9 +96,7 @@ def test_unbounded_output_scan_never_classifies_excluded_targets(tmp_path):
     profile = cProfile.Profile()
     assert profile.runcall(ArchiveResult._scan_output_file_map, root) == {"saved.txt": {"size": 14}}
     classifications = sum(
-        values[1]
-        for (filename, _line, function), values in pstats.Stats(profile).stats.items()
-        if filename == "~" and "'is_dir' of" in function
+        values[1] for (filename, _line, function), values in profile_stats(profile).items() if filename == "~" and "'is_dir' of" in function
     )
     # WHY: is_dir follows alias targets even though none may become previews.
     # On FUSE this adds remote metadata work for every excluded response alias.

@@ -1,5 +1,6 @@
 """Run real modest allocation/lifecycle checks in a disposable subprocess."""
 
+from archivebox.tests import require
 import io
 import json
 import logging
@@ -46,6 +47,7 @@ def main():
     )
     with observer:
         wait_for("worker_memory_baseline")
+        buffers: list[bytearray] = []
         if mode == "transient":
             # Unmap real touched pages so the transient allocation returns to
             # the OS. Freeing a bytearray may leave it resident in malloc's
@@ -76,7 +78,7 @@ def main():
             time.sleep(0.35)
             assert output.getvalue().count("worker_memory_growth") == 2
     assert observer.stop()
-    assert not observer._thread.is_alive()
+    assert not require(observer._thread).is_alive()
     assert "SENSITIVE TEST SENTINEL" not in output.getvalue()
     assert output.getvalue().count("worker_memory_baseline") == 1
     if mode == "audit-denial":

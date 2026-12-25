@@ -1,3 +1,4 @@
+from sys import executable
 from pathlib import Path
 from importlib.resources import files
 import hashlib
@@ -78,7 +79,7 @@ def _run_shipped_snapshot_hook(
         **binary_env,
         "ABXPKG_LIB_DIR": str(lib_dir),
         "SNAP_DIR": str(snapshot.output_dir),
-        "PATH": f"{Path(os.sys.executable).parent}{os.pathsep}{os.environ['PATH']}",
+        "PATH": f"{Path(executable).parent}{os.pathsep}{os.environ['PATH']}",
         **(env or {}),
     }
     _set_test_source_pythonpath(hook_env)
@@ -238,6 +239,7 @@ def test_cancelled_result_write_preserves_completed_hook_report(hermetic_lib_dir
         env={"EXTRA_CONTEXT": json.dumps({"snapshot_id": str(snapshot.id), "plugin": "parse_txt_urls", "hook_name": hook})},
         cancel_result_write=True,
     )
+    assert result is not None
     assert result.status == status
     assert result.process_id == process.pk
     assert process.exit_code == 0
@@ -270,6 +272,7 @@ def test_process_completed_projects_inline_archiveresult(tmp_path, hermetic_lib_
         lib_dir=hermetic_lib_dir,
     )
 
+    assert result is not None
     assert result.status == ArchiveResult.StatusChoices.SUCCEEDED
     assert result.process_id == process.id
     manifest = snapshot_dir / "hashes" / "hashes.json"
@@ -313,6 +316,7 @@ def test_archiveresult_event_retry_updates_existing_hook_row(tmp_path, hermetic_
         lib_dir=hermetic_lib_dir,
         env={"HASHES_ENABLED": "False"},
     )
+    assert first_result is not None
     first_result_id = first_result.id
     assert first_result.status == ArchiveResult.StatusChoices.SKIPPED
 
@@ -324,6 +328,7 @@ def test_archiveresult_event_retry_updates_existing_hook_row(tmp_path, hermetic_
         lib_dir=hermetic_lib_dir,
         env={"HASHES_ENABLED": "True"},
     )
+    assert retry_result is not None
     assert retry_result.id == first_result_id
     assert retry_result.status == ArchiveResult.StatusChoices.SUCCEEDED
     assert ArchiveResult.objects.filter(snapshot=snapshot, plugin="hashes", hook_name="on_Snapshot__93_hashes.py").count() == 1
@@ -368,6 +373,7 @@ def test_adjacent_url_filters_share_one_insert_unless_subscribed(recursive_test_
     url = recursive_test_site["root_url"]
     crawl = Crawl.objects.create(urls=url, config={"ABXPKG_LIB_DIR": str(cached_abxpkg_lib_dir), "PLUGINS": ",".join(plugins)})
     snapshot = Snapshot.objects.create(crawl=crawl, url=url)
+    rule = None
     if subscribed:
         rule = Rule.objects.create(
             name="Capture decisions",
@@ -383,6 +389,7 @@ def test_adjacent_url_filters_share_one_insert_unless_subscribed(recursive_test_
     assert [row.plugin for row in rows] == providers
     assert all(row.status == "noresults" and row.output_str and row.start_ts == row.end_ts and not row.process_id for row in rows)
     if subscribed:
+        assert rule is not None
         jobs = Process.objects.filter(worker_type="rule", env__ARCHIVEBOX_RULE_ID=str(rule.pk)).order_by("created_at")
         payloads = [json.loads(job.stdout) for job in jobs]
         assert [item["id"] for item in payloads if item["plugin"] in providers] == [str(row.pk) for row in rows]
@@ -501,6 +508,7 @@ def test_failed_shipped_title_hook_projects_failure_without_overwriting_title(tm
         lib_dir=cached_abxpkg_lib_dir,
         expected_exit_codes=(1,),
     )
+    assert result is not None
     assert result.status == ArchiveResult.StatusChoices.FAILED
     assert result.process_id == process.id
     assert "Chrome session" in result.output_str
@@ -541,6 +549,7 @@ def test_snapshot_title_ignores_noresults_hook_output_str(tmp_path, hermetic_lib
         hook_name="on_Snapshot__71_parse_txt_urls.py",
         lib_dir=hermetic_lib_dir,
     )
+    assert result is not None
     assert result.status == ArchiveResult.StatusChoices.NORESULTS
     assert result.output_str == "0 URLs parsed"
     snapshot.refresh_from_db()
@@ -599,6 +608,7 @@ def test_process_completed_projects_noresults_archiveresult(tmp_path, hermetic_l
         hook_name="on_Snapshot__71_parse_txt_urls.py",
         lib_dir=hermetic_lib_dir,
     )
+    assert result is not None
     assert result.status == ArchiveResult.StatusChoices.NORESULTS
     assert result.output_str == "0 URLs parsed"
     assert result.process_id == process.id
@@ -617,6 +627,7 @@ def test_skipped_shipped_hook_does_not_infer_success_from_snapshot_files(snapsho
         lib_dir=hermetic_lib_dir,
         env={"HASHES_ENABLED": "False"},
     )
+    assert result is not None
     assert result.status == ArchiveResult.StatusChoices.SKIPPED
     assert result.output_str == "HASHES_ENABLED=False"
     assert "hashes.json" not in result.output_files
@@ -1037,7 +1048,7 @@ def test_result_consumer_timeout_surfaces_after_real_hook_completion(tmp_path, h
                         **binary_env,
                         "ABXPKG_LIB_DIR": str(hermetic_lib_dir),
                         "SNAP_DIR": str(snapshot_dir),
-                        "PATH": f"{Path(os.sys.executable).parent}{os.pathsep}{os.environ['PATH']}",
+                        "PATH": f"{Path(executable).parent}{os.pathsep}{os.environ['PATH']}",
                     },
                     output_dir=str(output_dir),
                     timeout=60,

@@ -1,3 +1,4 @@
+from archivebox.tests import user_manager
 from django.test import RequestFactory
 
 import pytest
@@ -18,9 +19,8 @@ def archivebox_db(initialized_archive):
 
 
 def _user(username="frozen-config-admin"):
-    from django.contrib.auth import get_user_model
 
-    return get_user_model().objects.create_superuser(
+    return user_manager().create_superuser(
         username=username,
         email=f"{username}@example.com",
         password="testpassword",

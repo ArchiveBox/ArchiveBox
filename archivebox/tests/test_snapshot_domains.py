@@ -1,5 +1,6 @@
 """Domain views are ordinary, correctly bounded snapshot queries."""
 
+from archivebox.tests import profile_stats, user_manager
 from datetime import timedelta
 
 import pytest
@@ -23,7 +24,6 @@ def create_pages(user, urls, *, persona=None):
 @pytest.mark.parametrize("descending", [False, True])
 def test_domain_page_seeks_past_large_subdomain_groups(admin_user, descending):
     import cProfile
-    import pstats
 
     crawl = Crawl.objects.create(created_by=admin_user, urls="https://example.com/")
     urls = [f"https://site{i:05}.example.com/" for i in range(1001)]
@@ -36,7 +36,7 @@ def test_domain_page_seeks_past_large_subdomain_groups(admin_user, descending):
     assert cursor is None
     assert len(first) == len(second) == 2
     assert set(first) | set(second) == {"example.com", "example-other.com", "other.com", "tenant.github.io"}
-    grouped = sum(stats[1] for (_, _, function), stats in pstats.Stats(profile).stats.items() if function == "group_domain_key")
+    grouped = sum(stats[1] for (_, _, function), stats in profile_stats(profile).items() if function == "group_domain_key")
     assert grouped < 20, f"Grouped {grouped} hostnames for four displayed domains"
 
 
@@ -429,14 +429,13 @@ def test_domain_size_sort_reuses_metadata_and_only_loads_favicons(admin_client, 
 
 
 def test_domain_metadata_is_reused_across_administrators(admin_client, admin_user):
-    from django.contrib.auth import get_user_model
 
     create_pages(admin_user, ["https://shared.example/", "https://shared.example/article"])
     first = admin_client.get("/admin/domains/", {"o": "count", "table": "1"}, HTTP_HOST=ADMIN_TEST_HOST)
     assert first.status_code == 200
     assert [(row["domain"], row["snapshot_count"]) for row in first.context["domains"]] == [("shared.example", 2)]
 
-    other = get_user_model().objects.create_superuser(username="other_domain_admin", password="testpassword")
+    other = user_manager().create_superuser(username="other_domain_admin", password="testpassword")
     admin_client.force_login(other)
     with CaptureQueriesContext(connection) as queries:
         response = admin_client.get("/admin/domains/", {"o": "-count", "table": "1"}, HTTP_HOST=ADMIN_TEST_HOST)
@@ -497,12 +496,13 @@ def test_domain_cache_refresh_error_releases_statistics_lock(admin_user, tmp_pat
         CACHES={"default": {"BACKEND": "django.core.cache.backends.filebased.FileBasedCache", "LOCATION": str(tmp_path)}},
     ):
         expected = _domain_rows()
+        assert expected
         assert expected[0]["snapshot_count"] == 1
         refresh_key = f"domain-summary:{CONSTANTS.COLLECTION_ID}:refresh"
         cache.delete(refresh_key)
         # A real malformed cache entry makes FileBasedCache.add fail while the
         # previously cached summary remains readable, including when run as root.
-        Path(caches["default"]._key_to_file(refresh_key)).mkdir()
+        Path(getattr(caches["default"], "_key_to_file")(refresh_key)).mkdir()
         assert not _refresh_lock.locked()
         try:
             with CaptureQueriesContext(connection) as queries:

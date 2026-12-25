@@ -1,5 +1,6 @@
 """Real foreground runner logs use stderr, with Rich only on a terminal."""
 
+from archivebox.tests import require
 import errno
 import json
 import os
@@ -40,12 +41,14 @@ def test_runner_lifecycle_uses_terminal_aware_logging(initialized_archive, termi
                 wait=False,
             )
             if terminal:
+                assert slave is not None
                 os.close(slave)
                 slave = None
                 deadline = time.monotonic() + 60
                 while time.monotonic() < deadline:
-                    if select.select([master], [], [], 0.1)[0]:
+                    if select.select([require(master)], [], [], 0.1)[0]:
                         try:
+                            assert master is not None
                             chunk = os.read(master, 65536)
                         except OSError as error:
                             if error.errno == errno.EIO:

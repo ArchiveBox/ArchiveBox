@@ -25,7 +25,8 @@ DESTRUCTIVE_ACTIONS = {"delete", "remove"}
 class MCPJSONEncoder(json.JSONEncoder):
     """JSON encoder for UUIDs, paths, Click sentinels, and other CLI values."""
 
-    def default(self, value):
+    def default(self, o):
+        value = o
         sentinel_type = getattr(click.core, "_SentinelClass", None)
         if isinstance(sentinel_type, type) and isinstance(value, sentinel_type):
             return None
@@ -306,6 +307,7 @@ def arguments_to_cli(
             values = value if isinstance(value, list) else [value]
             positional_args.extend(str(item) for item in values)
         else:
+            assert isinstance(param, click.Option)
             option_args.extend(_option_args(param, value))
 
     return [*option_args, *positional_args], stdin_text

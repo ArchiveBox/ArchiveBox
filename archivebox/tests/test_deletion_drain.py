@@ -31,7 +31,7 @@ def test_snapshot_cascade_reserves_writer_after_filesystem_cleanup(snapshot):
     snapshot_id = snapshot.pk
     crawl = snapshot.crawl
     attempted = []
-    previous_mode = connection.transaction_mode
+    previous_mode = getattr(connection, "transaction_mode")
 
     def competing_write_after_delete_read(execute, sql, params, many, context):
         result = execute(sql, params, many, context)
@@ -56,7 +56,7 @@ def test_snapshot_cascade_reserves_writer_after_filesystem_cleanup(snapshot):
     assert attempted == ["reserved"]
     assert not Snapshot.objects.filter(pk=snapshot_id).exists()
     assert not output.exists()
-    assert connection.transaction_mode == previous_mode
+    assert getattr(connection, "transaction_mode") == previous_mode
     crawl.refresh_from_db()
     assert crawl.notes != "competing commit"
     # The short reservation ends with the cascade; other writers can proceed.
@@ -82,7 +82,7 @@ def test_crawl_cascade_survives_concurrent_writer(snapshot, monkeypatch):
     source = ImporterSource.objects.create(name="RSS", plugin="rss", feed="rss", created_by=crawl.created_by)
     run = ImporterRun.objects.create(source=source, crawl=crawl)
     attempted = []
-    previous_mode = connection.transaction_mode
+    previous_mode = getattr(connection, "transaction_mode")
 
     def competing_write_after_delete_read(execute, sql, params, many, context):
         result = execute(sql, params, many, context)
@@ -108,7 +108,7 @@ def test_crawl_cascade_survives_concurrent_writer(snapshot, monkeypatch):
     with connection.execute_wrapper(competing_write_after_delete_read):
         crawl.delete()
     assert attempted == ["reserved"]
-    assert connection.transaction_mode == previous_mode
+    assert getattr(connection, "transaction_mode") == previous_mode
     assert not Crawl.objects.filter(pk=crawl_id).exists()
     assert not type(snapshot).objects.filter(pk=snapshot.pk).exists()
     assert not output.exists()

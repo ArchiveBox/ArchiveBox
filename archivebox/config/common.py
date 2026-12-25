@@ -36,6 +36,10 @@ if TYPE_CHECKING:
     from .schema import ShellConfig as ShellConfig
     from .schema import StorageConfig as StorageConfig
 
+    # The lazy settings subclass below inherits all fields from ArchiveBoxConfig.
+    class ArchiveBoxSourceSettings(ArchiveBoxConfig): ...
+
+
 ConfigOverrides = Mapping[str, object]
 ConfigPayload = dict[str, object]
 PluginSchemaDocuments = dict[str, dict[str, Any]]
@@ -279,6 +283,8 @@ def normalize_runtime_config(
         config = config.model_dump(mode="json")
     elif isinstance(config, str):
         config = json.loads(config)
+        if not isinstance(config, dict):
+            raise ValueError("Expected a JSON object for config")
     else:
         config = dict(config)
 
@@ -764,7 +770,10 @@ def find_config_type(key: str) -> str:
     return config_field_type(key)
 
 
-def _config_source_inputs(machine: Any, merged_config: Mapping[str, Any]) -> tuple[tuple[str, Mapping[str, Any]], ...]:
+def _config_source_inputs(
+    machine: Any,
+    merged_config: Mapping[str, Any] | archivebox.config.common.ArchiveBoxBaseConfig,
+) -> tuple[tuple[str, Mapping[str, Any]], ...]:
     from archivebox.machine.models import _sanitize_machine_config
 
     from .configset import BaseConfigSet
@@ -780,7 +789,7 @@ def _config_source_inputs(machine: Any, merged_config: Mapping[str, Any]) -> tup
 
 def find_config_source(
     key: str,
-    merged_config: Mapping[str, Any],
+    merged_config: Mapping[str, Any] | archivebox.config.common.ArchiveBoxBaseConfig,
     *,
     machine: Any = None,
     source_inputs: tuple[tuple[str, Mapping[str, Any]], ...] | None = None,
@@ -1003,6 +1012,7 @@ def get_config(
     # different node's public default must never publish a private capture.
     masked.discard("PERMISSIONS")
     plugin_env: dict[str, str] = {}
+    resolver = None
     if resolve_plugins:
         from archivebox.plugins.discovery import get_plugin_config_resolver
 
@@ -1054,7 +1064,7 @@ def get_config(
             exclude_keys=host_config_keys(),
             json_safe=False,
         )
-        if crawl_config_base:
+        if crawl_config_base and crawl is not None:
             scope_by_key = ArchiveBoxConfig._scope_by_key()
             crawl_keys = set(dict(crawl.config or {}))
             # A saved selector already incorporates the persona's enable
@@ -1134,6 +1144,7 @@ def get_config(
         # copy both inputs and outputs to isolate mutable plugin config values.
         resolved = _PLUGIN_CONFIG_VALUES
         if resolved is None or resolved[0] != plugin_global_config or resolved[1] != plugin_user_config or resolved[2] != plugin_env:
+            assert resolver is not None
             sections = resolver.resolve(
                 global_config=plugin_global_config,
                 user_config=plugin_user_config,

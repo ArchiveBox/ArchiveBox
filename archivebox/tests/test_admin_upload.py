@@ -218,7 +218,7 @@ def test_upload_browser_and_native_parser(initialized_archive, browser_runtime, 
 
     files = write_import_format_files(tmp_path)
     port = get_free_port()
-    env = cli_env(server=True, port=port, **IMPORT_FORMAT_ENV)
+    env = cli_env(server=True, port=port, overrides=IMPORT_FORMAT_ENV)
     create_admin_and_token(initialized_archive)
     try:
         start_archivebox_server(initialized_archive, port=port, env=env)
@@ -309,6 +309,7 @@ def test_upload_browser_and_native_parser(initialized_archive, browser_runtime, 
                 text.fill("https://example.com/dropped-text")
                 text.select_text()
                 box = text.bounding_box()
+                assert box is not None
                 page.mouse.move(box["x"] + 35, box["y"] + 22)
                 page.mouse.down()
                 # Native text dragging requires a held press; moving at once
@@ -420,15 +421,14 @@ def test_large_crawl_urls_open_only_in_native_editor(admin_user, django_user_mod
     folder = Folder.objects.create(name="Crawl uploads", created_by=admin_user, permissions="private")
     crawl = Crawl.objects.create(created_by=admin_user, urls=raw, folder=folder)
     path = crawl.admin_change_url
-    options = {"HTTP_HOST": ADMIN_TEST_HOST}
     owner = Client(enforce_csrf_checks=True)
     owner.force_login(admin_user)
     for suffix in ("", "?edit_urls=0", "?edit_urls=1&edit_urls=1"):
-        response = owner.get(path + suffix, **options)
+        response = owner.get(path + suffix, HTTP_HOST=ADMIN_TEST_HOST)
         assert response.status_code == 200
         assert b'id="id_urls"' not in response.content
         assert b"Edit URLs" in response.content
-    editor = owner.get(path + "?edit_urls=1", **options)
+    editor = owner.get(path + "?edit_urls=1", HTTP_HOST=ADMIN_TEST_HOST)
     assert editor.status_code == 200
     assert editor.context["adminform"].form.initial["urls"] == raw
     assert b'id="id_urls"' in editor.content
@@ -446,9 +446,9 @@ def test_large_crawl_urls_open_only_in_native_editor(admin_user, django_user_mod
             **changes,
         }
 
-    assert owner.post(path + "?edit_urls=1", form_data(urls="https://archivebox.io/other"), **options).status_code == 403
+    assert owner.post(path + "?edit_urls=1", form_data(urls="https://archivebox.io/other"), HTTP_HOST=ADMIN_TEST_HOST).status_code == 403
     csrf = fromstring(editor.content).xpath('//input[@name="csrfmiddlewaretoken"]/@value')[0]
-    saved = owner.post(path, form_data(csrfmiddlewaretoken=csrf, urls="ignored on metadata save"), **options)
+    saved = owner.post(path, form_data(csrfmiddlewaretoken=csrf, urls="ignored on metadata save"), HTTP_HOST=ADMIN_TEST_HOST)
     assert saved.status_code == 302
     crawl.refresh_from_db()
     assert crawl.label == "Updated metadata"
@@ -457,18 +457,22 @@ def test_large_crawl_urls_open_only_in_native_editor(admin_user, django_user_mod
     viewer = django_user_model.objects.create_user(username="local-viewer", is_staff=True)
     reader = Client()
     reader.force_login(viewer)
-    assert reader.get(path + "?edit_urls=1", **options).status_code == 403
+    assert reader.get(path + "?edit_urls=1", HTTP_HOST=ADMIN_TEST_HOST).status_code == 403
     viewer.user_permissions.add(*Permission.objects.filter(codename__in=("view_crawl", "view_snapshot")))
     # The model permission alone cannot open another user's crawl.
-    denied = reader.get(path + "?edit_urls=1", **options)
-    assert denied.status_code == 302 and denied.url == "/admin/"
+    denied = reader.get(path + "?edit_urls=1", HTTP_HOST=ADMIN_TEST_HOST)
+    assert denied.status_code == 302 and denied["Location"] == "/admin/"
     folder.shared_with.add(viewer)
-    response = reader.get(path, **options)
+    response = reader.get(path, HTTP_HOST=ADMIN_TEST_HOST)
     assert response.status_code == 200 and b"View URLs" in response.content and b"Edit URLs" not in response.content
-    assert reader.post(path + "?edit_urls=1", form_data(urls="https://archivebox.io/other"), **options).status_code == 403
+    assert reader.post(path + "?edit_urls=1", form_data(urls="https://archivebox.io/other"), HTTP_HOST=ADMIN_TEST_HOST).status_code == 403
 
-    edited = owner.post(path + "?edit_urls=1", form_data(csrfmiddlewaretoken=csrf, urls="https://archivebox.io/other"), **options)
+    edited = owner.post(
+        path + "?edit_urls=1",
+        form_data(csrfmiddlewaretoken=csrf, urls="https://archivebox.io/other"),
+        HTTP_HOST=ADMIN_TEST_HOST,
+    )
     assert edited.status_code == 302
     crawl.refresh_from_db()
     assert crawl.urls == "https://archivebox.io/other"
-    assert b'id="id_urls"' in owner.get(path, **options).content
+    assert b'id="id_urls"' in owner.get(path, HTTP_HOST=ADMIN_TEST_HOST).content

@@ -2,6 +2,7 @@
 # ci-workers: 1
 # The one-second first-row budget measures a live Uvicorn and Sonic server.
 # Isolate it from concurrent crawls on the same host and other pytest workers.
+from archivebox.tests import user_manager
 import json
 import os
 import re
@@ -43,7 +44,7 @@ WEB_HOST = "web.archivebox.localhost:5797"
 
 @pytest.fixture
 def admin_user(db):
-    return User.objects.create_superuser(
+    return user_manager().create_superuser(
         username="testadmin",
         email="admin@test.com",
         password="testpassword",
@@ -1118,7 +1119,7 @@ class TestSearchBackendsE2E:
                     self.end_headers()
                     self.wfile.write(body)
 
-            def log_message(self, _format, *args):
+            def log_message(self, format, *args):
                 pass
 
         fixture_server = ThreadingHTTPServer(("127.0.0.1", 0), SearchMatrixHandler)
@@ -1440,6 +1441,7 @@ class TestSearchBackendsE2E:
                         if not line:
                             continue
                         now = time.monotonic()
+                        assert isinstance(line, str)
                         if line.startswith("work "):
                             if len(work_events) < 12:
                                 work_events.append((now - stream_started, line.removeprefix("work ")))

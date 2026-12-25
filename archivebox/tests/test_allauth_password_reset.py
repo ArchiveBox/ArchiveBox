@@ -2,6 +2,7 @@
 # Mailpit needs Docker, which is unavailable on the stock NAS runners.
 """Exercise password resets and private sharing through delivered SMTP links."""
 
+from archivebox.tests import require, user_manager
 import secrets
 import subprocess
 
@@ -311,7 +312,6 @@ def test_private_email_invitation(live_server, browser_runtime, admin_user, sett
     from urllib.parse import parse_qs, urlsplit
 
     import requests
-    from django.contrib.auth import get_user_model
 
     from archivebox.config.common import get_config
     from archivebox.core.models import Folder, Snapshot
@@ -336,7 +336,7 @@ def test_private_email_invitation(live_server, browser_runtime, admin_user, sett
     email = "leah@history.example.org"
     guest_password = secrets.token_urlsafe(20)
     if scenario == "login":
-        get_user_model().objects.create_user(username="leah", email=email, password=guest_password)
+        user_manager().create_user(username="leah", email=email, password=guest_password)
     folder = (
         Folder.objects.create(name="Smithsonian collections", created_by=admin_user, permissions="private") if model == "folder" else None
     )
@@ -388,7 +388,7 @@ def test_private_email_invitation(live_server, browser_runtime, admin_user, sett
         if folder:
             expect(dialog.locator(".abx-share-heading")).to_be_visible()
             expect(dialog.locator(".abx-share-heading")).to_have_text(f"Share: Folder {folder.name}")
-            assert parse_qs(urlsplit(edit_snapshots.get_attribute("href")).query)["folder"] == [str(folder.pk)]
+            assert parse_qs(urlsplit(require(edit_snapshots.get_attribute("href"))).query)["folder"] == [str(folder.pk)]
         else:
             expect(edit_snapshots).to_have_count(0)
         expect(address).to_be_hidden()
@@ -401,6 +401,7 @@ def test_private_email_invitation(live_server, browser_runtime, admin_user, sett
         address.fill(email)
         # Sharing must never run a potentially expensive check for an empty folder.
         assert not any("intent=empty_only" in url for url in requests_seen)
+        copied = None
         if folder:
             copied = page.get_by_label("Share URL").input_value(timeout=3000)
             expect(page.get_by_role("button", name="Copy link", exact=True)).to_be_visible()
@@ -432,12 +433,14 @@ def test_private_email_invitation(live_server, browser_runtime, admin_user, sett
             preview.click()
         else:
             action.click()
+        folder_url = None
+        second = None
         if scenario == "revoke":
             expect(visitor.get_by_role("heading", name="Create your account")).to_be_visible()
             revoke = page.get_by_role("button", name=f"Revoke invitation for {email}")
             revoke.click()
             expect(revoke).to_have_count(0)
-            assert visitor.reload().status == 404
+            assert require(visitor.reload()).status == 404
         else:
             if scenario in ("signup", "preview"):
                 visitor.locator('[name="username"]').fill("leah")
@@ -457,6 +460,7 @@ def test_private_email_invitation(live_server, browser_runtime, admin_user, sett
                 # A copied link can be used from another browser after signing in.
                 # Only the email invitation added the grant.
                 second = browser.new_page()
+                assert copied is not None
                 second.goto(copied)
                 second.locator('[name="username"]').fill("leah")
                 second.locator('[name="password"]').fill(guest_password)
@@ -470,22 +474,29 @@ def test_private_email_invitation(live_server, browser_runtime, admin_user, sett
             # The viewer and its stored output are separate authorized requests.
             image = visitor.locator('a[href$="/responses/all/example.png"]').first.get_attribute("href")
             probe = visitor.context.new_page()
+            assert image is not None
             response = probe.goto(image)
+            assert response is not None
             assert response.status == 200 and response.body() == IMAGE_FIXTURE.read_bytes()
-            assert probe.goto(link).status == 404
+            assert require(probe.goto(link)).status == 404
             if folder:
-                assert probe.goto(preview_link).status == 200
+                assert preview_link is not None
+                assert require(probe.goto(preview_link)).status == 200
                 expect(probe.locator(".header-url-text")).to_have_attribute("href", url)
             open_share()
             access = page.get_by_label("Access for leah")
             access.select_option("remove")
             expect(access).to_have_count(0)
-            assert visitor.reload().status == 404
-            assert probe.goto(image).status == 404
+            assert require(visitor.reload()).status == 404
+            assert require(probe.goto(image)).status == 404
             if folder:
-                assert probe.goto(preview_link).status == 404
-                assert probe.goto(folder_url).status == 404
-                assert second.goto(copied).status == 404
+                assert preview_link is not None
+                assert require(probe.goto(preview_link)).status == 404
+                assert folder_url is not None
+                assert require(probe.goto(folder_url)).status == 404
+                assert second is not None
+                assert copied is not None
+                assert require(second.goto(copied)).status == 404
         browser.close()
     assert not record.shared_with.exists()
     assert not snapshot.shared_with.exists()

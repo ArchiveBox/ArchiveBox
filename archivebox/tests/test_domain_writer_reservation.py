@@ -18,7 +18,7 @@ def test_domain_save_reserves_writer_before_model_reads(admin_user):
         assert cursor.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
     form = DomainCrawlForm(clone_data(schedule="daily"))
     assert form.is_valid(), form.errors
-    previous_mode = connection.transaction_mode
+    previous_mode = getattr(connection, "transaction_mode")
     competing_writer_results = []
     other = sqlite3.connect(connection.settings_dict["NAME"], timeout=0, isolation_level=None)
 
@@ -41,7 +41,7 @@ def test_domain_save_reserves_writer_before_model_reads(admin_user):
             crawl = form.save(admin_user)
         assert competing_writer_results == ["reserved"]
         assert crawl.pk and crawl.crawlschedule_set.count() == 1
-        assert connection.transaction_mode == previous_mode
+        assert getattr(connection, "transaction_mode") == previous_mode
         other.execute("UPDATE auth_user SET last_name='concurrent writer' WHERE id=?", (admin_user.pk,))
     finally:
         other.close()
@@ -54,7 +54,7 @@ def test_domain_save_restores_mode_after_database_failure(admin_user):
 
     form = DomainCrawlForm(clone_data(schedule="daily"))
     assert form.is_valid(), form.errors
-    previous_mode = connection.transaction_mode
+    previous_mode = getattr(connection, "transaction_mode")
     # Exceed the actual SQLite integer range when persisting the Crawl,
     # exercising a real database failure rather than mocking the save path.
     admin_user.pk = 2**100
@@ -62,4 +62,4 @@ def test_domain_save_restores_mode_after_database_failure(admin_user):
         form.save(admin_user)
     assert not Crawl.objects.exists()
     assert not CrawlSchedule.objects.exists()
-    assert connection.transaction_mode == previous_mode
+    assert getattr(connection, "transaction_mode") == previous_mode

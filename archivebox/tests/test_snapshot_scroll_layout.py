@@ -60,26 +60,35 @@ def test_expanded_header_and_preview_share_outer_scroll(snapshot, live_server, b
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
             frame = page.locator("#main-frame").bounding_box()
             header = page.locator("header").bounding_box()
+            assert frame is not None
+            assert header is not None
             assert frame["y"] >= header["y"] + header["height"] - 1
             assert page.locator(".header-bottom").evaluate("e => e.scrollHeight <= e.clientHeight + 1")
             preview_frame = page.locator("#main-frame").element_handle().content_frame()
+            assert preview_frame is not None
             document_frame = preview_frame.locator("#document").element_handle().content_frame()
             for child in (preview_frame, document_frame):
+                assert child is not None
                 assert child.evaluate("document.documentElement.scrollHeight <= innerHeight + 1")
+                assert child is not None
                 assert child.evaluate("scrollY") == 0
             if evidence := os.environ.get("REPLAY_VISUAL_DIR"):
                 target = Path(evidence)
                 target.mkdir(parents=True, exist_ok=True)
                 page.screenshot(path=str(target / f"html-{viewport[0]}x{viewport[1]}-{expanded}.png"))
+            assert frame is not None
             page.evaluate("y => scrollTo(0, y)", frame["y"])
             previous_scroll = page.evaluate("scrollY")
             page.mouse.move(viewport[0] / 2, viewport[1] / 2)
             page.mouse.wheel(0, 600)
             page.wait_for_function("previous => scrollY > previous", arg=previous_scroll)
+            assert document_frame is not None
             assert document_frame.evaluate("scrollY") == 0
+            assert preview_frame is not None
             assert preview_frame.evaluate("scrollY") == 0
         preview.locator("p").last.scroll_into_view_if_needed()
         assert page.evaluate("scrollY > 10000")
+        assert document_frame is not None
         assert document_frame.evaluate("scrollY") == 0
         assert hashlib.sha256(output.read_bytes()).hexdigest() == original
         browser.close()

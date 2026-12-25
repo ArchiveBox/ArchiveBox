@@ -7,6 +7,7 @@ Migration tests from 0.7.x to 0.9.x.
 - AutoField primary keys
 """
 
+from archivebox.tests import require
 import json
 import os
 import pty
@@ -190,7 +191,7 @@ def test_killed_table_rebuild_preserves_every_row_and_resumes(archive_07):
         wait=False,
     )
     try:
-        for line in process.stdout:
+        for line in require(process.stdout):
             if "copied 10000/" in line:
                 process.send_signal(signal.SIGKILL)
                 break

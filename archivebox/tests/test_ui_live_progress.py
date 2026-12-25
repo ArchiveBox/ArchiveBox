@@ -3,12 +3,13 @@
 # pytest workers on the same runner. I/O pressure can correctly serialize it.
 """Live progress UI tests."""
 
+from archivebox.tests import profile_stats, require, user_manager
 import os
 import re
 import subprocess
 import time
 import uuid
-from datetime import datetime, timezone as dt_timezone
+from datetime import datetime, timedelta, timezone as dt_timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
 from pathlib import Path
@@ -97,7 +98,7 @@ def test_live_progress_keeps_surviving_snapshot_cards_after_adjacent_rows_finish
     for thread in threads():
         if thread.name == "crawl-summary":
             thread.join(timeout=10)
-    assert crawl_summary(crawl.pk)["failed"] == 1
+    assert require(crawl_summary(crawl.pk))["failed"] == 1
 
     def seal_finished_snapshots():
         try:
@@ -136,6 +137,7 @@ def test_live_progress_keeps_surviving_snapshot_cards_after_adjacent_rows_finish
         limits = badges.get_by_role("group", name="Maximums", include_hidden=True)
         average = badges.get_by_role("group", name="Avg per snapshot", include_hidden=True)
         expect(limits.locator('[href$="#id_max_urls"].error')).to_have_text("6 URLs")
+        expect(limits.locator(".blocked")).to_have_count(0)
         expect(limits.locator('[href$="#id_snapshot_max_size"].warning')).to_have_text("10 MB/URL")
         for field in ("max_urls", "snapshot_max_size"):
             badge = limits.locator(f'[href$="#id_{field}"]')
@@ -809,7 +811,7 @@ print(local)
                         queued_card = page.locator(f'#progress-monitor .snapshot-item[data-snapshot-id="{queued.pk}"]')
                         expect(queued_card).to_be_visible()
                         page.set_viewport_size({"width": 320, "height": 844})
-                        assert queued_card.bounding_box()["height"] < 50
+                        assert require(queued_card.bounding_box())["height"] < 50
                 print(f"Progress layout screenshots: {tmp_path}")
             finally:
                 browser.close()
@@ -1191,7 +1193,7 @@ print(local)
                 worker.join(timeout=5)
                 assert not worker.is_alive()
 
-        assert collection.collection_summary(admin_user, refresh=False)["bytes"] == 12345
+        assert require(collection.collection_summary(admin_user, refresh=False))["bytes"] == 12345
 
     def test_collection_summary_is_scoped_to_staff_owner(self, client, admin_user, snapshot):
         import time
@@ -1202,10 +1204,9 @@ print(local)
 
         admin_user.is_superuser = False
         admin_user.save(update_fields=["is_superuser"])
-        from django.contrib.auth import get_user_model
 
         # Give the snapshot another owner; staff must not learn its size/count.
-        snapshot.crawl.created_by = get_user_model().objects.create_user(username="other-summary-owner")
+        snapshot.crawl.created_by = user_manager().create_user(username="other-summary-owner")
         snapshot.crawl.save(update_fields=["created_by"])
         Snapshot.objects.filter(pk=snapshot.pk).update(output_size=12345)
         cache.delete_many([f"progress-collection:{admin_user.pk}", f"progress-collection:{admin_user.pk}:refresh"])
@@ -1610,7 +1611,7 @@ print(local)
                 ):
                     return False
                 with Image.open(frames[2]) as painted:
-                    return any(low != high for low, high in painted.getextrema())
+                    return any(low != high for low, high in (band.getextrema() for band in painted.split()))
 
             while time.monotonic() < deadline and not both_captures_are_waiting():
                 assert not errors, errors
@@ -1662,7 +1663,7 @@ print(local)
                 str(snapshot.pk): rows[str(snapshot.pk)]["screencast_url"].split("?")[0] for snapshot, _ in active
             }
             with Image.open(frames[1]) as blank:
-                assert all(low == high for low, high in blank.getextrema())
+                assert all(low == high for low, high in (band.getextrema() for band in blank.split()))
 
             def finish_icon():
                 try:
@@ -1686,7 +1687,7 @@ print(local)
                 pane = page.locator("#screencast-panel")
                 expect(pane.locator(".viewport img")).to_be_visible()
                 expect(pane.locator(".omnibox")).to_have_text(snapshots[2].url)
-                assert str(snapshots[2].pk) in pane.locator(".viewport img").get_attribute("src")
+                assert str(snapshots[2].pk) in require(pane.locator(".viewport img").get_attribute("src"))
                 # Before navigation finishes, only the first host has an archived icon.
                 first_tab = pane.locator(f'.tab[data-target-id="{snapshots[1].pk}"]')
                 second_tab = pane.locator(f'.tab[data-target-id="{snapshots[2].pk}"]')
@@ -1896,7 +1897,6 @@ print(local)
         initialized_archive,
     ):
         import cProfile
-        import pstats
 
         import archivebox.machine.models as machine_models
         from archivebox.machine.models import Machine, Process, psutil
@@ -1938,7 +1938,7 @@ print(local)
             assert payload["orchestrator_pid"] == popen.pid
             process_probes = [
                 stats[0]
-                for (source, _line, function), stats in pstats.Stats(profile).stats.items()
+                for (source, _line, function), stats in profile_stats(profile).items()
                 if source.endswith("machine/models.py") and function == "proc"
             ]
             assert process_probes == [1]
@@ -2199,6 +2199,7 @@ print(local)
 
         visible = [item["id"] for item in active_crawl["active_snapshots"]]
         parked = Snapshot.objects.filter(crawl=snapshot.crawl).exclude(pk__in=visible).first()
+        assert parked is not None
         Snapshot.objects.filter(pk=parked.pk).update(modified_at=timezone.now())
         updated = client.get(reverse("live_progress"), {"expanded_crawl": str(snapshot.crawl_id)}, HTTP_HOST=ADMIN_TEST_HOST).json()
         refreshed = next(item for item in updated["active_crawls"] if item["id"] == str(snapshot.crawl_id))
@@ -2494,7 +2495,7 @@ print(local)
         process = real_second_snapshot_hook_process
         assert process.status == Process.StatusChoices.EXITED
         assert process.exit_code == 0
-        type(snapshot).objects.filter(pk=snapshot.pk).update(downloaded_at=process.started_at + timezone.timedelta(seconds=1))
+        type(snapshot).objects.filter(pk=snapshot.pk).update(downloaded_at=process.started_at + timedelta(seconds=1))
 
         client.force_login(admin_user)
         response = client.get(reverse("live_progress"), HTTP_HOST=ADMIN_TEST_HOST)
@@ -2685,11 +2686,10 @@ class TestLiveProgressDisplayWindow:
 
     def test_live_progress_shows_three_crawls_started_then_paused_then_queued(self, client, admin_user):
         from datetime import timedelta
-        from django.contrib.auth import get_user_model
         from archivebox.crawls.models import Crawl
 
         now = timezone.now()
-        other_user = get_user_model().objects.create_user(username="other-window-owner")
+        other_user = user_manager().create_user(username="other-window-owner")
 
         def make_crawl(name, status, age_minutes, owner=admin_user, created_at=None):
             crawl = Crawl.objects.create(urls=f"https://example.com/{name}", created_by=owner)
@@ -2758,12 +2758,11 @@ class TestLiveProgressDisplayWindow:
         assert payload["hidden_crawls"] == []
 
     def test_live_progress_hidden_crawl_links_are_scoped_to_staff_owner(self, client, admin_user):
-        from django.contrib.auth import get_user_model
         from archivebox.crawls.models import Crawl
 
         admin_user.is_superuser = False
         admin_user.save(update_fields=["is_superuser"])
-        other_user = get_user_model().objects.create_user(username="other-hidden-owner")
+        other_user = user_manager().create_user(username="other-hidden-owner")
         own = []
         for i in range(5):
             crawl = Crawl.objects.create(urls=f"https://example.com/own-{i}", created_by=admin_user)

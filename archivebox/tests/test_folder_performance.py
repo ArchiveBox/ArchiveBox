@@ -1,3 +1,4 @@
+from archivebox.tests import require
 import pytest
 from django.core.exceptions import ValidationError
 from django.db import connection
@@ -242,8 +243,9 @@ def test_display_count_refresh_aggregates_in_database_and_is_debounced(admin_use
     assert len(snapshot_reads) == 1, snapshot_reads
     assert "COUNT(" in snapshot_reads[0].upper(), "Return an aggregate, never hydrate every snapshot UUID to count it"
     summary = snapshot_list_count(queryset)
+    assert summary is not None
     assert summary["count"] == 1001
-    Snapshot.objects.filter(pk=queryset.first().pk).update(folder=None)
+    Snapshot.objects.filter(pk=require(queryset.first()).pk).update(folder=None)
     assert snapshot_list_count(queryset) == summary
     assert queryset.count() == 1000
 

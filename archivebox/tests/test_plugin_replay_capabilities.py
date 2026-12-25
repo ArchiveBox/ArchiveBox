@@ -1,5 +1,6 @@
 """Plugin replay declarations drive native replay and portable export selection."""
 
+from archivebox.tests import streaming_content
 import json
 
 import pytest
@@ -81,6 +82,7 @@ def test_wget_mirror_resources_use_native_snapshot_replay(admin_client, crawl, h
     snapshot.output_dir.mkdir(parents=True, exist_ok=True)
     env = {**os.environ, "SNAP_DIR": str(snapshot.output_dir), "WGET_BINARY": str(binary.loaded_abspath), "WGET_WARC_ENABLED": "False"}
     code, record, stderr = run_hook_and_parse(next(plugin.path.glob("on_Snapshot__*_wget.*")), snapshot.url, None, cwd=tmp_path, env=env)
+    assert record is not None
     assert code == 0 and record["status"] == "succeeded", stderr
     css = next((snapshot.output_dir / "wget").rglob("style.css"))
     assert css.read_bytes() == body
@@ -97,7 +99,7 @@ def test_wget_mirror_resources_use_native_snapshot_replay(admin_client, crawl, h
     assert client.get(f"{approved.path}?{approved.query}", HTTP_HOST=approved.netloc).status_code == 302
     response = client.get(target.path, HTTP_HOST=target.netloc)
     assert response.status_code == 200, (response.status_code, record, css)
-    assert b"".join(response.streaming_content) == body
+    assert b"".join(streaming_content(response)) == body
     assert css.read_bytes() == body
 
 

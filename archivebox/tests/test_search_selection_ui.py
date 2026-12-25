@@ -1,5 +1,6 @@
 """Real streamed search refreshes preserve the user's bulk selection."""
 
+from archivebox.tests import user_manager
 import json
 import re
 import shutil
@@ -16,12 +17,11 @@ def test_search_waves_preserve_selection(archivebox_daemon_server, browser_runti
     from archivebox.crawls.models import Crawl
     from archivebox.tests.test_orm_helpers import use_archivebox_db
     from archivebox.tests.test_snapshot_output_stacks import IMAGE_FIXTURE
-    from django.contrib.auth import get_user_model
 
     server = archivebox_daemon_server(SEARCH_BACKEND_ENGINE="sqlite", BASE_URL="http://archivebox.localhost", WEB_CONCURRENCY="1")
     server.wait_for_workers(("worker_uvicorn",))
     with use_archivebox_db(server.data_dir):
-        owner = get_user_model().objects.create_superuser(username="selection-admin", password="testpassword")
+        owner = user_manager().create_superuser(username="selection-admin", password="testpassword")
         crawl = Crawl.objects.create(urls="https://streamselection.example", created_by=owner, status="sealed", retry_at=None)
         for index in range(62):
             late = index >= 60

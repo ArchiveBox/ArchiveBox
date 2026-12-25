@@ -40,6 +40,10 @@ def test_create_edit_cancel_matches_save(live_server, admin_user, browser_runtim
                 assert cancel.evaluate("link => getComputedStyle(link).textDecorationLine") == "none"
                 bounds = cancel.bounding_box()
                 other = save.bounding_box()
+                assert bounds is not None
+                assert other is not None
                 assert abs(bounds["height"] - other["height"]) < 1
+                assert bounds is not None
+                assert other is not None
                 assert abs(bounds["y"] - other["y"]) < 1
         browser.close()

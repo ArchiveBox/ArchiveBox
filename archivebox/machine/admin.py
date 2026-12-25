@@ -1,5 +1,9 @@
 __package__ = "archivebox.machine"
 
+from typing import cast
+from django.contrib.auth.models import User
+from django.forms import ModelChoiceField
+from archivebox.core.models import ArchiveResult
 import json
 import shlex
 from pathlib import Path
@@ -221,7 +225,7 @@ class MachineAdmin(ConfigEditorMixin, MachineModelAdmin):
 
         # The wizard stages access settings in the Machine form. Only leave
         # the review screen after Django validates and saves those changes.
-        if "_storage" in request.POST and request.user.is_superuser:
+        if "_storage" in request.POST and cast(User, request.user).is_superuser:
             return redirect("storage:index")
         return super().response_change(request, obj)
 
@@ -475,7 +479,7 @@ class BinaryAdmin(MachineModelAdmin):
         form = super().get_form(request, obj, change=change, **kwargs)
         if "machine" in form.base_fields:
             # Different machines can have the same hostname.
-            form.base_fields["machine"].label_from_instance = lambda machine: f"{machine.hostname} [{str(machine.pk)[:8]}]"
+            cast(ModelChoiceField, form.base_fields["machine"]).label_from_instance = lambda obj: f"{obj.hostname} [{str(obj.pk)[:8]}]"
         return form
 
     list_filter = ("name", "binprovider", "status", "machine_id")
@@ -510,7 +514,7 @@ class ProcessExitCodeFilter(admin.AllValuesFieldListFilter):
                 common_codes.add(int(value))
             except (TypeError, ValueError):
                 pass
-        self.lookup_choices = (*sorted(common_codes), None)
+        setattr(self, "lookup_choices", (*sorted(common_codes), None))
 
 
 class ProcessChangeList(ChangeList):
@@ -776,7 +780,7 @@ class ProcessAdmin(MachineModelAdmin):
     def archiveresult_link(self, process):
         try:
             ar = process.archiveresult
-        except Process.archiveresult.RelatedObjectDoesNotExist:
+        except ArchiveResult.DoesNotExist:
             return "-"
         return format_html(
             '<a href="/admin/core/archiveresult/{}/change">{} ← <code>{}</code></a>',
@@ -789,7 +793,7 @@ class ProcessAdmin(MachineModelAdmin):
     def snapshot_link(self, process):
         try:
             snapshot = process.archiveresult.snapshot
-        except Process.archiveresult.RelatedObjectDoesNotExist:
+        except ArchiveResult.DoesNotExist:
             return "-"
         return format_html(
             '<a href="/admin/core/snapshot/{}/change"><code>{}</code></a>',
@@ -801,7 +805,7 @@ class ProcessAdmin(MachineModelAdmin):
     def crawl_link(self, process):
         try:
             crawl = process.archiveresult.snapshot.crawl
-        except Process.archiveresult.RelatedObjectDoesNotExist:
+        except ArchiveResult.DoesNotExist:
             return "-"
         return format_html(
             '<a href="/admin/crawls/crawl/{}/change"><code>{}</code></a>',
@@ -868,7 +872,7 @@ class ProcessAdmin(MachineModelAdmin):
     def output_summary(self, process):
         try:
             output_files = process.archiveresult.output_files or {}
-        except Process.archiveresult.RelatedObjectDoesNotExist:
+        except ArchiveResult.DoesNotExist:
             output_files = {}
 
         if isinstance(output_files, str):
@@ -939,7 +943,7 @@ class ProcessAdmin(MachineModelAdmin):
     def archiveresult_output_display(self, process):
         try:
             output = process.archiveresult.output_str
-        except Process.archiveresult.RelatedObjectDoesNotExist:
+        except ArchiveResult.DoesNotExist:
             return "-"
         if not output:
             return "-"
