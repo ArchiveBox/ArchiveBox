@@ -91,7 +91,7 @@ def preferred_crawl_id(active_snapshots, *, spare=False):
     busy = set(
         Snapshot.objects.filter(status=Snapshot.StatusChoices.STARTED, crawl_id__in=owned_crawl_ids(live_only=True))
         .order_by()
-        .values_list("reversed_domain", flat=True)
+        .values_list("reversed_domain", flat=True),
     )
     if not busy and not rank and not spare:
         return None  # keep normal newest-first priority, including retries

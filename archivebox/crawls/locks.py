@@ -276,7 +276,9 @@ def defer_crawl_on_machine(crawl_id, until):
     # request or a temporary operation with this runner's local deadline.
     key = str(crawl_id)
     _queued_crawls().filter(
-        Q(parent_id__isnull=True) | Q(parent_id=Process.current().pk), machine=Machine.current(), env__CRAWL_ID=key
+        Q(parent_id__isnull=True) | Q(parent_id=Process.current().pk),
+        machine=Machine.current(),
+        env__CRAWL_ID=key,
     ).update(
         env={"CRAWL_ID": key, "RATE_LIMITED_UNTIL": int(until * 1000)},
     )
