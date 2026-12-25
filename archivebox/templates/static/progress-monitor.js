@@ -839,7 +839,7 @@
             const detail = running.map(h => h.label || h.plugin).join(', ') || stage;
             const toggle = `<button type="button" class="snapshot-toggle" aria-expanded="false" title="${escapeAttr(urlText + '\n' + detail)}">
                 <span class="snapshot-title">${escapeHtml(urlText.replace(/^https?:\/\//, ''))}</span>
-                ${snapshot.depth ? `<span>Depth ${snapshot.depth}</span>` : ''}
+                ${snapshot.depth >= 1 ? `<span>Depth ${snapshot.depth}</span>` : ''}
                 <span class="snapshot-stage ${snapshot.navigation_error ? 'error' : work ? 'running' : ''}">${escapeHtml(stage)}</span>
                 <span class="hook-counts"><span title="Succeeded">✓ ${snapshot.completed_plugins || 0}</span>${snapshot.failed_plugins ? `<span class="error" title="Failed">✕ ${snapshot.failed_plugins}</span>` : ''}</span>
                 <span class="hook-progress" title="Finished hooks">${settled}/${total || '…'}</span>
@@ -1050,25 +1050,31 @@
             return crawlBadge('', maxText, field ? adminFieldUrl(field) : '', title, style);
         };
         const hasSettings = expanded && !crawl.collapsed;
+        // These are measurements of this crawl, independent of host pressure.
+        // Keep them visible on phones even when the settings are tucked away.
+        const resources = hasSettings ? [
+            crawl.ram_bytes != null ? crawlBadge('', `RAM ${crawl.ram_display}`, '', 'Resident memory of active hooks and their child processes') : '',
+            crawl.cpu_percent != null ? crawlBadge('', `CPU ${crawl.cpu_percent}%`, '', 'CPU used by active hooks and their child processes · 100% per core') : '',
+            crawl.disk_bytes || (crawl.status === 'started' && monitor.dataset.progressScope !== 'snapshot' && !monitor.classList.contains('is-guest'))
+                ? crawlBadge('', `Disk ${crawl.disk_display || '…'}`, '', 'Total saved output of all URLs in this crawl') : '',
+        ].join('') : '';
         // Only render the divider when both crawl and per-URL limits are at risk.
         const limits = hasSettings ? [
             [
                 limitBadge('max_urls', 'Edit max URLs', currentUrlCount, crawl.max_urls, `${crawl.max_urls} URLs`),
                 limitBadge('crawl_timeout', `Edit max crawl time · ${crawlDuration(elapsed)} elapsed`, elapsed, timeout, crawlDuration(timeout, true), avgTime),
-                limitBadge('crawl_max_size', `Edit max crawl size · ${crawl.crawl_output_size_display} used`,
-                    crawl.crawl_output_size, crawl.max_crawl_size, crawl.max_crawl_size_display, crawl.avg_snapshot_size),
+                limitBadge('crawl_max_size', `Edit max crawl size · ${crawl.disk_display || crawl.crawl_output_size_display} used`,
+                    crawl.disk_bytes ?? crawl.crawl_output_size, crawl.max_crawl_size, crawl.max_crawl_size_display, crawl.avg_snapshot_size),
             ].join(''),
-            [
-                limitBadge('', 'Maximum time per snapshot attempt', avgTime, crawl.snapshot_timeout, `${crawl.snapshot_timeout}s`),
-                limitBadge('snapshot_max_size', 'Edit max snapshot size', crawl.avg_snapshot_size,
-                    crawl.max_snapshot_size, `${crawl.max_snapshot_size_display}/URL`),
-            ].join(''),
+            limitBadge('snapshot_max_size', `Edit max snapshot size · ${crawl.avg_snapshot_size_display} average · ${crawl.max_snapshot_size_display} limit per URL`,
+                crawl.avg_snapshot_size, crawl.max_snapshot_size, `${crawl.max_snapshot_size_display}/URL`),
         ].filter(Boolean).map(group => `<span>${group}</span>`).join('') : '';
         const crawlBadges = hasSettings ? [
+            resources ? `<span class="crawl-resources" role="group" aria-label="Crawl resource usage">${resources}</span>` : '',
             '<span class="crawl-options">',
             // Public snapshot viewers get no persona: it names a private login.
             crawl.persona ? crawlBadge('<circle cx="12" cy="7" r="4"/><path d="M4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2"/>', crawl.persona, crawl.persona_admin_url, 'Edit persona config') : '',
-            crawlBadge('<circle cx="4" cy="18" r="2.5"/><circle cx="20" cy="18" r="2.5"/><path d="M4 12a8 8 0 0 1 16 0m-4-3 4 3 3-4"/>', `Depth ${crawl.max_depth || 0}`, adminFieldUrl('max_depth'), 'Edit crawl depth'),
+            crawl.max_depth >= 1 ? crawlBadge('<circle cx="4" cy="18" r="2.5"/><circle cx="20" cy="18" r="2.5"/><path d="M4 12a8 8 0 0 1 16 0m-4-3 4 3 3-4"/>', `Depth ${crawl.max_depth}`, adminFieldUrl('max_depth'), 'Edit crawl depth') : '',
             crawlBadge('<path d="M8 5h13M8 12h13M8 19h13M3 5h.5M3 12h.5M3 19h.5"/>', `${currentUrlCount} URL${currentUrlCount === 1 ? '' : 's'}`, adminFieldUrl('max_urls'), 'Edit max URLs'),
             crawl.tags?.length ? crawlBadge('<path d="M3 3h9l10 10-9 9L3 12z"/><circle cx="8" cy="8" r="1.4"/>', crawl.tags.join(', '), adminFieldUrl('tags_editor'), 'Edit crawl tags') : '',
             '</span>',
@@ -1394,7 +1400,7 @@
             const last = prior.get(crawl.id);
             if (last?.totals_sampled_at > (crawl.totals_sampled_at ?? 0)) {
                 for (const key of ['failed_snapshots', 'totals_sampled_at', 'first_snapshot_at', 'crawl_output_size',
-                    'crawl_output_size_display', 'avg_snapshot_size', 'avg_snapshot_size_display']) {
+                    'crawl_output_size_display', 'disk_bytes', 'disk_display', 'avg_snapshot_size', 'avg_snapshot_size_display']) {
                     if (last[key] !== undefined) crawl[key] = last[key];
                 }
             }

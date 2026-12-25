@@ -1998,6 +1998,7 @@ class CrawlRunner:
         self.root_crawl_event_id = crawl_event.event_id
         from archivebox.misc.db import is_postgres
         from archivebox.progressmonitor.frames import serve_frames
+        from archivebox.progressmonitor.metrics import publish_crawl_usage
 
         # Workers on other hosts cannot see this runner's temporary frames.
         # A preview is optional and must never hold up capture or shutdown.
@@ -2005,15 +2006,17 @@ class CrawlRunner:
         if is_postgres() and "chrome_screencast" in plugins:
             assert isinstance(self.base_config, ArchiveBoxBaseConfig)
             frames = asyncio.create_task(serve_frames(self.crawl.pk, self.results.previews, self.base_config.TMP_DIR))
+        usage = asyncio.create_task(publish_crawl_usage(str(self.crawl.pk), self.persisted_process_service.running_hooks, self.base_config))
         cancel_watcher = self._cancel_watcher = asyncio.create_task(self.watch_for_cancelled_crawl(crawl_event))
         try:
             await _run_event_now(self.bus.emit(crawl_event), None)
         finally:
             cancel_watcher.cancel()
+            usage.cancel()
             if frames:
                 frames.cancel()
                 await asyncio.gather(frames, return_exceptions=True)
-            await asyncio.gather(cancel_watcher, return_exceptions=True)
+            await asyncio.gather(cancel_watcher, usage, return_exceptions=True)
             self._cancel_watcher = None
         if await self.crawl_is_cancelled():
             self._skip_wait_until_idle = True

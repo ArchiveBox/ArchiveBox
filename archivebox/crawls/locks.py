@@ -190,6 +190,7 @@ def renew_queued_crawls(process) -> Iterator[None]:
     from archivebox.config.common import get_config, normalize_runtime_config
     from archivebox.plugins.discovery import current_process_attributes, plugin_operation
     from archivebox.workers.models import ACTIVE_STATE_LEASE_SECONDS
+    from archivebox.progressmonitor.metrics import crawl_usage_ready, live_crawl_usage
 
     config = normalize_runtime_config(get_config())
     attributes = current_process_attributes()
@@ -238,9 +239,14 @@ def renew_queued_crawls(process) -> Iterator[None]:
                             )
                         # Registration stats can be days old. Refresh on the shared runner's
                         # existing cadence without touching the config sync timestamp.
-                        if last_sample is None or time.monotonic() - last_sample >= 60:
+                        # A peer web server cannot read node-local scratch.
+                        # Send active measurements on the existing 10s heartbeat.
+                        usage = live_crawl_usage.copy() if uses_crawl_claims() else {}
+                        if usage or last_sample is None or time.monotonic() - last_sample >= 60:
                             last_sample = time.monotonic()
                             if stats := get_host_stats():
+                                if usage:
+                                    stats["crawl_usage"] = usage
                                 Machine.objects.filter(pk=process.machine_id).update(stats=stats)
                     finally:
                         try:
@@ -254,7 +260,9 @@ def renew_queued_crawls(process) -> Iterator[None]:
                     # Future claims still need heartbeats after it reconnects.
                     connections.close_all()
                     logging.getLogger(__name__).exception("Could not renew queued crawls")
-                if stop.wait(10):
+                crawl_usage_ready.wait(10)
+                crawl_usage_ready.clear()
+                if stop.is_set():
                     return
         finally:
             connections.close_all()
@@ -265,6 +273,7 @@ def renew_queued_crawls(process) -> Iterator[None]:
         yield
     finally:
         stop.set()
+        crawl_usage_ready.set()
         thread.join()
 
 

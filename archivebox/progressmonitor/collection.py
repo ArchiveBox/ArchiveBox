@@ -72,7 +72,7 @@ def failed_load_count():
     return Count("downloaded_at", filter=Q(status=Snapshot.StatusChoices.SEALED) & Exists(failed))
 
 
-def crawl_summary(crawl_id, *, snapshot_id=None, completed=None, total=None):
+def crawl_summary(crawl_id, *, snapshot_id=None, completed=None, total=None, active=False):
     """Sample sealed snapshot metadata without adding table scans to polls."""
     # A poll can land on any HTTP worker. Share the aggregate and its
     # refresh throttle on this host just like the collection totals.
@@ -86,7 +86,10 @@ def crawl_summary(crawl_id, *, snapshot_id=None, completed=None, total=None):
     changed = small and summary is not None and summary["snapshots"] != completed
     if total and summary and not summary.get("first_snapshot_at"):
         changed = True
-    if (summary is None or changed or time() - summary["sampled_at"] >= 30) and _refresh_lock.acquire(blocking=False):
+    # An expanded crawl can write files before a URL finishes. Keep the
+    # normal throttle for long queues and collapsed cards.
+    interval = 5 if active and total and total <= 100 else 30
+    if (summary is None or changed or time() - summary["sampled_at"] >= interval) and _refresh_lock.acquire(blocking=False):
         try:
             refresh_due = crawl_cache.add(f"{key}:refresh", True, timeout=2 if small else 30)
         except Exception:
@@ -107,7 +110,8 @@ def crawl_summary(crawl_id, *, snapshot_id=None, completed=None, total=None):
                     snapshots = snapshots.filter(pk=snapshot_id)
                 sampled_at = time()
                 # The timeout starts at the first snapshot, even if still queued.
-                # Keep output and completion counts restricted to sealed rows.
+                # Include written output from in-flight URLs in disk usage.
+                # Only sealed snapshots contribute to the per-URL average.
                 sealed = Q(status=Snapshot.StatusChoices.SEALED)
                 totals = snapshots.aggregate(
                     first_snapshot_at=Min("created_at"),
@@ -115,6 +119,7 @@ def crawl_summary(crawl_id, *, snapshot_id=None, completed=None, total=None):
                     cancelled=Count("pk", filter=sealed & Q(downloaded_at__isnull=True)),
                     failed=failed_load_count(),
                     bytes=Sum("output_size", filter=sealed, default=0),
+                    disk_bytes=Sum("output_size", default=0),
                 )
                 if snapshot_id is None:
                     urls = Crawl.objects.filter(pk=crawl_id).values_list("urls", flat=True).first()

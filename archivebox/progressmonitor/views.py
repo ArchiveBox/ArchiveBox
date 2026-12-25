@@ -916,14 +916,19 @@ def live_progress_view(request, *, authorized_snapshot=None):
                 ],
             )
 
+        show_crawl_usage = is_admin and not scoped_snapshot and bool(detailed_crawl_ids)
+        # Reuse the worker inventory join. A peer PID can belong to a
+        # completely unrelated process on the server handling this poll.
+        usage_fields = ("machine__stats__crawl_usage",) if show_crawl_usage else ()
         running_processes = (
             process_scope([*worker_crawl_ids, *worker_snapshot_crawls])
             .filter(status=Process.StatusChoices.RUNNING)
-            .values("machine__guid", "machine__hostname", *process_value_fields)
+            .values("machine__guid", "machine__hostname", *usage_fields, *process_value_fields)
         )
         running_worker_ids: set[str] = set()
         running_snapshot_ids: set[str] = set()
         running_crawls: dict[str, str] = {}
+        crawl_usage = {}
         setup_dirs = {}
         setup_runners = {}
         # The current capture attempt began when its earliest live hook did
@@ -945,6 +950,9 @@ def live_progress_view(request, *, authorized_snapshot=None):
                 continue
             running_worker_ids.add(str(proc["id"]))
             running_crawls[crawl_id] = proc["machine__hostname"]
+            if show_crawl_usage and crawl_id in detailed_crawl_ids and crawl_id not in crawl_usage:
+                sample = caches["thumbnails"].get(f"live:crawl:{crawl_id}") or (proc["machine__stats__crawl_usage"] or {}).get(crawl_id)
+                crawl_usage[crawl_id] = sample if sample and abs(now.timestamp() - sample["sampled_at"]) < 20 else {}
             if not snapshot_id and crawl_id in detailed_crawl_ids and proc["process_type"] == Process.TypeChoices.HOOK:
                 # The capture node's mount point can differ from the web node's.
                 setup_dirs[crawl_id] = Path(proc["pwd"]).parent
@@ -1207,6 +1215,7 @@ def live_progress_view(request, *, authorized_snapshot=None):
                 snapshot_id=scoped_snapshot.pk if scoped_snapshot is not None else None,
                 completed=completed_snapshots,
                 total=total_snapshots,
+                active=show_crawl_usage and crawl_id in detailed_crawl_ids and bool(started_snapshots),
             )
             cancelled_snapshots = totals["cancelled"] if totals is not None else None
             # The runner creates snapshot rows progressively. Never add the
@@ -1552,19 +1561,33 @@ def live_progress_view(request, *, authorized_snapshot=None):
             first_snapshot_at = (totals or {}).get("first_snapshot_at")
             crawl_output_size = totals["bytes"] if totals is not None else None
             avg_snapshot_size = totals["bytes"] // totals["snapshots"] if totals and totals["snapshots"] else None
-            # These crawl-scope limits are frozen in Crawl.config. Rendering
-            # them must not resolve personas, probe binaries, or reread config.
-            max_urls = int(crawl["config"].get("CRAWL_MAX_URLS", request_config.CRAWL_MAX_URLS) or 0)
-            crawl_max_size = int(crawl["config"].get("CRAWL_MAX_SIZE", request_config.CRAWL_MAX_SIZE) or 0)
-            crawl_timeout = int(crawl["config"].get("CRAWL_TIMEOUT", request_config.CRAWL_TIMEOUT) or 0)
-            snapshot_max_size = int(crawl["config"].get("SNAPSHOT_MAX_SIZE", request_config.SNAPSHOT_MAX_SIZE) or 0)
-            # TIMEOUT applies to individual hooks. Use the runner's full attempt
-            # budget for the crawl's default plugins, independent of any retries.
-            snapshot_timeout = None
-            if is_admin:
-                from archivebox.workers.runner import snapshot_attempt_timeout
+            # Use the runner's resolved limits when available. Before startup,
+            # environment settings take precedence over the frozen crawl config.
+            usage = crawl_usage.get(crawl_id, {})
 
-                snapshot_timeout = snapshot_attempt_timeout(get_plugin_catalog().select(default_selection), crawl["config"])
+            def limit(key):
+                default = request_config.get(key)
+                value = default if key in os.environ else crawl["config"].get(key, default)
+                return int(usage.get("limits", {}).get(key, value) or 0)
+
+            max_urls = limit("CRAWL_MAX_URLS")
+            crawl_max_size = limit("CRAWL_MAX_SIZE")
+            crawl_timeout = limit("CRAWL_TIMEOUT")
+            snapshot_max_size = limit("SNAPSHOT_MAX_SIZE")
+            # The CLI parses "750mb" as 750 * 1024². Compare usage in the
+            # same units while preserving decimal limits set in the editor.
+            crawl_base = 1024 if crawl_max_size and crawl_max_size % 1024**2 == 0 else 1000
+            snapshot_base = 1024 if snapshot_max_size and snapshot_max_size % 1024**2 == 0 else 1000
+            if show_crawl_usage:
+                if usage:
+                    header.update(
+                        ram_bytes=usage["ram_bytes"],
+                        ram_display=printable_filesize(usage["ram_bytes"]),
+                        cpu_percent=usage["cpu_percent"],
+                    )
+                if totals and (totals.get("disk_bytes") or totals["snapshots"] == completed_snapshots):
+                    disk = totals.get("disk_bytes", totals["bytes"])
+                    header.update(disk_bytes=disk, disk_display=printable_filesize(disk, base=crawl_base))
 
             # Check if retry_at is in the future (would prevent worker from claiming)
             retry_at_future = crawl["retry_at"] > now if crawl["retry_at"] else False
@@ -1599,16 +1622,19 @@ def live_progress_view(request, *, authorized_snapshot=None):
                     "max_urls": max_urls,
                     "max_crawl_size": crawl_max_size,
                     "crawl_timeout": crawl_timeout,
-                    "snapshot_timeout": snapshot_timeout,
                     "first_snapshot_at": first_snapshot_at.isoformat() if first_snapshot_at else None,
                     "max_snapshot_size": snapshot_max_size,
-                    "max_crawl_size_display": printable_filesize(crawl_max_size) if crawl_max_size else "unlimited",
+                    "max_crawl_size_display": printable_filesize(crawl_max_size, base=crawl_base) if crawl_max_size else "unlimited",
                     "crawl_timeout_display": f"{crawl_timeout}s" if crawl_timeout else "unlimited",
-                    "max_snapshot_size_display": printable_filesize(snapshot_max_size) if snapshot_max_size else "unlimited",
+                    "max_snapshot_size_display": printable_filesize(snapshot_max_size, base=snapshot_base)
+                    if snapshot_max_size
+                    else "unlimited",
                     "crawl_output_size": crawl_output_size,
                     "avg_snapshot_size": avg_snapshot_size,
                     "crawl_output_size_display": printable_filesize(crawl_output_size or 0) if totals is not None else "…",
-                    "avg_snapshot_size_display": printable_filesize(avg_snapshot_size) if avg_snapshot_size is not None else "…",
+                    "avg_snapshot_size_display": printable_filesize(avg_snapshot_size, base=snapshot_base)
+                    if avg_snapshot_size is not None
+                    else "…",
                     "tags": crawl_tags,
                     "setup_plugins": crawl_setup_plugins,
                     "setup_total_plugins": crawl_setup_total,

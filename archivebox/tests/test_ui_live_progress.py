@@ -53,6 +53,7 @@ def test_live_progress_keeps_surviving_snapshot_cards_after_adjacent_rows_finish
         status=Crawl.StatusChoices.STARTED,
         created_at=now - timedelta(days=20),
         modified_at=now,
+        max_depth=1,
         config={
             **crawl.config,
             "CRAWL_MAX_URLS": 6,
@@ -124,7 +125,11 @@ def test_live_progress_keeps_surviving_snapshot_cards_after_adjacent_rows_finish
         rows = page.locator("#crawl-tree .snapshot-item[data-snapshot-id]")
         expect(rows).to_have_count(5)
         badges = page.locator("#crawl-tree .crawl-badges")
+        # Current resource use stays visible even with mobile settings closed.
+        usage = page.get_by_role("group", name="Crawl resource usage")
+        expect(usage).to_contain_text("Disk 8 MB")
         page.get_by_role("button", name="Crawl settings").click()
+        expect(badges.locator('[href$="#id_max_depth"]')).to_have_text("Depth 1")
         count = badges.locator('.crawl-options [href$="#id_max_urls"]')
         expect(count).to_have_text("6 URLs")
         expect(count.locator("svg")).to_be_visible()
@@ -136,7 +141,10 @@ def test_live_progress_keeps_surviving_snapshot_cards_after_adjacent_rows_finish
             badge = limits.locator(f'[href$="#id_{field}"]')
             expect(badge).to_have_css("border-bottom-width", "2px")
             expect(badge).to_have_css("border-bottom-color", "rgb(220, 38, 38)")
-        expect(limits.locator('[title="Maximum time per snapshot attempt"]')).to_have_text(re.compile(r"\d+s"))
+        # Even a slow capture must not advertise the runner's internal
+        # sum of hook deadlines as an editable per-URL timeout.
+        expect(limits.locator('[title^="Maximum time per snapshot attempt"]')).to_have_count(0)
+        expect(limits.locator('[href$="#id_snapshot_max_size"]')).to_have_attribute("title", re.compile("8 MB.*10 MB"))
         expect(average).to_contain_text("8 MB/URL")
         average_time = average.locator('[title="Average elapsed time per completed snapshot"]')
         expect(average_time).to_have_text("16d")
@@ -145,7 +153,7 @@ def test_live_progress_keeps_surviving_snapshot_cards_after_adjacent_rows_finish
         # One completed URL is too early to project either crawl limit.
         expect(size).to_have_count(0)
         expect(elapsed).to_have_count(0)
-        expect(limits.locator(".crawl-badge")).to_have_count(3)
+        expect(limits.locator(".crawl-badge")).to_have_count(2)
         expect(limits.locator(".warning")).to_have_count(1)
         row_list = rows.first.locator("..")
         assert row_list.evaluate("el => [...el.childNodes].some(node => node.nodeType === Node.TEXT_NODE && !node.textContent.trim())")
@@ -162,6 +170,7 @@ def test_live_progress_keeps_surviving_snapshot_cards_after_adjacent_rows_finish
         expect(elapsed).to_have_text("30d")
         expect(limits.locator(".projected")).to_have_count(2)
         expect(size).to_have_attribute("title", re.compile("24 MB used"))
+        expect(usage).to_contain_text("Disk 24 MB")
         expect(size).to_have_class(re.compile(r"\bwarning\b"))
         expect(elapsed).to_have_class(re.compile(r"\bwarning\b"))
         expect(elapsed).to_have_css("border-bottom-width", "0px")
@@ -535,6 +544,7 @@ class TestLiveProgressView:
             CHROME_WAIT_FOR="load",
             CHROME_PAGELOAD_TIMEOUT="90",
             CHROME_TIMEOUT="90",
+            SNAPSHOT_MAX_SIZE="786432000",
         )
         runner = run_archivebox_cmd(
             ["add", "--plugins=chrome,title", f"{painted_http_server.url}?capture=2"],
@@ -560,9 +570,17 @@ if local:
     hooks.update(modified_at=timezone.now() - timedelta(minutes=11))
 client = Client()
 client.force_login(get_user_model().objects.get(is_superuser=True))
-r = client.get("/progress.json", {"expanded_crawl": str(crawl.pk)}, HTTP_HOST="admin.archivebox.localhost:8000")
-assert r.status_code == 200, r.content
-job = next(item for item in r.json()["active_crawls"] if item["id"] == str(crawl.pk))
+# Navigation can start before the first process measurement. Follow the
+# same polls as an open monitor while the real browser is still loading.
+import time
+deadline = time.monotonic() + 5
+while True:
+    r = client.get("/progress.json", {"expanded_crawl": str(crawl.pk)}, HTTP_HOST="admin.archivebox.localhost:8000")
+    assert r.status_code == 200, r.content
+    job = next(item for item in r.json()["active_crawls"] if item["id"] == str(crawl.pk))
+    if "ram_bytes" in job or time.monotonic() >= deadline:
+        break
+    time.sleep(0.25)
 setup = {item["label"]: item for item in job["setup_plugins"]}
 assert {"chrome launch", "chrome wait", "chrome kill zombies"} <= setup.keys(), setup
 badge = setup["chrome launch"]
@@ -570,6 +588,9 @@ assert badge["id"] == str(launch.pk) and badge["status"] == "succeeded", badge
 assert "started_at" not in badge and "pid" not in badge, badge
 assert badge["elapsed"] == round((wait.ended_at - launch.started_at).total_seconds(), 1), badge
 assert (job["worker_pid"] is not None) == local
+assert job["ram_bytes"] > 0, job.keys()
+assert job["cpu_percent"] >= 0, job.keys()
+assert job["max_snapshot_size_display"] == "750 MB"
 launch.refresh_from_db()
 assert launch.status == "running"
 print(local)
@@ -580,7 +601,7 @@ print(local)
                 response = run_archivebox_cmd(
                     ["manage", "shell", "-c", check],
                     cwd=initialized_archive,
-                    env={**env, "ARCHIVEBOX_MACHINE_ID": node},
+                    env={**env, "ARCHIVEBOX_MACHINE_ID": node, "SNAPSHOT_MAX_SIZE": "104857600"},
                 )
                 assert response.returncode == 0, response.stderr
                 assert response.stdout.strip().splitlines()[-1] == str(node == "lemon")
@@ -656,6 +677,7 @@ print(local)
                 expect(setup.locator(".extractor-badge")).to_have_count(1)
                 expect(setup.locator(".extractor-badge.failed")).to_contain_text("chrome wait")
                 # Setup has no measurements yet and no limit is at risk.
+                expect(header.locator('[href$="#id_max_depth"]')).to_have_count(0)
                 expect(header.get_by_role("group", name="Maximums", include_hidden=True)).to_have_count(0)
                 expect(header.get_by_role("group", name="Avg per snapshot", include_hidden=True)).to_have_count(0)
                 assert header.locator(".crawl-badges > span").evaluate_all("rows => new Set(rows.map(row => row.offsetTop)).size") == 1
@@ -952,6 +974,7 @@ print(local)
                 break
             time.sleep(0.05)
         assert totals["crawl_output_size"] == sum(range(1, 306))
+        assert totals["disk_bytes"] == sum(range(1, 306)) + 9999
         assert totals["cancelled_snapshots"] == 153
         assert totals["total_snapshots"] == 306
         assert totals["completed_snapshots"] == 305
@@ -968,6 +991,7 @@ print(local)
             time.sleep(0.05)
         assert scoped["total_snapshots"] == 1
         assert scoped["crawl_output_size"] == 9999
+        assert "disk_bytes" not in scoped
         assert scoped["cancelled_snapshots"] == 1
 
     def test_live_cover_probe_before_page_paints(self, admin_client, snapshot):

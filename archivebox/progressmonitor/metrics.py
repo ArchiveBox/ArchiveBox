@@ -1,16 +1,18 @@
 """Infrequent, read-only telemetry. Polls return cached data without waiting."""
 
+import asyncio
 import json
 import logging
-from collections import Counter
+from collections import Counter, defaultdict
 from contextvars import copy_context
 from datetime import timedelta
 from pathlib import Path
-from threading import Lock, Thread
-from time import time
+from threading import Event, Lock, Thread
+from time import monotonic, time
 
+import psutil
 from atomicwrites import atomic_write
-from django.core.cache import cache
+from django.core.cache import cache, caches
 from django.db import close_old_connections, connections
 from django.db.models import Count, Exists, OuterRef, Q
 from django.utils import timezone
@@ -21,6 +23,82 @@ from archivebox.progressmonitor.collection import failed_load_count
 
 _refresh_lock = Lock()
 REFRESH_SECONDS = 60
+live_crawl_usage = {}
+crawl_usage_ready = Event()
+
+
+def _hook_usage(hooks):
+    # Walk the runner once per sample, not once per hook. Chrome renderers
+    # are descendants of its launch hook, while sibling crawls share only
+    # the Python parent. Never charge that parent to every crawl.
+    children = defaultdict(list)
+    runner = psutil.Process()
+    for process in runner.children(recursive=True):
+        try:
+            children[process.ppid()].append(process)
+        except (psutil.Error, OSError):
+            continue
+    roots = {hook.pid for hook in hooks if hook.returncode is None}
+    pending = [process for process in children[runner.pid] if process.pid in roots]
+    ram = 0
+    cpu = {}
+    while pending:
+        process = pending.pop()
+        pending.extend(children[process.pid])
+        try:
+            with process.oneshot():
+                times = process.cpu_times()
+                ram += process.memory_info().rss
+                # psutil identities include creation time, so PID reuse cannot
+                # turn an old hook's accumulated CPU time into a new reading.
+                cpu[process] = times.user + times.system
+        except (psutil.Error, OSError):
+            continue
+    return ram, cpu
+
+
+async def publish_crawl_usage(crawl_id, running_hooks, config):
+    """Sample on the capturing node, independently of viewers and polling."""
+    key = f"live:crawl:{crawl_id}"
+    previous = {}
+    first_sample = True
+    last = monotonic()
+    try:
+        # The capturing node may override frozen limits via its own environment.
+        limits = {name: config[name] for name in ("CRAWL_MAX_URLS", "CRAWL_MAX_SIZE", "CRAWL_TIMEOUT", "SNAPSHOT_MAX_SIZE")}
+        while True:
+            await asyncio.sleep(3 if previous else 1)
+            hooks = tuple(running_hooks.values())
+            ram, cpu = await asyncio.to_thread(_hook_usage, hooks) if hooks else (0, {})
+            now = monotonic()
+            if cpu:
+                # The sampler starts before the crawl emits its first hook.
+                # New processes contribute all CPU time up to this sample.
+                used = sum(max(0, seconds - previous.get(process, 0)) for process, seconds in cpu.items())
+                sample = {
+                    "sampled_at": time(),
+                    "limits": limits,
+                    "ram_bytes": ram,
+                    "cpu_percent": round(100 * used / (now - last), 1),
+                }
+                live_crawl_usage[crawl_id] = sample
+                if first_sample:
+                    # Short crawls can finish before the runner's first 10s
+                    # heartbeat. Publish once at startup for remote viewers.
+                    from archivebox.misc.db import uses_crawl_claims
+
+                    if uses_crawl_claims():
+                        crawl_usage_ready.set()
+                    first_sample = False
+                # Share the same short-lived scratch space as live previews.
+                await asyncio.to_thread(caches["thumbnails"].set, key, sample, timeout=10)
+            else:
+                live_crawl_usage.pop(crawl_id, None)
+            previous, last = cpu, now
+    except Exception:
+        logging.getLogger(__name__).exception("Could not sample crawl resource usage")
+    finally:
+        live_crawl_usage.pop(crawl_id, None)
 
 
 def recent_nodes(now):

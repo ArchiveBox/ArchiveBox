@@ -115,6 +115,9 @@ class ProcessService(BaseService):
         self._iface = None
         self._crawl_config = None
         self._env_configs = {}
+        # A single runner can own several crawls. Keep the actual handles
+        # for this bus so telemetry never guesses ownership from a PID alone.
+        self.running_hooks: dict[int, asyncio.subprocess.Process] = {}
         super().__init__(bus)
         self.bus.on(ProcessStartedEvent, self.on_ProcessStartedEvent__save_to_db)
         self.bus.on(ProcessCompletedEvent, self.on_ProcessCompletedEvent__save_to_db)
@@ -181,6 +184,8 @@ class ProcessService(BaseService):
         return self._iface
 
     async def on_ProcessStartedEvent__save_to_db(self, event: ProcessStartedEvent) -> dict:
+        if event.pid and event.subprocess.returncode is None:
+            self.running_hooks[event.pid] = event.subprocess
         process = await save_hook_event(self._save_started_process_to_db, event)
         if event.hook_name.startswith("on_Snapshot"):
             snapshot_event = await self.bus.find(
@@ -277,6 +282,8 @@ class ProcessService(BaseService):
         return process
 
     async def on_ProcessCompletedEvent__save_to_db(self, event: ProcessCompletedEvent) -> dict | None:
+        if (hook := self.running_hooks.get(event.pid)) and hook.returncode is not None:
+            self.running_hooks.pop(event.pid)
         # Django already serializes thread-sensitive calls. A second queue
         # made every exit wait for every earlier exit to rejoin the ORM
         # executor between queries. Submit once, keeping ordinary autocommit

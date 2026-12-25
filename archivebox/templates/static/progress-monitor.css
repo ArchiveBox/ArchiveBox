@@ -636,6 +636,18 @@
     color: #225c9f;
     background: #e5f0ff;
 }
+#progress-monitor .crawl-resources {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    border-radius: 4px;
+    background: #e7eef5;
+    color: #263e54;
+    font-variant-numeric: tabular-nums;
+    cursor: help;
+}
+#progress-monitor .crawl-resources .crawl-badge + .crawl-badge { border-left: 1px solid #c7d1df; border-radius: 0; }
+#progress-monitor .crawl-resources .crawl-badge,
 #progress-monitor .crawl-usage .crawl-badge {
     background: transparent;
     color: inherit;
@@ -764,7 +776,9 @@
     #progress-monitor .crawl-info:has(.crawl-tabs) .crawl-title-link > span { display: none; }
     #progress-monitor .crawl-title-link { flex-basis: 0; }
     #progress-monitor .crawl-settings { display: grid; place-items: center; }
-    #progress-monitor .crawl-info:has(.crawl-settings[aria-expanded=false]) + .crawl-badges { display: none; }
+    #progress-monitor .crawl-info:has(.crawl-settings[aria-expanded=false]) + .crawl-badges {
+        &:not(:has(.crawl-resources)), > :not(.crawl-resources) { display: none; }
+    }
 }
 
 @container (max-width: 600px) {
