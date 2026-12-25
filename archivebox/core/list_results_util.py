@@ -48,7 +48,7 @@ from django.db.models import (
     Value,
     When,
 )
-from django.db.models.expressions import RawSQL
+from django.db.models.expressions import Col, RawSQL
 from django.db.models.functions import Cast, JSONArray
 from django.db.models.base import DEFERRED
 
@@ -77,7 +77,7 @@ class _LinkManifest(Func):
         result, plugin, output = (compiler.compile(expr)[0] for expr in self.source_expressions)
         requested = self.extra.get("requested_paths", ())
         trim = "btrim" if connection.vendor == "postgresql" else "trim"
-        params = [*requested, self._whitespace]
+        params = (*requested, self._whitespace)
         # Find the primary by key before joining any metadata. An exact
         # prefixed key wins over its short spelling. Only replay also needs
         # the requested asset. Without a primary, preserve fallback ordering.
@@ -143,7 +143,7 @@ class _HasSavedOutput(Func):
                 AND lower(link.path) NOT LIKE %s AND lower(link.path) NOT LIKE %s) THEN TRUE
             WHEN EXISTS (SELECT 1 FROM storage_archiveresultfile link
                 WHERE link.archiveresult_id = {result}) THEN FALSE END""",
-            [*params, "%.pid", "%.log", "%.sh", *params],
+            (*params, "%.pid", "%.log", "%.sh", *params),
         )
 
 

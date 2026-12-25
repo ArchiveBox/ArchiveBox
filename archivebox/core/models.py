@@ -73,6 +73,16 @@ if TYPE_CHECKING:
     from django.db.models.fields.related_descriptors import RelatedManager
     from archivebox.importers.models import ImporterSource
     from archivebox.config.common import ArchiveBoxBaseConfig
+    from archivebox.storage.models import ArchiveResultFile
+
+    # Django copies the queryset methods to both managers at runtime.
+    class ArchiveResultManager(models.Manager["ArchiveResult"]):
+        def with_files(self) -> "ArchiveResultQuerySet": ...
+        def filter(self, *args, **kwargs) -> "ArchiveResultQuerySet": ...
+        def using(self, alias: str | None) -> "ArchiveResultQuerySet": ...
+        def order_by(self, *field_names) -> "ArchiveResultQuerySet": ...
+        def select_related(self, *fields) -> "ArchiveResultQuerySet": ...
+        def all(self) -> "ArchiveResultQuerySet": ...
 
 
 class ShareInvitation(models.Model):
@@ -1602,7 +1612,10 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
     _imported_dates: dict[str, datetime | None]
 
     objects = SnapshotManager()
-    archiveresult_set: "RelatedManager[ArchiveResult]"
+    if TYPE_CHECKING:
+
+        @property
+        def archiveresult_set(self) -> ArchiveResultManager: ...
 
     def add_tag_ids(self, tag_ids: Iterable[int | str], *, emit_relationship: bool = True) -> None:
         from archivebox.api.webhook_membership import track_membership
@@ -5444,7 +5457,11 @@ class ArchiveResultQuerySet(PagedQuerySet):
 
 class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
     emoji: str = "📦"
-    objects = ArchiveResultQuerySet.as_manager()
+    file_links: "RelatedManager[ArchiveResultFile]"
+    if TYPE_CHECKING:
+        objects: ArchiveResultManager
+    else:
+        objects = ArchiveResultQuerySet.as_manager()
 
     class StatusChoices(models.TextChoices):
         QUEUED = "queued", "Queued"
@@ -5671,8 +5688,8 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
         # Django also calls this for a single deferred column. Reading a
         # missing FK during reconciliation must not discard file edits.
         if fields is None:
-            self.__dict__.pop("_file_map", None)
-            self.__dict__.pop("_pending_files", None)
+            vars(self).pop("_file_map", None)
+            vars(self).pop("_pending_files", None)
         return super().refresh_from_db(using=using, fields=fields, from_queryset=from_queryset)
 
     output_size = models.BigIntegerField(default=0, help_text="Total bytes of all output files")
@@ -5875,7 +5892,7 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
         if update_fields is not None and "output_files" in update_fields:
             kwargs["update_fields"] = (set(update_fields) - {"output_files"}) | ({"output_path_filter"} if write_files else set())
         if is_new and write_files and not self._pending_files:
-            self.__dict__.pop("_pending_files")
+            vars(self).pop("_pending_files")
             write_files = False
 
         # Readers may see a result before its files. This keeps the writer
@@ -5924,8 +5941,8 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
         if updated == 1:
             for field, value in values.items():
                 setattr(self, field, value)
-            self.__dict__.pop("_pending_files", None)
-            self.__dict__.pop("_file_map", None)
+            vars(self).pop("_pending_files", None)
+            vars(self).pop("_file_map", None)
             if "output_size" in values:
                 size_delta = int(values["output_size"] or 0) - previous_output_size
                 if size_delta:

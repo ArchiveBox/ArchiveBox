@@ -60,6 +60,8 @@ class ArchiveResultFile(models.Model):
     # Multiple hooks may name the same File differently. Keep only their
     # original key and per-report attributes here. The physical path, size,
     # producer and MIME belong to the single File shared by all readers.
+    archiveresult_id: UUID
+    file_id: UUID
     archiveresult = models.ForeignKey("core.ArchiveResult", on_delete=models.CASCADE, related_name="file_links", db_index=False)
     file = models.ForeignKey(File, on_delete=models.CASCADE, related_name="result_links")
     path = models.TextField()
@@ -75,7 +77,8 @@ class ArchiveResultFile(models.Model):
 class FileMap(models.Func):
     """Read a result's reported keys with current file metadata in one query."""
 
-    output_field = models.JSONField()
+    def __init__(self, result):
+        super().__init__(result, output_field=models.JSONField())
 
     @staticmethod
     def aggregate(connection):
@@ -88,7 +91,7 @@ class FileMap(models.Func):
         return """json_group_object(link.path, json_patch(link.metadata,
             json_object('size', stored.size, 'mimetype', stored.mimetype)))"""
 
-    def as_sql(self, compiler, connection, **extra_context):
+    def as_sql(self, compiler, connection, function=None, template=None, arg_joiner=None, **extra_context):
         key, params = compiler.compile(self.source_expressions[0])
         # Strip the SQLite JSON subtype when packing list rows. Otherwise
         # the outer JSON array would decode every nested file mapping.

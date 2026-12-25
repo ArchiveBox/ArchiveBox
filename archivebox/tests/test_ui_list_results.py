@@ -300,7 +300,9 @@ def test_plugin_icon_anchors_open_the_same_previews(snapshot, live_server, brows
                 expect(frame).to_have_attribute("src", re.compile(r"^(?!about:blank$).+"))
                 card_src = frame.get_attribute("src")
                 assert urlsplit(page.url).fragment == result.plugin
-                page.goto(page.url.split("#")[0] + "#" + paths[result.pk])
+                path = paths[result.pk]
+                assert path
+                page.goto(page.url.split("#")[0] + "#" + path)
                 expect(frame).to_have_attribute("src", card_src)
 
             if public:
