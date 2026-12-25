@@ -586,8 +586,10 @@
     color: #10685e;
     background: #dff6f0;
 }
-#progress-monitor .crawl-badges [href$="#id_crawl_timeout"] { color: #8b5109; background: #fff1d6; }
+#progress-monitor .crawl-badges [href$="#id_crawl_timeout"] { color: #40546b; background: #eaf0f6; }
 #progress-monitor .crawl-badges [href$="#id_tags_editor"] { color: #923759; background: #fce9f0; }
+#progress-monitor .crawl-badges .crawl-badge.warning { color: #994207; background: #ffedd5; }
+#progress-monitor .crawl-badges .crawl-badge.error { color: #b4232a; background: #fee2e2; }
 #progress-monitor .crawl-badges a.crawl-badge:hover { box-shadow: inset 0 0 0 1px currentColor; }
 #progress-monitor .crawl-stats .duration-badge {
     padding-inline-start: 10px;

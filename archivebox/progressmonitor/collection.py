@@ -20,7 +20,7 @@ from time import time
 from django.core.cache import cache, caches
 from django.db import DatabaseError, close_old_connections, connections
 from archivebox.misc.db import preview_query_budget, preview_timed_out
-from django.db.models import Count, Exists, OuterRef, Q, Sum
+from django.db.models import Count, Exists, Min, OuterRef, Q, Sum
 from django.db.models.functions import Now
 
 
@@ -61,7 +61,7 @@ def rate_limit_until(request, crawl_id, snapshot_id, retry_at):
 def failed_load_count():
     # A page can have dozens of inapplicable extractors, and a failed load
     # can produce many dependent errors. Count its navigation failure once.
-    from archivebox.core.models import ArchiveResult
+    from archivebox.core.models import ArchiveResult, Snapshot
 
     failed = ArchiveResult.objects.filter(
         snapshot_id=OuterRef("pk"),
@@ -69,10 +69,10 @@ def failed_load_count():
         hook_name__contains="chrome_navigate",
         status=ArchiveResult.StatusChoices.FAILED,
     )
-    return Count("downloaded_at", filter=Exists(failed))
+    return Count("downloaded_at", filter=Q(status=Snapshot.StatusChoices.SEALED) & Exists(failed))
 
 
-def crawl_summary(crawl_id, *, snapshot_id=None, completed=None):
+def crawl_summary(crawl_id, *, snapshot_id=None, completed=None, total=None):
     """Sample sealed snapshot metadata without adding table scans to polls."""
     # A poll can land on any HTTP worker. Share the aggregate and its
     # refresh throttle on this host just like the collection totals.
@@ -84,6 +84,8 @@ def crawl_summary(crawl_id, *, snapshot_id=None, completed=None):
     # Keep the longer throttle for large result histories.
     small = completed is not None and completed <= 100
     changed = small and summary is not None and summary["snapshots"] != completed
+    if total and summary and not summary.get("first_snapshot_at"):
+        changed = True
     if (summary is None or changed or time() - summary["sampled_at"] >= 30) and _refresh_lock.acquire(blocking=False):
         try:
             refresh_due = crawl_cache.add(f"{key}:refresh", True, timeout=2 if small else 30)
@@ -100,15 +102,19 @@ def crawl_summary(crawl_id, *, snapshot_id=None, completed=None):
                 from archivebox.core.models import Snapshot
                 from archivebox.crawls.models import Crawl
 
-                snapshots = Snapshot.objects.filter(crawl_id=crawl_id, status=Snapshot.StatusChoices.SEALED)
+                snapshots = Snapshot.objects.filter(crawl_id=crawl_id)
                 if snapshot_id is not None:
                     snapshots = snapshots.filter(pk=snapshot_id)
                 sampled_at = time()
+                # The timeout starts at the first snapshot, even if still queued.
+                # Keep output and completion counts restricted to sealed rows.
+                sealed = Q(status=Snapshot.StatusChoices.SEALED)
                 totals = snapshots.aggregate(
-                    snapshots=Count("*"),
-                    cancelled=Count("*") - Count("downloaded_at"),
+                    first_snapshot_at=Min("created_at"),
+                    snapshots=Count("pk", filter=sealed),
+                    cancelled=Count("pk", filter=sealed & Q(downloaded_at__isnull=True)),
                     failed=failed_load_count(),
-                    bytes=Sum("output_size", default=0),
+                    bytes=Sum("output_size", filter=sealed, default=0),
                 )
                 if snapshot_id is None:
                     urls = Crawl.objects.filter(pk=crawl_id).values_list("urls", flat=True).first()

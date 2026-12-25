@@ -30,6 +30,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 def test_live_progress_keeps_surviving_snapshot_cards_after_adjacent_rows_finish(live_server, browser_runtime, admin_user, crawl, tmp_path):
     from concurrent.futures import ThreadPoolExecutor
+    from datetime import timedelta
     from threading import enumerate as threads
     from urllib.parse import urlsplit
 
@@ -48,7 +49,18 @@ def test_live_progress_keeps_surviving_snapshot_cards_after_adjacent_rows_finish
     machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
     machine.save(update_fields=["config"])
     now = timezone.now()
-    Crawl.objects.filter(pk=crawl.pk).update(status=Crawl.StatusChoices.STARTED, modified_at=now)
+    Crawl.objects.filter(pk=crawl.pk).update(
+        status=Crawl.StatusChoices.STARTED,
+        created_at=now - timedelta(days=20),
+        modified_at=now,
+        config={
+            **crawl.config,
+            "CRAWL_MAX_URLS": 6,
+            "CRAWL_MAX_SIZE": 40_000_000,
+            "SNAPSHOT_MAX_SIZE": 10_000_000,
+            "CRAWL_TIMEOUT": 30 * 86400,
+        },
+    )
     snapshots = Snapshot.objects.bulk_create(
         [
             Snapshot(
@@ -66,7 +78,14 @@ def test_live_progress_keeps_surviving_snapshot_cards_after_adjacent_rows_finish
 
     # Start with a sampled failure. Otherwise the initial zero and the
     # two newly sealed cards race the independent tree and totals refreshes.
-    failed = Snapshot.objects.create(crawl=crawl, url="https://www.postgresql.org/docs/", status="sealed", downloaded_at=now)
+    failed = Snapshot.objects.create(
+        crawl=crawl,
+        url="https://www.postgresql.org/docs/",
+        status="sealed",
+        created_at=now - timedelta(days=16),
+        downloaded_at=now,
+        output_size=8_000_000,
+    )
     navigation = ArchiveResult.objects.create(
         snapshot=failed,
         plugin="chrome",
@@ -81,7 +100,11 @@ def test_live_progress_keeps_surviving_snapshot_cards_after_adjacent_rows_finish
 
     def seal_finished_snapshots():
         try:
-            return Snapshot.objects.filter(pk__in=deleted).update(status=Snapshot.StatusChoices.SEALED, retry_at=None)
+            return Snapshot.objects.filter(pk__in=deleted).update(
+                status=Snapshot.StatusChoices.SEALED,
+                retry_at=None,
+                output_size=8_000_000,
+            )
         finally:
             connections.close_all()
 
@@ -100,6 +123,13 @@ def test_live_progress_keeps_surviving_snapshot_cards_after_adjacent_rows_finish
             toggle.click()
         rows = page.locator("#crawl-tree .snapshot-item[data-snapshot-id]")
         expect(rows).to_have_count(5)
+        badges = page.locator("#crawl-tree .crawl-badges")
+        expect(badges.locator(".error")).to_have_text("URLS6 / MAX 6")
+        expect(badges.locator(".warning")).to_have_text("Avg 8 MB / MAX 10 MB")
+        size = badges.locator('[href$="#id_crawl_max_size"]')
+        elapsed = badges.locator('[href$="#id_crawl_timeout"]')
+        expect(size).to_have_text("8 MB")
+        expect(elapsed).to_have_text("16d")
         row_list = rows.first.locator("..")
         assert row_list.evaluate("el => [...el.childNodes].some(node => node.nodeType === Node.TEXT_NODE && !node.textContent.trim())")
         original_rows = [
@@ -109,6 +139,12 @@ def test_live_progress_keeps_surviving_snapshot_cards_after_adjacent_rows_finish
         assert writer.submit(seal_finished_snapshots).result(timeout=10) == 2
 
         expect(rows).to_have_count(3)
+        # One result was insufficient. At this pace six URLs will cost 48 MB
+        # and 32 days, but neither measured total has reached 80% yet.
+        expect(size).to_have_text("24 MB / MAX 40 MB")
+        expect(size).to_have_class(re.compile(r"\bwarning\b"))
+        expect(elapsed).to_have_class(re.compile(r"\bwarning\b"))
+        expect(elapsed).to_have_text("16d / MAX 30d")
         assert rows.evaluate_all("cards => cards.map(card => card.dataset.snapshotId)") == surviving
         assert row_list.evaluate("el => [...el.childNodes].every(node => node.nodeType !== Node.TEXT_NODE || !node.textContent.trim())")
         assert all(row.evaluate("el => el.isConnected") for row in original_rows)
@@ -125,6 +161,8 @@ def test_live_progress_keeps_surviving_snapshot_cards_after_adjacent_rows_finish
         assert cold.value.json()["active_crawls"][0]["failed_snapshots"] is None
         page.evaluate("() => new Promise(requestAnimationFrame)")
         expect(failures).to_have_text("1")
+        expect(size).to_have_text("24 MB / MAX 40 MB")
+        expect(elapsed).to_have_text("16d / MAX 30d")
         page.locator("#crawl-tree .crawl-stats").first.screenshot(path=str(tmp_path / "failure-count.png"))
 
         def finish_retry():

@@ -1195,6 +1195,7 @@ def live_progress_view(request, *, authorized_snapshot=None):
                 crawl_id,
                 snapshot_id=scoped_snapshot.pk if scoped_snapshot is not None else None,
                 completed=completed_snapshots,
+                total=total_snapshots,
             )
             cancelled_snapshots = totals["cancelled"] if totals is not None else None
             # The runner creates snapshot rows progressively. Never add the
@@ -1543,6 +1544,7 @@ def live_progress_view(request, *, authorized_snapshot=None):
                 # may be private: seed URLs, tags, and persona identity stay admin-only.
                 crawl_label = str(scoped_snapshot.url)[:60] if scoped_snapshot is not None else ""
                 urls_preview, crawl_tags, persona_name, persona_details = None, [], None, None
+            first_snapshot_at = (totals or {}).get("first_snapshot_at")
             crawl_output_size = totals["bytes"] if totals is not None else None
             avg_snapshot_size = int(totals["bytes"] / max(totals["snapshots"], 1)) if totals is not None else None
             # These crawl-scope limits are frozen in Crawl.config. Rendering
@@ -1585,6 +1587,7 @@ def live_progress_view(request, *, authorized_snapshot=None):
                     "max_urls": max_urls,
                     "max_crawl_size": crawl_max_size,
                     "crawl_timeout": crawl_timeout,
+                    "first_snapshot_at": first_snapshot_at.isoformat() if first_snapshot_at else None,
                     "max_snapshot_size": snapshot_max_size,
                     "max_crawl_size_display": printable_filesize(crawl_max_size) if crawl_max_size else "unlimited",
                     "crawl_timeout_display": f"{crawl_timeout}s" if crawl_timeout else "unlimited",

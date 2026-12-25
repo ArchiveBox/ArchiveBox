@@ -232,6 +232,15 @@
         return `${secs}s`;
     }
 
+    function crawlDuration(seconds, exact = false) {
+        if (seconds == null) return '…';
+        // Keep the elapsed time compact without rounding down a custom limit.
+        for (const [unit, size] of [['d', 86400], ['hr', 3600], ['m', 60]]) {
+            if (seconds >= size && (!exact || seconds % size === 0)) return Math.floor(seconds / size) + unit;
+        }
+        return Math.floor(seconds) + 's';
+    }
+
     function durationText(startedAt) {
         const startedMs = Date.parse(startedAt || '');
         if (!Number.isFinite(startedMs)) return '';
@@ -1015,28 +1024,38 @@
 
         // Show crawl-scale limits and sealed output sizes from DB metadata.
         const currentUrlCount = Math.max(crawl.total_snapshots || 0, crawl.urls_count || 0);
-        const maxUrlsText = (crawl.max_urls || 0) > 0 ? crawl.max_urls : 'unlimited';
-        const urlLimitText = `${currentUrlCount} / ${maxUrlsText}`;
-        const crawlSizeLimitText = `${crawl.crawl_output_size_display || '0 B'} / ${crawl.max_crawl_size_display || 'unlimited'}`;
-        // Show whole days for long limits without rounding custom timeouts.
-        const timeout = crawl.crawl_timeout;
-        const crawlTimeoutText = !(timeout > 0) ? 'unlimited'
-            : timeout % 86400 === 0 ? `${timeout / 86400}d`
-            : timeout % 3600 === 0 ? `${timeout / 3600}hr`
-            : timeout % 60 === 0 ? `${timeout / 60}m` : `${timeout}s`;
-        const snapshotSizeLimitText = `${crawl.avg_snapshot_size_display || '0 B'} / ${crawl.max_snapshot_size_display || 'unlimited'}`;
+        const done = crawl.completed_snapshots || 0;
+        const elapsed = crawl.first_snapshot_at
+            ? Math.max(0, (serverNowMs() - Date.parse(crawl.first_snapshot_at)) / 1000)
+            : crawl.total_snapshots ? null : 0;
+        // The byte sample can lag the completed count. Project the sampled
+        // average over all URLs so a newly finished row isn't lost between polls.
+        const predict = done >= 2 && done < currentUrlCount;
+        const limitBadge = (icon, field, title, used, max, value = used, maxText = max, average = 0) => {
+            let style = '';
+            if (max > 0 && used != null) {
+                if (used >= max) style = 'error';
+                else if (used >= max * 0.8 || (predict && average * currentUrlCount > max)) style = 'warning';
+            }
+            return crawlBadge(icon, style ? `${value} / MAX ${maxText}` : value, adminFieldUrl(field), title, style);
+        };
         const hasSettings = expanded && !crawl.collapsed;
         const crawlBadges = hasSettings ? [
             // Public snapshot viewers get no persona: it names a private login.
             crawl.persona ? crawlBadge('<circle cx="12" cy="7" r="4"/><path d="M4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2"/>', crawl.persona, crawl.persona_admin_url, 'Edit persona config') : '',
             crawlBadge('<circle cx="4" cy="18" r="2.5"/><circle cx="20" cy="18" r="2.5"/><path d="M4 12a8 8 0 0 1 16 0m-4-3 4 3 3-4"/>', `Depth ${crawl.max_depth || 0}`, adminFieldUrl('max_depth'), 'Edit crawl depth'),
-            crawlBadge('URLS', urlLimitText, adminFieldUrl('max_urls'), 'Edit max URLs'),
-            crawlBadge('<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 4 16 4 16 0V5M4 12c0 4 16 4 16 0"/>', crawlSizeLimitText, adminFieldUrl('crawl_max_size'), 'Edit max crawl size'),
-            crawlBadge('<path d="M5 3h14M5 21h14M7 3v4l10 10v4M17 3v4L7 17v4"/>', crawlTimeoutText, adminFieldUrl('crawl_timeout'), 'Edit max crawl time'),
-            crawlBadge('<path d="M5 3h9l5 5v13H5zM14 3v6h5M9 13h6M9 17h4"/>', `Avg ${snapshotSizeLimitText}`, adminFieldUrl('snapshot_max_size'), 'Edit max snapshot size'),
+            limitBadge('URLS', 'max_urls', 'Edit max URLs', currentUrlCount, crawl.max_urls),
+            limitBadge('<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 4 16 4 16 0V5M4 12c0 4 16 4 16 0"/>',
+                'crawl_max_size', 'Edit max crawl size', crawl.crawl_output_size, crawl.max_crawl_size,
+                crawl.crawl_output_size_display, crawl.max_crawl_size_display, crawl.avg_snapshot_size),
+            limitBadge('<path d="M5 3h9l5 5v13H5zM14 3v6h5M9 13h6M9 17h4"/>',
+                'snapshot_max_size', 'Edit max snapshot size', crawl.avg_snapshot_size, crawl.max_snapshot_size,
+                `Avg ${crawl.avg_snapshot_size_display}`, crawl.max_snapshot_size_display),
+            limitBadge('<path d="M5 3h14M5 21h14M7 3v4l10 10v4M17 3v4L7 17v4"/>',
+                'crawl_timeout', 'Edit max crawl time', elapsed, crawl.crawl_timeout,
+                crawlDuration(elapsed), crawlDuration(crawl.crawl_timeout, true), predict ? elapsed / done : 0),
             crawl.tags?.length ? crawlBadge('<path d="M3 3h9l10 10-9 9L3 12z"/><circle cx="8" cy="8" r="1.4"/>', crawl.tags.join(', '), adminFieldUrl('tags_editor'), 'Edit crawl tags') : '',
         ].join('') : '';
-        const done = crawl.completed_snapshots || 0;
         const host = (crawl.hostname || '').replace(/\.local\.?$/i, '');
         // Queued previews omit snapshot counts. Show those on expansion
         // so a missing count never appears as 0/0 in the queue.
@@ -1317,8 +1336,10 @@
             crawl.active_snapshots.sort((a, b) => rank(a) - rank(b));
             const last = prior.get(crawl.id);
             if (last?.totals_sampled_at > (crawl.totals_sampled_at ?? 0)) {
-                crawl.failed_snapshots = last.failed_snapshots;
-                crawl.totals_sampled_at = last.totals_sampled_at;
+                for (const key of ['failed_snapshots', 'totals_sampled_at', 'first_snapshot_at', 'crawl_output_size',
+                    'crawl_output_size_display', 'avg_snapshot_size', 'avg_snapshot_size_display']) {
+                    if (last[key] !== undefined) crawl[key] = last[key];
+                }
             }
         }
         latestTree = data;
