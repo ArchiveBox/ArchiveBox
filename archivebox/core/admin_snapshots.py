@@ -14,7 +14,7 @@ from django.core.exceptions import EmptyResultSet, PermissionDenied, ValidationE
 from django.core.paginator import InvalidPage
 from django.urls import path, re_path, reverse
 from django.shortcuts import get_object_or_404, redirect, render
-from django.http import HttpResponse, JsonResponse, HttpResponseBadRequest, Http404
+from django.http import HttpResponse, HttpResponseBadRequest, Http404
 from django.utils import timezone
 from django.utils.dateformat import DateFormat
 from django.utils.html import format_html
@@ -1285,17 +1285,17 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
                     return HttpResponse(status=204, headers={"Cache-Control": "no-store"})
                 raise Http404("Snapshot preview unavailable")
             return HttpResponse(data, content_type="image/jpeg", headers={"Cache-Control": "private, no-store"})
+        if request.GET.get("metadata") == "1":
+            from archivebox.core.list_results_util import snapshot_preview_metadata_response
+
+            return snapshot_preview_metadata_response(request, snapshot, plugin, filename)
         results = (
             snapshot.archiveresult_set.filter(plugin=plugin, status=ArchiveResult.StatusChoices.SUCCEEDED)
             .only("plugin", "output_files", "output_str")
             .order_by("id")
         )
-        from archivebox.core.list_results_util import is_preview_metadata, preview_metadata_reader
         from archivebox.plugins.discovery import get_screenshot_filenames
 
-        metadata = request.GET.get("metadata") == "1"
-        if metadata and not is_preview_metadata(plugin, filename):
-            raise Http404("Unknown preview metadata")
         # Honor exact requests before trying the current screenshot format.
         filenames = [filename]
         if filename == "screenshot.png":
@@ -1305,8 +1305,6 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
             try:
                 manifest = result.output_file_map()
                 if not manifest:
-                    if metadata:
-                        continue
                     # Legacy captures can have a saved image path and no manifest.
                     primary = result.embed_path_db(manifest)
                     if primary and primary.removeprefix(f"{plugin}/") in filenames:
@@ -1325,42 +1323,6 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
             if not (output_path := paths.get(name)):
                 continue
             try:
-                if metadata:
-                    from abx_plugins.plugins.base.filesystem import resolve_contained_file
-
-                    # Re-encode bounded JSON so a mislabeled page can never
-                    # be served as active content on the admin origin.
-                    try:
-                        limit = 8 * 1024 * 1024
-                        try:
-                            with resolve_contained_file(root, output_path) as (source, _), source.open("rb") as stream:
-                                data = stream.read(limit + 1)
-                        except FileNotFoundError:
-                            # A runner can evict the JSON independently of the audio
-                            # and cover. Read only the catalogued key for this snapshot,
-                            # with the same byte limit even if its recorded size is stale.
-                            from archivebox.storage.replay import RemoteFileReader, recorded_output
-
-                            if "archive_remote" not in settings.STORAGES or not recorded_output(
-                                request,
-                                snapshot,
-                                root,
-                                output_path,
-                                case_sensitive=True,
-                            ):
-                                raise
-                            remote = RemoteFileReader(root / output_path)
-                            remote.stop = limit + 1
-                            remote.open()
-                            data = b"".join(remote)
-                        if len(data) > limit:
-                            raise Http404("Preview metadata too large")
-                        reader = preview_metadata_reader(plugin, filename)
-                        value = reader(data, snapshot.url) if reader else json.loads(data)
-                        response = JsonResponse(value, safe=False, json_dumps_params={"allow_nan": False})
-                    except (OSError, ValueError, RecursionError) as exc:
-                        raise Http404("Preview metadata unavailable") from exc
-                    break
                 response = None
                 if thumbnail:
                     from archivebox.misc.serve_static import screenshot_thumbnail
@@ -1387,7 +1349,7 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
                 continue
         else:
             raise Http404("Snapshot image does not exist")
-        if not metadata and response.status_code != 304 and not response.headers.get("Content-Type", "").lower().startswith("image/"):
+        if response.status_code != 304 and not response.headers.get("Content-Type", "").lower().startswith("image/"):
             raise Http404("Snapshot preview is not an image")
         if response.headers.get("Content-Type", "").startswith("image/svg+xml"):
             # Render captured SVG as an image, but never as a standalone

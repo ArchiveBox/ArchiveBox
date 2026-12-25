@@ -1180,6 +1180,7 @@
                     name="preview"
                     loading="eager"
                     fetchpriority="high"></iframe>
+            {% if not STATIC_EXPORT %}{% plugin_ui "snapshot_footer" %}{% endif %}
             {% else %}
             <div id="snapshot-empty-state" class="snapshot-empty-state" data-snapshot-state="{{ snapshot_state }}">
                 <div class="snapshot-empty-state-inner">

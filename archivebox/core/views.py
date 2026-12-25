@@ -484,6 +484,13 @@ class SnapshotView(View):
     def render_live_index(request, snapshot):
         if request.GET.get("format") == "link":
             return timemap_response(request, snapshot)
+        if path := request.GET.get("preview_metadata"):
+            # Keep the request on this snapshot's detail route, including
+            # private replay grants. Public readers have no admin session.
+            from archivebox.core.list_results_util import snapshot_preview_metadata_response
+
+            plugin, _, filename = path.partition("/")
+            return snapshot_preview_metadata_response(request, snapshot, plugin, filename)
         if request.GET.get("discover_outputs") == "1":
             # Reuse the existing output discovery and card/badge classification.
             request.archivebox_cache_policy = "private"

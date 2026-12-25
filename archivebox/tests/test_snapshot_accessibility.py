@@ -34,6 +34,35 @@ def detail(client, snapshot):
     return fromstring(response.content.decode())
 
 
+def test_snapshot_thread_metadata(client, snapshot):
+    snapshot.config = {**snapshot.config, "PERMISSIONS": "public"}
+    snapshot.save()
+    assert snapshot.permissions == "public"
+    thread = {"url": snapshot.url, "comment": [{"text": "Saved reply"}]}
+    capture = save_output(snapshot, "github", "github.json", json.dumps(thread), "application/ld+json")
+    url = snapshot.get_absolute_url() + "/index.html"
+
+    def metadata(path):
+        return client.get(url, {"preview_metadata": path}, HTTP_HOST=WEB_TEST_HOST)
+
+    response = metadata("github/github.json")
+    assert response.status_code == 200
+    assert response.json() == thread
+    assert response["X-Content-Type-Options"] == "nosniff"
+    assert metadata("github/absent.json").status_code == 404
+    save_output(snapshot, "wget", "data.json", json.dumps(thread), "application/json")
+    assert metadata("wget/data.json").status_code == 404
+    capture.status = "failed"
+    capture.save(update_fields=["status"])
+    assert metadata("github/github.json").status_code == 404
+    capture.status = "succeeded"
+    capture.save(update_fields=["status"])
+    snapshot.config = {**snapshot.config, "PERMISSIONS": "private"}
+    snapshot.save()
+    assert snapshot.permissions == "private"
+    assert metadata("github/github.json").status_code != 200
+
+
 def test_snapshot_social_metadata(client, snapshot):
     snapshot.config = {**snapshot.config, "PERMISSIONS": "public"}
     snapshot.title = "Saved title"

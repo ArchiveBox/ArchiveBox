@@ -260,6 +260,67 @@ def is_preview_metadata(plugin, name):
     )
 
 
+def snapshot_preview_metadata_response(request, snapshot, plugin, filename):
+    """Share the bounded metadata readers between authorized snapshot and library views."""
+    from abx_plugins.plugins.base.filesystem import resolve_contained_file
+    from django.conf import settings
+    from django.http import Http404, JsonResponse
+
+    if not is_preview_metadata(plugin, filename):
+        raise Http404("Unknown preview metadata")
+    results = (
+        snapshot.archiveresult_set.filter(plugin=plugin, status=ArchiveResult.StatusChoices.SUCCEEDED)
+        .only("plugin", "output_files")
+        .order_by("id")
+    )
+    for result in results:
+        try:
+            if output_path := result.output_file_path(filename):
+                break
+        except (TypeError, ValueError, OverflowError):
+            continue
+    else:
+        raise Http404("Snapshot metadata does not exist")
+    request.archivebox_cache_policy = "private"
+    request.archivebox_snapshot = snapshot
+    root = snapshot.output_dir
+    # Re-encode bounded JSON so a mislabeled page can never
+    # be served as active content on either viewer origin.
+    try:
+        limit = 8 * 1024 * 1024
+        try:
+            with resolve_contained_file(root, output_path) as (source, _), source.open("rb") as stream:
+                data = stream.read(limit + 1)
+        except FileNotFoundError:
+            # A runner can evict the JSON independently of the audio
+            # and cover. Read only the catalogued key for this snapshot,
+            # with the same byte limit even if its recorded size is stale.
+            from archivebox.storage.replay import RemoteFileReader, recorded_output
+
+            if "archive_remote" not in settings.STORAGES or not recorded_output(
+                request,
+                snapshot,
+                root,
+                output_path,
+                case_sensitive=True,
+            ):
+                raise
+            remote = RemoteFileReader(root / output_path)
+            remote.stop = limit + 1
+            remote.open()
+            data = b"".join(remote)
+        if len(data) > limit:
+            raise Http404("Preview metadata too large")
+        reader = preview_metadata_reader(plugin, filename)
+        value = reader(data, snapshot.url) if reader else json.loads(data)
+        response = JsonResponse(value, safe=False, json_dumps_params={"allow_nan": False})
+    except (OSError, ValueError, RecursionError) as exc:
+        raise Http404("Preview metadata unavailable") from exc
+    response.headers["Vary"] = "Cookie"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
+
+
 def snapshot_related_files(snapshots, plugins, context, *, media=False):
     """Batch links to saved artwork and metadata without reading the archive."""
     from django.urls import reverse
