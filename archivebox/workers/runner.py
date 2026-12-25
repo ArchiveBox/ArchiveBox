@@ -303,6 +303,52 @@ def ensure_background_runner() -> bool:
     return False
 
 
+# Only the unscoped daemon shares admission. Each crawl keeps its own
+# event loop, browser, persona, hook queues and renewable Process claim.
+_daemon_slots: dict[UUID, int] = {}
+
+
+def _other_crawl_slots(pk):
+    return sum(n for key, n in _daemon_slots.copy().items() if key != pk)
+
+
+def _due_snapshots():
+    from archivebox.core.models import Snapshot
+    from archivebox.crawls.models import Crawl
+
+    return Snapshot.objects.filter(
+        retry_at__lte=timezone.now(),
+        crawl__status__in=Crawl.RUNNABLE_STATES,
+        status__in=Snapshot.RUNNABLE_STATES,
+    )
+
+
+def _spare_crawl_id():
+    from archivebox.crawls.base_algorithm import preferred_crawl_id
+
+    if not collection_read_only():
+        return preferred_crawl_id(_due_snapshots(), spare=True)
+
+
+def _run_spare_crawl(pk):
+    from django.db import connections
+    from archivebox.crawls.models import Crawl
+
+    # Selection can race another daemon. Only the winner registers slots
+    # and runs setup, using exactly the same admission as the main loop.
+    try:
+        with crawl_lifecycle_lock(str(pk), blocking=False, concurrent=True) as claimed:
+            if not claimed or collection_read_only():
+                return
+            snapshot = _due_snapshots().filter(crawl_id=pk).order_by("depth", "created_at", "pk").first()
+            if snapshot:
+                run_due_snapshot(snapshot, lock_seconds=60, schedule_all_crawls=True, wait_for_resources=False)
+            elif crawl := Crawl.objects.filter(pk=pk, status=Crawl.StatusChoices.QUEUED, retry_at__lte=timezone.now()).first():
+                run_due_crawl(crawl, lock_seconds=10, schedule_all_crawls=True, wait_for_resources=False)
+    finally:
+        connections.close_all()
+
+
 class CrawlRunner:
     def __init__(
         self,
@@ -363,6 +409,8 @@ class CrawlRunner:
         MachineService(self.bus)
         self.process_discovered_snapshots_inline = process_discovered_snapshots_inline
         self.schedule_all_crawls = schedule_all_crawls
+        self.shared_admission = schedule_all_crawls and not wait_for_resources and uses_crawl_claims()
+        self._next_crawl_check = 0.0
         # Requeueing on transient I/O pressure releases the claim between
         # siblings. Wait with the same owner and browser instead. Shutdown,
         # takeover, cancellation and lease loss still interrupt admission.
@@ -1002,12 +1050,14 @@ class CrawlRunner:
             tracked = len(snapshot_ids)
             if self.algorithm:
                 tracked = max(1, self.algorithm.active(tracked))
-            peak = growth // max(1, tracked)
+            # The process tree also includes tabs in concurrent crawls.
+            total = tracked + _other_crawl_slots(self.crawl.pk) if self.shared_admission else tracked
+            peak = growth // max(1, total)
             if peak > self._memory_peak_cost:
                 if not self._memory_peak_cost:
                     self._memory_batch_remaining = tracked
                 self._memory_peak_cost = peak
-                self._memory_peak_sample = sample, tracked, growth, self._observed_snapshot_cost
+                self._memory_peak_sample = sample, total, growth, self._observed_snapshot_cost
             if self._observed_snapshot_cost is not None:
                 self._observed_snapshot_cost = max(self._observed_snapshot_cost, self._memory_peak_cost)
             return growth
@@ -1150,16 +1200,34 @@ class CrawlRunner:
             # closes, keep its share out of the credit while it indexes, but
             # don't reserve the other tabs' resident pages a second time.
             active_memory = active_memory * active // len(active_snapshot_ids)
+        blocked = 0
+        other = 0
+        if self.shared_admission:
+            blocked = min(self.algorithm.waiting_for_host, max(0, active - 1))
+            _daemon_slots[self.crawl.pk] = max(1, active - blocked)
+            other = _other_crawl_slots(self.crawl.pk)
         available_slots, pressure = resource_admission.snapshot_slot_decision(
             self.max_concurrent_snapshots,
-            active,
+            active - blocked + other,
             self._observed_snapshot_cost,
             crawl_id=str(self.crawl.id),
             minimum_free=int(config["MEMORY_MIN_FREE"]),
             active_memory=active_memory,
             initial=self.algorithm.initial,
         )
-        return active_snapshot_ids, min(available_slots, max(0, room)), pressure
+        # Never use host waiters as credit for queuing more of the same
+        # work. Only a different crawl can spend those freed slots.
+        if blocked and available_slots:
+            await self._fill_spare_slot()
+        return active_snapshot_ids, min(max(0, available_slots - blocked), max(0, room)), pressure
+
+    async def _fill_spare_slot(self):
+        if not self.shared_admission or time.monotonic() < self._next_crawl_check or self.execution_interrupted():
+            return
+        self._next_crawl_check = time.monotonic() + RESOURCE_RECHECK_SECONDS
+        pk = await sync_to_async(_spare_crawl_id)()
+        if pk and not self.execution_interrupted():
+            threading.Thread(target=_run_spare_crawl, args=(pk,), daemon=True, name="archivebox-crawl").start()
 
     def pending_snapshot_ids(self, active_snapshot_ids, slots):
         from archivebox.core.models import Snapshot
@@ -1228,6 +1296,9 @@ class CrawlRunner:
         for snapshot_id in pending_snapshot_ids:
             if snapshot_id not in self.snapshot_tasks:
                 await self.enqueue_snapshot(snapshot_id)
+        # A short crawl can run out of URLs before its last tasks finish.
+        if active_snapshot_ids and len(pending_snapshot_ids) < available_slots:
+            await self._fill_spare_slot()
 
     def load_run_state(self, *, start_profile=None) -> list[str]:
         from django.conf import settings
@@ -1865,9 +1936,10 @@ class CrawlRunner:
                         if not await self.wait_for_snapshot_tasks(refill=refill_explicit) or self._resource_deferred:
                             return
                 else:
+                    other = _other_crawl_slots(self.crawl.pk) if self.shared_admission else 0
                     slots = resource_admission.additional_snapshot_slots(
                         self.max_concurrent_snapshots,
-                        0,
+                        other,
                         self._observed_snapshot_cost,
                         crawl_id=str(self.crawl.id),
                         initial=algorithm.initial,
@@ -2248,7 +2320,13 @@ def _run_crawl_locked(
                     claimed_snapshot=claimed_snapshot,
                     on_admission=on_admission,
                 )
-                asyncio.run(runner.run())
+                if runner.shared_admission:
+                    _daemon_slots[runner.crawl.pk] = 1
+                try:
+                    asyncio.run(runner.run())
+                finally:
+                    if runner.shared_admission:
+                        _daemon_slots.pop(runner.crawl.pk, None)
             if runner._resource_deferred and wait_for_resources and schedule_all_crawls:
                 # The foreground collection loop reconsiders priority after
                 # cleanup; a daemon leaves the retry time to its scheduler.
@@ -3325,11 +3403,7 @@ def run_pending_crawls(
                     crawl_queue = crawl_queue.filter(id=crawl_id)
                 has_due_snapshots = snapshot_queue.exists()
                 has_due_crawls = crawl_queue.exists()
-                active_snapshots = Snapshot.objects.filter(
-                    retry_at__lte=timezone.now(),
-                    crawl__status__in=Crawl.RUNNABLE_STATES,
-                    status__in=Snapshot.RUNNABLE_STATES,
-                )
+                active_snapshots = _due_snapshots()
                 if crawl_id:
                     active_snapshots = active_snapshots.filter(crawl_id=crawl_id)
                 shared = daemon and not crawl_id and uses_crawl_claims()

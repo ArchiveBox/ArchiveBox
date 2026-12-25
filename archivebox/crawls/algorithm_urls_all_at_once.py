@@ -128,7 +128,14 @@ class AlgorithmURLsAllAtOnce(BaseAlgorithm):
     async def acquire(self, name: str, service: SnapshotService) -> None:
         if self.depth or not name:
             lock = self.hosts.setdefault((service.host, name), asyncio.Lock())
-            await lock.acquire()
+            # A host waiter has no tab. Keep its place in this FIFO while
+            # letting the daemon put spare capacity toward another crawl.
+            blocked = lock.locked() and (not name or name in self.shared) and not service.held
+            self.waiting_for_host += int(blocked)
+            try:
+                await lock.acquire()
+            finally:
+                self.waiting_for_host -= int(blocked)
             service.locks[name] = lock
             if not name:
                 return

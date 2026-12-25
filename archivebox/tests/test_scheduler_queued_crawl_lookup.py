@@ -126,3 +126,68 @@ def test_empty_queued_crawl_priority_check_does_not_page_started_backlog():
         submitted.save(update_fields=["status"])
         assert _next_queued_crawl_snapshot_id(active_snapshots) is None
         assert not _higher_priority_crawl_waiting(str(crawl.id), [])
+
+
+@pytest.mark.django_db
+def test_idle_runner_prefers_another_host_before_and_after_parsing():
+    from archivebox.crawls.base_algorithm import preferred_crawl_id
+    from archivebox.machine.models import Process
+
+    now = timezone.now()
+    site = "https://www.postgresql.org/"
+    active = Crawl.objects.create(urls=site, status="started", retry_at=now)
+    Snapshot.objects.create(crawl=active, url=site, status="started", retry_at=now + timedelta(minutes=1))
+    newer = Crawl.objects.create(urls=site + "docs/", status="queued", retry_at=now)
+    other = Crawl.objects.create(urls="https://www.sqlite.org/", status="queued", retry_at=now - timedelta(seconds=1))
+    pending = Snapshot.objects.filter(status="queued", retry_at__lte=now)
+    with_owner = Process.objects.create(
+        machine=Process.current().machine,
+        process_type="orchestrator",
+        status="running",
+        env={"CRAWL_ID": active.pk.hex},
+        retry_at=now + timedelta(minutes=1),
+    )
+    assert preferred_crawl_id(pending) == other.pk
+    # A recursive crawl's next URL can be on a different host from its seed.
+    Snapshot.objects.create(crawl=newer, url=site, status="queued", retry_at=now, depth=1)
+    Snapshot.objects.create(crawl=other, url="https://www.sqlite.org/docs.html", status="queued", retry_at=now)
+    assert preferred_crawl_id(pending) == other.pk
+    other.snapshot_set.update(retry_at=now + timedelta(minutes=1))
+    assert preferred_crawl_id(pending, spare=True) is None
+    # A free machine may still take a separate same-host crawl if nothing
+    # else is ready. Stale claims must not bias the next decision.
+    assert preferred_crawl_id(pending) == newer.pk
+    Process.objects.filter(pk=with_owner.pk).update(retry_at=now)
+    assert preferred_crawl_id(pending) is None
+
+
+@pytest.mark.django_db(transaction=True)
+def test_second_crawl_keeps_independent_claim_on_same_runner():
+    import os
+    from archivebox.crawls.locks import crawl_lifecycle_lock, owned_crawl_ids
+    from archivebox.machine.models import Machine, Process
+
+    first = Crawl.objects.create(urls="https://www.sqlite.org/", status="started")
+    second = Crawl.objects.create(urls="https://www.postgresql.org/", status="started")
+    runner = Process.current()
+    existing_type = runner.process_type
+    previous = os.environ.get("ARCHIVEBOX_MACHINE_ID")
+    try:
+        os.environ["ARCHIVEBOX_MACHINE_ID"] = str(Machine.current().guid)
+        runner.process_type = "orchestrator"
+        runner.save(update_fields=["process_type"])
+        with crawl_lifecycle_lock(str(first.pk), blocking=False) as owner:
+            assert owner
+            with crawl_lifecycle_lock(str(second.pk), blocking=False, concurrent=True) as extra:
+                assert extra
+                assert set(owned_crawl_ids(live_only=True).values_list("crawl_id", flat=True)) == {first.pk, second.pk}
+                assert Process.objects.get(pk=runner.pk).env["CRAWL_ID"] == first.pk.hex
+            assert set(owned_crawl_ids(live_only=True).values_list("crawl_id", flat=True)) == {first.pk}
+            assert Process.objects.get(status="queued", env__CRAWL_ID=second.pk.hex).machine_id == runner.machine_id
+    finally:
+        if previous is None:
+            os.environ.pop("ARCHIVEBOX_MACHINE_ID", None)
+        else:
+            os.environ["ARCHIVEBOX_MACHINE_ID"] = previous
+        runner.process_type = existing_type
+        runner.save(update_fields=["process_type"])

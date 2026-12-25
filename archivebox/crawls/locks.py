@@ -149,7 +149,8 @@ def owned_crawl_ids(*, live_only=False):
     owners = owners.filter(retry_at__gt=Now(), env__CRAWL_ID__regex=r"^[a-f0-9]{32}$")
     # API deletion settles the cancelled children from inside its own claim.
     if not live_only and lifecycle_locks_held() and (current := Process.current_readonly()):
-        owners = owners.exclude(pk=current.pk).exclude(parent_id=current.pk, status=Process.StatusChoices.QUEUED)
+        held = [state.claim_key for state in _held_locks.get() if state.depth and state.claim_key]
+        owners = owners.exclude(pk=current.pk, env__CRAWL_ID__in=held).exclude(parent_id=current.pk, env__CRAWL_ID__in=held)
     return owners.annotate(crawl_id=Cast(KT("env__CRAWL_ID"), UUIDField())).values("crawl_id")
 
 
@@ -184,6 +185,7 @@ def recover_expired_crawl_processes():
 def renew_queued_crawls(process) -> Iterator[None]:
     """Keep unfinished crawls local across pauses, delayed retries and local takeover."""
     from django.db import OperationalError, connections
+    from django.db.models import Q
     from django.db.models.functions import Now
     from archivebox.config.common import get_config, normalize_runtime_config
     from archivebox.plugins.discovery import current_process_attributes, plugin_operation
@@ -223,7 +225,15 @@ def renew_queued_crawls(process) -> Iterator[None]:
                         # Without an explicit runner identity a request belongs
                         # only to its live operation and has its own heartbeat.
                         if uses_crawl_claims():
-                            _queued_crawls().filter(machine_id=process.machine_id, parent_id__isnull=True, retry_at__gt=Now()).update(
+                            # A hard local takeover leaves auxiliary requests linked
+                            # to an exited runner. Resume them on this machine too.
+                            _queued_crawls().filter(
+                                Q(parent_id__isnull=True)
+                                | Q(parent__process_type=process.TypeChoices.ORCHESTRATOR, parent__status=process.StatusChoices.EXITED),
+                                machine_id=process.machine_id,
+                                retry_at__gt=Now(),
+                            ).update(
+                                parent_id=None,
                                 retry_at=Now() + timedelta(seconds=ACTIVE_STATE_LEASE_SECONDS),
                             )
                         # Registration stats can be days old. Refresh on the shared runner's
@@ -259,12 +269,15 @@ def renew_queued_crawls(process) -> Iterator[None]:
 
 
 def defer_crawl_on_machine(crawl_id, until):
-    from archivebox.machine.models import Machine
+    from django.db.models import Q
+    from archivebox.machine.models import Machine, Process
 
     # Only change this machine's reservation. Never overwrite a successor's
     # request or a temporary operation with this runner's local deadline.
     key = str(crawl_id)
-    _queued_crawls().filter(machine=Machine.current(), parent_id__isnull=True, env__CRAWL_ID=key).update(
+    _queued_crawls().filter(
+        Q(parent_id__isnull=True) | Q(parent_id=Process.current().pk), machine=Machine.current(), env__CRAWL_ID=key
+    ).update(
         env={"CRAWL_ID": key, "RATE_LIMITED_UNTIL": int(until * 1000)},
     )
 
@@ -301,7 +314,7 @@ def queue_crawl_on_machine(key, machine_id, *, parent_id=None):
         )
 
 
-def _claim_crawl(key, process, *, temporary):
+def _claim_crawl(key, process, *, temporary, concurrent=False):
     from django.db import transaction
     from django.db.models.functions import Now
 
@@ -325,7 +338,7 @@ def _claim_crawl(key, process, *, temporary):
             live = _reserved_crawls().filter(env__CRAWL_ID=key, retry_at__gt=Now())
             if crawl.status == Crawl.StatusChoices.SEALED:
                 live = live.filter(parent_id__isnull=False)
-            elif not temporary:
+            elif not temporary or concurrent:
                 live = live.exclude(machine_id=process.machine_id, parent_id__isnull=True)
             if live.exists():
                 return None
@@ -336,7 +349,10 @@ def _claim_crawl(key, process, *, temporary):
             # so their former owner cannot renew or release a later claim.
             queued.delete()
             queue_crawl_on_machine(key, process.machine_id, parent_id=process.pk)
-            return queued.filter(pk=queued.values_list("pk", flat=True).get())
+            owner = queued.filter(pk=queued.values_list("pk", flat=True).get())
+            # A local CLI takeover retires the parent. Its auxiliary
+            # claims must then stop renewing as well.
+            return owner.filter(parent__status=Process.StatusChoices.RUNNING) if concurrent else owner
         claimed = bool(
             Process.objects.filter(pk=process.pk, status=Process.StatusChoices.RUNNING)
             .exclude(env__has_key="CRAWL_ID")
@@ -428,7 +444,7 @@ def crawl_claim_lost() -> bool:
 
 
 @contextmanager
-def crawl_lifecycle_lock(crawl_id: str, *, blocking: bool = True) -> Iterator[bool]:
+def crawl_lifecycle_lock(crawl_id: str, *, blocking: bool = True, concurrent: bool = False) -> Iterator[bool]:
     from archivebox.uuid_compat import compact_uuid
 
     # Even an ad hoc CLI without a machine ID can share the database with
@@ -452,11 +468,13 @@ def crawl_lifecycle_lock(crawl_id: str, *, blocking: bool = True) -> Iterator[bo
         process = Process.current()
         # A local takeover retires the previous runner Process immediately.
         # A separate queued row would survive its PID and block the successor.
-        temporary = not uses_crawl_claims() and process.process_type != Process.TypeChoices.ORCHESTRATOR
+        # A parallel crawl uses the existing parent-linked Process claim.
+        # Its heartbeat and release must never rewrite the primary crawl's ID.
+        temporary = concurrent or (not uses_crawl_claims() and process.process_type != Process.TypeChoices.ORCHESTRATOR)
         previous_env, previous_retry = process.env, process.retry_at
         while True:
             try:
-                owner = _claim_crawl(key, process, temporary=temporary)
+                owner = _claim_crawl(key, process, temporary=temporary, concurrent=concurrent)
                 if owner is not None:
                     break
             except Crawl.DoesNotExist:
@@ -488,7 +506,11 @@ def crawl_lifecycle_lock(crawl_id: str, *, blocking: bool = True) -> Iterator[bo
             with sqlite_immediate_transaction_mode("default"), transaction.atomic():
                 crawl = Crawl.objects.filter(pk=key)
                 status = crawl.select_for_update(no_key=True).values_list("status", flat=True).first()
-                if temporary:
+                if concurrent and uses_crawl_claims() and status in Crawl.RUNNABLE_STATES:
+                    # Preserve the same machine reservation across daemon restarts.
+                    # The claim PK is unique to this attempt, even after takeover.
+                    owner.update(parent_id=None)
+                elif temporary:
                     owner.delete()
                 else:
                     if status is None or status == Crawl.StatusChoices.SEALED:

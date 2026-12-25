@@ -9,6 +9,7 @@ from uuid import UUID
 class BaseAlgorithm(ABC):
     # Keep the choices explicit in each implementation so a new algorithm
     # can't accidentally inherit another algorithm's scheduling policy.
+    waiting_for_host = 0
     initial: int
     task_limit: int
     parallel: bool
@@ -69,18 +70,30 @@ def live_runner_machines():
     return Machine.objects.filter(Exists(runners))
 
 
-def preferred_crawl_id(active_snapshots):
-    from django.db.models import Q
+def preferred_crawl_id(active_snapshots, *, spare=False):
+    from django.db.models import OuterRef, Q, Subquery
+    from django.db.models.functions import Substr
     from django.utils import timezone
 
     from archivebox.crawls.locks import owned_crawl_ids
     from archivebox.crawls.models import Crawl
     from archivebox.machine.models import Machine
 
+    from archivebox.core.domain_grouping import domain_key_from_url
+    from archivebox.core.models import Snapshot
+
     # Count live machines before this one instead of assigning permanent roles.
     # Stale heartbeats can only affect order. The claim still decides ownership.
     rank = live_runner_machines().filter(pk__lt=Machine.current().pk).count() % 3
-    if not rank:
+    # A reservation alone can outlive a pause or a rate limit. Only live
+    # captures compete for a host. This is a scheduling preference, never
+    # another lease or a reason for a free node to stop taking work.
+    busy = set(
+        Snapshot.objects.filter(status=Snapshot.StatusChoices.STARTED, crawl_id__in=owned_crawl_ids(live_only=True))
+        .order_by()
+        .values_list("reversed_domain", flat=True)
+    )
+    if not busy and not rank and not spare:
         return None  # keep normal newest-first priority, including retries
     # Sample parents once each regardless of URL count, including unparsed adds.
     now = timezone.now()
@@ -88,7 +101,27 @@ def preferred_crawl_id(active_snapshots):
     eligible = Crawl.objects.filter(Q(pk__in=active_snapshots.values("crawl_id")) | Q(pk__in=unparsed), status__in=Crawl.RUNNABLE_STATES)
     delayed = [pk for pk, until in deferred_crawls.items() if until > now.timestamp()]
     eligible = eligible.exclude(pk__in=owned_crawl_ids()).exclude(pk__in=delayed)
-    return eligible.order_by("created_at" if rank == 1 else "?", "pk").values_list("pk", flat=True).first()
+    if spare:
+        # A refill runs inside the current claim. Never select that claim
+        # again, including when its next URL belongs to an unrelated host.
+        eligible = eligible.exclude(pk__in=owned_crawl_ids(live_only=True))
+    ordered = eligible.order_by(("-retry_at", "created_at", "?")[rank], "pk")
+    if not busy and not spare:
+        return ordered.values_list("pk", flat=True).first()
+
+    # A queued add has no children until its first claim. Read just the
+    # seed, never the full URL list. Once parsed, follow the runner's BFS.
+    head = active_snapshots.filter(crawl_id=OuterRef("pk")).order_by("depth", "created_at", "pk")
+    candidates = ordered.annotate(
+        host=Subquery(head.values("reversed_domain")[:1]),
+        seed=Substr("urls", 1, 1024),
+    ).values_list("pk", "host", "seed")
+    first = None
+    for pk, host, seed in candidates.iterator(chunk_size=64):
+        first = first or pk
+        if (host or domain_key_from_url(seed.partition("\n")[0].strip())) not in busy:
+            return pk
+    return None if spare else first
 
 
 def snapshot_admission(config, iface=None):
