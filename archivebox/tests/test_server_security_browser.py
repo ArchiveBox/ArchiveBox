@@ -241,6 +241,12 @@ async function main() {
       await page.$eval('[data-section="permissions"] input[type=checkbox]', input => input.checked)) {
     throw new Error("Fresh setup should default to private snapshots and admin-only submissions");
   }
+  for (const visibility of ["public", "unlisted", "private"]) {
+    const [selected] = await page.select('[data-section="permissions"] select[data-config-key="PERMISSIONS"]', visibility);
+    if (selected !== visibility || !await page.$('[data-section="permissions"][data-status="ready"] .abx-setup-status[aria-label="Ready"]')) {
+      throw new Error("Valid snapshot visibility should be ready: " + visibility);
+    }
+  }
   const originalViewport = page.viewport();
   await page.setViewport({width: 390, height: 844});
   const mobileLayout = await page.$eval("#archivebox-setup-archivedotorg", (input) => {

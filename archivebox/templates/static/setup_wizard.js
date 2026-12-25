@@ -214,7 +214,6 @@
   }
 
   function updatePreview() {
-    section('permissions').dataset.status = permissionsInput.value !== 'private' ? 'warning' : 'ready';
     var parsed;
     try {
       parsed = new URL(baseUrlInput.value.trim());
