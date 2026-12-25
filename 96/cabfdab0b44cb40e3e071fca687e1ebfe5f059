@@ -1,0 +1,21 @@
+.github/pages/verify.py
+  s_a7ec3883ae3201::t_d7aa37908016fc 210-212
+publicsite/styles.css
+  s_a7ec3883ae3201::t_b9f0e10ae07a0e 59
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "96cabfdab0b44cb40e3e071fca687e1ebfe5f059",
+  "prompts": {},
+  "sessions": {
+    "s_a7ec3883ae3201": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ab9a-548e-7a43-b867-60c40f15c0bf",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
