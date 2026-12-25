@@ -307,18 +307,7 @@ def index(request):
                     original.path + ("?" + original.query if original.query else ""),
                     request=request,
                 )
-            favicon = snapshot_favicon_data(root.pk, root.favicon_results, request=request)
-            if not parent and not favicon:
-                # Use another displayed capture if the representative saved no icon.
-                # All candidates share the same prefetch, avoiding per-domain queries.
-                favicon = next(
-                    (
-                        snapshot_favicon_data(capture.pk, capture.favicon_results, request=request)
-                        for capture in (earliest, latest)
-                        if capture.favicon_results
-                    ),
-                    None,
-                )
+            favicon = snapshot_favicon_data(root.pk, root.favicon_results, request=request, url=root.url)
             row.update(
                 {
                     "domain_url": domain_url,

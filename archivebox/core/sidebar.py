@@ -314,7 +314,7 @@ def sidebar_page(request, *, mode, public=False, folder_tree=None, adapters=None
             if sort != "count":
                 params["sidebar_sort"] = sort
             url = "?" + urlencode(params)
-            favicon = snapshot_favicon_data(root_id, results[root_id], request=request)
+            favicon = snapshot_favicon_data(root_id, results[root_id], request=request, url=f"https://{name}")
             entries.append(
                 {
                     **domain_row_data(name, parent=parent),

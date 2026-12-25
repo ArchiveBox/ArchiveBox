@@ -438,7 +438,7 @@ class ArchiveBoxHost:
     ):
         """Stream narrow snapshot metadata using the existing primary-key index."""
         from archivebox.core.domain_grouping import domain_key_from_url, group_domain_key
-        from archivebox.core.list_results_util import favicon_results, snapshot_favicon_data
+        from archivebox.core.routes_util import domain_favicon_url
 
         scope = self._collection_snapshots(request)
         limit = min(max(limit, 1), 1024)
@@ -488,7 +488,6 @@ class ArchiveBoxHost:
         parent_ids = {row["parent_snapshot_id"] for row in rows[:limit] if row["parent_snapshot_id"]}
         if parent_ids and scope.query.where:
             parent_ids = set(scope.filter(pk__in=parent_ids).values_list("pk", flat=True))
-        icons = {}
         ids = [row["id"] for row in rows[:limit]]
         from django.db.models.functions import Substr
         from archivebox.core.models import ArchiveResult
@@ -517,8 +516,6 @@ class ArchiveBoxHost:
             "log",
         ):
             metadata.setdefault(pk, {}).setdefault(name, []).append((output, log))
-        for result in favicon_results().filter(snapshot_id__in=ids):
-            icons.setdefault(result.snapshot_id, []).append(result)
 
         def domain_and_scope(url):
             key = domain_key_from_url(url or "")
@@ -526,7 +523,6 @@ class ArchiveBoxHost:
 
         records = []
         for row in rows[:limit]:
-            icon = snapshot_favicon_data(row["id"], icons.get(row["id"], []), request=request)
             domain, _ = domain_and_scope(row["url"])
             parent_id = row["parent_snapshot_id"]
             records.append(
@@ -541,7 +537,7 @@ class ArchiveBoxHost:
                     "date": (row["bookmarked_at"] or row["created_at"]).date(),
                     "has_urls": row["id"] in with_links,
                     "outputs": metadata.get(row["id"], {}),
-                    "favicon": icon["url"] if icon else "",
+                    "favicon": domain_favicon_url(row["url"]),
                 },
             )
         return {"records": records, "cursor": str(rows[limit - 1]["id"]) if len(rows) > limit else None}
@@ -595,22 +591,66 @@ class ArchiveBoxHost:
             ),
         )
 
-    def domain_favicons(self, request, domains, *, preferred=None, fallbacks=False):
-        """Resolve several archived candidates for each visible domain."""
-        from django.core.cache import cache
+    @staticmethod
+    def _domain_favicon_paths(domain):
+        """Bound both lookups by indexed snapshot IDs, including manifest-only imports."""
         from django.db.models import OuterRef, Subquery
-        from archivebox.core.list_results_util import favicon_results, snapshot_favicon_paths, snapshot_favicon_data
+        from archivebox.core.list_results_util import favicon_results, snapshot_favicon_paths
         from archivebox.core.models import Snapshot
-        from archivebox.core.routes_util import build_snapshot_url
         from archivebox.plugins.discovery import get_plugin_default_output_path, get_snapshot_role_names
         from archivebox.storage.models import File
 
-        self._require_collection_admin(request)
-        # A join with a suffix predicate can make PostgreSQL scan the whole
-        # file table for a missing icon. Correlate by the indexed snapshot ID
-        # first, and stop once we have a few usable fallback captures.
+        try:
+            scope = domain if ":" in domain or "[" in domain else f"*.{domain}"
+            # Sorting the entire domain by date would defeat the host index.
+            ids = Snapshot.objects.filter_by_domain(scope).order_by().values("pk")[:128]
+        except ValueError:
+            return []
+        captures = Snapshot.objects.filter(pk__in=ids).order_by()
+        paths = {}
         results = favicon_results().filter(snapshot_id=OuterRef("pk")).order_by()
-        defaults = [path for name in get_snapshot_role_names("list_icon") if (path := get_plugin_default_output_path(name))]
+        saved = captures.alias(icon=Subquery(results.values("pk")[:1])).filter(icon__isnull=False)
+        for result in favicon_results().filter(snapshot_id__in=list(saved.values_list("pk", flat=True)[:3])).order_by("-pk"):
+            for path in snapshot_favicon_paths([result]):
+                paths[result.snapshot_id, path] = None
+        # Correlate by snapshot before checking suffixes, so a missing icon
+        # never requires a scan of the collection's file inventory.
+        for plugin in get_snapshot_role_names("list_icon"):
+            if len(paths) >= 3 or not (path := get_plugin_default_output_path(plugin)):
+                continue
+            files = File.objects.filter(snapshot_id=OuterRef("pk"), size__gt=0, path__endswith=f"/{path}").order_by()
+            indexed = captures.alias(icon=Subquery(files.values("pk")[:1])).filter(icon__isnull=False)
+            for pk in indexed.values_list("pk", flat=True)[:3]:
+                paths[pk, path] = None
+        return list(paths)[:3]
+
+    def domain_favicon_files(self, domain):
+        from abx_plugins.plugins.base.filesystem import resolve_contained_file
+        from archivebox.misc.serve_static import favicon_content_type
+
+        paths = self._domain_favicon_paths(domain)
+        roots = self._snapshot_output_dirs([pk for pk, _ in paths])
+        for pk, path in paths:
+            if not (root := roots.get(str(pk))):
+                continue
+            try:
+                with resolve_contained_file(root, path) as (source, info):
+                    if 0 < info.st_size <= 256 * 1024:
+                        data = source.read_bytes()
+                        # A failed download can leave HTML under an .ico name.
+                        # Try the next saved file instead of caching that error.
+                        mime = favicon_content_type(data)
+                        if mime == "image/svg+xml" or data.startswith((b"\0\0\1\0", b"\x89PNG", b"GIF8", b"\xff\xd8", b"RIFF")):
+                            yield data, mime
+            except (OSError, ValueError):
+                continue
+
+    def domain_favicons(self, request, domains, *, preferred=None, fallbacks=False):
+        """Resolve several archived candidates for each visible domain."""
+        from django.core.cache import cache
+        from archivebox.core.list_results_util import favicon_results, snapshot_favicon_data
+        from archivebox.core.routes_util import build_snapshot_url, domain_favicon_url
+
         icons = {}
         # A viewer with a specific capture can use its own icon first.
         preferred = {str(snapshot): domain for domain, snapshot in (preferred or {}).items() if domain in domains[:30]}
@@ -624,34 +664,16 @@ class ArchiveBoxHost:
                 continue
             if not domain or len(domain) > 253:
                 continue
-            key = f"domain-favicons:{request.get_host()}:{domain}"
+            # Single-icon viewers can use the same lazy URL as list rows.
+            # Graph requests explicit alternatives for invisible or stale icons.
+            if not fallbacks and (url := domain_favicon_url(f"https://{domain}")):
+                icons[domain] = [url]
+                continue
+            key = f"domain-favicons:{domain}"
             paths = cache.get(key)
             if paths is None:
-                try:
-                    scope = domain if ":" in domain or "[" in domain else f"*.{domain}"
-                    snapshots = Snapshot.objects.filter_by_domain(scope).order_by()
-                except ValueError:
-                    continue
-                paths = {}
-                # Bound the index probes for large domains with no saved output.
-                candidates = snapshots.values("pk")[:4096]
-                captures = Snapshot.objects.filter(pk__in=candidates).order_by()
-                saved = captures.alias(icon=Subquery(results.values("pk")[:1])).filter(icon__isnull=False)
-                for result in favicon_results().filter(snapshot_id__in=list(saved.values_list("pk", flat=True)[:3])):
-                    for path in snapshot_favicon_paths([result]):
-                        paths[result.snapshot_id, path] = None
-                # Imports and older captures can have an indexed file without a
-                # corresponding hook result. Never probe remote storage here.
-                for path in defaults:
-                    if len(paths) >= 3:
-                        break
-                    files = File.objects.filter(snapshot_id=OuterRef("pk"), size__gt=0, path__endswith=f"/{path}").order_by()
-                    indexed = captures.alias(icon=Subquery(files.values("pk")[:1])).filter(icon__isnull=False)
-                    for pk in indexed.values_list("pk", flat=True)[:3]:
-                        paths[pk, path] = None
-                if paths:
-                    paths = list(paths)[:3]
-                    cache.set(key, paths, 300)
+                paths = self._domain_favicon_paths(domain)
+                cache.set(key, paths, 300 if paths else 30)
             if paths:
                 urls = (build_snapshot_url(str(pk), path, request=request) for pk, path in paths)
                 icons[domain] = list(dict.fromkeys([*icons.get(domain, []), *urls]))

@@ -1270,26 +1270,6 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
 
             if snapshot.status != Snapshot.StatusChoices.STARTED:
                 raise Http404("Snapshot preview unavailable")
-            if request.GET.get("favicon") == "1":
-                # Use the exact host and port, even when sibling subdomains
-                # share a domain group. Never contact the site from the admin.
-                if snapshot.reversed_domain:
-                    candidates = Snapshot.objects.filter(reversed_domain=snapshot.reversed_domain, status=Snapshot.StatusChoices.SEALED)
-                    if not request.user.is_superuser:
-                        candidates = candidates.filter(crawl__created_by=request.user)
-                    # Bound the result lookup like domain_favicons. Redirect
-                    # through the usual permission and output manifest checks.
-                    ids = candidates.order_by("-pk").values("pk")[:16]
-                    icon = favicon_results().filter(snapshot_id__in=ids).order_by("-pk").first()
-                    if icon and (path := icon.embed_path()):
-                        return redirect(
-                            reverse(
-                                "admin:core_snapshot_preview",
-                                args=(icon.snapshot_id, icon.plugin, path.removeprefix(f"{icon.plugin}/")),
-                                query={"thumbnail": 1, "v": str(icon.id)},
-                            ),
-                        )
-                return HttpResponse(status=204)
             # A live tab can belong to another node. Only screencast workers
             # subscribe to frame requests. Ordinary card URLs refer to a
             # specific cover already found in this node's thumbnail cache.
@@ -1708,7 +1688,7 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
         results = self._get_prefetched_results(obj)
         if results is None:
             results = favicon_results().filter(snapshot_id=obj.pk)
-        return snapshot_favicon_data(obj.pk, results, request=self.request)
+        return snapshot_favicon_data(obj.pk, results, request=self.request, url=obj.url)
 
     def _render_thumbnail(self, obj, width="100px", height="100px"):
         return snapshot_thumbnail(

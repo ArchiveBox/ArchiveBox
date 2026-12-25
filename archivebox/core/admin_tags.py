@@ -14,7 +14,7 @@ from django.contrib.admin.utils import unquote
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import DatabaseError, OperationalError, connection, router, transaction
 from django.http import HttpRequest, HttpResponseNotAllowed, HttpResponseRedirect, JsonResponse, QueryDict
-from django.db.models import CharField, Prefetch
+from django.db.models import CharField
 from django.db.models.functions import Cast
 from django.urls import path, reverse
 from django.utils.html import format_html
@@ -23,12 +23,11 @@ from django.utils.safestring import mark_safe
 from archivebox.base_models.admin import BaseModelAdmin
 from archivebox.core.admin_snapshots import SnapshotActionForm
 from archivebox.core.permissions import scoped_records
-from archivebox.core.models import ArchiveResult, Snapshot, SnapshotTag, Tag
+from archivebox.core.models import Snapshot, SnapshotTag, Tag
 from archivebox.core.tag_merge import MERGE_MAX_TAGS, merge_selected_tags
 from archivebox.core.widgets import TagEditorWidget
 from archivebox.core.tag_util import add_snapshot_counts, annotate_tag_snapshot_counts, build_tag_card, get_matching_tags, rename_tag
-from archivebox.core.routes_util import build_snapshot_export_urls, build_snapshot_role_output_url
-from archivebox.plugins.discovery import get_snapshot_role_names
+from archivebox.core.routes_util import build_snapshot_export_urls, domain_favicon_url
 from archivebox.misc.db import preview_query_budget, preview_timed_out
 
 
@@ -485,22 +484,6 @@ class TagAdmin(BaseModelAdmin):
     def snapshots(self, tag: Tag):
         snapshots = (
             tag._visible_snapshots.select_related("crawl__created_by")
-            .prefetch_related(
-                Prefetch(
-                    "archiveresult_set",
-                    queryset=ArchiveResult.objects.filter(
-                        plugin__in=get_snapshot_role_names("list_icon"),
-                        status=ArchiveResult.StatusChoices.SUCCEEDED,
-                    ).only(
-                        "snapshot_id",
-                        "plugin",
-                        "status",
-                        "output_str",
-                        "output_files",
-                    ),
-                    to_attr="_list_icon_results",
-                ),
-            )
             .order_by("-downloaded_at", "-created_at", "-pk")[:10]
         )
         if not snapshots:
@@ -524,12 +507,7 @@ class TagAdmin(BaseModelAdmin):
                 </a>
                 """,
                     reverse("admin:core_snapshot_change", args=[snapshot.pk]),
-                    build_snapshot_role_output_url(
-                        snapshot,
-                        "list_icon",
-                        archive_results=snapshot._list_icon_results,
-                        fallback_to_default=True,
-                    ),
+                    domain_favicon_url(snapshot.url),
                     title[:120],
                     snapshot.url[:120],
                 ),

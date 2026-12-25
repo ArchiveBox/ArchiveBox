@@ -545,6 +545,18 @@ def build_snapshot_detail_url(
     )
 
 
+def domain_favicon_url(url):
+    """Ask the installed list icon provider for a shared URL without loading results."""
+    from archivebox.core.domain_grouping import domain_authority_from_key, domain_key_from_url
+    from archivebox.plugins.discovery import get_plugin_apps, get_snapshot_role_names
+
+    if key := domain_key_from_url(url):
+        for name in get_snapshot_role_names("list_icon"):
+            if helper := getattr(get_plugin_apps().get(name), "domain_favicon_url", None):
+                return helper(domain_authority_from_key(key))
+    return ""
+
+
 def build_snapshot_role_output_url(
     snapshot,
     role: str,
@@ -557,6 +569,10 @@ def build_snapshot_role_output_url(
     """Build the first available output URL for a plugin-owned snapshot role."""
     from archivebox.plugins.discovery import get_plugin_default_output_path, get_snapshot_role_names
 
+    # Dynamic plugin lists lack per-row manifests. Resolve icons only when
+    # visible, leaving static exports and explicit result links unchanged.
+    if role == "list_icon" and archive_results is None and (url := domain_favicon_url(snapshot.url)):
+        return url
     for plugin in get_snapshot_role_names(role):
         output_path = snapshot.plugin_output_path(plugin, archive_results=archive_results)
         if not output_path and fallback_to_default:

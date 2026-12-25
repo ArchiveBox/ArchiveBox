@@ -12,7 +12,7 @@ from django.core.paginator import Paginator
 from django.db import transaction
 from django.contrib.admin.options import ActionLocation
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.db.models import Case, Count, F, IntegerField, OuterRef, Prefetch, Q, Subquery, Value, When
+from django.db.models import Case, Count, F, IntegerField, OuterRef, Q, Subquery, Value, When
 from django.db.models.functions import Coalesce
 from django.http import HttpRequest, HttpResponseBadRequest, HttpResponseNotAllowed, JsonResponse
 from django.shortcuts import get_object_or_404, redirect
@@ -33,12 +33,11 @@ from archivebox.core.permissions import (
     can_manage_sharing,
     render_permission_icon,
 )
-from archivebox.core.routes_util import build_snapshot_detail_url, build_snapshot_export_urls, build_snapshot_role_output_url
+from archivebox.core.routes_util import build_snapshot_detail_url, build_snapshot_export_urls, domain_favicon_url
 from archivebox.core.forms import URLFiltersField
 from archivebox.core.widgets import FolderPicker, ScheduleWidget, TagEditorWidget
 from archivebox.crawls.models import Crawl, CrawlSchedule
 from archivebox.misc.paginators import AcceleratedPaginator, snapshot_page_count
-from archivebox.plugins.discovery import get_snapshot_role_names
 from archivebox.progressmonitor.views import progress_endpoint
 from archivebox.workers.models import RETRY_AT_MAX
 
@@ -178,22 +177,6 @@ def render_snapshots_list(snapshots_qs, request=None, crawl=None, page_size=50, 
             skipped_results=ArchiveResult.snapshot_count_expr(status=ArchiveResult.StatusChoices.SKIPPED),
             snapshot_permissions=F("permissions"),
         )
-        .prefetch_related(
-            Prefetch(
-                "archiveresult_set",
-                queryset=ArchiveResult.objects.filter(
-                    plugin__in=get_snapshot_role_names("list_icon"),
-                    status=ArchiveResult.StatusChoices.SUCCEEDED,
-                ).only(
-                    "snapshot_id",
-                    "plugin",
-                    "status",
-                    "output_str",
-                    "output_files",
-                ),
-                to_attr="_list_icon_results",
-            ),
-        )
     )
 
     def querystring(**updates):
@@ -320,13 +303,7 @@ def render_snapshots_list(snapshots_qs, request=None, crawl=None, page_size=50, 
         # Format date
         date_str = snapshot.created_at.strftime("%Y-%m-%d %H:%M") if snapshot.created_at else "-"
         detail_url = build_snapshot_detail_url(snapshot, request=request)
-        favicon_url = build_snapshot_role_output_url(
-            snapshot,
-            "list_icon",
-            request=request,
-            archive_results=snapshot._list_icon_results,
-            fallback_to_default=True,
-        )
+        favicon_url = domain_favicon_url(snapshot.url)
 
         rows.append(f'''
             <tr style="border-bottom: 1px solid #eee;">

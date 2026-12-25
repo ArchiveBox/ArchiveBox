@@ -53,7 +53,7 @@ from django.db.models.functions import Cast, JSONArray
 from django.db.models.base import DEFERRED
 
 from archivebox.core.models import ArchiveResult, Snapshot
-from archivebox.core.routes_util import build_snapshot_url
+from archivebox.core.routes_util import build_snapshot_url, domain_favicon_url
 from archivebox.plugins.discovery import get_snapshot_role_names
 from archivebox.uuid_compat import compact_uuid
 
@@ -345,8 +345,10 @@ def snapshot_favicon_paths(results):
     return paths
 
 
-def snapshot_favicon_data(snapshot_id, results, *, request):
+def snapshot_favicon_data(snapshot_id, results, *, request, url=""):
     urls = [build_snapshot_url(str(snapshot_id), path, request=request) for path in snapshot_favicon_paths(results)]
+    if not urls and url and (icon := domain_favicon_url(url)):
+        urls.append(icon)
     return {"url": urls[0], "fallbacks": ",".join(urls[1:])} if urls else None
 
 

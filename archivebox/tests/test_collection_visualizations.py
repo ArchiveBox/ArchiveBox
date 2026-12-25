@@ -147,3 +147,40 @@ def test_graph_excludes_schema_references_from_all_edges(admin_client, crawl):
     response = admin_client.get("/admin/graph/data/", {"scan": "references", "id": str(source.pk)}, HTTP_HOST=ADMIN_TEST_HOST)
     assert response.status_code == 200
     assert response.json()["sources"] == {str(source.pk): [["https://amazon.com/item", "amazon.com", "parse_dom_outlinks"]]}
+
+
+def test_public_domain_favicon_is_shared_and_cached(client, crawl, django_assert_num_queries):
+    from pathlib import Path
+
+    from django.core.cache import cache
+    from django.urls import reverse
+    from archivebox.core.models import ArchiveResult
+    from archivebox.core.routes_util import domain_favicon_url
+    from archivebox.plugins.discovery import get_plugin_apps
+    from archivebox.plugins.host import host
+    from archivebox.tests.conftest import WEB_TEST_HOST
+
+    cache.clear()
+    captured = Snapshot.objects.create(crawl=crawl, url="https://news.ycombinator.com/item?id=1", permissions="private")
+    icon = captured.output_dir / "favicon/favicon.ico"
+    icon.parent.mkdir(parents=True, exist_ok=True)
+    icon.write_bytes((Path(__file__).parents[1] / "templates/static/favicon.ico").read_bytes())
+    ArchiveResult.objects.create(snapshot=captured, plugin="favicon", status="succeeded", output_str="favicon.ico")
+    other = Snapshot.objects.create(crawl=crawl, url="https://news.ycombinator.com/item?id=8863", permissions="public")
+    ArchiveResult.objects.create(snapshot=other, plugin="favicon", status="succeeded", output_str="missing.ico")
+    assert next(host.domain_favicon_files("news.ycombinator.com"))[0] == icon.read_bytes()
+    assert not list(host.domain_favicon_files("other.ycombinator.com"))
+    # The host and plugin ship separately. A catalog without the optional
+    # Django app must leave missing icons empty rather than emit a dead URL.
+    url = domain_favicon_url(other.url)
+    if "favicon" not in get_plugin_apps():
+        assert url == ""
+        return
+    assert url == reverse("domain-favicon", args=["news.ycombinator.com"])
+    response = client.get(url, HTTP_HOST=WEB_TEST_HOST)
+    assert response.status_code == 200 and response["Content-Type"].startswith("image/")
+    assert response.content and "public" in response["Cache-Control"]
+    assert str(captured.pk) not in url
+    assert client.get(reverse("domain-favicon", args=["other.ycombinator.com"]), HTTP_HOST=WEB_TEST_HOST).status_code == 204
+    with django_assert_num_queries(0):
+        assert client.get(url, HTTP_HOST=WEB_TEST_HOST).content == response.content

@@ -107,7 +107,7 @@
             media[`${kind}_probing`] = '';
             // A host with no earlier capture has nothing to retry. The
             // snapshot's own URL resets the probe as soon as it arrives.
-            if (kind === 'favicon' && probeUrl.searchParams.has('favicon')) {
+            if (kind === 'favicon' && probeUrl.pathname.startsWith('/favicons/')) {
                 media.favicon_next_probe = Infinity;
                 return;
             }
@@ -118,7 +118,7 @@
         // A previous 404 may be cached. Bust only the background probe URL;
         // the visible card keeps its loaded image or fixed-size placeholder.
         const probeUrl = new URL(url, window.location.href);
-        probeUrl.searchParams.set('progress_retry', String(Date.now()));
+        if (!probeUrl.pathname.startsWith('/favicons/')) probeUrl.searchParams.set('progress_retry', String(Date.now()));
         probe.src = probeUrl.href;
     }
     function sameProgressNode(current, next) {

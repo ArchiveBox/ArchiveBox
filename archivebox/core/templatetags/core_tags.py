@@ -29,6 +29,7 @@ from archivebox.core.routes_util import (
     build_snapshot_role_output_url,
     build_snapshot_url,
     build_snapshot_zip_url,
+    domain_favicon_url,
     get_admin_base_url,
     get_snapshot_base_url,
     get_web_base_url,
@@ -298,11 +299,14 @@ def snapshot_list(context, page):
 @register.simple_tag(takes_context=True, name="snapshot_related_files")
 def snapshot_related_files_tag(context, page, plugins):
     """Keep one row per snapshot, including captures without structured files."""
-    from archivebox.core.list_results_util import snapshot_related_files
+    from archivebox.core.list_results_util import snapshot_articles, snapshot_related_files
 
     snapshots = list(page.result_list)
     links = snapshot_related_files(snapshots, plugins.split(","), context, media=True)
-    return [{"snapshot": obj, "related_files": json.dumps(links.get(obj.pk, {}))} for obj in snapshots]
+    # Summary links follow the Articles grid's reader preference. Resolve
+    # the whole page together without opening any saved documents.
+    articles = snapshot_articles(snapshots)
+    return [{"snapshot": obj, "output": articles.get(obj.pk), "related_files": json.dumps(links.get(obj.pk, {}))} for obj in snapshots]
 
 
 @register.simple_tag(takes_context=True)
@@ -1261,6 +1265,8 @@ def snapshot_index_row(context, link, files=None) -> str:
     else:
         favicon_url = snapshot_role_output_url(context, link, "list_icon")
         favicon_urls = [favicon_url] if favicon_url else []
+    if not favicon_urls and not context.get("STATIC_EXPORT") and (icon := domain_favicon_url(url)):
+        favicon_urls.append(icon)
     if favicon_urls:
         favicon_html = (
             f'<img src="{escape(favicon_urls[0])}" '

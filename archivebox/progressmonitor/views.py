@@ -22,7 +22,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from archivebox.core.permissions import can_view_snapshot, is_admin_user
-from archivebox.core.routes_util import build_snapshot_detail_url, build_snapshot_url, get_admin_host, get_api_base_url, host_matches
+from archivebox.core.routes_util import build_snapshot_detail_url, build_snapshot_url, domain_favicon_url, get_admin_host, get_api_base_url, host_matches
 from archivebox.misc.logging_util import printable_filesize
 from archivebox.plugins.discovery import (
     discover_plugin_configs,
@@ -503,7 +503,7 @@ def live_progress_view(request, *, authorized_snapshot=None):
 
         def favicon_url(snapshot, result, output_paths=None):
             if result is None:
-                return ""
+                return domain_favicon_url(snapshot["url"])
             # Active snapshots already resolved their manifests for the plugin
             # list. A screencast can also come from outside that list.
             path = output_paths[result.id] if output_paths is not None else result.embed_path_db(output_file_map=result.output_files)
@@ -1753,10 +1753,6 @@ def live_progress_view(request, *, authorized_snapshot=None):
                     cover_url = ""
                     preview = running_previews.get(key)
                     icon_url = favicon_url(row, get_snapshot_role_result(archiveresults_by_snapshot.get(key, ()), "list_icon"))
-                    if not icon_url and admin_previews and preview:
-                        # Navigation can take much longer than painting the first
-                        # frame. Resolve a prior icon on demand, outside the poll.
-                        icon_url = reverse("admin:core_snapshot_preview", args=(key,), query={"favicon": 1})
                     if admin_previews and preview and preview[2] == "chrome_screencast" and key not in loaded_at and key not in navigating:
                         cover_url = reverse(
                             "admin:core_snapshot_preview",
