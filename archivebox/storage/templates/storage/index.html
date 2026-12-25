@@ -31,17 +31,17 @@
 .storage .destination a:hover {background: #ffffff25}
 .storage .uploading {display: block; margin-top: 5px; color: #9de7c9; font-size: 12px}
 .storage .details {padding: 24px}
-.storage .storage-guides {margin-top: 0}
-#content .storage .storage-guides a {text-decoration: none}
-@media (min-width: 541px) {
-    .storage .storage-guides a::after {content: "↗"; color: #66788d}
+.storage .storage-guides {margin-top: 0; gap: 5px}
+#content .storage .storage-guides a {text-decoration: none; padding: 8px 5px; gap: 5px; font-size: 12px}
+@media (max-width: 1100px) {
+    .storage .storage-guides {display: grid; grid-template-columns: repeat(3,minmax(0,1fr))}
 }
 @media (max-width: 540px) {
-    #content .storage .storage-guides a {padding: 8px 4px; gap: 5px; font-size: 12px}
+    #content .storage .storage-guides a:not(:only-child) {flex-direction: column; gap: 3px; text-align: center; overflow-wrap: anywhere}
 }
 .storage .storage-guides a:only-child {grid-column: 1 / -1; justify-self: start}
 .storage h2 {background: none; color: inherit; padding: 0; margin: 0 0 14px; font-size: 16px; font-weight: 600}
-.storage .providers, .storage .fields {display: grid; gap: 12px; grid-template-columns: repeat(4,minmax(0,1fr))}
+.storage .providers, .storage .fields {display: grid; gap: 12px; grid-template-columns: repeat(5,minmax(0,1fr))}
 /* The admin sets block labels and removes padding on every form. Keep
    the native radio in the corner, independent of the icon and caption. */
 #content .storage .providers :is(label, a) {
@@ -144,6 +144,15 @@
 </style>{% endblock %}
 {% block breadcrumbs %}<div class="breadcrumbs"><a href="{% url 'admin:index' %}">Home</a> &rsaquo; Storage setup</div>{% endblock %}
 {% block content %}
+{% partialdef rclone_guides %}
+  {# GitHub prefixes custom anchors with user-content-, so also target the visible heading. #}
+  {% for icon, name in rclone_guides %}
+    <a href="https://github.com/ArchiveBox/ArchiveBox/wiki/Setting-Up-Storage#rclone:~:text=Existing%20rclone%20mounts" target="_blank" rel="noopener noreferrer" title="{{ name }} setup via rclone">
+      <img src="{% static 'storage/' %}{{ icon }}.svg" alt="">
+      <span>{{ name }}{% if not provider %}<small>via rclone</small>{% endif %}</span>
+    </a>
+  {% endfor %}
+{% endpartialdef %}
 <main class="storage">
   {% if not setup_editor %}<h1>Storage setup</h1>{% endif %}
   {% if provider %}
@@ -181,13 +190,10 @@
             <span>{{ name }}</span>
           </label>
         {% endfor %}
-        {# GitHub prefixes custom anchors with user-content-, so also target the visible heading. #}
-        <a href="https://github.com/ArchiveBox/ArchiveBox/wiki/Setting-Up-Storage#rclone:~:text=Existing%20rclone%20mounts" target="_blank" rel="noopener noreferrer">
-          <img src="{% static 'storage/google-drive.svg' %}" alt="">
-          <span>Google Drive<small>and others via rclone</small></span>
-        </a>
+        {% partial rclone_guides %}
       </div>
     {% elif provider == "local" %}
+      <nav class="storage-guides" aria-label="rclone setup guides">{% partial rclone_guides %}</nav>
       Keep captures on the local filesystem and stop remote uploads.
     {% else %}
       {{ form.non_field_errors }}
@@ -198,6 +204,7 @@
             <img src="{% static 'storage/' %}{{ icon }}.svg" alt="" width="19" height="19">{{ name }}
           </a>
         {% endfor %}
+        {% if provider == "s3" %}{% partial rclone_guides %}{% endif %}
       </nav>
       <h2>Connection</h2>
       <div class="fields">

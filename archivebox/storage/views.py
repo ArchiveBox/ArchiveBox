@@ -17,8 +17,9 @@ from .connection import BACKENDS, TOKEN, save_connection, storage_settings
 from .forms import ConnectionForm, DestinationForm
 
 
-# These services share the S3 form but have provider-specific endpoints and credentials.
 STORAGE_DOCS = "https://django-storages.readthedocs.io/en/latest/backends/"
+RCLONE_GUIDES = (("google-drive", "Google Drive"), ("onedrive", "OneDrive"), ("icloud", "iCloud Drive"))
+# These services share the S3 form but have provider-specific endpoints and credentials.
 S3_GUIDES = (
     ("s3", "Amazon S3", f"{STORAGE_DOCS}amazon-S3.html"),
     ("backblaze", "Backblaze B2", "https://www.backblaze.com/docs/cloud-storage-use-the-aws-sdk-for-python-with-backblaze-b2"),
@@ -47,6 +48,7 @@ def index(request):
         {
             **archivebox_admin.each_context(request),
             "title": "Storage",
+            "rclone_guides": RCLONE_GUIDES,
             "form": DestinationForm(initial={"provider": provider}),
             "current": BACKENDS[provider][0],
             "managed": managed,
@@ -78,6 +80,7 @@ def configure(request):
         {
             **archivebox_admin.each_context(request),
             "title": "Storage",
+            "rclone_guides": RCLONE_GUIDES,
             "provider_name": BACKENDS[provider][0],
             "guides": S3_GUIDES if provider == "s3" else [(provider, BACKENDS[provider][0], f"{STORAGE_DOCS}{provider}.html")],
             "provider": provider,

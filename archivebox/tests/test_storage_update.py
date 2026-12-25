@@ -735,11 +735,10 @@ def test_storage_setup(admin_client, settings):
     picker = admin_client.get(url, HTTP_HOST=ADMIN_TEST_HOST)
     assert picker.status_code == 200
     assert set(BACKENDS) == {"local", "s3", "azure", "gcloud", "dropbox", "sftp", "ftp"}
-    assert (
-        b'href="https://github.com/ArchiveBox/ArchiveBox/wiki/Setting-Up-Storage#rclone:~:text=Existing%20rclone%20mounts"'
-        in picker.content
-    )
-    assert b"Google Drive" in picker.content
+    rclone = b'href="https://github.com/ArchiveBox/ArchiveBox/wiki/Setting-Up-Storage#rclone:~:text=Existing%20rclone%20mounts"'
+    assert picker.content.count(rclone) == 3
+    for drive in (b"Google Drive", b"OneDrive", b"iCloud Drive"):
+        assert drive in picker.content
     assert picker.content.count(b'name="provider"') == len(BACKENDS)
     for provider in BACKENDS:
         assert f'value="{provider}"'.encode() in picker.content
@@ -747,6 +746,8 @@ def test_storage_setup(admin_client, settings):
         assert page.status_code == 200
         guides = page.content.split(b"<h2>Connection</h2>")[0]
         docs = "https://django-storages.readthedocs.io/en/latest/backends/"
+        if provider in ("local", "s3"):
+            assert guides.count(rclone) == 3
         if provider == "s3":
             assert f'href="{docs}amazon-S3.html"'.encode() in guides
             for host in ("www.backblaze.com", "developers.cloudflare.com", "docs.digitalocean.com", "docs.oracle.com", "www.scaleway.com"):
