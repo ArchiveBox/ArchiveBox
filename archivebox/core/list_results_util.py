@@ -215,7 +215,8 @@ def snapshot_preview_metadata_response(request, snapshot, plugin, filename):
         raise Http404("Unknown preview metadata")
     results = (
         snapshot.archiveresult_set.filter(plugin=plugin, status=ArchiveResult.StatusChoices.SUCCEEDED)
-        .only("plugin", "output_files")
+        .with_files()
+        .only("plugin")
         .order_by("id")
     )
     for result in results:
