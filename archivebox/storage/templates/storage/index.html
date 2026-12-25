@@ -145,12 +145,13 @@
         {% endif %}
       </span>
       <div>
-        <small>{% if provider %}Provider{% else %}Saved location{% endif %}</small>
+        <small>{% if managed %}Configured by environment{% elif provider %}Provider{% else %}Saved location{% endif %}</small>
         <strong>{% firstof provider_name current %}</strong>
         {% if upload %}<span class="uploading">● Automatic uploads</span>{% endif %}
       </div>
       {% if provider %}<a href="{% url 'storage:index' %}{% if setup_editor %}?setup=1{% endif %}">Change</a>{% endif %}
     </header>
+    {% if not managed %}
     <section class="details">
     {% if not provider %}
       <h2 id="provider-title">Where should captures be stored?</h2>
@@ -211,6 +212,7 @@
       {% if provider %}<a href="{% url 'storage:index' %}{% if setup_editor %}?setup=1{% endif %}">Cancel</a><button type="submit">Save connection</button>
       {% else %}<button type="submit">Continue →</button>{% endif %}
     </footer>
+    {% endif %}
   </form>
 </main>
 {% if provider and provider != "local" %}

@@ -429,7 +429,18 @@ _machines = load_db_machine_configs(CONFIG, required=True)
 _secret_in_db = load_db_secret(CONFIG, configs=_machines)
 SECRET_KEY = CONFIG.SECRET_KEY = _secret_in_db or SECRET_KEY
 
-_storage = storage_settings(_machines, SECRET_KEY)
+ARCHIVE_STORAGE_PROVIDER = os.environ.get("ARCHIVEBOX_STORAGE_PROVIDER", "").strip()
+# Resolve the environment as one complete connection. Never send a saved
+# credential to an endpoint supplied by a different configuration source.
+if ARCHIVE_STORAGE_PROVIDER:
+    from archivebox.storage.forms import ConnectionForm
+    from archivebox.storage.connection import remote_config
+
+    _storage = ConnectionForm.from_environment(ARCHIVE_STORAGE_PROVIDER)
+    if ARCHIVE_STORAGE_PROVIDER != "local":
+        _storage["remote"] = remote_config(_storage)
+else:
+    _storage = storage_settings(_machines, SECRET_KEY)
 del _machines
 ARCHIVE_STORAGE_UPLOAD = bool(_storage.get("upload"))
 ARCHIVE_STORAGE_CACHE_MAX_BYTES = _storage.get("cache_max_bytes", 0) if ARCHIVE_STORAGE_UPLOAD else 0

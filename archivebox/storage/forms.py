@@ -1,7 +1,9 @@
+import os
 from importlib.util import find_spec
 from urllib.parse import urlsplit
 
 from django import forms
+from django.core.exceptions import ImproperlyConfigured
 
 from .connection import BACKENDS
 
@@ -11,6 +13,33 @@ class DestinationForm(forms.Form):
 
 
 class ConnectionForm(forms.Form):
+    @classmethod
+    def from_environment(cls, provider):
+        from django.forms.renderers import DjangoTemplates
+        from pydantic import TypeAdapter
+
+        if provider not in BACKENDS:
+            raise ImproperlyConfigured("Invalid ARCHIVEBOX_STORAGE_PROVIDER")
+        fields = {
+            key.removeprefix("ARCHIVEBOX_STORAGE_").lower(): value
+            for key, value in os.environ.items()
+            if key.startswith("ARCHIVEBOX_STORAGE_")
+        }
+        # CheckboxInput treats any non-empty string (even "0") as checked.
+        try:
+            fields["upload"] = TypeAdapter(bool).validate_python(fields.get("upload", False))
+        except ValueError:
+            raise ImproperlyConfigured("Invalid ARCHIVEBOX_STORAGE_UPLOAD") from None
+        # StorageHandler snapshots STORAGES before AppConfig.ready(). Supply
+        # the renderer and suffix explicitly so validation during settings
+        # import needs neither the default renderer nor active translations.
+        form = cls(provider, fields, renderer=DjangoTemplates(), label_suffix="")
+        if not form.is_valid():
+            # Django validation errors can include submitted credentials.
+            keys = ", ".join(f"ARCHIVEBOX_STORAGE_{field.upper()}" for field in form.errors)
+            raise ImproperlyConfigured(f"Invalid or missing storage configuration: {keys}")
+        return form.connection()
+
     def __init__(self, provider, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.label_suffix = ""

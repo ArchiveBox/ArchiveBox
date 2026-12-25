@@ -357,6 +357,46 @@ def test_snapshot_files_without_a_plugin(snapshot, bucket, client):
 
 
 @pytest.mark.django_db(transaction=True)
+def test_storage_environment(initialized_archive):
+    from secrets import token_hex
+    from archivebox.tests.conftest import cli_env, run_archivebox_cmd
+
+    env = dict(
+        cli_env(),
+        ARCHIVEBOX_STORAGE_PROVIDER="s3",
+        ARCHIVEBOX_STORAGE_BUCKET_NAME="captures",
+        ARCHIVEBOX_STORAGE_ENDPOINT_URL="https://s3.us-west-004.backblazeb2.com/",
+        ARCHIVEBOX_STORAGE_LOCATION="/collection/",
+        ARCHIVEBOX_STORAGE_ACCESS_KEY=token_hex(12),
+        ARCHIVEBOX_STORAGE_SECRET_KEY=token_hex(24),
+        ARCHIVEBOX_STORAGE_CACHE_MAX_BYTES="123456",
+        ARCHIVEBOX_STORAGE_UPLOAD="true",
+    )
+    script = """
+import os
+from django.conf import settings
+from django.core.files.storage import storages
+from archivebox.config.common import filter_crawl_env
+from archivebox.machine.models import Machine
+from archivebox.storage.connection import TOKEN
+remote = storages['archive_remote']
+assert remote.bucket_name == 'captures' and remote.location == 'collection'
+assert remote.region_name == 'us-west-004' and remote.if_none_match is False
+assert remote.secret_key == os.environ['ARCHIVEBOX_STORAGE_SECRET_KEY']
+assert settings.ARCHIVE_STORAGE_UPLOAD and settings.ARCHIVE_STORAGE_CACHE_MAX_BYTES == 123456
+assert not Machine.objects.filter(config__has_key=TOKEN).exists()
+assert not any(key.startswith('ARCHIVEBOX_STORAGE_') for key in filter_crawl_env(os.environ))
+"""
+    result = run_archivebox_cmd(["manage", "shell", "-c", script], env=env, cwd=initialized_archive)
+    assert result.returncode == 0, result.stderr
+    # A partial override must never mix credentials with a different destination.
+    del env["ARCHIVEBOX_STORAGE_ACCESS_KEY"]
+    result = run_archivebox_cmd(["status"], env=env, cwd=initialized_archive)
+    assert result.returncode != 0 and "ARCHIVEBOX_STORAGE_ACCESS_KEY" in result.stderr
+    assert env["ARCHIVEBOX_STORAGE_SECRET_KEY"] not in result.stdout + result.stderr
+
+
+@pytest.mark.django_db(transaction=True)
 def test_storage_requires_explicit_backend(initialized_archive):
     from archivebox.tests.conftest import cli_env, run_archivebox_cmd
 

@@ -22,8 +22,9 @@ def index(request):
     if not request.user.is_superuser:
         raise PermissionDenied
     configs = Machine.objects.filter(config__has_key=TOKEN).values_list("config", flat=True)
-    saved = storage_settings(configs, settings.SECRET_KEY)
-    provider = saved.get("provider", "local")
+    managed = settings.ARCHIVE_STORAGE_PROVIDER
+    saved = {} if managed else storage_settings(configs, settings.SECRET_KEY)
+    provider = managed or saved.get("provider", "local")
     return render(
         request,
         "storage/index.html",
@@ -32,7 +33,8 @@ def index(request):
             "title": "Storage",
             "form": DestinationForm(initial={"provider": provider}),
             "current": BACKENDS[provider][0],
-            "upload": saved.get("upload"),
+            "managed": managed,
+            "upload": settings.ARCHIVE_STORAGE_UPLOAD if managed else saved.get("upload"),
         },
     )
 
@@ -43,6 +45,8 @@ def index(request):
 def configure(request):
     if not request.user.is_superuser:
         raise PermissionDenied
+    if settings.ARCHIVE_STORAGE_PROVIDER:
+        return redirect("storage:index")
     selection = DestinationForm(request.GET)
     if not selection.is_valid():
         return redirect(reverse("storage:index", query={"setup": "1"} if request.GET.get("setup") == "1" else None))

@@ -509,7 +509,7 @@ def filter_crawl_env(env: Mapping[str, Any]) -> dict[str, Any]:
 
     allowed = (ArchiveBoxConfig._crawl_runtime_keys() | host_config_keys()) - {"PLUGINS", "SEARCH_BACKEND_ENGINE"}
     inputs = _archivebox_config_input_names()
-    return {key: value for key, value in env.items() if key not in inputs or key in allowed}
+    return {key: value for key, value in env.items() if not key.startswith("ARCHIVEBOX_STORAGE_") and (key not in inputs or key in allowed)}
 
 
 def __getattr__(name: str):
