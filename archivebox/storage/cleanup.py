@@ -81,7 +81,9 @@ def queue_persona_deletion(sender, instance, using, **kwargs):
         for peer in set(peers) | {machine.pk}:
             kind = "persona-delete-local"
             cmd = signing.dumps([str(peer), pk, name], salt=kind)
-            jobs.append(Process(machine_id=peer, process_type=Process.TypeChoices.WORKER, worker_type=kind, cmd=[cmd]))
+            # The on-commit drain compares against database Now(). Python's
+            # extra microseconds can put a new job ahead of SQLite's clock.
+            jobs.append(Process(machine_id=peer, process_type=Process.TypeChoices.WORKER, worker_type=kind, cmd=[cmd], retry_at=Now()))
         Process.objects.using(using).bulk_create(jobs)
         # Local-only installations may have no storage worker. Try this
         # machine after commit and leave failed removals for the runner.
