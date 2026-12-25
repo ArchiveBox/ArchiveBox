@@ -1030,10 +1030,12 @@
             : crawl.total_snapshots ? null : 0;
         // Use the same wall-clock pace for the display and the projection,
         // so concurrent captures don't count overlapping seconds twice.
-        const avgTime = done && elapsed != null ? elapsed / done : null;
-        const avgTimeText = avgTime == null ? '—' : avgTime < 3600 ? `${Math.round(avgTime)}s` : crawlDuration(avgTime);
+        const avgTime = done && crawl.first_snapshot_at ? elapsed / done : null;
+        const averages = [
+            avgTime != null ? crawlBadge('', avgTime < 3600 ? `${Math.round(avgTime)}s` : crawlDuration(avgTime), '', 'Average elapsed time per completed snapshot') : '',
+            done && crawl.avg_snapshot_size != null ? crawlBadge('', `${crawl.avg_snapshot_size_display}/URL`, '', 'Average disk usage per completed snapshot') : '',
+        ].join('');
         const timeout = crawl.crawl_timeout;
-        const timeoutText = timeout ? crawlDuration(timeout, true) : '∞d';
         // The byte sample can lag the completed count. Project the sampled
         // average over all URLs so a newly finished row isn't lost between polls.
         const predict = done >= 2 && done < currentUrlCount;
@@ -1044,38 +1046,34 @@
                 else if (used >= max * 0.8) style = 'warning';
                 else if (predict && average * currentUrlCount > max) style = 'warning projected';
             }
+            if (!style) return '';
             return crawlBadge('', maxText, field ? adminFieldUrl(field) : '', title, style);
         };
         const hasSettings = expanded && !crawl.collapsed;
+        // Only render the divider when both crawl and per-URL limits are at risk.
+        const limits = hasSettings ? [
+            [
+                limitBadge('max_urls', 'Edit max URLs', currentUrlCount, crawl.max_urls, `${crawl.max_urls} URLs`),
+                limitBadge('crawl_timeout', `Edit max crawl time · ${crawlDuration(elapsed)} elapsed`, elapsed, timeout, crawlDuration(timeout, true), avgTime),
+                limitBadge('crawl_max_size', `Edit max crawl size · ${crawl.crawl_output_size_display} used`,
+                    crawl.crawl_output_size, crawl.max_crawl_size, crawl.max_crawl_size_display, crawl.avg_snapshot_size),
+            ].join(''),
+            [
+                limitBadge('', 'Maximum time per snapshot attempt', avgTime, crawl.snapshot_timeout, `${crawl.snapshot_timeout}s`),
+                limitBadge('snapshot_max_size', 'Edit max snapshot size', crawl.avg_snapshot_size,
+                    crawl.max_snapshot_size, `${crawl.max_snapshot_size_display}/URL`),
+            ].join(''),
+        ].filter(Boolean).map(group => `<span>${group}</span>`).join('') : '';
         const crawlBadges = hasSettings ? [
             '<span class="crawl-options">',
             // Public snapshot viewers get no persona: it names a private login.
             crawl.persona ? crawlBadge('<circle cx="12" cy="7" r="4"/><path d="M4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2"/>', crawl.persona, crawl.persona_admin_url, 'Edit persona config') : '',
             crawlBadge('<circle cx="4" cy="18" r="2.5"/><circle cx="20" cy="18" r="2.5"/><path d="M4 12a8 8 0 0 1 16 0m-4-3 4 3 3-4"/>', `Depth ${crawl.max_depth || 0}`, adminFieldUrl('max_depth'), 'Edit crawl depth'),
-            crawlBadge('', `URLs ${currentUrlCount}`, adminFieldUrl('max_urls'), 'Edit max URLs'),
+            crawlBadge('<path d="M8 5h13M8 12h13M8 19h13M3 5h.5M3 12h.5M3 19h.5"/>', `${currentUrlCount} URL${currentUrlCount === 1 ? '' : 's'}`, adminFieldUrl('max_urls'), 'Edit max URLs'),
             crawl.tags?.length ? crawlBadge('<path d="M3 3h9l10 10-9 9L3 12z"/><circle cx="8" cy="8" r="1.4"/>', crawl.tags.join(', '), adminFieldUrl('tags_editor'), 'Edit crawl tags') : '',
             '</span>',
-            `<span class="crawl-usage" role="group" aria-label="Maximums">
-                <b>MAX</b>
-                <span>
-                    ${limitBadge('max_urls', 'Edit max URLs', currentUrlCount, crawl.max_urls, `${crawl.max_urls || '∞'} URLs`)}
-                    ${limitBadge('crawl_timeout', `Edit max crawl time · ${crawlDuration(elapsed)} elapsed`, elapsed, timeout, timeoutText, avgTime)}
-                    ${limitBadge('crawl_max_size', `Edit max crawl size · ${crawl.crawl_output_size_display} used`,
-                        crawl.crawl_output_size, crawl.max_crawl_size, crawl.max_crawl_size ? crawl.max_crawl_size_display : '∞ GB', crawl.avg_snapshot_size)}
-                </span>
-                <span>
-                    ${crawl.snapshot_timeout ? limitBadge('', 'Maximum time per snapshot attempt', avgTime, crawl.snapshot_timeout, `${crawl.snapshot_timeout}s`) : ''}
-                    ${limitBadge('snapshot_max_size', 'Edit max snapshot size', crawl.avg_snapshot_size,
-                        crawl.max_snapshot_size, crawl.max_snapshot_size ? `${crawl.max_snapshot_size_display}/URL` : '∞ MB/URL')}
-                </span>
-            </span>`,
-            `<span class="crawl-usage" role="group" aria-label="Avg per snapshot">
-                <b>AVG</b>
-                <span>
-                    ${crawlBadge('', avgTimeText, '', 'Average elapsed time per completed snapshot')}
-                    ${crawlBadge('', done ? `${crawl.avg_snapshot_size_display}/URL` : '—', '', 'Average disk usage per completed snapshot')}
-                </span>
-            </span>`,
+            limits ? `<span class="crawl-usage" role="group" aria-label="Maximums"><b>MAX</b>${limits}</span>` : '',
+            averages ? `<span class="crawl-usage" role="group" aria-label="Avg per snapshot"><b>AVG</b><span>${averages}</span></span>` : '',
         ].join('') : '';
         const host = (crawl.hostname || '').replace(/\.local\.?$/i, '');
         // Queued previews omit snapshot counts. Show those on expansion

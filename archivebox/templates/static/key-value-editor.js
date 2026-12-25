@@ -451,8 +451,10 @@ document.querySelectorAll('.key-value-editor').forEach(editor => {
                 // Keep untouched values byte-exact, including numeric-looking strings
                 // and JSON numbers outside JavaScript's safe integer range.
                 var original = row.getAttribute('data-original-json');
+                // Text inputs strip newlines from .value but retain them in
+                // .defaultValue. Preserve multiline URL rules on unrelated edits.
                 var unchanged = original !== null && keyInput.value === keyInput.defaultValue &&
-                    valInput.value === valInput.defaultValue;
+                    valInput.value === valInput.defaultValue.replace(/[\r\n]/g, '');
                 var serialized = unchanged ? original : JSON.stringify(coerceValueForStorage(key, val));
                 result.push(JSON.stringify(key) + ':' + serialized);
             }

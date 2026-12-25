@@ -772,7 +772,7 @@ body.popup.change-form #content:has(.archivebox-fields) {
 
 /* Keep the shared vertical tab list and its scrollbar on narrow screens. */
 @media (max-width: 700px) {
-    :is(#machine_form, #persona_form) #plugin-settings {
+    :is(#machine_form, #persona_form, #crawl_form) #plugin-settings {
         .plugin-settings-sidebar { padding: 10px 0 4px; }
         .plugin-settings-sidebar-heading { display: none; }
         .plugin-settings-search { margin: 0 10px 6px; }

@@ -45,7 +45,7 @@ Each action dict may set:
       {% for fieldset in adminform %}
         <div class="ab-section">
           {% if fieldset.name and not fieldset.is_collapsible %}{% include "admin/fieldset_icon.html" with name=fieldset.name %}{% endif %}
-          {% include "admin/includes/fieldset.html" with heading_level=2 prefix="fieldset" id_prefix=0 id_suffix=forloop.counter0 %}
+          {% block fieldset %}{% include "admin/includes/fieldset.html" with heading_level=2 prefix="fieldset" id_prefix=0 id_suffix=forloop.counter0 %}{% endblock %}
           {% if forloop.first %}{% block after_first_fieldset %}{% endblock %}{% endif %}
         </div>
         {% block after_fieldset %}{% endblock %}
@@ -316,7 +316,7 @@ independent POSTs, while Save uses the main form via its form attribute.
 {% block submit_buttons_bottom %}
 {% if is_popup %}{{ block.super }}{% endif %}
 {% if not is_popup and adminform.form.plugin_groups %}
-  {% if opts.model_name == 'machine' or opts.model_name == 'persona' %}
+  {% if opts.model_name == 'machine' or opts.model_name == 'persona' or opts.model_name == 'crawl' %}
     {% if original and has_change_permission or not original and has_add_permission %}
       <div class="ab-settings-save-footer">
         <input type="submit" name="{% if original %}_continue{% else %}_save{% endif %}" class="ab-btn ab-btn-primary"

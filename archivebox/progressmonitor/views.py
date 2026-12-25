@@ -1551,7 +1551,7 @@ def live_progress_view(request, *, authorized_snapshot=None):
                 urls_preview, crawl_tags, persona_name, persona_details = None, [], None, None
             first_snapshot_at = (totals or {}).get("first_snapshot_at")
             crawl_output_size = totals["bytes"] if totals is not None else None
-            avg_snapshot_size = int(totals["bytes"] / max(totals["snapshots"], 1)) if totals is not None else None
+            avg_snapshot_size = totals["bytes"] // totals["snapshots"] if totals and totals["snapshots"] else None
             # These crawl-scope limits are frozen in Crawl.config. Rendering
             # them must not resolve personas, probe binaries, or reread config.
             max_urls = int(crawl["config"].get("CRAWL_MAX_URLS", request_config.CRAWL_MAX_URLS) or 0)
@@ -1608,7 +1608,7 @@ def live_progress_view(request, *, authorized_snapshot=None):
                     "crawl_output_size": crawl_output_size,
                     "avg_snapshot_size": avg_snapshot_size,
                     "crawl_output_size_display": printable_filesize(crawl_output_size or 0) if totals is not None else "…",
-                    "avg_snapshot_size_display": printable_filesize(avg_snapshot_size or 0) if totals is not None else "…",
+                    "avg_snapshot_size_display": printable_filesize(avg_snapshot_size) if avg_snapshot_size is not None else "…",
                     "tags": crawl_tags,
                     "setup_plugins": crawl_setup_plugins,
                     "setup_total_plugins": crawl_setup_total,

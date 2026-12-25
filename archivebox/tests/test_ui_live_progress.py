@@ -124,7 +124,10 @@ def test_live_progress_keeps_surviving_snapshot_cards_after_adjacent_rows_finish
         rows = page.locator("#crawl-tree .snapshot-item[data-snapshot-id]")
         expect(rows).to_have_count(5)
         badges = page.locator("#crawl-tree .crawl-badges")
-        expect(badges.locator('[href$="#id_max_urls"]').first).to_have_text("URLs 6")
+        page.get_by_role("button", name="Crawl settings").click()
+        count = badges.locator('.crawl-options [href$="#id_max_urls"]')
+        expect(count).to_have_text("6 URLs")
+        expect(count.locator("svg")).to_be_visible()
         limits = badges.get_by_role("group", name="Maximums", include_hidden=True)
         average = badges.get_by_role("group", name="Avg per snapshot", include_hidden=True)
         expect(limits.locator('[href$="#id_max_urls"].error')).to_have_text("6 URLs")
@@ -139,10 +142,10 @@ def test_live_progress_keeps_surviving_snapshot_cards_after_adjacent_rows_finish
         expect(average_time).to_have_text("16d")
         size = limits.locator('[href$="#id_crawl_max_size"]')
         elapsed = limits.locator('[href$="#id_crawl_timeout"]')
-        expect(size).to_have_text("40 MB")
-        expect(elapsed).to_have_text("30d")
-        expect(size).to_have_attribute("title", re.compile("8 MB used"))
-        expect(elapsed).to_have_attribute("title", re.compile("16d elapsed"))
+        # One completed URL is too early to project either crawl limit.
+        expect(size).to_have_count(0)
+        expect(elapsed).to_have_count(0)
+        expect(limits.locator(".crawl-badge")).to_have_count(3)
         expect(limits.locator(".warning")).to_have_count(1)
         row_list = rows.first.locator("..")
         assert row_list.evaluate("el => [...el.childNodes].some(node => node.nodeType === Node.TEXT_NODE && !node.textContent.trim())")
@@ -155,6 +158,9 @@ def test_live_progress_keeps_surviving_snapshot_cards_after_adjacent_rows_finish
         expect(rows).to_have_count(3)
         # One result was insufficient. At this pace six URLs will cost 48 MB
         # and 32 days, but neither measured total has reached 80% yet.
+        expect(size).to_have_text("40 MB")
+        expect(elapsed).to_have_text("30d")
+        expect(limits.locator(".projected")).to_have_count(2)
         expect(size).to_have_attribute("title", re.compile("24 MB used"))
         expect(size).to_have_class(re.compile(r"\bwarning\b"))
         expect(elapsed).to_have_class(re.compile(r"\bwarning\b"))
@@ -649,8 +655,9 @@ print(local)
                 setup = header.locator("..").locator(".crawl-setup")
                 expect(setup.locator(".extractor-badge")).to_have_count(1)
                 expect(setup.locator(".extractor-badge.failed")).to_contain_text("chrome wait")
-                # The options, MAX and AVG should share a single line on desktop.
-                expect(header.locator(".crawl-usage")).to_have_count(2)
+                # Setup has no measurements yet and no limit is at risk.
+                expect(header.get_by_role("group", name="Maximums", include_hidden=True)).to_have_count(0)
+                expect(header.get_by_role("group", name="Avg per snapshot", include_hidden=True)).to_have_count(0)
                 assert header.locator(".crawl-badges > span").evaluate_all("rows => new Set(rows.map(row => row.offsetTop)).size") == 1
                 for width in [1440, 1024, 901, 768, 390, 320]:
                     page.set_viewport_size({"width": width, "height": 900})
@@ -680,6 +687,7 @@ print(local)
                 with page.expect_response(lambda response: urlsplit(response.url).path == "/progress.json"):
                     settings.click()
                 expect(persona).to_be_visible()
+                expect(header.get_by_role("group", name="Avg per snapshot", include_hidden=True)).to_have_count(0)
                 expect(persona).to_have_attribute("href", f"/admin/personas/persona/{crawl.persona_id}/change/")
                 settings.press("Enter")
                 expect(persona).not_to_be_visible()

@@ -89,7 +89,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         const mobile = matchMedia('(max-width: 700px)');
         const setOrientation = () => {
-            const horizontal = mobile.matches && settings.closest('#machine_form, #persona_form');
+            const horizontal = mobile.matches && settings.closest('#machine_form, #persona_form, #crawl_form');
             tablist.setAttribute('aria-orientation', horizontal ? 'horizontal' : 'vertical');
         };
         setOrientation();
@@ -223,16 +223,28 @@ document.addEventListener('DOMContentLoaded', () => {
             select(linkedTab);
             if (focus) panelFor(linkedTab).focus();
         }
-        const anchor = window.location.hash.slice(1);
-        const linkedInput = document.getElementById(anchor);
-        const linkedPanel = linkedInput?.closest('.plugin-card');
-        selectSettingsPanel(linkedPanel?.id || anchor);
-        if (linkedPanel && settings.contains(linkedPanel)) {
-            const advanced = linkedInput.closest('details');
-            if (advanced) advanced.open = true;
-            linkedInput.scrollIntoView({block: 'center'});
-            linkedInput.focus({preventScroll: true});
+        function revealLinkedSetting() {
+            const anchor = window.location.hash.slice(1);
+            let target = document.getElementById(anchor);
+            // Live Progress links use short field names. Quantity widgets
+            // retain the canonical value in a separate hidden control.
+            if (!target && anchor.startsWith('id_') && settings.closest('#crawl_form')) {
+                const key = anchor === 'id_max_urls' ? 'CRAWL_MAX_URLS' : anchor.slice(3).toUpperCase();
+                const input = settings.querySelector(`.plugin-config-input[data-config-key="${CSS.escape(key)}"]`);
+                if (input) target = document.getElementById(input.id.replace(/_canonical$/, ''));
+            }
+            const panel = target?.closest('.plugin-card');
+            if (!panel || !settings.contains(panel)) return;
+            for (let details = target.closest('details'); details; details = details.parentElement.closest('details')) {
+                details.open = true;
+            }
+            selectSettingsPanel(panel.id, true);
+            target.scrollIntoView({block: 'center'});
+            target.focus({preventScroll: true});
         }
+        // Wait for the quantity controls to take over their editable IDs.
+        document.addEventListener('DOMContentLoaded', revealLinkedSetting, {once: true});
+        window.addEventListener('hashchange', revealLinkedSetting);
         settings.querySelectorAll('[data-provider-keys-link]').forEach(link => {
             link.addEventListener('click', event => {
                 if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;

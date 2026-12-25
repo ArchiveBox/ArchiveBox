@@ -13,6 +13,56 @@ from archivebox.tests.conftest import ADMIN_TEST_HOST
 pytestmark = pytest.mark.django_db
 
 
+@pytest.mark.django_db(transaction=True)
+def test_crawl_config_links_and_save(admin_user, crawl, live_server, browser_runtime):
+    from urllib.parse import urlsplit
+
+    from playwright.sync_api import expect, sync_playwright
+
+    from archivebox.config.common import build_crawl_config_snapshot
+    from archivebox.machine.models import Machine
+
+    port = urlsplit(live_server.url).port
+    origin = f"http://admin.archivebox.localhost:{port}"
+    machine = Machine.current()
+    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
+    machine.save(update_fields=["config"])
+    # A real crawl includes multiline URL rules and masked, typed plugin values.
+    crawl.config = build_crawl_config_snapshot(overrides={"CRAWL_MAX_URLS": 120, "SNAPSHOT_MAX_SIZE": 50000000})
+    crawl.save()
+    original = dict(crawl.config)
+    url = origin + reverse("admin:crawls_crawl_change", args=[crawl.pk])
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
+        page = browser.new_page()
+        page.goto(f"{origin}/admin/login/?next=/admin/")
+        page.locator("#id_username").fill(admin_user.username)
+        page.locator("#id_password").fill("testpassword")
+        page.locator('input[type="submit"]').click()
+        page.wait_for_url("**/admin/")
+        page.goto(url + "#id_snapshot_max_size")
+        section = page.locator("fieldset.crawl-admin-config")
+        expect(section.locator("#plugin-settings")).to_be_visible()
+        expect(section.locator(".plugin-config-meta summary").first).to_have_css("background-color", "rgba(0, 0, 0, 0)")
+        expect(section.locator("#plugin-settings ~ .field-config .key-value-editor")).to_be_visible()
+        size = section.locator("#id_plugin_config__archivebox__SNAPSHOT_MAX_SIZE")
+        expect(size).to_be_focused()
+        size.locator("..").locator("select").select_option("MB")
+        expect(size).to_have_value("50")
+        size.fill("75")
+        page.goto(url + "#id_max_urls")
+        count = section.locator("#id_plugin_config__archivebox__CRAWL_MAX_URLS")
+        expect(count).to_be_focused()
+        expect(count).to_have_value("120")
+        count.fill("150")
+        with page.expect_response(lambda response: response.request.method == "POST" and response.url == url) as saved:
+            page.locator(".ab-settings-save-footer [name=_continue]").click()
+        assert saved.value.status == 302
+        browser.close()
+    crawl.refresh_from_db()
+    assert crawl.config == {**original, "SNAPSHOT_MAX_SIZE": 75000000, "CRAWL_MAX_URLS": 150}
+
+
 def test_crawl_admin_change_diagram(admin_client, admin_user, crawl, snapshot):
     from lxml.html import fromstring
 

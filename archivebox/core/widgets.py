@@ -655,7 +655,9 @@ class URLFiltersWidget(forms.Widget):
 
                     var row = findConfigRow(key);
                     if (!value) {{
-                        if (row) {{
+                        // Initial sync must preserve an explicitly empty frozen
+                        // rule. Remove a row only when clearing an existing value.
+                        if (row && row.querySelector('.kv-value').value) {{
                             row.remove();
                             updater();
                         }}

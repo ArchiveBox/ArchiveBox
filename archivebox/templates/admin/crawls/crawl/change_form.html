@@ -1,7 +1,10 @@
 {% extends "admin/archivebox_change_form.html" %}
+{% load core_tags %}
 {% load add_preserved_filters from admin_urls %}
 
 {% block extrastyle %}{{ block.super }}
+{% include 'plugins/config_quantity.html' %}
+{% include 'plugins/config_assets.html' %}
 <style>
   .crawl-toolbar-status {
     display: inline-flex;
@@ -20,6 +23,25 @@
   .crawl-toolbar-status strong { color: #0f172a; }
   .archivebox-toolbar .ab-btn-form { margin: 0; }
 </style>
+{% endblock %}
+
+{% block fieldset %}
+{% if 'crawl-admin-config' in fieldset.classes and adminform.form.plugin_groups %}
+  {# Django's collapse class styles every nested settings disclosure as a section heading. #}
+  <fieldset class="module {{ fieldset.classes|cut:'collapse' }}" aria-labelledby="crawl-config-heading">
+    <details{% if adminform.form.config.errors %} open{% endif %}>
+      <summary><h2 class="fieldset-heading" id="crawl-config-heading">{{ fieldset.name }}</h2></summary>
+      {{ adminform.form.config.errors }}
+      {% plugin_settings_grid adminform.form %}
+      <div class="field-config">
+        <h3>Additional configuration</h3>
+        {{ adminform.form.config }}
+      </div>
+    </details>
+  </fieldset>
+{% else %}
+  {{ block.super }}
+{% endif %}
 {% endblock %}
 
 {% block toolbar_extras %}

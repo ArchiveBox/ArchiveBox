@@ -19,10 +19,12 @@ from django.shortcuts import get_object_or_404, redirect
 from django.template.response import TemplateResponse
 from django.urls import path, reverse
 from django.utils import timezone
+from django.utils.functional import cached_property
 from django.utils.html import escape, format_html, format_html_join
 from django.utils.safestring import mark_safe
 from django_object_actions import action
 
+from archivebox.config.common import ArchiveBoxConfig, get_config
 from archivebox.core.admin_permissions import PermissionsAdminMixin, ScopedAdminMixin
 from archivebox.base_models.admin import BaseModelAdmin, ConfigEditorMixin, related_preview, restore_masked_config_values
 from archivebox.core.models import ArchiveResult, Folder, FolderQuerySet, Snapshot
@@ -40,6 +42,7 @@ from archivebox.crawls.models import Crawl, CrawlSchedule
 from archivebox.misc.paginators import AcceleratedPaginator, snapshot_page_count
 from archivebox.progressmonitor.views import progress_endpoint
 from archivebox.workers.models import RETRY_AT_MAX
+from archivebox.plugins.forms import PLUGIN_GROUPS, PluginConfigFormMixin
 
 if TYPE_CHECKING:
     from django.contrib.admin.options import _FieldsetSpec
@@ -455,8 +458,54 @@ def render_snapshots_list(snapshots_qs, request=None, crawl=None, page_size=50, 
     """)
 
 
-class CrawlAdminForm(forms.ModelForm):
-    """Custom form for Crawl admin to render urls field as textarea."""
+class CrawlAdminForm(PluginConfigFormMixin, forms.ModelForm):
+    include_core_settings = True
+    settings_scopes = {"crawl_frozen"}
+    plugin_group_specs = (*PLUGIN_GROUPS, ("importers", "importers_plugins", "Importers"))
+
+    def settings_schemas(self):
+        schemas = super().settings_schemas()
+        # Workers resolve execution settings from the machine and persona.
+        # The dedicated URL Filters editor already owns these three fields.
+        core = schemas["archivebox"]
+        core["properties"] = {
+            key: prop
+            for key, prop in core["properties"].items()
+            if ArchiveBoxConfig.scope_for_key(key) in self.settings_scopes and key not in {"URL_ALLOWLIST", "URL_DENYLIST", "ONLY_NEW"}
+        }
+        return schemas
+
+    def resolve_settings(self, config):
+        crawl = copy(self.instance)
+        crawl.config = config
+        return get_config(crawl=crawl)
+
+    @cached_property
+    def plugin_groups(self):
+        if "config" not in self.fields:
+            return []
+        crawl = self._plugin_grid_crawl
+        runtime = get_config(crawl=crawl, persona=crawl.persona)
+        persona_config = (crawl.persona.config or {}) if crawl.persona else {}
+        self.settings_sources = {
+            key: "Crawl" if key in (crawl.config or {}) else "Persona" if key in persona_config else "System default"
+            for key in runtime.model_dump()
+        }
+        self.build_plugin_groups(runtime)
+        return self.__dict__["plugin_groups"]
+
+    def clean(self):
+        cleaned = super().clean()
+        if "config" in cleaned and "settings_editor" in self.data:
+            config = cleaned["config"] or {}
+            if not isinstance(config, dict):
+                self.add_error("config", "Enter a JSON object.")
+            else:
+                # Masked settings can be objects. Restore their types before
+                # the shared settings editor validates the resolved config.
+                config = restore_masked_config_values(config, self.instance.config or {})
+                cleaned["config"] = self.merge_settings(config, get_config(persona=self.instance.persona))
+        return cleaned
 
     tags_editor = forms.CharField(
         label="Tags",
@@ -492,6 +541,8 @@ class CrawlAdminForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        # ModelForm validation mutates the instance before redisplaying errors.
+        self._plugin_grid_crawl = copy(self.instance)
         if "folder" in self.fields:
             folder = cast(forms.ModelChoiceField, self.fields["folder"])
             folder.queryset = cast(FolderQuerySet, Folder.objects.all()).destinations()
@@ -624,8 +675,6 @@ class CrawlAdminForm(forms.ModelForm):
 
     @staticmethod
     def effective_only_new(crawl=None):
-        from archivebox.config.common import get_config
-
         if crawl is not None:
             return bool(get_config(crawl=crawl, resolve_plugins=False).ONLY_NEW)
         return bool(get_config(resolve_plugins=False).ONLY_NEW)
@@ -657,18 +706,19 @@ class CrawlAdminForm(forms.ModelForm):
         instance.tags_str = self.cleaned_data.get("tags_editor", "")
         if f"{self.add_prefix('url_filters')}_allowlist" in self.data or f"{self.add_prefix('url_filters')}_denylist" in self.data:
             url_filters = self.cleaned_data.get("url_filters") or {}
-            instance.set_url_filters(
-                url_filters.get("allowlist", ""),
-                url_filters.get("denylist", ""),
-            )
-            config = dict(instance.config or {})
+            # Frozen defaults can match today's inherited values. Only release
+            # them back to inheritance when the user changes the filter.
+            initial = self.initial["url_filters"]
+            if any(url_filters.get(key, "") != (initial[key] or "") for key in ("allowlist", "denylist")):
+                instance.set_url_filters(url_filters.get("allowlist", ""), url_filters.get("denylist", ""))
             only_new = bool(url_filters.get("only_new"))
-            inherited_only_new = self.inherited_only_new(instance)
-            if only_new != inherited_only_new:
-                config["ONLY_NEW"] = only_new
-            else:
-                config.pop("ONLY_NEW", None)
-            instance.config = config
+            if only_new != initial["only_new"]:
+                config = dict(instance.config or {})
+                if only_new != self.inherited_only_new(instance):
+                    config["ONLY_NEW"] = only_new
+                else:
+                    config.pop("ONLY_NEW", None)
+                instance.config = config
         if commit:
             instance.save()
             instance.apply_crawl_config_filters()
@@ -1113,7 +1163,7 @@ class CrawlAdmin(PermissionsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
         return reason
 
     def limit_config_for_crawl(self, obj, output_dir):
-        from archivebox.config.common import get_config, get_request_config
+        from archivebox.config.common import get_request_config
 
         # Crawls share this request's Machine row; resolving each listed
         # crawl's limits must not re-fetch the same config for every row.
