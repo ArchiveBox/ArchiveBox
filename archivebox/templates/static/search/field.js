@@ -580,7 +580,7 @@
       if (pos.anchor !== paintedSelection?.anchor || pos.focus !== paintedSelection?.focus) paint(pos);
     }
     activeEditors.set(editor, {selectionChanged, fitMenu});
-    editor.addEventListener('click',e => {
+    editor.addEventListener('click', () => {
       // A click in a decorated token resolves to its underlying character offset.
       // The token then opens as text; arrow keys use the browser's native caret.
       paint(); menuOpen = true; showMenu();

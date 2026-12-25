@@ -1,0 +1,42 @@
+{
+  "env": {
+    "browser": true,
+    "node": true
+  },
+  "rules": {
+    "no-undef": "error",
+    "no-unused-vars": [
+      "error",
+      {
+        "caughtErrors": "none"
+      }
+    ]
+  },
+  "overrides": [
+    {
+      "files": [
+        "**/*.html.js"
+      ],
+      "globals": {
+        "__value": "readonly"
+      }
+    },
+    {
+      "files": [
+        "archivebox/templates/static/tag-colors.js"
+      ],
+      "globals": {
+        "archiveBoxTagColorHues": "readonly"
+      }
+    },
+    {
+      "files": [
+        "**/static/preview_mode.html.js",
+        "**/static/directory_index.html.js"
+      ],
+      "globals": {
+        "marked": "readonly"
+      }
+    }
+  ]
+}

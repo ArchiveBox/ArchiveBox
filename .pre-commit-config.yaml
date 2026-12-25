@@ -29,6 +29,13 @@ repos:
 
   - repo: local
     hooks:
+      - id: oxlint
+        name: oxlint
+        entry: >-
+          uv run --no-sync --no-sources python .github/lint_js.py
+        language: system
+        files: \.[cm]?[jt]sx?$|\.html$|^\.oxlintrc\.json$|^\.github/lint_js\.py$
+        pass_filenames: false
       - id: ruff-format
         name: ruff-format
         entry: uv run --active --no-sync --no-sources ruff format

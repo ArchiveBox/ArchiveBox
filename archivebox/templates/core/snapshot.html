@@ -1545,10 +1545,6 @@
                 }
             }
 
-            function getPreviewHashValue(link) {
-                return getPreviewHashValueFromHref((link && link.getAttribute('href')) || '', true)
-            }
-
             function resolvePreviewUrl(raw) {
                 if (!raw) return ''
                 if (raw.startsWith('http://') || raw.startsWith('https://')) return raw

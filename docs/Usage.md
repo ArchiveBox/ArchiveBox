@@ -370,6 +370,7 @@ os.chdir(DATA_DIR)
 
 # you must import and setup django first to establish a DB connection
 from archivebox.config.django import setup_django
+
 setup_django(check_db=True)
 
 # then import the specific API you need

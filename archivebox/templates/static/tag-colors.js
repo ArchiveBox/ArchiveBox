@@ -6,6 +6,7 @@ function archiveBoxTagHashHue(text) {
 
 window.applyArchiveBoxTagColor = function (element, name) {
     // Match Python str.strip() and iterate Unicode code points, not UTF-16 units.
+    // oxlint-disable-next-line no-control-regex -- Python considers these control characters whitespace.
     const trimmed = String(name || '').replace(/^[\p{White_Space}\x1c-\x1f]+|[\p{White_Space}\x1c-\x1f]+$/gu, '');
     const normalized = trimmed.toLowerCase();
     let hue = archiveBoxTagHashHue(normalized);

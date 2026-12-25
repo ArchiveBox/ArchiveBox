@@ -109,6 +109,7 @@
         }
     </style>
     <script>
+        // oxlint-disable-next-line no-unused-vars -- The preview image onerror handler calls this from core_tags.
         function nextPublicSnapshotPreview(img) {
             const fallbacks = (img.dataset.fallbacks || '').split(',').filter(Boolean)
             if (fallbacks.length) {

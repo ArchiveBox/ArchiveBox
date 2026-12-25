@@ -155,7 +155,7 @@ document.querySelectorAll('.key-value-editor').forEach(editor => {
             return { ok: false, value: raw, message: 'Binary paths cannot contain quotes' };
         }
 
-        if (/[;&|<>$(){}\[\]!]/.test(raw)) {
+        if (/[;&|<>$(){}[\]!]/.test(raw)) {
             return { ok: false, value: raw, message: 'Binary paths can only be a binary name or absolute path' };
         }
 

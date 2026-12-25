@@ -254,7 +254,7 @@ line-length = 140
 target-version = "py313"
 src = ["archivebox"]
 force-exclude = true
-exclude = ["*.pyi", "*.html", "**/*.html", "typings/", "migrations/", "archivebox/tests/data/"]
+exclude = [".venv", "*.pyi", "*.html", "**/*.html", "typings/", "migrations/", "archivebox/tests/data/"]
 
 # https://docs.astral.sh/ruff/rules/
 [tool.ruff.lint]

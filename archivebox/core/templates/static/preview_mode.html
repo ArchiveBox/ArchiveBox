@@ -37,6 +37,7 @@
 <script{% if request.archivebox_viewer_nonce %} nonce="{{ request.archivebox_viewer_nonce }}"{% endif %} id="archivebox-preview-mode">
   // Both file URLs and ZIP members select a view without changing the download.
   const modeButtons = document.querySelector(".preview-mode");
+  // oxlint-disable-next-line no-unused-vars -- The directory grid uses this when embedded.
   const isDocument = name => /\.(md|markdown|html?)$/i.test(name);
   const viewParams = new URLSearchParams(location.protocol === "file:" ? location.hash.slice(1) : location.search);
   function selectView(mode) {

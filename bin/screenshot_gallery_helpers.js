@@ -758,12 +758,6 @@ async function takeScreenshot() {
 }
 
 // Exercise the ordinary Django folder forms and bulk actions on real captures.
-async function submit(page, selector) {
-  await Promise.all([page.waitForNavigation({waitUntil: 'domcontentloaded'}), page.click(selector)]);
-  const errors = await page.$$eval('.errornote,.errorlist', nodes => nodes.map(node => node.textContent.trim()).join(' '));
-  if (errors) throw new Error(errors);
-}
-
 async function prepareLibrary(page, adminBaseUrl, crawlId, librarySource) {
   const {homepage, title} = librarySource;
   if (!crawlId) throw new Error('A real captured crawl is required for the folder gallery.');

@@ -1179,6 +1179,7 @@
                     } else {
                         text = await file.text();
                     }
+                    // oxlint-disable-next-line no-control-regex -- Detect binary uploads by their non-text control bytes.
                     if (/[\u0000-\u0008\u000e-\u001f]/.test(text)) {
                         errors.push(`${file.name}: could not read as text. Use a text or bookmarks export.`);
                         continue;

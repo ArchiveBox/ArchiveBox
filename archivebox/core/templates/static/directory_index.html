@@ -900,6 +900,7 @@
           const encoding = bytes[0] === 0xff && bytes[1] === 0xfe ? "utf-16le"
             : bytes[0] === 0xfe && bytes[1] === 0xff ? "utf-16be" : "utf-8";
           const text = new TextDecoder(encoding).decode(bytes);
+          // oxlint-disable-next-line no-control-regex -- Reject binary previews while allowing whitespace and ANSI escapes.
           return /[\x00-\x08\x0e-\x1a\x1c-\x1f]/.test(text) ? null : text;
         }
         {% if output_path %}

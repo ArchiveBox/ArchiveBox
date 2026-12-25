@@ -198,6 +198,7 @@ def test_recent_capture_nodes(admin_user, crawl):
     cache.clear()
     # Multiple HTML plugins, old captures, and error pages must not inflate a
     # node's hourly rate. The serving host need not be the capture host.
+    pages_by_age = {}
     for index, (machine, age, failed) in enumerate([(first, 5, False), (second, 1, True), (second, 61, False)]):
         now = timezone.now()
         page = Snapshot.objects.create(
@@ -206,6 +207,7 @@ def test_recent_capture_nodes(admin_user, crawl):
             status="sealed",
             downloaded_at=now - timedelta(minutes=age),
         )
+        pages_by_age[age] = page
         for plugin in ("dom", "wget"):
             ArchiveResult.objects.create(
                 snapshot=page,
@@ -231,7 +233,7 @@ def test_recent_capture_nodes(admin_user, crawl):
     assert summary["throughput"]["successful"] == 1
     assert sorted(row["urls"] for row in summary["nodes"]["rows"]) == [0, 1]
     assert all("ram" not in row for row in summary["nodes"]["rows"])
-    scoped = await_metrics(admin_user, snapshot_id=str(page.pk))
+    scoped = await_metrics(admin_user, snapshot_id=str(pages_by_age[61].pk))
     assert all(row["urls"] == 0 for row in scoped["nodes"]["rows"])
     Machine.objects.filter(pk=first.pk).update(
         stats={

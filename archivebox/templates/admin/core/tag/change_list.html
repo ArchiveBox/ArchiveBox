@@ -460,7 +460,6 @@ document.addEventListener('DOMContentLoaded', function () {
     const toast = document.getElementById('tag-toast');
     let cards = initialCards;
     let searchTimeout = null;
-    let activeQuery = (searchInput?.value || '').trim();
 
     function escapeHtml(value) {
         const div = document.createElement('div');
@@ -566,7 +565,6 @@ document.addEventListener('DOMContentLoaded', function () {
     function setMeta(state, count) {
         const baseLabel = state.query ? '"' + state.query + '"' : 'All tags';
         queryLabel.textContent = baseLabel + ' · ' + count + ' shown';
-        activeQuery = state.query;
     }
 
     function renderCards(nextCards, state) {

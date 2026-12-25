@@ -72,6 +72,7 @@
                 return query ? filter + ' (' + query + ')' : filter
             }
 
+            // oxlint-disable-next-line no-unused-vars -- The snapshot selector and folder sidebar call this inline.
             function selectSnapshotView(option) {
                 const url = new URL(location.href)
                 const params = url.searchParams
