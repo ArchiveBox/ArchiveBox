@@ -357,7 +357,12 @@ def get_host_stats(*, tmp_dir: str | None = None) -> dict[str, Any]:
     try:
         # disk_usage only needs the filesystem. Sampling each runner's
         # heartbeat must not create and remove a directory on that volume.
-        tmp_usage = psutil.disk_usage(tmp_dir or os.environ.get("TMP_DIR") or tempfile.gettempdir())
+        # During init the runner's tmp directory may not exist yet. Its
+        # nearest existing parent is on the filesystem that will hold it.
+        tmp_path = Path(tmp_dir or os.environ.get("TMP_DIR") or tempfile.gettempdir())
+        while not tmp_path.exists() and tmp_path != tmp_path.parent:
+            tmp_path = tmp_path.parent
+        tmp_usage = psutil.disk_usage(str(tmp_path))
         # Use the same full-stall PSI as capture admission. Cached RAM can
         # be reclaimed, so bytes in use cannot stand in for memory pressure.
         pressure = {}

@@ -139,7 +139,15 @@ def test_static_exports_use_filesystem_paths_not_live_django_routes(snapshot):
     detail_html = snapshot_dir / "index.html"
 
     assert f"./{static_path}/index.html" in html
-    assert f"./{static_path}/screenshot/screenshot.png" in html
+    # The portable index loads the screenshot through its saved plugin card.
+    from lxml.html import fromstring
+
+    [card_url] = fromstring(html).xpath('//iframe[@title="screenshot card"]/@src')
+    assert card_url.startswith(f"./{static_path}/_archivebox/") and card_url.endswith("-card.html")
+    card = CONSTANTS.DATA_DIR / card_url
+    [image] = fromstring(card.read_text()).xpath("//img/@src")
+    assert (card.parent / image).resolve() == screenshot_file.resolve()
+    assert f"./{static_path}/index.html#screenshot/screenshot.png" in html
     assert f"./{static_path}/index.html#wget/index%253A.html" in html
     assert f"./{static_path}/index.jsonl" in html
     assert f"/snapshot/{snapshot.id.hex}" not in html

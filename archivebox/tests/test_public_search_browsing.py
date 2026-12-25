@@ -64,7 +64,19 @@ def test_public_date_search_paginates_without_stream_cache(client, crawl):
 
     def table_rows(response):
         doc = html.fromstring(response.content.decode(response.charset))
-        return [html.tostring(row, with_tail=False) for row in doc.xpath('//table[@id="table-bookmarks"]/tbody/tr')]
+        rows = doc.xpath('//table[@id="table-bookmarks"]/tbody/tr')
+        # The full page duplicates the deferred favicon for browsers without
+        # JS. Fragments must only have the template or they load images twice.
+        for row in rows:
+            [icon] = row.xpath('.//template[@data-public-snapshot-media]/img[@class="link-favicon"]')
+            assert icon.get("src") == "/favicons/sqlite.org"
+            if response is first:
+                [fallback] = row.xpath(".//noscript")
+                assert html.tostring(fallback[0]) == html.tostring(icon)
+                fallback.drop_tree()
+            else:
+                assert not row.xpath(".//noscript")
+        return [html.tostring(row, with_tail=False) for row in rows]
 
     full_rows = table_rows(first)
     assert b'id="folder-sidebar"' in first.content
