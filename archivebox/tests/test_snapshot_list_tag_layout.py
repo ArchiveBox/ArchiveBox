@@ -374,7 +374,8 @@ def test_crawl_snapshot_list_loads_previews_and_collapses_tags(browser_runtime, 
             shown = row.locator(".tag-pill:visible").count()
             assert 0 < shown < 18
             expect(toggle).to_have_text(f"+{18 - shown}")
-            assert row.bounding_box()["height"] < 100
+            bounds = row.bounding_box()
+            assert bounds is not None and bounds["height"] < 100
             toggle.click()
             expect(row.locator(".tag-pill:visible")).to_have_count(18)
             row.get_by_role("button", name="Show fewer tags").click()
