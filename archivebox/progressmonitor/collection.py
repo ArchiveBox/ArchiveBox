@@ -13,7 +13,7 @@ a thread does not make a scan free or require switching the database to WAL.
 
 import logging
 from contextvars import copy_context
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from threading import Lock, Thread
 from time import time
 
@@ -208,26 +208,30 @@ def collection_summary(user, *, public=False, refresh=True):
                             (stats or {}).get("node") or host: (stats or {}).get("archivebox_version")
                             for host, stats in nodes.values_list("hostname", "stats")
                         }
-                        # The existing collection refresh can count current
-                        # layouts from the fs_version index. A filtered SUM
-                        # here would instead read the whole snapshot table.
+                        # Count old layouts directly on the version index. A new
+                        # capture between the collection total and a count of current
+                        # layouts must not look like an upgrade of an older snapshot.
                         target = Snapshot._fs_current_version()
                         layouts = snapshots.order_by("fs_version").values_list("fs_version", flat=True)
                         oldest = layouts.first()
                         if oldest and oldest < target:
-                            done = snapshots.filter(fs_version=target).count()
+                            remaining = snapshots.filter(fs_version__lt=target).count()
+                            done = totals["snapshots"] - remaining
                             previous = (summary or {}).get("migration")
                             now = time()
-                            sample = dict(done=done, total=totals["snapshots"], size=totals["bytes"] or 0, at=now, started=now)
+                            sample = dict(done=done, total=totals["snapshots"], at=now, started=now)
                             sample["layouts"] = "–".join(dict.fromkeys((oldest, layouts.last() or oldest)))
-                            if previous:
-                                # New captures already have the latest layout. Only
-                                # count upgrades when the old backlog shrinks too.
+                            # Old rows can disappear through deletion while new
+                            # captures arrive. Only when the backlog shrinks, use
+                            # the created_at index to exclude those new captures.
+                            if previous and remaining and now - previous["at"] <= 120:
+                                removed = previous["total"] - previous["done"] - remaining
                                 advanced = done - previous["done"]
-                                moved = min(advanced, advanced + previous["total"] - sample["total"])
-                                if moved > 0:
-                                    sample["started"] = previous["started"]
-                                    sample["rate"] = moved / max(1, now - previous["at"])
+                                if removed > 0 and advanced > 0:
+                                    added = snapshots.filter(created_at__gte=datetime.fromtimestamp(previous["at"], UTC)).count()
+                                    if advanced > added:
+                                        sample["started"] = previous["started"] if previous.get("rate") else previous["at"]
+                                        sample["rate"] = min(removed, advanced - added) / max(1, now - previous["at"])
                             # The initial HTML and the next live progress response
                             # must use the same sample, even on a cold page load.
                             totals["migration"] = sample

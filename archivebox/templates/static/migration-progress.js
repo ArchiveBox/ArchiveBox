@@ -12,10 +12,6 @@ function showMigrationProgress(stage, data) {
         if (s >= 3600) return Math.floor(s / 3600) + 'h ' + Math.floor(s / 60) % 60 + 'm';
         return (s >= 60 ? Math.floor(s / 60) + 'm ' : '') + s % 60 + 's';
     }
-    function bytes(n) {
-        const unit = Math.min(4, Math.floor(Math.log(Math.max(1, n)) / Math.log(1024)));
-        return Number((n / 1024 ** unit).toFixed(1)) + [' B', ' KiB', ' MiB', ' GiB', ' TiB'][unit];
-    }
     function render() {
         const t = (performance.now() - now) / 1000;
         const remaining = Math.ceil(eta - t);
@@ -23,16 +19,14 @@ function showMigrationProgress(stage, data) {
             stage.textContent = remaining > 0 ? 'ETA: ~' + duration(remaining, true) : '';
             return;
         }
-        // Never advance the step number while still showing the last measured migration name.
-        const project = rate && data.unit !== 'migrations';
+        // Storage counts are measured snapshots, not a projection of bytes transferred.
+        const project = rate && !data.start && data.unit !== 'migrations';
         const count = total && project ? Math.max(done, Math.min(total - 1, Math.floor(done + t * rate))) : done;
         const info = [];
         if (total > 0) {
             bar.value = Math.max(0, count / total);
             stage.querySelector('strong').textContent = (project ? '~' : '') + Math.floor(bar.value * 100) + '%';
             info.push(count.toLocaleString() + '/' + total.toLocaleString() + ' ' + data.unit);
-            // The version index counts snapshots. Bytes are proportional estimates.
-            if (+data.size) info.push('~' + bytes(data.size * bar.value) + '/' + bytes(+data.size));
         } else if (done) info.push(done.toLocaleString() + ' ' + data.unit);
         if (elapsed >= 0 && (!data.start || rate)) info.push(duration(elapsed + t));
         if (rate && remaining > 0) info.push('ETA ~' + duration(remaining));
@@ -75,35 +69,39 @@ if (servers) {
 }
 
 for (const stage of document.querySelectorAll('#archivebox-migrations .abx-stage, #archivebox-migration-eta')) {
-    const fs = stage.dataset.unit === 'snapshots';
-    let at = Number(stage.dataset.at);
-    let timer;
-    if (!fs || at) timer = showMigrationProgress(stage, stage.dataset);
-    if (fs && !document.getElementById('archivebox-system-warning-banner')?.matches('[role=status]')) {
-        // Consume the existing progress feed, including the first sample
-        // that can arrive after the initial HTML on a cold page.
-        document.addEventListener('archivebox:collection', function updateLayout({detail}) {
-            const sample = detail.migration;
-            // Missing metrics and a projected 100% cannot confirm completion.
-            if (sample === null && detail.sampled_at > at) {
-                clearInterval(timer);
-                document.removeEventListener('archivebox:collection', updateLayout);
-                const details = stage.closest('details');
-                stage.remove();
-                // The server summary is only useful alongside a stage or upgrade action.
-                if (details?.childElementCount === 1) {
-                    document.removeEventListener('archivebox:collection', updatePeers);
-                    details.closest('#archivebox-migrations').remove();
-                }
-                return;
-            }
-            if (!sample || sample.at <= at) return;
-            at = sample.at;
-            clearInterval(timer);
-            const label = stage.querySelector('b');
-            label.classList.toggle('running', Boolean(sample.rate));
-            label.textContent = sample.rate ? 'FS is migrating' : 'FS pending';
-            timer = showMigrationProgress(stage, {...sample, unit: 'snapshots', start: sample.started});
-        });
+    if (!stage.classList.contains('abx-fs')) {
+        showMigrationProgress(stage, stage.dataset);
+        continue;
     }
+
+    const notice = stage.closest('#archivebox-migrations');
+    let at = 0, timer, expiry;
+    function hideStorage() {
+        clearInterval(timer);
+        clearTimeout(expiry);
+        notice.hidden = true;
+    }
+    function updateStorage(sample) {
+        if (!sample || !(sample.at > at)) return;
+        at = Number(sample.at);
+        hideStorage();
+        // The collection is sampled once a minute. Never let a stalled poll
+        // keep showing an old rate after two missed refreshes.
+        const remaining = (at + 120) * 1000 - Date.now();
+        if (!(sample.rate > 0) || remaining <= 0) return;
+        notice.hidden = false;
+        timer = showMigrationProgress(stage, {...sample, unit: 'snapshots', start: sample.started ?? sample.start});
+        expiry = setTimeout(hideStorage, remaining);
+    }
+    updateStorage(stage.dataset);
+    document.addEventListener('archivebox:collection', function updateLayout({detail}) {
+        if (detail.migration === null && detail.sampled_at > at) {
+            hideStorage();
+            document.removeEventListener('archivebox:collection', updateLayout);
+            document.removeEventListener('archivebox:collection', updatePeers);
+            notice.remove();
+            return;
+        }
+        updateStorage(detail.migration);
+    });
 }

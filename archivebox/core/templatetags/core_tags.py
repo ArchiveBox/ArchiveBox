@@ -832,25 +832,24 @@ def admin_migration_notice(request, defer_layout=False):
             elif read_only and not status.get("schema"):
                 stages.append(dict(label="Database", value=status["db"]))
 
-            # The indexed endpoints supersede a cached sample from before
-            # completion. During DDL only cached endpoints are safe to read.
+            # Old layouts can sit idle indefinitely. Only the superuser's live
+            # collection samples can establish movement. Never infer it from a
+            # layout mismatch or replay storage progress during database work.
             versions = status.get("versions") or fs.get("layouts")
             target = status["target"]
-            if versions and versions not in ("empty", target):
-                filesystem = dict(
-                    label="Filesystem",
-                    source=versions.removesuffix("–" + target),
-                    value=target,
-                    detail=status["layouts"],
-                    filesystem=True,
+            if request.user.is_superuser and not read_only and not status.get("action") and versions and versions not in ("empty", target):
+                stages.append(
+                    dict(
+                        label="Upgrading storage",
+                        source=versions.removesuffix("–" + target),
+                        value=target,
+                        detail=status["layouts"],
+                        filesystem=True,
+                        running=True,
+                        meter="Upgrading storage",
+                        sample=fs,
+                    ),
                 )
-                if read_only and fs:
-                    fs = {**fs, "rate": None}
-                if status.get("schema") or fs:
-                    filesystem.update(label="FS is migrating" if fs.get("rate") else "FS pending", running=bool(fs.get("rate")))
-                    if fs or request.user.is_superuser:
-                        filesystem.update(meter="Filesystem migration", sample=fs)
-                stages.append(filesystem)
             if not stages and not status.get("action"):
                 return ""
             status["stages"] = stages

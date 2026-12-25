@@ -1,6 +1,7 @@
 {% load static l10n %}
 {% localize off %}
-<div id="archivebox-migrations">
+{# Keep the live progress target offscreen until a fresh sample confirms storage work. #}
+<div id="archivebox-migrations"{% if m.stages.0.filesystem %} hidden{% endif %}>
     <details open><summary class="abx-row" hidden>
         <b>{% if m.updating %}Site is updating{% else %}Server{% endif %}</b>
         <div class="abx-versions" data-node="{{ m.node }}" data-version="{{ m.version }}" data-owner="{{ m.owner }}" data-release="{{ m.release }}">
@@ -15,7 +16,7 @@
         {% with s=row.sample %}
         <div class="abx-row{% if row.meter %} abx-stage{% endif %} {% if row.filesystem %}abx-fs{% else %}abx-db{% endif %}"
              {% if row.meter %}data-done="{{ s.done }}" data-total="{{ s.total }}"
-             {% if row.filesystem %}data-unit="snapshots" data-start="{{ s.started }}" data-at="{{ s.at }}" data-rate="{{ s.rate|default:0 }}" data-size="{{ s.size }}"
+             {% if row.filesystem %}data-unit="snapshots" data-start="{{ s.started }}" data-at="{{ s.at }}" data-rate="{{ s.rate|default:0 }}"
              {% else %}data-unit="{{ s.unit }}" data-elapsed="{{ s.elapsed }}"{% endif %}{% endif %}>
             <b{% if row.running %} class="running"{% endif %}>{{ row.label }}</b>
             <div class="abx-state">

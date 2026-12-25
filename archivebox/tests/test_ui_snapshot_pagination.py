@@ -60,7 +60,7 @@ def test_cold_snapshot_list_uses_existing_statistics_for_total_and_page_links(ad
     assert not any("COUNT(*)" in query["sql"] and 'FROM "core_snapshot"' in query["sql"] for query in queries)
 
 
-def test_pending_layout_uses_the_first_collection_sample(admin_client, paginated_snapshots):
+def test_old_layout_without_upgrade_activity_stays_hidden(admin_client, paginated_snapshots):
     from datetime import timedelta
 
     from django.core.cache import caches
@@ -96,10 +96,11 @@ def test_pending_layout_uses_the_first_collection_sample(admin_client, paginated
             if thread.name == "collection-summary":
                 thread.join(timeout=10)
                 assert not thread.is_alive()
-        # A cold page must have somewhere to put the first background result.
+        # A cold page can receive live progress, but old rows alone are not activity.
         html = page.content.decode().split('id="archivebox-migrations"', 1)[1].split("</details>", 1)[0]
+        assert html.startswith(" hidden>")
         assert "abx-chip serving" in html
-        assert 'aria-label="Filesystem migration"' in html and "FS pending" in html
+        assert 'aria-label="Upgrading storage"' in html and "FS pending" not in html
         assert "0.9.0" in html and "0.9.5" in html
         assert "abx-db" not in html and "core." not in html
         assert "archivebox update" not in html and "Stop servers" not in html
@@ -109,7 +110,8 @@ def test_pending_layout_uses_the_first_collection_sample(admin_client, paginated
         sample = poll.json()["collection"]["migration"]
         assert (sample["done"], sample["total"]) == (122, 123)
         assert not sample.get("rate")
-        assert b'data-done="122"' in admin_client.get(url, HTTP_HOST=ADMIN_TEST_HOST).content
+        idle_page = admin_client.get(url, HTTP_HOST=ADMIN_TEST_HOST).content
+        assert b'id="archivebox-migrations" hidden' in idle_page and b'data-done="122"' in idle_page
         # The live version index wins over a cached, unfinished progress sample.
         Snapshot.objects.filter(title="Capture 0").update(fs_version=Snapshot._fs_current_version())
         page = admin_client.get(url, HTTP_HOST=ADMIN_TEST_HOST)
