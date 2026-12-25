@@ -6028,31 +6028,35 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
         return files, unattributed_bytes
 
     @staticmethod
+    def snapshot_output_size(snapshot_id, *, snapshot_dir=None):
+        results = (
+            ArchiveResult.objects.filter(snapshot_id=snapshot_id)
+            .with_files()
+            .only(
+                "id",
+                "snapshot_id",
+                "modified_at",
+                "plugin",
+                "output_mimetypes",
+                "output_path_filter",
+                "process_id",
+                "output_size",
+            )
+        )
+        if snapshot_dir is not None:
+            from archivebox.storage.inventory import reconcile_result_files
+
+            reconcile_result_files(results, root=snapshot_dir)
+        else:
+            results = results.filter(output_size__gt=0)
+        files, unattributed_bytes = ArchiveResult.recorded_output_sizes(results)
+        return sum(files.values()) + unattributed_bytes
+
+    @staticmethod
     def refresh_snapshot_output_sizes(snapshot_ids, *, snapshot_dir=None):
         for snapshot_id in snapshot_ids:
-            results = (
-                ArchiveResult.objects.filter(snapshot_id=snapshot_id)
-                .with_files()
-                .only(
-                    "id",
-                    "snapshot_id",
-                    "modified_at",
-                    "plugin",
-                    "output_mimetypes",
-                    "output_path_filter",
-                    "process_id",
-                    "output_size",
-                )
-            )
-            if snapshot_dir is not None:
-                from archivebox.storage.inventory import reconcile_result_files
-
-                reconcile_result_files(results, root=snapshot_dir)
-            else:
-                results = results.filter(output_size__gt=0)
-            files, unattributed_bytes = ArchiveResult.recorded_output_sizes(results)
             Snapshot.objects.filter(pk=snapshot_id).update(
-                output_size=sum(files.values()) + unattributed_bytes,
+                output_size=ArchiveResult.snapshot_output_size(snapshot_id, snapshot_dir=snapshot_dir),
                 modified_at=timezone.now(),
             )
 

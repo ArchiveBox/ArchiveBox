@@ -1495,7 +1495,7 @@ def test_worker_retries_without_another_seal(snapshot, settings, tmp_path):
     # The unrelated response bodies can have thousands of catalog entries.
     assert '"storage_file"."path" IN' in catalog_reads[0]
     assert "title/title.txt" in catalog_reads[0] and "title/description.txt" not in catalog_reads[0]
-    assert not any('"core_archiveresult"."output_files"' in q["sql"] for q in queries)
+    assert not any("storage_archiveresultfile" in q["sql"] for q in queries)
     assert (type(snapshot), snapshot.pk) in retry and remote.read_text() == snapshot.url.upper()
     # A late result can arrive before its bytes. Only the producer with
     # the actual file can publish the new catalog entry.
@@ -2136,7 +2136,7 @@ def test_published_manifest_conflict_rechecks_only_the_index(snapshot, settings,
     assert "index.jsonl" not in read_checkpoint(checkpoint)
     assert local.read_bytes() == changed and (bucket / name).read_bytes() == published
     assert File.objects.get(snapshot=snapshot, path=str(name)).size == len(published)
-    assert not any('"core_archiveresult"."output_files"' in query["sql"] for query in queries)
+    assert not any("storage_archiveresultfile" in query["sql"] for query in queries)
     with pytest.raises(FileExistsError):
         upload_capture(snapshot, storage)
     local.write_bytes(published)

@@ -1273,7 +1273,7 @@ def _archive_result_card(request, snapshot, result_pk):
     # A unique lookup doesn't need the reverse manager's default ordering.
     # Reuse the authorized parent when the template traverses result.snapshot.
     try:
-        result = ArchiveResult.objects.get(pk=result_pk, snapshot_id=snapshot.pk)
+        result = ArchiveResult.objects.with_files().get(pk=result_pk, snapshot_id=snapshot.pk)
     except ArchiveResult.DoesNotExist:
         raise Http404 from None
     result.snapshot = snapshot

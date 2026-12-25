@@ -616,7 +616,9 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
                 )
             )
             if reconcile_result_files(results, observed={}):
-                ArchiveResult.refresh_snapshot_output_sizes({capture.pk})
+                # Until the first download, modified_at identifies the seal.
+                # Updating it here would invalidate our own pending index PUT.
+                settled_capture(capture).update(output_size=ArchiveResult.snapshot_output_size(capture.pk))
         if publish and manifest and failure is None:
             if claim is None or claim.is_set() or not settled_capture(capture).exists():
                 raise UploadBusy(str(capture.pk))

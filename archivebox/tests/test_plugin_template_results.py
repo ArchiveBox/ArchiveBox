@@ -106,7 +106,7 @@ def test_snapshot_detail_link_uses_primary_output_from_manifest_selection(snapsh
         },
     )
     if prefetched:
-        prefetch_related_objects([snapshot], "archiveresult_set")
+        prefetch_related_objects([snapshot], Prefetch("archiveresult_set", queryset=ArchiveResult.objects.with_files()))
     card = Template(
         "{% load core_tags %}{% snapshot_results snapshot 'git' as repos %}"
         "{% for repo in repos %}{% snapshot_detail_url snapshot repo %}{% endfor %}",
