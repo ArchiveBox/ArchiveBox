@@ -56,7 +56,7 @@ a {
   text-decoration: none;
 }
 
-a:hover {
+:where(main) a:hover {
   text-decoration: underline;
 }
 

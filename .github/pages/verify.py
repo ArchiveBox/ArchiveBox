@@ -207,6 +207,9 @@ def verify(output, evidence):
                     expect(menu).to_have_attribute("open", "")
                     expect(menu.locator("a").first).to_be_visible()
                     assert_menu_unobscured(menu)
+                    app = menu.locator(".abx-app-name").first
+                    app.hover()
+                    expect(app).to_have_css("text-decoration-line", "none")
                     page.keyboard.press("Escape")
                     expect(menu).not_to_have_attribute("open", "")
                     menu.locator("summary").click()
