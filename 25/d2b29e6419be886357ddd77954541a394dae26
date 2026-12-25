@@ -1,0 +1,19 @@
+archivebox/templates/static/progress-monitor.js
+  s_390892739c0f55::t_cafa544a262740 1029
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "25d2b29e6419be886357ddd77954541a394dae26",
+  "prompts": {},
+  "sessions": {
+    "s_390892739c0f55": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a74d-3648-7cb3-8eb2-2297e783d9ac",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
