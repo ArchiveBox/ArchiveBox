@@ -627,23 +627,39 @@ class ArchiveBoxHost:
     def domain_favicon_files(self, domain):
         from abx_plugins.plugins.base.filesystem import resolve_contained_file
         from archivebox.misc.serve_static import favicon_content_type
+        from archivebox.storage.backends import archive_storage, valid_name
+        from archivebox.storage.models import File
 
+        limit = 256 * 1024
         paths = self._domain_favicon_paths(domain)
         roots = self._snapshot_output_dirs([pk for pk, _ in paths])
         for pk, path in paths:
-            if not (root := roots.get(str(pk))):
+            if not (root := roots.get(str(pk))) or not valid_name(str(path)):
                 continue
             try:
                 with resolve_contained_file(root, path) as (source, info):
-                    if 0 < info.st_size <= 256 * 1024:
-                        data = source.read_bytes()
-                        # A failed download can leave HTML under an .ico name.
-                        # Try the next saved file instead of caching that error.
-                        mime = favicon_content_type(data)
-                        if mime == "image/svg+xml" or data.startswith((b"\0\0\1\0", b"\x89PNG", b"GIF8", b"\xff\xd8", b"RIFF")):
-                            yield data, mime
+                    if not 0 < info.st_size <= limit:
+                        continue
+                    data = source.read_bytes()
+            except FileNotFoundError:
+                # Remote collections can retain only a manifest locally. Read
+                # the indexed icon directly, since replay reserves /favicon.ico
+                # for ArchiveBox on older snapshot subdomains.
+                storage = archive_storage()
+                if storage.remote is None:
+                    continue
+                source = Path(root) / path
+                name = str(source.relative_to(storage.location))
+                size = File.objects.filter(snapshot_id=pk, path=name, size__gt=0, size__lte=limit).values_list("size", flat=True).first()
+                if not size or len(data := _read_remote_output(source, size)) != size:
+                    continue
             except (OSError, ValueError):
                 continue
+            # A failed download can leave HTML under an .ico name.
+            # Try the next saved file instead of caching that error.
+            mime = favicon_content_type(data)
+            if mime == "image/svg+xml" or data.startswith((b"\0\0\1\0", b"\x89PNG", b"GIF8", b"\xff\xd8", b"RIFF")):
+                yield data, mime
 
     def domain_favicons(self, request, domains, *, preferred=None, fallbacks=False):
         """Resolve several archived candidates for each visible domain."""
