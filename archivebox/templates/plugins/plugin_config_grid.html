@@ -17,7 +17,7 @@
                     {{ plugin.label }}
                 </button>
                 {% if group.show_selectors or plugin.enabled_field %}
-                <input type="checkbox" role="switch" class="plugin-sidebar-toggle" disabled data-plugin="{{ plugin.name }}" aria-label="Enable {{ plugin.name }} from sidebar" {% if group.show_selectors and plugin.checked or not group.show_selectors and plugin.enabled_field.checked %}checked{% endif %}>
+                <input type="checkbox" role="switch" class="plugin-sidebar-toggle" disabled{% if plugin.enabled_field.environment %} data-environment{% endif %} data-plugin="{{ plugin.name }}" aria-label="Enable {{ plugin.name }} from sidebar" {% if group.show_selectors and plugin.checked or not group.show_selectors and plugin.enabled_field.checked %}checked{% endif %}>
                 {% endif %}
                 </div>
                 {% endfor %}
@@ -40,7 +40,8 @@
                         {% endif %}
                         {% if plugin.enabled_field %}{% with field=plugin.enabled_field %}
                         <input type="hidden" name="{{ field.input_name }}" value="false">
-                        <input type="checkbox" role="switch" aria-label="Enable {{ plugin.name }}" class="plugin-config-input plugin-title-toggle" data-config-key="{{ field.key }}" name="{{ field.input_name }}" id="id_{{ field.input_name }}" value="true" {% if field.checked %}checked{% endif %}{% if group.show_selectors %} hidden{% endif %}>
+                        <input type="checkbox" role="switch" aria-label="Enable {{ plugin.name }}" class="plugin-config-input plugin-title-toggle"{% if field.environment %} disabled data-environment{% endif %} data-config-key="{{ field.key }}" name="{{ field.input_name }}" id="id_{{ field.input_name }}" value="true" {% if field.checked %}checked{% endif %}{% if group.show_selectors %} hidden{% endif %}>
+                        {% if field.environment %}<small class="config-environment">Environment</small>{% endif %}
                         {% endwith %}{% endif %}
                     </div>
                     <p class="plugin-choice-description">{{ plugin.description }}</p>

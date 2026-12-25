@@ -635,3 +635,55 @@ def test_config_widget_preserves_untouched_json_values_on_save(admin_user, crawl
     expected = {**original, "CRAWL_MAX_SIZE": 10995116277760}
     assert json.dumps(crawl.config, sort_keys=True) == json.dumps(expected, sort_keys=True)
     assert not secret_in_page
+
+
+@pytest.mark.django_db
+def test_setup_preserves_environment_settings(admin_client):
+    import json
+    import os
+    import re
+    from django.urls import reverse
+    from archivebox.machine.forms import MachineAdminForm
+    from archivebox.machine.models import Machine
+    from archivebox.tests.conftest import ADMIN_TEST_HOST
+
+    machine = Machine.current()
+    before = machine.config.copy()
+    url = reverse("admin:machine_machine_change", args=[machine.pk]) + "?setup=1"
+    env = {"PUBLIC_ADD_VIEW": "False", "EMAIL_HOST_PASSWORD": "never-render-this", "SAVE_ARCHIVEDOTORG": "False"}
+    previous = {key: os.environ.get(key) for key in env}
+    try:
+        os.environ.update(env)
+        page = admin_client.get(url, HTTP_HOST=ADMIN_TEST_HOST)
+        assert page.status_code == 200
+        assert b"never-render-this" not in page.content
+
+        def control(key):
+            match = re.search(rf'<input[^>]*data-config-key="{key}"[^>]*>', page.content.decode())
+            assert match
+            name = re.search(r'name="([^"]+)"', match[0])
+            assert name
+            return name[1], "disabled" in match[0]
+
+        fields = ("PUBLIC_ADD_VIEW", "EMAIL_HOST_PASSWORD", "ARCHIVEDOTORG_ENABLED")
+        data = MachineAdminForm(instance=machine).initial
+        data.update(stats=json.dumps(machine.stats), settings_editor="1", settings_changed=[*fields, "EMAIL_PORT"])
+        data.pop("config", None)
+        for key in fields:
+            name, disabled = control(key)
+            assert disabled, key
+            data[name] = "true"
+        port, disabled = control("EMAIL_PORT")
+        assert not disabled
+        data[port] = "2525"
+        assert admin_client.post(url, data, HTTP_HOST=ADMIN_TEST_HOST).status_code == 302
+        machine.refresh_from_db()
+        assert machine.config["EMAIL_PORT"] == 2525
+        for key in fields:
+            assert machine.config.get(key) == before.get(key)
+    finally:
+        for key, value in previous.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value

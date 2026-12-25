@@ -136,7 +136,7 @@
   {% endif %}
     {% firstof provider form.provider.value as destination %}
     {# Brand marks from github.com/gilbarbara/logos, served locally so setup never contacts a provider for artwork. #}
-    <header class="destination">
+    <header class="destination"{% if managed %} data-environment{% endif %}>
       <span class="route" aria-hidden="true">
         <img src="{% static 'storage/local.svg' %}" alt="">
         {% if destination != "local" %}

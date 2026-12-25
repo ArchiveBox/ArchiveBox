@@ -1,8 +1,10 @@
 __package__ = "archivebox.plugins"
 
 import json
+import os
 import re
 from collections.abc import Iterable, Mapping
+from functools import cached_property
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -197,6 +199,21 @@ class PluginConfigFormMixin:
     plugin_group_specs = PLUGIN_GROUPS
     allow_crawl_execution_config_fields = True
     settings_scopes = None
+    setup_editor = False
+
+    @cached_property
+    def environment_keys(self) -> frozenset[str]:
+        if not self.setup_editor:
+            return frozenset()
+        from archivebox.config.common import _environment_config, _plugin_input_config
+        from archivebox.plugins.discovery import get_plugin_config_resolver
+
+        # Only explicit inputs are fixed. A plugin inheriting a timeout from
+        # an environment default can still be given its own timeout.
+        resolver = get_plugin_config_resolver()
+        plugins = _plugin_input_config({key.upper(): value for key, value in os.environ.items()})
+        keys = set(_environment_config()) | {resolver.canonical_key(key) for key in plugins}
+        return frozenset(keys)
 
     def submitted_setting(self, name, schema):
         if "array" in _schema_types(schema) and _schema_enum(schema):
@@ -265,7 +282,7 @@ class PluginConfigFormMixin:
         for plugin, schema in self.settings_schemas().items():
             for key, prop in schema.get("properties", {}).items():
                 name = _plugin_config_input_name(plugin, key)
-                if name not in self.data or (changed is not None and key not in changed):
+                if key in self.environment_keys or name not in self.data or (changed is not None and key not in changed):
                     continue
                 from archivebox.config.common import SENSITIVE_CONFIG_VALUE_REDACTED, is_sensitive_config_key
 
@@ -551,7 +568,7 @@ class PluginConfigFormMixin:
         enum = _schema_enum(prop_schema)
         input_name = _plugin_config_input_name(plugin_name, config_key)
         current_value = runtime_config.get(config_key, prop_schema.get("default", ""))
-        if self.is_bound and input_name in self.data:
+        if self.is_bound and input_name in self.data and config_key not in self.environment_keys:
             try:
                 current_value = _coerce_plugin_config_value(self.submitted_setting(input_name, prop_schema), prop_schema)
             except (TypeError, ValueError, json.JSONDecodeError, forms.ValidationError):
@@ -655,7 +672,8 @@ class PluginConfigFormMixin:
             "type_label": " / ".join(schema_types),
             "placeholder": "" if is_sensitive else placeholder,
             "plugin_choices": plugin_choices,
-            "source": getattr(self, "settings_sources", {}).get(config_key, ""),
+            "environment": config_key in self.environment_keys,
+            "source": "Environment" if config_key in self.environment_keys else getattr(self, "settings_sources", {}).get(config_key, ""),
             "advanced": bool(prop_schema.get("x-advanced"))
             or config_key == "NODE_V8_COVERAGE"
             or bool(re.search(r"(?:_BINARY(?:_ARGS)?|_ARGS|_DIR|_PATH|_PORT|_ENDPOINT)$", config_key)),
@@ -683,7 +701,7 @@ class PluginConfigFormMixin:
                     continue
 
                 input_name = _plugin_config_input_name(plugin_name, config_key)
-                if input_name not in self.data:
+                if input_name not in self.data or config_key in self.environment_keys:
                     continue
                 if changed is not None and config_key not in changed:
                     continue

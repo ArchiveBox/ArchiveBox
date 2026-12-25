@@ -243,7 +243,7 @@ document.addEventListener('DOMContentLoaded', () => {
         // Do not lose sidebar interactions while the settings form is still parsing.
         tabs.forEach(tab => { tab.disabled = false; });
         search.disabled = false;
-        settings.querySelectorAll('.plugin-sidebar-toggle').forEach(toggle => { toggle.disabled = false; });
+        settings.querySelectorAll('.plugin-sidebar-toggle:not([data-environment])').forEach(toggle => { toggle.disabled = false; });
     });
 
     function updateWidget(field) {

@@ -307,7 +307,8 @@ class ConfigEditorMixin(admin.ModelAdmin):
             except (AttributeError, DatabaseError, TypeError, ValueError):
                 stored = {}
         if isinstance(obj.config, dict):
-            excluded = self.config_excluded_keys()
+            # Preserve the original defaults even on a stale wizard POST.
+            excluded = self.config_excluded_keys() | getattr(form, "environment_keys", set())
             new_config = {key: value for key, value in obj.config.items() if key.upper() not in excluded}
             if isinstance(stored, dict):
                 # Hidden settings cannot be overwritten or removed by unrelated
@@ -380,6 +381,14 @@ class BaseModelAdmin(DjangoObjectActions, admin.ModelAdmin):
         **kwargs: object,
     ):
         form = super().get_form(request, obj, change=change, **kwargs)
+        if getattr(form, "include_core_settings", False):
+            from archivebox.config.common import get_request_config
+
+            # The provider dialog loads the ordinary Machine form during
+            # first-run setup. Django builds a fresh class for each request.
+            form.setup_editor = request.GET.get("setup") == "1" or (
+                getattr(form, "system_settings", False) and not get_request_config(request).BASE_URL
+            )
         if "created_by" in form.base_fields:
             form.base_fields["created_by"].initial = request.user
         return form

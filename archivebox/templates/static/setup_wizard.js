@@ -37,11 +37,16 @@
       if (slot.closest('[data-smtp]')) {
         row.remove();
         slot.append(input);
+        if (input.disabled) slot.append(row.querySelector('.config-environment'));
       } else slot.append(row);
     }
     // Reuse the Machine plugin switch while retaining the first-run disclosure.
     const wayback = settings.querySelector('input[type=checkbox][data-config-key=ARCHIVEDOTORG_ENABLED]');
     wayback.id = archivedotorgInput.id;
+    if (wayback.disabled) {
+      const badge = wayback.closest('.plugin-title-row, .plugin-config-field').querySelector('.config-environment');
+      archivedotorgInput.parentElement.querySelector('b').append(badge);
+    }
     archivedotorgInput.replaceWith(wayback);
     const auth = settings.querySelector('[data-plugin-name="authentication"] .plugin-config-details');
     // The SMTP fields were split between the main panel and Advanced.
@@ -61,8 +66,8 @@
   const securityModeInput = field('SERVER_SECURITY_MODE');
   const publicAddInput = field('PUBLIC_ADD_VIEW');
   const permissionsInput = field('PERMISSIONS');
-  baseUrlInput.value = wizard.dataset.baseUrl;
-  permissionsInput.value = wizard.dataset.permissions;
+  if (!baseUrlInput.disabled) baseUrlInput.value = wizard.dataset.baseUrl;
+  if (!permissionsInput.disabled) permissionsInput.value = wizard.dataset.permissions;
   const original = new Map([...wizard.querySelectorAll('.plugin-config-input')].map(input => [input, inputValue(input)]));
 
   // Django accepts only one encryption mode. Preserve a custom SMTP port.
@@ -70,9 +75,18 @@
   const tls = field('EMAIL_USE_TLS'), ssl = field('EMAIL_USE_SSL'), port = field('EMAIL_PORT');
   const ports = {tls: '587', ssl: '465', none: '25'};
   encryption.value = ssl.checked ? 'ssl' : tls.checked ? 'tls' : 'none';
+  // A forced false excludes just that protocol. A forced true determines
+  // the whole selection because Django forbids enabling both protocols.
+  for (const option of encryption.options) {
+    option.disabled = [tls, ssl].some(input => input.disabled && input.checked !== (option.value === (input === tls ? 'tls' : 'ssl')));
+  }
+  if (tls.disabled || ssl.disabled) {
+    encryption.disabled = [...encryption.options].filter(option => !option.disabled).length === 1;
+    encryption.parentElement.append((tls.disabled ? tls : ssl).parentElement.querySelector('.config-environment'));
+  }
   encryption.addEventListener('change', () => {
     const previous = ssl.checked ? 'ssl' : tls.checked ? 'tls' : 'none';
-    if (port.value === ports[previous]) port.value = ports[encryption.value];
+    if (!port.disabled && port.value === ports[previous]) port.value = ports[encryption.value];
     tls.checked = encryption.value === 'tls';
     ssl.checked = encryption.value === 'ssl';
   });
@@ -106,7 +120,7 @@
         doc.querySelector('#persona_form').addEventListener('submit', event => event.preventDefault());
       } else if (row.dataset.section === 'storage') {
         const choices = doc.querySelector('.storage .providers');
-        row.dataset.status = choices ? 'ready' : 'warning';
+        row.dataset.status = choices || doc.querySelector('.storage [data-environment]') ? 'ready' : 'warning';
         row.toggleAttribute('data-unsaved', !!doc.querySelector('.storage form[method=post]'));
         choices?.addEventListener('change', () => {
           const changed = !!choices.querySelector('input:checked:not(:default)');
@@ -566,6 +580,7 @@
     body.set('settings_editor', '1');
     body.set('_continue', '1');
     for (const [input, initial] of original) {
+      if (input.disabled) continue;
       if (!input.checkValidity()) {
         const advanced = input.closest('.plugin-advanced');
         if (advanced) advanced.open = true;
@@ -604,8 +619,8 @@
         form.querySelector('#plugin-settings').remove();
       }
       const values = new FormData(form);
-      if (values.has('settings_changed') || values.get('permissions') !== permissionsInput.value) {
-        values.set('permissions', permissionsInput.value);
+      if (values.has('settings_changed') || (!permissionsInput.disabled && values.get('permissions') !== permissionsInput.value)) {
+        if (!permissionsInput.disabled) values.set('permissions', permissionsInput.value);
         values.set('settings_editor', '1');
         values.set('_continue', '1');
         await saveForm(url, values, '#persona_form');

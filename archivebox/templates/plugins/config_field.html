@@ -1,8 +1,9 @@
 <div class="plugin-config-field {% block field_class %}{% endblock %}" data-search="{{ field.key }} {{ field.label }} {{ field.description }}">
     <label for="id_{{ field.input_name }}">
         <span title="{{ field.key }}">{% block label %}{{ field.label }}{% endblock %}</span>
+        {% if field.environment %}<small class="config-environment">Environment</small>{% endif %}
     </label>
-    <div class="plugin-config-control">
+    <div class="plugin-config-control"{% if field.environment %} inert{% endif %}>
     {% block widget %}{% if field.kind == "boolean" %}
         <input type="hidden" name="{{ field.input_name }}" value="false">
         <label class="plugin-config-toggle">
@@ -46,7 +47,7 @@
             {% if not field.is_sensitive %}placeholder="{{ field.placeholder }}"{% endif %}
         {% if field.kind == "number" %}step="{{ field.step }}"{% if field.minimum != None %} min="{{ field.minimum }}"{% endif %}{% if field.maximum != None %} max="{{ field.maximum }}"{% endif %}{% endif %}
             {% if field.pattern %}pattern="{{ field.pattern }}"{% endif %}
-            {% if field.is_sensitive %}autocomplete="off" placeholder="Leave blank to keep current value"{% endif %}
+            {% if field.is_sensitive %}autocomplete="off" placeholder="{% if field.environment %}Configured{% else %}Leave blank to keep current value{% endif %}"{% endif %}
         >
     {% endif %}
     {% endblock %}
