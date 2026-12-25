@@ -34,6 +34,16 @@
   // Apply changes to the system preference without reloading the page.
   function updateMotion() {
     clearInterval(captureTimer);
+    // Muted videos autoplay even when the browser requires a gesture for
+    // other media. Keep the demos playable without running three decoders.
+    for (const video of document.querySelectorAll('.examples video')) {
+      const autoplay = !reduced.matches;
+      if (video.autoplay === autoplay) continue;
+      video.autoplay = autoplay;
+      video.controls = !autoplay;
+      video.preload = autoplay ? 'auto' : 'none';
+      video.load();
+    }
     if (reduced.matches) {
       orbit.pauseAnimations();
       cancelAnimationFrame(request);
