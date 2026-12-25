@@ -1,6 +1,8 @@
 # ci-runner: hosted
 # The live title recapture must fit alongside the storage worker without
 # competing for the memory reserve shared by the NAS runners.
+import hashlib
+import os
 from pathlib import Path
 
 import pytest
@@ -19,6 +21,23 @@ def bucket(settings, tmp_path):
         "archive_remote": {"BACKEND": "django.core.files.storage.FileSystemStorage", "OPTIONS": {"location": root}},
     }
     return root
+
+
+@pytest.mark.django_db(transaction=True)
+def test_upload_rechecks_same_size_edit_with_restored_mtime(snapshot, bucket):
+    from archivebox.storage.workers import fingerprint, upload_file
+
+    path = snapshot.output_dir / "title/title.txt"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"Title")
+    info = path.stat()
+    saved = (info.st_size, info.st_ctime_ns, hashlib.sha256(path.read_bytes()).hexdigest())
+    path.write_bytes(b"TITLE")
+    os.utime(path, ns=(info.st_atime_ns, info.st_mtime_ns))
+    name = path.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
+    digest = upload_file(archive_storage(), name, fingerprint(path.stat()), None, saved_hash=saved)
+    assert (bucket / name).read_bytes() == b"TITLE"
+    assert digest == hashlib.sha256(b"TITLE").hexdigest()
 
 
 @pytest.mark.django_db(transaction=True)
@@ -1629,6 +1648,7 @@ def test_capture_and_reimport_files(initialized_archive, browser_runtime, httpse
     from concurrent.futures import ThreadPoolExecutor
 
     from archivebox.core.models import ArchiveResult, Snapshot
+    from archivebox.storage.inventory import saved_hashes
     from archivebox.tests.conftest import capture_replay_page, run_archivebox_cmd
     from archivebox.tests.test_orm_helpers import use_archivebox_db
 
@@ -1665,6 +1685,13 @@ def test_capture_and_reimport_files(initialized_archive, browser_runtime, httpse
         assert results.filter(plugin="screenshot", status="succeeded").exists()
         assert results.filter(plugin="chrome", status="succeeded").exists()
         directory = next((root / "archive/users").glob(f"*/snapshots/*/*/{snapshot.pk.hex}"))
+        if os.name == "posix":
+            # The worker can reuse the completed hook's digest for this upload.
+            hashes = dict(saved_hashes(directory, upload_results=results))
+            image = directory / "screenshot/screenshot.png"
+            size, cutoff, digest = hashes["screenshot/screenshot.png"]
+            assert (size, digest) == (image.stat().st_size, hashlib.sha256(image.read_bytes()).hexdigest())
+            assert image.stat().st_ctime_ns < cutoff
         index = directory / "index.jsonl"
         records = [json.loads(line) for line in index.read_text().split("\n") if line]
         canonical = {str(r.pk) for r in results}

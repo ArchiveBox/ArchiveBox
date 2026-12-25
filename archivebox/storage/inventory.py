@@ -1,6 +1,7 @@
 import asyncio
 import hashlib
 import os
+import re
 from collections import ChainMap, defaultdict
 from itertools import batched
 from pathlib import Path
@@ -397,6 +398,36 @@ def migrate_local(snapshot, *, automatic=False):
     return root
 
 
+def saved_hashes(root, *, upload_results=None):
+    """Reuse the hook's inventory without walking or opening the payloads."""
+    from archivebox.core.collection_dedupe import inventory
+
+    report = root / "hashes/hashes.json"
+    try:
+        info = report.stat()
+        cutoff = info.st_mtime_ns
+        if upload_results is not None:
+            # An upload receipt can authorize eviction. Require a completed
+            # local run and a verified marker, not just an imported manifest.
+            run = next((r for r in upload_results if r.plugin == "hashes"), None)
+            if os.name != "posix" or not run or run.status != "succeeded" or not run.start_ts or not run.end_ts:
+                return
+            cutoff = int(run.start_ts.timestamp() * 1e9)
+            end = int(run.end_ts.timestamp() * 1e9)
+            marker = report.with_suffix(".sha256").stat()
+            if not (cutoff <= info.st_ctime_ns <= end and cutoff <= marker.st_ctime_ns <= end):
+                return
+        hashes = inventory(root)
+    except (OSError, ValueError, TypeError):
+        # A missing or damaged optional report must never block a seal.
+        return
+
+    for name, meta in hashes.items():
+        digest = meta.get("hash")
+        if isinstance(digest, str) and re.fullmatch("[0-9a-f]{64}", digest) and digest != "0" * 64 and not meta.get("is_dir"):
+            yield name, (meta.get("size"), cutoff, digest)
+
+
 def snapshot_files(snapshot, results, *, registered=(), missing_indexes=None, owners=None, observed=None, processes=None, file_sizes=None):
     """Only bytes in the current layout establish presence. Hooks supply ownership."""
     from .workers import local_outputs
@@ -471,6 +502,7 @@ def register_snapshots(
     missing_indexes=None,
     owners=None,
     processes=None,
+    upload_hashes=None,
     inventory=None,
 ):
     """Register a page and return the snapshot IDs already in the catalog."""
@@ -514,7 +546,8 @@ def register_snapshots(
             # fetching and decoding every response manifest again.
             results[pk], file_sizes = inventory
         else:
-            results[pk] = list(rows.only("pk", "plugin", "output_files", "modified_at", "process_id"))
+            timing = ("start_ts", "end_ts", "status") if upload_hashes is not None else ()
+            results[pk] = list(rows.only("pk", "plugin", "output_files", "modified_at", "process_id", *timing))
         # Uploads need sizes and MIME types to update metadata after successful
         # PUTs. Reuse this projection when a preview or previous attempt already
         # registered the whole snapshot, including on repeated conflicts.
@@ -560,6 +593,8 @@ def register_snapshots(
                         for name, size, mime in catalog.filter(snapshot_id=snapshot.pk).values_list("path", "size", "mimetype")
                     }
             reports = results.pop(snapshot.pk, ())
+            if upload_hashes is not None:
+                upload_hashes.update(saved_hashes(root, upload_results=reports))
             producers = file_processes(reports)
             if processes is not None:
                 processes.update(producers)

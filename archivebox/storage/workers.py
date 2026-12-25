@@ -145,13 +145,13 @@ def local_outputs(root, base, *, since=0, previews=False, known=None, directorie
         pending.extend(reversed(dirs))
 
 
-def compare_remote(remote, name, source):
+def compare_remote(remote, name, expected):
     if hasattr(remote, "sha256"):
         digest = remote.sha256(name)
     else:
         with remote.open(name, "rb") as saved:
             digest = hashlib.file_digest(saved, "sha256").digest()
-    if digest != hashlib.file_digest(source, "sha256").digest():
+    if digest != bytes.fromhex(expected):
         raise FileExistsError(name)
 
 
@@ -192,7 +192,7 @@ def rerun_outputs(snapshot, started, prefix, *, overwrite=False):
     return outputs
 
 
-def replace_output(remote, name, source, existing, started):
+def replace_output(remote, name, source, existing, started, digest):
     from django.core.files import File
     from django.core.files.storage import FileSystemStorage
 
@@ -205,7 +205,7 @@ def replace_output(remote, name, source, existing, started):
             raise FileExistsError(name)
         if path.stat().st_mtime > started:
             # Recover a crash after publication but before the checkpoint.
-            return compare_remote(remote, name, source)
+            return compare_remote(remote, name, digest)
         with atomic_write(path, mode="wb", overwrite=True) as target:
             shutil.copyfileobj(source, target)
         return
@@ -229,12 +229,12 @@ def replace_output(remote, name, source, existing, started):
     # published after this hook began. Pass the listed ETag to the backend
     # for its final version check under the capture's upload claim.
     if not obj or not obj.get("ETag") or obj["LastModified"].timestamp() > started:
-        return compare_remote(remote, name, source)
+        return compare_remote(remote, name, digest)
     if remote.replace(name, File(source, name=name), obj["ETag"]) != name:
         raise OSError(f"Storage changed the archive key: {name}")
 
 
-def upload_file(storage, name, expected, existing, replacement=None, source_name=None):
+def upload_file(storage, name, expected, existing, replacement=None, source_name=None, saved_hash=None):
     from django.core.files import File
     from archivebox.storage.s3 import ArchiveS3Storage
 
@@ -257,25 +257,30 @@ def upload_file(storage, name, expected, existing, replacement=None, source_name
                 and listed["Key"] == remote._normalize_name(name)
             ):
                 raise FileExistsError(name)
-        # Save the digest for eviction. A same-size rewrite can
-        # restore mtime inside a single filesystem ctime tick. Hash the
-        # opened upload source, never a later replacement at this path.
-        digest = hashlib.file_digest(source, "sha256").hexdigest()
-        source.seek(0)
         exists = name in existing if existing is not None else remote.exists(name)
+        # Both timestamps must predate the hook, including ctime in case a
+        # same-size edit restored mtime. Conflicts always compare actual bytes.
+        if not exists and saved_hash and saved_hash[0] == expected[2] and max(expected[3], expected[4]) < saved_hash[1]:
+            digest = saved_hash[2]
+        else:
+            saved_hash = None
+            digest = hashlib.file_digest(source, "sha256").hexdigest()
+            source.seek(0)
         if exists and replacement:
-            replace_output(remote, name, source, existing, replacement[2])
+            replace_output(remote, name, source, existing, replacement[2], digest)
         elif exists and existing is not None and hasattr(remote, "verify_existing"):
             remote.verify_existing(name, bytes.fromhex(digest), existing.get(name))
         elif exists:
-            compare_remote(remote, name, source)
+            compare_remote(remote, name, digest)
         else:
             try:
                 saved = remote.save(name, File(source, name=name))
             except FileExistsError:
                 # Conditional writes can fail after the SDK consumed the body.
-                source.seek(0)
-                compare_remote(remote, name, source)
+                if saved_hash:
+                    source.seek(0)
+                    digest = hashlib.file_digest(source, "sha256").hexdigest()
+                compare_remote(remote, name, digest)
             else:
                 if saved != name:
                     raise OSError(f"Storage changed the archive key: {name}")
@@ -521,6 +526,7 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
     known = None
     partial_catalog = False
     owners = {}
+    upload_hashes = {}
     processes = {}
     reruns = {}
     existing = None
@@ -741,6 +747,7 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
                         known=known,
                         owners=owners,
                         processes=processes,
+                        upload_hashes=None if previews else upload_hashes,
                     )
                     new = (
                         not completed
@@ -827,8 +834,9 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
                 manifest = name, signature, replacement, source_name
                 continue
             pool = _small_s3_uploads if signature[2] <= SMALL_UPLOAD_BYTES and isinstance(storage.remote, ArchiveS3Storage) else _uploads
-            job = pool.submit(upload_file, storage, name, signature, existing, replacement, source_name)
-            jobs[job] = (name, signature, replacement, source_name.removeprefix(prefix))
+            relative = source_name.removeprefix(prefix)
+            job = pool.submit(upload_file, storage, name, signature, existing, replacement, source_name, upload_hashes.get(relative))
+            jobs[job] = (name, signature, replacement, relative)
         # Refill while the last requests are still in flight. Keep a page
         # of work for the small-object pool across database round trips,
         # queuing only paths and fingerprints, never payloads.
