@@ -20,6 +20,7 @@ from itertools import batched
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Any, Literal, TextIO, cast
+from uuid import UUID
 
 from asgiref.sync import sync_to_async
 from django.core.exceptions import ValidationError
@@ -828,7 +829,7 @@ class CrawlRunner:
                 return False
             await asyncio.sleep(RESOURCE_RECHECK_SECONDS)
 
-    async def enqueue_snapshot(self, snapshot_id: str, crawl_start_event: CrawlStartEvent | None = None) -> None:
+    async def enqueue_snapshot(self, snapshot_id: str | UUID, crawl_start_event: CrawlStartEvent | None = None) -> None:
         # ORM queue reads return UUIDs; event records carry compact strings.
         # Use the shared UUID representation before task/lease lookup and the
         # preparation/cleanup guards, or later snapshots skip those projections.
@@ -952,7 +953,7 @@ class CrawlRunner:
                 if wake:
                     wake.cancel()
             if signal and wake in done:
-                done.remove(wake)
+                done = {task for task in done if task is not wake}
                 signal.clear()
             if not done:
                 if not stop_scheduling:
@@ -1141,6 +1142,7 @@ class CrawlRunner:
         # The CPU quota caps running captures. Waiting for a plugin can
         # still leave room in a larger, explicitly configured window.
         window = int(config["CRAWL_MAX_CONCURRENT_SNAPSHOTS"]) or self.max_concurrent_snapshots
+        assert self.algorithm is not None
         active, room = self.algorithm.capacity(len(active_snapshot_ids), window)
         if active_memory is not None and active < len(active_snapshot_ids):
             # Use the same per-URL average as the peak estimate. Once a tab
@@ -1171,6 +1173,7 @@ class CrawlRunner:
             return []
         # Admission reserves a site's next start. Apply it in algorithm order
         # so a limit on one site cannot serialize other sites behind a busy host.
+        assert self.algorithm is not None
         busy = snapshots.filter(pk__in=active_snapshot_ids)
         if self.admit_snapshot:
             from archivebox.crawls.base_algorithm import ready_snapshots
@@ -1642,14 +1645,14 @@ class CrawlRunner:
             _set_plugin_cache(snapshot, config, create_outputs=create_outputs)
             normalized_config = normalize_runtime_config(config)
             configured_plugins = parse_plugin_selection(normalized_config.get("PLUGINS"))
-            if configured_plugins is not None:
-                selected_plugin_names = set(self.catalog.select(configured_plugins))
+            selected_plugin_names = set(self.catalog.select(configured_plugins)) if configured_plugins is not None else None
+            if selected_plugin_names is not None:
                 for plugin_name, enabled_key in _plugin_enabled_config_keys().items():
                     normalized_config.setdefault(enabled_key, plugin_name in selected_plugin_names)
             share = (
                 self.shared_files
                 and normalized_config.get("HASHES_ENABLED")
-                and (configured_plugins is None or "hashes" in selected_plugin_names)
+                and (selected_plugin_names is None or "hashes" in selected_plugin_names)
             )
             normalized_config["CACHE_CANDIDATES"] = json.dumps(
                 snapshot.cache_candidates(shared=bool(share), config=config) if create_outputs else [],
@@ -1703,12 +1706,16 @@ class CrawlRunner:
         from abx_dl.services.binary_service import PluginBinaryEnvService
         from abx_dl.orchestrator import compute_install_phase_timeout, compute_phase_timeout, get_install_plugins
 
+        # The algorithm is chosen once when the crawl is loaded. Its callbacks
+        # must use that same instance throughout setup and admission.
+        algorithm = self.algorithm
+        assert algorithm is not None
         snapshot = await self.load_snapshot_payload(root_snapshot_id, prepare=False)
         config = normalize_runtime_config(snapshot["config"])
         derived_config = normalize_runtime_config(self.derived_config)
         output_dir = Path(self.crawl_output_dir)
         plugins = self.catalog.select(self.selected_plugins)
-        if self.algorithm.parallel and self._observed_snapshot_cost is None:
+        if algorithm.parallel and self._observed_snapshot_cost is None:
             # Include the runner's footprint before admitting parallel producers.
             self._observed_snapshot_cost = await asyncio.to_thread(resource_admission.process_tree_memory)
         config["ABX_RUNTIME"] = "archivebox"
@@ -1746,6 +1753,7 @@ class CrawlRunner:
             if self._profile_copy is not None:
                 await asyncio.shield(asyncio.wrap_future(self._profile_copy))
 
+        binaries = None
         if plugins:
             PluginBinaryEnvService(self.bus, catalog=plugins)
             binaries = PluginBinariesService(
@@ -1761,6 +1769,8 @@ class CrawlRunner:
             )
 
         async def install(selected):
+            if binaries is None:
+                return
             binaries.install_plugins = selected
             install_timeout = compute_install_phase_timeout(selected, config)
             await _run_event_now(
@@ -1776,7 +1786,7 @@ class CrawlRunner:
                 install_timeout,
             )
 
-        crawl_service = await self.algorithm.crawl_service(install_plugins, setup_hooks, install, finish_setup)
+        crawl_service = await algorithm.crawl_service(install_plugins, setup_hooks, install, finish_setup)
         crawl_service(
             self.bus,
             url=snapshot["url"],
@@ -1829,7 +1839,7 @@ class CrawlRunner:
                             0,
                             self._observed_snapshot_cost,
                             crawl_id=str(self.crawl.id),
-                            initial=self.algorithm.initial,
+                            initial=algorithm.initial,
                             minimum_free=minimum_free,
                         )
                         if self._initial_snapshot_admitted:
@@ -1850,7 +1860,7 @@ class CrawlRunner:
                         0,
                         self._observed_snapshot_cost,
                         crawl_id=str(self.crawl.id),
-                        initial=self.algorithm.initial,
+                        initial=algorithm.initial,
                         minimum_free=int(self.base_config["MEMORY_MIN_FREE"]),
                     )
                     if self._initial_snapshot_admitted:
@@ -1858,7 +1868,7 @@ class CrawlRunner:
                     if self.admit_snapshot:
                         batch = await sync_to_async(self.pending_snapshot_ids)([], slots)
                     else:
-                        batch = await self.algorithm.first_batch(snapshot_ids, slots, sync_to_async(self.pending_snapshot_ids))
+                        batch = await algorithm.first_batch(snapshot_ids, slots, sync_to_async(self.pending_snapshot_ids))
                     for snapshot_id in batch:
                         if await self.admission_stopped():
                             break
@@ -1908,6 +1918,7 @@ class CrawlRunner:
         # A preview is optional and must never hold up capture or shutdown.
         frames = None
         if is_postgres() and "chrome_screencast" in plugins:
+            assert isinstance(self.base_config, ArchiveBoxBaseConfig)
             frames = asyncio.create_task(serve_frames(self.crawl.pk, self.results.previews, self.base_config.TMP_DIR))
         cancel_watcher = self._cancel_watcher = asyncio.create_task(self.watch_for_cancelled_crawl(crawl_event))
         try:
@@ -2014,6 +2025,7 @@ class CrawlRunner:
             # Shared setup reads the crawl's MachineEvents. Each overlapping
             # snapshot already has its own injected RuntimeConfig and must
             # not replace the crawl's persona or enabled plugin selection.
+            assert self.algorithm is not None
             setup = self.algorithm.setup
             publish_config = setup is None or setup.done()
             user_config_event = MachineEvent(config=config, config_type="user")

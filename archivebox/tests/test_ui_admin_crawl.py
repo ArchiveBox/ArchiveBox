@@ -101,7 +101,7 @@ class TestCrawlScheduleAdmin:
             )
         if connection.vendor == "sqlite":
             assert any(query["sql"] == "BEGIN IMMEDIATE" for query in queries)
-            assert connection.transaction_mode == previous_mode
+            assert getattr(connection, "transaction_mode") == previous_mode
 
         assert post_response.status_code == 302
         schedule.refresh_from_db()
@@ -485,7 +485,8 @@ def test_rediscovery_does_not_reapply_crawl_tag_defaults(crawl, source):
     elif source == "discovered":
         assert crawl.create_discovered_snapshots(None, [{"url": original.url}], depth=0) == []
     else:
-        assert Snapshot.from_json({"url": original.url}, overrides={"crawl": crawl}).pk == original.pk
+        imported = Snapshot.from_json({"url": original.url}, overrides={"crawl": crawl})
+        assert imported is not None and imported.pk == original.pk
 
     assert set(original.tags.values_list("name", flat=True)) == {"keep"}
     assert crawl.snapshot_set.count() == len(snapshots)
@@ -524,7 +525,8 @@ def test_discovered_snapshots_inherit_current_crawl_tags(crawl):
 
 
 @pytest.mark.django_db(transaction=True)
-def test_crawl_admin_delete_snapshot_action_removes_snapshot_and_url(client, admin_user):
+@pytest.mark.parametrize("status", [Snapshot.StatusChoices.QUEUED, Snapshot.StatusChoices.STARTED])
+def test_crawl_admin_delete_snapshot_action_removes_snapshot_and_url(client, admin_user, status):
     crawl = Crawl.objects.create(
         urls="https://example.com/remove-me",
         created_by=admin_user,
@@ -532,6 +534,7 @@ def test_crawl_admin_delete_snapshot_action_removes_snapshot_and_url(client, adm
     snapshot = Snapshot.objects.create(
         crawl=crawl,
         url="https://example.com/remove-me",
+        status=status,
     )
     output_dir = snapshot.output_dir
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -764,6 +767,7 @@ def test_visibility_menu_keeps_shared_icons_after_saving(
     machine = Machine.current()
     machine.config = {**machine.config, "BASE_URL": live_server.url, "SERVER_SECURITY_MODE": "safe-onedomain-nojsreplay"}
     machine.save(update_fields=["config"])
+    iris = folder = None
     # The system account may already exist in the test collection.
     if alone:
         type(admin_user).objects.exclude(pk=admin_user.pk).update(is_active=False)
@@ -811,7 +815,8 @@ def test_visibility_menu_keeps_shared_icons_after_saving(
                 edit = wrapper.get_by_role("link", name="Edit individual snapshot permissions")
                 expect(edit).to_be_visible()
                 assert edit.evaluate("a => a.href") == wrapper.get_by_label("Share URL").input_value()
-                assert f"crawl={crawl.pk}" in edit.get_attribute("href")
+                href = edit.get_attribute("href")
+                assert href and f"crawl={crawl.pk}" in href
             if surface == "snapshot":
                 if alone:
                     expect(wrapper.get_by_role("menuitemradio", name="Private")).to_contain_text("Owner only")
@@ -867,6 +872,7 @@ def test_visibility_menu_keeps_shared_icons_after_saving(
             expect(rows.locator(".abx-share-heading")).to_have_text(f"Share: {snapshot.url}")
         browser.close()
     if surface == "snapshot" and not alone:
+        assert iris is not None and folder is not None
         assert not snapshot.shared_with.filter(pk=iris.pk).exists()
         assert folder.editors.filter(pk=iris.pk).exists()
     obj.refresh_from_db()

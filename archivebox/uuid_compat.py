@@ -2,6 +2,7 @@
 
 import sys
 import uuid
+from typing import overload
 from importlib import import_module
 
 from django.db import models
@@ -15,6 +16,14 @@ else:
 class CompactUUID(uuid.UUID):
     def __str__(self) -> str:
         return self.hex
+
+
+@overload
+def compact_uuid(value: uuid.UUID | str) -> CompactUUID: ...
+
+
+@overload
+def compact_uuid(value: None) -> None: ...
 
 
 def compact_uuid(value: uuid.UUID | str | None) -> CompactUUID | None:
@@ -48,7 +57,10 @@ class UUIDSuffix(models.Transform):
     """Indexable snapshot-host suffix for both native and text UUID storage."""
 
     lookup_name = "suffix"
-    output_field = models.CharField(max_length=12)
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, output_field=models.CharField(max_length=12), **kwargs)
+
     # Keep the length literal identical in the index and parameterized queries.
     template = "RIGHT(CAST(%(expressions)s AS TEXT), 12)"
 

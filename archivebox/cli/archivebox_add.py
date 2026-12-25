@@ -106,7 +106,7 @@ def add(
     crawl_max_concurrent_snapshots_override = crawl_max_concurrent_snapshots is not None
     if crawl_max_concurrent_snapshots is None:
         crawl_max_concurrent_snapshots = runtime_config.CRAWL_MAX_CONCURRENT_SNAPSHOTS
-    crawl_max_concurrent_snapshots = int(crawl_max_concurrent_snapshots)
+    crawl_max_concurrent_snapshots = int(crawl_max_concurrent_snapshots or 0)
 
     if depth not in (0, 1, 2, 3, 4):
         raise ValueError("Depth must be 0-4")
@@ -381,7 +381,7 @@ def add(
 
             from archivebox.core.routes_util import build_admin_url
 
-            admin_url = build_admin_url(f"/admin/crawls/crawl/{crawl.id}/change/", config=config)
+            admin_url = build_admin_url(f"/admin/crawls/crawl/{crawl.id}/change/", config=runtime_config)
 
             if snapshots_count:
                 print("\n[bold]snapshot output saved to:[/bold]")

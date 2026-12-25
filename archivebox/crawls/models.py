@@ -1,6 +1,6 @@
 __package__ = "archivebox.crawls"
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 from collections.abc import Iterable, Iterator, Mapping
 import uuid
 import json
@@ -36,6 +36,8 @@ from archivebox.crawls.schedule_util import next_run_for_schedule, validate_sche
 from archivebox.misc.util import equivalent_urls, htmldecode, iri_to_uri, parse_date, sanitize_html_text, validate_url
 
 if TYPE_CHECKING:
+    from django.db.models.fields.related_descriptors import RelatedManager
+    from django.utils.datastructures import _IndexableCollection
     from archivebox.core.models import Snapshot
 
 
@@ -53,7 +55,8 @@ class CrawlSchedule(ModelWithUUID, ModelWithNotes):
     label = models.CharField(max_length=64, blank=True, null=False, default="")
     notes = models.TextField(blank=True, null=False, default="")
 
-    crawl_set: models.Manager["Crawl"]
+    template_id: uuid.UUID
+    crawl_set: "RelatedManager[Crawl]"
 
     class Meta(ModelWithUUID.Meta, ModelWithNotes.Meta):
         app_label = "crawls"
@@ -170,7 +173,7 @@ class CrawlSchedule(ModelWithUUID, ModelWithNotes):
             created_by=template.created_by,
         )
         # A dispatch changes this schedule even within the current pass.
-        self.__dict__.pop("_last_run_created_at", None)
+        vars(self).pop("_last_run_created_at", None)
         return crawl
 
 
@@ -240,7 +243,10 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
 
     schedule_id: uuid.UUID | None
 
-    snapshot_set: models.Manager["Snapshot"]
+    persona_id: uuid.UUID | None
+    schedule_id: uuid.UUID | None
+    folder_id: uuid.UUID | None
+    snapshot_set: "RelatedManager[Snapshot]"
 
     class Meta(
         ModelWithDeleteAfter.Meta,
@@ -273,7 +279,8 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
         if paused and save and self.pk:
             from archivebox.core.models import Snapshot
 
-            for snapshot in self.snapshot_set.exclude(status__in=Snapshot.FINAL_STATES).order_by("pk").paged_iterator():
+            pending = self.snapshot_set.exclude(status__in=Snapshot.FINAL_STATES).order_by("pk")
+            for snapshot in cast(PagedQuerySet, pending).paged_iterator():
                 snapshot.pause()
         return paused
 
@@ -348,7 +355,8 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
         if connection.in_atomic_block or self.pk is None:
             return super().delete(using=using, keep_parents=keep_parents)
         collector = Collector(using=using, origin=self)
-        collector.collect([self], keep_parents=keep_parents)
+        # Django indexes this list positionally. Its stub also requires a keyword index.
+        collector.collect(cast("_IndexableCollection[models.Model | None]", [self]), keep_parents=keep_parents)
         prepared = []
         try:
             # Resolving an archive path can touch remote storage. Preserve the
@@ -370,7 +378,7 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
             for obj in prepared:
                 del obj._prepared_delete_paths
 
-    delete.alters_data = True
+    setattr(delete, "alters_data", True)
 
     def cancel(self) -> None:
         now = timezone.now()
@@ -447,7 +455,7 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
         config = dict(self.config or {})
         is_new = self._state.adding or old_crawl is None
         persona = self.persona if self.persona_id else None
-        if is_new:
+        if self._state.adding or old_crawl is None:
             config = build_crawl_config_snapshot(persona=persona, overrides=config)
         else:
             config = {
@@ -492,7 +500,7 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
         batch = []
         updated = 0
         queryset = self.snapshot_set.filter(Q(permissions=old_permissions) | Q(permissions__isnull=True)).only("id", "config", "url")
-        for snapshot in queryset.order_by("pk").paged_iterator(chunk_size=500):
+        for snapshot in cast(PagedQuerySet, queryset.order_by("pk")).paged_iterator(chunk_size=500):
             config = dict(snapshot.config or {})
             config["PERMISSIONS"] = normalized_new_permissions
             snapshot.config = config
@@ -848,10 +856,7 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
 
         deleted_snapshots = 0
         if filtered_snapshots:
-            started_snapshots = [snapshot for snapshot in filtered_snapshots if snapshot.status == Snapshot.StatusChoices.STARTED]
-            for snapshot in started_snapshots:
-                snapshot.cancel_running_hooks()
-
+            # Snapshot.delete owns stopping active writers before removing their files.
             filtered_snapshot_ids = [snapshot.pk for snapshot in filtered_snapshots]
             deleted_snapshots, _ = self.snapshot_set.filter(pk__in=filtered_snapshot_ids).delete()
 
@@ -1119,7 +1124,7 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
         if max_size:
             if total_output_size is None:
                 total_output_size = self.snapshot_set.aggregate(total=models.Sum("output_size"))["total"] or 0
-            if total_output_size >= max_size and (not verify_output_size or self._crawl_output_size_from_results() >= max_size):
+            if (total_output_size or 0) >= max_size and (not verify_output_size or self._crawl_output_size_from_results() >= max_size):
                 return "crawl_max_size"
 
         # URL capacity controls adding new snapshots, never capturing those

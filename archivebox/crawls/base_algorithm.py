@@ -2,7 +2,8 @@
 
 from abc import ABC, abstractmethod
 from asyncio import Event, Task
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
+from uuid import UUID
 
 
 class BaseAlgorithm(ABC):
@@ -31,10 +32,10 @@ class BaseAlgorithm(ABC):
         """Return active captures and remaining slots for new URLs."""
 
     @abstractmethod
-    def pending_snapshots(self, pending, busy, slots): ...
+    def pending_snapshots(self, pending, busy, slots) -> Iterable[tuple[UUID, str]]: ...
 
     @abstractmethod
-    async def first_batch(self, snapshot_ids, slots, pending): ...
+    async def first_batch(self, snapshot_ids, slots, pending) -> Iterable[str]: ...
 
     @abstractmethod
     async def crawl_service(self, install_plugins, setup_hooks, install, finish_setup) -> Callable: ...

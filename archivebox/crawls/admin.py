@@ -2,7 +2,7 @@ __package__ = "archivebox.crawls"
 
 import json
 from copy import copy
-from typing import ClassVar
+from typing import TYPE_CHECKING, ClassVar, cast
 from urllib.parse import urlparse
 
 from django import forms
@@ -25,7 +25,7 @@ from django_object_actions import action
 
 from archivebox.core.admin_permissions import PermissionsAdminMixin, ScopedAdminMixin
 from archivebox.base_models.admin import BaseModelAdmin, ConfigEditorMixin, related_preview, restore_masked_config_values
-from archivebox.core.models import ArchiveResult, Folder, Snapshot
+from archivebox.core.models import ArchiveResult, Folder, FolderQuerySet, Snapshot
 from archivebox.core.permissions import (
     PERMISSIONS_META,
     PERMISSIONS_PRIVATE,
@@ -41,6 +41,10 @@ from archivebox.misc.paginators import AcceleratedPaginator, snapshot_page_count
 from archivebox.plugins.discovery import get_snapshot_role_names
 from archivebox.progressmonitor.views import progress_endpoint
 from archivebox.workers.models import RETRY_AT_MAX
+
+if TYPE_CHECKING:
+    from django.contrib.admin.options import _FieldsetSpec
+    from archivebox.core.admin_snapshots import SnapshotAdmin
 
 
 def crawl_diagram(site, request, obj):
@@ -512,8 +516,9 @@ class CrawlAdminForm(forms.ModelForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         if "folder" in self.fields:
-            self.fields["folder"].queryset = Folder.objects.destinations()
-            self.fields["folder"].empty_label = "No folder"
+            folder = cast(forms.ModelChoiceField, self.fields["folder"])
+            folder.queryset = cast(FolderQuerySet, Folder.objects.all()).destinations()
+            folder.empty_label = "No folder"
         config = dict(self.instance.config or {}) if self.instance and self.instance.pk else {}
         if self.instance and self.instance.pk:
             self.initial["tags_editor"] = self.instance.tags_str
@@ -690,14 +695,14 @@ class CrawlAdminForm(forms.ModelForm):
         if commit:
             instance.save()
             instance.apply_crawl_config_filters()
-            self._save_m2m()
+            self.save_m2m()
         return instance
 
 
 class CrawlChangeList(ChangeList):
     def get_ordering(self, request, queryset):
         # Keep running jobs first even when an old sortable-column URL supplies ?o=.
-        return self.model_admin.get_ordering(request)
+        return list(self.model_admin.get_ordering(request))
 
 
 class CrawlAdmin(PermissionsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
@@ -758,7 +763,7 @@ class CrawlAdmin(PermissionsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
         ("URL Filters", {"fields": ("url_filters",), "classes": ("wide", "collapse")}),
         ("Config", {"fields": ("config",), "classes": ("wide", "collapse", "crawl-admin-config")}),
     )
-    add_fieldsets = (
+    add_fieldsets: ClassVar["_FieldsetSpec"] = (
         (
             "URLs",
             {
@@ -802,8 +807,8 @@ class CrawlAdmin(PermissionsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
         self.crawl_admin_base_config = None
         self.stop_reason_cache = {}
 
-    class Media:
-        css: ClassVar[dict[str, tuple[str, ...]]] = {"all": ("admin/crawls/crawl_change.css",)}
+    class Media(BaseModelAdmin.Media):
+        css = {"all": ["admin/crawls/crawl_change.css"]}
         js: ClassVar[tuple[str, ...]] = ("admin/crawls/crawl_admin.js",)
 
     def get_changelist(self, request, **kwargs):
@@ -814,7 +819,7 @@ class CrawlAdmin(PermissionsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
         self.crawl_admin_base_config = request.archivebox_config
         self.stop_reason_cache = {}
         response = super().changelist_view(request, extra_context)
-        if isinstance(response, TemplateResponse) and (cl := response.context_data.get("cl")) is not None:
+        if isinstance(response, TemplateResponse) and response.context_data and (cl := response.context_data.get("cl")) is not None:
             self.hydrate_visible_snapshot_counts(cl.result_list)
             # Editing a shared folder does not grant publication rights over its crawls.
             for crawl in cl.result_list:
@@ -866,15 +871,18 @@ class CrawlAdmin(PermissionsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
         # Use the same inline input budget as the Add page preview.
         return obj is not None and len(obj.urls or "") > 50_000 and request.GET.getlist("edit_urls") != ["1"]
 
-    def get_fieldsets(self, request, obj=None):
+    def get_fieldsets(self, request, obj=None) -> "_FieldsetSpec":
         fieldsets = self.fieldsets if obj else self.add_fieldsets
+        assert fieldsets is not None
         if not self._defer_urls_editor(request, obj):
             return fieldsets
         link = "edit_urls_link" if self.has_change_permission(request, obj) else "view_urls_link"
-        return [
-            (heading, {**options, "fields": tuple(link if field == "urls" else field for field in options["fields"])})
-            for heading, options in fieldsets
-        ]
+        result = []
+        for heading, options in fieldsets:
+            fields = options.copy()
+            fields["fields"] = tuple(link if field == "urls" else field for field in options["fields"])
+            result.append((heading, fields))
+        return result
 
     def get_readonly_fields(self, request, obj=None):
         fields = super().get_readonly_fields(request, obj)
@@ -1197,9 +1205,11 @@ class CrawlAdmin(PermissionsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
         request = self.request
         if "edit_urls" in request.GET:
             request = copy(request)
-            request.GET = request.GET.copy()
-            request.GET.pop("edit_urls")
-        return self.admin_site._registry[Snapshot].render_embedded_changelist(request, {"crawl_id": str(obj.pk)})
+            params = request.GET.copy()
+            params.pop("edit_urls")
+            setattr(request, "GET", params)
+        snapshot_admin = cast("SnapshotAdmin", self.admin_site.get_model_admin(Snapshot))
+        return snapshot_admin.render_embedded_changelist(request, {"crawl_id": str(obj.pk)})
 
     def delete_snapshot_view(self, request: HttpRequest, object_id: str, snapshot_id: str):
         if request.method != "POST":
@@ -1213,9 +1223,7 @@ class CrawlAdmin(PermissionsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
             snapshot,
         ):
             raise PermissionDenied
-        if snapshot.status == Snapshot.StatusChoices.STARTED:
-            snapshot.cancel_running_hooks()
-
+        # Snapshot.delete stops running hooks after closing admission.
         removed_urls = crawl.prune_url(snapshot.url)
         snapshot.delete()
         return JsonResponse(
@@ -1376,26 +1384,20 @@ class CrawlScheduleAdmin(ScopedAdminMixin, BaseModelAdmin):
 
     def change_view(self, request, object_id, form_url="", extra_context=None):
         self.request = request
-        from django.db import connections, router
+        from django.db import router
+        from archivebox.misc.db import sqlite_immediate_transaction_mode
 
-        connection = connections[router.db_for_write(self.model)]
-        if request.method != "POST" or connection.vendor != "sqlite":
+        if request.method != "POST":
             return super().change_view(request, object_id, form_url, extra_context)
-        # Reserve the writer before Django's atomic admin form reads. A
-        # deferred read transaction cannot safely upgrade while the runner
-        # writes, even when SQLite's existing busy timeout has time left.
-        connection.ensure_connection()
-        previous_mode = connection.transaction_mode
-        connection.transaction_mode = "IMMEDIATE"
-        try:
+        # Reserve the SQLite writer before Django's admin transaction reads.
+        with sqlite_immediate_transaction_mode(router.db_for_write(self.model)):
             return super().change_view(request, object_id, form_url, extra_context)
-        finally:
-            connection.transaction_mode = previous_mode
 
     def add_view(self, request, form_url="", extra_context=None):
         return redirect("/add/#schedule")
 
-    def get_fieldsets(self, request, obj=None):
+    def get_fieldsets(self, request, obj=None) -> "_FieldsetSpec":
+        assert self.fieldsets is not None
         if obj is None:
             return tuple(fieldset for fieldset in self.fieldsets if fieldset[0] not in {"Crawl Jobs", "Snapshots"})
         return self.fieldsets

@@ -24,8 +24,8 @@ from ipaddress import IPv6Address
 from pathlib import Path
 from threading import Event, Thread
 from types import SimpleNamespace
-from typing import Any
-from collections.abc import Callable
+from typing import IO, Any, Literal, TypedDict, Unpack, cast, overload
+from collections.abc import Callable, Mapping
 
 from abx_plugins.plugins.opencode.archivebox.conftest import (
     opencode_archive_config as opencode_archive_config,
@@ -37,6 +37,7 @@ from abx_plugins.plugins.opencode.archivebox.conftest import (
 import psutil
 import pytest
 import requests
+from requests.adapters import HTTPAdapter
 from pytest_httpserver import HTTPServer
 from werkzeug.wrappers import Response
 
@@ -79,7 +80,7 @@ def _assert_not_repo_path(path: Path, *, label: str) -> None:
         raise AssertionError(f"{label} must not point inside the repo root during tests: {path}")
 
 
-def _assert_safe_runtime_paths(*, cwd: Path | None = None, env: dict[str, str] | None = None) -> None:
+def _assert_safe_runtime_paths(*, cwd: Path | None = None, env: Mapping[str, str] | None = None) -> None:
     if cwd is not None:
         _assert_not_repo_path(cwd, label="cwd")
 
@@ -178,8 +179,10 @@ sys.addaudithook(_archivebox_test_audit_hook)
 # =============================================================================
 
 
-class ArchiveBoxCmdResult:
+class ArchiveBoxCmdResult[Output = str | bytes | IO[Any] | None]:
     """Process-like result for completed and live ArchiveBox CLI commands."""
+
+    log_path: Path
 
     def __init__(self, args: list[str], process: subprocess.Popen) -> None:
         self.args = args
@@ -188,16 +191,12 @@ class ArchiveBoxCmdResult:
         self._stderr = None
 
     @property
-    def stdout(self):
-        if self._stdout is None:
-            return self._process.stdout
-        return self._stdout
+    def stdout(self) -> Output:
+        return cast(Output, self._process.stdout if self._stdout is None else self._stdout)
 
     @property
-    def stderr(self):
-        if self._stderr is None:
-            return self._process.stderr
-        return self._stderr
+    def stderr(self) -> Output:
+        return cast(Output, self._process.stderr if self._stderr is None else self._stderr)
 
     @property
     def stdin(self):
@@ -208,7 +207,7 @@ class ArchiveBoxCmdResult:
         return self._process.returncode
 
     @property
-    def pid(self) -> int | None:
+    def pid(self) -> int:
         return self._process.pid
 
     def poll(self) -> int | None:
@@ -226,6 +225,47 @@ class ArchiveBoxCmdResult:
 
     def send_signal(self, sig: int) -> None:
         self._process.send_signal(sig)
+
+
+class _CommandOptions(TypedDict, total=False):
+    cwd: Path | None
+    input: str | bytes | None
+    timeout: int
+    env: dict[str, str] | None
+    check: bool
+    stdin: Any
+    start_new_session: bool
+    default_cli_env: bool
+    disable_extractors: bool
+    replace_env: bool
+
+
+# With the default pipes, communicate() has collected both text streams by
+# the time we return. Live, binary and redirected commands have other outputs.
+@overload
+def run_archivebox_cmd(
+    args: list[str],
+    *,
+    wait: Literal[True] = True,
+    text: Literal[True] = True,
+    capture_output: Literal[True] = True,
+    stdout: None = None,
+    stderr: None = None,
+    **options: Unpack[_CommandOptions],
+) -> ArchiveBoxCmdResult[str]: ...
+
+
+@overload
+def run_archivebox_cmd(
+    args: list[str],
+    *,
+    wait: bool = True,
+    text: bool = True,
+    capture_output: bool = True,
+    stdout: Any = None,
+    stderr: Any = None,
+    **options: Unpack[_CommandOptions],
+) -> ArchiveBoxCmdResult: ...
 
 
 def run_archivebox_cmd(
@@ -307,7 +347,7 @@ def run_archivebox_cmd(
         env=run_env,
         start_new_session=start_new_session,
     )
-    result = ArchiveBoxCmdResult(cmd, process)
+    result: ArchiveBoxCmdResult[Any] = ArchiveBoxCmdResult(cmd, process)
 
     if wait:
         try:
@@ -444,7 +484,7 @@ def live_server(request):
     address = request.config.getvalue("liveserver") or os.getenv("DJANGO_LIVE_TEST_SERVER_ADDRESS") or "localhost"
     server = LiveServer(address, start=False)
     # Use ArchiveBox's actual static route and middleware, as runserver does.
-    server.thread.static_handler = lambda application: application
+    setattr(server.thread, "static_handler", lambda application: application)
     server.start()
     try:
         # Chromium opens separate connections for each visible snapshot origin.
@@ -815,10 +855,8 @@ def archivebox_daemon_server(initialized_archive, free_tcp_port_factory):
             "SEARCH_BACKEND_SONIC_PORT": str(free_tcp_port_factory()),
             **{key: str(value) for key, value in env_overrides.items()},
         }
-        env = cli_env(
-            live=True,
-            **env_config,
-        )
+        env = cli_env(live=True)
+        env.update(env_config)
         port = free_tcp_port_factory()
         result = run_archivebox_cmd(
             ["server", "--daemonize", f"127.0.0.1:{port}"],
@@ -1280,9 +1318,10 @@ def start_archivebox_server(
     )
     if log is not None:
         log.close()
-    proc.log_path = log_path
+    # Expose the actual server log even when stdout isn't redirected.
+    server_log_path = cwd / "logs" / "server.log"
+    proc.log_path = log_path or (server_log_path if daemonize else worker_log_path)
     if daemonize:
-        server_log_path = cwd / "logs" / "server.log"
         server_log = server_log_path.read_text(encoding="utf-8", errors="replace") if server_log_path.exists() else ""
         assert proc.returncode == 0, f"{proc.stderr or proc.stdout}\n\nSERVER LOG:\n{server_log[-12000:]}"
         return proc
@@ -1455,7 +1494,9 @@ def admin_user(request):
     from django.contrib.auth import get_user_model
 
     username = f"admin_{abs(hash(request.node.nodeid))}"
-    return get_user_model().objects.create_superuser(
+    from django.contrib.auth.models import UserManager
+
+    return cast(UserManager, get_user_model().objects).create_superuser(
         username=username,
         email=f"{username}@example.com",
         password="testpassword",
@@ -1524,7 +1565,9 @@ def api_admin_user(request):
     from django.contrib.auth import get_user_model
 
     username = f"apiadmin_{abs(hash(request.node.nodeid))}"
-    return get_user_model().objects.create_superuser(
+    from django.contrib.auth.models import UserManager
+
+    return cast(UserManager, get_user_model().objects).create_superuser(
         username=username,
         email=f"{username}@example.com",
         password="testpass123",
@@ -1558,23 +1601,25 @@ def api_auth_headers(api_token: str, *, django_client: bool = False, port: int |
     }
 
 
-class LocalhostHTTPAdapter(requests.adapters.HTTPAdapter):
+class LocalhostHTTPAdapter(HTTPAdapter):
     """Connect real HTTP requests to loopback while preserving URL authorities."""
 
     def get_connection_with_tls_context(self, request, verify, proxies=None, cert=None):
+        if not isinstance(request.url, str):
+            raise ValueError("Expected a prepared HTTP request URL")
         url = urlsplit(request.url)
         if url.scheme != "http" or not (url.hostname == "localhost" or (url.hostname or "").endswith(".localhost")):
             raise ValueError(f"Expected an HTTP localhost test URL, got {request.url}")
         return self.poolmanager.connection_from_host("127.0.0.1", port=url.port, scheme="http")
 
-    def send(self, request, **kwargs):
+    def send(self, request, *args, **kwargs):
         # Send Host only on the wire. Requests copies prepared headers on
         # redirects and uses Host for cookie matching; leaving it attached
         # would select the previous origin's cookies after a cross-host redirect.
         original_host = request.headers.get("Host")
         request.headers["Host"] = urlsplit(request.url).netloc
         try:
-            return super().send(request, **kwargs)
+            return super().send(request, *args, **kwargs)
         finally:
             if original_host is None:
                 request.headers.pop("Host", None)

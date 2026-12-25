@@ -59,6 +59,7 @@ class PagedQuerySet(models.QuerySet):
 
         ordering = []
         for term in raw_ordering:
+            assert isinstance(term, str)
             descending = term.startswith("-")
             field_name = term[1:] if descending else term
             if field_name == "pk":
@@ -179,6 +180,7 @@ class AutoDateTimeField(models.DateTimeField):
 
 
 class ModelWithUUID(models.Model):
+    created_by_id: int
     id = CompactUUIDField(primary_key=True, default=uuid7, editable=False, unique=True)
     created_at = models.DateTimeField(default=timezone.now, db_index=True)
     modified_at = models.DateTimeField(auto_now=True)
@@ -295,7 +297,7 @@ class ModelWithDeleteAfter(models.Model):
         if duration is None:
             return False
 
-        self.delete_at = (self.created_at or timezone.now()) + duration
+        self.delete_at = (getattr(self, "created_at", None) or timezone.now()) + duration
         return True
 
     @classmethod

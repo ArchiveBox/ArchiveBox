@@ -10,7 +10,7 @@ from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
 from itertools import batched
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, ClassVar, Optional
+from typing import TYPE_CHECKING, Any, ClassVar, Optional, cast
 from urllib.parse import urlparse, urlsplit
 
 from django.conf import settings
@@ -70,6 +70,8 @@ from archivebox.uuid_compat import CompactUUIDField, UUIDSuffix, compact_uuid, u
 from archivebox.workers.models import ACTIVE_STATE_LEASE_SECONDS, RETRY_AT_MAX, ModelWithQueue
 
 if TYPE_CHECKING:
+    from django.db.models.fields.related_descriptors import RelatedManager
+    from archivebox.importers.models import ImporterSource
     from archivebox.config.common import ArchiveBoxBaseConfig
 
 
@@ -168,6 +170,10 @@ class Folder(models.Model):
     """A virtual collection; organizing captures never moves their archived files."""
 
     objects = FolderQuerySet.as_manager()
+    parent_id: uuid.UUID | None
+    created_by_id: int | None
+    children: "RelatedManager[Folder]"
+    importer_sources: "RelatedManager[ImporterSource]"
     emoji: str = "📁"
 
     id = CompactUUIDField(primary_key=True, default=uuid7, editable=False, unique=True)
@@ -383,8 +389,8 @@ class Folder(models.Model):
         # sidebar must never execute the saved searches behind those names.
         from archivebox.core.permissions import accessible_folders
 
-        member = public and request is not None and request.user.is_active
-        allowed = accessible_folders(request.user) if member and not request.user.is_superuser else set()
+        member = request.user if public and request is not None and request.user.is_active else None
+        allowed = accessible_folders(member) if member is not None and not member.is_superuser else set()
         if folders is None:
             folders = cls.objects.order_by()
         children, by_id = {}, {folder.pk: folder for folder in folders}
@@ -393,7 +399,7 @@ class Folder(models.Model):
             # Prune the branch before building breadcrumbs and child counts.
             # A public child cannot disclose another member's private parent.
             if public and folder.permissions != PERMISSIONS_PUBLIC:
-                if not member or not ((request.user.is_staff and request.user.is_superuser) or folder.pk in allowed):
+                if member is None or not ((member.is_staff and member.is_superuser) or folder.pk in allowed):
                     continue
             # A direct grant can start below a hidden ancestor. Keep it as a
             # candidate root until we know whether a visible path reaches it.
@@ -574,7 +580,7 @@ class Tag(ModelWithUUID):
                 raise
             return tag, False
 
-    snapshot_set: models.Manager["Snapshot"]
+    snapshot_set: "RelatedManager[Snapshot]"
 
     class Meta(ModelWithUUID.Meta):
         app_label = "core"
@@ -661,7 +667,7 @@ class SnapshotTag(models.Model):
         compiler = links.query.chain(DeleteQuery).get_compiler(using=links.db)
         sql, params = compiler.as_sql()
         quote = compiler.connection.ops.quote_name
-        columns = ", ".join(quote(cls._meta.get_field(name).column) for name in ("snapshot", "tag"))
+        columns = ", ".join(quote(cast(models.Field, cls._meta.get_field(name)).column) for name in ("snapshot", "tag"))
         with compiler.connection.cursor() as cursor:
             cursor.execute(f"{sql} RETURNING {columns}", params)
             removed = cursor.fetchall()
@@ -679,6 +685,8 @@ class SnapshotTag(models.Model):
 class SnapshotQuerySet(PagedQuerySet):
     """Custom QuerySet for Snapshot model with export methods that persist through .filter() etc."""
 
+    search_partial: bool
+
     def in_folder(self, folder_id, *, folders=None):
         from archivebox.core.smart_folders import RuleQuery
 
@@ -688,7 +696,7 @@ class SnapshotQuerySet(PagedQuerySet):
         folder = compiler.folders.get(str(folder_id))
         if folder and folder.is_smart:
             queryset = queryset.order_by(*compiler.ordering(folder))
-        queryset.query._folder_selection = folder_id
+        setattr(queryset.query, "_folder_selection", folder_id)
         return queryset
 
     def update(self, **kwargs):
@@ -864,8 +872,11 @@ class SnapshotQuerySet(PagedQuerySet):
                     continue
                 seek = key
                 domain, scope = group_domain_key(key)
+                prefix = None
                 if scope.startswith("*."):
                     parts = urlparse("//" + scope[2:])
+                    if not parts.hostname:
+                        raise ValueError(f"Missing domain in scope {scope!r}")
                     prefix = domain_key(parts.hostname, parts.port)
                     # Jump only within the dotted child range. A sibling such
                     # as example-other.com sorts between example.com and its
@@ -891,7 +902,7 @@ class SnapshotQuerySet(PagedQuerySet):
                     return choices, [latest, remaining]
                 choices[domain] = (scope, key)
                 latest = key
-                if scope.startswith("*."):
+                if prefix is not None:
                     open_groups[domain] = prefix + ("" if descending else "/")
             if len(batch) < limit + 1:
                 return choices, None
@@ -1043,6 +1054,7 @@ class SnapshotQuerySet(PagedQuerySet):
             return []
         alias = self.db
         fragments, parameters = [], []
+        compiler = None
         for name, (scope, key) in choices.items():
             try:
                 captures = self.filter_by_domain(scope)
@@ -1061,6 +1073,7 @@ class SnapshotQuerySet(PagedQuerySet):
 
         # No ORDER BY or DISTINCT inside the limited probes. Either can force a
         # whole-group scan before the database is able to apply LIMIT.
+        assert compiler is not None
         converters = compiler.get_converters([expression for expression, _, _ in compiler.select])
         samples = {name: [] for name in choices}
         with connections[alias].cursor() as cursor:
@@ -1220,14 +1233,17 @@ class SnapshotQuerySet(PagedQuerySet):
             if value is not None and key not in self.SPECIAL_FILTER_ARG_KEYS and key.split("__", 1)[0] in field_names
         }
         folder_id = field_filters.pop("folder_id", None)
-        queryset = apply_snapshot_filters(
-            queryset,
-            folder_id=folder_id,
-            status=field_filters.pop("status", None),
-            domain=kwargs.get("domain"),
-            archive_state=kwargs.get("archive_state"),
-            size=kwargs.get("size"),
-            archiveresult_status=kwargs.get("archiveresult_status"),
+        queryset = cast(
+            SnapshotQuerySet,
+            apply_snapshot_filters(
+                queryset,
+                folder_id=folder_id,
+                status=field_filters.pop("status", None),
+                domain=kwargs.get("domain"),
+                archive_state=kwargs.get("archive_state"),
+                size=kwargs.get("size"),
+                archiveresult_status=kwargs.get("archiveresult_status"),
+            ),
         )
         if field_filters:
             queryset = queryset.filter(**field_filters)
@@ -1240,14 +1256,17 @@ class SnapshotQuerySet(PagedQuerySet):
 
         partial = False
         if query:
-            queryset = apply_snapshot_search(
-                queryset,
-                query,
-                search_mode=kwargs.get("search"),
-                ordering=("-created_at",) if not kwargs.get("sort") else None,
-                max_results=kwargs.get("limit"),
-                skip_backend_when_metadata_satisfies_limit=True,
-                include_metadata_for_forced_backend=True,
+            queryset = cast(
+                SnapshotQuerySet,
+                apply_snapshot_search(
+                    queryset,
+                    query,
+                    search_mode=kwargs.get("search"),
+                    ordering=("-created_at",) if not kwargs.get("sort") else None,
+                    max_results=kwargs.get("limit"),
+                    skip_backend_when_metadata_satisfies_limit=True,
+                    include_metadata_for_forced_backend=True,
+                ),
             )
             partial = getattr(queryset, "search_partial", False)
         elif filter_patterns:
@@ -1407,10 +1426,10 @@ class SnapshotQuerySet(PagedQuerySet):
 class SnapshotManager(models.Manager.from_queryset(SnapshotQuerySet)):  # ty: ignore[unsupported-base]
     """Manager for Snapshot model - uses SnapshotQuerySet for chainable methods"""
 
-    def get_queryset(self):
+    def get_queryset(self) -> SnapshotQuerySet:
         # Don't prefetch by default - it causes "too many open files" during bulk operations
         # Views/templates can add .prefetch_related('tags', 'archiveresult_set') where needed
-        return super().get_queryset()
+        return cast(SnapshotQuerySet, super().get_queryset())
 
     # =========================================================================
     # Import Methods
@@ -1515,9 +1534,10 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
     parent_snapshot_id: uuid.UUID | None
     _prefetched_objects_cache: dict[str, Any]
     _imported_tag_names: list[str]
+    _imported_dates: dict[str, datetime | None]
 
     objects = SnapshotManager()
-    archiveresult_set: models.Manager["ArchiveResult"]
+    archiveresult_set: "RelatedManager[ArchiveResult]"
 
     def add_tag_ids(self, tag_ids: Iterable[int | str], *, emit_relationship: bool = True) -> None:
         from archivebox.api.webhook_membership import track_membership
@@ -1577,7 +1597,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         # or queried smartly to get reasonable performance. Each additional
         # index costs storage and writes; measure query changes first. Exact
         # display totals are not always needed (see public-page lookahead).
-        indexes: ClassVar[list[models.Index]] = [
+        indexes = [
             models.Index(UUIDSuffix("id"), name="snapshot_uuid_suffix_idx"),
             models.Index(fields=["reversed_domain"], name="snapshot_reversed_domain_idx"),
             models.Index(fields=["-bookmarked_at", "-created_at"], name="snapshot_public_order_idx"),
@@ -1587,7 +1607,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             # not read every historical row with the requested status.
             models.Index(fields=["status", "modified_at"], name="snapshot_status_modified_idx"),
         ]
-        constraints: ClassVar[list[models.BaseConstraint]] = [
+        constraints = [
             # Allow same URL in different crawls, but not duplicates within same crawl
             models.UniqueConstraint(fields=["url", "crawl"], name="unique_url_per_crawl"),
             # Global timestamp uniqueness for 1:1 symlink mapping
@@ -1619,7 +1639,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         # A queued row is already durable. Rewriting modified_at here would
         # turn every failed filesystem attempt into a fresh deletion request.
         if self.status != self.DELETING_STATE:
-            type(self).objects.using(using).filter(pk=self.pk).request_delete()
+            type(self).objects.get_queryset().using(using).filter(pk=self.pk).request_delete()
             self.status = self.DELETING_STATE
         from archivebox.machine.models import Process
 
@@ -1651,7 +1671,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
 
         # Finish the bounded read before touching files: even an open SELECT
         # cursor can hold a SQLite read lock for the duration of slow cleanup.
-        queryset = cls.objects.filter(status=cls.DELETING_STATE).select_related("crawl__created_by").order_by("pk")
+        queryset = cls.objects.get_queryset().filter(status=cls.DELETING_STATE).select_related("crawl__created_by").order_by("pk")
         if requested_after is not None:
             queryset = queryset.filter(modified_at__gt=requested_after)
         queryset = queryset.exclude(crawl_id__in=owned_crawl_ids())
@@ -2058,6 +2078,9 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
 
         if config is None:
             config = get_config()
+        elif isinstance(config, Mapping) and not hasattr(config, "USES_SUBDOMAIN_ROUTING"):
+            config = get_config(overrides=config)
+        config = cast("ArchiveBoxBaseConfig", config)
         host = parsed.hostname.lower().strip(".")
         port = str(parsed.port) if parsed.port else None
         protected_subdomains = {"admin", "web", "api"}
@@ -2164,7 +2187,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
                 self.folder_id = Folder.destination(self.folder_id)
             validate_url_field = self._state.adding or update_fields is None or "url" in update_fields
             # Status and metadata updates must not trigger DNS lookups.
-            if validate_url_field or "config" in update_fields:
+            if validate_url_field or (update_fields is not None and "config" in update_fields):
                 if self.ensure_permissions_config() and update_fields is not None:
                     kwargs["update_fields"] = tuple(dict.fromkeys([*update_fields, "config"]))
 
@@ -2202,7 +2225,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
                         tag_names = self.crawl.current_tag_names(for_update=True)
                     if tag_names:
                         self.save_tags(tag_names)
-            self.__dict__.pop("_imported_tag_names", None)
+            vars(self).pop("_imported_tag_names", None)
 
     # =========================================================================
     # Filesystem Migration Methods
@@ -2384,7 +2407,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         hydrated = 0
         # Files may live on slow remote storage: finish the bounded read before
         # inspecting outputs or writing their metadata back to the database.
-        for result in self.archiveresult_set.filter(output_files={}).order_by("pk").paged_iterator():
+        for result in cast(ArchiveResultQuerySet, self.archiveresult_set.filter(output_files={}).order_by("pk")).paged_iterator():
             hydrated += int(result.update_output_metadata_from_filesystem(snapshot_dir=snapshot_dir))
         return hydrated
 
@@ -3580,7 +3603,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
     @admin.display(description="Tags")
     def tags_str(self) -> str | None:
         if "_tags_str_cached" in self.__dict__:
-            return self.__dict__["_tags_str_cached"]
+            return self._tags_str_cached
         return ",".join(sorted(tag.name for tag in self.tags.all()))
 
     def plugin_output_path(self, plugin: str, archive_results=None) -> str | None:
@@ -3723,7 +3746,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
                                 item["href"],
                                 str(item["existing"]),
                                 item["plugin"],
-                                display_plugin_name(item["plugin"]),
+                                display_plugin_name(str(item["plugin"])),
                                 item["plugin"],
                                 index,
                                 row,
@@ -3857,7 +3880,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             schedule_id = (
                 self.crawl.schedule_id if self.depth == 0 and not parse_delete_after(self.get_delete_after_config_value()) else None
             )
-            alias = self._state.db
+            alias = self._state.db or "default"
             db = connections[alias]
             scoped = (
                 Snapshot.objects.using(alias)
@@ -4240,17 +4263,16 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         records retain comma-separated tags, with redacted config and notes
         unless only metadata was selected.
         """
-        if isinstance(source, Mapping):
-            value_at = source.__getitem__
-        else:
 
-            def value_at(path):
-                value = source
-                for part in path.split("__"):
-                    if value is None:
-                        return None
-                    value = getattr(value, part)
-                return value
+        def value_at(path: str) -> Any:
+            if isinstance(source, Mapping):
+                return source[path]
+            value = source
+            for part in path.split("__"):
+                if value is None:
+                    return None
+                value = getattr(value, part)
+            return value
 
         record = {name: value_at(path) for name, path in cls.SERIALIZED_FIELDS.items()}
         for key in ("id", "crawl_id", "folder_id", "persona_id"):
@@ -4646,7 +4668,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
     @cached_property
     def num_outputs(self) -> int:
         if "num_outputs_cached" in self.__dict__:
-            return int(self.__dict__["num_outputs_cached"] or 0)
+            return int(self.num_outputs_cached or 0)
 
         prefetched_cache = self.__dict__.get("_prefetched_objects_cache", {})
         if "archiveresult_set" in prefetched_cache:
@@ -4657,7 +4679,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
     @cached_property
     def num_failures(self) -> int:
         if "num_failures_cached" in self.__dict__:
-            return int(self.__dict__["num_failures_cached"] or 0)
+            return int(self.num_failures_cached or 0)
 
         prefetched_cache = self.__dict__.get("_prefetched_objects_cache", {})
         if "archiveresult_set" in prefetched_cache:
@@ -4721,10 +4743,10 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             lower = (path or "").lower()
             return lower.endswith(text_exts)
 
-        if filesystem_index is not None and not filesystem_index:
+        if snap_dir is not None and filesystem_index is not None and not filesystem_index:
             filesystem_index.update(ArchiveResult._scan_output_file_map(snap_dir))
         hashes_index = filesystem_index if filesystem_index is not None else (self.hashes_index if include_filesystem_fallback else {})
-        if include_filesystem_fallback and not hashes_index and filesystem_index is None:
+        if snap_dir is not None and not hashes_index and filesystem_index is None:
             hashes_index = ArchiveResult._scan_output_file_map(snap_dir)
         results = archive_results if archive_results is not None else self.archiveresult_set.all().order_by("start_ts")
         for result in results:
@@ -4761,7 +4783,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             )
             seen.add(result.plugin)
 
-        if hashes_index:
+        if hashes_index and snap_dir is not None:
             grouped_hash_outputs: dict[str, dict[str, dict[str, Any]]] = {}
             ignored_roots = {"index.html", "index.json", "index.jsonl", "favicon.ico", "warc", "hashes"}
             for rel_path, meta in hashes_index.items():
@@ -4949,14 +4971,14 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
                     if path := result.output_file_path(key):
                         output_files[path] = {**metadata, "plugin": result.plugin}
         tags = list(self.tags.all())
-        self.__dict__["_admin_archiveresults"] = archive_results
-        self.__dict__["_tags_str_cached"] = ",".join(sorted(tag.name for tag in tags))
-        self.__dict__["num_outputs_cached"] = sum(result.status == ArchiveResult.StatusChoices.SUCCEEDED for result in archive_results)
-        self.__dict__["num_failures_cached"] = sum(result.status == ArchiveResult.StatusChoices.FAILED for result in archive_results)
+        self._admin_archiveresults = archive_results
+        self._tags_str_cached = ",".join(sorted(tag.name for tag in tags))
+        self.num_outputs_cached = sum(result.status == ArchiveResult.StatusChoices.SUCCEEDED for result in archive_results)
+        self.num_failures_cached = sum(result.status == ArchiveResult.StatusChoices.FAILED for result in archive_results)
         # WHY: the same Snapshot can render again after a hook finishes. Refresh
         # the cached properties as well as their precomputed count inputs.
-        self.__dict__.pop("num_outputs", None)
-        self.__dict__.pop("num_failures", None)
+        vars(self).pop("num_outputs", None)
+        vars(self).pop("num_failures", None)
 
         # Static exports must reflect files that still exist even when the
         # saved hash manifest is incomplete or stale.
@@ -5249,7 +5271,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         loose_items: list[dict[str, object]] = []
         hashes_index = self.hashes_index if hashes_index is None else hashes_index
         if hashes_index:
-            grouped: dict[str, dict[str, object]] = {}
+            grouped: dict[str, dict[str, Any]] = {}
             for rel_path, meta in hashes_index.items():
                 parts = Path(rel_path).parts
                 if not parts:
@@ -5508,6 +5530,8 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
     notes = models.TextField(blank=True, null=False, default="")
     # output_dir is computed via @property from snapshot.output_dir / plugin
 
+    _replay_primary_files: str
+    _render_embed_path: str | None
     snapshot_id: uuid.UUID
     process_id: uuid.UUID | None
 
@@ -5519,12 +5543,12 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
         app_label = "core"
         verbose_name = "Archive Result"
         verbose_name_plural = "Archive Results"
-        indexes: ClassVar[list[models.Index]] = [
+        indexes = [
             models.Index(fields=["snapshot", "status"], name="archiveresult_snap_status_idx"),
             models.Index(fields=["status", "snapshot"], name="archiveresult_status_snap_idx"),
             models.Index(fields=["-start_ts", "-id"], name="archiveresult_start_idx"),
         ]
-        constraints: ClassVar[list[models.BaseConstraint]] = [
+        constraints = [
             models.UniqueConstraint(fields=["snapshot", "plugin", "hook_name"], name="unique_archiveresult_per_snapshot_hook"),
         ]
 

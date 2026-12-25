@@ -64,7 +64,7 @@ def test_rescan_preserves_legacy_snapshot_and_result_identities(initialized_arch
         result = run_archivebox_cmd(["update", "--rescan", "--migrate-only", "--storage", "backfill"], env=env, check=True)
         assert "Storage backfill completed for 1 snapshots" in result.stdout
         with use_archivebox_db(initialized_archive):
-            snapshot.refresh_from_db()
+            snapshot = Snapshot.objects.get(pk=snapshot_id)
             assert snapshot.fs_version == Snapshot._fs_current_version()
             prefix = snapshot.output_dir.relative_to(initialized_archive / "archive").as_posix()
             paths = list(File.objects.filter(snapshot=snapshot).values_list("path", flat=True))

@@ -10,12 +10,13 @@ import time
 from itertools import islice
 from contextlib import suppress
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 from collections.abc import Iterable
 from pathlib import Path
 from uuid import UUID
 
 import rich_click as click
+from click.exceptions import Exit
 
 from archivebox.misc.util import enforce_types, docstring
 from archivebox.misc.progress import current_progress, migration_progress, track
@@ -42,7 +43,9 @@ def _build_filtered_snapshots_queryset(
 
     limit = kwargs.pop("limit", None)
     reverse = kwargs.pop("reverse", False)
-    snapshots = build_snapshot_queryset(**kwargs)
+    from archivebox.core.models import SnapshotQuerySet
+
+    snapshots = cast(SnapshotQuerySet, build_snapshot_queryset(**kwargs))
     # Keyset paging reads the explicit ordering to choose range predicates.
     # QuerySet.reverse() only flips SQL generation, skipping later pages.
     order = [kwargs.get("sort") or "-created_at", "-id"]
@@ -137,6 +140,7 @@ def update(
     check_migrations(auto_apply=True)
 
     from archivebox.machine.models import Machine, Process
+    from archivebox.storage.maintenance import update_storage
     from archivebox.core.shutdown_util import foreground_parent_watchdog, foreground_shutdown_signals, raise_if_shutdown_requested
     from archivebox.core.takeover_util import (
         command_owns_foreground_runner,
@@ -166,8 +170,6 @@ def update(
         )
 
     if storage:
-        from archivebox.storage.maintenance import update_storage
-
         combined = migrate_only and storage in ("backfill", "migrate")
         if continuous or jobs or ((rescan or migrate_only) and not combined):
             raise click.UsageError("Run --storage separately or combine --migrate-only with --storage backfill or --storage migrate.")
@@ -410,7 +412,7 @@ def update(
         print("[yellow]Hint: resume this idempotent update with:[/yellow]")
         print(f"    [green]{shlex.join(resume_cmd)}[/green]")
         raise SystemExit(exit_code)
-    except (click.ClickException, click.exceptions.Exit) as err:
+    except (click.ClickException, Exit) as err:
         exit_code = err.exit_code
         raise
     except ValueError:
@@ -629,7 +631,7 @@ def process_all_db_snapshots(
     stats = {"processed": 0, "queued": 0, "migrated": 0, "deferred": 0}
     # Bound the legacy pattern by the version index so patch releases like
     # 0.7.2 are included without testing every current row against a regex.
-    queryset = Snapshot.objects.filter(
+    queryset = Snapshot.objects.get_queryset().filter(
         Q(fs_version__in=Snapshot._FS_VERSION_MIGRATION_PATHS) | Q(fs_version__lt="0.8.", fs_version__regex=Snapshot._FS_TIMESTAMP_VERSION),
     )
     if resume:
@@ -778,7 +780,7 @@ def process_filtered_snapshots(
 
             stats["queued"] += updated if queue_for_archiving else 0
         except KeyboardInterrupt as err:
-            err.archivebox_resume = snapshot.timestamp
+            err.__dict__["archivebox_resume"] = snapshot.timestamp
             raise
         except DatabaseError:
             # A damaged database is not a per-snapshot repair failure.

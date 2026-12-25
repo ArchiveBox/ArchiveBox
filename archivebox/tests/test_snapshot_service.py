@@ -1,6 +1,8 @@
 import json
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from datetime import datetime
+from typing import Any, TypedDict
 
 import pytest
 from django.db import close_old_connections
@@ -17,7 +19,20 @@ from .conftest import (
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
-def _snapshot_state(cwd: Path, url: str) -> dict[str, object]:
+class SnapshotState(TypedDict):
+    id: str
+    crawl_id: str
+    status: str
+    retry_at: datetime | None
+    downloaded_at: datetime | None
+    output_size: int
+    snapshot_dir: Path
+    crawl_dir: Path
+    crawl_link: Path
+    results: list[dict[str, Any]]
+
+
+def _snapshot_state(cwd: Path, url: str) -> SnapshotState:
     with use_archivebox_db(cwd):
         snapshot = Snapshot.objects.select_related("crawl", "crawl__created_by").get(url=url)
         snapshot_dir = Path(snapshot.output_dir)

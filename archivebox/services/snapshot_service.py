@@ -228,7 +228,10 @@ class SnapshotService(BaseService):
         # cancellation must be observable between claiming and launching.
         self.bus.on(SnapshotEvent, self.prepare)
         for event in HookSnapshotService.LISTENS_TO:
-            self.bus.on(event, self.abort if event is CrawlAbortEvent else self.route)
+            if event is CrawlAbortEvent:
+                self.bus.on(CrawlAbortEvent, self.abort)
+            else:
+                self.bus.on(event, self.route)
         # Keep publication after producer cleanup, inside the same serial
         # failure boundary and before abx-dl emits the terminal event.
         self.bus.on(SnapshotCleanupEvent, self.on_SnapshotCleanupEvent)
