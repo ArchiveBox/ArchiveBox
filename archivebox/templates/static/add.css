@@ -556,6 +556,9 @@
 #refresh-personas { background: none; color: var(--abx-accent); border: 0; font-size: 13px; padding: 4px; }
 
 
+.permissions-field [data-share-add] { display: flex; align-items: center; gap: 8px; }
+.permissions-field [data-share-add]:is(:hover, [aria-expanded=true]) { border-color: var(--abx-accent); }
+
 .tags-persona-row {
   display: grid;
   grid-template-columns: 2fr 1fr;
@@ -574,14 +577,14 @@
 .persona-field label small { font-weight: 400; color: var(--abx-muted); }
 .folder-field .record-picker { width: 100%; }
 /* WebKit's native picker ignores the shared control height. */
-:is(.tags-persona-row, .persona-field) select {
+:is(.tags-persona-row, .persona-field) :is(select, [data-share-add]) {
   appearance: none;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='m6 9 6 6 6-6' stroke='%23667085' fill='none' stroke-width='1.8'/%3E%3C/svg%3E");
   background-position: right 9px center;
   background-size: 16px;
   background-repeat: no-repeat;
 }
-:is(.tags-persona-row, .persona-field) select, .tag-editor-container, #id_notes, #id_schedule {
+:is(.tags-persona-row, .persona-field) :is(select, [data-share-add]), .tag-editor-container, #id_notes, #id_schedule {
   min-width: 0;
   width: 100%;
   border: 1px solid var(--abx-line);
@@ -592,12 +595,12 @@
   padding: 5px 9px;
   min-height: 38px;
 }
-:is(.tags-persona-row, .persona-field) select:focus, .tag-editor-container:focus-within, #id_url:focus, #id_notes:focus, #id_schedule:focus {
+:is(.tags-persona-row, .persona-field) :is(select, [data-share-add]):focus, .tag-editor-container:focus-within, #id_url:focus, #id_notes:focus, #id_schedule:focus {
   outline: none;
   border-color: var(--abx-accent);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--abx-accent) 12%, transparent);
 }
-:is(.tags-persona-row, .persona-field) select { padding-right: 30px; }
+:is(.tags-persona-row, .persona-field) :is(select, [data-share-add]) { padding-right: 30px; }
 .persona-field select { width: min(250px, 32%); }
 .tag-editor-container {
   display: flex;
@@ -944,7 +947,7 @@
   .detected-urls-panel { grid-area: auto; height: 240px; margin-top: 10px; }
   .url-upload-controls { padding: 4px 6px; font-size: 11px; }
   .tags-persona-row { gap: 10px; margin: 12px 0 18px; }
-  :is(.tags-persona-row, .persona-field) select, .tag-editor-container, .url-upload-controls button, .preset-btn, .persona-import-btn, .extension-link { min-height: 44px; }
+  :is(.tags-persona-row, .persona-field) :is(select, [data-share-add]), .tag-editor-container, .url-upload-controls button, .preset-btn, .persona-import-btn, .extension-link { min-height: 44px; }
   .crawl-options > summary { flex-wrap: wrap; position: relative; min-height: 44px; padding: 7px 24px 7px 2px; gap: 1px 8px; }
   .crawl-options > summary::after { position: absolute; right: 4px; top: calc(50% - 4px); }
   .crawl-summary:not(:empty) { flex: 1 0 100%; max-width: 100%; padding-left: 25px; white-space: normal; overflow-wrap: anywhere; }

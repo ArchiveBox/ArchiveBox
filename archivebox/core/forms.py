@@ -349,7 +349,7 @@ class AddLinkForm(PluginConfigFormMixin, forms.Form):
     )
     config = forms.JSONField(
         label="Custom config overrides",
-        widget=KeyValueWidget(excluded_keys=host_config_keys() | {"URL_ALLOWLIST", "URL_DENYLIST", "ONLY_NEW"}),
+        widget=KeyValueWidget(excluded_keys=host_config_keys() | {"URL_ALLOWLIST", "URL_DENYLIST", "ONLY_NEW", "PERMISSIONS"}),
         initial=dict,
         required=False,
     )

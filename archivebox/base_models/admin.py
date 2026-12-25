@@ -388,7 +388,7 @@ class BaseModelAdmin(DjangoObjectActions, admin.ModelAdmin):
         **kwargs: object,
     ):
         form = super().get_form(request, obj, change=change, **kwargs)
-        if change and self.opts.model_name in {"snapshot", "crawl", "persona"} and "config" in form.base_fields:
+        if self.opts.model_name in {"snapshot", "crawl", "persona"} and "config" in form.base_fields:
             # The raw editor must not offer a second visibility control.
             form.base_fields["config"].widget.excluded_keys |= {"PERMISSIONS"}
         if getattr(form, "include_core_settings", False):

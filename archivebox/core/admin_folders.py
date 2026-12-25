@@ -538,6 +538,11 @@ class FolderAdmin(PermissionsAdminMixin):
             result["folder_next"] = page["sidebar_next"]
         return JsonResponse(result)
 
+    def formfield_for_choice_field(self, db_field, request, **kwargs):
+        if db_field.name == "permissions":
+            kwargs["widget"] = forms.HiddenInput
+        return super().formfield_for_choice_field(db_field, request, **kwargs)
+
     def formfield_for_foreignkey(self, db_field, request, **kwargs):
         if db_field.name == "parent":
             folder_id = request.resolver_match.kwargs.get("object_id")

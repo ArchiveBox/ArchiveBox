@@ -327,6 +327,7 @@ def test_crawl_actions_prefill_selected_snapshots(live_server, browser_runtime, 
                 expect(page.locator('#add-form [name="url_filters_same_domain_only"]')).to_be_checked()
                 expect(page.locator('#add-form [name="url_filters_subpaths_only"]')).not_to_be_checked()
                 expect(page.locator('#add-form [name="permissions"]')).to_have_value("private")
+                expect(page.locator("#add-form [data-share-add]")).to_contain_text("Private")
                 expect(page.locator('#add-form [name="crawl_timeout"]')).to_have_value("3600")
                 expect(page.locator("#id_crawl_timeout")).to_have_value("1")
                 expect(page.locator("#id_crawl_timeout").locator("..").locator("select")).to_have_value("h")

@@ -458,10 +458,11 @@
             timeoutInput.value = timeoutValue || '0';
             timeoutInput.dispatchEvent(new Event('input', {bubbles: true}));
         }
-        const permissionsSelect = document.querySelector('select[name="permissions"]');
+        const permissionsField = form.elements.namedItem('permissions');
         const permissionsValue = effectiveConfig.PERMISSIONS;
-        if (permissionsSelect && permissionsValue) {
-            permissionsSelect.value = permissionsValue;
+        if (permissionsField && permissionsValue) {
+            permissionsField.value = permissionsValue;
+            permissionsField.dispatchEvent(new Event('input', {bubbles: true}));
         }
         const onlyNewInput = document.querySelector('input[name="url_filters_only_new"]');
         const onlyNewValue = effectiveConfig.ONLY_NEW;
@@ -473,6 +474,7 @@
         const overrides = {...config};
         const pluginValues = {...effectiveConfig};
         delete overrides.ONLY_NEW;
+        delete overrides.PERMISSIONS;
         for (const name of Object.keys(ruleSummaries)) {
             const input = form.elements[name];
             const key = input.dataset.configKey;

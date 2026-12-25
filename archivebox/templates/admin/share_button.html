@@ -1,0 +1,11 @@
+{% load core_tags %}
+{% change_form_share as share %}
+{% if share %}
+  <button type="button" class="ab-btn" data-change-share="{{ share.mode }}" {% if share.field %}data-share-field="{{ share.field }}"{% endif %} data-share-name="{{ share.name }}"
+          data-permissions-url="{{ share.url }}" data-share-filter="{{ share.filter }}" data-current-permissions="{{ share.visibility }}"
+          aria-haspopup="dialog" aria-expanded="false" title="Share"{% if share.adding %} id="{{ share.field }}_share" data-share-add aria-label="Share: {{ share.label }}"{% endif %}{% if result_detail %} aria-label="Share snapshot"{% endif %}>
+    {% if share.field or share.visibility %}<span class="snapshot-permissions-icon">{% if share.visibility %}{{ share.visibility|permission_icon }}{% else %}{% include "admin/action_icon.html" with action="permissions" %}{% endif %}</span>{% else %}{% include "admin/action_icon.html" with action="link" %}{% endif %}
+    {% if share.adding %}<span data-share-label>{{ share.label }}</span>{% else %}Share{% endif %}
+  </button>
+  <template data-change-share-menu>{% include "admin/share.html" with sidebar_share=True choices=share.choices %}</template>
+{% endif %}

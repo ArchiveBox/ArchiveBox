@@ -725,7 +725,8 @@ class SnapshotAdminForm(forms.ModelForm):
     permissions_config = forms.ChoiceField(
         label="Permissions",
         choices=PERMISSIONS_CHOICES,
-        required=True,
+        widget=forms.HiddenInput,
+        required=False,
     )
 
     class Meta:
@@ -760,7 +761,8 @@ class SnapshotAdminForm(forms.ModelForm):
 
     def save(self, commit=True):
         instance = super().save(commit=False)
-        if "permissions_config" in self.cleaned_data:
+        # An untouched Add Snapshot form inherits from the selected crawl.
+        if self.cleaned_data.get("permissions_config"):
             instance.config = {**(instance.config or {}), "PERMISSIONS": self.cleaned_data["permissions_config"]}
 
         # Handle tags_editor field

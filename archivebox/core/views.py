@@ -2744,7 +2744,6 @@ class AddView(UserPassesTestMixin, FormView):
             plugin_config = {}
         custom_config = self._get_custom_config_overrides(form)
         custom_config.pop("DEFAULT_PERSONA", None)
-        custom_config.pop("PERMISSIONS", None)
         if persona:
             persona.ensure_dirs()
 
@@ -2762,11 +2761,10 @@ class AddView(UserPassesTestMixin, FormView):
             config["DELETE_AFTER"] = delete_after
         if timeout is not None and int(timeout) != int(effective_config.TIMEOUT):
             config["TIMEOUT"] = int(timeout)
-        if permissions:
-            config["PERMISSIONS"] = permissions
-
         config.update(plugin_config)
         config.update(custom_config)
+        # The visible choice wins over defaults copied from a persona or preset.
+        config["PERMISSIONS"] = permissions
         # Native multiline filter fields remain authoritative over their
         # single-line copies in the generic config editor.
         if can_override_crawl_config:

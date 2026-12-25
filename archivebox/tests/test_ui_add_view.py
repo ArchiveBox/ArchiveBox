@@ -895,7 +895,8 @@ def test_add_view_selected_persona_wins_over_stale_config_override(client, admin
             "url": "https://example.com/private",
             "url_filters_only_new": "1",
             "persona": "Private",
-            "config": '{"DEFAULT_PERSONA": "Default"}',
+            "permissions": "unlisted",
+            "config": '{"DEFAULT_PERSONA": "Default", "PERMISSIONS": "public"}',
         },
         HTTP_HOST=ADMIN_HOST,
     )
@@ -911,6 +912,7 @@ def test_add_view_selected_persona_wins_over_stale_config_override(client, admin
     snapshot_ids = runner.load_run_state()
     snapshot = crawl.snapshot_set.get(id=snapshot_ids[0], url="https://example.com/private")
     runtime_config = async_to_sync(runner.load_snapshot_payload)(str(snapshot.id))["config"]
+    assert crawl.permissions == snapshot.permissions == "unlisted"
     assert runtime_config["ACTIVE_PERSONA"] == "Private"
     # Hooks receive a crawl-local copy. Check both its owner and the actual
     # contents so a fallback to Default cannot pass by using the right name.

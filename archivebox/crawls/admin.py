@@ -29,6 +29,7 @@ from archivebox.core.admin_permissions import PermissionsAdminMixin, ScopedAdmin
 from archivebox.base_models.admin import BaseModelAdmin, ConfigEditorMixin, related_preview, restore_masked_config_values
 from archivebox.core.models import ArchiveResult, Folder, FolderQuerySet, Snapshot
 from archivebox.core.permissions import (
+    PERMISSIONS_CHOICES,
     PERMISSIONS_META,
     PERMISSIONS_PRIVATE,
     PERMISSIONS_VALUES,
@@ -459,6 +460,7 @@ def render_snapshots_list(snapshots_qs, request=None, crawl=None, page_size=50, 
 
 
 class CrawlAdminForm(PluginConfigFormMixin, forms.ModelForm):
+    permissions_config = forms.ChoiceField(choices=PERMISSIONS_CHOICES, widget=forms.HiddenInput, required=False)
     include_core_settings = True
     settings_scopes = {"crawl_frozen"}
     plugin_group_specs = (*PLUGIN_GROUPS, ("importers", "importers_plugins", "Importers"))
@@ -472,8 +474,7 @@ class CrawlAdminForm(PluginConfigFormMixin, forms.ModelForm):
             key: prop
             for key, prop in core["properties"].items()
             if ArchiveBoxConfig.scope_for_key(key) in (self.settings_scopes or ())
-            and key not in {"URL_ALLOWLIST", "URL_DENYLIST", "ONLY_NEW"}
-            and (key != "PERMISSIONS" or self.instance._state.adding)
+            and key not in {"URL_ALLOWLIST", "URL_DENYLIST", "ONLY_NEW", "PERMISSIONS"}
         }
         return schemas
 
@@ -546,6 +547,10 @@ class CrawlAdminForm(PluginConfigFormMixin, forms.ModelForm):
         super().__init__(*args, **kwargs)
         # ModelForm validation mutates the instance before redisplaying errors.
         self._plugin_grid_crawl = copy(self.instance)
+        if self.instance._state.adding:
+            self.fields["permissions_config"].initial = get_config(crawl=self.instance).PERMISSIONS
+        else:
+            self.fields.pop("permissions_config", None)
         if "folder" in self.fields:
             folder = cast(forms.ModelChoiceField, self.fields["folder"])
             folder.queryset = cast(FolderQuerySet, Folder.objects.all()).destinations()
@@ -707,6 +712,8 @@ class CrawlAdminForm(PluginConfigFormMixin, forms.ModelForm):
     def save(self, commit=True):
         instance = super().save(commit=False)
         instance.tags_str = self.cleaned_data.get("tags_editor", "")
+        if visibility := self.cleaned_data.get("permissions_config"):
+            instance.config = {**(instance.config or {}), "PERMISSIONS": visibility}
         if f"{self.add_prefix('url_filters')}_allowlist" in self.data or f"{self.add_prefix('url_filters')}_denylist" in self.data:
             url_filters = self.cleaned_data.get("url_filters") or {}
             # Frozen defaults can match today's inherited values. Only release
@@ -806,7 +813,7 @@ class CrawlAdmin(PermissionsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
             {
                 "fields": (
                     ("label", "status", "retry_at"),
-                    ("max_depth", "folder", "schedule", "created_by"),
+                    ("max_depth", "folder", "schedule", "created_by", "permissions_config"),
                     ("notes", "tags_editor"),
                 ),
                 "classes": ("card", "wide", "crawl-admin-overview"),

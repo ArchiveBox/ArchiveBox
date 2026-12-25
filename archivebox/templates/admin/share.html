@@ -6,11 +6,12 @@
           {% for value, label, icon in choices %}
             <button type="button" class="snapshot-permissions-menu-item" data-permissions="{{ value }}" role="menuitemradio" aria-checked="false">
               {{ icon }}<span>{{ label }}</span>
-              <small>{% if value == "public" %}Show in public index{% elif value == "unlisted" %}Anyone with the link{% else %}Only the users below{% endif %}</small>
+              <small>{% if value == "public" %}Show in public index{% elif value == "unlisted" %}Anyone with the link{% elif share.adding %}Owner only{% else %}Only the users below{% endif %}</small>
               <svg class="share-radio" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="8"/><circle cx="10" cy="10" r="4.5"/></svg>
             </button>
           {% endfor %}
         </span>
+        {% if not share.adding %}
         <span data-share-people></span>
         {% if request.archivebox_config.EMAIL_HOST %}
           <span class="abx-share-email" hidden>
@@ -28,6 +29,7 @@
           {% if sidebar_share or cl.opts.model_name != "snapshot" %}
             <a class="share-edit-snapshots"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5 4 4M4 20l4-1L21 6a2.8 2.8 0 0 0-4-4L4 15z"/></svg>Edit individual snapshot permissions</a>
           {% endif %}
+        {% endif %}
         {% endif %}
         {% if sidebar_share %}</span>{% endif %}
       </span>

@@ -3333,3 +3333,65 @@ def test_change_form_sharing(configured_snapshot_admin, browser_runtime, admin_u
         assert record.permissions == "private"
     persona.refresh_from_db()
     assert persona.config["PERMISSIONS"] == "unlisted"
+
+
+@pytest.mark.django_db(transaction=True)
+def test_add_form_sharing(configured_snapshot_admin, browser_runtime, admin_user):
+    from playwright.sync_api import expect, sync_playwright
+    from archivebox.crawls.models import Crawl
+    from archivebox.core.models import Folder
+    from archivebox.personas.models import Persona
+
+    origin = configured_snapshot_admin.url
+    url = "https://www.loc.gov/collections/"
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
+        page = browser.new_page(viewport={"width": 390, "height": 844})
+        page.goto(origin + "/admin/login/")
+        page.locator("#id_username").fill(admin_user.username)
+        page.locator("#id_password").fill("testpassword")
+        page.locator('input[type="submit"]').click()
+        for route, choices in [
+            ("admin:core_snapshot_add", 3),
+            ("admin:core_folder_add", 2),
+            ("admin:personas_persona_add", 3),
+            ("admin:crawls_crawl_add", 3),
+            ("add", 3),
+        ]:
+            page.goto(origin + reverse(route))
+            if route == "admin:core_snapshot_add":
+                expect(page).to_have_url(origin + reverse("add"))
+                continue
+            if route in ("admin:core_folder_add", "admin:personas_persona_add"):
+                page.locator("#id_name").fill("Research")
+            elif route == "admin:crawls_crawl_add":
+                page.locator("#id_urls").fill("https://www.archives.gov/")
+            else:
+                page.locator('#add-form [name="url"]').fill(url)
+            expect(
+                page.locator("select[name=permissions],select[name=permissions_config],select[data-config-key=PERMISSIONS]"),
+            ).to_have_count(0)
+            toggle = page.locator("[data-change-share]")
+            toggle.click()
+            dialog = page.get_by_role("dialog", name="Share")
+            expect(dialog.get_by_role("menuitemradio")).to_have_count(choices)
+            expect(dialog.get_by_label("Share URL")).not_to_be_visible()
+            expect(dialog.get_by_label("Add person")).not_to_be_visible()
+            dialog.get_by_role("menuitemradio", name="Private").click()
+            expect(toggle).to_contain_text("Private")
+            toggle.click()
+            expect(dialog.get_by_role("menuitemradio", name="Private")).to_be_checked()
+            page.keyboard.press("Escape")
+            if route != "add":
+                page.locator('.archivebox-toolbar button[name="_save"]').click()
+                expect(page.locator(".messagelist")).to_contain_text("successfully")
+        page.locator("#submit").click()
+        page.wait_for_url(lambda value: "/add/" not in value)
+        browser.close()
+    assert Folder.objects.get(name="Research").permissions == "private"
+    assert Persona.objects.get(name="Research").permissions == "private"
+    assert Crawl.objects.get(urls="https://www.archives.gov/").permissions == "private"
+    saved = Crawl.objects.get(urls=url)
+    assert saved.permissions == "private"
+    [snapshot] = saved.create_snapshots_from_urls()
+    assert saved.snapshot_set.get(pk=snapshot.pk, url=url).permissions == saved.permissions

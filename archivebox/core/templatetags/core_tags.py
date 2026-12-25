@@ -57,8 +57,31 @@ def change_form_share(context):
     from django.urls import reverse
     from archivebox.core.permissions import PERMISSIONS_CHOICES, PERMISSIONS_META, normalize_permissions
 
-    obj = context["original"]
+    obj = context.get("original")
     request = context["request"]
+    if obj is None:
+        # Add and the Django admin forms submit visibility with the record.
+        # There is no share URL or recipient list until the first save.
+        adminform = context.get("adminform")
+        form = adminform.form if adminform else context["form"]
+        model = context["opts"].model_name if adminform else "crawl"
+        if model not in {"crawl", "snapshot", "persona", "folder"}:
+            return None
+        key = "permissions_config" if "permissions_config" in form.fields else "permissions"
+        if key not in form.fields:
+            return None
+        field = form[key]
+        choices = adminform.model_admin.permission_choices if model == "folder" else PERMISSIONS_CHOICES
+        value = normalize_permissions(field.value()) if field.value() else ""
+        return {
+            "mode": "persona" if model == "persona" else model + "s",
+            "field": field.auto_id,
+            "name": f"New {model}",
+            "adding": True,
+            "visibility": value,
+            "label": dict(choices).get(value, "Crawl default"),
+            "choices": [(key, label, PERMISSIONS_META[key][0]) for key, label in choices],
+        }
     admin = context["adminform"].model_admin
     can_change = context["has_change_permission"]
     # Results inherit access from the snapshot. Use the snapshot admin's
@@ -105,6 +128,7 @@ def change_form_share(context):
         "filter": reverse("admin:core_snapshot_changelist", query={scope: obj.pk}),
     }
     if model == "persona" and can_change:
+        share["field"] = context["adminform"].form["permissions"].auto_id
         share["visibility"] = normalize_permissions(context["adminform"].form["permissions"].value())
         share["choices"] = [(value, label, PERMISSIONS_META[value][0]) for value, label in PERMISSIONS_CHOICES]
     return share
