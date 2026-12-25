@@ -56,7 +56,7 @@
         {% snapshot_viewer_results cl %}
       {% else %}{% partial changelist_results %}{% endif %}
       </form>
-      {% if cl.opts.model_name == "snapshot" and not embedded_changelist %}
+      {% if cl.opts.model_name == "snapshot" %}
         <script>window.archiveboxLibraryLayout?.initializeTags(document.getElementById('changelist-form'));</script>
       {% endif %}
     </div>

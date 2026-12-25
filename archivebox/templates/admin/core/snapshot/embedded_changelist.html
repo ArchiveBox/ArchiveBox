@@ -3,6 +3,9 @@
 <link rel="stylesheet" href="{% static 'library/folders.css' %}">
 <script src="{% static 'admin/jsi18n.js' %}"></script>
 {{ media }}
+{# The host form skips the snapshot list's head. Load layout before the panel fits its tags. #}
+<script src="{% static 'library/layout.js' %}"></script>
+<script src="{% static 'admin-snapshot-previews.js' %}" defer></script>
 <script src="{% static 'library/folders.js' %}" defer></script>
 <div class="snapshot-changelist-widget model-snapshot change-list embedded-change-list">
   <div class="snapshot-changelist-toolbar">
@@ -10,5 +13,7 @@
     <a href="{{ snapshot_changelist_url }}">{% translate "Open full list" %}</a>
     {% include "core/snapshot_export_links.html" with export_urls=list_export_urls export_caption=True export_hide_import=True %}
   </div>
-  {% include "admin/change_list_panel.html" %}
+  <div class="snapshot-library sidebar-hidden">
+    {% include "admin/change_list_panel.html" %}
+  </div>
 </div>

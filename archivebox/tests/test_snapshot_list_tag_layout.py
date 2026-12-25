@@ -330,6 +330,59 @@ def check_snapshot_list_tag_layout(browser, origin, admin_user, few_tag):
 
 
 @pytest.mark.usefixtures("configured_single_domain_admin")
+def test_crawl_snapshot_list_loads_previews_and_collapses_tags(browser_runtime, live_server, admin_user, crawl):
+    from pathlib import Path
+
+    from django.urls import reverse
+    from archivebox.core.models import ArchiveResult, Snapshot
+
+    create_snapshot_tag_layout_rows(crawl)
+    snapshot = Snapshot.objects.get(crawl=crawl, title="Column sizing Crowded")
+    png = (Path(__file__).parent / "fixtures/bablosoft-lazy-image/work-1.png").read_bytes()
+    output = snapshot.output_dir / "screenshot/screenshot.png"
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_bytes(png)
+    ArchiveResult.objects.create(
+        snapshot=snapshot,
+        plugin="screenshot",
+        status="succeeded",
+        output_size=len(png),
+        output_files={"screenshot.png": {"size": len(png), "mimetype": "image/png"}},
+    )
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
+        page = browser.new_page(viewport={"width": 1920, "height": 1000})
+        route = reverse("admin:crawls_crawl_change", args=[crawl.pk])
+        page.goto(f"{live_server.url}/admin/login/?next={route}")
+        page.locator("#id_username").fill(admin_user.username)
+        page.locator("#id_password").fill("testpassword")
+        page.get_by_role("button", name="Log in").click()
+        # The crawl's expanded Live Progress panel covers the rows on phones.
+        progress = page.locator("#progress-collapse")
+        if progress.get_attribute("aria-expanded") == "true":
+            progress.click()
+        row = page.locator(".snapshot-changelist-widget #result_list tbody tr").filter(has_text=snapshot.title)
+        image = row.locator("img.screenshot-thumbnail")
+        expect(image).to_be_visible()
+        assert image.evaluate("img => img.naturalWidth") > 0
+        toggle = row.get_by_role("button", name="Show all 18 tags")
+        for width in (1920, 390):
+            page.set_viewport_size({"width": width, "height": 1000})
+            expect(toggle).to_be_visible()
+            if width == 390:
+                expect(toggle).to_have_text("+16")
+            shown = row.locator(".tag-pill:visible").count()
+            assert 0 < shown < 18
+            expect(toggle).to_have_text(f"+{18 - shown}")
+            assert row.bounding_box()["height"] < 100
+            toggle.click()
+            expect(row.locator(".tag-pill:visible")).to_have_count(18)
+            row.get_by_role("button", name="Show fewer tags").click()
+            expect(row.locator(".tag-pill:visible")).to_have_count(shown)
+        browser.close()
+
+
+@pytest.mark.usefixtures("configured_single_domain_admin")
 def test_snapshot_list_tag_column_fits_title_budget(browser_runtime, live_server, admin_user, crawl):
     few_tag = create_snapshot_tag_layout_rows(crawl)
     with sync_playwright() as playwright:
