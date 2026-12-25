@@ -832,7 +832,26 @@ body.model-snapshot.change-list .snapshot-library #changelist #changelist-form>.
     #toolbar .changelist-toolbar-row, #changelist-search { min-width: 0; width: 100%; }
     #changelist-search .abx-query-control { height: 32px; min-height: 32px; }
     #changelist-search .abx-query-icon { flex: 0 0 30px !important; padding: 0; }
-    #changelist-search .query { min-width: 0; }
+    /* The phone toolbar has one fixed row. Scroll the editable text as a
+       single line so even a viewer's full domain filter stays reachable. */
+    #changelist #changelist-search .query {
+      min-width: 0;
+      white-space: pre;
+      overflow: auto hidden;
+      scrollbar-width: none;
+      padding-block: 0;
+    }
+    #changelist #changelist-search .query:not(:focus) {
+      overflow: clip;
+      overflow-clip-margin: content-box;
+    }
+    #changelist-search .query:not(:focus) .filter-badge {
+      vertical-align: middle;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    #changelist-search .query:focus .filter-badge { max-inline-size: none; }
+    #changelist-search .abx-query-clear { height: 100%; }
     .snapshot-mobile-mode {
       display: flex !important;
       grid-area: mode;

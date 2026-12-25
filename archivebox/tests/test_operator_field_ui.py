@@ -100,6 +100,15 @@ def test_operator_editor_on_phone(live_server, admin_user, crawl, browser_runtim
         colors = badges.evaluate_all("badges => badges.map(badge => getComputedStyle(badge).backgroundColor)")
         assert colors[0] == colors[2] != colors[1]
 
+        # The Social Media viewer puts a long domain filter in a single
+        # fixed-height row. The entire query must remain editable on phones.
+        domains = "domain:*.x.com,*.twitter.com,*.news.ycombinator.com,*.reddit.com OR plugins:forumdl"
+        field.fill(domains)
+        field.press("Escape")
+        field.press("Tab")
+        expect(hidden).to_have_value(domains)
+        assert field.evaluate("e => e.scrollHeight <= e.clientHeight && e.scrollWidth > e.clientWidth")
+
         field.fill('similar:"radio shows" ')
         field.press("Escape")
         field.press("Tab")
