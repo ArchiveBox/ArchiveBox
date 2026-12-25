@@ -22,7 +22,7 @@ from importlib.util import find_spec
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from ipaddress import IPv6Address
 from pathlib import Path
-from threading import Event, Thread
+from threading import Condition, Event, Thread
 from types import SimpleNamespace
 from typing import IO, Any, Literal, TypedDict, Unpack, cast, overload
 from collections.abc import Callable, Mapping
@@ -693,7 +693,11 @@ def initialized_archive(tmp_path):
 
 
 @pytest.fixture
-def recursive_test_site():
+def recursive_test_site(request):
+    child_paths = ("/about", "/blog", "/contact")
+    concurrent_children = getattr(request, "param", {}).get("concurrent_children", 1)
+    requested: set[str] = set()
+    child_request = Condition()
     pages = {
         "/": """
             <html>
@@ -755,6 +759,15 @@ def recursive_test_site():
 
     class RecursiveHandler(BaseHTTPRequestHandler):
         def do_GET(self):
+            if concurrent_children > 1 and self.path in child_paths:
+                # A tiny localhost response can finish before another admitted
+                # worker even spawns. Hold the first request until a distinct
+                # sibling arrives. A resource-limited runner must still finish
+                # serially and justify its admission decisions in the log.
+                with child_request:
+                    requested.add(self.path)
+                    child_request.notify_all()
+                    child_request.wait_for(lambda: len(requested) >= concurrent_children, timeout=5)
             body = pages.get(self.path)
             if body is None:
                 self.send_response(404)
@@ -781,7 +794,7 @@ def recursive_test_site():
         yield {
             "base_url": base_url,
             "root_url": f"{base_url}/",
-            "child_urls": [f"{base_url}/about", f"{base_url}/blog", f"{base_url}/contact"],
+            "child_urls": [base_url + path for path in child_paths],
             "deep_urls": [f"{base_url}/deep/about", f"{base_url}/deep/blog", f"{base_url}/deep/contact"],
         }
     finally:

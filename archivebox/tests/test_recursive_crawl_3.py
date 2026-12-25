@@ -130,6 +130,7 @@ def test_recursive_crawl_respects_depth_limit(initialized_archive, recursive_tes
             assert child.archiveresult_set.get(plugin="parse_html_urls").status == ArchiveResult.StatusChoices.SUCCEEDED
 
 
+@pytest.mark.parametrize("recursive_test_site", [{"concurrent_children": 2}], indirect=True)
 def test_recursive_crawl_depth_two_writes_real_outputs_and_process_records(initialized_archive, recursive_test_site):
     """Follow the site's links and verify the saved pages and their hooks."""
     root_url = recursive_test_site["root_url"]
