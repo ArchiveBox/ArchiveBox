@@ -1145,12 +1145,12 @@ def _plugin_full_preview_response(
             context={"request": request},
         )
     if request.GET.get("titlebar") == "0":
-        from archivebox.core.templatetags.core_tags import CARD_OVERFLOW_STYLE
+        from archivebox.core.templatetags.core_tags import CARD_TITLEBAR_STYLE
 
         # The card already has a result header and actions. Only its embedded
         # trusted full viewer drops the duplicate top bar; opening the same
         # output directly keeps the complete viewer and controls.
-        rendered = rendered.replace("</head>", CARD_OVERFLOW_STYLE + "<style>body > header { display: none !important; }</style></head>", 1)
+        rendered = rendered.replace("</head>", CARD_TITLEBAR_STYLE + "</head>", 1)
     response = HttpResponse(rendered, content_type="text/html; charset=utf-8")
     response.headers["Content-Disposition"] = cast(str, content_disposition_header(False, f"{Path(rel_path).stem}.html"))
     response.headers["X-Content-Type-Options"] = "nosniff"
@@ -1209,8 +1209,7 @@ def _plugin_card_document_response(request: HttpRequest, snapshot: Snapshot, res
     The parent web page receives only the one-bit login hint; delete buttons
     navigate to admin.* for a real authenticated confirmation.
     """
-    from archivebox.core.templatetags.core_tags import CARD_OVERFLOW_STYLE
-    from django.template.loader import render_to_string
+    from archivebox.core.templatetags.core_tags import card_document
 
     try:
         result_pk = UUID(result_id)
@@ -1230,16 +1229,7 @@ def _plugin_card_document_response(request: HttpRequest, snapshot: Snapshot, res
         fragment = card["thumbnail"]()
     else:
         fragment = _archive_result_card(request, snapshot, result_pk)
-    if str(fragment).lstrip().lower().startswith("<!doctype html"):
-        card_html = str(fragment)
-    else:
-        card_html = (
-            '<!doctype html><html><head><meta charset="utf-8"><style>'
-            "html,body{margin:0;width:100%;height:100%;overflow:hidden}"
-            "body>iframe{display:block;width:100%;height:100%;border:0}"
-            f"</style>{CARD_OVERFLOW_STYLE}{render_to_string('core/typography.html')}</head><body>"
-            f"{fragment}</body></html>"
-        )
+    card_html = card_document(fragment, {})
     if request.GET.get("_abx_thumbnail") == "1":
         # A painted card must cover the parent thumbnail's fallback letter.
         # Empty cards (such as a missing favicon after its onerror) stay transparent.

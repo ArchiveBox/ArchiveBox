@@ -124,6 +124,10 @@ def _snapshot_files(root):
     # Discovery and copying must select the same files: collection-wide size
     # metadata includes other export formats and cannot enforce this limit.
     for current, directories, filenames in os.walk(root):
+        # In-place HTML indexes may already have generated viewers. Rebuild
+        # them against this export's files and links, never copy stale ones.
+        if Path(current) == root and "_archivebox" in directories:
+            directories.remove("_archivebox")
         directories.sort()
         for filename in sorted(filenames):
             source = Path(current) / filename

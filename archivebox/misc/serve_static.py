@@ -721,6 +721,7 @@ def _render_directory_index(
     *,
     pinned_directory: Path | None = None,
     static_previews: dict | None = None,
+    static_export_root: Path | None = None,
 ) -> HttpResponse:
     try:
         template = loader.select_template(
@@ -893,7 +894,8 @@ def _render_directory_index(
 
     static_cache_key = ""
     if static_previews is not None:
-        zip_url = directory_query = ""
+        zip_url = ""
+        directory_query = "index.html"
         snapshot_page_url = quote(os.path.relpath(document_root / "index.html", fullpath), safe="/")
     else:
         from archivebox.core.context_processors import get_static_cache_key
@@ -923,6 +925,12 @@ def _render_directory_index(
         "entries": entries,
         "zip_url": zip_url,
         "directory_query": directory_query,
+        "parent_url": snapshot_page_url
+        if static_previews is not None and not (fullpath.parent / "index.html").is_file()
+        else f"../{directory_query}",
+        "STATIC_EXPORT": static_export_root is not None,
+        "STATIC_EXPORT_ROOT": static_export_root,
+        "STATIC_EXPORT_DIR": fullpath,
         "snapshot_page_url": snapshot_page_url,
         "static_export": static_previews is not None,
         "authenticated": getattr(getattr(request, "user", None), "is_authenticated", False),

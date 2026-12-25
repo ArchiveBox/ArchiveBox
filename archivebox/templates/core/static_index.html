@@ -28,7 +28,11 @@
         .snapshot-time a { display: inline-flex; flex-direction: column; color: #334155; line-height: 1.2; text-decoration: none; }
         .snapshot-time small { color: #94a3b8; font-size: 11px; }
         .snapshot-preview-cell { width: 116px; }
-        .snapshot-preview-cell a { display: inline-flex; width: 102px; height: 102px; align-items: center; justify-content: center; }
+        .snapshot-preview-cell a { display: inline-flex; width: 102px; height: 102px; align-items: center; justify-content: center; text-decoration: none; }
+        .snapshot-preview-cell .snapshot-thumbnail { max-width: 100%; max-height: 100%; }
+        /* Give the existing detail card its normal viewport even in small list cells. */
+        .snapshot-preview-cell .snapshot-thumbnail > [inert] { width: 200%; height: 200%; transform: scale(.5); transform-origin: top left; }
+        .snapshot-preview-cell iframe { background: Canvas; }
         .snapshot-preview { display: block; width: 100px; height: 100px; border: 1px solid #e2e8f0; border-radius: 8px; background: #f8fafc; object-fit: cover; object-position: top; }
         .snapshot-preview-spinner { display: grid; place-items: center; }
         .snapshot-preview-spinner::after { width: 20px; height: 20px; border: 2px solid #cbd5e1; border-top-color: #aa1e55; border-radius: 50%; content: ""; animation: spin .8s linear infinite; }
@@ -82,16 +86,6 @@
         .snapshot-files-cell .files-icons a { display: inline-flex; width: 16px; height: 16px; align-items: center; justify-content: center; }
         .snapshot-files-cell .abx-output-icon { display: inline-flex; width: 16px; height: 16px; align-items: center; justify-content: center; border: 1px solid #e2e8f0; border-radius: 3px; background: #f8fafc; color: #475569; font-size: 7px; font-weight: 700; pointer-events: none; }
         .snapshot-files-cell .abx-output-icon svg { display: block; width: 16px; height: 16px; }
-        .snapshot-files-cell .abx-output-icon--singlefile { color: #4f46e5; background: #eef2ff; border-color: #c7d2fe; }
-        .snapshot-files-cell .abx-output-icon--archivewebpage { color: #7c3aed; background: #f5f3ff; border-color: #ddd6fe; }
-        .snapshot-files-cell .abx-output-icon--ytdlp { color: #dc2626; background: #fef2f2; border-color: #fecaca; }
-        .snapshot-files-cell .abx-output-icon--readability { color: #b45309; background: #fffbeb; border-color: #fde68a; }
-        .snapshot-files-cell .abx-output-icon--forumdl { color: #0369a1; background: #f0f9ff; border-color: #bae6fd; }
-        .snapshot-files-cell .abx-output-icon--papersdl { color: #0f766e; background: #f0fdfa; border-color: #99f6e4; }
-        .snapshot-files-cell .abx-output-icon--git { color: #c2410c; background: #fff7ed; border-color: #fed7aa; }
-        .snapshot-files-cell .abx-output-icon--gallerydl { color: #be185d; background: #fdf2f8; border-color: #fbcfe8; }
-        .snapshot-files-cell .abx-output-icon--screenshot { color: #15803d; background: #f0fdf4; border-color: #bbf7d0; }
-        .snapshot-files-cell .files-icon-plugin--screenshot { color: #15803d; }
         .snapshot-size-cell { width: 102px; white-space: nowrap; }
         .snapshot-size-cell a { display: block; color: #334155; font-size: 12px; font-weight: 700; text-decoration: none; }
         .snapshot-size-cell small, .empty-value { color: #94a3b8; font-size: 10px; }
@@ -105,7 +99,7 @@
             .snapshot-preview-cell { width: 88px; }
             .snapshot-preview-cell a { width: 76px; height: 76px; }
             .snapshot-preview { width: 74px; height: 74px; }
-            .snapshot-mobile-saved { display: block; margin: 4px 0 0 30px; color: #64748b; font-size: 11px; }
+            .snapshot-mobile-saved { display: block; margin: 4px 0 0; color: #64748b; font-size: 11px; }
         }
     </style>
     <script>

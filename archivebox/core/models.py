@@ -1401,6 +1401,7 @@ class SnapshotQuerySet(PagedQuerySet):
         exported_ids = {str(item.pk) for item in snapshot_list}
         list_icon_plugins = set(get_snapshot_role_names("list_icon"))
         manifest_records = []
+        card_paths = {}
         for snapshot in snapshot_list:
             # Unarchived snapshots still need an export destination before discovery.
             output_dir = export_root / snapshot.static_archive_path
@@ -1411,13 +1412,14 @@ class SnapshotQuerySet(PagedQuerySet):
             snapshot._public_list_icon_paths = [
                 str(output.get("path") or "") for output in outputs if output.get("name") in list_icon_plugins
             ]
-            snapshot.write_html_details(
+            paths = snapshot.write_html_details(
                 out_dir=output_dir,
                 export_root=export_root if out_dir is not None else None,
                 exported_ids=exported_ids,
                 preview_paths=(preview_paths or {}).get(str(snapshot.pk), {}),
                 player_files=(player_files or {}).get(snapshot.pk),
             )
+            card_paths.update(paths)
             if with_headers:
                 # Use the same portable schema as the JSON export. Rendering
                 # above has already populated result-count caches, archive_size
@@ -1441,6 +1443,7 @@ class SnapshotQuerySet(PagedQuerySet):
                 "STATIC_EXPORT": True,
                 "STATIC_EXPORT_DIR": export_root,
                 "STATIC_EXPORT_ROOT": export_root,
+                "STATIC_CARD_PATHS": card_paths,
             },
         )
 
@@ -5213,6 +5216,8 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             "oldest_archive_date": ts_to_date_str(min(archive_dates) if archive_dates else None),
             "warc_path": warc_path,
             "archiveresults": ordered_outputs,
+            "archive_results": archive_results if static_export_dir is not None else (),
+            "STATIC_EXPORT_FILES": filesystem_index if static_export_dir is not None else None,
             "derived_snapshot_cards": get_snapshot_detail_cards(request, self)
             if request is not None and static_export_dir is None and not discover_files and runtime_config.CONTROL_PLANE_ENABLED
             else (),
@@ -5249,8 +5254,8 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         exported_ids: set[str] | None = None,
         preview_paths: dict | None = None,
         player_files: dict[str, str] | None = None,
-    ) -> None:
-        """Write the unified snapshot detail page with portable filesystem URLs."""
+    ) -> dict:
+        """Write the detail page and return its rendered cards for the collection index."""
         from django.template.loader import render_to_string
 
         output_dir = Path(out_dir) if out_dir is not None else self.output_dir
@@ -5260,10 +5265,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         write_static_ui_assets(export_root or CONSTANTS.DATA_DIR)
         context = self.get_html_details_context(static_export_dir=output_dir)
         if export_root is not None:
-            from archivebox.core.templatetags.core_tags import write_static_plugin_previews
-
             context["STATIC_EXPORT_ROOT"] = export_root
-            context["STATIC_PREVIEW_PATHS"] = dict(preview_paths or {})
             if exported_ids is not None:
                 context["url_snapshots"] = [item for item in context["url_snapshots"] if str(item.pk) in exported_ids]
                 context["related_years"] = [
@@ -5275,9 +5277,16 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
                     year["latest"] = year["snapshots"][0]
             manifest = output_dir / CONSTANTS.JSONL_INDEX_FILENAME
             manifest.write_text(to_json(self.to_dict(extended=True, static_export=True), indent=None) + "\n")
+        # list --html also needs working cards, but writes beside the originals.
+        # Only a separate export may replace the snapshot's own JSONL manifest.
+        if export_root is not None or output_dir == self.output_dir:
+            from archivebox.core.templatetags.core_tags import write_static_plugin_previews
+
+            context["STATIC_PREVIEW_PATHS"] = dict(preview_paths or {})
             write_static_plugin_previews(context, player_files=player_files)
         rendered_html = render_to_string("core/snapshot.html", context)
         atomic_write(str(output_dir / CONSTANTS.HTML_INDEX_FILENAME), rendered_html)
+        return context.get("STATIC_CARD_PATHS", {})
 
     # =========================================================================
     # Helper Methods

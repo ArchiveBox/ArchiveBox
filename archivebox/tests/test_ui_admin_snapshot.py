@@ -2217,6 +2217,59 @@ def test_metadata_card_uses_dedicated_template_and_static_export_keeps_text(real
     assert "&amp;card=1" not in exported
 
 
+@pytest.mark.parametrize("in_place", [True, False])
+def test_exported_hash_card_and_full_view_share_saved_data(real_hash_projection, browser_runtime, tmp_path, in_place):
+    from django.core.management import call_command
+    from playwright.sync_api import expect, sync_playwright
+
+    _, result = real_hash_projection
+    snapshot = result.snapshot
+    output = result.embed_path()
+    assert output
+    original = (snapshot.output_dir / output).read_bytes()
+    root_hash = json.loads(original)["root_hash"]
+    # Rebuilding the collection index must leave the snapshot manifest alone.
+    manifest = snapshot.output_dir / "index.jsonl"
+    before = manifest.read_bytes() if manifest.exists() else None
+    snapshot.write_html_details()
+    assert (manifest.read_bytes() if manifest.exists() else None) == before
+    if in_place:
+        snapshot.write_html_details()
+        root = snapshot.output_dir
+    else:
+        destination = tmp_path / "offline archive"
+        call_command("site_export", query=f"id={snapshot.pk}", format="html", destination=str(destination))
+        root = destination / snapshot.static_archive_path
+    assert (root / output).read_bytes() == original
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]))
+        page = browser.new_page(offline=True)
+        if in_place:
+            page.goto((root / "index.html").as_uri())
+        else:
+            # Follow the real index link. A text fallback would conceal a
+            # missing viewer and resolving its URL from the wrong directory.
+            page.goto((destination / "index.html").as_uri())
+            tile = page.locator('.snapshot-preview-cell iframe[title="hashes card"]')
+            index_card = tile.get_attribute("src")
+            expect(tile.content_frame.locator("iframe").content_frame.locator(".tree code").first).to_have_attribute("title", root_hash)
+            page.locator(".snapshot-preview-cell a").click()
+            page.wait_for_url((root / "index.html").as_uri())
+        card = page.locator('.thumb-card[data-plugin-name="hashes"]').first
+        if not in_place:
+            assert index_card and (destination / index_card).resolve() == (root / card.locator("iframe").get_attribute("src")).resolve()
+        preview = card.get_attribute("data-preview-url")
+        assert preview and preview.endswith("-full.html")
+        assert card.locator("iframe").count() == 1
+        thumbnail = card.locator("iframe").content_frame.locator("iframe").content_frame
+        expect(thumbnail.locator(".tree code").first).to_have_attribute("title", root_hash)
+        expect(thumbnail.locator("header")).to_be_hidden()
+        page.goto((root / preview).as_uri())
+        expect(page.locator(".tree code").first).to_have_attribute("title", root_hash)
+        expect(page.locator("header")).to_be_visible()
+        browser.close()
+
+
 def test_metadata_raw_preview_bypasses_full_template(real_hash_projection, client):
     from archivebox.core.routes_util import get_snapshot_host
 

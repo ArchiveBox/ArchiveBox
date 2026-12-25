@@ -1,0 +1,32 @@
+{{ files|json_script:"preview-files" }}
+<script>
+// Local files have opaque origins. Resolve only packaged paths, using native
+// fetch for byte decoding and HTTP exports. The binding is local to this
+// generated document; the snapshot shell and archived pages are untouched.
+// oxlint-disable-next-line no-unused-vars -- Installed viewer scripts use this binding in the same document.
+const fetch = (() => {
+    const files = JSON.parse(document.getElementById('preview-files').textContent);
+    const root = new URL('../', document.baseURI);
+    const pending = new Map();
+    return async (input, options) => {
+        if (root.protocol !== 'file:') return window.fetch(input, options);
+        const url = new URL(input, document.baseURI);
+        const path = url.href.startsWith(root.href) && decodeURIComponent(url.pathname.slice(root.pathname.length));
+        const source = Object.hasOwn(files, path) && files[path];
+        if (!source) return new Response(null, {status: 404});
+        if (!pending.has(source)) {
+            pending.set(source, new Promise((resolve, reject) => {
+                const script = document.createElement('script');
+                script.src = source;
+                script.onload = () => {
+                    resolve('data:application/octet-stream;base64,' + script.dataset.bytes);
+                    script.remove();
+                };
+                script.onerror = reject;
+                document.head.append(script);
+            }));
+        }
+        return window.fetch(await pending.get(source), options);
+    };
+})();
+</script>

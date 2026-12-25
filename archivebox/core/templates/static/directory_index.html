@@ -598,7 +598,7 @@
       {% else %}
       <nav class="directory-toolbar" aria-label="{% translate "Directory navigation" %}">
         {% if directory != "/" %}
-          <a class="action toolbar-link" href="../{{ directory_query }}"{% if not static_export %} rel="nofollow"{% endif %}>↩ {% translate "Up One Level" %}</a>
+          <a class="action toolbar-link" href="{{ parent_url }}"{% if not static_export %} rel="nofollow"{% endif %}>↩ {% translate "Up One Level" %}</a>
         {% endif %}
         <a class="action toolbar-link" data-snapshot-page href="{{ snapshot_page_url }}">⌂ {% translate "Snapshot Page" %}</a>
         {% if zip_url %}{% if authenticated %}<a href="{{ zip_url }}"{% else %}<button type="button" data-zip-path="{{ zip_url|url_without_query }}"{% endif %}
@@ -674,7 +674,7 @@
             {% if not output_path %}
             {% if directory != "/" %}
               <tr class="directory-entry parent"><td>
-                <a class="directory-link entry" href="../{{ directory_query }}"{% if not static_export %} rel="nofollow"{% endif %}>
+                <a class="directory-link entry" href="{{ parent_url }}"{% if not static_export %} rel="nofollow"{% endif %}>
                   <span class="entry-icon" aria-hidden="true">↩</span>
                   <span class="entry-label">
                     <span class="entry-name">../</span>
