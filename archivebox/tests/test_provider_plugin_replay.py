@@ -360,7 +360,8 @@ def capture_and_replay(plugin, root, browser_runtime, *, headless=True):
                     "figma": "Style Guide Starter (Copy) (Copy)",
                 }.get(plugin, relative.name)
                 if browser_pdf:
-                    assert pdf_title in viewer.title()
+                    # The extension creates the embed before it reads /Title.
+                    expect(viewer.locator("head > title")).to_have_js_property("textContent", pdf_title)
                 else:
                     expect(viewer.locator("viewer-toolbar")).to_contain_text(pdf_title)
 
