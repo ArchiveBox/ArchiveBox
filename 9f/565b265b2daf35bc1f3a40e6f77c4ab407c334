@@ -1,0 +1,21 @@
+archivebox/templates/static/migration-progress.js
+  s_557010352b5004::t_9175228afdd638 47,52-59
+archivebox/templates/admin/migration_notice.html
+  s_557010352b5004::t_c80a41bb7bcae4 4,6,47
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "9f565b265b2daf35bc1f3a40e6f77c4ab407c334",
+  "prompts": {},
+  "sessions": {
+    "s_557010352b5004": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a272de-befb-7641-b94a-9064172da766",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
