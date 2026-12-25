@@ -1179,6 +1179,16 @@ def start_worker(supervisor, daemon, lazy=False):
     return sync_supervisord_workers(supervisor, [(daemon, lazy)], prune=False).get(daemon["name"])
 
 
+def _write_worker_log(line: str) -> None:
+    # stderr may itself point to a full volume (including daemon server.log).
+    # A failed copy must never reach the worker shutdown/interrupt path.
+    try:
+        sys.stderr.write(line)
+        sys.stderr.flush()
+    except OSError:
+        pass
+
+
 def run_runner_worker(
     args: list[str],
     *,
@@ -1359,8 +1369,7 @@ def run_runner_worker(
                     if choice != "abort":
                         abort_forwarded = False
                     continue
-                sys.stderr.write(line)
-                sys.stderr.flush()
+                _write_worker_log(line)
             proc = get_worker(supervisor, name, takeover_in_progress=takeover_in_progress)
             if proc is None:
                 return 1
@@ -1372,8 +1381,7 @@ def run_runner_worker(
                     if line.strip() == "ARCHIVEBOX_CRAWL_ABORTED":
                         abort_forwarded = True
                         continue
-                    sys.stderr.write(line)
-                    sys.stderr.flush()
+                    _write_worker_log(line)
                 if abort_forwarded:
                     raise KeyboardInterrupt
                 if proc["statename"] in {"EXITED", "STOPPED"}:
@@ -1598,8 +1606,9 @@ def tail_multiple_worker_logs(log_files: list[str], follow=True, proc=None, keep
                             if os.path.samestat(file_stat, log_path.stat()):
                                 break
                             replacement = log_path.open()
-                        except FileNotFoundError:
-                            # Supervisor can rename before creating the replacement.
+                        except OSError:
+                            # The replacement may be missing or inaccessible
+                            # during rotation. Keep following the existing file.
                             break
 
                         with ExitStack() as opening:
@@ -1620,8 +1629,7 @@ def tail_multiple_worker_logs(log_files: list[str], follow=True, proc=None, keep
                     # Strip ANSI codes if present (supervisord does this but just in case)
                     line_clean = re.sub(r"\x1b\[[0-9;]*m", "", line.rstrip())
                     if line_clean:
-                        sys.stderr.write(line_clean + "\n")
-                        sys.stderr.flush()
+                        _write_worker_log(line_clean + "\n")
 
             # Small sleep to avoid busy-waiting (only when no output)
             if not had_output:

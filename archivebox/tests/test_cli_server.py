@@ -90,6 +90,28 @@ def test_worker_log_tail_follows_renamed_log_after_gap(tmp_path, capsys):
     assert capsys.readouterr().err.splitlines() == ["replacement-first", "replacement-second"]
 
 
+def test_worker_log_tail_survives_failed_stderr(tmp_path):
+    from contextlib import redirect_stderr
+    from io import FileIO, TextIOWrapper
+
+    from archivebox.workers.supervisord_util import tail_multiple_worker_logs
+
+    log_path = tmp_path / "worker_uvicorn.log"
+    log_path.touch()
+
+    def keep_running():
+        if log_path.stat().st_size:
+            return False
+        log_path.write_text("worker started\n")
+        return True
+
+    # Use a real failed write even on macOS, which has no /dev/full.
+    read_fd, write_fd = os.pipe()
+    os.close(read_fd)
+    with TextIOWrapper(FileIO(write_fd, "w"), write_through=True) as output, redirect_stderr(output):
+        assert tail_multiple_worker_logs([str(log_path)], keep_running=keep_running) == "transferred"
+
+
 def test_server_auth_secret_and_cookie_settings_are_restart_stable(tmp_path):
     """Admin sessions must survive `archivebox server` restarts for a collection."""
     from archivebox.config.collection import write_config_file
