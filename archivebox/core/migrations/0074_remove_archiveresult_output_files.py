@@ -1,12 +1,11 @@
 from itertools import batched, groupby
 
 from django.db import migrations, models, transaction
-from django.db.models import Sum
 
 
 def migrate_files(apps, schema_editor):
     from archivebox.core.models import ArchiveResult, Snapshot
-    from archivebox.storage.inventory import output_summary, record_files
+    from archivebox.storage.inventory import file_totals, output_summary, record_files
 
     using = schema_editor.connection.alias
     old = apps.get_model("core", "ArchiveResult").objects.using(using)
@@ -56,15 +55,15 @@ def migrate_files(apps, schema_editor):
             # The registered File may already contain a later size or MIME
             # than the hook observed. Include earlier pages of the last
             # snapshot too, as a shared file can change across a page break.
-            totals = (
-                links.filter(archiveresult__snapshot_id__in=snapshots.keys())
-                .values_list("archiveresult_id", "archiveresult__output_size", "archiveresult__output_mimetypes", "file__mimetype")
-                .annotate(size=Sum("file__size"))
-                .order_by("archiveresult_id")
-            )
+            totals = file_totals(
+                links.filter(archiveresult__snapshot_id__in=snapshots.keys()),
+                "archiveresult_id",
+                "archiveresult__output_size",
+                "archiveresult__output_mimetypes",
+            ).order_by("archiveresult_id")
             changed = []
             for (pk, size, mimes), entries in groupby(totals, key=lambda row: row[:3]):
-                actual, types = output_summary((length, mime) for *_, mime, length in entries)
+                actual, types = output_summary(row[3:] for row in entries)
                 if (actual, types) != (size, mimes):
                     changed.append(old.model(pk=pk, output_size=actual, output_mimetypes=types))
             if changed:
