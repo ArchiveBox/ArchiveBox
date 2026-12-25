@@ -41,7 +41,7 @@
                         {% if plugin.enabled_field %}{% with field=plugin.enabled_field %}
                         <input type="hidden" name="{{ field.input_name }}" value="false">
                         <input type="checkbox" role="switch" aria-label="Enable {{ plugin.name }}" class="plugin-config-input plugin-title-toggle"{% if field.environment %} disabled data-environment{% endif %} data-config-key="{{ field.key }}" name="{{ field.input_name }}" id="id_{{ field.input_name }}" value="true" {% if field.checked %}checked{% endif %}{% if group.show_selectors %} hidden{% endif %}>
-                        {% if field.environment %}<small class="config-environment">Set by Environment Variable</small>{% endif %}
+                        {% if field.environment %}<small class="config-environment">Set by env <code>{{ field.environment }}</code></small>{% endif %}
                         {% endwith %}{% endif %}
                     </div>
                     <p class="plugin-choice-description">{{ plugin.description }}</p>

@@ -194,3 +194,4 @@
     opacity: 1;
 }
 :is(#plugin-settings, #archivebox-setup-wizard) input[type="checkbox"]:disabled:checked { background: #888; }
+.config-environment code { font-size: inherit; overflow-wrap: anywhere; }

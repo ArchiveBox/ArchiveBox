@@ -42,7 +42,7 @@ html:has(#archivebox-setup-wizard[open]) { overflow: hidden; }
 #archivebox-setup-wizard .abx-setup-label { display:block; margin-bottom:7px; font-size:15px; font-weight:800; }
 #archivebox-setup-wizard .abx-question { margin:18px 0 0; padding:16px; border:1px solid #dbe3ee; border-radius:9px; }
 #archivebox-setup-wizard [data-smtp] { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,310px),1fr)); gap:14px 20px; margin-bottom:16px; }
-#archivebox-setup-wizard [data-smtp] label { display:grid; grid-template-columns: auto 1fr; align-items:center; gap:5px; color:inherit; font-weight:600; }
+#archivebox-setup-wizard [data-smtp] label { display:grid; grid-template-columns: max-content minmax(0,1fr); align-items:center; gap:5px; color:inherit; font-weight:600; }
 #archivebox-setup-wizard [data-smtp] label :is(input,select) { grid-column:1 / -1; grid-row:2; }
 #archivebox-setup-wizard [data-smtp] .config-environment { grid-column:2; grid-row:1; justify-self:start; }
 #archivebox-setup-wizard .abx-question legend { box-sizing:border-box; width:100%; padding:0 6px; font-size:15px; font-weight:800; }
@@ -107,3 +107,4 @@ html:has(#archivebox-setup-wizard[open]) { overflow: hidden; }
   #archivebox-setup-wizard .abx-question { min-width:0; padding:10px; }
   #archivebox-setup-wizard .abx-preview-row { grid-template-columns:1fr; }
 }
+#archivebox-setup-wizard .config-environment code { font-size:inherit; padding:0; color:inherit; background:none; }

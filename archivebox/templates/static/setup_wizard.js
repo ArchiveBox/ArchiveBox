@@ -82,7 +82,9 @@
   }
   if (tls.disabled || ssl.disabled) {
     encryption.disabled = [...encryption.options].filter(option => !option.disabled).length === 1;
-    encryption.parentElement.append((tls.disabled ? tls : ssl).parentElement.querySelector('.config-environment'));
+    const badge = (tls.disabled ? tls : ssl).parentElement.querySelector('.config-environment');
+    if (tls.disabled && ssl.disabled) badge.append(', ', ssl.parentElement.querySelector('.config-environment code'));
+    encryption.parentElement.append(badge);
   }
   encryption.addEventListener('change', () => {
     const previous = ssl.checked ? 'ssl' : tls.checked ? 'tls' : 'none';

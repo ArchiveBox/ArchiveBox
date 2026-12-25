@@ -202,18 +202,31 @@ class PluginConfigFormMixin:
     setup_editor = False
 
     @cached_property
-    def environment_keys(self) -> frozenset[str]:
+    def environment_keys(self) -> dict[str, str]:
         if not self.setup_editor:
-            return frozenset()
+            return {}
         from archivebox.config.common import _environment_config, _plugin_input_config
+        from archivebox.config.schema import ArchiveBoxConfig
         from archivebox.plugins.discovery import get_plugin_config_resolver
 
-        # Only explicit inputs are fixed. A plugin inheriting a timeout from
-        # an environment default can still be given its own timeout.
-        resolver = get_plugin_config_resolver()
-        plugins = _plugin_input_config({key.upper(): value for key, value in os.environ.items()})
-        keys = set(_environment_config()) | {resolver.canonical_key(key) for key in plugins}
-        return frozenset(keys)
+        # Pass names through the same normalization as values. This preserves
+        # the user's alias and casing without passing credentials to templates.
+        names = {key.upper(): key for key in os.environ}
+        inputs = _plugin_input_config(names)
+        keys = {}
+        for key in _environment_config():
+            field = ArchiveBoxConfig.model_fields.get(key)
+            alias = field.alias if field else None
+            if name := names.get(alias or "") or names.get(key):
+                keys[key] = name
+        # As in abx-dl, explicit keys win over aliases in schema order.
+        # An inherited fallback still permits a field-specific override.
+        for key, prop in get_plugin_config_resolver().properties.items():
+            for name in (key, *prop.get("x-aliases", ())):
+                if name in inputs:
+                    keys[key] = str(inputs[name])
+                    break
+        return keys
 
     def submitted_setting(self, name, schema):
         if "array" in _schema_types(schema) and _schema_enum(schema):
@@ -672,7 +685,7 @@ class PluginConfigFormMixin:
             "type_label": " / ".join(schema_types),
             "placeholder": "" if is_sensitive else placeholder,
             "plugin_choices": plugin_choices,
-            "environment": config_key in self.environment_keys,
+            "environment": self.environment_keys.get(config_key),
             "source": "Environment" if config_key in self.environment_keys else getattr(self, "settings_sources", {}).get(config_key, ""),
             "advanced": bool(prop_schema.get("x-advanced"))
             or config_key == "NODE_V8_COVERAGE"

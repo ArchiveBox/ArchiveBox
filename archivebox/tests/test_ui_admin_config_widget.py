@@ -657,7 +657,8 @@ def test_setup_preserves_environment_settings(admin_client):
         page = admin_client.get(url, HTTP_HOST=ADMIN_TEST_HOST)
         assert page.status_code == 200
         assert b"never-render-this" not in page.content
-        assert b"Set by Environment Variable" in page.content
+        for key in env:
+            assert f"Set by env <code>{key}</code>".encode() in page.content
 
         def control(key):
             match = re.search(rf'<input[^>]*data-config-key="{key}"[^>]*>', page.content.decode())

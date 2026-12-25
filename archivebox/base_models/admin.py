@@ -308,7 +308,7 @@ class ConfigEditorMixin(admin.ModelAdmin):
                 stored = {}
         if isinstance(obj.config, dict):
             # Preserve the original defaults even on a stale wizard POST.
-            excluded = self.config_excluded_keys() | getattr(form, "environment_keys", set())
+            excluded = self.config_excluded_keys() | set(getattr(form, "environment_keys", ()))
             new_config = {key: value for key, value in obj.config.items() if key.upper() not in excluded}
             if isinstance(stored, dict):
                 # Hidden settings cannot be overwritten or removed by unrelated
