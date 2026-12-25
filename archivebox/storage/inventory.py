@@ -1,7 +1,9 @@
+import asyncio
 import hashlib
 import os
-from collections import defaultdict
+from collections import ChainMap, defaultdict
 from itertools import batched
+from pathlib import Path
 
 from abx_dl.output_files import guess_mimetype
 from django.conf import settings
@@ -31,6 +33,73 @@ def output_mimetype(name, info, *, fallback=""):
 _CHROME_SESSION_FILES = frozenset(
     f"chrome/{name}" for name in ("browser.json", "cdp_url.txt", "target_id.txt", "url.txt", "navigation.json", "chrome.pid")
 )
+
+
+async def discover_hook_files(snapshot_id, event, known, directories):
+    """Add newly discovered side files without re-reading existing outputs."""
+    from abx_dl.output_files import output_file_from_path
+    from asgiref.sync import sync_to_async
+
+    from archivebox.services.process_service import parse_event_datetime
+    from .workers import local_outputs
+
+    directory = Path(event.output_dir)
+    # Don't let an interrupted write make the next completion skip a
+    # directory. Publish only the entries touched by this walk after commit.
+    visited = ChainMap({}, directories)
+
+    def collect():
+        # Keep this read-only while siblings can still write here. The
+        # publisher owns link validation and permission changes after cleanup.
+        outputs = {}
+        try:
+            for name, info in local_outputs(directory, directory.parent, known=known, directories=visited):
+                outputs[name] = output_file_from_path(directory.parent / name, relative_to=directory, size=info.st_size)
+        except FileNotFoundError:
+            # Another hook removed a temporary entry while we were listing.
+            # The seal pass reconciles the remaining tree after writers stop.
+            pass
+        return outputs
+
+    discovered = await asyncio.to_thread(collect)
+    if not discovered:
+        directories.update(visited.maps[0])
+        return
+
+    def append():
+        # A sibling can report a name during the directory read. Recheck
+        # claims without holding the writer while inspecting other results.
+        result = (
+            ArchiveResult.objects.only("snapshot_id", "modified_at", "output_size", "output_files")
+            .filter(
+                snapshot_id=snapshot_id,
+                plugin=event.plugin_name,
+                hook_name=event.hook_name,
+                start_ts=parse_event_datetime(event.start_ts),
+                status__in=("succeeded", "failed", "noresults"),
+            )
+            .first()
+        )
+        if result is None:
+            return None
+        outputs = [output for name, output in discovered.items() if name not in known]
+        if not outputs:
+            return []
+        # Another hook can share this directory. Preserve the explicit paths
+        # and use the result timestamp to avoid overwriting a newer report.
+        files = result.output_files if isinstance(result.output_files, dict) else result.output_file_map()
+        for output in outputs:
+            files.setdefault(storage_name(output.path), output.model_dump(exclude={"path"}))
+        size, mimes = output_summary(files)
+        if not result.safe_update({"output_files": files, "output_size": size, "output_mimetypes": mimes}, refresh=False):
+            return None
+        return outputs
+
+    outputs = await sync_to_async(append)()
+    if outputs is not None:
+        directories.update(visited.maps[0])
+        known.update(discovered)
+        event.output_files.extend(outputs)
 
 
 def finalize_output_files(snapshot, root, *, shared_file=None, cancelled=False):

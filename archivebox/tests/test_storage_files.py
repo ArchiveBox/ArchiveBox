@@ -1869,6 +1869,20 @@ def test_local_outputs_keep_nested_names_and_current_metadata(tmp_path):
     assert [(name, fingerprint(item)) for name, item in rows] == [("archive/capture/responses/café/image.png", fingerprint(info))]
     assert not list(local_outputs(root, tmp_path, since=info.st_ctime_ns + 1))
 
+    # Creating a nested response leaves the parent timestamp untouched.
+    # Revisit the child, skip reported files, then let the seal see late writes.
+    directories = {}
+    known = {"responses/café/image.png"}
+    plugin = root / "responses"
+    assert not list(local_outputs(plugin, root, known=known, directories=directories))
+    (nested / "next.png").write_bytes(source.read_bytes())
+    (nested / "worker.log").write_text("completed")
+    new = list(local_outputs(plugin, root, known=known, directories=directories))
+    assert [name for name, _ in new] == ["responses/café/next.png"]
+    assert not list(local_outputs(plugin, root, known=known, directories=directories))
+    output.write_bytes(source.read_bytes() * 2)
+    assert dict(local_outputs(plugin, root))["responses/café/image.png"].st_size == source.stat().st_size * 2
+
 
 def test_storage_pages_past_pending_plugin_retries(crawl):
     from django.db import connection

@@ -1625,15 +1625,36 @@ def test_capture_and_reimport_files(initialized_archive, browser_runtime, httpse
     """Exercise real producers, Chrome cleanup, registration and portable recovery."""
     import json
     import shutil
+    import time
+    from concurrent.futures import ThreadPoolExecutor
 
     from archivebox.core.models import ArchiveResult, Snapshot
     from archivebox.tests.conftest import capture_replay_page, run_archivebox_cmd
     from archivebox.tests.test_orm_helpers import use_archivebox_db
 
     root = initialized_archive
-    url, env, _ = capture_replay_page(root, httpserver, browser_runtime, depth=1, max_urls=2)
+
+    # screenshot.json is absent from stdout. It must be visible to later hooks
+    # before the final scan, alongside the explicitly reported screenshot.
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        capture = pool.submit(capture_replay_page, root, httpserver, browser_runtime, depth=1, max_urls=2)
+        with use_archivebox_db(root):
+            live = ArchiveResult.objects.filter(
+                snapshot__url=httpserver.url_for("/"),
+                plugin="screenshot",
+                output_files__has_keys=["screenshot.json", "screenshot.png"],
+                snapshot__archiveresult__status="started",
+            )
+            observed = None
+            while not capture.done():
+                observed = live.values_list("pk", flat=True).first()
+                if observed:
+                    break
+                time.sleep(0.1)
+        url, env, _ = capture.result()
     with use_archivebox_db(root):
         snapshot = Snapshot.objects.get(url=url, status="sealed")
+        assert observed and ArchiveResult.objects.filter(pk=observed, snapshot=snapshot).exists()
         # Discovery must work with the primary HTML alone. Follow the
         # article's link through normal URL admission and a second capture.
         child = Snapshot.objects.get(crawl=snapshot.crawl, depth=1, status="sealed")

@@ -62,9 +62,12 @@ def list_preview_files():
     }
 
 
-def local_outputs(root, base, *, since=0, previews=False):
+def local_outputs(root, base, *, since=0, previews=False, known=None, directories=None):
     from archivebox.plugins.output_groups import output_plugin_order, plugin_card_is_hidden
     from archivebox.storage.backends import valid_name
+
+    if known is not None:
+        from abx_dl.output_files import OUTPUT_FILE_METADATA_SUFFIXES
 
     # The shelf and tray may fetch the same document from different nodes.
     # Publish small card inputs alongside list covers, without walking the
@@ -85,12 +88,26 @@ def local_outputs(root, base, *, since=0, previews=False):
         plugin = os.path.basename(directory)
         if previews and directory != root and plugin not in preview_files and remaining <= 0:
             continue
+        if directories is not None:
+            # Several hooks can share a directory. A new child changes the
+            # directory itself, but a nested addition leaves its ancestors
+            # untouched. Revisit child directories even on a parent hit.
+            info = os.lstat(directory)
+            if not stat.S_ISDIR(info.st_mode):
+                continue
+            signature = fingerprint(info)
+            cached = directories.get(directory)
+            if cached and cached[0] == signature:
+                pending.extend(reversed(cached[1]))
+                continue
         dirs = []
         # Close the directory before yielding a batch to a slow remote PUT.
         # DirEntry keeps the native path for lstat without resolving symlinks.
         with os.scandir(directory) as entries:
             children = list(entries)
         for entry in children:
+            if known is not None and (prefix + entry.name in known or entry.name == ".hooks"):
+                continue
             if not valid_name(entry.name):
                 continue
             if entry.is_dir(follow_symlinks=False):
@@ -107,6 +124,8 @@ def local_outputs(root, base, *, since=0, previews=False):
             elif not entry.name.startswith(".archivebox-") and entry.is_file(follow_symlinks=False):
                 if previews and (directory == root or (plugin in preview_files and entry.name not in preview_files[plugin])):
                     continue
+                if known is not None and (entry.name.endswith(OUTPUT_FILE_METADATA_SUFFIXES) or entry.name == ".DS_Store"):
+                    continue
                 info = os.lstat(entry.path)
                 if stat.S_ISREG(info.st_mode) and info.st_ctime_ns >= since:
                     if previews and plugin not in preview_files:
@@ -119,6 +138,10 @@ def local_outputs(root, base, *, since=0, previews=False):
             # them in the first batch, before large trees of response bodies
             # can leave both public nodes waiting on a single upload claim.
             dirs.sort(key=lambda item: priority.get(os.path.basename(item[0]), (2,)))
+        if directories is not None:
+            # Save the pre-listing signature so a concurrent create invalidates
+            # the entry. The independent seal scan never uses this cache.
+            directories[directory] = signature, dirs
         pending.extend(reversed(dirs))
 
 

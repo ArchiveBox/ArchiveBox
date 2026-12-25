@@ -8,6 +8,7 @@ from pathlib import Path
 from asgiref.sync import sync_to_async
 from django.utils import timezone
 from abx_dl.events import (
+    ArchiveResultEvent,
     CrawlAbortEvent,
     ProcessCompletedEvent,
     ProcessStdoutEvent,
@@ -220,6 +221,8 @@ class SnapshotService(BaseService):
         self.stopping: set[str] = set()
         self._active: dict[str, HookSnapshotService] = {}
         self._by_dir: dict[Path, HookSnapshotService] = {}
+        self._known_outputs: dict[str, set[str]] = {}
+        self._output_dirs: dict[str, dict] = {}
         self._prepare: dict[str, Callable] = {}
         self._listening = False
 
@@ -245,8 +248,11 @@ class SnapshotService(BaseService):
             self._listen()
         self._active[service.snapshot.id] = self._by_dir[service.output_dir] = service
         self._prepare[service.snapshot.id] = prepare
+        self._known_outputs[service.snapshot.id] = set()
+        self._output_dirs[service.snapshot.id] = {}
 
     def detach(self, service: HookSnapshotService) -> None:
+        del self._known_outputs[service.snapshot.id], self._output_dirs[service.snapshot.id]
         del self._active[service.snapshot.id], self._by_dir[service.output_dir], self._prepare[service.snapshot.id]
         service.close()
 
@@ -269,6 +275,27 @@ class SnapshotService(BaseService):
         else:
             owner = self._active.get(event.snapshot_id)
         if owner:
+            if isinstance(event, ArchiveResultEvent):
+                # A daemon can report readiness long before exit. Make its
+                # explicit paths visible immediately and never walk on stdout.
+                known = self._known_outputs[event.snapshot_id]
+                for output in event.output_files:
+                    known.add(output.path if getattr(output, "root_relative", False) else f"{event.plugin}/{output.path}")
+            elif (
+                isinstance(event, ProcessCompletedEvent)
+                and event.hook_name.startswith("on_Snapshot")
+                and event.pid
+                and not event.cancelled
+                and event.status != "skipped"
+                and owner.snapshot.id not in self.stopping
+            ):
+                from archivebox.storage.inventory import discover_hook_files
+
+                # Process completion is the first point at which unreported
+                # side files belong to a finished writer. Count them against
+                # the existing size limit before admitting the next hook.
+                snapshot_id = owner.snapshot.id
+                await discover_hook_files(snapshot_id, event, self._known_outputs[snapshot_id], self._output_dirs[snapshot_id])
             await getattr(owner, f"on_{type(event).__name__}")(event)
 
     async def abort(self, event: CrawlAbortEvent) -> None:
@@ -288,6 +315,27 @@ class SnapshotService(BaseService):
                 await sync_to_async(snapshot.refresh_from_db, thread_sensitive=True)()
             if snapshot.status != Snapshot.StatusChoices.STARTED:
                 return
+            if owner := self._active.get(event.snapshot_id):
+                from archivebox.config.constants import CONSTANTS
+                from archivebox.storage.inventory import manifest_files
+                from archivebox.storage.models import File
+
+                # On a retry, published files and unfinished hook reports can
+                # both predate this attempt. Seed once, never per hook.
+                known = self._known_outputs[event.snapshot_id]
+                prefix = owner.output_dir.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix() + "/"
+
+                # Deserializing old JSON reports can be expensive. Keep both
+                # the database cursor and path resolution off the event loop.
+                @sync_to_async
+                def seed():
+                    rows = File.objects.filter(snapshot_id=snapshot.pk, path__startswith=prefix).values_list("path", flat=True)
+                    known.update(path[len(prefix) :] for path in rows.iterator())
+                    reports = snapshot.archiveresult_set.exclude(output_files={}).values_list("pk", "plugin", "output_files")
+                    for report in reports.iterator(chunk_size=16):
+                        known.update(manifest_files([report]))
+
+                await seed()
             retry_plugins = [str(name).strip() for name in (snapshot.config or {}).get("RETRY_PLUGINS", []) if str(name).strip()]
             async with self._ownership_lock:
                 self._run_ownership[str(event.snapshot_id)] = (str(event.event_id), snapshot.retry_at, retry_plugins, None)
