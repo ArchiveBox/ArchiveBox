@@ -558,7 +558,7 @@ class ArchiveBoxHost:
             children = children.filter(Exists(scope.filter(pk=OuterRef("parent_snapshot_id"))))
         return children
 
-    def domain_records(self, request):
+    def domain_records(self, request, *, exclude_url=None):
         """Stream grouped counts and crawl relationships from the same selection."""
         from functools import lru_cache
         from django.db.models import Count
@@ -581,12 +581,18 @@ class ArchiveBoxHost:
         # pass. Neither iterator instantiates Snapshot objects.
         pairs = (
             self._crawl_children(scope)
-            .values_list("parent_snapshot__url", "parent_snapshot__reversed_domain", "reversed_domain")
+            .values_list("parent_snapshot__url", "parent_snapshot__reversed_domain", "reversed_domain", "url")
             .order_by("parent_snapshot__url")
         )
         return (
             ((*domain(key), n) for key, n in counts.iterator()),
-            ((url, domain(a)[0], domain(b)[0]) for url, a, b in pairs.iterator() if a and b and a != b),
+            # Only the viewer knows which destinations matter. Apply its
+            # predicate while the full URL is still available on this row.
+            (
+                (url, domain(a)[0], domain(b)[0])
+                for url, a, b, target in pairs.iterator()
+                if a and b and a != b and (exclude_url is None or not exclude_url(target))
+            ),
         )
 
     def domain_favicons(self, request, domains, *, preferred=None, fallbacks=False):
