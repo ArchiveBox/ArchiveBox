@@ -136,9 +136,12 @@ def test_navigation_failures_count_pages_once(admin_user, snapshot):
 
 
 def test_live_system_stats_reads_real_counters_without_database(tmp_path):
-    from archivebox.machine.detect import get_live_system_stats
+    from archivebox.machine.detect import get_host_stats, get_live_system_stats
+    from archivebox.workers.resource_admission import resource_admission
+    import psutil
 
     with CaptureQueriesContext(connection) as queries:
+        node = get_host_stats(tmp_dir=str(tmp_path))
         first = get_live_system_stats(tmp_path)
         # A real file write and OS flush provide work between real counter samples.
         import os
@@ -149,6 +152,10 @@ def test_live_system_stats_reads_real_counters_without_database(tmp_path):
             os.fsync(stream.fileno())
         second = get_live_system_stats(tmp_path)
     assert len(queries) == 0
+    assert node["cpu_capacity"] == resource_admission.cpu_capacity()
+    assert node["disk_tmp_free_gb"] <= psutil.disk_usage(str(tmp_path)).total / 1024**3 + 0.001
+    assert node["disk_tmp_free_gb"] >= 0
+    assert all(0 <= value <= 100 for value in node["pressure_percent"].values())
     assert second["sampled_at"] > first["sampled_at"]
     assert second["io"]["operations_per_second"] >= 0
     assert second["io"]["bytes_per_second"] >= 0
@@ -172,7 +179,8 @@ def test_progress_metrics_are_admin_only(client, admin_user, snapshot):
     assert "metrics" not in client.get("/progress.json", HTTP_HOST=ADMIN_TEST_HOST).json()
 
 
-def test_recent_capture_nodes(admin_user):
+def test_recent_capture_nodes(admin_user, crawl):
+    from archivebox.core.models import ArchiveResult, Snapshot
     from archivebox.machine.models import Machine, Process
     from archivebox.tests.test_ui_admin_links import _create_machine
 
@@ -188,7 +196,64 @@ def test_recent_capture_nodes(admin_user):
         stats={"sampled_at": time.time(), "cpu_count": 4, "cpu_load": [1, 2, 3], "mem_virt_used_pct": 50, "disk_data_free_gb": 25},
     )
     cache.clear()
-    assert await_metrics(admin_user)["nodes"]["label"] == "2 nodes healthy"
+    # Multiple HTML plugins, old captures, and error pages must not inflate a
+    # node's hourly rate. The serving host need not be the capture host.
+    for index, (machine, age, failed) in enumerate([(first, 5, False), (second, 1, True), (second, 61, False)]):
+        now = timezone.now()
+        page = Snapshot.objects.create(
+            crawl=crawl,
+            url=f"https://archivebox.io/?page={index}",
+            status="sealed",
+            downloaded_at=now - timedelta(minutes=age),
+        )
+        for plugin in ("dom", "wget"):
+            ArchiveResult.objects.create(
+                snapshot=page,
+                plugin=plugin,
+                hook_name=f"on_Snapshot__{plugin}",
+                status="succeeded",
+                process=Process.objects.create(machine=machine, process_type="hook"),
+                output_size=512,
+                start_ts=now,
+                end_ts=now,
+            )
+        if failed:
+            ArchiveResult.objects.create(
+                snapshot=page,
+                plugin="chrome",
+                hook_name="on_Snapshot__30_chrome_navigate",
+                status="failed",
+                start_ts=now,
+                end_ts=now,
+            )
+    summary = await_metrics(admin_user)
+    assert summary["nodes"]["label"] == "2 nodes healthy"
+    assert summary["throughput"]["successful"] == 1
+    assert sorted(row["urls"] for row in summary["nodes"]["rows"]) == [0, 1]
+    assert all("ram" not in row for row in summary["nodes"]["rows"])
+    scoped = await_metrics(admin_user, snapshot_id=str(page.pk))
+    assert all(row["urls"] == 0 for row in scoped["nodes"]["rows"])
+    Machine.objects.filter(pk=first.pk).update(
+        stats={
+            "sampled_at": time.time(),
+            "cpu_count": 24,
+            "cpu_capacity": 2.5,
+            "cpu_load": [1, 2, 8],
+            "mem_virt_used_pct": 50,
+            "pressure_percent": {"memory": 96},
+            "disk_data_free_gb": 15,
+            "disk_tmp_free_gb": 0.5,
+        },
+    )
+    cache.clear()
+    nodes = await_metrics(admin_user)["nodes"]
+    assert nodes["healthy"] == 1 and nodes["warning"]
+    row = next(row for row in nodes["rows"] if row["urls"] == 1)
+    assert row["ram"] == 96 and row["cores"] == 2.5 and row["disk"] == 0.5
+    assert set(row["warnings"]) == {"ram", "cpu", "disk"}
+    Machine.objects.filter(pk=first.pk).update(
+        stats={"sampled_at": time.time(), "cpu_count": 4, "cpu_load": [1, 2, 3], "mem_virt_used_pct": 50, "disk_data_free_gb": 25},
+    )
     Machine.objects.filter(pk=second.pk).update(stats={"sampled_at": time.time() - 360})
     cache.clear()
     nodes = await_metrics(admin_user)["nodes"]
@@ -231,7 +296,15 @@ def test_browser_reuses_telemetry_between_real_samples(admin_user, crawl, live_s
     machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
     machine.save(update_fields=["config"])
     peer = _create_machine()
-    stats = {"sampled_at": time.time(), "cpu_count": 4, "cpu_load": [1, 2, 3], "mem_virt_used_pct": 50}
+    stats = {
+        "sampled_at": time.time(),
+        "cpu_count": 24,
+        "cpu_capacity": 4,
+        "cpu_load": [1, 2, 3.2],
+        "mem_virt_used_pct": 50,
+        "pressure_percent": {"memory": 0.5},
+        "disk_tmp_free_gb": 7.5,
+    }
     for node, name, free in [(machine, "lime", 25), (peer, "lemon", 0.5)]:
         Machine.objects.filter(pk=node.pk).update(stats={**stats, "node": name, "disk_data_free_gb": free})
         Process.objects.create(machine=node, process_type="hook")
@@ -257,8 +330,18 @@ def test_browser_reuses_telemetry_between_real_samples(admin_user, crawl, live_s
             nodes.hover()
             expect(tooltip).to_be_visible()
             expect(tooltip).to_contain_text("1/2 nodes healthy | 1 low disk")
-            expect(tooltip).to_contain_text(f"lime ({machine.hostname}) · healthy")
-            expect(tooltip).to_contain_text("lemon (test-host) · low disk")
+            expect(tooltip).not_to_contain_text("Live runners")
+            expect(tooltip.locator("thead th")).to_have_text(["Hostname", "URLs/hr", "RAM %", "CPU", "Local disk space free"])
+            rows = tooltip.locator("tbody tr")
+            expect(rows).to_have_count(2)
+            healthy = rows.filter(has_text=machine.hostname)
+            expect(healthy.locator("th")).to_have_text(machine.hostname)
+            expect(healthy.locator("td")).to_have_text(["0", "0.5%", "3.2 / 4", "7.50 GiB"])
+            expect(healthy.locator(".error")).to_have_count(0)
+            low = rows.filter(has_text="test-host")
+            expect(low).to_have_css("background-color", "rgb(255, 244, 204)")
+            expect(low.locator("td.error")).to_have_text("0.50 GiB")
+            expect(low.locator("td.error")).to_have_css("background-color", "rgb(254, 226, 226)")
             tooltip.screenshot(path=str(tmp_path / "node-tooltip.png"))
             page.locator("#metric-throughput").hover()
             expect(tooltip).to_be_hidden()

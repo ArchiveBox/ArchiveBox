@@ -12,7 +12,7 @@ from typing import NamedTuple
 
 import psutil
 
-from archivebox.machine.detect import DATA_DIR, LOW_DISK_THRESHOLD_GB, cgroup_paths
+from archivebox.machine.detect import DATA_DIR, LOW_DISK_THRESHOLD_GB, cgroup_paths, read_pressure
 
 
 RESOURCE_RECHECK_SECONDS = 2.0
@@ -743,9 +743,7 @@ class ResourceAdmission:
                 if resource != "memory" and scoped_pressure_available:
                     break
                 try:
-                    line = next(line for line in path.read_text().splitlines() if line.startswith(f"{signal} "))
-                    fields = dict(field.split("=", 1) for field in line.split()[1:])
-                    total, avg10 = int(fields["total"]), float(fields["avg10"])
+                    total, avg10 = read_pressure(path, signal)
                     if path == scoped_cpu_path and (total < 0 or not 0 <= avg10 <= 100):
                         continue
                     self._pressure_percent[resource] = max(self._pressure_percent.get(resource, 0), avg10)

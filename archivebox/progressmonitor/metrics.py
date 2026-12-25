@@ -14,11 +14,11 @@ import psutil
 from atomicwrites import atomic_write
 from django.core.cache import cache, caches
 from django.db import close_old_connections, connections
-from django.db.models import Count, Exists, OuterRef, Q
+from django.db.models import Count, Exists, OuterRef, Q, Subquery
 from django.utils import timezone
 
 from archivebox.config.constants import CONSTANTS
-from archivebox.machine.detect import get_live_system_stats
+from archivebox.machine.detect import LOW_DISK_THRESHOLD_GB, get_live_system_stats
 from archivebox.progressmonitor.collection import failed_load_count
 
 _refresh_lock = Lock()
@@ -101,7 +101,7 @@ async def publish_crawl_usage(crawl_id, running_hooks, config):
         live_crawl_usage.pop(crawl_id, None)
 
 
-def recent_nodes(now):
+def recent_nodes(now, successful, content):
     from archivebox.core.templatetags.core_tags import machine_health_warning
     from archivebox.crawls.base_algorithm import live_runner_machines
     from archivebox.machine.models import Machine, Process
@@ -110,41 +110,64 @@ def recent_nodes(now):
     since = now - timedelta(minutes=5)
     work = Process.objects.filter(created_at__range=(since, now), process_type__in=[Process.TypeChoices.HOOK, Process.TypeChoices.BINARY])
     machines = live_runner_machines() | Machine.objects.filter(pk__in=work.values("machine_id"))
-    nodes = list(machines.order_by("hostname").values_list("hostname", "stats"))
+    nodes = list(machines.order_by("hostname", "pk").values_list("pk", "hostname", "stats"))
     if len(nodes) < 2:
         return None
+    # Attribute each saved snapshot to its latest successful web output.
+    # A retry on another node or several HTML plugins must not multiply it.
+    # Group the same indexed hour as the badge, once for the entire cluster.
+    capture = content.filter(process_id__isnull=False).order_by("-end_ts", "-pk").values("process__machine_id")[:1]
+    rates = dict(
+        successful.order_by()
+        .annotate(node_id=Subquery(capture, output_field=Machine._meta.pk))
+        .values_list("node_id")
+        .annotate(urls=Count("url", distinct=True)),
+    )
     warnings = Counter()
-    lines = ["Live runners and captures in the last 5 minutes"]
-    for hostname, stats in nodes:
+    rows = []
+    for pk, hostname, stats in nodes:
         stats = stats if isinstance(stats, dict) else {}
-        name = f"{stats['node']} ({hostname})" if stats.get("node") else hostname
-        try:
-            if stats["sampled_at"] < since.timestamp():
-                warnings["stale stats"] += 1
-                lines.append(f"{name} · stale stats")
-                continue
-            load = stats["cpu_load"][2]
-            readings = (
-                f"15m load {load:.1f} / {stats['cpu_count']} CPUs · "
-                f"RAM {stats['mem_virt_used_pct']:.0f}% · {stats['disk_data_free_gb']:.2f} GiB free"
-            )
-            warning = machine_health_warning(stats)["mode"].replace("_", " ")
-        except (KeyError, TypeError, ValueError, IndexError):
-            warning, readings = "no stats", ""
-        if warning:
-            warnings[warning] += 1
-        lines.append(f"{name} · {warning or 'healthy'} · {readings}".rstrip(" ·"))
-    healthy = len(nodes) - sum(warnings.values())
+        issues = {}
+        row = {"hostname": hostname, "urls": rates.get(pk, 0), "warnings": issues}
+        rows.append(row)
+        sampled = stats.get("sampled_at")
+        if not isinstance(sampled, (int, float)) or sampled < since.timestamp():
+            row["status"] = "stale stats" if sampled else "no stats"
+            warnings[row["status"]] += 1
+            continue
+
+        # Check each resource independently; one node can be short of both
+        # RAM and disk. Older peers may lack pressure or container quotas.
+        pressure = stats.get("pressure_percent")
+        ram = pressure.get("memory") if isinstance(pressure, dict) else None
+        if isinstance(ram, (int, float)):
+            row["ram"] = ram
+            if ram > 90:
+                issues["ram"] = "high memory pressure"
+        load = stats.get("cpu_load")
+        cores = stats.get("cpu_capacity") or stats.get("cpu_count")
+        if isinstance(load, (list, tuple)) and len(load) >= 3 and isinstance(load[2], (int, float)) and isinstance(cores, (int, float)):
+            row.update(load=load[2], cores=cores)
+            if machine_health_warning({"cpu_load": load, "cpu_count": cores})["mode"]:
+                issues["cpu"] = "high load"
+        # Data and scratch can be separate mounts. Report the bottleneck
+        # in free bytes and use that same drive's utilization for warnings.
+        disks = [(free, name) for name in ("data", "tmp") if isinstance(free := stats.get(f"disk_{name}_free_gb"), (int, float))]
+        if disks:
+            free, name = min(disks)
+            row["disk"] = free
+            used = stats.get(f"disk_{name}_used_pct")
+            if free < LOW_DISK_THRESHOLD_GB or (isinstance(used, (int, float)) and used > 90):
+                issues["disk"] = "low disk"
+        if not any(key in row for key in ("load", "ram", "disk")):
+            row["status"] = "no stats"
+            warnings["no stats"] += 1
+        warnings.update(issues.values())
+    healthy = sum(not row["warnings"] and not row.get("status") for row in rows)
     prefix = f"{healthy}/" if warnings else ""
     label = f"{prefix}{len(nodes)} nodes healthy" + "".join(f" | {count} {reason}" for reason, count in warnings.items())
     # Missing readings belong in the summary but do not indicate resource pressure.
-    return {
-        "count": len(nodes),
-        "healthy": healthy,
-        "label": label,
-        "title": "\n".join(lines),
-        "warning": bool(warnings.keys() - {"no stats", "stale stats"}),
-    }
+    return {"count": len(nodes), "healthy": healthy, "label": label, "rows": rows, "warning": any(row["warnings"] for row in rows)}
 
 
 def system_metrics_path():
@@ -226,7 +249,7 @@ def progress_metrics(user, *, crawl_id=None, snapshot_id=None, system_only=False
                     )
                     if not throughput["navigation_failures"]:
                         del throughput["navigation_failures"]
-                    nodes = recent_nodes(now) if owner_id is None else None
+                    nodes = recent_nodes(now, scope.filter(captured), content) if owner_id is None else None
                 system = cache.get("progress-system-metrics")
                 if system is None or time() - system["sampled_at"] >= REFRESH_SECONDS:
                     system = get_live_system_stats(CONSTANTS.DATA_DIR)

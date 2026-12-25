@@ -1192,13 +1192,50 @@
         window.addEventListener('resize', hideNodes);
     }
 
+    function renderNodes(nodes) {
+        // Keep the badge accessible and provide a text fallback on browsers
+        // without popovers. Only the table carries visual warning colors.
+        // During a rolling upgrade a peer may still send a plain summary.
+        if (!nodes.rows) {
+            metricBadge('nodes', nodes.count, nodes.label, nodes.warning ? 'warning' : '');
+            if (nodeTooltip) nodeTooltip.textContent = nodes.label;
+            return;
+        }
+        const lines = [nodes.label];
+        const rows = nodes.rows.map(row => {
+            const ram = row.ram == null ? '—' : `${Number(row.ram.toFixed(2))}%`;
+            const cpu = row.load == null ? '—' : `${row.load.toFixed(1)} / ${row.cores}`;
+            const disk = row.disk == null ? '—' : `${row.disk.toFixed(2)} GiB`;
+            const warnings = Object.values(row.warnings);
+            const status = row.status || warnings.join(', ') || 'healthy';
+            lines.push(`${row.hostname} · ${status} · ${row.urls} URLs/hr · RAM ${ram} · CPU ${cpu} · ${disk} free`);
+            const cell = (key, value) => `<td${row.warnings[key] ? ' class="error"' : ''}>${escapeHtml(value)}</td>`;
+            return `<tr${warnings.length ? ' class="warning"' : ''}>
+                <th scope="row">${escapeHtml(row.hostname)}</th>
+                <td>${escapeHtml(row.urls)}</td>
+                ${row.status ? `<td class="unavailable" colspan="3">${escapeHtml(row.status)}</td>`
+                    : cell('ram', ram) + cell('cpu', cpu) + cell('disk', disk)}
+            </tr>`;
+        });
+        metricBadge('nodes', nodes.count, lines.join('\n'), nodes.warning ? 'warning' : '');
+        if (nodeTooltip) {
+            nodeTooltip.innerHTML = `<table>
+                <caption>${escapeHtml(nodes.label)}</caption>
+                <thead><tr><th scope="col">Hostname</th><th scope="col">URLs/hr</th>
+                    <th scope="col" aria-label="RAM pressure, percent">RAM %</th>
+                    <th scope="col" aria-label="15-minute load / available cores">CPU</th>
+                    <th scope="col">Local disk space free</th></tr></thead>
+                <tbody>${rows.join('')}</tbody>
+            </table>`;
+        }
+    }
+
     function metricBadge(name, text, tooltip, health = '', sampleTimes = []) {
         const el = document.getElementById(`metric-${name}`);
         if (!el) return;
         el.hidden = text == null;
         el.querySelector('.metric-text').textContent = text;
-        if (el === nodeBadge && nodeTooltip) nodeTooltip.textContent = tooltip;
-        else el.title = tooltip;
+        if (el !== nodeBadge || !nodeTooltip) el.title = tooltip;
         el.setAttribute('aria-label', text == null ? tooltip : `${text}. ${tooltip}`);
         el.classList.toggle('warning', health === 'warning');
         el.classList.toggle('error', health === 'error');
@@ -1263,7 +1300,7 @@
         const showSize = archiveBytes > 1024 ** 2;
         storage.hidden = !showNodes && !showSize;
         if (showNodes) {
-            metricBadge('nodes', nodes.count, `${nodes.label}\n${nodes.title}`, nodes.warning ? 'warning' : '');
+            renderNodes(nodes);
         } else {
             nodeBadge.hidden = true;
             nodeTooltip?.hidePopover();

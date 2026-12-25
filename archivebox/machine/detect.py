@@ -343,13 +343,30 @@ def get_os_info() -> dict[str, Any]:
     }
 
 
-def get_host_stats() -> dict[str, Any]:
+def read_pressure(path: Path, signal: str) -> tuple[int, float]:
+    """Read cumulative stall time and the kernel's ten-second pressure average."""
+    line = next(line for line in path.read_text().splitlines() if line.startswith(f"{signal} "))
+    fields = dict(field.split("=", 1) for field in line.split()[1:])
+    return int(fields["total"]), float(fields["avg10"])
+
+
+def get_host_stats(*, tmp_dir: str | None = None) -> dict[str, Any]:
     from archivebox.config.version import VERSION
+    from archivebox.workers.resource_admission import resource_admission
 
     try:
         # disk_usage only needs the filesystem. Sampling each runner's
         # heartbeat must not create and remove a directory on that volume.
-        tmp_usage = psutil.disk_usage(tempfile.gettempdir())
+        tmp_usage = psutil.disk_usage(tmp_dir or os.environ.get("TMP_DIR") or tempfile.gettempdir())
+        # Use the same full-stall PSI as capture admission. Cached RAM can
+        # be reclaimed, so bytes in use cannot stand in for memory pressure.
+        pressure = {}
+        for path in [*(group / "memory.pressure" for group in cgroup_paths()), Path("/proc/pressure/memory")]:
+            try:
+                _, avg10 = read_pressure(path, "full")
+                pressure["memory"] = max(pressure.get("memory", 0), avg10)
+            except (OSError, ValueError, KeyError, StopIteration):
+                continue
         app_usage = psutil.disk_usage(str(PACKAGE_DIR))
         data_usage = psutil.disk_usage(str(DATA_DIR))
         mem_usage = psutil.virtual_memory()
@@ -369,6 +386,8 @@ def get_host_stats() -> dict[str, Any]:
             "archivebox_version": VERSION,
             "cpu_boot_time": datetime.fromtimestamp(psutil.boot_time()).isoformat(),
             "cpu_count": psutil.cpu_count(logical=False),
+            "cpu_capacity": resource_admission.cpu_capacity(),
+            "pressure_percent": pressure,
             "cpu_load": psutil.getloadavg(),
             # "cpu_pct": psutil.cpu_percent(interval=1),
             "mem_virt_used_pct": mem_usage.percent,

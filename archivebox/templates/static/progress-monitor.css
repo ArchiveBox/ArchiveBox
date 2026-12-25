@@ -169,19 +169,43 @@
     position: fixed;
     inset: auto;
     margin: 0;
-    max-width: calc(100vw - 40px);
-    padding: 8px 12px;
+    box-sizing: border-box;
+    width: max-content;
+    max-width: calc(100vw - 16px);
+    max-height: calc(100dvh - 16px);
+    padding: 0;
     border: 1px solid #bcc8d4;
     border-radius: 6px;
     background: #fff;
     box-shadow: 0 4px 16px #23364b20;
     color: #293b4e;
-    white-space: pre-line;
-    overflow-wrap: anywhere;
-    line-height: 1.7;
     font-variant-numeric: tabular-nums;
 }
-#metric-nodes-tooltip::first-line { color: #225f9b; font-weight: 600; }
+#metric-nodes-tooltip table { width: 100%; margin: 0; border-collapse: collapse; }
+#metric-nodes-tooltip :is(caption, th, td) {
+    padding: 5px 10px;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    line-height: 1.35;
+    text-align: right;
+    text-transform: none;
+    white-space: nowrap;
+    border: none;
+    border-bottom: 1px solid #e2e8f0;
+}
+#metric-nodes-tooltip caption { text-align: left; font-weight: 600; color: #225f9b; padding-block: 8px; }
+#metric-nodes-tooltip thead th { background: #f1f5f9; font-weight: 600; color: #455971; }
+#metric-nodes-tooltip th:first-child { text-align: left; max-width: 24ch; white-space: normal; overflow-wrap: anywhere; }
+#metric-nodes-tooltip tbody tr { background: #fff; }
+#metric-nodes-tooltip tbody tr:last-child > * { border-bottom: none; }
+#metric-nodes-tooltip tbody tr.warning { background: #fff4cc; }
+#metric-nodes-tooltip td.error { color: #b4232a; background: #fee2e2; font-weight: 600; }
+#metric-nodes-tooltip td.unavailable { text-align: center; color: #526171; }
+@media (max-width: 520px) {
+    #metric-nodes-tooltip :is(caption, th, td) { padding: 5px 4px; font-size: 11px; white-space: normal; }
+    #metric-nodes-tooltip thead th:last-child { max-width: 10ch; }
+}
 #progress-monitor .metric-badge.warning { color: #805100; background: #fff4cc; border-color: #edcf74; }
 #progress-monitor .metric-badge.error { color: #b4232a; background: #fee2e2; border-color: #f5b9bc; }
 #progress-monitor .metric-badge:focus-visible { outline: 2px solid #1c65b6; }

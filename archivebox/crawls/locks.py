@@ -244,7 +244,7 @@ def renew_queued_crawls(process) -> Iterator[None]:
                         usage = live_crawl_usage.copy() if uses_crawl_claims() else {}
                         if usage or last_sample is None or time.monotonic() - last_sample >= 60:
                             last_sample = time.monotonic()
-                            if stats := get_host_stats():
+                            if stats := get_host_stats(tmp_dir=config.get("TMP_DIR")):
                                 if usage:
                                     stats["crawl_usage"] = usage
                                 Machine.objects.filter(pk=process.machine_id).update(stats=stats)
