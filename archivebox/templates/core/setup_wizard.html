@@ -154,7 +154,7 @@
     </details>
     <details data-section="storage" data-status="ready">
       <summary>Storage: Where your data is stored
-        <small>{% if storage_provider %}{{ storage_provider }} · Configured by environment{% else %}Store captures locally by default or upload them to remote storage.{% endif %}</small>
+        <small>{% if storage_provider %}{{ storage_provider }} · Set by Environment Variable{% else %}Store captures locally by default or upload them to remote storage.{% endif %}</small>
       </summary>
       <iframe title="Storage setup" data-src="{% url 'storage:index' %}?setup=1"></iframe>
     </details>

@@ -1,7 +1,7 @@
 <div class="plugin-config-field {% block field_class %}{% endblock %}" data-search="{{ field.key }} {{ field.label }} {{ field.description }}">
     <label for="id_{{ field.input_name }}">
         <span title="{{ field.key }}">{% block label %}{{ field.label }}{% endblock %}</span>
-        {% if field.environment %}<small class="config-environment">Environment</small>{% endif %}
+        {% if field.environment %}<small class="config-environment">Set by Environment Variable</small>{% endif %}
     </label>
     <div class="plugin-config-control"{% if field.environment %} inert{% endif %}>
     {% block widget %}{% if field.kind == "boolean" %}

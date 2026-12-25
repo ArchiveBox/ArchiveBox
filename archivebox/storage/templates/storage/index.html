@@ -145,7 +145,7 @@
         {% endif %}
       </span>
       <div>
-        <small>{% if managed %}Configured by environment{% elif provider %}Provider{% else %}Saved location{% endif %}</small>
+        <small>{% if managed %}Set by Environment Variable{% elif provider %}Provider{% else %}Saved location{% endif %}</small>
         <strong>{% firstof provider_name current %}</strong>
         {% if upload %}<span class="uploading">● Automatic uploads</span>{% endif %}
       </div>
