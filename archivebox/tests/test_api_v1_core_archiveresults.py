@@ -399,5 +399,5 @@ def test_archiveresults_api_join_filters_count_distinct_primary_keys(client, api
     ]
     assert count_queries
     assert any("SELECT DISTINCT" in query.upper() for query in count_queries), count_queries
-    assert not any('"core_archiveresult"."output_files" AS' in query for query in count_queries), count_queries
+    assert not any("storage_archiveresultfile" in query for query in count_queries), count_queries
     assert not any('"core_archiveresult"."notes" AS' in query for query in count_queries), count_queries
