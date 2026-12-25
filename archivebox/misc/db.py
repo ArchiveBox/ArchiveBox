@@ -728,9 +728,18 @@ def _guard_write(execute, sql, params, many, context):
     # actual write with schema changes, never a crawl, hook or B2 request.
     postgres = db.vendor == "postgresql"
     if postgres:
-        # A transaction-level lock acquired in autocommit would be gone
-        # before the write. Reuse an enclosing atomic block if present.
-        scope = db.connection.transaction() if db.get_autocommit() else nullcontext()
+        from psycopg import Pipeline
+
+        # PostgreSQL keeps extended-query statements in one implicit transaction
+        # until Sync. Fetching the guard results only flushes the pipeline, so
+        # the same migration lock covers the write without BEGIN/COMMIT trips.
+        # Leave batches, multi-statement SQL and caller-owned transactions alone.
+        if not db.get_autocommit():
+            scope = nullcontext()
+        elif not many and command in {"INSERT", "UPDATE", "DELETE"} and ";" not in str(sql) and Pipeline.is_supported():
+            scope = db.connection.pipeline()
+        else:
+            scope = db.connection.transaction()
     else:
         scope = Path(db.settings_dict["NAME"]).resolve().with_name("migrate.lock").open("a+")
 
@@ -1009,20 +1018,31 @@ def _migration_history(*, serving=False, guard_write=False, wait=False):
             path = Path(connection.settings_dict["NAME"]).resolve()
             info = path.stat()
             reader = _migration_reader(path, os.getpid(), info.st_dev, info.st_ino)
-        with connection.wrap_database_errors, closing(reader.cursor()) as cursor:
-            # Send both statements in one round trip per write. They must
-            # remain separate statements so READ COMMITTED sees migrations
-            # that finished while the first statement waited for the lock.
-            history = "SELECT app, name FROM django_migrations"
-            if guard_write and connection.vendor == "postgresql":
-                lock = "pg_advisory_xact_lock_shared" if wait else "pg_try_advisory_xact_lock_shared"
-                cursor.execute(f"SELECT {lock}(hashtext('archivebox.migrate')); " + history, prepare=False)
-                if not wait and not cursor.fetchone()[0]:
+        history = "SELECT app, name FROM django_migrations"
+        if guard_write and connection.vendor == "postgresql":
+            # These must be separate statements so READ COMMITTED sees any
+            # migrations that finished while the first statement waited.
+            lock = "pg_advisory_xact_lock_shared" if wait else "pg_try_advisory_xact_lock_shared"
+            guard = f"SELECT {lock}(hashtext('archivebox.migrate'))"
+            with connection.wrap_database_errors, connection.connection.cursor() as cursor:
+                if connection.connection.info.pipeline_status:
+                    # Extended queries allow one statement per cursor. Queue
+                    # both before reading either to share a network round trip.
+                    with connection.connection.cursor() as check:
+                        check.execute(guard, prepare=False)
+                        cursor.execute(history, prepare=False)
+                        acquired = wait or check.fetchone()[0]
+                else:
+                    cursor.execute(guard + "; " + history, prepare=False)
+                    acquired = wait or cursor.fetchone()[0]
+                    cursor.nextset()
+                if not acquired:
                     raise DatabaseError("Database migration in progress")
-                cursor.nextset()
-            else:
+                recorded = set(cursor.fetchall())
+        else:
+            with connection.wrap_database_errors, closing(reader.cursor()) as cursor:
                 cursor.execute(history)
-            recorded = set(cursor.fetchall())
+                recorded = set(cursor.fetchall())
     else:
         recorded = retry_sqlite_locks(
             lambda: set(MigrationRecorder(connection).applied_migrations()),

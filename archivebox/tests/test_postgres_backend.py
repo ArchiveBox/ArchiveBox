@@ -109,6 +109,44 @@ def pg_query(pg_server: dict, dbname: str, query: LiteralString) -> list[tuple]:
         return conn.execute(query).fetchall()
 
 
+def test_postgres_autocommit_write_keeps_migration_guard_until_sync(pg_server, tmp_path):
+    env = pg_cli_env(pg_server, unique_dbname(), disable_extractors=True)
+    init = run_archivebox_cmd(["init", "--quick"], cwd=tmp_path, env=env, timeout=300)
+    assert init.returncode == 0, init.stderr
+    check = """
+from django.db import connection, IntegrityError
+from psycopg import pq
+
+def observe(execute, sql, params, many, context):
+    # The Django wrapper runs inside the migration guard, before sending DML.
+    assert connection.connection.info.pipeline_status == pq.PipelineStatus.ON
+    return execute(sql, params, many, context)
+
+with connection.cursor() as cursor:
+    cursor.execute("CREATE TEMP TABLE guarded (id integer PRIMARY KEY, protected boolean NOT NULL)")
+    with connection.execute_wrapper(observe):
+        # The guard must still be held when PostgreSQL evaluates the INSERT.
+        cursor.execute('''INSERT INTO guarded SELECT %s, EXISTS (
+            SELECT FROM pg_locks WHERE pid = pg_backend_pid() AND locktype = 'advisory'
+            AND mode = 'ShareLock' AND granted AND objid = hashtext('archivebox.migrate')::oid
+        ) RETURNING protected''', [1])
+    assert cursor.rowcount == 1 and cursor.fetchone() == (True,)
+    assert connection.connection.info.transaction_status == pq.TransactionStatus.IDLE
+    try:
+        cursor.execute('INSERT INTO guarded VALUES (%s, false)', [1])
+    except IntegrityError:
+        pass
+    else:
+        raise AssertionError("Duplicate write succeeded")
+    cursor.execute('UPDATE guarded SET protected = false WHERE id = %s', [1])
+    assert cursor.rowcount == 1
+    cursor.execute('SELECT * FROM guarded')
+    assert cursor.fetchall() == [(1, False)]
+"""
+    result = run_archivebox_cmd(["manage", "shell", "-c", check], cwd=tmp_path, env=env, timeout=120)
+    assert result.returncode == 0, result.stderr
+
+
 def test_postgres_http_worker_reuses_connections_across_request_threads(pg_server, tmp_path):
     import sys
 
