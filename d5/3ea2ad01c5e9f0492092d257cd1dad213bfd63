@@ -1,0 +1,23 @@
+archivebox/core/share_email.py
+  s_5ec7e1aa914d69::t_7ff25781f10339 153
+archivebox/templates/registration/share_email.html
+  s_5ec7e1aa914d69::t_cacdc5fa9a0221 33
+archivebox/tests/test_allauth_password_reset.py
+  s_5ec7e1aa914d69::t_70048110aeb941 266
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "d53ea2ad01c5e9f0492092d257cd1dad213bfd63",
+  "prompts": {},
+  "sessions": {
+    "s_5ec7e1aa914d69": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a216fa-9135-7f82-9814-886f24937e1b",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
