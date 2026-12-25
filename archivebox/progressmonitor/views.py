@@ -1764,6 +1764,10 @@ def live_progress_view(request, *, authorized_snapshot=None):
                     cover_url = ""
                     preview = running_previews.get(key)
                     icon_url = favicon_url(row, get_snapshot_role_result(archiveresults_by_snapshot.get(key, ()), "list_icon"))
+                    if not icon_url and admin_previews and preview:
+                        # Resolve a previous capture only when a tab requests
+                        # its icon and the provider has no shared domain URL.
+                        icon_url = reverse("admin:core_snapshot_preview", args=(key,), query={"favicon": 1})
                     if admin_previews and preview and preview[2] == "chrome_screencast" and key not in loaded_at and key not in navigating:
                         cover_url = reverse(
                             "admin:core_snapshot_preview",

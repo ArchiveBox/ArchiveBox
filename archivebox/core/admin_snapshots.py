@@ -1270,6 +1270,22 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
 
             if snapshot.status != Snapshot.StatusChoices.STARTED:
                 raise Http404("Snapshot preview unavailable")
+            if request.GET.get("favicon") == "1":
+                # The live capture has no icon yet. Look only at accessible
+                # captures of the same host and port, never the live site.
+                if snapshot.reversed_domain:
+                    candidates = Snapshot.objects.filter(reversed_domain=snapshot.reversed_domain, status=Snapshot.StatusChoices.SEALED)
+                    ids = scoped_records(request.user, candidates).order_by("-pk").values("pk")[:16]
+                    icon = favicon_results().filter(snapshot_id__in=ids).order_by("-pk").first()
+                    if icon and (path := icon.embed_path()):
+                        return redirect(
+                            reverse(
+                                "admin:core_snapshot_preview",
+                                args=(icon.snapshot_id, icon.plugin, path.removeprefix(f"{icon.plugin}/")),
+                                query={"thumbnail": 1, "v": str(icon.id)},
+                            ),
+                        )
+                return HttpResponse(status=204)
             # A live tab can belong to another node. Only screencast workers
             # subscribe to frame requests. Ordinary card URLs refer to a
             # specific cover already found in this node's thumbnail cache.
