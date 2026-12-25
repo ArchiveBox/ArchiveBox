@@ -1115,6 +1115,11 @@ def snapshot_url(context, snapshot, path: str = "") -> str:
 @register.simple_tag(takes_context=True)
 def snapshot_files_url(context, snapshot, path: str = "") -> str:
     if context.get("STATIC_EXPORT"):
+        # "Other files" links name individual folders. Only the snapshot root
+        # and folders missing from a partial export need the manifest.
+        if path and (render_directory := context.get("STATIC_DIRECTORY_INDEX")):
+            if index := render_directory(path):
+                return _snapshot_url_for_context(context, snapshot, index)
         return _snapshot_url_for_context(context, snapshot, "index.jsonl")
     return build_snapshot_files_url(
         str(_snapshot_id(snapshot)),
@@ -1955,6 +1960,7 @@ def write_static_plugin_previews(context, *, player_files: dict[str, str] | None
                     if child.name.startswith(".") or child.is_symlink() or not child.is_dir():
                         continue
                     render_directory(child.relative_to(directory))
+        return index.relative_to(directory).as_posix()
 
     for folder in sorted(preview_directories):
         render_directory(folder.relative_to(directory))
