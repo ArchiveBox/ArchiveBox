@@ -56,9 +56,17 @@ def recent_nodes(now):
         if warning:
             warnings[warning] += 1
         lines.append(f"{name} · {warning or 'healthy'} · {readings}".rstrip(" ·"))
-    prefix = f"{len(nodes) - sum(warnings.values())}/" if warnings else ""
+    healthy = len(nodes) - sum(warnings.values())
+    prefix = f"{healthy}/" if warnings else ""
     label = f"{prefix}{len(nodes)} nodes healthy" + "".join(f" | {count} {reason}" for reason, count in warnings.items())
-    return {"label": label, "title": "\n".join(lines), "warning": bool(warnings)}
+    # Missing readings belong in the summary but do not indicate resource pressure.
+    return {
+        "count": len(nodes),
+        "healthy": healthy,
+        "label": label,
+        "title": "\n".join(lines),
+        "warning": bool(warnings.keys() - {"no stats", "stale stats"}),
+    }
 
 
 def system_metrics_path():

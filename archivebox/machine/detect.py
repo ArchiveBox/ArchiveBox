@@ -74,39 +74,53 @@ def get_live_system_stats(data_dir: Path) -> dict[str, Any]:
     except (OSError, psutil.Error):
         pass
     try:
-        stats["disk_free_bytes"] = psutil.disk_usage(str(data_dir)).free
+        usage = psutil.disk_usage(str(data_dir))
+        stats.update(disk_free_bytes=usage.free, disk_total_bytes=usage.total)
     except (OSError, psutil.Error):
         pass
     try:
-        disk = psutil.disk_io_counters()
+        # The sampler runs on short-lived threads. Use the same interval as
+        # I/O instead of psutil.cpu_percent's thread-local first reading.
         cpu = psutil.cpu_times()
+        current = {
+            "time": sampled_at,
+            "cpu_time": sum(value for name, value in cpu._asdict().items() if name not in {"guest", "guest_nice"}),
+            "idle": cpu.idle + getattr(cpu, "iowait", 0),
+            "wait": getattr(cpu, "iowait", None),
+        }
+    except (OSError, psutil.Error):
+        return stats
+    try:
+        disk = psutil.disk_io_counters()
         if disk is not None:
-            current = {
-                "time": sampled_at,
-                "operations": disk.read_count + disk.write_count,
-                "bytes": disk.read_bytes + disk.write_bytes,
-                "io_ms": disk.read_time + disk.write_time,
-                "cpu_time": sum(value for name, value in cpu._asdict().items() if name not in {"guest", "guest_nice"}),
-                "wait": getattr(cpu, "iowait", None),
-            }
-            previous, _live_io_sample = _live_io_sample, current
-            if previous and current["time"] > previous["time"]:
-                seconds = current["time"] - previous["time"]
-                operations = current["operations"] - previous["operations"]
-                transferred = current["bytes"] - previous["bytes"]
-                io_ms = current["io_ms"] - previous["io_ms"]
-                cpu_time = current["cpu_time"] - previous["cpu_time"]
-                if min(operations, transferred, io_ms) >= 0:
-                    stats["io"] = {
-                        "operations_per_second": round(operations / seconds, 1),
-                        "bytes_per_second": round(transferred / seconds),
-                        "mean_io_ms": round(io_ms / operations, 2) if operations else None,
-                        "wait_percent": round(100 * max(0, current["wait"] - previous["wait"]) / cpu_time, 1)
-                        if cpu_time > 0 and current["wait"] is not None and previous["wait"] is not None
-                        else None,
-                    }
+            current.update(
+                operations=disk.read_count + disk.write_count,
+                bytes=disk.read_bytes + disk.write_bytes,
+                io_ms=disk.read_time + disk.write_time,
+            )
     except (OSError, psutil.Error):
         pass
+
+    previous, _live_io_sample = _live_io_sample, current
+    if previous and current["time"] > previous["time"]:
+        cpu_time = current["cpu_time"] - previous["cpu_time"]
+        idle = current["idle"] - previous["idle"]
+        if 0 <= idle <= cpu_time and cpu_time > 0:
+            stats["cpu_percent"] = round(100 * (cpu_time - idle) / cpu_time, 1)
+        if "operations" in current and "operations" in previous:
+            seconds = current["time"] - previous["time"]
+            operations = current["operations"] - previous["operations"]
+            transferred = current["bytes"] - previous["bytes"]
+            io_ms = current["io_ms"] - previous["io_ms"]
+            if min(operations, transferred, io_ms) >= 0:
+                stats["io"] = {
+                    "operations_per_second": round(operations / seconds, 1),
+                    "bytes_per_second": round(transferred / seconds),
+                    "mean_io_ms": round(io_ms / operations, 2) if operations else None,
+                    "wait_percent": round(100 * max(0, current["wait"] - previous["wait"]) / cpu_time, 1)
+                    if cpu_time > 0 and current["wait"] is not None and previous["wait"] is not None
+                    else None,
+                }
     return stats
 
 

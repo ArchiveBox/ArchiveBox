@@ -590,6 +590,23 @@ print(local)
 
         from archivebox.machine.models import Machine
         from archivebox.personas.models import Persona
+        from archivebox.tests.conftest import run_test_hook
+
+        # Run the wait hook without a launched browser so this crawl has both
+        # a successful cleanup and a real, actionable setup failure.
+        chrome = Path(str(files("abx_plugins.plugins.chrome")))
+        wait = run_test_hook(
+            chrome / "on_CrawlSetup__91_chrome_wait.js",
+            Path(crawl.output_dir) / "chrome",
+            config={
+                **resolve_abxpkg_binary_env(browser_runtime["lib_dir"], deps_from=chrome / "config.json"),
+                "CRAWL_DIR": str(crawl.output_dir),
+                "CHROME_ISOLATION": "crawl",
+                "CHROME_TIMEOUT": 5,
+            },
+            url="https://archivebox.io/",
+        )
+        assert wait.exit_code == 1 and "No Chrome session" in wait.stderr
 
         port = urlsplit(live_server.url).port
         origin = f"http://admin.archivebox.localhost:{port}"
@@ -629,6 +646,9 @@ print(local)
                     toggle.click()
                 header = page.locator(f'.crawl-item[data-crawl-id="{crawl.pk}"] .crawl-header')
                 expect(header).to_be_visible()
+                setup = header.locator("..").locator(".crawl-setup")
+                expect(setup.locator(".extractor-badge")).to_have_count(1)
+                expect(setup.locator(".extractor-badge.failed")).to_contain_text("chrome wait")
                 # The options, MAX and AVG should share a single line on desktop.
                 expect(header.locator(".crawl-usage")).to_have_count(2)
                 assert header.locator(".crawl-badges > span").evaluate_all("rows => new Set(rows.map(row => row.offsetTop)).size") == 1

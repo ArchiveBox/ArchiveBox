@@ -56,7 +56,7 @@ def test_metrics_scope_finished_attempts_and_cached_read_only_access(admin_user,
     assert system["cpu_count"] > 0
     assert len(system["load_avg"]) == 3
     assert 0 <= system["memory_available_bytes"] <= system["memory_total_bytes"]
-    assert system["disk_free_bytes"] > 0
+    assert 0 < system["disk_free_bytes"] <= system["disk_total_bytes"]
     assert "storage" not in summary
     from archivebox.progressmonitor.metrics import system_metrics_path
 
@@ -163,10 +163,12 @@ def test_progress_metrics_are_admin_only(client, admin_user, snapshot):
     response = client.get("/progress.json", {"snapshot_id": str(snapshot.pk), "metrics": "1"}, HTTP_HOST=ADMIN_TEST_HOST)
     assert response.status_code == 200, response.content
     assert "metrics" not in response.json()
+    assert "server_hostname" not in response.json()
     client.force_login(admin_user)
     response = client.get("/progress.json", {"snapshot_id": str(snapshot.pk), "metrics": "1"}, HTTP_HOST=ADMIN_TEST_HOST)
     assert response.status_code == 200, response.content
     assert "metrics" in response.json()
+    assert response.json()["server_hostname"]
     assert "metrics" not in client.get("/progress.json", HTTP_HOST=ADMIN_TEST_HOST).json()
 
 
@@ -189,7 +191,9 @@ def test_recent_capture_nodes(admin_user):
     assert await_metrics(admin_user)["nodes"]["label"] == "2 nodes healthy"
     Machine.objects.filter(pk=second.pk).update(stats={"sampled_at": time.time() - 360})
     cache.clear()
-    assert await_metrics(admin_user)["nodes"]["label"] == "1/2 nodes healthy | 1 stale stats"
+    nodes = await_metrics(admin_user)["nodes"]
+    assert nodes["label"] == "1/2 nodes healthy | 1 stale stats"
+    assert not nodes["warning"]
 
 
 def test_progress_recognizes_idle_peer_until_heartbeat_expires(admin_client, admin_user):
@@ -241,11 +245,12 @@ def test_browser_reuses_telemetry_between_real_samples(admin_user, crawl, live_s
             page.locator("#id_password").fill("testpassword")
             page.locator('input[type="submit"]').click()
             page.wait_for_url("**/admin/")
-            resources = page.locator("#metric-resources .metric-text")
-            expect(resources).not_to_have_text("— · RAM —")
+            storage = page.locator("#metric-storage")
+            expect(storage).to_have_text("0 B")
             nodes = page.locator("#metric-nodes")
             expect(nodes).to_be_visible()
             expect(nodes).to_have_text("1/2 nodes healthy | 1 low disk")
+            assert "warning" in nodes.get_attribute("class").split()
             assert "test-host" in nodes.get_attribute("aria-label")
             tooltip = page.locator("#metric-nodes-tooltip")
             nodes.hover()
@@ -253,18 +258,18 @@ def test_browser_reuses_telemetry_between_real_samples(admin_user, crawl, live_s
             expect(tooltip).to_contain_text(f"lime ({machine.hostname}) · healthy")
             expect(tooltip).to_contain_text("lemon (test-host) · low disk")
             tooltip.screenshot(path=str(tmp_path / "node-tooltip.png"))
-            resources.hover()
+            storage.hover()
             expect(tooltip).to_be_hidden()
             nodes.focus()
             expect(tooltip).to_be_visible()
             nodes.press("Escape")
             expect(tooltip).to_be_hidden()
             page.locator("#progress-monitor .header-bar").screenshot(path=str(tmp_path / "nodes.png"))
-            before = resources.text_content()
+            before = storage.text_content()
             page.evaluate("""() => {
                 window.telemetryMutations = 0;
                 window.telemetryObserver = new MutationObserver(records => window.telemetryMutations += records.length);
-                for (const id of ['resources', 'storage']) {
+                for (const id of ['throughput', 'storage']) {
                     window.telemetryObserver.observe(document.querySelector(`#metric-${id} .metric-text`), {childList: true, subtree: true, characterData: true});
                 }
             }""")
@@ -274,13 +279,14 @@ def test_browser_reuses_telemetry_between_real_samples(admin_user, crawl, live_s
             assert "metrics" not in parse_qs(urlsplit(response.url).query)
             payload = response.json()
             assert "metrics" not in payload and "collection" not in payload
+            assert payload["server_hostname"]
             assert "snapshots_queued" in payload
             page.evaluate("() => new Promise(requestAnimationFrame)")
-            assert resources.text_content() == before
+            assert storage.text_content() == before
             assert page.evaluate("window.telemetryMutations") == 0
-            page.locator("#metric-resources").focus()
-            assert "seconds ago" in page.locator("#metric-resources").get_attribute("title")
-            first_sample = json.loads(page.locator("#metric-resources").get_attribute("data-sample-times"))[0]
+            page.locator("#metric-throughput").focus()
+            assert "seconds ago" in page.locator("#metric-throughput").get_attribute("title")
+            first_sample = json.loads(page.locator("#metric-throughput").get_attribute("data-sample-times"))[0]
 
             def queue_capture():
                 try:
@@ -311,7 +317,22 @@ def test_browser_reuses_telemetry_between_real_samples(admin_user, crawl, live_s
                     assert "metrics" not in payload
                 elif (payload.get("metrics") or {}).get("system", {}).get("sampled_at", 0) > first_sample:
                     assert payload["metrics"]["throughput"]["last_hour"] == 1
-                    expect(page.locator("#metric-io .metric-text")).not_to_have_text("I/O —")
+                    system = payload["metrics"]["system"]
+                    io = system["io"]
+                    assert 0 <= system["cpu_percent"] <= 100
+                    for name, visible in {
+                        "cpu": system["cpu_percent"] > 90,
+                        "ram": system["memory_available_bytes"] < system["memory_total_bytes"] / 10
+                        or system.get("container_memory_available_bytes", 0) < system.get("container_memory_limit_bytes", 0) / 10,
+                        "disk": system["disk_free_bytes"] < system["disk_total_bytes"] / 10,
+                        "iops": io["operations_per_second"] < 1000,
+                        "io-delay": (io["mean_io_ms"] or 0) > 20,
+                    }.items():
+                        badge = page.locator(f"#metric-{name}")
+                        expect(badge).to_have_js_property("hidden", not visible)
+                        if visible:
+                            assert {"warning", "error"} & set(badge.get_attribute("class").split())
+                    expect(page.locator("#metric-iops")).to_have_attribute("data-sample-times", json.dumps([system["sampled_at"]]))
                     break
             else:
                 pytest.fail("The browser did not receive a fresh real telemetry sample after one minute")
@@ -408,6 +429,8 @@ def test_large_crawl_cached_progress_workload(client, admin_user, crawl):
     ("active", "queued", "completed", "label"),
     [
         (1, 15, 60, "1 - 15 queued (~15min)"),
+        (1, 0, 62, "1 - 0 queued"),
+        (1, 0, 63, "1 - 0 queued"),
         (1, 15, 290, "1 - 15 queued (~4min)"),
         (1, 870, 60, "1 - 870 queued (~14hr 30min)"),
         (1, 1501, 60, "1 - 1,501 queued (~1d 1hr 1min)"),
@@ -501,7 +524,11 @@ def test_queue_eta_from_real_completion_rate(admin_user, crawl, live_server, bro
             rate = page.locator("#metric-throughput")
             expect(rate).to_be_visible()
             if active and successful:
-                expect(rate).to_have_text(f"{successful} URLs/hr ~{int(3600 / successful + 0.5)}s/URL")
+                hourly = f"{successful} URLs/hr"
+                interval = f"~{int(3600 / successful + 0.5)}s/URL"
+                expect(rate).to_have_text(hourly if successful > 60 else interval)
+                rate.hover()
+                assert (interval if successful > 60 else hourly) in rate.get_attribute("title")
             else:
                 expect(rate).to_have_text("0 URLs/hr")
             if completed:

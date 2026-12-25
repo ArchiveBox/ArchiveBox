@@ -1,6 +1,5 @@
 """Progress storage labels describe the recorded capture bytes at small sizes."""
 
-import re
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -45,7 +44,7 @@ def test_progress_storage_uses_capture_size_units(live_server, browser_runtime, 
             page.locator("#id_username").fill(admin_user.username)
             page.locator("#id_password").fill("testpassword")
             page.get_by_role("button", name="Log in", exact=True).click()
-            expect(page.locator("#metric-storage .metric-text")).to_have_text(re.compile(rf"^{re.escape(label)} \("))
+            expect(page.locator("#metric-storage .metric-text")).to_have_text(label)
             browser.close()
     finally:
         cache.clear()

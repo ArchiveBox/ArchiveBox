@@ -82,6 +82,23 @@
     flex: none;
     max-width: none;
 }
+/* Reserve the collection size before clipping optional badges. On small
+   screens expanding the monitor reveals the full queue estimate. */
+#progress-monitor .progress-summary { display: contents; }
+#progress-monitor.collapsed .progress-summary {
+    display: flex;
+    flex: none;
+    max-width: 100%;
+    gap: inherit;
+}
+#progress-monitor.collapsed #metric-status {
+    min-width: 0;
+    flex-shrink: 1;
+}
+#progress-monitor.collapsed #orchestrator-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
 #progress-monitor.collapsed .metric-badge.overflows-strip {
     visibility: hidden;
 }
@@ -103,7 +120,7 @@
     border-radius: 4px;
     padding: 2px 5px;
     line-height: 18px;
-    color: var(--metric-ink, #293b4e);
+    color: #293b4e;
     background: white;
     background: color-mix(in srgb, currentColor 6%, white);
     border-color: color-mix(in srgb, currentColor 22%, white);
@@ -126,8 +143,15 @@
     stroke-linejoin: round;
     opacity: 0.85;
 }
-#progress-monitor #metric-throughput { --metric-ink: #225f9b; }
-#progress-monitor #metric-nodes { --metric-ink: #126550; }
+#progress-monitor .metric-hostname {
+    display: inline-block;
+    /* Allow for ten characters, the ellipsis and fractional glyph widths. */
+    max-width: calc(11ch + 1px);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    vertical-align: bottom;
+    font-family: Menlo, Consolas, monospace;
+}
 #metric-nodes-tooltip {
     position: fixed;
     inset: auto;
@@ -145,13 +169,8 @@
     font-variant-numeric: tabular-nums;
 }
 #metric-nodes-tooltip::first-line { color: #225f9b; font-weight: 600; }
-#progress-monitor #metric-resources { --metric-ink: #405266; }
-#progress-monitor #metric-io { --metric-ink: #6a499a; }
-#progress-monitor #metric-storage { --metric-ink: #176550; }
-#progress-monitor #metric-storage small { color: #187341; font-size: 0.8em; }
-#progress-monitor #metric-web { --metric-ink: #12637a; }
-#progress-monitor #metric-indexing { --metric-ink: #4f6527; }
-#progress-monitor .metric-badge.stale { color: #875607; background: #fff6df; border-color: #f1d59a; }
+#progress-monitor .metric-badge.warning { color: #805100; background: #fff4cc; border-color: #edcf74; }
+#progress-monitor .metric-badge.error { color: #b4232a; background: #fee2e2; border-color: #f5b9bc; }
 #progress-monitor .metric-badge:focus-visible { outline: 2px solid #1c65b6; }
 
 /* Orchestrator Status */
@@ -165,7 +184,6 @@
     animation: download-pulse 2s infinite;
 }
 #progress-monitor .status-icon.idle { color: #166637; }
-#progress-monitor .status-icon.stopped { color: #875607; }
 #progress-monitor .status-icon.error { color: #b32630; }
 @keyframes download-pulse {
     0%, 100% { opacity: 1; }

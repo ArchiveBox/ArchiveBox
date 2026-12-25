@@ -979,14 +979,16 @@
         }
         const queuedSnapshotsNote = renderOverflowNotes(crawl.hidden_snapshots, 'snapshot', crawlId);
         let setupHtml = '';
-        if (expanded && crawl.setup_plugins && crawl.setup_plugins.length > 0) {
+        // Keep the full setup history for the browser launch indicator.
+        const failures = expanded && crawl.setup_plugins?.filter(hook => hook.status === 'failed');
+        if (failures?.length) {
             setupHtml = `
                 <div class="snapshot-item crawl-setup">
                     <span>
                         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 6l4 4 4-4a6 6 0 0 1-8 7l-8 8a2 2 0 0 1-3-3l8-8a6 6 0 0 1 7-8z"/></svg>
                         Crawl Setup
                     </span>
-                    ${renderExtractorList(`setup-${crawl.id}`, crawl.setup_plugins)}
+                    ${renderExtractorList(`setup-${crawl.id}`, failures)}
                 </div>
             `;
         }
@@ -1186,14 +1188,16 @@
         window.addEventListener('resize', hideNodes);
     }
 
-    function metricBadge(name, text, tooltip, stale = false, sampleTimes = []) {
+    function metricBadge(name, text, tooltip, health = '', sampleTimes = []) {
         const el = document.getElementById(`metric-${name}`);
         if (!el) return;
+        el.hidden = text == null;
         el.querySelector('.metric-text').textContent = text;
         if (el === nodeBadge && nodeTooltip) nodeTooltip.textContent = tooltip;
         else el.title = tooltip;
-        el.setAttribute('aria-label', `${text}. ${tooltip}`);
-        el.classList.toggle('stale', stale);
+        el.setAttribute('aria-label', text == null ? tooltip : `${text}. ${tooltip}`);
+        el.classList.toggle('warning', health === 'warning');
+        el.classList.toggle('error', health === 'error');
         if (sampleTimes.some(Boolean)) el.dataset.sampleTimes = JSON.stringify(sampleTimes.filter(Boolean));
     }
 
@@ -1211,6 +1215,7 @@
     function updateMetrics(data) {
         const telemetry = document.getElementById('progress-telemetry');
         telemetry.hidden = !data.is_admin;
+        document.getElementById('metric-storage').hidden = !data.is_admin;
         if (!data.is_admin) {
             nodeTooltip?.hidePopover();
             return;
@@ -1222,41 +1227,75 @@
         const systemStale = !system.sampled_at || age(system.sampled_at) > 180;
         // Captures can stop or resume between minute-long throughput samples.
         const idle = data.snapshots_active === 0;
-        const sample = [metrics?.sampled_at, system.sampled_at, data.collection?.sampled_at, stale, systemStale, idle].join(':');
+        const sample = [metrics?.sampled_at, system.sampled_at, data.collection?.sampled_at, data.server_hostname, stale, systemStale, idle].join(':');
         // Samples change about once a minute. Keep their DOM and formatting
         // between capture polls; refresh relative age when a badge is inspected.
         if (sample === renderedMetricsSample) return;
         renderedMetricsSample = sample;
         const shortNumber = value => Number(value.toFixed(1)).toLocaleString();
-        const gb = (value, compact = false) => value == null ? '—' : value >= 1e12 ? `${shortNumber(value / 1e12)} TB` : `${Number((value / 1e9).toFixed(compact ? (value < 10e9 ? 1 : 0) : 2))} GB`;
-        const sampled = ts => ts ? `Sampled ${age(ts)} seconds ago; refreshes about once a minute.` : 'Waiting for a background sample.';
+        const gb = value => value == null ? '—' : `${shortNumber(value / 1e9)} GB`;
+        const sampled = ts => ts ? `Sampled ${age(ts)} seconds ago.` : '';
         const rate = metrics?.throughput;
-        // Keep the rolling hour for the tooltip and queue ETA even when idle.
-        document.getElementById('metric-throughput').hidden = !rate;
-        const hourly = idle ? 0 : rate?.successful;
-        const seconds = 3600 / hourly;
-        const interval = seconds >= 1 ? Math.round(seconds) : seconds < 0.1 ? '<0.1' : shortNumber(seconds);
-        metricBadge('throughput', hourly != null ? `${hourly} URLs/hr${hourly ? ` ~${interval}s/URL` : ''}` : 'URLs/hr —',
-            rate ? `Last hour · ${rate.successful} URLs saved, ${rate.last_hour} attempts, ${rate.navigation_failures || 0} Chrome navigation failures. Last 30 minutes · ${rate.last_30_minutes} attempts. ${sampled(metrics.sampled_at)}` : sampled(null), stale, [metrics?.sampled_at]);
+        // Zero completions have no finite interval. Keep the rolling hour for
+        // the tooltip and queue ETA even while the capture workers are idle.
+        if (rate) {
+            const hourly = idle ? 0 : rate.successful;
+            const seconds = hourly ? 3600 / hourly : 0;
+            const interval = `~${seconds >= 1 ? Math.round(seconds) : seconds < 0.1 ? '<0.1' : shortNumber(seconds)}s/URL`;
+            const perHour = `${hourly} URLs/hr`;
+            const showInterval = hourly > 0 && hourly <= 60;
+            const alternate = showInterval ? perHour : interval;
+            metricBadge('throughput', showInterval ? interval : perHour,
+                `${hourly ? alternate + ' · ' : ''}Last hour · ${rate.successful} URLs saved, ${rate.last_hour} attempts, ${rate.navigation_failures || 0} Chrome navigation failures. Last 30 minutes · ${rate.last_30_minutes} attempts. ${sampled(metrics.sampled_at)}`, '', [metrics.sampled_at]);
+        } else {
+            document.getElementById('metric-throughput').hidden = true;
+        }
         const nodes = !stale && metrics?.nodes;
-        nodeBadge?.toggleAttribute('hidden', !nodes);
-        if (nodes) metricBadge('nodes', nodes.label, nodes.title, nodes.warning);
-        else nodeTooltip?.hidePopover();
-        const available = system.container_memory_available_bytes == null ? system.memory_available_bytes : Math.min(system.memory_available_bytes, system.container_memory_available_bytes);
-        metricBadge('resources', `${system.load_avg && system.cpu_count > 0 ? `${Math.round(100 * system.load_avg[0] / system.cpu_count)}%` : '—'} · RAM ${gb(available, true)}`,
-            `${system.load_avg ? `Host load averages (1 / 5 / 15 minutes): ${system.load_avg.map(n => n.toFixed(2)).join(' / ')} across ${system.cpu_count} CPUs. Percentage is 1-minute load / core count, not CPU utilization; 100% means load equals the number of cores. ` : ''}Available host RAM: ${gb(system.memory_available_bytes)} / ${gb(system.memory_total_bytes)}.${system.container_memory_limit_bytes != null ? ` Container headroom: ${gb(system.container_memory_available_bytes)} / ${gb(system.container_memory_limit_bytes)} limit.` : ''} Swap: ${gb(system.swap_free_bytes)} free / ${gb(system.swap_total_bytes)} total. ${sampled(system.sampled_at)}`, systemStale, [system.sampled_at]);
+        if (nodes && nodes.count && nodes.healthy === nodes.count && data.server_hostname) {
+            const host = document.createElement('span');
+            host.className = 'metric-hostname';
+            host.textContent = data.server_hostname;
+            metricBadge('nodes', `${nodes.count} - ${host.textContent}`, `Web server · ${host.textContent}\n${nodes.title}`);
+            nodeBadge.querySelector('.metric-text').replaceChildren(`${nodes.count} - `, host);
+        } else if (nodes) {
+            metricBadge('nodes', nodes.label, nodes.title, nodes.warning ? 'warning' : '');
+        } else {
+            nodeBadge.hidden = true;
+            nodeTooltip?.hidePopover();
+        }
+
+        // Missing or expired counters say nothing about current resource health.
+        const usedPercent = (free, total) => free != null && total > 0 ? 100 * (total - free) / total : 0;
+        const pressure = percent => percent > 95 ? 'error' : percent > 90 ? 'warning' : '';
+        const resource = (name, health, label, detail) => {
+            if (systemStale || !health) {
+                metricBadge(name, null, '', '', [system.sampled_at]);
+                return;
+            }
+            metricBadge(name, label, `${detail} ${sampled(system.sampled_at)}`, health, [system.sampled_at]);
+        };
+        resource('cpu', pressure(system.cpu_percent), `CPU ${system.cpu_percent}%`, 'Host CPU utilization between samples.');
+        const host = usedPercent(system.memory_available_bytes, system.memory_total_bytes);
+        const container = usedPercent(system.container_memory_available_bytes, system.container_memory_limit_bytes);
+        const available = container > host ? system.container_memory_available_bytes : system.memory_available_bytes;
+        resource('ram', pressure(Math.max(host, container)), `RAM ${gb(available)} free`,
+            `Host RAM available · ${gb(system.memory_available_bytes)} of ${gb(system.memory_total_bytes)}.`
+            + (system.container_memory_limit_bytes != null ? ` Container RAM available · ${gb(system.container_memory_available_bytes)} of ${gb(system.container_memory_limit_bytes)}.` : ''));
+        const disk = usedPercent(system.disk_free_bytes, system.disk_total_bytes);
+        resource('disk', pressure(disk), `${gb(system.disk_free_bytes)} free`,
+            `Collection filesystem · ${shortNumber(disk)}% used of ${gb(system.disk_total_bytes)}.`);
         const io = system.io;
-        metricBadge('io', io ? `I/O ${Math.round(io.operations_per_second).toLocaleString()}/s${io.mean_io_ms == null ? '' : ` · ${shortNumber(io.mean_io_ms)}ms`}` : 'I/O —',
-            io ? `Host read + write IOPS, ${(io.bytes_per_second / 1e6).toFixed(1)} MB/s. Mean OS-reported device I/O time per operation (not a network/B2 latency probe). CPU I/O wait: ${io.wait_percent == null ? 'unavailable' : `${io.wait_percent.toFixed(1)}%`}. Averages between samples. ${sampled(system.sampled_at)}` : `I/O rates need two OS samples; unsupported counters remain unavailable. ${sampled(system.sampled_at)}`, systemStale, [system.sampled_at]);
+        const iops = io?.operations_per_second;
+        resource('iops', iops != null && iops < 1000 && 'warning', `${iops} IOPS`,
+            io ? `Host reads and writes · ${shortNumber(io.bytes_per_second / 1e6)} MB/s.` : '');
+        resource('io-delay', io?.mean_io_ms > 20 && 'warning', `I/O ${io?.mean_io_ms}ms`,
+            'Mean device I/O time per operation.');
+
         const archiveBytes = data.collection?.bytes;
         const archiveUnit = archiveBytes > 0 ? Math.min(4, Math.floor(Math.log(archiveBytes) / Math.log(1024))) : 0;
         const archiveSize = archiveBytes == null ? '' : `${shortNumber(archiveBytes / 1024 ** archiveUnit)} ${['B', 'KB', 'MB', 'GB', 'TB'][archiveUnit]}`;
-        const freeSpace = `(${gb(system.disk_free_bytes, true)} free)`;
-        metricBadge('storage', `${archiveSize || '—'} ${freeSpace}`,
-            `Estimated archive size from recorded snapshot sizes visible to your account. ${sampled(data.collection?.sampled_at)} Free space on the collection database filesystem, not remote bucket capacity. ${sampled(system.sampled_at)}`, systemStale, [data.collection?.sampled_at, system.sampled_at]);
-        const freeSpaceLabel = document.createElement('small');
-        freeSpaceLabel.textContent = freeSpace;
-        document.querySelector('#metric-storage .metric-text').replaceChildren(`${archiveSize || '—'} `, freeSpaceLabel);
+        metricBadge('storage', archiveSize || '—',
+            `Estimated collection size from recorded snapshot sizes visible to your account. ${sampled(data.collection?.sampled_at)}`, '', [data.collection?.sampled_at]);
     }
 
     // The tab controls also re-render the tree outside updateProgress.
@@ -1335,9 +1374,8 @@
             status.title = `Snapshots: ${count(data.snapshots_active)} active, ${count(data.snapshots_queued)} queued. Expand for live worker counts.`;
         }
         status.setAttribute('aria-label', `${status.textContent.trim()}. ${status.title}`);
-        metricBadge('indexing', `Indexing ${count(data.indexing_active)}${data.indexing_queued ? ` · ${count(data.indexing_queued)} queued` : ''}`,
+        metricBadge('indexing', data.indexing_active || data.indexing_queued ? `Indexing ${count(data.indexing_active)}${data.indexing_queued ? ` · ${count(data.indexing_queued)} queued` : ''}` : null,
             `Indexing: ${count(data.indexing_active)} active, ${count(data.indexing_queued)} queued.`);
-        document.getElementById('metric-indexing').hidden = !(data.indexing_active || data.indexing_queued);
 
         // Collapsed polls omit the tree (tree=0); keep the hidden DOM as-is.
         if (!data.active_crawls || !detailsVisible()) return;
@@ -1457,6 +1495,7 @@
         return onScreen && detailOnScreen && !isCollapsed && !document.hidden;
     }
     let progressRequestInFlight = false;
+    let slowSince = null;
     let actionPendingRefresh = false;
     let expandedSnapshotBucket = '';
     let expansionFocus = null;
@@ -1509,8 +1548,16 @@
                     stopPolling();
                     return;
                 }
-                const responseMs = Math.round(performance.now() - requestStarted);
-                metricBadge('web', data.error ? 'Web error' : `${responseMs}ms`, `Last progress request: HTTP ${httpStatus}, ${responseMs} ms including network and JSON transfer. Not total page-load time. Measured ${new Date().toLocaleTimeString()}.`, Boolean(data.error));
+                const now = performance.now();
+                const responseMs = now - requestStarted;
+                // Count consecutive slow responses, never time spent away from
+                // the monitor or a single request that took ten seconds.
+                if (data.error || pollMode === 'away' || responseMs <= 500) slowSince = null;
+                else slowSince ??= now;
+                const slow = slowSince != null && now - slowSince >= 10000;
+                metricBadge('web', data.error ? 'Web error' : slow ? `${Math.round(responseMs)}ms` : null,
+                    `Last progress request · HTTP ${httpStatus} · ${Math.round(responseMs)} ms including network and JSON transfer.`,
+                    data.error ? 'error' : slow ? 'warning' : '');
                 if (data.error) {
                     console.error('Progress API error:', data.error, data.traceback);
                     setOrchestratorState('error', 'Backend not responding');
@@ -1555,7 +1602,8 @@
                     return;
                 }
                 console.error('Progress fetch error:', error);
-                metricBadge('web', httpStatus ? `Web HTTP ${httpStatus}` : 'Web unavailable', `Last progress request failed after ${Math.round(performance.now() - requestStarted)} ms. ${new Date().toLocaleTimeString()}.`, true);
+                slowSince = null;
+                metricBadge('web', httpStatus ? `Web HTTP ${httpStatus}` : 'Web unavailable', `Last progress request failed after ${Math.round(performance.now() - requestStarted)} ms. ${new Date().toLocaleTimeString()}.`, 'error');
                 setOrchestratorState('error', 'Backend not responding');
                 idleMessage.textContent = 'Fetch Error: ' + error.message;
                 idleMessage.style.color = '#b4232a';
@@ -1811,6 +1859,7 @@
         }
         const previousMode = pollMode;
         pollMode = mode;
+        if (mode === 'away') slowSince = null;
         if (mode !== 'away') {
             resumeVisiblePolling();
         } else if (!awayTimer && !backgroundPolling) {

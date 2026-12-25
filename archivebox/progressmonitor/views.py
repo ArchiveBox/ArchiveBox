@@ -1,7 +1,9 @@
 __package__ = "archivebox.progressmonitor"
 
 from collections import Counter
+import os
 import re
+import socket
 import time
 from datetime import datetime, timedelta
 from functools import lru_cache
@@ -282,6 +284,8 @@ def _list_progress(request, *, public=False):
 def _add_telemetry(payload, request, *, background=False):
     if not payload["is_admin"]:
         return
+    # A load balancer can switch web servers between minute-long node samples.
+    payload["server_hostname"] = os.environ.get("ARCHIVEBOX_MACHINE_ID", "").strip() or socket.gethostname()
     if not background and request.GET.get("rows"):
         payload["rows"] = _list_progress(request)
     if request.GET.get("metrics") == "1" or request.GET.get("collection") == "1":

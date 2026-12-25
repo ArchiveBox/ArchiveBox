@@ -124,12 +124,24 @@ def test_offscreen_progress_backs_off_and_resumes(admin_user, live_server, brows
 
 @pytest.mark.django_db(transaction=True)
 def test_compact_progress_header_reveals_overflow_on_expand(admin_user, live_server, browser_runtime, tmp_path):
-    from archivebox.machine.models import Machine
+    import os
+    import socket
+
+    from archivebox.machine.models import Machine, Process
+    from archivebox.tests.test_ui_admin_links import _create_machine
 
     port = urlsplit(live_server.url).port
     machine = Machine.current()
     machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
     machine.save(update_fields=["config"])
+    # Include a healthy cluster so the compact strip has optional badges
+    # to overflow even on an otherwise idle server.
+    for node in (machine, _create_machine(), _create_machine()):
+        Machine.objects.filter(pk=node.pk).update(
+            stats={"sampled_at": time.time(), "cpu_count": 4, "cpu_load": [1, 2, 3], "mem_virt_used_pct": 50, "disk_data_free_gb": 25},
+        )
+        Process.objects.create(machine=node, process_type="hook")
+    hostname = os.environ.get("ARCHIVEBOX_MACHINE_ID", "").strip() or socket.gethostname()
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
         page = browser.new_page(viewport={"width": 320, "height": 700}, is_mobile=True, has_touch=True)
@@ -152,7 +164,7 @@ def test_compact_progress_header_reveals_overflow_on_expand(admin_user, live_ser
             header.screenshot(path=str(tmp_path / f"progress-header-{width}.png"))
             compact = badges.evaluate_all("els => els.map(el => el.id)")
             boxes = badges.evaluate_all("els => els.map(el => el.getBoundingClientRect().toJSON())")
-            assert compact[0] == "metric-status"
+            assert compact[:2] == ["metric-status", "metric-storage"]
             assert max(b["top"] for b in boxes) - min(b["top"] for b in boxes) <= 1
             assert boxes[-1]["right"] <= toggle.bounding_box()["x"]
 
@@ -162,7 +174,13 @@ def test_compact_progress_header_reveals_overflow_on_expand(admin_user, live_ser
             assert compact == expanded[: len(compact)]
             if width == 320:
                 assert len(compact) < len(expanded)
-                expect(header.locator("#metric-web")).to_be_visible()
+                nodes = header.locator("#metric-nodes")
+                expect(nodes).to_be_visible()
+                expect(nodes).to_have_text(f"3 - {hostname}")
+                assert "warning" not in nodes.get_attribute("class").split()
+                assert nodes.locator(".metric-hostname").evaluate("el => getComputedStyle(el).textOverflow") == "ellipsis"
+                expect(header.locator("#metric-throughput")).to_be_visible()
+                expect(header.locator("#metric-web")).to_be_hidden()
                 header.screenshot(path=str(tmp_path / "progress-header-expanded.png"))
             if width == 1280:
                 assert compact == expanded
@@ -291,18 +309,24 @@ def test_progress_poll_serializes_slow_requests_and_recovers_after_disconnect(ad
             # even before the server's private/no-store response arrives.
             assert response.request.header_value("cache-control") == "no-cache"
             response.finished()
+        web = page.locator("#metric-web")
+        expect(web).to_be_hidden()
+        expect(web).to_be_visible(timeout=15000)
+        expect(web).to_have_text(re.compile(r"^\d+ms$"))
+        assert "warning" in web.get_attribute("class").split()
         assert durations and min(durations) > 1, durations
         assert not overlaps, f"Started new progress requests while {overlaps} requests were pending"
 
         cdp.send("Network.emulateNetworkConditions", {"offline": True, "latency": 0, "downloadThroughput": -1, "uploadThroughput": -1})
-        page.locator("#metric-web").filter(has_text="Web unavailable").wait_for()
+        expect(web).to_have_text("Web unavailable")
+        assert "error" in web.get_attribute("class").split()
         cdp.send("Network.emulateNetworkConditions", {"offline": False, "latency": 0, "downloadThroughput": -1, "uploadThroughput": -1})
         with page.expect_response(lambda response: urlsplit(response.url).path == "/progress.json") as recovered_info:
             pass
         recovered = recovered_info.value
         assert recovered.status == 200
         assert recovered.json()["snapshots_queued"] >= 1
-        page.locator("#metric-web").filter(has_text="Web unavailable").wait_for(state="hidden")
+        expect(web).to_be_hidden()
         assert "HTTP 200" in (page.locator("#metric-web").get_attribute("title") or "")
         assert not overlaps
         browser.close()

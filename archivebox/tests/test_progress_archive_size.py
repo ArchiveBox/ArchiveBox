@@ -1,7 +1,6 @@
 # ci-runner: hosted
 # Keep the initial live metrics request within the browser's render budget
 # while unrelated captures are blocking on shared archive storage.
-import re
 import time
 import json
 import subprocess
@@ -130,20 +129,13 @@ def test_progress_archive_size_browser(live_server, admin_user, snapshot, browse
         expect(page.locator("svg#orchestrator-dot path")).to_have_attribute("d", "M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5")
         estimate = page.locator("#metric-storage")
         expect(estimate).to_be_visible()
-        expect(estimate).to_contain_text("54 GB (")
-        expect(estimate.locator("small")).to_contain_text(" free)")
-        assert estimate.locator("small").evaluate("el => getComputedStyle(el).color") == "rgb(24, 115, 65)"
-        assert estimate.locator("small").evaluate(
-            "el => parseFloat(getComputedStyle(el).fontSize) < parseFloat(getComputedStyle(el.parentElement).fontSize)",
-        )
-        expect(page.locator("#metric-web .metric-text")).to_have_text(re.compile(r"^\d+ms$"))
+        expect(estimate).to_have_text("54 GB")
+        assert estimate.evaluate("el => getComputedStyle(el).color") == "rgb(41, 59, 78)"
+        expect(page.locator("#metric-web")).to_be_hidden()
         page.set_viewport_size({"width": 390, "height": 844})
-        # The compact strip shows only badges that fit. Details reveals the
-        # full wrapping metrics row on phones without horizontal overflow.
-        expect(estimate).to_be_hidden()
+        expect(estimate).to_be_visible()
         page.get_by_role("button", name="Details", exact=True).click()
         expect(estimate).to_be_visible()
-        expect(estimate).to_contain_text("54 GB (")
-        expect(estimate.locator("small")).to_contain_text(" free)")
+        expect(estimate).to_have_text("54 GB")
         browser.close()
     cache.clear()
