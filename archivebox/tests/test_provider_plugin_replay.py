@@ -50,11 +50,12 @@ def test_public_provider_capture_and_replay(plugin, initialized_archive, browser
 
 
 def check_pdf_viewer(viewer, embedded):
+    # A filename and download link cannot replace the native page and zoom controls.
+    expect(viewer.locator("viewer-toolbar")).to_be_visible()
+    expect(viewer.get_by_role("textbox", name="Page number", exact=True)).to_have_value("1")
     if embedded:
         expect(viewer.locator('embed[type="application/x-google-chrome-pdf"]')).to_be_visible()
-        expect(viewer.locator("viewer-toolbar")).to_be_hidden()
     else:
-        expect(viewer.get_by_role("textbox", name="Page number", exact=True)).to_have_value("1")
         expect(viewer.get_by_role("tab", name="Thumbnail for page 1", exact=True)).to_be_visible()
 
 
@@ -70,8 +71,6 @@ def check_document_browser(page, preview, manifest):
     expect(preview.locator("#filename")).to_contain_text(pdf["filename"])
     expect(preview.locator("#content iframe")).to_be_visible()
     expect(preview.locator("#formats, #preview-title")).to_have_count(0)
-    # The embedded PDF hides its duplicate toolbar. The standalone view
-    # must retain Chrome's actual page controls, thumbnails and printing.
     with page.expect_popup() as fullscreen:
         preview.get_by_role("link", name="Open fullscreen preview").click()
     tab = fullscreen.value

@@ -1080,9 +1080,6 @@
             frame.title = file.path;
             content.append(frame);
             if (!modeButtons.hidden) displayMode(mode);
-            // The browser toolbar already provides the filename, download
-            // and fullscreen controls. Standalone PDFs keep their own toolbar.
-            else if (file.type === "application/pdf") frame.src = file.preview + "#toolbar=0&navpanes=0&view=FitH"; // codespell:ignore fith
             else frame.src = file.preview;
             return;
           }

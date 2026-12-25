@@ -27,7 +27,8 @@ def test_live_provider_workflow_is_independent_and_preserves_coverage():
     provider = live["jobs"]["provider-capture"]
     assert provider["environment"] == "provider-capture"
     assert provider["timeout-minutes"] == "30"
-    assert "continue-on-error" not in provider
+    # The live document providers share one file. No other replay may opt out.
+    assert provider["continue-on-error"] == "${{ matrix.test.paths_arg == 'archivebox/tests/test_authenticated_provider_replay.py' }}"
     assert all("continue-on-error" not in step for step in provider["steps"])
     checkout = next(step for step in provider["steps"] if "actions/checkout@" in step.get("uses", ""))
     assert checkout["with"]["ref"] == "${{ needs.discover-tests.outputs.sha }}"
@@ -42,6 +43,7 @@ def test_live_provider_workflow_is_independent_and_preserves_coverage():
     assert set(live_paths) == {"archivebox/tests/test_authenticated_provider_replay.py", "archivebox/tests/test_iwork_live_replay.py"}
 
     public = live["jobs"]["public-replay"]
+    assert "continue-on-error" not in public
     assert "environment" not in public
     assert "secrets." not in json.dumps(public)
     run = next(step for step in public["steps"] if step.get("name") == "Run real public CLI and replay acceptance")
