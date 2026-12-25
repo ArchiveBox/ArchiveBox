@@ -12,6 +12,7 @@
     <div class="abx-setup-sections">
     <details data-section="ingress" data-status="pending">
       <summary>Ingress: How you access your ArchiveBox Server's main HTTP URL
+        <svg class="abx-setup-icon" aria-hidden="true" viewBox="0 0 24 24" color="#2e65be"><circle cx="12" cy="12" r="9.5"/><ellipse cx="12" cy="12" rx="4" ry="9.5"/><path d="M2.5 12h19"/></svg>
         <small>Use localhost for this computer or configure a domain and HTTPS for remote access.</small>
       </summary>
       <div class="abx-setup-body">
@@ -108,6 +109,7 @@
     </details>
     <details data-section="auth" data-status="ready">
       <summary>Auth: Sign-in method &amp; password reset setup
+        <svg class="abx-setup-icon" aria-hidden="true" viewBox="0 0 24 24" color="#7950b5"><path d="M14 14a6 6 0 1 0-4-4l-7 7v4h4v-3h3v-3h3z"/><circle cx="16.5" cy="7.5" r="1"/></svg>
         <small>Use SMTP for password reset emails and django-allauth or LDAP for sign-in.</small>
       </summary>
       <div class="abx-setup-body">
@@ -138,6 +140,7 @@
     </details>
     <details data-section="permissions" data-status="ready">
       <summary>Permissions: Which users can see captures and submit new URLs
+        <svg class="abx-setup-icon" aria-hidden="true" viewBox="0 0 24 24" color="#087967"><path d="M12 2c3 2 6 3 9 3v6c0 5-4 9-9 11-5-2-9-6-9-11V5c3 0 6-1 9-3Z"/><path d="M9 11v-1a3 3 0 0 1 6 0v1"/><rect x="8" y="11" width="8" height="5" rx="1"/></svg>
         <small>Choose default visibility and when to offer staff sign-in.</small>
       </summary>
       <div class="abx-setup-body">
@@ -156,18 +159,21 @@
     </details>
     <details data-section="storage" data-status="ready">
       <summary>Storage: Where your data is stored
+        <svg class="abx-setup-icon" aria-hidden="true" viewBox="0 0 24 24" color="#ab610e"><path d="m2 14 3-9q.3-1 2-1h10q1.7 0 2 1l3 9"/><rect x="2" y="13" width="20" height="7" rx="2"/><path d="M6 16.5h.1m3.9 0h.1"/></svg>
         <small>{% include "storage/location.html" %}{% if storage.managed %} {% include "plugins/config_environment.html" with key="ARCHIVEBOX_STORAGE_PROVIDER" only %}{% endif %}</small>
       </summary>
       <iframe title="Storage setup" data-src="{% url 'storage:index' %}?setup=1"></iframe>
     </details>
     <details data-section="providers" data-status="{% if has_provider %}ready{% else %}optional{% endif %}">
       <summary>AI: Setup Inference Providers for AI-Based Features (Optional)
+        <svg class="abx-setup-icon" aria-hidden="true" viewBox="0 0 24 24" color="#5256bd"><path d="M10 4c1 6 2 7 8 8-6 1-7 2-8 8-1-6-2-7-8-8 6-1 7-2 8-8ZM19 2v6m-3-3h6m-3 12v4m-2-2h4"/></svg>
         <small>Connect a model provider for the ArchiveBox Agent and AI-assisted browser imports.</small>
       </summary>
       <iframe title="LLM Provider API Keys" data-src="{% url 'importers:index' %}?setup=1"></iframe>
     </details>
     <details data-section="persona" data-status="ready">
       <summary>Persona: Logins &amp; configurations used during archiving
+        <svg class="abx-setup-icon" aria-hidden="true" viewBox="0 0 24 24" color="#a02c5b"><circle cx="12" cy="7" r="4"/><path d="M4 21v-2a5 5 0 0 1 5-5h6a5 5 0 0 1 5 5v2Z"/></svg>
         <small>Set crawl limits and use browser sessions for pages that require a login.</small>
       </summary>
       <div class="abx-setup-body"><p>These defaults apply to new crawls using the <b>{{ persona_name }}</b> Persona.</p></div>
