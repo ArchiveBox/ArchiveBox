@@ -16,12 +16,13 @@ from archivebox.storage.models import File
 pytestmark = pytest.mark.django_db
 
 
-def test_reconcile_preserves_inferred_mime_without_rewriting_the_report(snapshot):
+@pytest.mark.parametrize("extra", [False, True])
+def test_reconcile_preserves_inferred_mime_without_rewriting_the_report(snapshot, extra):
     from archivebox.storage.inventory import reconcile_result_files
 
     files = {"summary.txt": {"size": 8}, "empty.html": {"size": 0, "mimetype": ""}}
     result = ArchiveResult.objects.create(snapshot=snapshot, plugin="wget", output_files=files)
-    reconcile_result_files([result], observed={}, extras={result.pk: files})
+    reconcile_result_files([result], observed={}, extras={result.pk: files} if extra else None)
     result.refresh_from_db()
     assert result.output_files == files
     assert result.output_size == 8

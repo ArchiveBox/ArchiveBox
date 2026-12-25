@@ -112,8 +112,7 @@ async def discover_hook_files(snapshot_id, event, known, directories):
         # to deserialize and rewrite every response in the same result.
         result.output_files = OutputManifest.from_files(outputs).as_mapping()
         record_files([result], using, append=True)
-        sizes = result.file_links.values_list("file__mimetype").annotate(size=models.Sum("file__size")).order_by()
-        size, mimes = output_summary((size, mime) for mime, size in sizes)
+        size, mimes = output_summary(file_totals(result.file_links).order_by())
         # A later report wins. The seal reconciles the persisted links
         # after the final writer exits, without blocking that writer here.
         # During capture a side file may introduce a new pair. Invalidate
@@ -192,11 +191,21 @@ def finalize_output_files(snapshot, root, *, shared_file=None, cancelled=False):
     return results, file_sizes
 
 
+def file_totals(links, *fields):
+    # Older reports omit MIME. Group the other rows by MIME alone so that
+    # computing totals never needs to fetch every response path.
+    missing = models.Case(models.When(file__mimetype__isnull=True, then="path"))
+    return links.values_list(*fields, "file__mimetype", missing).annotate(size=models.Sum("file__size"))
+
+
 def output_summary(sizes):
     """Match OutputManifest's MIME order without recreating all the OutputFiles."""
     by_mime = defaultdict(int)
     total = 0
-    for size, mime in sizes:
+    for mime, path, size in sizes:
+        # OutputManifest infers an omitted MIME but keeps an explicit blank.
+        if mime is None:
+            mime = guess_mimetype(path)
         total += size or 0
         if mime:
             by_mime[mime] += size or 0
@@ -267,7 +276,11 @@ def reconcile_result_files(results, *, root=None, observed=None, complete=False,
             del files[key]
         if not files and not removed:
             continue
-        size, mimes = output_summary((ArchiveResult._coerce_output_file_size(i.get("size")), i.get("mimetype")) for i in files.values())
+        size, mimes = output_summary(
+            (info.get("mimetype"), name, ArchiveResult._coerce_output_file_size(info.get("size")))
+            for name, info in files.items()
+            if isinstance(info, dict)
+        )
         path_filter = ArchiveResult.path_filter(files)
         if dirty or removed or (size, mimes, path_filter) != (result.output_size, result.output_mimetypes, result.output_path_filter):
             # A new capture can supersede a slow filesystem walk. Never
