@@ -341,6 +341,58 @@ class ArchiveBoxHost:
             )
         return records
 
+    def snapshot_output_files(self, request, *, ids, paths):
+        """Read one preferred saved output per authorized snapshot, including remote-only captures."""
+        import stat
+        from concurrent.futures import ThreadPoolExecutor
+
+        from archivebox.search.outlinks import snapshot_directory
+        from archivebox.storage.backends import archive_storage, valid_name
+        from archivebox.storage.models import File
+        from archivebox.storage.replay import RemoteFileReader
+
+        # The viewer chooses relative output paths. Never accept a directory
+        # from the browser, or read beyond the current folder/search scope.
+        storage = archive_storage()
+        outputs = [Path(name) for name in paths[:8] if valid_name(name)]
+        snapshots = self._collection_snapshots(request).filter(pk__in=[UUID(pk) for pk in ids[:8]]).select_related("crawl__created_by")
+        candidates = {
+            s.pk: [(directory.relative_to(storage.location) / path, path) for path in outputs for directory in s.storage_path_candidates()]
+            for s in snapshots
+        }
+        remote = {}
+        if storage.remote is not None:
+            # A missing object should cost one manifest query for the whole
+            # batch, not a sequence of unsuccessful remote requests.
+            names = [str(name) for choices in candidates.values() for name, _ in choices]
+            files = File.objects.filter(snapshot_id__in=candidates, path__in=names, size__gt=0)
+            remote = {(pk, name): size for pk, name, size in files.values_list("snapshot_id", "path", "size")}
+
+        def read(pk):
+            limit = 2 << 20
+            for name, path in candidates[pk]:
+                try:
+                    with snapshot_directory(storage.location, [name.parent]) as directory:
+                        flags = os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW
+                        with os.fdopen(os.open(name.name, flags, dir_fd=directory), "rb") as stream:
+                            if stat.S_ISREG(os.fstat(stream.fileno()).st_mode) and (data := stream.read(limit)):
+                                return str(path), data
+                except OSError:
+                    pass
+                if size := remote.get((pk, str(name))):
+                    reader = RemoteFileReader(Path(storage.location) / name)
+                    reader.stop = min(limit, size)
+                    try:
+                        reader.open()
+                        if data := b"".join(reader):
+                            return str(path), data
+                    except OSError:
+                        continue
+            return None
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            return {str(pk): result for pk, result in zip(candidates, pool.map(read, candidates), strict=True) if result}
+
     @staticmethod
     def _saved_url_outputs(directories):
         from archivebox.plugins.url_outputs import url_output_candidates
