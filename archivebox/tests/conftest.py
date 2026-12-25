@@ -800,15 +800,20 @@ def recursive_test_site(request):
             return
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), RecursiveHandler)
+    base_url = f"http://127.0.0.1:{server.server_port}"
+    # The recursive runner serializes each plugin per host. Give the second
+    # child a distinct host so both wget requests can reach the barrier.
+    blog_url = f"http://localhost:{server.server_port}" if concurrent_children > 1 else base_url
+    if concurrent_children > 1:
+        pages["/"] = pages["/"].replace(b'href="/blog"', f'href="{blog_url}/blog"'.encode())
     thread = Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
-        base_url = f"http://127.0.0.1:{server.server_address[1]}"
         yield {
             "base_url": base_url,
             "root_url": f"{base_url}/",
-            "child_urls": [base_url + path for path in child_paths],
-            "deep_urls": [f"{base_url}/deep/about", f"{base_url}/deep/blog", f"{base_url}/deep/contact"],
+            "child_urls": [f"{base_url}/about", f"{blog_url}/blog", f"{base_url}/contact"],
+            "deep_urls": [f"{base_url}/deep/about", f"{blog_url}/deep/blog", f"{base_url}/deep/contact"],
         }
     finally:
         server.shutdown()

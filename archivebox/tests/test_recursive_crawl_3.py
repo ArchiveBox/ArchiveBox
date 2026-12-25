@@ -156,7 +156,13 @@ def test_recursive_crawl_depth_two_writes_real_outputs_and_process_records(initi
             root_url,
         ],
         cwd=initialized_archive,
-        env=cli_env(live=True, TZ="UTC", URL_ALLOWLIST=r"127\.0\.0\.1[:/].*", SAVE_WGET="True", CRAWL_MAX_CONCURRENT_SNAPSHOTS="3"),
+        env=cli_env(
+            live=True,
+            TZ="UTC",
+            URL_ALLOWLIST=r"(?:127\.0\.0\.1|localhost)[:/].*",
+            SAVE_WGET="True",
+            CRAWL_MAX_CONCURRENT_SNAPSHOTS="3",
+        ),
         timeout=240,
     )
     assert result.returncode == 0, result.stderr or result.stdout
