@@ -2855,9 +2855,11 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             "crawl": catchall_crawl,
         }
         if data.get("id"):
-            snapshot_kwargs["id"] = data["id"]
+            # An imported object must compare equal to the same row after a
+            # reload, including in sets of live IDs during publication.
+            snapshot_kwargs["id"] = compact_uuid(data["id"])
         if preserve_identity:
-            snapshot_kwargs.update({key: data[key] for key in ("id", "depth", "config", "notes") if key in data})
+            snapshot_kwargs.update({key: data[key] for key in ("depth", "config", "notes") if key in data})
         if data.get("downloaded_at"):
             snapshot_kwargs["downloaded_at"] = parse_date(data["downloaded_at"])
         try:
@@ -3159,7 +3161,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
                 )
 
             archiveresult = ArchiveResult.objects.create(
-                **({"id": result_data["id"]} if preserve_identity else {}),
+                **({"id": compact_uuid(result_data["id"])} if preserve_identity else {}),
                 snapshot=self,
                 plugin=plugin,
                 hook_name=hook_name,
