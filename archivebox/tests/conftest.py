@@ -1768,7 +1768,7 @@ def get_http_response(
     host: str,
     path: str = "/",
     timeout: float = 30.0,
-    process: subprocess.Popen[str] | None = None,
+    process: subprocess.Popen[str] | ArchiveBoxCmdResult | None = None,
 ) -> requests.Response:
     """Perform one blocking HTTP exchange after native server readiness."""
     if process is not None:

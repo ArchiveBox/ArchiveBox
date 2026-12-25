@@ -683,6 +683,8 @@ def _build_probe_config(
     runtime: dict[str, Path | str],
 ) -> dict[str, str]:
     snapshots = fixture["snapshots"]
+    assert isinstance(snapshots, dict)
+    assert isinstance(fixture["username"], str) and isinstance(fixture["password"], str)
     attacker = snapshots["attacker"]
     victim = snapshots["victim"]
     base_origin = f"http://archivebox.localhost:{port}"
@@ -766,9 +768,9 @@ def _run_browser_probe(
             start_new_session=True,
             wait=False,
         )
+    supervisord_log_path = data_dir / "logs" / "supervisord.log"
+    runserver_log_path = data_dir / "logs" / "worker_runserver.log"
     try:
-        supervisord_log_path = data_dir / "logs" / "supervisord.log"
-        runserver_log_path = data_dir / "logs" / "worker_runserver.log"
         wait_for_log_pattern(
             supervisord_log_path,
             r"success: worker_runserver entered RUNNING state,",
@@ -841,7 +843,6 @@ def _get_archivewebpage_capture(data_dir: Path, url: str) -> dict[str, str]:
             hook_name="on_Snapshot__65_archivewebpage_stop",
         )
         wacz_path = Path(snapshot.output_dir) / "archivewebpage" / "archivewebpage.wacz"
-        assert snapshot.status == Snapshot.StatusChoices.SEALED
         assert result.status == ArchiveResult.StatusChoices.SUCCEEDED
         assert wacz_path.is_file()
         return {
@@ -1063,6 +1064,8 @@ def test_server_security_modes_in_chrome(
     login = result["login"]
     dangerous_page = result["dangerousPage"]
     page_state = result["pageState"]
+    assert isinstance(login, dict) and isinstance(dangerous_page, dict) and isinstance(page_state, dict)
+    assert isinstance(result["consoleMessages"], list)
     probe_results = page_state["probeResults"] or {}
     console_texts = [entry["text"] for entry in result["consoleMessages"]]
 
@@ -1077,6 +1080,7 @@ def test_server_security_modes_in_chrome(
 
     csp_contains = expected.get("csp_contains")
     if csp_contains:
+        assert isinstance(csp_contains, str)
         csp = dangerous_page["contentSecurityPolicy"] or ""
         assert csp_contains in csp
     else:
@@ -1097,6 +1101,7 @@ def test_server_security_modes_in_chrome(
         # HttpOnly alone cannot stop same-origin scripts acting as the user.
         # Require the response sandbox itself, even outside a viewer iframe.
         assert urlsplit(dangerous_page["finalUrl"]).netloc == urlsplit(login["finalUrl"]).netloc
+        assert dangerous_page["contentSecurityPolicy"] is not None
         directives = {part.strip() for part in dangerous_page["contentSecurityPolicy"].split(";")}
         assert {
             "sandbox",
@@ -1201,7 +1206,7 @@ def test_all_plugin_capture_replay_in_chrome(initialized_archive, browser_runtim
                 messages = []
                 page.on("console", lambda message: messages.append(message.text))
                 index = page.goto(base + "/public/")
-                assert index.status == 200
+                assert index is not None and index.status == 200
                 assert page.locator("metadata-marker").count() == 0
                 web = urlsplit(page.url)
                 # Direct replay can work while every link in the public index
@@ -1217,18 +1222,19 @@ def test_all_plugin_capture_replay_in_chrome(initialized_archive, browser_runtim
                 if mode == "unsafe-onedomain-noadmin":
                     # /web/ belongs to the disabled control plane. This mode
                     # only exposes the public index and direct snapshot replay.
-                    assert response.status == 403
+                    assert response is not None and response.status == 403
                     for path in ("/admin/login/", "/api/v1/docs", "/add/"):
                         assert page.request.get(base + path).status == 403
                     live = page.main_frame
                     response = page.goto(f"{base}/snapshot/{snapshot.pk.hex}/dom/output.html")
-                    assert response.status == 200
+                    assert response is not None and response.status == 200
                 else:
-                    assert response.status == 200
+                    assert response is not None and response.status == 200
                     main = page.frame_locator("#main-frame")
                     if not scriptless:
                         main = main.frame_locator("#document")
                     live = main.locator("body").element_handle().owner_frame()
+                assert live is not None
                 expect(live.locator("h1")).to_have_text("Reading a tide table")
                 # The sandbox gives the saved page an opaque origin. Its
                 # captured stylesheet must still apply without live network access.
@@ -1242,7 +1248,7 @@ def test_all_plugin_capture_replay_in_chrome(initialized_archive, browser_runtim
                 # nested mirror paths. A blanket download or empty preview fails.
                 for document in documents:
                     rendered = live.goto(root + quote(document.as_posix()))
-                    assert rendered.status == 200, (mode, document)
+                    assert rendered is not None and rendered.status == 200, (mode, document)
                     expect(live.locator("body")).to_contain_text("A tide table lists")
                     assert live.locator("metadata-marker").count() == 0
                     if scriptless:
@@ -1256,7 +1262,7 @@ def test_all_plugin_capture_replay_in_chrome(initialized_archive, browser_runtim
                     else:
                         assert "script-src 'none'" not in rendered.headers.get("content-security-policy", "")
                 listing = page.goto(root + "?files=1")
-                assert listing.status == 200
+                assert listing is not None and listing.status == 200
                 expect(page.locator("body")).to_contain_text("dom")
                 expect(page.locator("body")).not_to_contain_text("outside.txt")
                 assert page.request.get(root + "outside.txt").status == 404
@@ -1273,7 +1279,7 @@ def test_all_plugin_capture_replay_in_chrome(initialized_archive, browser_runtim
                     wget = next(path for path in documents if path.parts[0] == "wget")
                     for query in ("", "?preview=1"):
                         direct = page.goto(root + quote(wget.as_posix()) + query)
-                        assert direct.status == 200
+                        assert direct is not None and direct.status == 200
                         assert "script-src 'none'" in direct.headers["content-security-policy"]
                         expect(page.locator("pre.archivebox-text-preview")).to_contain_text("onclick=")
                         expect(page.locator("#units")).to_have_count(0)
@@ -1281,6 +1287,7 @@ def test_all_plugin_capture_replay_in_chrome(initialized_archive, browser_runtim
                         frame = page.locator("iframe.document-preview")
                         expect(frame).to_have_attribute("sandbox", "")
                         preview = frame.element_handle().content_frame()
+                        assert preview is not None
                         assert preview.evaluate("self.origin") == "null"
                         check_units(preview, interactive=False)
                         assert "tide-table-loaded" not in messages
@@ -1308,6 +1315,7 @@ def test_all_plugin_capture_replay_in_chrome(initialized_archive, browser_runtim
                     player = page.locator('iframe[title="Archived page"]')
                     expect(player).to_have_attribute("sandbox", "allow-scripts")
                     interactive = player.element_handle().content_frame()
+                    assert interactive is not None
                     assert interactive.evaluate("self.origin") == "null"
                     interactive.get_by_role("button", name="Change caption").click()
                     expect(interactive.locator("#caption")).to_have_text("Caption changed")
@@ -1331,7 +1339,9 @@ def test_archivewebpage_wacz_preview_serves_real_capture_frame(
     httpserver,
     page_kind,
 ) -> None:
+    from archivebox.core.models import Snapshot
     from archivebox.core.routes_util import get_snapshot_subdomain
+    from archivebox.tests.test_orm_helpers import use_archivebox_db
 
     node_binary = Path(browser_runtime["node_binary"])
     node_target = node_binary.resolve(strict=True)
@@ -1382,6 +1392,7 @@ def test_archivewebpage_wacz_preview_serves_real_capture_frame(
     )
 
     process = None
+    capture_process = None
     try:
         install_result = run_archivebox_cmd(
             ["install", "archivewebpage"],
@@ -1403,14 +1414,27 @@ def test_archivewebpage_wacz_preview_serves_real_capture_frame(
         )
         get_http_response(port, host=f"archivebox.localhost:{port}", path="/")
         assert_browser_runtime_unchanged("archivebox server startup")
-        command_result = run_archivebox_cmd(
-            ["add", "--depth=0", "--max-urls=1", f"--plugins={plugins}", url],
-            cwd=initialized_archive,
-            env=env,
-            timeout=120,
-        )
-        assert command_result.returncode == 0, f"archivebox add failed:\nSTDOUT:\n{command_result.stdout}\nSTDERR:\n{command_result.stderr}"
-        assert_browser_runtime_unchanged("archivebox add")
+        # The recorder publishes its WACZ while other hooks are still running.
+        # Require the recording within 120s and run the viewer concurrently
+        # with cleanup. Both must finish within the capture + replay budget.
+        capture_log = tmp_path / "wacz-capture.log"
+        capture_deadline = time.monotonic() + 120
+        replay_deadline = capture_deadline + 120
+        with capture_log.open("w") as log:
+            capture_process = run_archivebox_cmd(
+                ["add", "--depth=0", "--max-urls=1", f"--plugins={plugins}", url],
+                cwd=initialized_archive,
+                env=env,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+                wait=False,
+            )
+        wait_for_log_pattern(capture_log, r"on_Snapshot__65_archivewebpage_stop\s+succeeded", timeout=capture_deadline - time.monotonic())
+        # The loopback fixtures need a public copy, which must be made only
+        # after all writers have closed. Public captures can be replayed live.
+        if urlsplit(url).hostname in {"localhost", "127.0.0.1"}:
+            assert capture_process.wait(timeout=capture_deadline - time.monotonic()) == 0, capture_log.read_text()
 
         capture = _get_archivewebpage_capture(initialized_archive, url)
         snapshot_host = f"{get_snapshot_subdomain(capture['snapshot_id'])}.archivebox.localhost:{port}"
@@ -1431,7 +1455,14 @@ def test_archivewebpage_wacz_preview_serves_real_capture_frame(
         assert f"http://web.archivebox.localhost:{port}" in card.headers["Content-Security-Policy"]
         detail_url = f"http://{snapshot_host}/#archivewebpage/archivewebpage.wacz"
         result = _run_wacz_preview_probe(initialized_archive, browser_runtime, detail_url, tmp_path, expected_text=expected_text)
+        assert capture_process.wait(timeout=replay_deadline - time.monotonic()) == 0, capture_log.read_text()
+        assert time.monotonic() <= replay_deadline
+        assert_browser_runtime_unchanged("archivebox add")
+        with use_archivebox_db(initialized_archive):
+            assert Snapshot.objects.get(url=url).status == Snapshot.StatusChoices.SEALED
     finally:
+        if capture_process is not None and capture_process.poll() is None:
+            stop_archivebox_process(capture_process)
         if process is not None:
             stop_archivebox_process(process)
 
@@ -1440,6 +1471,7 @@ def test_archivewebpage_wacz_preview_serves_real_capture_frame(
     # The automatic tray and its shelf share a top card. The second browsing
     # context must not compete with the explicit replay on startup.
     startup_card_urls = result["startupCardUrls"]
+    assert isinstance(startup_card_urls, list)
     assert len(startup_card_urls) == len(set(startup_card_urls)), startup_card_urls
     assert result["selectionState"] == {
         "preloadObserved": False,
@@ -1447,6 +1479,7 @@ def test_archivewebpage_wacz_preview_serves_real_capture_frame(
         "selectedPlugin": "archivewebpage",
         "screenshot": True,
     }, json.dumps(result, indent=2)
+    assert isinstance(result["previewResult"], dict)
     assert result["previewResult"]["matched"], json.dumps(result, indent=2)
     assert "/archivewebpage/archivewebpage.wacz" in result["previewResult"]["previewUrl"]
     assert result["previewResult"]["matchedFrameUrl"] != result["finalUrl"]

@@ -183,10 +183,12 @@ function initializeOutputStacks() {
         if (group.id === 'other') discoverOtherFiles(group);
     }
     function renderStackPile(group, pile) {
-        pile.replaceChildren();
+        // Discovery only appends cards. Replacing the existing cover would
+        // navigate its iframe again while the main preview is loading.
+        pile.querySelector('.stack-no-output')?.remove();
         const top = group.cards[0];
         const availableLayers = Math.min(3, group.cards.length);
-        for (let index = availableLayers - 1; index >= 0; index--) {
+        for (let index = pile.childElementCount; index < availableLayers; index++) {
             const layer = el('span', `stack-sheet stack-sheet-${index}`);
             if (index === 0) {
                 const cover = el('div', 'stack-cover');
@@ -203,7 +205,7 @@ function initializeOutputStacks() {
             } else {
                 layer.append(el('span', 'stack-sheet-label', name(group.cards[index])));
             }
-            pile.append(layer);
+            pile.prepend(layer);
         }
         if (!top) pile.append(el('span', 'stack-no-output', 'No captures'));
     }
