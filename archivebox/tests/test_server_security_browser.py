@@ -226,6 +226,24 @@ async function main() {
     const frame = await (await page.$('[data-section="' + section + '"] iframe')).contentFrame();
     await frame.waitForSelector(selector);
     if (await frame.$("#archivebox-setup-wizard")) throw Error("Nested setup wizard in " + section);
+    if (section === "storage") {
+      const ready = '[data-section="storage"][data-status="ready"]:not([data-unsaved])';
+      for (const provider of ["local", "s3"]) {
+        await frame.click('.providers input[value=' + provider + ']');
+        await Promise.all([frame.waitForNavigation(), frame.click('.storage-actions button')]);
+        if (!await page.$(ready)) throw Error("Browsing " + provider + " should preserve the local storage default");
+        if (provider === "local") {
+          await Promise.all([frame.waitForNavigation(), frame.click('.destination a')]);
+        }
+      }
+      const bucket = await frame.waitForSelector('[name=bucket_name]', {visible: true});
+      await bucket.type('archivebox-captures');
+      if (!await page.$('[data-section="storage"][data-status="warning"][data-unsaved]')) throw Error("Missing unsaved storage warning");
+      await bucket.evaluate(input => input.select());
+      await page.keyboard.press("Backspace");
+      if (await bucket.evaluate(input => input.value)) throw Error("Bucket was not cleared");
+      if (!await page.$(ready)) throw Error("Clearing the bucket should restore the local storage default");
+    }
     if (section === "persona") {
       await frame.waitForSelector('[data-plugin=crawl_defaults][aria-selected=true]');
       const count = await frame.waitForSelector('#plugin-panel-system-crawl_defaults input[type=number]', {visible: true});

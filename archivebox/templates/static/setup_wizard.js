@@ -126,14 +126,19 @@
         panel.focus({preventScroll: true});
         doc.querySelector('#persona_form').addEventListener('submit', event => event.preventDefault());
       } else if (row.dataset.section === 'storage') {
-        const choices = doc.querySelector('.storage .providers');
-        row.dataset.status = choices || doc.querySelector('.storage [data-environment]') ? 'ready' : 'warning';
-        row.toggleAttribute('data-unsaved', !!doc.querySelector('.storage form[method=post]'));
-        choices?.addEventListener('change', () => {
-          const changed = !!choices.querySelector('input:checked:not(:default)');
+        const form = doc.querySelector('.storage form');
+        if (!form) { row.dataset.status = 'warning'; return; }
+        // Browsing providers leaves the saved destination (local by default)
+        // in effect. Only edits to the connection itself need saving.
+        const fields = form.method === 'post' ? [...form.elements].filter(input => input.name) : [];
+        const initial = fields.map(inputValue);
+        function storageStatus() {
+          const changed = !!form.querySelector('.errorlist') || fields.some((input, i) => inputValue(input) !== initial[i]);
           row.toggleAttribute('data-unsaved', changed);
           row.dataset.status = changed ? 'warning' : 'ready';
-        });
+        }
+        form.addEventListener('input', storageStatus);
+        storageStatus();
       } else {
         const form = doc.querySelector('#providers-form');
         if (!form) { row.dataset.status = 'warning'; return; }
