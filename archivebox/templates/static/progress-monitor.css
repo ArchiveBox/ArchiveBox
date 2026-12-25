@@ -564,24 +564,33 @@
     flex-wrap: wrap;
     align-items: center;
 }
-#progress-monitor .crawl-badges { margin-top: 3px; gap: 4px; }
-#progress-monitor .crawl-usage {
-    display: inline-flex;
+#progress-monitor .crawl-badges { margin-top: 3px; flex-direction: column; align-items: flex-start; gap: 4px; }
+#progress-monitor .crawl-options,
+#progress-monitor .crawl-usage > span {
+    display: flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: 4px;
+}
+#progress-monitor .crawl-usage {
+    display: grid;
+    grid-template-columns: 36px auto auto;
+    align-items: center;
     max-width: 100%;
+    border-radius: 4px;
+    background: #eef2f7;
+    color: #33465b;
+    font-variant-numeric: tabular-nums;
 }
-#progress-monitor .crawl-usage::before {
-    content: attr(aria-label);
-    color: #526171;
-    font-weight: 600;
-    white-space: nowrap;
-    margin: 0 2px 0 8px;
+#progress-monitor .crawl-usage > span + span {
+    margin-left: 4px;
+    padding-left: 4px;
+    border-left: 1px solid #c7d1df;
 }
-#progress-monitor .crawl-badge b {
+#progress-monitor .crawl-usage b {
+    text-align: center;
     font-size: 10px;
-    letter-spacing: -0.04em;
-    line-height: 1;
+    color: #53677e;
 }
 #progress-monitor .crawl-badges .crawl-badge {
     padding: 3px 6px;
@@ -591,15 +600,15 @@
     line-height: 18px;
     font-weight: 400;
 }
-#progress-monitor .crawl-badges :is([href$="#id_max_depth"], [href$="#id_max_urls"]) {
+#progress-monitor .crawl-options :is([href$="#id_max_depth"], [href$="#id_max_urls"]) {
     color: #225c9f;
     background: #e5f0ff;
 }
-#progress-monitor .crawl-badges :is([href$="#id_crawl_max_size"], [href$="#id_snapshot_max_size"]) {
-    color: #10685e;
-    background: #dff6f0;
+#progress-monitor .crawl-usage .crawl-badge {
+    background: transparent;
+    color: inherit;
+    padding: 2px 5px;
 }
-#progress-monitor .crawl-usage .crawl-badge:last-child { color: #40546b; background: #eaf0f6; }
 #progress-monitor .crawl-badges [href$="#id_tags_editor"] { color: #923759; background: #fce9f0; }
 #progress-monitor .crawl-badges .crawl-badge.warning { color: #994207; background: #ffedd5; }
 #progress-monitor .crawl-badges .crawl-badge.error { color: #b4232a; background: #fee2e2; }
@@ -721,14 +730,9 @@
 }
 
 @container (max-width: 600px) {
-    /* Keep disk and time in the same columns when either limit appears. */
-    #progress-monitor .crawl-usage {
-        display: grid;
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-        width: 100%;
-    }
-    #progress-monitor .crawl-usage::before { grid-column: 1 / -1; margin: 3px 0 0; }
-    #progress-monitor .crawl-usage .crawl-badge { align-self: stretch; }
+    /* Keep the per-URL limits together below the crawl limits. */
+    #progress-monitor .crawl-usage { grid-template-columns: 36px auto; }
+    #progress-monitor .crawl-usage > span + span { grid-column: 2; margin: 0; padding: 0; border: 0; }
     /* Reserve the middle of the row for live tabs, even with two counts. */
     #progress-monitor .crawl-info { gap: 3px; }
     #progress-monitor .crawl-info .crawl-title-link { flex: none; }

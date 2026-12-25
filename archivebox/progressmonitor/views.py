@@ -1250,7 +1250,7 @@ def live_progress_view(request, *, authorized_snapshot=None):
 
             # Get active snapshots for this crawl (already prefetched)
             active_snapshots_for_crawl = []
-            default_selection = None
+            default_selection = parse_plugin_selection(crawl["config"].get("PLUGINS")) or get_enabled_plugins(config=crawl["config"])
             for snapshot in displayed_snapshots_by_crawl.get(crawl_id, []):
                 snapshot_run_started_at = snapshot.get("downloaded_at") or snapshot.get("created_at")
                 snapshot_process_started_at = snapshot.get("created_at")
@@ -1319,17 +1319,11 @@ def live_progress_view(request, *, authorized_snapshot=None):
                 )
                 expected_hooks, early_title, early_image = live_previews.get(f"live:{snapshot['id']}", (0, "", ""))
                 if not expected_hooks and snapshot["status"] == Snapshot.StatusChoices.STARTED:
-                    selection = parse_plugin_selection(
-                        snapshot["config__RETRY_PLUGINS"] or snapshot["config__PLUGINS"] or crawl["config"].get("PLUGINS"),
-                    )
                     # PLUGINS="" means the crawl's enabled defaults. Counting
                     # just the first downloads made a parked URL look 100% done
                     # when another node served the next poll.
-                    if not selection:
-                        if default_selection is None:
-                            default_selection = get_enabled_plugins(config=crawl["config"])
-                        selection = default_selection
-                    expected_hooks = _snapshot_hook_count(tuple(selection))
+                    selection = parse_plugin_selection(snapshot["config__RETRY_PLUGINS"] or snapshot["config__PLUGINS"])
+                    expected_hooks = _snapshot_hook_count(tuple(selection or default_selection))
                 snapshot_preview_url = ""
                 snapshot_preview_link = ""
                 snapshot_screencast_url = ""
@@ -1553,6 +1547,13 @@ def live_progress_view(request, *, authorized_snapshot=None):
             crawl_max_size = int(crawl["config"].get("CRAWL_MAX_SIZE", request_config.CRAWL_MAX_SIZE) or 0)
             crawl_timeout = int(crawl["config"].get("CRAWL_TIMEOUT", request_config.CRAWL_TIMEOUT) or 0)
             snapshot_max_size = int(crawl["config"].get("SNAPSHOT_MAX_SIZE", request_config.SNAPSHOT_MAX_SIZE) or 0)
+            # TIMEOUT applies to individual hooks. Use the runner's full attempt
+            # budget for the crawl's default plugins, independent of any retries.
+            snapshot_timeout = None
+            if is_admin:
+                from archivebox.workers.runner import snapshot_attempt_timeout
+
+                snapshot_timeout = snapshot_attempt_timeout(get_plugin_catalog().select(default_selection), crawl["config"])
 
             # Check if retry_at is in the future (would prevent worker from claiming)
             retry_at_future = crawl["retry_at"] > now if crawl["retry_at"] else False
@@ -1587,6 +1588,7 @@ def live_progress_view(request, *, authorized_snapshot=None):
                     "max_urls": max_urls,
                     "max_crawl_size": crawl_max_size,
                     "crawl_timeout": crawl_timeout,
+                    "snapshot_timeout": snapshot_timeout,
                     "first_snapshot_at": first_snapshot_at.isoformat() if first_snapshot_at else None,
                     "max_snapshot_size": snapshot_max_size,
                     "max_crawl_size_display": printable_filesize(crawl_max_size) if crawl_max_size else "unlimited",

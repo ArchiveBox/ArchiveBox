@@ -943,9 +943,7 @@
         const crawlBadge = (icon, value, href, title, style = '') => {
             const tag = href ? 'a' : 'span';
             const hrefAttr = href ? ` href="${escapeAttr(href)}"` : '';
-            const symbol = icon.startsWith('<')
-                ? `<svg viewBox="0 0 24 24" aria-hidden="true">${icon}</svg>`
-                : `<b aria-hidden="true">${escapeHtml(icon)}</b>`;
+            const symbol = icon ? `<svg viewBox="0 0 24 24" aria-hidden="true">${icon}</svg>` : '';
             return `<${tag} class="crawl-badge ${style}"${hrefAttr} title="${escapeAttr(title)}" aria-label="${escapeAttr(title + ': ' + value)}">
                 ${symbol}<span>${escapeHtml(value)}</span></${tag}>`;
         };
@@ -1031,37 +1029,51 @@
         // Use the same wall-clock pace for the display and the projection,
         // so concurrent captures don't count overlapping seconds twice.
         const avgTime = done && elapsed != null ? elapsed / done : null;
-        const diskIcon = '<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 4 16 4 16 0V5M4 12c0 4 16 4 16 0"/>';
-        const timeIcon = '<circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/>';
+        const avgTimeText = avgTime == null ? '—' : avgTime < 3600 ? `${Math.round(avgTime)}s` : crawlDuration(avgTime);
+        const timeout = crawl.crawl_timeout;
+        const timeoutText = !timeout ? '∞ days' : timeout % 86400 === 0
+            ? `${timeout / 86400} ${timeout === 86400 ? 'day' : 'days'}` : crawlDuration(timeout, true);
         // The byte sample can lag the completed count. Project the sampled
         // average over all URLs so a newly finished row isn't lost between polls.
         const predict = done >= 2 && done < currentUrlCount;
-        const limitBadge = (icon, field, title, used, max, value = used, maxText = max, average = 0) => {
+        const limitBadge = (field, title, used, max, maxText, average = 0) => {
             let style = '';
             if (max > 0 && used != null) {
                 if (used >= max) style = 'error';
                 else if (used >= max * 0.8 || (predict && average * currentUrlCount > max)) style = 'warning';
             }
-            return crawlBadge(icon, style ? `${value} / MAX ${maxText}` : value, adminFieldUrl(field), title, style);
+            return crawlBadge('', maxText, adminFieldUrl(field), title, style);
         };
         const hasSettings = expanded && !crawl.collapsed;
         const crawlBadges = hasSettings ? [
+            '<span class="crawl-options">',
             // Public snapshot viewers get no persona: it names a private login.
             crawl.persona ? crawlBadge('<circle cx="12" cy="7" r="4"/><path d="M4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2"/>', crawl.persona, crawl.persona_admin_url, 'Edit persona config') : '',
             crawlBadge('<circle cx="4" cy="18" r="2.5"/><circle cx="20" cy="18" r="2.5"/><path d="M4 12a8 8 0 0 1 16 0m-4-3 4 3 3-4"/>', `Depth ${crawl.max_depth || 0}`, adminFieldUrl('max_depth'), 'Edit crawl depth'),
-            limitBadge('URLS', 'max_urls', 'Edit max URLs', currentUrlCount, crawl.max_urls),
-            `<span class="crawl-usage" role="group" aria-label="Crawl total">
-                ${limitBadge(diskIcon, 'crawl_max_size', 'Edit max crawl size', crawl.crawl_output_size, crawl.max_crawl_size,
-                    crawl.crawl_output_size_display, crawl.max_crawl_size_display, crawl.avg_snapshot_size)}
-                ${limitBadge(timeIcon, 'crawl_timeout', 'Edit max crawl time', elapsed, crawl.crawl_timeout,
-                    crawlDuration(elapsed), crawlDuration(crawl.crawl_timeout, true), avgTime)}
+            crawlBadge('', `URLs ${currentUrlCount}`, adminFieldUrl('max_urls'), 'Edit max URLs'),
+            crawl.tags?.length ? crawlBadge('<path d="M3 3h9l10 10-9 9L3 12z"/><circle cx="8" cy="8" r="1.4"/>', crawl.tags.join(', '), adminFieldUrl('tags_editor'), 'Edit crawl tags') : '',
+            '</span>',
+            `<span class="crawl-usage" role="group" aria-label="Maximums">
+                <b>MAX</b>
+                <span>
+                    ${limitBadge('max_urls', 'Edit max URLs', currentUrlCount, crawl.max_urls, `${crawl.max_urls || '∞'} URLs`)}
+                    ${limitBadge('crawl_timeout', `Edit max crawl time · ${crawlDuration(elapsed)} elapsed`, elapsed, timeout, timeoutText, avgTime)}
+                    ${limitBadge('crawl_max_size', `Edit max crawl size · ${crawl.crawl_output_size_display} used`,
+                        crawl.crawl_output_size, crawl.max_crawl_size, crawl.max_crawl_size ? crawl.max_crawl_size_display : '∞ GB', crawl.avg_snapshot_size)}
+                </span>
+                <span>
+                    ${crawl.snapshot_timeout ? crawlBadge('', `${crawl.snapshot_timeout}s`, '', 'Maximum time per snapshot attempt') : ''}
+                    ${limitBadge('snapshot_max_size', 'Edit max snapshot size', crawl.avg_snapshot_size,
+                        crawl.max_snapshot_size, crawl.max_snapshot_size ? `${crawl.max_snapshot_size_display}/URL` : '∞ MB/URL')}
+                </span>
             </span>`,
             `<span class="crawl-usage" role="group" aria-label="Avg per snapshot">
-                ${limitBadge(diskIcon, 'snapshot_max_size', 'Edit max snapshot size', crawl.avg_snapshot_size, crawl.max_snapshot_size,
-                    done ? crawl.avg_snapshot_size_display : '—', crawl.max_snapshot_size_display)}
-                ${crawlBadge(timeIcon, done ? crawlDuration(avgTime) : '—', '', 'Average elapsed time per completed snapshot')}
+                <b>AVG</b>
+                <span>
+                    ${crawlBadge('', avgTimeText, '', 'Average elapsed time per completed snapshot')}
+                    ${crawlBadge('', done ? `${crawl.avg_snapshot_size_display}/URL` : '—', '', 'Average disk usage per completed snapshot')}
+                </span>
             </span>`,
-            crawl.tags?.length ? crawlBadge('<path d="M3 3h9l10 10-9 9L3 12z"/><circle cx="8" cy="8" r="1.4"/>', crawl.tags.join(', '), adminFieldUrl('tags_editor'), 'Edit crawl tags') : '',
         ].join('') : '';
         const host = (crawl.hostname || '').replace(/\.local\.?$/i, '');
         // Queued previews omit snapshot counts. Show those on expansion
