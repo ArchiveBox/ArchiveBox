@@ -1650,6 +1650,10 @@ def render_plugin_full_document(snapshot, rel_path, result, *, output_url, snaps
     """Render the installed full template for either live or portable previews."""
     plugin = plugin or (get_plugin_name(result.plugin) if result else Path(rel_path).parts[0])
     source = get_plugin_template(plugin, "full", fallback=fallback)
+    # A plugin whose live URL serves the original bytes may still need a
+    # viewer on disk. Existing full templates always take precedence.
+    if not source and context and context.get("STATIC_EXPORT"):
+        source = get_plugin_template(plugin, "static_full", fallback=False)
     if not source:
         return ""
     context = context or {}
@@ -1995,7 +1999,7 @@ def write_static_plugin_previews(context, *, player_files: dict[str, str] | None
             response = render_plugin_full_response(source.name, output_url, fallback_url=snapshot.url, replay_base="../replay/")
             if response is not None:
                 document = response[0]
-        elif get_plugin_template(plugin, "full", fallback=False):
+        else:
             document = render_plugin_full_document(
                 snapshot,
                 path,
