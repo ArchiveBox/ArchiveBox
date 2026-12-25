@@ -130,7 +130,9 @@ def _stream_ui_response(request, response):
     # The bundled Sentry app appends middleware that only records request
     # attributes and never reads or modifies the response body.
     middleware = tuple(settings.MIDDLEWARE)
-    if middleware not in (settings.BUILTIN_MIDDLEWARE, (*settings.BUILTIN_MIDDLEWARE, _SENTRY_REQUEST_MIDDLEWARE)):
+    if middleware[-1:] == (_SENTRY_REQUEST_MIDDLEWARE,):
+        middleware = middleware[:-1]
+    if middleware not in settings.BUILTIN_MIDDLEWARE_CHAINS:
         return response
     if tuple(settings.INSTALLED_APPS) != settings.BUILTIN_INSTALLED_APPS:
         return response

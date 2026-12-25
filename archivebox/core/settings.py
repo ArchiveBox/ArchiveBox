@@ -676,7 +676,16 @@ ADMIN_DATA_VIEWS = {
 # only enable debug toolbar when in DEBUG mode with --nothreading (it doesnt work in multithreaded mode)
 DEBUG_TOOLBAR = False
 DEBUG_TOOLBAR = DEBUG_TOOLBAR and DEBUG and ("--nothreading" in sys.argv) and ("--reload" not in sys.argv)
+# Plugin ready() runs after settings load. The bundled favicon middleware
+# handles only /favicons/ and passes cards and UI pages through unchanged.
+# Match its exact insertion point so custom middleware still disables both
+# card caching and streaming before the response has finished rendering.
+_favicon_index = MIDDLEWARE.index("django.middleware.security.SecurityMiddleware") + 1
 BUILTIN_MIDDLEWARE = tuple(MIDDLEWARE)
+BUILTIN_MIDDLEWARE_CHAINS = (
+    BUILTIN_MIDDLEWARE,
+    (*MIDDLEWARE[:_favicon_index], "abx_plugins.plugins.favicon.app.FaviconMiddleware", *MIDDLEWARE[_favicon_index:]),
+)
 BUILTIN_INSTALLED_APPS = tuple(INSTALLED_APPS)
 
 if DEBUG_TOOLBAR:
