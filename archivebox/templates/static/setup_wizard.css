@@ -107,4 +107,4 @@ html:has(#archivebox-setup-wizard[open]) { overflow: hidden; }
   #archivebox-setup-wizard .abx-question { min-width:0; padding:10px; }
   #archivebox-setup-wizard .abx-preview-row { grid-template-columns:1fr; }
 }
-#archivebox-setup-wizard .config-environment code { font-size:inherit; padding:0; color:inherit; background:none; }
+#archivebox-setup-wizard [data-section="storage"]:has(.config-environment) iframe { height: 160px; }

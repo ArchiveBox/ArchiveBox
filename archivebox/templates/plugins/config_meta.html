@@ -1,0 +1,16 @@
+<details class="plugin-config-meta">
+    <summary>Details</summary>
+    Environment variable <code>{{ field.environment|default:field.key }}</code>
+    {% if field.source and not field.environment %}<div>Source: {{ field.source }}</div>{% endif %}
+    <div class="plugin-config-default">
+        Current:
+        <span class="plugin-config-current" data-config-key="{{ field.key }}"{% include 'plugins/config_quantity_attrs.html' %}>
+            {% if field.current_url %}
+                <a href="{{ field.current_url }}" target="_blank" rel="noopener"><code>{{ field.current }}</code></a>
+            {% else %}
+                <code>{{ field.current|default:"—" }}</code>
+            {% endif %}
+        </span>
+        · Default: <code>{{ field.default|default:"—" }}</code>
+    </div>
+</details>

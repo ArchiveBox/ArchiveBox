@@ -2,6 +2,7 @@
 {% load static %}
 {% block title %}Storage setup{% endblock %}
 {% block extrastyle %}{{ block.super }}
+{% if managed and not setup_editor %}<link rel="stylesheet" href="{% static 'plugins/config.css' %}">{% endif %}
 {% if provider and provider != "local" %}{% include 'plugins/config_quantity.html' %}{% endif %}
 <style>
 .storage {
@@ -24,7 +25,7 @@
 .storage .route span::after {content: ""; position: absolute; right: 0; top: -4px; width: 8px; height: 8px; border: solid #b6cbe1; border-width: 2px 2px 0 0; transform: rotate(45deg)}
 .storage .route img:last-child:not(:first-child) {box-sizing: border-box; padding: 11px; background: linear-gradient(white,#edf1f7); border-radius: 15px; box-shadow: 0 3px 0 #a8b9cc}
 .storage .destination strong {display: block; font-size: 21px; line-height: 1.24; letter-spacing: -.02em}
-.storage .destination[data-environment] small { text-transform: none; letter-spacing: normal; overflow-wrap: anywhere; }
+.storage .destination .config-environment { --settings-muted: #e1eaf4; margin:0 0 4px; }
 .storage .destination small {display: block; font-size: 11px; color: #c3cfdf; margin-bottom: 4px; letter-spacing: .1em; text-transform: uppercase; font-weight: 650}
 .storage .destination a {margin-left: auto; padding: 7px 13px; border: 1px solid #ffffff4d; background: #ffffff0c; color: white; border-radius: 8px; font-size: 13px}
 .storage .destination a:hover {background: #ffffff25}
@@ -63,6 +64,13 @@
 .storage .credentials {margin: 4px 0 0}
 .storage details {margin-top: 15px}
 .storage summary {cursor: pointer; font-size: 13px; font-weight: 600; color: var(--link-fg)}
+.storage .plugin-config-meta dl {display:grid; grid-template-columns:max-content minmax(0,1fr); align-items:baseline; gap:6px 18px; margin:10px 0 0; font-size:13px}
+.storage .plugin-config-meta dt {padding:0}
+.storage .plugin-config-meta dd {margin:0; overflow-wrap:anywhere}
+@media(max-width:620px) {
+    .storage .plugin-config-meta dl {grid-template-columns:1fr; gap:2px}
+    .storage .plugin-config-meta dd {margin-bottom:6px}
+}
 .storage details .fields {margin-top: 13px}
 .storage .preferences {display: grid; grid-template-columns: 1.3fr 1fr; align-items: center; gap: 18px}
 .storage .preferences small {display: block; margin-top: 4px; color: var(--body-quiet-color); font-size: 12px; font-weight: 400}
@@ -146,7 +154,7 @@
         {% endif %}
       </span>
       <div>
-        <small>{% if managed %}Set by env <code>ARCHIVEBOX_STORAGE_PROVIDER</code>{% elif provider %}Provider{% else %}Saved location{% endif %}</small>
+        {% if managed and not setup_editor %}{% include "plugins/config_environment.html" with key="ARCHIVEBOX_STORAGE_PROVIDER" only %}{% else %}<small>{% if provider %}Provider{% else %}Saved location{% endif %}</small>{% endif %}
         <strong>{% firstof provider_name current %}</strong>
         {% if upload %}<span class="uploading">● Automatic uploads</span>{% endif %}
       </div>
@@ -204,6 +212,18 @@
         </div>
       </div>
       {{ form.cache_max_bytes.errors }}
+    {% endif %}
+    {% if provider != "local" %}
+      <details class="plugin-config-meta"><summary>Details</summary>
+        <dl>
+          <dt>Provider</dt><dd><code>ARCHIVEBOX_STORAGE_PROVIDER</code></dd>
+          {% if provider %}
+            {% for field in form %}
+              <dt>{{ field.label }}</dt><dd><code>ARCHIVEBOX_STORAGE_{{ field.name|upper }}</code></dd>
+            {% endfor %}
+          {% endif %}
+        </dl>
+      </details>
     {% endif %}
     </section>
     <footer class="storage-actions">

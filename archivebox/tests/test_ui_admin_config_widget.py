@@ -661,6 +661,9 @@ def test_setup_preserves_environment_settings(admin_client):
         assert b"never-render-this" not in page.content
         for key in env:
             assert f"Set by env <code>{key}</code>".encode() in page.content
+        # An editable setting still needs to tell the admin which variable to set.
+        assert b"Environment variable <code>EMAIL_PORT</code>" in page.content
+        assert b"Set by env <code>EMAIL_PORT</code>" not in page.content
 
         def control(key):
             match = re.search(rf'<input[^>]*data-config-key="{key}"[^>]*>', page.content.decode())

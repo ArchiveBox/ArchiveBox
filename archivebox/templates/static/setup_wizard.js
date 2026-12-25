@@ -38,13 +38,18 @@
         row.remove();
         slot.append(input);
         if (input.disabled) slot.append(row.querySelector('.config-environment'));
+        // Keep Details outside the label. Encryption combines the two hidden
+        // protocol switches, so it has a single disclosure for both keys.
+        if (!slot.hidden) slot.after(row.querySelector('.plugin-config-meta'));
       } else slot.append(row);
     }
     // Reuse the Machine plugin switch while retaining the first-run disclosure.
     const wayback = settings.querySelector('input[type=checkbox][data-config-key=ARCHIVEDOTORG_ENABLED]');
     wayback.id = archivedotorgInput.id;
+    const waybackRow = wayback.closest('.plugin-card-main, .plugin-config-field');
+    archivedotorgInput.closest('label').after(waybackRow.querySelector('.plugin-config-meta'));
     if (wayback.disabled) {
-      const badge = wayback.closest('.plugin-title-row, .plugin-config-field').querySelector('.config-environment');
+      const badge = waybackRow.querySelector('.config-environment');
       archivedotorgInput.parentElement.querySelector('b').append(badge);
     }
     archivedotorgInput.replaceWith(wayback);

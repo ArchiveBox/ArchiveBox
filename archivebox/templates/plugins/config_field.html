@@ -1,9 +1,11 @@
 <div class="plugin-config-field {% block field_class %}{% endblock %}" data-search="{{ field.key }} {{ field.label }} {{ field.description }}">
     <label for="id_{{ field.input_name }}">
         <span title="{{ field.key }}">{% block label %}{{ field.label }}{% endblock %}</span>
-        {% if field.environment %}<small class="config-environment">Set by env <code>{{ field.environment }}</code></small>{% endif %}
+        {% include "plugins/config_environment.html" with key=field.environment only %}
     </label>
+    {# A plugin can add controls after page load. A disabled fieldset covers those as well as the saved input. #}
     <div class="plugin-config-control"{% if field.environment %} inert{% endif %}>
+    {% if field.environment %}<fieldset disabled>{% endif %}
     {% block widget %}{% if field.kind == "boolean" %}
         <input type="hidden" name="{{ field.input_name }}" value="false">
         <label class="plugin-config-toggle">
@@ -51,25 +53,12 @@
         >
     {% endif %}
     {% endblock %}
+    {% if field.environment %}</fieldset>{% endif %}
     </div>
     {% if defer_field_details %}<noscript data-plugin-field-details>{% endif %}
     {% if field.description %}
         <div class="plugin-config-help" id="help_{{ field.input_name }}">{% block help %}{{ field.description }}{% endblock %}</div>
     {% endif %}
-    <details class="plugin-config-meta"><summary>Details</summary>
-    <code>{{ field.key }}</code>
-    {% if field.source %}<div>Source: {{ field.source }}</div>{% endif %}
-    <div class="plugin-config-default">
-        Current:
-        <span class="plugin-config-current" data-config-key="{{ field.key }}"{% include 'plugins/config_quantity_attrs.html' %}>
-            {% if field.current_url %}
-                <a href="{{ field.current_url }}" target="_blank" rel="noopener"><code>{{ field.current }}</code></a>
-            {% else %}
-                <code>{{ field.current }}</code>
-            {% endif %}
-        </span>
-        · Default: <code>{{ field.default }}</code>
-    </div>
-    </details>
+    {% include "plugins/config_meta.html" %}
     {% if defer_field_details %}</noscript>{% endif %}
 </div>

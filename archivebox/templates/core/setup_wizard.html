@@ -115,18 +115,21 @@
         <p>Use your email provider’s outgoing mail settings and a From address authorized to send through that server.</p>
         <fieldset class="abx-question" data-smtp>
           <legend>SMTP for password resets</legend>
-          <label data-setting="EMAIL_HOST">SMTP host</label>
-          <label data-setting="EMAIL_PORT">Port</label>
-          <label>Encryption
+          <div><label data-setting="EMAIL_HOST">SMTP host</label></div>
+          <div><label data-setting="EMAIL_PORT">Port</label></div>
+          <div><label>Encryption
             <select id="archivebox-setup-encryption">
               <option value="tls">STARTTLS</option>
               <option value="ssl">SSL/TLS</option>
               <option value="none">None</option>
             </select>
           </label>
-          <label data-setting="EMAIL_HOST_USER">Username</label>
-          <label data-setting="EMAIL_HOST_PASSWORD">Password</label>
-          <label data-setting="DEFAULT_FROM_EMAIL">From address</label>
+          <details class="plugin-config-meta"><summary>Details</summary>
+            Environment variables <code>EMAIL_USE_TLS</code>, <code>EMAIL_USE_SSL</code>
+          </details></div>
+          <div><label data-setting="EMAIL_HOST_USER">Username</label></div>
+          <div><label data-setting="EMAIL_HOST_PASSWORD">Password</label></div>
+          <div><label data-setting="DEFAULT_FROM_EMAIL">From address</label></div>
           <div hidden data-setting="EMAIL_USE_TLS"></div>
           <div hidden data-setting="EMAIL_USE_SSL"></div>
         </fieldset>
@@ -154,7 +157,7 @@
     </details>
     <details data-section="storage" data-status="ready">
       <summary>Storage: Where your data is stored
-        <small>{% if storage_provider %}{{ storage_provider }} · Set by env <code>ARCHIVEBOX_STORAGE_PROVIDER</code>{% else %}Store captures locally by default or upload them to remote storage.{% endif %}</small>
+        <small>{% if storage_provider %}{{ storage_provider }} {% include "plugins/config_environment.html" with key="ARCHIVEBOX_STORAGE_PROVIDER" only %}{% else %}Store captures locally by default or upload them to remote storage.{% endif %}</small>
       </summary>
       <iframe title="Storage setup" data-src="{% url 'storage:index' %}?setup=1"></iframe>
     </details>

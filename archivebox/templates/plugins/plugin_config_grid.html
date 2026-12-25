@@ -34,17 +34,17 @@
                 <header class="plugin-card-main">
                     {% if group.title %}<div class="plugin-settings-breadcrumb">{{ group.title }}</div>{% endif %}
                     <div class="plugin-title-row">
-                        <div class="plugin-card-label">{{ plugin.label }}</div>
+                        <div class="plugin-card-label">{{ plugin.label }} {% include "plugins/config_environment.html" with key=plugin.enabled_field.environment only %}</div>
                         {% if group.show_selectors %}
                         <input type="checkbox" role="switch" aria-label="Enable {{ plugin.name }}" name="{{ group.field_name }}" value="{{ plugin.name }}" id="{{ plugin.checkbox_id }}" class="plugin-section-toggle plugin-title-toggle" {% if plugin.checked %}checked{% endif %}>
                         {% endif %}
                         {% if plugin.enabled_field %}{% with field=plugin.enabled_field %}
                         <input type="hidden" name="{{ field.input_name }}" value="false">
                         <input type="checkbox" role="switch" aria-label="Enable {{ plugin.name }}" class="plugin-config-input plugin-title-toggle"{% if field.environment %} disabled data-environment{% endif %} data-config-key="{{ field.key }}" name="{{ field.input_name }}" id="id_{{ field.input_name }}" value="true" {% if field.checked %}checked{% endif %}{% if group.show_selectors %} hidden{% endif %}>
-                        {% if field.environment %}<small class="config-environment">Set by env <code>{{ field.environment }}</code></small>{% endif %}
                         {% endwith %}{% endif %}
                     </div>
                     <p class="plugin-choice-description">{{ plugin.description }}</p>
+                    {% if plugin.enabled_field and not group.show_selectors %}{% include "plugins/config_meta.html" with field=plugin.enabled_field %}{% endif %}
                     {% if plugin.docs_url %}<div class="plugin-settings-links"><a href="{{ plugin.docs_url }}" target="_blank" rel="noopener noreferrer">Docs ↗</a><a href="{{ plugin.source_url }}" target="_blank" rel="noopener noreferrer">Source ↗</a></div>{% endif %}
                     {% include 'plugins/config_preview.html' %}
                     {% if plugin.provider_key_panel %}<div class="plugin-settings-links"><a data-provider-keys-link href="{{ plugin.provider_key_panel }}">Edit LLM Provider API Keys →</a></div>{% endif %}
