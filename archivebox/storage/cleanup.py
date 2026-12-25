@@ -177,6 +177,21 @@ def delete_snapshot_files(snapshot, using):
     return removed
 
 
+def plugin_in_use(snapshot, plugin, using):
+    from .inventory import manifest_files
+
+    results = snapshot.archiveresult_set.using(using)
+    if results.filter(plugin=plugin).exists():
+        return True
+    # Other plugins can refer to this directory by a root-relative path.
+    # Only decode candidate reports for this snapshot, even before backfill.
+    references = results.filter(output_files__icontains="root_relative").values_list("pk", "plugin", "output_files")
+    for report in references.iterator(chunk_size=16):
+        if any(name.startswith(plugin + "/") for name in manifest_files([report])):
+            return True
+    return False
+
+
 def queue_deletion(sender, instance, using, origin, **kwargs):
     if "archive_remote" not in settings.STORAGES:
         return
@@ -191,7 +206,7 @@ def queue_deletion(sender, instance, using, origin, **kwargs):
             return
         capture = instance.snapshot
         plugin = instance.plugin
-        if not valid_name(plugin) or "/" in plugin or capture.archiveresult_set.filter(plugin=plugin).exists():
+        if not valid_name(plugin) or "/" in plugin or plugin_in_use(capture, plugin, using):
             return
 
     queue_peer_cleanup(capture, plugin=plugin, using=using)
@@ -352,7 +367,7 @@ def delete_outputs(model, pk, plugin, names, job, lost, storage):
     # Recheck after filesystem lookups, immediately before removal.
     if plugin:
         live = capture.objects.filter(pk=pk).first()
-        if live is None or live.archiveresult_set.filter(plugin=plugin).exists():
+        if live is None or plugin_in_use(live, plugin, live._state.db):
             return
     elif not refresh and capture.objects.filter(pk=pk).exists():
         return

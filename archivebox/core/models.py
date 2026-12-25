@@ -5810,8 +5810,9 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
             snapshot = Snapshot.objects.using(using).filter(pk=snapshot_id).first()
             if snapshot is None:
                 return
-            results = type(self).objects.using(using)
-            if plugin and not results.filter(snapshot_id=snapshot_id, plugin=plugin).exists():
+            from archivebox.storage.cleanup import plugin_in_use
+
+            if plugin and not plugin_in_use(snapshot, plugin, using):
                 type(self).delete_output_paths(prepared or (snapshot.output_dir / plugin,))
             type(self).refresh_snapshot_output_sizes({snapshot_id})
             try:

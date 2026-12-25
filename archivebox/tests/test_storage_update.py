@@ -536,6 +536,30 @@ def test_storage_delete_queued_and_scoped(snapshot, bucket, settings, expired, a
     retained = bucket / other.relative_to(CONSTANTS.ARCHIVE_DIR)
     unknown = retained.with_name("unregistered.html")
     unknown.write_text(snapshot.url)
+    # A later reader can publish a reference to another plugin's output.
+    # Neither the local directory nor its uploaded copy can be removed
+    # when the original result is deleted while that reference survives.
+    reader = ArchiveResult.objects.create(
+        snapshot=snapshot,
+        plugin="readability",
+        status="succeeded",
+        output_files={"title/title.txt": {"root_relative": True, "size": path.stat().st_size}},
+    )
+    reader.refresh_from_db()
+    assert reader.output_file_path("title/title.txt") == "title/title.txt"
+    result.delete()
+    drain_deletions(storages["archive"])
+    reader.refresh_from_db()
+    assert reader.output_file_path("title/title.txt") == "title/title.txt"
+    assert (path.exists(), remote.exists(), retained.exists()) == (True, True, True)
+    assert remote.read_bytes() == path.read_bytes()
+    reader.delete()
+    result = ArchiveResult.objects.create(
+        snapshot=snapshot,
+        plugin="title",
+        status="succeeded",
+        output_files={"title.txt": {"size": path.stat().st_size}},
+    )
     result.delete()
     assert remote.exists()
     drain_deletions(storages["archive"])
@@ -790,6 +814,37 @@ def test_storage_setup(admin_client, settings):
     assert admin_client.post(f"{url}configure/?provider=local", {}, HTTP_HOST=ADMIN_TEST_HOST).status_code == 302
     machine.refresh_from_db()
     assert "remote" not in storage_settings([machine.config], settings.SECRET_KEY)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_queued_deletion_rechecks_later_file_references(snapshot, bucket, settings):
+    from archivebox.core.models import ArchiveResult
+    from archivebox.machine.models import Process
+    from archivebox.storage.cleanup import drain_deletions
+
+    settings.ARCHIVE_STORAGE_UPLOAD = True
+    path = bucket / snapshot.output_dir.relative_to(CONSTANTS.ARCHIVE_DIR) / "title/title.txt"
+    path.parent.mkdir(parents=True)
+    path.write_text(snapshot.url)
+    producer = ArchiveResult.objects.create(
+        snapshot=snapshot,
+        plugin="title",
+        status="succeeded",
+        output_files={"title.txt": {"size": path.stat().st_size}},
+    )
+    producer.delete()
+    jobs = Process.objects.filter(worker_type="storage-delete")
+    assert jobs.exists()
+    # A later hook can report a shared path while its removal is queued.
+    ArchiveResult.objects.create(
+        snapshot=snapshot,
+        plugin="readability",
+        status="succeeded",
+        output_files={"title/title.txt": {"size": path.stat().st_size, "root_relative": True}},
+    )
+    drain_deletions(storages["archive"])
+    assert jobs.values_list("status", "exit_code").get() == ("exited", 0)
+    assert path.read_text() == snapshot.url
 
 
 @pytest.mark.django_db(transaction=True)
