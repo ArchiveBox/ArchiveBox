@@ -7,6 +7,30 @@ from pathlib import Path
 from uuid import UUID
 
 
+def _read_remote_output(path: Path, stop: int) -> bytes:
+    """Read a bounded optional viewer input without losing the other files in its batch."""
+    import logging
+
+    from botocore.exceptions import ClientError
+
+    from archivebox.storage.replay import RemoteFileReader
+
+    reader = RemoteFileReader(path)
+    reader.stop = stop
+    try:
+        reader.open()
+        return b"".join(reader)
+    except OSError:
+        return b""
+    except ClientError as exc:
+        # B2 can fail one GetObject even when sibling outputs are readable.
+        # Keep the failure visible in server logs without aborting indexing.
+        if exc.response.get("ResponseMetadata", {}).get("HTTPStatusCode", 0) < 500:
+            raise
+        logging.getLogger(__name__).warning("Could not read saved output %s: %s", reader.name, exc)
+        return b""
+
+
 def plugin_command_env(config=None) -> dict[str, str]:
     """Serialize resolved application config for a standalone plugin command."""
     from abx_dl.models import PluginEnv
@@ -349,7 +373,6 @@ class ArchiveBoxHost:
         from archivebox.search.outlinks import snapshot_directory
         from archivebox.storage.backends import archive_storage, valid_name
         from archivebox.storage.models import File
-        from archivebox.storage.replay import RemoteFileReader
 
         # The viewer chooses relative output paths. Never accept a directory
         # from the browser, or read beyond the current folder/search scope.
@@ -380,14 +403,8 @@ class ArchiveBoxHost:
                 except OSError:
                     pass
                 if size := remote.get((pk, str(name))):
-                    reader = RemoteFileReader(Path(storage.location) / name)
-                    reader.stop = min(limit, size)
-                    try:
-                        reader.open()
-                        if data := b"".join(reader):
-                            return str(path), data
-                    except OSError:
-                        continue
+                    if data := _read_remote_output(Path(storage.location) / name, min(limit, size)):
+                        return str(path), data
             return None
 
         with ThreadPoolExecutor(max_workers=4) as pool:
@@ -704,7 +721,6 @@ class ArchiveBoxHost:
         from archivebox.plugins.url_outputs import parse_url_output
         from archivebox.storage.backends import archive_storage, valid_name
         from archivebox.storage.models import File
-        from archivebox.storage.replay import RemoteFileReader
 
         storage = archive_storage()
         if storage.remote is None or not snapshots:
@@ -734,13 +750,7 @@ class ArchiveBoxHost:
         # backend also limits concurrent range requests across all viewers.
         def read(job):
             pk, path, method, size, stop = job
-            reader = RemoteFileReader(Path(storage.location) / path)
-            reader.stop = stop
-            try:
-                reader.open()
-                data = b"".join(reader)
-            except OSError:
-                return pk, []
+            data = _read_remote_output(Path(storage.location) / path, stop)
             if len(data) < size:
                 data = data[: data.rfind(b"\n") + 1]
             links = set()
