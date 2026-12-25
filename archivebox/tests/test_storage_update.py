@@ -472,11 +472,13 @@ def test_rerun_replaces_only_successful_declared_outputs(snapshot, bucket, initi
         upload("snapshot", snapshot.pk)
     assert remote.read_text() == snapshot.url
     assert File.objects.get(snapshot=snapshot, path=name).size == len(snapshot.url.encode())
+    assert File.objects.get(snapshot=snapshot, path=name).sha256 == hashlib.sha256(snapshot.url.encode()).hexdigest()
     result.status = "succeeded"
     result.save()
     upload("snapshot", snapshot.pk)
     assert remote.read_text() == path.read_text()
     assert File.objects.get(snapshot=snapshot, path=name).size == path.stat().st_size
+    assert File.objects.get(snapshot=snapshot, path=name).sha256 == hashlib.sha256(path.read_bytes()).hexdigest()
     path.write_text(title.upper())
     with pytest.raises(FileExistsError):
         upload("snapshot", snapshot.pk)
@@ -1762,13 +1764,6 @@ def test_capture_and_reimport_files(initialized_archive, browser_runtime, httpse
         assert results.filter(plugin="screenshot", status="succeeded").exists()
         assert results.filter(plugin="chrome", status="succeeded").exists()
         directory = next((root / "archive/users").glob(f"*/snapshots/*/*/{snapshot.pk.hex}"))
-        if os.name == "posix":
-            # The worker can reuse the completed hook's digest for this upload.
-            hashes = dict(saved_hashes(directory, upload_results=results))
-            image = directory / "screenshot/screenshot.png"
-            size, cutoff, digest = hashes["screenshot/screenshot.png"]
-            assert (size, digest) == (image.stat().st_size, hashlib.sha256(image.read_bytes()).hexdigest())
-            assert image.stat().st_ctime_ns < cutoff
         # Verify the reverse direction too. Checking only reported paths
         # cannot detect a missing side file, a late write or a process log.
         from archivebox.storage.backends import valid_name
@@ -1785,6 +1780,15 @@ def test_capture_and_reimport_files(initialized_archive, browser_runtime, httpse
             }
             registered = File.objects.filter(snapshot=page).values_list("path", "size")
             assert dict(registered) == disk
+            screenshot = folder / "screenshot/screenshot.png"
+            row = File.objects.get(snapshot=page, path__endswith="/screenshot/screenshot.png")
+            assert row.sha256 == hashlib.sha256(screenshot.read_bytes()).hexdigest()
+            if os.name == "posix":
+                # The upload pass can reuse the completed hook on both pages.
+                hashes = dict(saved_hashes(folder, upload_results=page.archiveresult_set.all()))
+                size, cutoff, digest = hashes["screenshot/screenshot.png"]
+                assert (size, digest) == (row.size, row.sha256)
+                assert screenshot.stat().st_ctime_ns < cutoff
             assert len(registered) == len(disk)
         index = directory / "index.jsonl"
         records = [json.loads(line) for line in index.read_text().split("\n") if line]
@@ -1840,7 +1844,8 @@ def test_capture_and_reimport_files(initialized_archive, browser_runtime, httpse
             for page in (snapshot, child):
                 rows = File.all_objects.filter(snapshot_id=page.pk)
                 assert rows.count() == rows.values("path").distinct().count()
-                assert File.objects.filter(snapshot_id=page.pk, path__endswith="/screenshot/screenshot.png").exists()
+                row = File.objects.get(snapshot_id=page.pk, path__endswith="/screenshot/screenshot.png")
+                assert row.sha256 == hashlib.sha256((restored / "archive" / row.path.name).read_bytes()).hexdigest()
         run_archivebox_cmd(["update", "--storage", "backfill"], cwd=restored, env=env, check=True)
         with use_archivebox_db(restored):
             results = ArchiveResult.objects.filter(snapshot_id=snapshot.pk)

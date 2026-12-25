@@ -14,6 +14,11 @@ class Migration(migrations.Migration):
     operations = [
         migrations.AddField(
             model_name="file",
+            name="sha256",
+            field=models.CharField(blank=True, editable=False, max_length=64, null=True),
+        ),
+        migrations.AddField(
+            model_name="file",
             name="is_registered",
             field=models.BooleanField(db_default=True, default=True),
         ),
