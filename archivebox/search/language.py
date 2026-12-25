@@ -750,7 +750,8 @@ class MatchingOutputFiles(Func):
             # Paths in response manifests can be very long. Only compare the
             # final extension, without running a regex over the whole path.
             suffix = "(strpos(link.path, '.') > 0 AND lower(split_part(link.path, '.', -1)) = ANY(%s))"
-            params = (*params, mime_pattern, sorted(ext[1:] for ext in extensions))
+            extensions_param: Any = sorted(ext[1:] for ext in extensions)
+            params = (*params, mime_pattern, extensions_param)
         else:
             suffix = match
             pattern = "|".join(map(re.escape, sorted(extensions)))
@@ -778,7 +779,9 @@ class MatchingOutputFiles(Func):
 class OutputPathExists(Func):
     """Read only names for this result, stopping at the first match."""
 
-    output_field = BooleanField()
+    def __init__(self, *expressions):
+        super().__init__(*expressions, output_field=BooleanField())
+
     sql_cost = (1, 0, 0)
 
     def as_sql(self, compiler, connection, function=None, template=None, arg_joiner=None, **extra_context):
@@ -801,12 +804,16 @@ def reported_file_predicate(lookup, value, db):
 
 
 class PathContainsPairs(Func):
-    output_field = BooleanField()
+    def __init__(self, *expressions):
+        super().__init__(*expressions, output_field=BooleanField())
+
     function = "archivebox_path_contains_pairs"
 
     def as_postgresql(self, compiler, connection, **extra_context):
         field, params = compiler.compile(self.source_expressions[0])
-        bits = int.from_bytes(self.source_expressions[1].value, "little")
+        mask = self.source_expressions[1]
+        assert isinstance(mask, Value)
+        bits = int.from_bytes(mask.value, "little")
         # PostgreSQL numbers bytea bits from the least significant bit.
         # Bound expression size for long pasted queries. Testing fewer pairs
         # only admits additional candidates to the exact substring check.
