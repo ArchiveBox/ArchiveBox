@@ -1,7 +1,7 @@
 {% load static l10n %}
 {% localize off %}
 <div id="archivebox-migrations">
-    {% if m.stages or m.action %}<details open><summary class="abx-row">{% else %}<div class="abx-row">{% endif %}
+    <details open><summary class="abx-row">
         <b>{% if m.updating %}Site is updating{% else %}Server{% endif %}</b>
         <div class="abx-versions" data-node="{{ m.node }}" data-owner="{{ m.owner }}" data-release="{{ m.release }}">
             <div class="abx-server">
@@ -10,7 +10,7 @@
             </div>
             <div class="abx-others"><div id="abx-peers"></div>{% if m.date %}<time>{{ m.date }}</time>{% endif %}</div>
         </div>
-    {% if m.stages or m.action %}</summary>{% else %}</div>{% endif %}
+    </summary>
     {% for row in m.stages %}
         {% with s=row.sample %}
         <div class="abx-row{% if row.meter %} abx-stage{% endif %} {% if row.filesystem %}abx-fs{% else %}abx-db{% endif %}"
@@ -39,7 +39,7 @@
     {% if m.action %}
         <div class="abx-row"><b>Upgrade</b><div class="abx-action">{{ m.action }}{% if m.command %}<code>{{ m.command }}</code>{% endif %}</div></div>
     {% endif %}
-    {% if m.stages or m.action %}</details>{% endif %}
+    </details>
 </div>
 <style>
     #archivebox-migrations {padding:4px 14px 6px;background:var(--darkened-bg);color:var(--body-quiet-color);font:400 12px/1.5 system-ui;text-align:left;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}

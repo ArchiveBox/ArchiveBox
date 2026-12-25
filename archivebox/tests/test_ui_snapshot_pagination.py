@@ -98,6 +98,7 @@ def test_pending_layout_uses_the_first_collection_sample(admin_client, paginated
                 assert not thread.is_alive()
         # A cold page must have somewhere to put the first background result.
         html = page.content.decode().split('id="archivebox-migrations"', 1)[1].split("</details>", 1)[0]
+        assert "abx-chip serving" in html
         assert 'aria-label="Filesystem migration"' in html and "FS pending" in html
         assert "0.9.0" in html and "0.9.5" in html
         assert "abx-db" not in html and "core." not in html
@@ -113,7 +114,8 @@ def test_pending_layout_uses_the_first_collection_sample(admin_client, paginated
         Snapshot.objects.filter(title="Capture 0").update(fs_version=Snapshot._fs_current_version())
         page = admin_client.get(url, HTTP_HOST=ADMIN_TEST_HOST)
         assert page.status_code == 200
-        assert b"abx-chip serving" in page.content
+        assert b'id="archivebox-migrations"' not in page.content
+        assert b"abx-chip serving" not in page.content and b"migration-progress.js" not in page.content
         assert b'class="abx-state"' not in page.content and b"FS pending" not in page.content
     finally:
         caches["progress"].clear()

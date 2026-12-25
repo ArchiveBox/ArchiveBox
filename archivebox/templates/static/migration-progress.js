@@ -57,11 +57,13 @@ function showPeers(nodes) {
     }));
 }
 
+function updatePeers({detail}) {
+    if (detail.nodes) showPeers(detail.nodes);
+}
+
 if (servers) {
     showPeers(JSON.parse(document.getElementById('abx-node-versions').textContent));
-    document.addEventListener('archivebox:collection', ({detail}) => {
-        if (detail.nodes) showPeers(detail.nodes);
-    });
+    document.addEventListener('archivebox:collection', updatePeers);
 }
 
 for (const stage of document.querySelectorAll('#archivebox-migrations .abx-stage, #archivebox-migration-eta')) {
@@ -80,11 +82,10 @@ for (const stage of document.querySelectorAll('#archivebox-migrations .abx-stage
                 document.removeEventListener('archivebox:collection', updateLayout);
                 const details = stage.closest('details');
                 stage.remove();
+                // The server summary is only useful alongside a stage or upgrade action.
                 if (details?.childElementCount === 1) {
-                    const row = document.createElement('div');
-                    row.className = 'abx-row';
-                    row.append(...details.firstElementChild.children);
-                    details.replaceWith(row);
+                    document.removeEventListener('archivebox:collection', updatePeers);
+                    details.closest('#archivebox-migrations').remove();
                 }
                 return;
             }

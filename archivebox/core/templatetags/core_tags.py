@@ -851,6 +851,8 @@ def admin_migration_notice(request, defer_layout=False):
                     if fs or request.user.is_superuser:
                         filesystem.update(meter="Filesystem migration", sample=fs)
                 stages.append(filesystem)
+            if not stages and not status.get("action"):
+                return ""
             status["stages"] = stages
             return status
         except (DatabaseError, OSError):
