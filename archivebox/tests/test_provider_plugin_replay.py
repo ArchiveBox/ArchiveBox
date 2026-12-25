@@ -49,6 +49,46 @@ def test_public_provider_capture_and_replay(plugin, initialized_archive, browser
     capture_and_replay(plugin, initialized_archive, browser_runtime)
 
 
+def check_pdf_viewer(viewer, embedded):
+    if embedded:
+        expect(viewer.locator('embed[type="application/x-google-chrome-pdf"]')).to_be_visible()
+        expect(viewer.locator("viewer-toolbar")).to_be_hidden()
+    else:
+        expect(viewer.get_by_role("textbox", name="Page number", exact=True)).to_have_value("1")
+        expect(viewer.get_by_role("tab", name="Thumbnail for page 1", exact=True)).to_be_visible()
+
+
+def check_document_browser(page, preview, manifest):
+    """Exercise the native file browser when the installed plugin opens it."""
+    # The locked plugin wheel can predate the file browser. Wait for the
+    # first actual format, not the empty toolbar before a redirect.
+    expect(preview.locator("#layouts, #formats button.format").first).to_be_visible()
+    if not preview.locator("#layouts").count():
+        return False
+    pdf = next(item for item in manifest["files"] if item["format"] == "pdf")
+    expect(preview.locator("body")).to_have_attribute("data-layout", "preview")
+    expect(preview.locator("#filename")).to_contain_text(pdf["filename"])
+    expect(preview.locator("#content iframe")).to_be_visible()
+    expect(preview.locator("#formats, #preview-title")).to_have_count(0)
+    # The embedded PDF hides its duplicate toolbar. The standalone view
+    # must retain Chrome's actual page controls, thumbnails and printing.
+    with page.expect_popup() as fullscreen:
+        preview.get_by_role("link", name="Open fullscreen preview").click()
+    tab = fullscreen.value
+
+    def is_pdf(frame):
+        return frame.url == "chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/index.html"
+
+    viewer = next(filter(is_pdf, tab.frames), None) or tab.wait_for_event("framenavigated", predicate=is_pdf)
+    check_pdf_viewer(viewer, embedded=False)
+    tab.close()
+    preview.get_by_role("button", name="Split view", exact=True).click()
+    expect(preview.locator("body")).to_have_attribute("data-layout", "split")
+    for item in manifest["files"]:
+        expect(preview.locator(".entry-name").filter(has_text=item["filename"])).to_be_visible()
+    return True
+
+
 def capture_and_replay(plugin, root, browser_runtime, *, headless=True):
     """Exercise the CLI and browser UI for public and authenticated providers."""
     plugin_dir = Path(get_plugins_dir()) / plugin
@@ -169,7 +209,21 @@ def capture_and_replay(plugin, root, browser_runtime, *, headless=True):
                 assert selected_frames == [{"connected": True, "src": raw_preview, "sandbox": None}]
             card.locator('a[target="preview"]').first.click()
             preview = page.frame_locator("#main-frame")
-            if plugin in DOCUMENT_PROVIDERS:
+            browser_pdf = (
+                plugin in DOCUMENT_PROVIDERS
+                and any(item["format"] == "pdf" for item in manifest["files"])
+                and check_document_browser(page, preview, manifest)
+            )
+            if browser_pdf:
+                for item in manifest["files"]:
+                    with page.expect_download() as original:
+                        preview.locator(".directory-entry").filter(has_text=item["filename"]).locator(".entry-download").click()
+                    assert original.value.failure() is None
+                    assert Path(original.value.path()).read_bytes() == (output / item["path"]).read_bytes()
+                preview.get_by_role("button", name="Full preview", exact=True).click()
+                expect(preview.locator("body")).to_have_attribute("data-layout", "preview")
+                preview.get_by_role("button", name="Split view", exact=True).click()
+            elif plugin in DOCUMENT_PROVIDERS:
                 formats = preview.locator("#formats button.format")
                 try:
                     expect(formats).to_have_count(len(manifest["files"]))
@@ -224,7 +278,7 @@ def capture_and_replay(plugin, root, browser_runtime, *, headless=True):
                 preview.get_by_role("link", name=directory + "/", exact=True).click()
             expect(preview.locator(".entry-name").filter(has_text=relative.name)).to_be_visible()
             with page.expect_download() as downloaded:
-                preview.get_by_role("link", name="Download " + relative.name, exact=True).click()
+                preview.locator(".directory-entry").filter(has_text=relative.name).locator(".entry-download").click()
             assert downloaded.value.failure() is None
             assert Path(downloaded.value.path()).read_bytes() == (output / selected["path"]).read_bytes()
 
@@ -296,8 +350,7 @@ def capture_and_replay(plugin, root, browser_runtime, *, headless=True):
                 # Chrome renders PDFs in its built-in extension's child frame.
                 # Verify the actual viewer and a loaded page thumbnail.
                 viewer = pdf_viewer.value
-                expect(viewer.get_by_role("textbox", name="Page number", exact=True)).to_have_value("1")
-                expect(viewer.get_by_role("tab", name="Thumbnail for page 1", exact=True)).to_be_visible()
+                check_pdf_viewer(viewer, embedded=browser_pdf)
                 # Chrome displays an embedded PDF /Title when one is present.
                 pdf_title = {
                     "box": "Microsoft Word - registration.docx",
@@ -306,7 +359,10 @@ def capture_and_replay(plugin, root, browser_runtime, *, headless=True):
                     "canva": 'Copy of Public Access - Certificate v1 (Bleed) - 8.5 x 11"',
                     "figma": "Style Guide Starter (Copy) (Copy)",
                 }.get(plugin, relative.name)
-                expect(viewer.locator("viewer-toolbar")).to_contain_text(pdf_title)
+                if browser_pdf:
+                    assert pdf_title in viewer.title()
+                else:
+                    expect(viewer.locator("viewer-toolbar")).to_contain_text(pdf_title)
 
             if plugin in DOCUMENT_PROVIDERS:
                 # A bookmarked raw manifest must retain the replay sandbox,
@@ -323,8 +379,7 @@ def capture_and_replay(plugin, root, browser_runtime, *, headless=True):
                         predicate=lambda frame: frame.url == "chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/index.html",
                     ) as best_viewer:
                         card.locator('a[target="preview"]').first.click()
-                    expect(best_viewer.value.get_by_role("textbox", name="Page number", exact=True)).to_have_value("1")
-                    expect(best_viewer.value.get_by_role("tab", name="Thumbnail for page 1", exact=True)).to_be_visible()
+                    check_pdf_viewer(best_viewer.value, embedded=browser_pdf)
                     # Gallery URLs and bookmarked replays must also load the
                     # native PDF when entering the document viewer directly.
                     assert page.locator("#main-frame").get_attribute("sandbox") is None
@@ -333,8 +388,7 @@ def capture_and_replay(plugin, root, browser_runtime, *, headless=True):
                         predicate=lambda frame: frame.url == "chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/index.html",
                     ) as reloaded_viewer:
                         page.reload()
-                    expect(reloaded_viewer.value.get_by_role("textbox", name="Page number", exact=True)).to_have_value("1")
-                    expect(reloaded_viewer.value.get_by_role("tab", name="Thumbnail for page 1", exact=True)).to_be_visible()
+                    check_pdf_viewer(reloaded_viewer.value, embedded=browser_pdf)
                 else:
                     card.locator('a[target="preview"]').first.click()
                     saved_preview = preview.frame_locator("#preview")
@@ -344,7 +398,10 @@ def capture_and_replay(plugin, root, browser_runtime, *, headless=True):
                         expect(saved_preview.locator("img, svg").first).to_be_visible()
                     else:
                         expect(saved_preview.locator("body")).to_contain_text("artists")
-                expect(preview.locator('#formats button[aria-pressed="true"]')).to_have_count(1)
+                if browser_pdf:
+                    expect(preview.locator('button[data-layout="preview"]')).to_have_attribute("aria-pressed", "true")
+                else:
+                    expect(preview.locator('#formats button[aria-pressed="true"]')).to_have_count(1)
             page.get_by_role("button", name="Toggle saved outputs", exact=True).click()
             page.locator("body").press("Control+Home")
             expect(page.get_by_role("banner")).to_be_visible()

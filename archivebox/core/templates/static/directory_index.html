@@ -1008,6 +1008,11 @@
           const requested = viewParams.get("layout") || defaultLayout;
           const file = files.find(file => canPreview(file) && file.path === viewParams.get("file"));
           const initial = file || files.find(file => canPreview(file) && file.path === "{{ initial_file|escapejs }}");
+          // An embedded preview already has snapshot navigation and
+          // file controls. Keep folder navigation on standalone pages.
+          if (initial && parent !== window && !archivePath && requested === "preview") {
+            document.querySelector("header")?.remove();
+          }
           lastFile = initial;
           lastFile?.row.classList.add("selected");
           if (!compact && initial && (previewLayout(requested) || !viewParams.has("layout"))) {
@@ -1072,6 +1077,9 @@
             frame.title = file.path;
             content.append(frame);
             if (!modeButtons.hidden) displayMode(mode);
+            // The browser toolbar already provides the filename, download
+            // and fullscreen controls. Standalone PDFs keep their own toolbar.
+            else if (file.type === "application/pdf") frame.src = file.preview + "#toolbar=0&navpanes=0&view=FitH"; // codespell:ignore fith
             else frame.src = file.preview;
             return;
           }
@@ -1136,6 +1144,9 @@
           if (file.url) {
             const a = el("a");
             a.href = file.url;
+            // A file: PDF opens in Chrome instead of honoring download.
+            // Preserve the current listing while the native viewer saves it.
+            if (location.protocol === "file:" && file.type === "application/pdf") a.target = "_blank";
             a.download = file.name.split("/").pop();
             a.click();
             return;
@@ -1230,7 +1241,11 @@
           const directory = row.classList.contains("folder");
           const url = row.querySelector("a.entry-download")?.href;
           const file = {row, name, path: name, hash: row.dataset.hash, size: Number(size), type, directory, url};
-          if (row.hasAttribute("data-preview")) file.preview = row.querySelector(".entry").href;
+          // Portable document cards open this generated folder on a
+          // selected PDF. Keep ordinary folder links as direct navigation.
+          if (row.hasAttribute("data-preview") || (type === "application/pdf" && viewParams.has("file"))) {
+            file.preview = row.querySelector(".entry").href;
+          }
           return file;
         }));
         restoreFile();

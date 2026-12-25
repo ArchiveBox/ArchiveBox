@@ -101,11 +101,12 @@ def file_view_links(snapshot, outputs, context):
         for file in view["files"]:
             if file.get("plugin") in own_viewers:
                 continue
-            # A single output has no siblings to switch between. Keep its
-            # full viewer, including semantic markup, raw link and replay
-            # rewriting, instead of nesting it inside a file chooser.
+            # A standalone document can have its own semantic markup and
+            # replay rewriting. Native PDFs still need the file browser's
+            # layout controls even when there is only one page capture.
             if (
                 layout == "preview"
+                and file["mimetype"] != "application/pdf"
                 and len(view["files"]) == 1
                 and file.get("plugin")
                 and get_plugin_template(file["plugin"], "full", fallback=False)

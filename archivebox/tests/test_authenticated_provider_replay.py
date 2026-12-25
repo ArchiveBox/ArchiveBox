@@ -16,7 +16,7 @@ import pytest
 from playwright.sync_api import expect, sync_playwright
 
 from .conftest import cli_env, run_archivebox_cmd
-from .test_provider_plugin_replay import capture_and_replay
+from .test_provider_plugin_replay import capture_and_replay, check_document_browser, check_pdf_viewer
 
 
 @pytest.mark.parametrize("plugin", ["figma", "miro", "canva"])
@@ -49,22 +49,33 @@ def test_authenticated_public_provider_capture_and_replay(plugin, initialized_ar
             page.get_by_role("button", name="Embedded media,", exact=False).click()
         card.locator('a[target="preview"] h4').first.click()
         preview = page.frame_locator("#main-frame")
-        expect(preview.locator("#formats button.format")).to_have_count(len(manifest["files"]))
-        for item in manifest["files"]:
-            button = preview.get_by_role("button", name=item["format"].upper(), exact=True)
-            button.click()
-            expect(button).to_have_attribute("aria-pressed", "true")
-            expect(preview.locator("#preview-title")).to_have_text(item["filename"])
-            target = urlsplit(preview.locator("#download").evaluate("link => link.href"))
-            assert target.scheme == "file"
-            original = Path(unquote(target.path)).resolve()
-            assert original.is_relative_to(site.resolve())
-            assert hashlib.sha256(original.read_bytes()).hexdigest() == item["sha256"]
-            if item["format"] == "pdf":
-                expect(preview.locator("#preview")).to_have_attribute(
-                    "src",
-                    target._replace(query="", fragment="view=FitH").geturl(),  # codespell:ignore fith
-                )
+        browser_pdf = check_document_browser(page, preview, manifest)
+        if browser_pdf:
+            for item in manifest["files"]:
+                link = preview.locator(".directory-entry").filter(has_text=item["filename"]).locator(".entry-download")
+                target = urlsplit(link.evaluate("link => link.href"))
+                assert target.scheme == "file"
+                original = Path(unquote(target.path)).resolve()
+                assert original.is_relative_to(site.resolve())
+                assert hashlib.sha256(original.read_bytes()).hexdigest() == item["sha256"]
+            preview.get_by_role("button", name="Full preview", exact=True).click()
+        else:
+            expect(preview.locator("#formats button.format")).to_have_count(len(manifest["files"]))
+            for item in manifest["files"]:
+                button = preview.get_by_role("button", name=item["format"].upper(), exact=True)
+                button.click()
+                expect(button).to_have_attribute("aria-pressed", "true")
+                expect(preview.locator("#preview-title")).to_have_text(item["filename"])
+                target = urlsplit(preview.locator("#download").evaluate("link => link.href"))
+                assert target.scheme == "file"
+                original = Path(unquote(target.path)).resolve()
+                assert original.is_relative_to(site.resolve())
+                assert hashlib.sha256(original.read_bytes()).hexdigest() == item["sha256"]
+                if item["format"] == "pdf":
+                    expect(preview.locator("#preview")).to_have_attribute(
+                        "src",
+                        target._replace(query="", fragment="view=FitH").geturl(),  # codespell:ignore fith
+                    )
         # Reopen the selected card from its bookmark. The initial document
         # may already be rendering when the user selects the same card.
         with page.expect_event(
@@ -72,6 +83,5 @@ def test_authenticated_public_provider_capture_and_replay(plugin, initialized_ar
             predicate=lambda frame: frame.url == "chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/index.html",
         ) as pdf:
             page.reload()
-        expect(pdf.value.get_by_role("textbox", name="Page number", exact=True)).to_have_value("1")
-        expect(pdf.value.get_by_role("tab", name="Thumbnail for page 1", exact=True)).to_be_visible()
+        check_pdf_viewer(pdf.value, embedded=browser_pdf)
         browser.close()
