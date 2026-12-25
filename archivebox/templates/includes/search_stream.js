@@ -53,6 +53,9 @@ function startSearch(eventOrForm, automatic) {
     listUrl.searchParams.set('q', query);
     listUrl.searchParams.set('search_mode', form.elements.search_mode?.value || 'query');
     if (automatic || submitted) {
+        // A new search replaces the results, including the target of any
+        // in-page link. Keep the fragment on an initial page load.
+        listUrl.hash = '';
         listUrl.searchParams.delete('p');
         listUrl.searchParams.delete('page');
     }
