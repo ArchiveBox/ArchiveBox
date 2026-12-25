@@ -531,6 +531,9 @@
 }
 #progress-monitor .crawl-header a:is(:hover, :focus-visible) {
     color: #175b9f;
+}
+#progress-monitor .crawl-header a:focus-visible,
+#progress-monitor .crawl-header a.crawl-badge:hover {
     text-decoration: underline !important;
 }
 /* Let long job names truncate before they displace the tabs or controls. */

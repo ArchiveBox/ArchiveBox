@@ -231,6 +231,9 @@ def test_live_progress_reports_finished_browser_while_snapshot_processing_contin
         expect(card.locator(".hook-progress")).to_have_text(f"1/{planned}")
         disclosure.press("Enter")
         expect(disclosure).to_have_attribute("aria-expanded", "true")
+        for label in (page.locator(".crawl-title-link"), card.locator(".snapshot-header-link")):
+            label.hover()
+            expect(label).to_have_css("text-decoration-line", "none")
         expect(card.locator(".snapshot-meta")).to_contain_text(f"1/{planned} extractors")
         expect(card).to_have_attribute("data-status", "started")
         expect(card.locator(".status-badge.started")).to_have_count(0)
