@@ -1429,7 +1429,8 @@ class TestRecoverOrchestratorStateRedFailureModes:
 
         assert _higher_priority_crawl_waiting(str(running.id), []) is False
 
-    def test_crawl_cancel_schedules_children_for_per_snapshot_sealing(self):
+    def test_crawl_cancel_seals_started_children_and_preserves_unattempted_urls(self):
+        from archivebox.workers.models import RETRY_AT_MAX
         from datetime import timedelta
 
         from django.utils import timezone
@@ -1501,8 +1502,11 @@ class TestRecoverOrchestratorStateRedFailureModes:
             assert snapshot.retry_at <= timezone.now()
             assert run_due_snapshot(snapshot, lock_seconds=60) is True
             snapshot.refresh_from_db()
-            assert snapshot.status == Snapshot.StatusChoices.SEALED
-            assert snapshot.retry_at is None
+            if snapshot is started:
+                assert snapshot.status == Snapshot.StatusChoices.SEALED
+                assert snapshot.retry_at is None
+            else:
+                assert (snapshot.status, snapshot.retry_at) == (Snapshot.StatusChoices.PAUSED, RETRY_AT_MAX)
         assert maintenance.status == Snapshot.StatusChoices.SEALED
         assert maintenance.retry_at == future
         assert run_due_crawl(crawl, lock_seconds=60) is True

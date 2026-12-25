@@ -31,7 +31,7 @@ from archivebox.base_models.models import (
     ModelWithHealthStats,
     get_or_create_system_user_pk,
 )
-from archivebox.workers.models import ModelWithQueue
+from archivebox.workers.models import RETRY_AT_MAX, ModelWithQueue
 from archivebox.crawls.schedule_util import next_run_for_schedule, validate_schedule
 from archivebox.misc.util import equivalent_urls, htmldecode, iri_to_uri, parse_date, sanitize_html_text, validate_url
 
@@ -276,6 +276,31 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
             for snapshot in self.snapshot_set.exclude(status__in=Snapshot.FINAL_STATES).order_by("pk").paged_iterator():
                 snapshot.pause()
         return paused
+
+    def pause_for_limit(self, *, unstarted: "Snapshot | None" = None) -> None:
+        from archivebox.core.models import Snapshot
+
+        # A budget stops admission. Other STARTED captures still own their
+        # leases and must finish publishing. The single-snapshot runner may
+        # already have claimed the URL it is about to skip.
+        pending = Q(status=Snapshot.StatusChoices.QUEUED)
+        if unstarted is not None and unstarted.status == Snapshot.StatusChoices.STARTED:
+            pending |= Q(pk=unstarted.pk, status=Snapshot.StatusChoices.STARTED, retry_at=unstarted.retry_at)
+
+        # Match resume's two scheduler writes. Crossing the limit on the
+        # very last capture leaves nothing to resume, so allow normal sealing.
+        now = timezone.now()
+        with transaction.atomic():
+            if Snapshot.objects.filter(pending, crawl_id=self.pk).update(
+                status=Snapshot.StatusChoices.PAUSED,
+                retry_at=RETRY_AT_MAX,
+                modified_at=now,
+            ):
+                type(self).objects.filter(pk=self.pk, status__in=self.RUNNABLE_STATES).update(
+                    status=self.StatusChoices.PAUSED,
+                    retry_at=RETRY_AT_MAX,
+                    modified_at=now,
+                )
 
     def start_now(self) -> bool:
         """Give a queued crawl the same priority as a new submission."""
@@ -1500,8 +1525,8 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
                     crawl=self,
                     parent_snapshot=parent_snapshot,
                     depth=depth,
-                    status=Snapshot.StatusChoices.QUEUED,
-                    retry_at=now,
+                    status=Snapshot.StatusChoices.PAUSED if self.is_paused else Snapshot.StatusChoices.QUEUED,
+                    retry_at=RETRY_AT_MAX if self.is_paused else now,
                     bookmarked_at=bookmarked_at,
                     created_at=now,
                 ),

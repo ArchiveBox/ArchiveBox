@@ -6,6 +6,7 @@ import pytest
 
 from archivebox.core.models import ArchiveResult, Snapshot
 from archivebox.crawls.models import Crawl
+from archivebox.workers.models import RETRY_AT_MAX
 
 
 @pytest.mark.django_db
@@ -26,8 +27,7 @@ def test_cancel_never_started_snapshot_does_not_scan_archive_storage(admin_user)
         crawl.cancel()
         assert snapshot.reconcile_parent_lifecycle() is True
         snapshot.refresh_from_db()
-        assert snapshot.status == Snapshot.StatusChoices.SEALED
-        assert snapshot.retry_at is None
+        assert (snapshot.status, snapshot.retry_at) == (Snapshot.StatusChoices.PAUSED, RETRY_AT_MAX)
         assert snapshot.downloaded_at is None
         assert not snapshot.archiveresult_set.exists()
     finally:
@@ -59,3 +59,26 @@ def test_cancel_preserves_capture_cleanup_for_started_or_projected_rows(admin_us
     assert snapshot.status == Snapshot.StatusChoices.SEALED
     assert not pid_file.exists()
     assert partial.read_text() == "captured bytes"
+
+
+@pytest.mark.django_db
+def test_legacy_updated_timestamp_alone_is_not_a_capture(admin_user):
+    from django.utils import timezone
+    from archivebox.workers.runner import run_snapshot_maintenance
+
+    crawl = Crawl.objects.create(urls="https://archivebox.io/", created_by=admin_user, status=Crawl.StatusChoices.SEALED, retry_at=None)
+    # The 0.7 upgrade copied the bookmark's updated field into downloaded_at.
+    updated = timezone.now()
+    snapshot = Snapshot.objects.create(url=crawl.urls, crawl=crawl, fs_version="0.9.0", downloaded_at=updated, retry_at=None)
+    assert not run_snapshot_maintenance(str(snapshot.id))
+    snapshot.refresh_from_db()
+    assert (snapshot.status, snapshot.retry_at) == (Snapshot.StatusChoices.PAUSED, RETRY_AT_MAX)
+    assert snapshot.downloaded_at == updated
+    assert not snapshot.output_dir.exists()
+    assert not snapshot.archiveresult_set.exists()
+    assert snapshot.resume()
+    crawl.refresh_from_db()
+    snapshot.refresh_from_db()
+    assert crawl.status == Crawl.StatusChoices.QUEUED
+    assert snapshot.status == Snapshot.StatusChoices.QUEUED
+    assert snapshot.retry_at == crawl.retry_at

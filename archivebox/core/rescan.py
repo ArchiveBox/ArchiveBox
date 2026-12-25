@@ -234,8 +234,6 @@ def _reconcile_directory(directory: Path) -> str:
         snapshot = Snapshot.create_from_directory(directory, crawl=crawl, preserve_identity=True)
         if snapshot is None:
             raise ValueError("invalid snapshot metadata")
-        snapshot.status = "sealed"
-        snapshot.retry_at = None
         snapshot.config = _fields(record, "config").get("config", {"PERMISSIONS": "private"})
         if Path(snapshot.get_storage_path_for_version(Snapshot._fs_current_version())) != directory:
             raise ValueError("metadata does not match its owner/date/domain directory")

@@ -524,8 +524,6 @@ def drain_old_archive_dirs(resume_from: str | None = None, batch_size: int = 500
                 continue
 
             try:
-                snapshot.status = Snapshot.StatusChoices.SEALED
-                snapshot.retry_at = None
                 # Snapshot.save() owns URL validation and filesystem/index side
                 # effects. Do not use bulk_create() here; it bypasses save().
                 snapshot.save(force_insert=True)

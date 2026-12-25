@@ -10,6 +10,7 @@ from archivebox.core.models import Snapshot
 from archivebox.crawls.models import Crawl
 from archivebox.tests.conftest import cli_env, run_archivebox_cmd
 from archivebox.tests.test_orm_helpers import use_archivebox_db
+from archivebox.workers.models import RETRY_AT_MAX
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -114,7 +115,8 @@ def test_project_discovered_snapshots_refreshes_crawl_limits(tmp_path):
     ]
 
 
-def test_run_snapshot_seals_descendant_when_crawl_max_size_is_reached(tmp_path):
+@pytest.mark.parametrize("claimed", [False, True])
+def test_run_snapshot_pauses_descendant_when_crawl_max_size_is_reached(tmp_path, claimed):
     from abx_dl.events import CrawlStartEvent, SnapshotEvent
     from archivebox.base_models.models import get_or_create_system_user_pk
     from archivebox.crawls.models import Crawl
@@ -146,6 +148,8 @@ def test_run_snapshot_seals_descendant_when_crawl_max_size_is_reached(tmp_path):
 
     runner = CrawlRunner(crawl)
     runner.load_run_state()
+    if claimed:
+        child.start_processing()
 
     async def run_child_from_crawl_start() -> list[SnapshotEvent]:
         async def on_crawl_start(_event: CrawlStartEvent) -> None:
@@ -169,12 +173,29 @@ def test_run_snapshot_seals_descendant_when_crawl_max_size_is_reached(tmp_path):
     snapshot_events = asyncio.run(run_child_from_crawl_start())
 
     child.refresh_from_db()
-    assert child.status == Snapshot.StatusChoices.SEALED
-    assert child.retry_at is None
+    crawl.refresh_from_db()
+    assert (crawl.status, crawl.retry_at) == (Crawl.StatusChoices.PAUSED, RETRY_AT_MAX)
+    assert (child.status, child.retry_at) == (Snapshot.StatusChoices.PAUSED, RETRY_AT_MAX)
+    assert child.downloaded_at is None
+    assert not child.archiveresult_set.exists()
     assert snapshot_events == []
 
+    crawl.config["CRAWL_MAX_SIZE"] = 64
+    crawl.save(update_fields=["config"])
+    assert crawl.resume()
+    child.refresh_from_db()
+    root.refresh_from_db()
+    assert crawl.limit_stop_reason() == ""
+    assert child.status == Snapshot.StatusChoices.QUEUED
+    assert child.retry_at == crawl.retry_at
+    assert root.status == Snapshot.StatusChoices.SEALED
+    assert crawl.snapshot_set.count() == 2
 
-def test_seal_snapshot_cancels_queued_descendants_after_crawl_max_size():
+
+@pytest.mark.parametrize("limit", ["crawl_max_size", "crawl_timeout"])
+def test_seal_snapshot_pauses_queued_descendants_at_limit(limit):
+    from datetime import timedelta
+    from django.utils import timezone
     from archivebox.base_models.models import get_or_create_system_user_pk
     from archivebox.crawls.models import Crawl
     from archivebox.core.models import Snapshot
@@ -185,7 +206,7 @@ def test_seal_snapshot_cancels_queued_descendants_after_crawl_max_size():
     crawl = Crawl.objects.create(
         urls="https://example.com",
         created_by_id=get_or_create_system_user_pk(),
-        config={"CRAWL_MAX_SIZE": 16},
+        config={"CRAWL_MAX_SIZE": 16} if limit == "crawl_max_size" else {"CRAWL_TIMEOUT": 60},
     )
     root = Snapshot.objects.create(
         url="https://example.com",
@@ -200,7 +221,10 @@ def test_seal_snapshot_cancels_queued_descendants_after_crawl_max_size():
         status=Snapshot.StatusChoices.QUEUED,
     )
 
-    Snapshot.objects.filter(pk=root.pk).update(output_size=32)
+    lease = timezone.now() + timedelta(minutes=3)
+    running = Snapshot.objects.create(url="https://example.com/running", crawl=crawl, status=Snapshot.StatusChoices.STARTED, retry_at=lease)
+    Snapshot.objects.filter(pk=root.pk).update(output_size=32, created_at=timezone.now() - timedelta(minutes=2))
+    assert crawl.limit_stop_reason() == limit
 
     root_output_dir = str(root.output_dir)
     bus = create_bus(name=f"test_snapshot_limit_cancel_{str(crawl.id).replace('-', '_')}")
@@ -239,8 +263,13 @@ def test_seal_snapshot_cancels_queued_descendants_after_crawl_max_size():
     root.refresh_from_db()
     child.refresh_from_db()
     assert root.status == Snapshot.StatusChoices.SEALED
-    assert child.status == Snapshot.StatusChoices.SEALED
-    assert child.retry_at is None
+    running.refresh_from_db()
+    assert (running.status, running.retry_at) == (Snapshot.StatusChoices.STARTED, lease)
+    crawl.refresh_from_db()
+    assert (crawl.status, crawl.retry_at) == (Crawl.StatusChoices.PAUSED, RETRY_AT_MAX)
+    assert (child.status, child.retry_at) == (Snapshot.StatusChoices.PAUSED, RETRY_AT_MAX)
+    assert child.downloaded_at is None
+    assert not child.archiveresult_set.exists()
 
 
 def test_recursive_crawl_respects_max_urls(tmp_path, initialized_archive, recursive_test_site):
@@ -346,3 +375,36 @@ def test_crawl_timeout_starts_with_first_snapshot_not_crawl_creation(admin_user)
     Snapshot.objects.create(crawl=crawl, url="https://example.com/next")
     assert crawl.limit_stop_reason() == "crawl_timeout"
     assert not first.archiveresult_set.exists()
+
+
+def test_resume_after_size_limit_keeps_discovered_urls_and_skips_completed_root(initialized_archive, recursive_test_site):
+    env = cli_env(PLUGINS="wget,parse_html_urls", CRAWL_MAX_CONCURRENT_SNAPSHOTS="1", URL_ALLOWLIST=r"127\.0\.0\.1[:/].*")
+    result = run_archivebox_cmd(
+        ["add", "--depth=1", "--crawl-max-size=1", "--plugins=wget,parse_html_urls", recursive_test_site["root_url"]],
+        cwd=initialized_archive,
+        env=env,
+        check=True,
+    )
+    assert isinstance(result.stdout, str) and "total urls snapshotted: 1" in result.stdout
+    with use_archivebox_db(initialized_archive):
+        crawl = Crawl.objects.get()
+        root = crawl.snapshot_set.get(depth=0)
+        assert root.status == Snapshot.StatusChoices.SEALED
+        assert root.downloaded_at
+        assert crawl.is_paused
+        children = {child.url: child.pk for child in crawl.snapshot_set.filter(depth=1, status=Snapshot.StatusChoices.PAUSED)}
+        assert set(children) == set(recursive_test_site["child_urls"])
+        crawl.config["CRAWL_MAX_SIZE"] = 10000000
+        crawl.save(update_fields=["config"])
+        assert crawl.resume()
+
+    run_archivebox_cmd(["run", f"--crawl-id={crawl.pk}"], cwd=initialized_archive, env=env, check=True)
+    with use_archivebox_db(initialized_archive):
+        crawl.refresh_from_db()
+        assert crawl.status == Crawl.StatusChoices.SEALED
+        assert Snapshot.objects.get(pk=root.pk).downloaded_at == root.downloaded_at
+        assert crawl.snapshot_set.count() == len(children) + 1
+        for child in crawl.snapshot_set.filter(depth=1):
+            assert child.pk == children[child.url]
+            assert child.status == Snapshot.StatusChoices.SEALED
+            assert child.archiveresult_set.filter(plugin="wget", status="succeeded").exists()

@@ -1942,7 +1942,7 @@ class CrawlRunner:
                 raise RuntimeError("Snapshot events must be emitted from a CrawlStartEvent handler")
             crawl_start_event = parent_event
             snapshot = await self.load_snapshot_payload(snapshot_id, prepare=False)
-            if snapshot["status"] == Snapshot.DELETING_STATE:
+            if snapshot["status"] in (Snapshot.DELETING_STATE, Snapshot.StatusChoices.PAUSED):
                 return
             try:
                 await sync_to_async(snapshot["_snapshot"].validate_url_for_archiving, thread_sensitive=True)()
@@ -1993,7 +1993,7 @@ class CrawlRunner:
                 check_url_limit=False,
             )
             if limit_stop_reason in ("crawl_max_size", "crawl_timeout"):
-                await sync_to_async(self.seal_snapshot_due_to_limit, thread_sensitive=True)(snapshot_id)
+                await sync_to_async(row.crawl.pause_for_limit, thread_sensitive=True)(unstarted=row)
                 return
             derived_config = normalize_runtime_config(self.derived_config)
             output_dir = Path(snapshot["output_dir"])
@@ -2147,22 +2147,6 @@ class CrawlRunner:
                     expired.extend(await self.bus.filter("*", child_of=snapshot_event, past=True, future=False))
                 for event in expired:
                     event.event_ttl = 0
-
-    def seal_snapshot_due_to_limit(self, snapshot_id: str) -> None:
-        from archivebox.core.models import Snapshot
-
-        snapshot = Snapshot.objects.select_related("crawl", "crawl__created_by").filter(id=snapshot_id).first()
-        if snapshot is None or snapshot.status == Snapshot.StatusChoices.SEALED:
-            return
-        # Limit stops are runner-owned cancellation decisions, not normal
-        # "all ArchiveResults finished" lifecycle seals. Updating the row
-        # directly avoids racing a concurrent lifecycle update while
-        # concurrent snapshot tasks are stopping because the crawl-wide limit
-        # has already been reached.
-        snapshot.update_and_requeue(
-            status=Snapshot.StatusChoices.SEALED,
-            retry_at=None,
-        )
 
 
 def run_crawl(
@@ -2345,12 +2329,17 @@ def run_snapshot_maintenance(snapshot_id: str, *, output_dir: Path | None = None
     if snapshot is None:
         return False
 
-    # ArchiveBox owns filesystem and metadata maintenance at Snapshot
-    # granularity. ArchiveResult rows are projections and never influence this
-    # scheduler decision.
+    # A legacy bookmark can have a sealed parent without a capture. Keep
+    # metadata migration independent of whether it is eligible for download.
+    if snapshot.fs_migration_needed and snapshot.crawl.status == snapshot.crawl.StatusChoices.SEALED:
+        snapshot.pause_if_unattempted()
     current_retry_at = snapshot.retry_at
     has_pending_plugin_run = bool((snapshot.config or {}).get("RETRY_PLUGINS"))
-    if snapshot.status == Snapshot.StatusChoices.SEALED and has_pending_plugin_run:
+    if snapshot.is_paused:
+        from archivebox.workers.models import RETRY_AT_MAX
+
+        next_retry_at = RETRY_AT_MAX
+    elif snapshot.status == Snapshot.StatusChoices.SEALED and has_pending_plugin_run:
         next_retry_at = current_retry_at
     elif snapshot.status in Snapshot.OPEN_STATES:
         next_retry_at = timezone.now()

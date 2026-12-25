@@ -11,6 +11,7 @@ from django.utils import timezone
 from archivebox.core.models import ArchiveResult, Snapshot
 from archivebox.tests.migrations_helpers import filesystem_manifest
 from archivebox.tests.test_orm_helpers import use_archivebox_db
+from archivebox.workers.models import RETRY_AT_MAX
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -142,6 +143,25 @@ def test_rescan_imports_legacy_result_rows_and_saved_content(tmp_path, initializ
             result_id = result.pk
 
 
+def test_rescan_keeps_metadata_only_snapshot_paused(initialized_archive):
+    env = cli_env(disable_extractors=True)
+    legacy_dir = initialized_archive / "archive" / "1710000000"
+    legacy_dir.mkdir()
+    record = {"url": "https://archivebox.io/", "title": "ArchiveBox", "timestamp": legacy_dir.name, "history": {"wget": []}}
+    (legacy_dir / "index.json").write_text(json.dumps(record))
+    (legacy_dir / "index.html").write_text("<title>ArchiveBox</title>")
+
+    for _ in range(2):
+        run_archivebox_cmd(["update", "--rescan", "--migrate-only"], cwd=initialized_archive, env=env, check=True)
+        with use_archivebox_db(initialized_archive):
+            snapshot = Snapshot.objects.get()
+            assert (snapshot.status, snapshot.retry_at) == (Snapshot.StatusChoices.PAUSED, RETRY_AT_MAX)
+            assert (snapshot.url, snapshot.title, snapshot.timestamp) == (record["url"], record["title"], record["timestamp"])
+            assert snapshot.downloaded_at is None
+            assert not snapshot.archiveresult_set.exists()
+            assert (snapshot.output_dir / "index.jsonl").is_file()
+
+
 def test_update_imports_orphaned_snapshots(tmp_path, initialized_archive):
     """Test that archivebox update imports real legacy archive directories."""
     env = cli_env(disable_extractors=True)
@@ -172,6 +192,7 @@ def test_update_imports_orphaned_snapshots(tmp_path, initialized_archive):
 
     with use_archivebox_db(tmp_path):
         migrated_snapshot = Snapshot.objects.get()
+        assert migrated_snapshot.status == Snapshot.StatusChoices.SEALED
         row = (migrated_snapshot.url, migrated_snapshot.fs_version)
         migrated_dir = Path(migrated_snapshot.output_dir)
 

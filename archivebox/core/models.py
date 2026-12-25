@@ -1809,6 +1809,10 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         Previous ArchiveResults remain history until overwritten by the new
         attempt; they never act as checkpoints for continuing an interrupted one.
         """
+        # Imported bookmarks can belong to a sealed historical crawl. Wake
+        # its runner for this URL only, leaving the other imports untouched.
+        if save and self.is_paused and self.crawl.status == Crawl.StatusChoices.SEALED:
+            return self.queue_for_extraction(when=when)
         return super().resume(when=when, save=save)
 
     def restore_paused_scheduler_marker(self) -> None:
@@ -1824,6 +1828,39 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         )
         self.status = self.StatusChoices.PAUSED
         self.retry_at = RETRY_AT_MAX
+
+    @staticmethod
+    def _has_capture_files(directory: Path) -> bool:
+        # A bookmark can have generated indexes before any extractor ran.
+        # Keep arbitrary payloads, including files with no matching plugin.
+        generated = {CONSTANTS.JSON_INDEX_FILENAME, CONSTANTS.JSONL_INDEX_FILENAME, CONSTANTS.HTML_INDEX_FILENAME, ".DS_Store"}
+        try:
+            return any(entry.name not in generated for entry in directory.iterdir())
+        except FileNotFoundError:
+            return False
+
+    def pause_if_unattempted(self) -> bool:
+        """Keep untouched children of a stopped crawl available for resume."""
+        if self.is_paused:
+            if self.retry_at != RETRY_AT_MAX:
+                self.restore_paused_scheduler_marker()
+            return True
+        if self.status != self.StatusChoices.QUEUED or self.output_size:
+            return False
+        if self.downloaded_at and not self.fs_migration_needed:
+            return False
+        if ArchiveResult.objects.filter(snapshot_id=self.pk).exists():
+            return False
+        if self.fs_migration_needed:
+            from archivebox.storage.inventory import snapshot_roots
+
+            # Older imports copied the bookmark's updated time into downloaded_at.
+            # Only those rows need a storage check. Ordinary queue cancellation
+            # must stay independent of the archive filesystem.
+            if any(self._has_capture_files(root) for root in snapshot_roots(self)):
+                return False
+        self.pause()
+        return True
 
     def reconcile_parent_lifecycle(self, *, lock_seconds: int = 60) -> bool | None:
         """
@@ -1843,7 +1880,8 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             if parent_status == Crawl.StatusChoices.SEALED and self.status != self.StatusChoices.SEALED:
                 # We just claimed the child for cleanup. Its future retry_at
                 # belongs to us, so there is no downloader to signal.
-                self._finalize_cancel()
+                if not self.pause_if_unattempted():
+                    self._finalize_cancel()
             return True
 
         if parent_status == Crawl.StatusChoices.PAUSED and self.status not in (self.StatusChoices.PAUSED, self.StatusChoices.SEALED):
@@ -2231,7 +2269,11 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         target = self._fs_current_version()
         cleanup: tuple[Path, Path] | None = None
 
-        if current != target and source_dir is None and self.downloaded_at and self.status == self.StatusChoices.SEALED:
+        if (
+            current != target
+            and source_dir is None
+            and (self.is_paused or (self.downloaded_at and self.status == self.StatusChoices.SEALED))
+        ):
             from archivebox.storage.inventory import snapshot_roots
 
             # A peer or DB-only restore can see the row before its files. Keep
@@ -2702,6 +2744,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         jsonl_path = snapshot_dir / CONSTANTS.JSONL_INDEX_FILENAME
         json_path = snapshot_dir / CONSTANTS.JSON_INDEX_FILENAME
 
+        records = []
         data = None
         if jsonl_path.exists():
             try:
@@ -2808,6 +2851,20 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             snapshot_kwargs["created_at"] = created_at
 
         snapshot = cls(**snapshot_kwargs)
+        # Directory imports must never enqueue network requests on their own.
+        # A failed attempt still counts even when it left no payload files.
+        history = data.get("history")
+        if (
+            snapshot.downloaded_at
+            or data.get("archive_results")
+            or (isinstance(history, dict) and any(history.values()))
+            or any(record.get("type") == "ArchiveResult" for record in records)
+            or cls._has_capture_files(snapshot_dir)
+        ):
+            snapshot.status = cls.StatusChoices.SEALED
+            snapshot.retry_at = None
+        else:
+            snapshot.pause(save=False)
         snapshot._imported_tag_names = Crawl.parse_tag_names(data.get("tags") or "")
         snapshot._imported_dates = {key: parse_date(data[key]) for key in ("created_at", "modified_at") if data.get(key)}
         return snapshot

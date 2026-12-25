@@ -130,7 +130,7 @@ def add(
     from archivebox.core.shutdown_util import foreground_parent_watchdog, foreground_shutdown_signals
     from django.utils import timezone
 
-    from archivebox.core.models import Folder
+    from archivebox.core.models import Folder, Snapshot
 
     if folder_id is not None and not Folder.objects.filter(pk=folder_id).exists():
         raise ValueError("Folder does not exist")
@@ -349,14 +349,16 @@ def add(
         # Print summary for foreground runs
         try:
             crawl.refresh_from_db()
+            # Limit-paused URLs have no output directory yet.
+            captured = Snapshot.objects.filter(crawl_id=crawl.pk, downloaded_at__isnull=False)
             try:
                 from django.db.models import Count, Sum
 
-                totals = crawl.snapshot_set.aggregate(snapshot_count=Count("id"), total_bytes=Sum("output_size"))
+                totals = captured.aggregate(snapshot_count=Count("id"), total_bytes=Sum("output_size"))
                 snapshots_count = int(totals["snapshot_count"] or 0)
                 total_bytes = int(totals["total_bytes"] or 0)
             except Exception:
-                snapshots_count = crawl.snapshot_set.count()
+                snapshots_count = captured.count()
                 total_bytes, _, _ = get_dir_size(crawl.output_dir)
             total_size = printable_filesize(total_bytes)
             total_time = timezone.now() - started_at
@@ -383,7 +385,7 @@ def add(
 
             if snapshots_count:
                 print("\n[bold]snapshot output saved to:[/bold]")
-                for snapshot in crawl.snapshot_set.order_by("created_at").iterator():
+                for snapshot in captured.order_by("created_at").iterator():
                     click.echo(f"  {snapshot.output_dir}")
             print("\n[bold]crawl logs and setup:[/bold]")
             click.echo(f"  {rel_output_str}")

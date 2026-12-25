@@ -27,7 +27,10 @@ def _load_discovery_context(snapshot_id: str):
     if snapshot is None or snapshot.status == Snapshot.DELETING_STATE:
         return None
     crawl = snapshot.crawl
-    if crawl.status not in crawl.RUNNABLE_STATES or crawl.is_paused or snapshot.depth >= crawl.max_depth:
+    # Budget pauses let in-flight captures finish. Keep their final parser
+    # output too, while an explicitly paused snapshot stays inactive.
+    finishing = crawl.is_paused and snapshot.status == Snapshot.StatusChoices.STARTED
+    if (crawl.status not in crawl.RUNNABLE_STATES and not finishing) or snapshot.depth >= crawl.max_depth:
         return None
     return snapshot, get_config(crawl=crawl, snapshot=snapshot)
 
@@ -36,36 +39,25 @@ def _read_discovery_outputs(context, *, plugin: str | None = None, records=None)
     from archivebox.plugins.hooks import collect_urls_from_plugins
 
     snapshot, effective_config = context
-    crawl = snapshot.crawl
     discovery_plugins = {name.strip() for name in effective_config.CRAWL_DISCOVERY_PLUGINS.split(",") if name.strip()}
     if plugin is not None and discovery_plugins and plugin not in discovery_plugins:
-        return [], {}
+        return []
     discovered_urls = records if records is not None else collect_urls_from_plugins(Path(snapshot.output_dir), plugin=plugin)
     if discovery_plugins:
         # Provenance comes from the containing plugin directory, independently
         # of fields supplied by archived JSONL records.
         discovered_urls = [record for record in discovered_urls if record["plugin"] in discovery_plugins]
-    if not discovered_urls:
-        return [], {}
-    config = effective_config.for_crawl_runtime(
-        crawl=crawl,
-        snapshot=snapshot,
-        persona=crawl.persona,
-        crawl_output_dir=crawl.output_dir,
-        snapshot_output_dir=snapshot.output_dir,
-    )
-    return discovered_urls, config
+    return discovered_urls
 
 
-def _project_discovered_snapshots(context, output) -> list:
+def _project_discovered_snapshots(context, discovered_urls) -> list:
     snapshot, _effective_config = context
-    discovered_urls, config = output
     if not discovered_urls:
         return []
-    crawl = snapshot.crawl
-    if crawl.limit_stop_reason(config=config, verify_output_size=True, check_url_limit=False):
-        return []
-    return crawl.create_discovered_snapshots(snapshot, discovered_urls, depth=snapshot.depth + 1)
+    # The last allowed capture can discover the entire next depth. Preserve
+    # those URLs up to CRAWL_MAX_URLS. Admission and completion enforce the
+    # time and byte budgets without discarding the parser's work.
+    return snapshot.crawl.create_discovered_snapshots(snapshot, discovered_urls, depth=snapshot.depth + 1)
 
 
 def project_discovered_snapshots(snapshot_id: str) -> list:
@@ -120,14 +112,7 @@ def prepare_completed_snapshot(
 
     stop_reason = _crawl_limit_stop_reason(snapshot.crawl)
     if snapshot.crawl_id and stop_reason in ("crawl_max_size", "crawl_timeout"):
-        Snapshot.objects.filter(
-            crawl_id=snapshot.crawl_id,
-            status=Snapshot.StatusChoices.QUEUED,
-        ).exclude(id=snapshot.id).update(
-            status=Snapshot.StatusChoices.SEALED,
-            retry_at=None,
-            modified_at=timezone.now(),
-        )
+        snapshot.crawl.pause_for_limit()
 
     # Materialize the intended final record while holding only the in-process
     # ownership lock. Archive IO happens after releasing it, so even a slow

@@ -90,7 +90,7 @@ def test_crawl_size_stop_counts_each_output_path_once(admin_user, same_path):
     current.refresh_from_db()
     sibling.refresh_from_db()
     assert current.output_size == (80 if same_path else 160)
-    assert sibling.status == (Snapshot.StatusChoices.QUEUED if same_path else Snapshot.StatusChoices.SEALED)
+    assert sibling.status == (Snapshot.StatusChoices.QUEUED if same_path else Snapshot.StatusChoices.PAUSED)
 
 
 def test_crawl_size_verification_uses_one_statement_only_at_the_limit(admin_user, django_assert_num_queries):
