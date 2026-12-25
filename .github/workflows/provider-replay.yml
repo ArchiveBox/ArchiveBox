@@ -106,7 +106,7 @@ jobs:
         with:
           repository: ArchiveBox/abx-plugins
           # Pin the helpers without overriding the installed plugin recipes.
-          ref: 36fdd2ce7aa3d393adfec38a2c3f629fe8f13708
+          ref: e45cbd59b369bccc7e9e5efc5a1ed4aecb7640ec
           persist-credentials: false
           path: .provider-ci-helper
           sparse-checkout: |
@@ -126,6 +126,7 @@ jobs:
           PROVIDER_AUTH_STORAGE_JSON: ${{ secrets.PROVIDER_AUTH_STORAGE_JSON }}
           FIGMA_AUTH_STORAGE_JSON: ${{ secrets.FIGMA_AUTH_STORAGE_JSON }}
           CANVA_AUTH_STORAGE_JSON: ${{ secrets.CANVA_AUTH_STORAGE_JSON }}
+          MIRO_AUTH_STORAGE_JSON: ${{ secrets.MIRO_AUTH_STORAGE_JSON }}
         run: |
           set -Eeuo pipefail
           # Individual providers can still run when the shared persona is absent.
@@ -144,7 +145,7 @@ jobs:
 
           path = Path(sys.argv[1])
           original = json.loads(path.read_text())
-          for secret, domain in (("FIGMA_AUTH_STORAGE_JSON", "figma.com"), ("CANVA_AUTH_STORAGE_JSON", "canva.com")):
+          for secret, domain in (("FIGMA_AUTH_STORAGE_JSON", "figma.com"), ("CANVA_AUTH_STORAGE_JSON", "canva.com"), ("MIRO_AUTH_STORAGE_JSON", "miro.com")):
               refresh = os.environ.get(secret)
               if not refresh:
                   continue
@@ -197,7 +198,7 @@ jobs:
           set -Eeuo pipefail
           test -f "$AUTH_STORAGE_FILE"
           test -f "$TEST_PATH"
-          xvfb-run -a uv run --no-cache --no-sync --no-sources pytest -p ci_provider -q -rs "$TEST_PATH" \
+          xvfb-run -a uv run --no-cache --no-sync --no-sources pytest -p ci_provider -v "$TEST_PATH" \
             --basetemp="$RUNNER_TEMP/provider-pytest" \
             -o cache_dir="$RUNNER_TEMP/provider-pytest-cache"
       - name: Remove authentication and browser profiles

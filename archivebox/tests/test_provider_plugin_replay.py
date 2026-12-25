@@ -354,3 +354,4 @@ def capture_and_replay(plugin, root, browser_runtime, *, headless=True):
             browser.close()
     finally:
         stop_archivebox_process(server)
+    return manifest

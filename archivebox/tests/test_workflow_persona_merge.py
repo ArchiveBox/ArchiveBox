@@ -11,7 +11,7 @@ import pytest
 
 
 @pytest.mark.parametrize("workflow", ["screenshots.yml", "provider-replay.yml"])
-@pytest.mark.parametrize("provider_domain", ["figma.com", "canva.com"])
+@pytest.mark.parametrize("provider_domain", ["figma.com", "canva.com", "miro.com"])
 @pytest.mark.parametrize("base_extension", [False, True])
 @pytest.mark.parametrize("refresh_extension", [False, True])
 def test_workflow_persona_merge(tmp_path, workflow, provider_domain, base_extension, refresh_extension):
@@ -58,7 +58,13 @@ def test_workflow_persona_merge(tmp_path, workflow, provider_domain, base_extens
         result = subprocess.run(
             [sys.executable, "-", str(auth_file)],
             input=script,
-            env={**os.environ, "FIGMA_AUTH_STORAGE_JSON": "", "CANVA_AUTH_STORAGE_JSON": "", secret: json.dumps(update)},
+            env={
+                **os.environ,
+                "FIGMA_AUTH_STORAGE_JSON": "",
+                "CANVA_AUTH_STORAGE_JSON": "",
+                "MIRO_AUTH_STORAGE_JSON": "",
+                secret: json.dumps(update),
+            },
             capture_output=True,
             text=True,
             timeout=10,
@@ -91,6 +97,7 @@ def test_workflow_persona_refreshes_are_optional_and_domain_scoped(tmp_path, wor
     steps = [step for job in workflow_data["jobs"].values() for step in job.get("steps", [])]
     step = next(step for step in steps if step.get("name", "").startswith("Prepare authorized provider persona"))
     assert step["env"]["CANVA_AUTH_STORAGE_JSON"] == "${{ secrets.CANVA_AUTH_STORAGE_JSON }}"
+    assert step["env"]["MIRO_AUTH_STORAGE_JSON"] == "${{ secrets.MIRO_AUTH_STORAGE_JSON }}"
     assert step["env"]["FIGMA_AUTH_STORAGE_JSON"] == "${{ secrets.FIGMA_AUTH_STORAGE_JSON }}"
     script = textwrap.dedent(path.read_text().split("<<'PYAUTH'\n", 1)[1].split("          PYAUTH", 1)[0])
     auth_file = tmp_path / "auth.json"
@@ -103,14 +110,14 @@ def test_workflow_persona_refreshes_are_optional_and_domain_scoped(tmp_path, wor
         }
 
     base = {field: [] for field in ("cookies", "origins", "tabs")}
-    for domain in ("miro.com", "figma.com", "canva.com"):
+    for domain in ("unrelated.org", "miro.com", "figma.com", "canva.com"):
         for field, items in state(domain, "old").items():
             base[field].extend(items)
     raw_base = json.dumps(base)
     for with_refresh in (False, True):
         auth_file.write_text(raw_base)
         refreshes = {}
-        for provider in ("figma", "canva"):
+        for provider in ("figma", "canva", "miro"):
             refresh = state(f"www.{provider}.com", "fresh")
             for field, items in state(f"{provider}.com.attacker.example", "never-import").items():
                 refresh[field].extend(items)
@@ -129,7 +136,10 @@ def test_workflow_persona_refreshes_are_optional_and_domain_scoped(tmp_path, wor
             assert auth_file.read_text() == raw_base
             continue
         expected = {
-            field: state("miro.com", "old")[field] + state("www.figma.com", "fresh")[field] + state("www.canva.com", "fresh")[field]
+            field: state("unrelated.org", "old")[field]
+            + state("www.figma.com", "fresh")[field]
+            + state("www.canva.com", "fresh")[field]
+            + state("www.miro.com", "fresh")[field]
             for field in base
         }
         assert json.loads(auth_file.read_text()) == expected

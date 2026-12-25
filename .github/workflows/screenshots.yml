@@ -393,6 +393,7 @@ jobs:
           PROVIDER_AUTH_STORAGE_JSON: ${{ secrets.PROVIDER_AUTH_STORAGE_JSON }}
           FIGMA_AUTH_STORAGE_JSON: ${{ secrets.FIGMA_AUTH_STORAGE_JSON }}
           CANVA_AUTH_STORAGE_JSON: ${{ secrets.CANVA_AUTH_STORAGE_JSON }}
+          MIRO_AUTH_STORAGE_JSON: ${{ secrets.MIRO_AUTH_STORAGE_JSON }}
         run: |
           set -Eeuo pipefail
           test -n "$PROVIDER_AUTH_STORAGE_JSON"
@@ -409,7 +410,7 @@ jobs:
 
           path = Path(sys.argv[1])
           original = json.loads(path.read_text())
-          for secret, domain in (("FIGMA_AUTH_STORAGE_JSON", "figma.com"), ("CANVA_AUTH_STORAGE_JSON", "canva.com")):
+          for secret, domain in (("FIGMA_AUTH_STORAGE_JSON", "figma.com"), ("CANVA_AUTH_STORAGE_JSON", "canva.com"), ("MIRO_AUTH_STORAGE_JSON", "miro.com")):
               refresh = os.environ.get(secret)
               if not refresh:
                   continue
