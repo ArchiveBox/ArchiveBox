@@ -61,7 +61,10 @@ def test_authenticated_public_provider_capture_and_replay(plugin, initialized_ar
             assert original.is_relative_to(site.resolve())
             assert hashlib.sha256(original.read_bytes()).hexdigest() == item["sha256"]
             if item["format"] == "pdf":
-                expect(preview.locator("#preview")).to_have_attribute("src", target._replace(query="", fragment="view=FitH").geturl())
+                expect(preview.locator("#preview")).to_have_attribute(
+                    "src",
+                    target._replace(query="", fragment="view=FitH").geturl(),  # codespell:ignore fith
+                )
         # Reopen the selected card from its bookmark. The initial document
         # may already be rendering when the user selects the same card.
         with page.expect_event(
