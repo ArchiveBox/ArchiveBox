@@ -564,7 +564,7 @@
     flex-wrap: wrap;
     align-items: center;
 }
-#progress-monitor .crawl-badges { margin-top: 3px; flex-direction: column; align-items: flex-start; gap: 4px; }
+#progress-monitor .crawl-badges { margin-top: 3px; gap: 4px; }
 #progress-monitor .crawl-options,
 #progress-monitor .crawl-usage > span {
     display: flex;
@@ -583,6 +583,7 @@
     font-variant-numeric: tabular-nums;
 }
 #progress-monitor .crawl-usage > span + span {
+    gap: 0;
     margin-left: 4px;
     padding-left: 4px;
     border-left: 1px solid #c7d1df;
@@ -607,11 +608,16 @@
 #progress-monitor .crawl-usage .crawl-badge {
     background: transparent;
     color: inherit;
-    padding: 2px 5px;
+    padding: 3px 5px;
 }
 #progress-monitor .crawl-badges [href$="#id_tags_editor"] { color: #923759; background: #fce9f0; }
 #progress-monitor .crawl-badges .crawl-badge.warning { color: #994207; background: #ffedd5; }
 #progress-monitor .crawl-badges .crawl-badge.error { color: #b4232a; background: #fee2e2; }
+/* Reserve the red line for measured usage. Forecasts alone stay orange. */
+#progress-monitor .crawl-usage .crawl-badge:is(.warning, .error):not(.projected) {
+    border-bottom: 2px solid #dc2626;
+    padding-bottom: 1px;
+}
 #progress-monitor .crawl-badges a.crawl-badge:hover { box-shadow: inset 0 0 0 1px currentColor; }
 #progress-monitor .crawl-stats .duration-badge {
     padding-inline-start: 10px;
@@ -722,6 +728,7 @@
 #progress-monitor .compact .crawl-progress { padding: 0; border: 0; }
 #progress-monitor .compact .progress-bar-container { height: 2px; }
 @container (max-width: 799px) {
+    #progress-monitor .crawl-badges .crawl-badge { padding-inline: 3px; gap: 3px; font-size: 11px; }
     #progress-monitor .crawl-info { gap: 5px; }
     #progress-monitor .crawl-info:has(.crawl-tabs) .crawl-title-link > span { display: none; }
     #progress-monitor .crawl-title-link { flex-basis: 0; }
@@ -731,6 +738,7 @@
 
 @container (max-width: 600px) {
     /* Keep the per-URL limits together below the crawl limits. */
+    #progress-monitor .crawl-options { flex-basis: 100%; }
     #progress-monitor .crawl-usage { grid-template-columns: 36px auto; }
     #progress-monitor .crawl-usage > span + span { grid-column: 2; margin: 0; padding: 0; border: 0; }
     /* Reserve the middle of the row for live tabs, even with two counts. */

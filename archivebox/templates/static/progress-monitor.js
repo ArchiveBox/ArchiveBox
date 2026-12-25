@@ -1031,8 +1031,7 @@
         const avgTime = done && elapsed != null ? elapsed / done : null;
         const avgTimeText = avgTime == null ? '—' : avgTime < 3600 ? `${Math.round(avgTime)}s` : crawlDuration(avgTime);
         const timeout = crawl.crawl_timeout;
-        const timeoutText = !timeout ? '∞ days' : timeout % 86400 === 0
-            ? `${timeout / 86400} ${timeout === 86400 ? 'day' : 'days'}` : crawlDuration(timeout, true);
+        const timeoutText = timeout ? crawlDuration(timeout, true) : '∞d';
         // The byte sample can lag the completed count. Project the sampled
         // average over all URLs so a newly finished row isn't lost between polls.
         const predict = done >= 2 && done < currentUrlCount;
@@ -1040,9 +1039,10 @@
             let style = '';
             if (max > 0 && used != null) {
                 if (used >= max) style = 'error';
-                else if (used >= max * 0.8 || (predict && average * currentUrlCount > max)) style = 'warning';
+                else if (used >= max * 0.8) style = 'warning';
+                else if (predict && average * currentUrlCount > max) style = 'warning projected';
             }
-            return crawlBadge('', maxText, adminFieldUrl(field), title, style);
+            return crawlBadge('', maxText, field ? adminFieldUrl(field) : '', title, style);
         };
         const hasSettings = expanded && !crawl.collapsed;
         const crawlBadges = hasSettings ? [
@@ -1062,7 +1062,7 @@
                         crawl.crawl_output_size, crawl.max_crawl_size, crawl.max_crawl_size ? crawl.max_crawl_size_display : '∞ GB', crawl.avg_snapshot_size)}
                 </span>
                 <span>
-                    ${crawl.snapshot_timeout ? crawlBadge('', `${crawl.snapshot_timeout}s`, '', 'Maximum time per snapshot attempt') : ''}
+                    ${crawl.snapshot_timeout ? limitBadge('', 'Maximum time per snapshot attempt', avgTime, crawl.snapshot_timeout, `${crawl.snapshot_timeout}s`) : ''}
                     ${limitBadge('snapshot_max_size', 'Edit max snapshot size', crawl.avg_snapshot_size,
                         crawl.max_snapshot_size, crawl.max_snapshot_size ? `${crawl.max_snapshot_size_display}/URL` : '∞ MB/URL')}
                 </span>

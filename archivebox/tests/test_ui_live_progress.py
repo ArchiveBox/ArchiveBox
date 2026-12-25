@@ -129,6 +129,10 @@ def test_live_progress_keeps_surviving_snapshot_cards_after_adjacent_rows_finish
         average = badges.get_by_role("group", name="Avg per snapshot", include_hidden=True)
         expect(limits.locator('[href$="#id_max_urls"].error')).to_have_text("6 URLs")
         expect(limits.locator('[href$="#id_snapshot_max_size"].warning')).to_have_text("10 MB/URL")
+        for field in ("max_urls", "snapshot_max_size"):
+            badge = limits.locator(f'[href$="#id_{field}"]')
+            expect(badge).to_have_css("border-bottom-width", "2px")
+            expect(badge).to_have_css("border-bottom-color", "rgb(220, 38, 38)")
         expect(limits.locator('[title="Maximum time per snapshot attempt"]')).to_have_text(re.compile(r"\d+s"))
         expect(average).to_contain_text("8 MB/URL")
         average_time = average.locator('[title="Average elapsed time per completed snapshot"]')
@@ -136,7 +140,7 @@ def test_live_progress_keeps_surviving_snapshot_cards_after_adjacent_rows_finish
         size = limits.locator('[href$="#id_crawl_max_size"]')
         elapsed = limits.locator('[href$="#id_crawl_timeout"]')
         expect(size).to_have_text("40 MB")
-        expect(elapsed).to_have_text("30 days")
+        expect(elapsed).to_have_text("30d")
         expect(size).to_have_attribute("title", re.compile("8 MB used"))
         expect(elapsed).to_have_attribute("title", re.compile("16d elapsed"))
         expect(limits.locator(".warning")).to_have_count(1)
@@ -154,6 +158,7 @@ def test_live_progress_keeps_surviving_snapshot_cards_after_adjacent_rows_finish
         expect(size).to_have_attribute("title", re.compile("24 MB used"))
         expect(size).to_have_class(re.compile(r"\bwarning\b"))
         expect(elapsed).to_have_class(re.compile(r"\bwarning\b"))
+        expect(elapsed).to_have_css("border-bottom-width", "0px")
         expect(elapsed).to_have_attribute("title", re.compile("16d elapsed"))
         expect(average_time).to_have_text("5d")
         assert rows.evaluate_all("cards => cards.map(card => card.dataset.snapshotId)") == surviving
@@ -624,6 +629,9 @@ print(local)
                     toggle.click()
                 header = page.locator(f'.crawl-item[data-crawl-id="{crawl.pk}"] .crawl-header')
                 expect(header).to_be_visible()
+                # The options, MAX and AVG should share a single line on desktop.
+                expect(header.locator(".crawl-usage")).to_have_count(2)
+                assert header.locator(".crawl-badges > span").evaluate_all("rows => new Set(rows.map(row => row.offsetTop)).size") == 1
                 for width in [1440, 1024, 901, 768, 390, 320]:
                     page.set_viewport_size({"width": width, "height": 900})
                     layout = header.evaluate("""header => {
