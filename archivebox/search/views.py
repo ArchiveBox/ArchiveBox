@@ -821,13 +821,25 @@ def stream_target_matches(request, search_url, query, mode):
     ) == mode
 
 
-def snapshot_view_scope(request, list_url, *, model_admin=None, ordered=False):
+def snapshot_view_scope(request, list_url, *, model_admin=None, ordered=False, include_search=False):
     """Use the list's own filters for both matching and value suggestions."""
     target = urlsplit(list_url)
     filtered = copy(request)
     filtered.path = filtered.path_info = target.path
     filtered.GET = QueryDict(target.query, mutable=True)
-    for key in ("q", "search_mode", "p", "page", "search_url"):
+    # Suggestions and search producers supply their own expression. A viewer
+    # needs the list's actual search membership, independent of pagination.
+    if include_search:
+        from django.urls import resolve
+
+        filtered.resolver_match = resolve(target.path)
+        # get_full_path() reads META. The search cache belongs to the
+        # original list URL, never to the viewer's cursor or batch.
+        filtered.META = {**request.META, "QUERY_STRING": target.query}
+    else:
+        filtered.GET.pop("q", None)
+        filtered.GET.pop("search_mode", None)
+    for key in ("p", "page", "search_url"):
         filtered.GET.pop(key, None)
     if model_admin is None:
         from archivebox.core.views import PublicIndexView

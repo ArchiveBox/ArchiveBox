@@ -8,6 +8,34 @@ from archivebox.tests.conftest import ADMIN_TEST_HOST
 pytestmark = pytest.mark.django_db
 
 
+def test_archived_domain_icon_candidates_and_preferred_capture(admin_client, crawl):
+    from pathlib import Path
+
+    from archivebox.core.models import ArchiveResult
+    from archivebox.core.routes_util import build_snapshot_url
+    from archivebox.plugins.host import host
+    from archivebox.storage.backends import archive_storage
+    from archivebox.storage.models import File
+
+    # A manifest import can have a saved icon without a corresponding hook
+    # result. A later capture can also record the same icon through a hook.
+    imported = Snapshot.objects.create(crawl=crawl, url="https://archivebox.io/")
+    captured = Snapshot.objects.create(crawl=crawl, url="https://archivebox.io/robots.txt")
+    icon = Path(__file__).parents[1] / "templates/static/favicon.ico"
+    for snapshot in (imported, captured):
+        path = snapshot.output_dir / "favicon/favicon.ico"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(icon.read_bytes())
+        File.objects.create(snapshot=snapshot, path=str(path.relative_to(archive_storage().location)))
+    ArchiveResult.objects.create(snapshot=captured, plugin="favicon", status="succeeded", output_str="favicon.ico")
+    response = admin_client.get("/admin/graph/data/", {"scan": "icons", "domain": "archivebox.io"}, HTTP_HOST=ADMIN_TEST_HOST)
+    assert response.status_code == 200
+    request = response.wsgi_request
+    urls = [build_snapshot_url(str(s.pk), "favicon/favicon.ico", request=request) for s in (captured, imported)]
+    assert response.json() == {"archivebox.io": urls}
+    assert host.domain_favicons(request, ["archivebox.io"], preferred={"archivebox.io": str(captured.pk)}) == {"archivebox.io": urls[0]}
+
+
 def test_graph_domain_pages_and_directed_discovery(admin_client, crawl):
     parent = Snapshot.objects.create(crawl=crawl, url="https://news.google.co.uk/one")
     Snapshot.objects.create(crawl=crawl, url="https://www.google.co.uk/two")
@@ -17,13 +45,17 @@ def test_graph_domain_pages_and_directed_discovery(admin_client, crawl):
     nodes = {node["id"]: node for node in response.json()["nodes"]}
     assert nodes["google.co.uk"]["count"] == 2
     assert nodes["amazon.com"]["count"] == 1
-    response = admin_client.get("/admin/graph/data/", {"domain": "*.google.co.uk"}, HTTP_HOST=ADMIN_TEST_HOST)
-    assert response.status_code == 200, response.content
-    assert {"source": "google.co.uk", "target": "amazon.com", "value": 1} in response.json()["links"]
-    response = admin_client.get("/admin/graph/data/", {"domain": "*.amazon.com"}, HTTP_HOST=ADMIN_TEST_HOST)
-    assert {"source": "google.co.uk", "target": "amazon.com", "value": 1} in response.json()["links"]
-    assert admin_client.get("/admin/graph/data/?cursor=bad", HTTP_HOST=ADMIN_TEST_HOST).status_code == 400
-    assert admin_client.get("/admin/graph/data/?domain=*.amazon.com&after=bad", HTTP_HOST=ADMIN_TEST_HOST).status_code == 400
+    assert response.json()["links"] == [{"source": "google.co.uk", "target": "amazon.com", "value": 1, "strength": 1}]
+    for domain, count in [("*.google.co.uk", 2), ("*.amazon.com", 1)]:
+        response = admin_client.get("/admin/graph/data/", {"scan": "catalog", "domain": domain}, HTTP_HOST=ADMIN_TEST_HOST)
+        assert response.status_code == 200, response.content
+        records = response.json()["records"]
+        assert len(records) == count
+        assert {r["domain"] for r in records} == {domain[2:]}
+        if domain == "*.amazon.com":
+            assert records[0]["parent"] == str(parent.pk)
+    for params in ({"scan": "catalog", "after": "bad"}, {"scan": "catalog", "domain": "*.amazon.com", "after": "bad"}):
+        assert admin_client.get("/admin/graph/data/", params, HTTP_HOST=ADMIN_TEST_HOST).status_code == 400
 
 
 def test_visualizations_are_registered_private_and_self_contained(admin_client):
@@ -66,14 +98,14 @@ def test_visualizations_are_registered_private_and_self_contained(admin_client):
 def test_graph_stream_counts_every_capture_once(admin_client, crawl):
     parent = Snapshot.objects.create(crawl=crawl, url="https://news.google.co.uk/stream")
     Snapshot.objects.create(crawl=crawl, url="https://amazon.com/stream", parent_snapshot=parent)
-    response = admin_client.get("/admin/graph/data/", {"scan": "1"}, HTTP_HOST=ADMIN_TEST_HOST)
+    response = admin_client.get("/admin/graph/data/", {"scan": "overview"}, HTTP_HOST=ADMIN_TEST_HOST)
     assert response.status_code == 200
     data = response.json()
     assert data["sampled"] == 2
     assert sum(node["count"] for node in data["nodes"]) == 2
-    assert data["cursor"] is None
-    assert {"source": "google.co.uk", "target": "amazon.com", "value": 1} in data["links"]
-    assert admin_client.get("/admin/graph/data/?scan=1&after=bad", HTTP_HOST=ADMIN_TEST_HOST).status_code == 400
+    assert admin_client.get("/admin/graph/data/", {"scan": "catalog"}, HTTP_HOST=ADMIN_TEST_HOST).json()["cursor"] is None
+    assert {"source": "google.co.uk", "target": "amazon.com", "value": 1, "strength": 1} in data["links"]
+    assert admin_client.get("/admin/graph/data/?scan=catalog&after=bad", HTTP_HOST=ADMIN_TEST_HOST).status_code == 400
 
 
 def test_graph_uses_saved_links_between_archived_urls(admin_client, crawl):
@@ -84,11 +116,11 @@ def test_graph_uses_saved_links_between_archived_urls(admin_client, crawl):
     directory = source.get_storage_path_for_version(source.fs_version) / "parse_dom_outlinks"
     directory.mkdir(parents=True, exist_ok=True)
     (directory / "urls.jsonl").write_text(json.dumps({"url": "https://amazon.com/linked"}) + "\n")
-    response = admin_client.get("/admin/graph/data/", {"scan": "links"}, HTTP_HOST=ADMIN_TEST_HOST)
+    response = admin_client.get("/admin/graph/data/", {"scan": "references", "id": str(source.pk), "resolve": 1}, HTTP_HOST=ADMIN_TEST_HOST)
     assert response.status_code == 200, response.content
-    assert response.json()["sampled"] == 2
-    assert response.json()["links"] == [{"source": "google.co.uk", "target": "amazon.com", "value": 1}]
-    assert admin_client.get("/admin/graph/data/?scan=links&after=bad", HTTP_HOST=ADMIN_TEST_HOST).status_code == 400
+    assert response.json()["sources"] == {str(source.pk): [["https://amazon.com/linked", "amazon.com", "parse_dom_outlinks"]]}
+    assert [record["url"] for record in response.json()["records"]] == ["https://amazon.com/linked"]
+    assert admin_client.get("/admin/graph/data/?scan=references&id=bad", HTTP_HOST=ADMIN_TEST_HOST).status_code == 400
 
 
 def test_graph_excludes_schema_references_from_all_edges(admin_client, crawl):
@@ -107,10 +139,11 @@ def test_graph_excludes_schema_references_from_all_edges(admin_client, crawl):
     directory = source.get_storage_path_for_version(source.fs_version) / "parse_dom_outlinks"
     directory.mkdir(parents=True, exist_ok=True)
     (directory / "urls.jsonl").write_text("\n".join(json.dumps({"url": url}) for url in urls))
-    for params in ({"scan": "1"}, {"scan": "links"}, {"domain": "*.example.com"}):
-        response = admin_client.get("/admin/graph/data/", params, HTTP_HOST=ADMIN_TEST_HOST)
-        assert response.status_code == 200
-        data = response.json()
-        assert {"source": "example.com", "target": "amazon.com", "value": 1} in data["links"]
-        assert all(edge["source"] not in references and edge["target"] not in references for edge in data["links"])
-        assert all(node["id"] not in references for node in data.get("nodes", []))
+    response = admin_client.get("/admin/graph/data/", {"scan": "overview"}, HTTP_HOST=ADMIN_TEST_HOST)
+    assert response.status_code == 200
+    data = response.json()
+    assert [(e["source"], e["target"], e["value"]) for e in data["links"]] == [("example.com", "amazon.com", 1)]
+    assert all(node["id"] not in references for node in data["nodes"])
+    response = admin_client.get("/admin/graph/data/", {"scan": "references", "id": str(source.pk)}, HTTP_HOST=ADMIN_TEST_HOST)
+    assert response.status_code == 200
+    assert response.json()["sources"] == {str(source.pk): [["https://amazon.com/item", "amazon.com", "parse_dom_outlinks"]]}

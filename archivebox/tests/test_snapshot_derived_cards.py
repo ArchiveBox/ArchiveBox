@@ -85,13 +85,15 @@ def test_snapshot_relationships_are_bounded_and_do_not_trust_presentation_cookie
     with django_assert_num_queries(1):
         assert detail_host.snapshot_relationships(request, snapshot_id=parent.pk)["root"] is None
     with pytest.raises(PermissionDenied):
-        host.snapshot_neighborhood_records(request, ids=[str(snapshot.pk)])
+        host.collection_records(request, root=str(snapshot.pk))
+    with pytest.raises(PermissionDenied):
+        host.outlink_records(request, ids=[str(snapshot.pk)])
     request.user = admin_user
     assert host.snapshot_relationships(request, snapshot_id=snapshot.pk)["parent"] is None
     assert host.snapshot_relationships(request, snapshot_id=parent.pk)["root"]["id"] == str(parent.pk)
 
 
-def test_neighborhood_resolves_exact_capture_urls_and_discovered_parents(rf, admin_user, monkeypatch):
+def test_collection_resolves_exact_capture_urls_and_discovered_parents(rf, admin_user):
     crawl = Crawl.objects.create(created_by=admin_user, urls="https://archivebox.io/")
     parent = _snapshot(crawl, "first-parent.example", permissions="private")
     other = _snapshot(crawl, "archive.org")
@@ -102,21 +104,25 @@ def test_neighborhood_resolves_exact_capture_urls_and_discovered_parents(rf, adm
 
     request = rf.get("/")
     request.user = admin_user
-    from unittest.mock import Mock
-
-    saved_outputs = Mock(side_effect=lambda directories: (directories[0], []))
-    monkeypatch.setattr(host, "_saved_url_outputs", saved_outputs)
-    selected_record, latest_record = host.snapshot_neighborhood_records(request, ids=[str(selected.pk)], urls=[selected.url])
-    assert [selected_record["id"], latest_record["id"]] == [str(selected.pk), str(latest.pk)]
-    assert selected_record["parent_id"] == str(parent.pk)
-    assert selected_record["parents"] == [{"id": str(parent.pk), "url": parent.url}, {"id": str(other.pk), "url": other.url}]
-    assert selected_record["children"] == [{"id": str(child.pk), "url": child.url}]
-    saved_outputs.assert_not_called()
-    assert selected_record["saved_url_outputs"]()[1] == []
-    saved_outputs.assert_called_once()
+    # ID lookups retain the chosen capture and its immediate family. A URL
+    # lookup must retain all recaptures so each discovery remains attributable.
+    family = host.collection_records(request, root=str(selected.pk))["records"]
+    assert family[0]["id"] == selected.pk
+    assert {row["id"]: row["parent"] for row in family} == {parent.pk: None, selected.pk: parent.pk, child.pk: selected.pk}
+    records = host.collection_records(request, urls=[selected.url])["records"]
+    assert [(row["id"], row["parent"]) for row in records] == [(selected.pk, parent.pk), (latest.pk, other.pk)]
+    assert all(not row["has_urls"] for row in records)
+    (record,) = host.outlink_records(request, ids=[str(selected.pk)])
+    assert record["paths"] == []
 
 
-def test_detail_outlinks_use_published_files_only_for_the_authorized_snapshot(rf, admin_user, settings, tmp_path):
+def test_detail_outlinks_use_published_files_only_for_the_authorized_snapshot(
+    rf,
+    admin_user,
+    settings,
+    tmp_path,
+    django_assert_num_queries,
+):
     from archivebox.storage.backends import archive_storage
     from archivebox.storage.models import File
 
@@ -146,19 +152,35 @@ def test_detail_outlinks_use_published_files_only_for_the_authorized_snapshot(rf
     assert detail.snapshot_outlinks(request, snapshot_id=snapshot.pk) == ["https://docs.archivebox.io/"]
 
     request.user = admin_user
-    (graph_record,) = host.snapshot_neighborhood_records(request, ids=[snapshot.pk])
-    assert graph_record["saved_url_outputs"]()[1] == []
-    assert graph_record["remote_outlinks"]() == ["https://docs.archivebox.io/"]
+    # A partially restored capture can have URL lists in both places.
+    local = snapshot.output_dir / "parse_html_urls/urls.jsonl"
+    local.parent.mkdir(parents=True, exist_ok=True)
+    local.write_text('{"type":"Snapshot","url":"https://github.com/ArchiveBox/ArchiveBox"}\n')
+    other = _snapshot(crawl, "docs.archivebox.io")
+    other_name = (other.output_dir / "parse_dom_outlinks/urls.jsonl").relative_to(archive_storage().location)
+    (bucket / other_name).parent.mkdir(parents=True, exist_ok=True)
+    (bucket / other_name).write_text('{"type":"Snapshot","url":"https://archivebox.io/"}\n')
+    File.objects.bulk_create([File(snapshot=other, path=other_name.as_posix(), size=(bucket / other_name).stat().st_size)])
+    # One authorized selection and one manifest lookup for the whole batch.
+    with django_assert_num_queries(2):
+        records = {row["id"]: row for row in host.outlink_records(request, ids=[str(snapshot.pk), str(other.pk), str(private.pk)])}
+    assert records[str(snapshot.pk)]["paths"] == ["parse_html_urls/urls.jsonl"]
+    assert records[str(snapshot.pk)]["remote"] == [("https://docs.archivebox.io/", "parse_dom_outlinks")]
+    assert records[str(other.pk)]["paths"] == []
+    assert records[str(other.pk)]["remote"] == [("https://archivebox.io/", "parse_dom_outlinks")]
+    assert records[str(private.pk)]["remote"] == []
 
 
-def test_neighborhood_batches_exact_url_lookups(rf, admin_user, django_assert_num_queries):
+def test_collection_batches_exact_url_lookups(rf, admin_user, django_assert_num_queries):
     request = rf.get("/")
     request.user = admin_user
     urls = ["https://docs.python.org/", "https://docs.djangoproject.com/", "https://sqlite.org/"]
     with django_assert_num_queries(1):
-        assert host.snapshot_neighborhood_records(request, urls=urls) == []
+        assert host.collection_records(request, urls=urls) == {"records": [], "cursor": None}
     crawl = Crawl.objects.create(created_by=admin_user, urls="\n".join(urls))
-    for url in reversed(urls):
-        Snapshot.objects.create(crawl=crawl, url=url)
-    records = host.snapshot_neighborhood_records(request, urls=[*urls, *urls])
-    assert [record["url"] for record in records] == urls
+    captures = [Snapshot.objects.create(crawl=crawl, url=url) for url in reversed(urls)]
+    page = host.collection_records(request, urls=[*urls, *urls], limit=2)
+    last = host.collection_records(request, urls=urls, after=page["cursor"], limit=2)
+    assert page["cursor"] == str(captures[1].pk)
+    assert last["cursor"] is None
+    assert [r["url"] for r in page["records"] + last["records"]] == list(reversed(urls))

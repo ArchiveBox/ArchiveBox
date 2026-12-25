@@ -281,18 +281,35 @@ class ArchiveBoxHost:
         if not user or not user.is_active or not user.is_superuser:
             raise PermissionDenied
 
-    def outlink_records(self, request, *, after=None, limit=32):
-        """Keyset-page captures and their saved URL output paths."""
-        from concurrent.futures import ThreadPoolExecutor
+    def _collection_snapshots(self, request):
+        """Use the same authorized queryset for every batch of a list viewer."""
+        from urllib.parse import urlsplit
 
-        from archivebox.core.domain_grouping import domain_key_from_url, group_domain_key
+        from django.contrib.admin.options import IncorrectLookupParameters
+        from django.urls import reverse
+
+        from archivebox.core.admin_site import archivebox_admin
         from archivebox.core.models import Snapshot
+        from archivebox.search.views import snapshot_view_scope
 
         self._require_collection_admin(request)
-        limit = min(max(limit, 1), 32)
-        queryset = Snapshot.objects.all()
-        if after:
-            queryset = queryset.filter(pk__lt=UUID(after))
+        if "search_url" not in request.GET:
+            return Snapshot.objects.all()
+        url = request.GET["search_url"]
+        if urlsplit(url).path not in (reverse("admin:core_snapshot_changelist"), reverse("admin:grid")):
+            raise ValueError("Invalid snapshot list URL")
+        try:
+            scope = snapshot_view_scope(request, url, model_admin=archivebox_admin.get_model_admin(Snapshot), include_search=True)
+        except IncorrectLookupParameters as exc:
+            raise ValueError("Invalid snapshot filters") from exc
+        # Each reader has its own narrow projection and keyset order.
+        return scope.order_by().select_related(None).prefetch_related(None).defer(None)
+
+    def outlink_records(self, request, *, ids):
+        """Read the saved URL outputs for one bounded batch in the current selection."""
+        from concurrent.futures import ThreadPoolExecutor
+
+        queryset = self._collection_snapshots(request).filter(pk__in=[UUID(pk) for pk in ids[:32]])
         rows = list(
             queryset.select_related("crawl__created_by")
             .only(
@@ -305,26 +322,24 @@ class ArchiveBoxHost:
                 "crawl_id",
                 "crawl__created_by__username",
             )
-            .order_by("-pk")[: limit + 1],
+            .order_by(),
         )
         records = []
-        paths = set()
-        snapshots = rows[:limit]
         with ThreadPoolExecutor(max_workers=4) as executor:
-            files = list(executor.map(self._saved_url_outputs, (snapshot.storage_path_candidates() for snapshot in snapshots)))
-        for snapshot, (directory, saved_paths) in zip(snapshots, files, strict=True):
-            paths.update(saved_paths)
-            key = domain_key_from_url(snapshot.url)
+            files = list(executor.map(self._saved_url_outputs, (snapshot.storage_path_candidates() for snapshot in rows)))
+        local = {snapshot.pk: paths for snapshot, (_, paths) in zip(rows, files, strict=True)}
+        remote = self._remote_outlinks(rows, budget=2 << 20, file_limit=6, local=local)
+        for snapshot, (directory, saved_paths) in zip(rows, files, strict=True):
             records.append(
                 {
                     "id": str(snapshot.pk),
-                    "domain": group_domain_key(key)[0] if key else "",
                     "url": snapshot.url,
                     "output_dir": str(directory),
                     "paths": saved_paths,
+                    "remote": remote.get(snapshot.pk, []),
                 },
             )
-        return {"records": records, "paths": sorted(paths), "cursor": str(rows[limit - 1].pk) if len(rows) > limit else None}
+        return records
 
     @staticmethod
     def _saved_url_outputs(directories):
@@ -338,27 +353,102 @@ class ArchiveBoxHost:
             return directory, paths
         return directories[0], []
 
-    def collection_records(self, request, *, after=None, limit=512):
+    def collection_records(
+        self,
+        request,
+        *,
+        after=None,
+        limit=1024,
+        root=None,
+        urls=(),
+        domain=None,
+        url_plugins=(),
+        outputs=(),
+        indexed=False,
+        connected=False,
+    ):
         """Stream narrow snapshot metadata using the existing primary-key index."""
         from archivebox.core.domain_grouping import domain_key_from_url, group_domain_key
-        from archivebox.core.models import Snapshot
         from archivebox.core.list_results_util import favicon_results, snapshot_favicon_data
 
-        self._require_collection_admin(request)
+        scope = self._collection_snapshots(request)
         limit = min(max(limit, 1), 1024)
-        queryset = Snapshot.objects.all()
+        queryset = scope
+        if connected:
+            # A crawl can have millions of independent root captures. Only
+            # fetch endpoints of parent relationships inside this selection.
+            children = self._crawl_children(scope)
+            endpoints = children.values("pk").union(children.values("parent_snapshot_id"), all=True)
+            queryset = scope.filter(pk__in=endpoints)
+        elif domain is not None:
+            queryset = scope.filter_by_domain(domain) if domain else scope.filter(reversed_domain="")
+        elif indexed:
+            from archivebox.core.models import ArchiveResult
+
+            # Seek through the result index instead of opening every capture.
+            candidates = ArchiveResult.objects.filter(plugin__in=(*url_plugins, *outputs), status="succeeded").order_by()
+            queryset = scope.filter(pk__in=candidates.values("snapshot_id"))
+        elif root:
+            from django.db.models import Q
+
+            # Open the selected page immediately, even at the end of a large collection.
+            root_id = UUID(root)
+            parent = scope.filter(pk=root_id).values_list("parent_snapshot_id", flat=True).first()
+            queryset = scope.filter(Q(pk__in=[root_id, parent]) | Q(parent_snapshot_id=root_id))
+            queryset = queryset.annotate(is_root=Q(pk=root_id))
+        elif urls:
+            queryset = scope.filter(url__in=urls[:512])
         if after:
             queryset = queryset.filter(pk__gt=UUID(after))
         rows = list(
-            queryset.order_by("pk").values(
+            queryset.order_by(*(["-is_root", "pk"] if root else ["pk"])).values(
+                "title",
+                "created_at",
+                "bookmarked_at",
+                "status",
                 "id",
                 "url",
                 "output_size",
-                "parent_snapshot__url",
+                "parent_snapshot_id",
             )[: limit + 1],
         )
+        if not rows:
+            return {"records": [], "cursor": None}
+        # The cursor slices children, not their parents. Check parents
+        # against the full selection, including those on other pages.
+        parent_ids = {row["parent_snapshot_id"] for row in rows[:limit] if row["parent_snapshot_id"]}
+        if parent_ids and scope.query.where:
+            parent_ids = set(scope.filter(pk__in=parent_ids).values_list("pk", flat=True))
         icons = {}
-        for result in favicon_results().filter(snapshot_id__in=[row["id"] for row in rows[:limit]]):
+        ids = [row["id"] for row in rows[:limit]]
+        from django.db.models.functions import Substr
+        from archivebox.core.models import ArchiveResult
+        from archivebox.storage.models import File
+
+        # Limit artifact lookups to this keyset page. Avoid opening an archive
+        # directory per snapshot just to discover which ones have links.
+        with_links = set(
+            File.objects.filter(snapshot_id__in=ids, path__endswith="/urls.jsonl", size__gt=0).values_list("snapshot_id", flat=True),
+        )
+        # Some installations retain the hook result without a file manifest.
+        with_links.update(
+            ArchiveResult.objects.filter(snapshot_id__in=ids, status="succeeded", plugin__in=url_plugins).values_list(
+                "snapshot_id",
+                flat=True,
+            ),
+        )
+        # Only trusted plugin code selects the requested outputs. Keep the
+        # raw results server-side, including bounded stdout for older hooks.
+        results = ArchiveResult.objects.filter(snapshot_id__in=ids, status="succeeded", plugin__in=outputs)
+        metadata = {}
+        for pk, name, output, log in results.annotate(log=Substr("process__stdout", 1, 8192)).values_list(
+            "snapshot_id",
+            "plugin",
+            "output_json",
+            "log",
+        ):
+            metadata.setdefault(pk, {}).setdefault(name, []).append((output, log))
+        for result in favicon_results().filter(snapshot_id__in=ids):
             icons.setdefault(result.snapshot_id, []).append(result)
 
         def domain_and_scope(url):
@@ -368,134 +458,129 @@ class ArchiveBoxHost:
         records = []
         for row in rows[:limit]:
             icon = snapshot_favicon_data(row["id"], icons.get(row["id"], []), request=request)
-            domain, scope = domain_and_scope(row["url"])
+            domain, _ = domain_and_scope(row["url"])
+            parent_id = row["parent_snapshot_id"]
             records.append(
                 {
-                    "id": str(row["id"]),
-                    "domain": domain,
-                    "scope": scope,
+                    "id": row["id"],
                     "url": row["url"],
-                    "parent": domain_and_scope(row["parent_snapshot__url"])[0],
-                    "parent_url": row["parent_snapshot__url"],
+                    "domain": domain,
+                    "parent": parent_id if parent_id in parent_ids else None,
+                    "status": row["status"],
+                    "title": row["title"] or "",
                     "size": row["output_size"] or 0,
+                    "date": (row["bookmarked_at"] or row["created_at"]).date(),
+                    "has_urls": row["id"] in with_links,
+                    "outputs": metadata.get(row["id"], {}),
                     "favicon": icon["url"] if icon else "",
                 },
             )
         return {"records": records, "cursor": str(rows[limit - 1]["id"]) if len(rows) > limit else None}
 
-    def domain_records(self, request, *, cursor=None, limit=16):
-        """Page registered domains using the existing domain index and grouping."""
+    @staticmethod
+    def _crawl_children(scope):
+        from django.db.models import Exists, OuterRef
+
+        # Seek beyond the NULL prefix of the parent index. For a large folder
+        # with few edges, probe only those parents that actually occur instead
+        # of materializing every matching ID in an IN subquery.
+        children = scope.filter(parent_snapshot_id__gte=UUID(int=0)).order_by()
+        if scope.query.where:
+            children = children.filter(Exists(scope.filter(pk=OuterRef("parent_snapshot_id"))))
+        return children
+
+    def domain_records(self, request):
+        """Stream grouped counts and crawl relationships from the same selection."""
+        from functools import lru_cache
+        from django.db.models import Count
+        from archivebox.core.domain_grouping import group_domain_key
         from archivebox.core.models import Snapshot
 
-        self._require_collection_admin(request)
-        choices, cursor = Snapshot.objects.all().domain_choices_page("", min(max(limit, 1), 32), cursor)
-        return {
-            "nodes": [
-                {"id": name, "scope": scope, "count": Snapshot.objects.filter_by_domain(scope).count()}
-                for name, (scope, _key) in choices.items()
-            ],
-            "cursor": cursor,
-        }
+        scope = self._collection_snapshots(request).order_by()
+        if scope.query.distinct:
+            # A tag/search join may match more than one row per capture.
+            scope = Snapshot.objects.filter(pk__in=scope.values("pk")).order_by()
 
-    def domain_favicons(self, request, domains, *, preferred=None):
-        """Archived favicons from a bounded set of recent captures per domain."""
+        @lru_cache(maxsize=32768)
+        def domain(key):
+            return group_domain_key(key) if key else ("", "")
+
+        # Group the stored reversed-host index first. Public suffix expansion
+        # then runs once per host, rather than once per snapshot.
+        counts = scope.values("reversed_domain").annotate(n=Count("*")).values_list("reversed_domain", "n")
+        # Adjacent source URLs let consumers deduplicate recaptures in one
+        # pass. Neither iterator instantiates Snapshot objects.
+        pairs = (
+            self._crawl_children(scope)
+            .values_list("parent_snapshot__url", "parent_snapshot__reversed_domain", "reversed_domain")
+            .order_by("parent_snapshot__url")
+        )
+        return (
+            ((*domain(key), n) for key, n in counts.iterator()),
+            ((url, domain(a)[0], domain(b)[0]) for url, a, b in pairs.iterator() if a and b and a != b),
+        )
+
+    def domain_favicons(self, request, domains, *, preferred=None, fallbacks=False):
+        """Resolve several archived candidates for each visible domain."""
         from django.core.cache import cache
-        from archivebox.core.list_results_util import favicon_results, snapshot_favicon_data
+        from django.db.models import OuterRef, Subquery
+        from archivebox.core.list_results_util import favicon_results, snapshot_favicon_paths, snapshot_favicon_data
         from archivebox.core.models import Snapshot
+        from archivebox.core.routes_util import build_snapshot_url
+        from archivebox.plugins.discovery import get_plugin_default_output_path, get_snapshot_role_names
+        from archivebox.storage.models import File
 
         self._require_collection_admin(request)
+        # A join with a suffix predicate can make PostgreSQL scan the whole
+        # file table for a missing icon. Correlate by the indexed snapshot ID
+        # first, and stop once we have a few usable fallback captures.
+        results = favicon_results().filter(snapshot_id=OuterRef("pk")).order_by()
+        defaults = [path for name in get_snapshot_role_names("list_icon") if (path := get_plugin_default_output_path(name))]
         icons = {}
+        # A viewer with a specific capture can use its own icon first.
         preferred = {str(snapshot): domain for domain, snapshot in (preferred or {}).items() if domain in domains[:30]}
         if preferred:
             for result in favicon_results().filter(snapshot_id__in=list(preferred)).order_by("-pk"):
                 domain = preferred[str(result.snapshot_id)]
                 if domain not in icons and (icon := snapshot_favicon_data(result.snapshot_id, [result], request=request)):
-                    icons[domain] = icon["url"]
-        for domain in domains[:30]:
-            if domain in icons:
+                    icons[domain] = [icon["url"]]
+        for domain in dict.fromkeys(domains[:30]):
+            if domain in icons and not fallbacks:
                 continue
             if not domain or len(domain) > 253:
                 continue
-            key = f"domain-icon:{request.get_host()}:{domain}"
-            favicon = cache.get(key)
-            if favicon is None:
+            key = f"domain-favicons:{request.get_host()}:{domain}"
+            paths = cache.get(key)
+            if paths is None:
                 try:
                     scope = domain if ":" in domain or "[" in domain else f"*.{domain}"
-                    candidates = Snapshot.objects.filter_by_domain(scope).order_by("-pk").values("pk")[:16]
-                    result = favicon_results().filter(snapshot_id__in=candidates).order_by("-pk").first()
+                    snapshots = Snapshot.objects.filter_by_domain(scope).order_by()
                 except ValueError:
                     continue
-                icon = snapshot_favicon_data(result.snapshot_id, [result], request=request) if result else None
-                favicon = icon["url"] if icon else ""
-                cache.set(key, favicon, 300)
-            if favicon:
-                icons[domain] = favicon
-        return icons
-
-    def snapshot_records(self, request, *, domain, after=None, limit=16):
-        """A short keyset page of capture metadata and discovery relationships."""
-        from concurrent.futures import ThreadPoolExecutor
-
-        from archivebox.core.domain_grouping import domain_key_from_url, group_domain_key
-        from archivebox.core.models import Snapshot
-
-        self._require_collection_admin(request)
-        limit = min(max(limit, 1), 32)
-        queryset = Snapshot.objects.filter_by_domain(domain)
-        if after:
-            queryset = queryset.filter(pk__lt=UUID(after))
-        captures = list(
-            queryset.select_related("crawl__created_by", "parent_snapshot")
-            .only(
-                "id",
-                "url",
-                "fs_version",
-                "timestamp",
-                "bookmarked_at",
-                "created_at",
-                "crawl_id",
-                "crawl__created_by__username",
-                "parent_snapshot__url",
-                "title",
-                "status",
-                "output_size",
-                "downloaded_at",
-            )
-            .order_by("-pk")[: limit + 1],
-        )
-
-        def group(url):
-            key = domain_key_from_url(url)
-            return group_domain_key(key)[0] if key else ""
-
-        records = []
-        snapshots = captures[:limit]
-        with ThreadPoolExecutor(max_workers=4) as executor:
-            files = list(executor.map(self._saved_url_outputs, (snapshot.storage_path_candidates() for snapshot in snapshots)))
-        for snapshot, (directory, saved_paths) in zip(snapshots, files, strict=True):
-            # LIMIT is applied per source, including high-fanout crawl roots.
-            children = list(Snapshot.objects.filter(parent_snapshot_id=snapshot.pk).order_by().values_list("url", flat=True)[:32])
-            child_links = [(group(url), url) for url in children]
-            parent_url = snapshot.parent_snapshot.url if snapshot.parent_snapshot else None
-            records.append(
-                {
-                    "id": str(snapshot.pk),
-                    "url": snapshot.url,
-                    "domain": group(snapshot.url),
-                    "title": snapshot.title or "",
-                    "status": snapshot.status,
-                    "size": snapshot.output_size or 0,
-                    "created": snapshot.created_at.isoformat(),
-                    "downloaded": snapshot.downloaded_at.isoformat() if snapshot.downloaded_at else None,
-                    "output_dir": str(directory),
-                    "paths": saved_paths,
-                    "parent": group(parent_url) if parent_url else None,
-                    "parent_url": parent_url,
-                    "children": [domain for domain, _ in child_links],
-                    "child_links": child_links,
-                },
-            )
-        return {"records": records, "cursor": str(captures[limit - 1].pk) if len(captures) > limit else None}
+                paths = {}
+                # Bound the index probes for large domains with no saved output.
+                candidates = snapshots.values("pk")[:4096]
+                captures = Snapshot.objects.filter(pk__in=candidates).order_by()
+                saved = captures.alias(icon=Subquery(results.values("pk")[:1])).filter(icon__isnull=False)
+                for result in favicon_results().filter(snapshot_id__in=list(saved.values_list("pk", flat=True)[:3])):
+                    for path in snapshot_favicon_paths([result]):
+                        paths[result.snapshot_id, path] = None
+                # Imports and older captures can have an indexed file without a
+                # corresponding hook result. Never probe remote storage here.
+                for path in defaults:
+                    if len(paths) >= 3:
+                        break
+                    files = File.objects.filter(snapshot_id=OuterRef("pk"), size__gt=0, path__endswith=f"/{path}").order_by()
+                    indexed = captures.alias(icon=Subquery(files.values("pk")[:1])).filter(icon__isnull=False)
+                    for pk in indexed.values_list("pk", flat=True)[:3]:
+                        paths[pk, path] = None
+                if paths:
+                    paths = list(paths)[:3]
+                    cache.set(key, paths, 300)
+            if paths:
+                urls = (build_snapshot_url(str(pk), path, request=request) for pk, path in paths)
+                icons[domain] = list(dict.fromkeys([*icons.get(domain, []), *urls]))
+        return icons if fallbacks else {domain: urls[0] for domain, urls in icons.items()}
 
     def snapshot_relationships(self, request, *, snapshot_id, limit=2):
         """Read a small, permission-scoped set of recorded crawl relationships."""
@@ -555,138 +640,69 @@ class ArchiveBoxHost:
         sample = read_links(storage.location, directories, byte_limit=budget, file_limit=3)
         if sample["links"] or storage.remote is None:
             return sample["links"]
-        return self._remote_outlinks(snapshot, budget=budget, file_limit=3)
+        remote = self._remote_outlinks([snapshot], budget=budget, file_limit=3)
+        return sorted({url for url, _ in remote.get(snapshot.pk, [])})
 
     @staticmethod
-    def _remote_outlinks(snapshot, *, budget, file_limit):
-        """Read only saved URL outputs for an already authorized capture on a peer."""
+    def _remote_outlinks(snapshots, *, budget, file_limit, local=None):
+        """Read saved URL outputs for a batch of already authorized captures."""
+        from collections import defaultdict
+        from concurrent.futures import ThreadPoolExecutor
+
         from archivebox.plugins.url_outputs import parse_url_output
         from archivebox.storage.backends import archive_storage, valid_name
         from archivebox.storage.models import File
         from archivebox.storage.replay import RemoteFileReader
 
         storage = archive_storage()
-        if storage.remote is None:
-            return []
-        directories = [path.relative_to(storage.location) for path in snapshot.storage_path_candidates()]
-        links = set()
-        rows = File.objects.filter(snapshot=snapshot, path__endswith="/urls.jsonl", size__gt=0).order_by("path")
-        for path, size in rows.values_list("path", "size")[:file_limit]:
-            if not valid_name(path) or Path(path).parent.parent not in directories:
+        if storage.remote is None or not snapshots:
+            return {}
+        directories = {s.pk: {path.relative_to(storage.location) for path in s.storage_path_candidates()} for s in snapshots}
+        # A local restore can cover just one extractor. Check the manifest
+        # once for all selected IDs and fetch only the missing outputs.
+        rows = File.objects.filter(snapshot_id__in=directories, path__endswith="/urls.jsonl", size__gt=0).order_by("snapshot_id", "path")
+        remaining = dict.fromkeys(directories, budget)
+        jobs = []
+        taken = defaultdict(set)
+        for pk, path, size in rows.values_list("snapshot_id", "path", "size").iterator():
+            if not remaining[pk] or len(taken[pk]) >= file_limit or not valid_name(path):
                 continue
+            relative = Path(path)
+            if relative.parent.parent not in directories[pk]:
+                continue
+            method = relative.parent.name
+            if method in taken[pk] or (local and f"{method}/urls.jsonl" in local[pk]):
+                continue
+            taken[pk].add(method)
+            stop = min(size, remaining[pk])
+            remaining[pk] -= stop
+            jobs.append((pk, path, method, size, stop))
+
+        # Reserve the per-capture budget before submitting reads. The storage
+        # backend also limits concurrent range requests across all viewers.
+        def read(job):
+            pk, path, method, size, stop = job
             reader = RemoteFileReader(Path(storage.location) / path)
-            reader.stop = min(size, budget)
+            reader.stop = stop
             try:
                 reader.open()
                 data = b"".join(reader)
             except OSError:
-                continue
-            budget -= reader.stop
+                return pk, []
             if len(data) < size:
                 data = data[: data.rfind(b"\n") + 1]
+            links = set()
             for line in data.splitlines():
-                record = parse_url_output(line.decode("utf-8", errors="replace"), Path(path).parent.name)
+                record = parse_url_output(line.decode("utf-8", errors="replace"), method)
                 if record and record["url"].lower().startswith(("http://", "https://")):
-                    links.add(record["url"])
-            if not budget:
-                break
-        return sorted(links)
+                    links.add((record["url"], method))
+            return pk, sorted(links)
 
-    def snapshot_neighborhood_records(self, request, *, ids=(), urls=()):
-        """Resolve an admin's small set of exact capture IDs and link URLs."""
-        from functools import partial
-
-        from archivebox.core.models import Snapshot
-
-        self._require_collection_admin(request)
-        limit = 16
-        queryset = Snapshot.objects.select_related("crawl__created_by", "parent_snapshot").only(
-            "id",
-            "url",
-            "title",
-            "status",
-            "output_size",
-            "downloaded_at",
-            "created_at",
-            "bookmarked_at",
-            "fs_version",
-            "timestamp",
-            "crawl_id",
-            "crawl__created_by__username",
-            "parent_snapshot_id",
-            "parent_snapshot__url",
-        )
-        requested_ids = tuple(dict.fromkeys(UUID(str(pk)) for pk in ids[:limit]))
-        by_id = {snapshot.pk: snapshot for snapshot in queryset.filter(pk__in=requested_ids)}
-        captures = [by_id[pk] for pk in requested_ids if pk in by_id]
-        requested_urls = tuple(dict.fromkeys(urls[:limit]))
-        if requested_urls and len(captures) < limit:
-            from django.db.models import Subquery
-
-            # A wide fanout is mostly misses. Resolve one stream batch per
-            # round trip while retaining the newest capture for each exact URL.
-            latest = Snapshot.objects.order_by("-created_at", "-pk").values("pk")
-            ids_by_url = [Subquery(latest.filter(url=url)[:1]) for url in requested_urls]
-            matches = {snapshot.url: snapshot for snapshot in queryset.filter(pk__in=ids_by_url).order_by()}
-            captures.extend(matches[url] for url in requested_urls if url in matches and matches[url].pk not in by_id)
-            captures = captures[:limit]
-
-        records = []
-        for snapshot in captures:
-            directories = snapshot.storage_path_candidates()
-            parent = snapshot.parent_snapshot
-            parents = {str(parent.pk): parent.url} if parent else {}
-            if snapshot.url:
-                related_parents = (
-                    Snapshot.objects.filter(url=snapshot.url, parent_snapshot_id__isnull=False)
-                    .order_by("-pk")
-                    .values_list("parent_snapshot_id", "parent_snapshot__url")[:8]
-                )
-                for parent_id, parent_url in related_parents:
-                    parents.setdefault(str(parent_id), parent_url)
-                    if len(parents) >= 2:
-                        break
-            children = Snapshot.objects.filter(parent_snapshot_id=snapshot.pk).order_by().values_list("pk", "url")[:8]
-            records.append(
-                {
-                    "id": str(snapshot.pk),
-                    "url": snapshot.url,
-                    "title": snapshot.title or "",
-                    "status": snapshot.status,
-                    "size": snapshot.output_size or 0,
-                    "created": snapshot.created_at.isoformat(),
-                    "downloaded": snapshot.downloaded_at.isoformat() if snapshot.downloaded_at else None,
-                    "output_dir": str(directories[0]),
-                    "paths": [],
-                    "saved_url_outputs": partial(self._saved_url_outputs, directories),
-                    # Only expanded nodes need file reads. The last hop still gets
-                    # capture metadata without opening local or remote artifacts.
-                    "remote_outlinks": partial(self._remote_outlinks, snapshot, budget=256 * 1024, file_limit=6),
-                    "parent_id": str(parent.pk) if parent else None,
-                    "parent_url": parent.url if parent else None,
-                    "parents": [{"id": key, "url": value} for key, value in parents.items()],
-                    "children": [{"id": str(pk), "url": url} for pk, url in children],
-                },
-            )
-        return records
-
-    def resolve_snapshot_urls(self, request, urls):
-        """Resolve a bounded set of saved link targets without scanning captures."""
-        from archivebox.core.domain_grouping import domain_key_from_url, group_domain_key
-        from archivebox.core.models import Snapshot
-        from archivebox.misc.util import equivalent_urls
-
-        self._require_collection_admin(request)
-        candidates = {}
-        for url in urls[:256]:
-            for equivalent in equivalent_urls(url):
-                candidates[equivalent] = url
-        result = {}
-        for url in Snapshot.objects.filter(url__in=candidates).order_by().values_list("url", flat=True).distinct():
-            key = domain_key_from_url(url)
-            if key:
-                result[candidates[url]] = group_domain_key(key)[0]
-        return result
+        results = defaultdict(list)
+        with ThreadPoolExecutor(max_workers=4) as executor:
+            for pk, links in executor.map(read, jobs):
+                results[pk].extend(links)
+        return results
 
     def group_snapshot_urls(self, request, urls):
         """Map URLs to collection domain groups without reading snapshot rows."""
