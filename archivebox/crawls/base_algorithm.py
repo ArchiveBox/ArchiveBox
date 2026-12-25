@@ -11,7 +11,6 @@ class BaseAlgorithm(ABC):
     # can't accidentally inherit another algorithm's scheduling policy.
     waiting_for_host = 0
     initial: int
-    task_limit: int
     parallel: bool
     start_profile: Callable | None
     setup: Task | None
@@ -27,6 +26,9 @@ class BaseAlgorithm(ABC):
     @abstractmethod
     def active(self, tracked: int) -> int:
         """Count the snapshots contributing to the memory sample."""
+
+    @abstractmethod
+    def update_limits(self, config) -> None: ...
 
     @abstractmethod
     def capacity(self, tracked: int, window: int) -> tuple[int, int]:

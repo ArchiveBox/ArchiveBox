@@ -9,7 +9,6 @@ class AlgorithmURLsOneByOne(BaseAlgorithm):
     def __init__(self, plugins, depth: int, window: int, config, start_profile=None):
         # Start with one URL until the runner knows how much memory a snapshot uses.
         self.initial = 1
-        self.task_limit = window
         # Copy the profile and finish shared setup before starting any hooks on a URL.
         self.start_profile = None
         self.setup = None
@@ -25,6 +24,10 @@ class AlgorithmURLsOneByOne(BaseAlgorithm):
     def active(self, tracked):
         # Each URL keeps its slot through the last saved-file hook.
         return tracked
+
+    def update_limits(self, config):
+        # No plugin queues. The runner passes the live window to capacity().
+        pass
 
     def capacity(self, tracked, window):
         return tracked, window - tracked

@@ -439,7 +439,6 @@ class CrawlRunner:
         self.snapshot_tasks: dict[str, asyncio.Task[None]] = {}
         self._snapshot_events: dict[str, SnapshotEvent] = {}
         self._stopping_snapshot_ids = self.snapshot_service.stopping
-        self.snapshot_semaphore = asyncio.Semaphore(1)
         self.max_concurrent_snapshots = 1
         self._warmup_snapshot_id: str | None = None
         self._memory_baseline: int | None = None
@@ -1194,6 +1193,7 @@ class CrawlRunner:
         # still leave room in a larger, explicitly configured window.
         window = int(config["CRAWL_MAX_CONCURRENT_SNAPSHOTS"]) or self.max_concurrent_snapshots
         assert self.algorithm is not None
+        self.algorithm.update_limits(config)
         active, room = self.algorithm.capacity(len(active_snapshot_ids), window)
         if active_memory is not None and active < len(active_snapshot_ids):
             # Use the same per-URL average as the peak estimate. Once a tab
@@ -1430,7 +1430,6 @@ class CrawlRunner:
                 self.base_config,
                 start_profile,
             )
-            self.snapshot_semaphore = asyncio.Semaphore(self.algorithm.task_limit)
             stream_urls = self.algorithm.stream_urls
             self.process_service.stdout_filter = lambda line: stream_urls() or _stream_hook_stdout(line)
             # Standalone `run` has no supervisor starting services alongside
@@ -2033,7 +2032,9 @@ class CrawlRunner:
         from abxbus.event_bus import get_current_event
         from archivebox.core.models import Snapshot
 
-        async with self.snapshot_semaphore, _snapshot_db_context():
+        # Both explicit and projected batches reserve room via capacity().
+        # A second semaphore frozen at startup strands later increases.
+        async with _snapshot_db_context():
             parent_event = crawl_start_event or get_current_event()
             if not isinstance(parent_event, CrawlStartEvent):
                 raise RuntimeError("Snapshot events must be emitted from a CrawlStartEvent handler")

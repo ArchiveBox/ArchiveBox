@@ -191,3 +191,25 @@ def test_second_crawl_keeps_independent_claim_on_same_runner():
             os.environ["ARCHIVEBOX_MACHINE_ID"] = previous
         runner.process_type = existing_type
         runner.save(update_fields=["process_type"])
+
+
+@pytest.mark.django_db
+def test_refill_uses_edited_plugin_concurrency(crawl):
+    import asyncio
+    from archivebox.config.common import get_config
+    from archivebox.crawls.algorithm_urls_all_at_once import AlgorithmURLsAllAtOnce
+    from archivebox.plugins.discovery import get_plugin_catalog
+    from archivebox.workers.runner import CrawlRunner
+
+    crawl.config = {"CRAWL_MAX_CONCURRENT_SNAPSHOTS": 2}
+    crawl.save()
+    runner = CrawlRunner(crawl)
+    queues = AlgorithmURLsAllAtOnce(get_plugin_catalog().select(["chrome"]), depth=0, window=2, config=get_config(crawl=crawl))
+    runner.algorithm = queues
+    for limit in (4, 1, 3):
+        crawl.config = {**crawl.config, "CRAWL_MAX_CONCURRENT_SNAPSHOTS": limit}
+        crawl.save(update_fields=["config"])
+        config = get_config(crawl=Crawl.objects.get(pk=crawl.pk))
+        assert config.CRAWL_MAX_CONCURRENT_SNAPSHOTS == limit
+        asyncio.run(runner._snapshot_admission_capacity(config))
+        assert queues.slots["chrome"] == limit

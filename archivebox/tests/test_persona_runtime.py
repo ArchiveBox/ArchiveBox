@@ -901,3 +901,25 @@ def test_cli_capture_without_persona_never_uses_default_template(
         assert "cookie=; storage=null" in saved
         assert "template_secret=private" not in saved
     assert profile_bytes() == original_profile, "Capture modified the saved Default browser template"
+
+
+def test_cli_add_respects_stricter_visibility_without_editing_personas(initialized_archive):
+    import sqlite3
+    from contextlib import closing
+    from .conftest import run_archivebox_cmd
+
+    run_archivebox_cmd(["persona", "create", "--permissions=private", "Personal"], cwd=initialized_archive, check=True)
+    for persona, permission, url in (
+        ("Default", "unlisted", "https://docs.djangoproject.com/en/stable/"),
+        ("Personal", "public", "https://www.postgresql.org/docs/"),
+    ):
+        run_archivebox_cmd(
+            ["add", "--bg", "--persona", persona, url],
+            cwd=initialized_archive,
+            env={"PERMISSIONS": permission},
+            check=True,
+        )
+    with closing(sqlite3.connect(initialized_archive / "index.sqlite3")) as db:
+        assert db.execute(
+            "SELECT p.name, p.permissions, c.permissions FROM crawls_crawl c JOIN personas_persona p ON p.id=c.persona_id ORDER BY p.name",
+        ).fetchall() == [("Default", "public", "unlisted"), ("Personal", "private", "private")]

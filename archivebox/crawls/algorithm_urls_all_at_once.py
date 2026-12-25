@@ -29,18 +29,21 @@ class AlgorithmURLsAllAtOnce(BaseAlgorithm):
         # Resolve limits on the worker that claimed the crawl. Only a plugin
         # can say whether its own capacity follows the configured window.
         limits = {}
+        self.dynamic_limits = {}
+        self.configured = int(config["CRAWL_MAX_CONCURRENT_SNAPSHOTS"])
         for name, app in get_plugin_apps().items():
             if hasattr(app, "get_max_concurrent_snapshots"):
+                self.dynamic_limits[name] = app.get_max_concurrent_snapshots
                 limits[name] = app.get_max_concurrent_snapshots(config)
             elif hasattr(app, "MAX_CONCURRENT_SNAPSHOTS"):
                 limits[name] = app.MAX_CONCURRENT_SNAPSHOTS
         self.shared = {name for name in limits if len(catalog[name].filter_hooks("Snapshot")) > 1}
         selected = plugins.keys() & limits.keys()
         self.initial = max(1, sum(max((limits[n] for n in names), default=0) for names in (selected - self.shared, selected & self.shared)))
-        self.slots = {name: asyncio.BoundedSemaphore(limit) for name, limit in limits.items()}
+        self.slots = limits
+        self.in_use = dict.fromkeys(limits, 0)
         self.waiting: dict[str, dict[SnapshotService, asyncio.Event]] = {name: {} for name in limits}
         self.depth, self.full = depth, False
-        self.task_limit = 2 * (int(config["CRAWL_MAX_CONCURRENT_SNAPSHOTS"]) or window)
         self.start_profile = start_profile if config["CHROME_ISOLATION"] == "crawl" else None
         self.snapshot_service = partial(SnapshotService, queues=self)
         self.parallel = bool(selected & self.shared and selected - self.shared)
@@ -59,6 +62,17 @@ class AlgorithmURLsAllAtOnce(BaseAlgorithm):
         # Saved-file hooks still contribute to the runner's measured memory.
         # Only capacity() can discount them once their browser slot is free.
         return tracked - self.parked()
+
+    def update_limits(self, config):
+        configured = int(config["CRAWL_MAX_CONCURRENT_SNAPSHOTS"])
+        if self.configured == configured:
+            return
+        # A saved concurrency edit must reach the producers too. Keep each
+        # queue and its active owners intact, including while shrinking.
+        self.configured = configured
+        for name, resolve in self.dynamic_limits.items():
+            self.slots[name] = resolve(config)
+            self.wake(name)
 
     def capacity(self, tracked, window):
         # Allow at most one extra window of saved-file work. Parked URLs
@@ -115,7 +129,7 @@ class AlgorithmURLsAllAtOnce(BaseAlgorithm):
         # Independent results can arrive while a snapshot waits. Recompute
         # priority at dispatch and break ties in insertion order.
         waiting = self.waiting[name]
-        if waiting and not self.slots[name].locked():
+        if waiting and self.in_use[name] < self.slots[name]:
             # Restore FIFO priority halfway through the attempt budget so
             # a continuing stream of new URLs cannot starve saved pages.
             now = asyncio.get_running_loop().time()
@@ -143,8 +157,14 @@ class AlgorithmURLsAllAtOnce(BaseAlgorithm):
         ready = waiting[service] = asyncio.Event()
         self.wake(name)
         try:
-            await ready.wait()
-            await self.slots[name].acquire()
+            # A resize or cancellation can change who has a turn after
+            # wake(). Check and take the slot in the same event-loop turn.
+            while True:
+                await ready.wait()
+                if self.in_use[name] < self.slots[name]:
+                    break
+                ready.clear()
+            self.in_use[name] += 1
             service.held.add(name)
         finally:
             # A cancelled waiter must pass its turn to the next snapshot.
@@ -243,7 +263,7 @@ class SnapshotService(snapshot_service.SnapshotService):
             lock.release()
         if name in self.held:
             self.held.remove(name)
-            self.queues.slots[name].release()
+            self.queues.in_use[name] -= 1
             self.queues.wake(name)
             if name in self.queues.shared and not self.held & self.queues.shared:
                 self.queues.finishing.add(self.snapshot.id)

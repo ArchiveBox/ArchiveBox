@@ -99,7 +99,8 @@ def add(
     crawl_timeout = int(crawl_timeout or 0)
     snapshot_max_size = parse_filesize_to_bytes(snapshot_max_size)
     from archivebox.config.permissions import USER, HOSTNAME
-    from archivebox.config.common import get_config
+    from archivebox.config.common import _environment_config, get_config
+    from archivebox.core.permissions import PERMISSIONS_PRIVATE, normalize_permissions, permits_snapshot_link
 
     config_overrides = dict(config or {})
     runtime_config = get_config()
@@ -167,11 +168,19 @@ def add(
     plugins = plugins or ""
     persona_obj = Persona.get_or_create_named(persona_name)
     effective_persona_config = get_config(persona=persona_obj)
+    # A saved public persona can predate a stricter Compose default. Freeze
+    # the narrower audience on new adds without exposing a private persona
+    # when the submitting node has a more permissive default.
+    permissions = str(effective_persona_config.PERMISSIONS)
+    if default := _environment_config().get("PERMISSIONS"):
+        visibility = normalize_permissions(default)
+        if not permits_snapshot_link(permissions, visibility):
+            permissions = visibility
 
     crawl_config = {
         # Both visibility and expiration are assigned when add creates the
         # crawl, before a worker (possibly on another machine) can claim it.
-        "PERMISSIONS": str(effective_persona_config.PERMISSIONS),
+        "PERMISSIONS": permissions,
         "DELETE_AFTER": effective_persona_config.DELETE_AFTER,
         **({"INDEX_ONLY": True} if index_only else {}),
         **({"PLUGINS": plugins} if plugins else {}),
@@ -194,7 +203,6 @@ def add(
 
     # A single URL is also the crawl's public-facing source. Resolve it before
     # taking the queue lock. Mixed imports are classified per Snapshot below.
-    from archivebox.core.permissions import PERMISSIONS_PRIVATE
     from archivebox.misc.util import is_public_target
 
     if crawl_config["PERMISSIONS"] != PERMISSIONS_PRIVATE and source_text.startswith(("https://", "http://")) and "\n" not in source_text:
