@@ -258,10 +258,10 @@
       }
       .preview-head::before { content: "/"; color: var(--muted); }
       #filename { max-width: 60ch; font-weight: 500; margin-right: auto; }
-      body:has(#preview[hidden]) .toolbar :is(.preview-head, #fullscreen, #download, #close),
       /* Alternate formats often differ only at the end of the filename. */
       body[data-layout=split] .directory-entry:not(.folder) .entry-name { direction: rtl; text-align: left; }
-      body[data-layout=split] .directory-entry:not(.folder) .entry-name::before { content: "\200E"; }
+      body[data-layout=split] .directory-entry:not(.folder) .entry-name::before { content: "\200E" / ""; }
+      body:has(#preview[hidden]) .toolbar :is(.preview-head, #fullscreen, #download, #close),
       body[data-layout=preview] :is(.listing, #search) { display: none; }
       body[data-layout=preview] #preview { width: 100%; border: 0; }
       #content iframe { background: white; }
