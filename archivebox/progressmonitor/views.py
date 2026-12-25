@@ -22,7 +22,14 @@ from django.urls import reverse
 from django.utils import timezone
 
 from archivebox.core.permissions import can_view_snapshot, is_admin_user
-from archivebox.core.routes_util import build_snapshot_detail_url, build_snapshot_url, domain_favicon_url, get_admin_host, get_api_base_url, host_matches
+from archivebox.core.routes_util import (
+    build_snapshot_detail_url,
+    build_snapshot_url,
+    domain_favicon_url,
+    get_admin_host,
+    get_api_base_url,
+    host_matches,
+)
 from archivebox.misc.logging_util import printable_filesize
 from archivebox.plugins.discovery import (
     discover_plugin_configs,

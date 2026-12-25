@@ -482,10 +482,7 @@ class TagAdmin(BaseModelAdmin):
 
     @admin.display(description="Snapshots")
     def snapshots(self, tag: Tag):
-        snapshots = (
-            tag._visible_snapshots.select_related("crawl__created_by")
-            .order_by("-downloaded_at", "-created_at", "-pk")[:10]
-        )
+        snapshots = tag._visible_snapshots.select_related("crawl__created_by").order_by("-downloaded_at", "-created_at", "-pk")[:10]
         if not snapshots:
             return mark_safe(
                 f'<p style="margin:0;color:#64748b;">No snapshots use this tag yet. '
