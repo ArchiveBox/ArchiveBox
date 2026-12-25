@@ -30,8 +30,7 @@
               <td style="padding-left:9px;color:#862447;font-size:19px;font-weight:bold;letter-spacing:-.5px">ArchiveBox</td>
             </tr>
           </table>
-          <p style="margin:24px 0 5px;font-size:17px;line-height:24px;color:#24344e;font-weight:600">{{ subject }}</p>
-          <p style="margin:0 0 22px;font-size:15px;line-height:22px;color:#506078">{{ intro }}</p>
+          <p style="margin:24px 0 12px;font-size:17px;line-height:24px;color:#24344e;font-weight:600">{{ subject }}</p>
           <div style="margin-bottom:14px"><h1 class="name" style="display:inline;margin:0;font-size:26px;line-height:34px;letter-spacing:-.5px">{{ title|truncatechars:160 }}</h1>{% if count %} <span style="display:inline-block;vertical-align:middle;margin:0 0 3px 5px;padding:3px 10px;border-radius:14px;background:#f1f3f7;color:#53637b;font-size:13px;line-height:19px;font-weight:500;letter-spacing:0">{{ count }}</span>{% endif %}</div>
           {% for item in items %}
             {% if snapshot and item.thumbnail %}

@@ -143,7 +143,6 @@ def share_message(request, record, email, url):
                     break
         items.append(item)
     title = items[0]["title"] if single else record.name
-    intro = "A snapshot is a saved copy of a web page. ArchiveBox lets you read it even if the original page changes or disappears."
     if private:
         access = f"To open this private {kind}, sign in or create a guest account with"
     elif record.permissions == "unlisted":
@@ -151,7 +150,7 @@ def share_message(request, record, email, url):
     else:
         access = "This saved page is public." if single else "Open this public folder to browse the saved pages."
     footer = "If you weren’t expecting this email, you can ignore it."
-    lines = [f"{subject} on ArchiveBox.", intro, ""]
+    lines = [f"{subject} on ArchiveBox.", ""]
     if not single:
         lines.extend([title, count, ""])
     for item in items:
@@ -161,7 +160,6 @@ def share_message(request, record, email, url):
     lines.extend([f"{access} {email}." if private else access, "", footer, "", action, url])
     context = {
         "subject": subject,
-        "intro": intro,
         "title": title,
         "items": items,
         "count": count,

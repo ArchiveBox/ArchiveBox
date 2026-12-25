@@ -263,7 +263,7 @@ def send(email):
     assert paper.title in content.text_content() and paper.title in delivered['Text']
     assert content.xpath('//a/@href') == [link]
     for body in (content.text_content(), delivered['Text']):
-        assert 'a saved copy of a web page' in body
+        assert 'a saved copy of a web page' not in body
         if result.json()['invitation']:
             assert 'create a guest account' in body and email in body
         else:
