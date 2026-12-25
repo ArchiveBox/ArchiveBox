@@ -1,0 +1,19 @@
+archivebox/tests/test_snapshot_list_tag_layout.py
+  s_be34816444db23::t_647e204613b3e0 377-378
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "d67b164db2ffbbc041cc557b56b9eee3fbc20a82",
+  "prompts": {},
+  "sessions": {
+    "s_be34816444db23": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ac2c-861d-72c3-b000-73bfa711f6bb",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
