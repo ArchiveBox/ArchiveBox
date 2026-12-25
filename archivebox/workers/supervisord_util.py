@@ -1567,9 +1567,20 @@ def tail_multiple_worker_logs(log_files: list[str], follow=True, proc=None, keep
             raise_if_shutdown_requested()
             now = time.monotonic()
             if keep_running is not None and now >= next_ownership_check:
-                if not keep_running():
-                    logger.info("[newer ArchiveBox process is now running the orchestrator and server]")
-                    return "transferred"
+                try:
+                    if not keep_running():
+                        logger.info("[newer ArchiveBox process is now running the orchestrator and server]")
+                        return "transferred"
+                except DatabaseError as error:
+                    from django.db import connection
+                    from archivebox.core.recovery_util import is_postgres_disconnect
+
+                    # Losing a session during failover is not a takeover.
+                    # Keep existing workers alive and let the next ownership
+                    # poll connect to the new primary before deciding.
+                    if not is_postgres_disconnect(error):
+                        raise
+                    connection.close()
                 next_ownership_check = time.monotonic() + 1.0
 
             # Check if the monitored process has exited

@@ -1208,6 +1208,38 @@ assert crawl.resume()
     assert snapshot_states() == [("sealed",)] * 5
 
 
+def test_postgres_server_keeps_serving_after_disconnect(pg_server, tmp_path, free_tcp_port_factory):
+    import time
+    from .conftest import get_http_response, start_archivebox_server, stop_archivebox_process
+
+    dbname = unique_dbname()
+    env = pg_cli_env(pg_server, dbname, live=True, wget=True, ARCHIVEDOTORG_ENABLED="False")
+    run_archivebox_cmd(["init", "--quick"], cwd=tmp_path, env=env, check=True)
+    port = free_tcp_port_factory()
+    server = start_archivebox_server(tmp_path, port=port, env=env, log_name="foreground.log")
+    try:
+        dropped = pg_query(
+            pg_server,
+            dbname,
+            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid()",
+        )
+        assert dropped and all(row[0] for row in dropped)
+        # Cross multiple ownership polls. Losing the parent's session must
+        # not stop HTTP or the queue worker it already started.
+        for _ in range(3):
+            time.sleep(1)
+            assert server.poll() is None, server.log_path.read_text()
+            assert get_http_response(port, host=f"127.0.0.1:{port}", path="/health/").status_code == 200
+        run_archivebox_cmd(["add", "--bg", "--plugins=wget", "https://www.postgresql.org/about/"], cwd=tmp_path, env=env, check=True)
+        deadline = time.monotonic() + 90
+        while pg_query(pg_server, dbname, "SELECT status FROM core_snapshot") != [("sealed",)]:
+            assert server.poll() is None and time.monotonic() < deadline, server.log_path.read_text()
+            time.sleep(0.2)
+        assert pg_query(pg_server, dbname, "SELECT status FROM core_archiveresult WHERE plugin='wget'") == [("succeeded",)]
+    finally:
+        stop_archivebox_process(server)
+
+
 def test_postgres_crawl_id_reconnects_after_disconnect(pg_server, tmp_path):
     import time
 
