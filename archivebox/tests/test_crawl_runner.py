@@ -52,7 +52,8 @@ def test_runner_relearns_capture_cost_while_slots_refill(crawl, replacement_mb, 
         child = children[name]
         assert child.stdin is not None
         child.stdin.close()
-        assert await asyncio.wait_for(runner.snapshot_tasks.pop(name), 10) == 0
+        await asyncio.wait_for(runner.snapshot_tasks.pop(name), 10)
+        assert child.returncode == 0
         del children[name]
         algorithm.finishing.discard(name)
         runner._finish_warmup_snapshot(name)
