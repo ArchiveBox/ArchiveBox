@@ -457,7 +457,7 @@ class TestRecoverOrchestratorState:
             status=Crawl.StatusChoices.STARTED,
             retry_at=timezone.now(),
         )
-        sealed_child = Snapshot.objects.create(
+        unattempted_child = Snapshot.objects.create(
             url="https://example.com/sealed",
             crawl=sealed_crawl,
             status=Snapshot.StatusChoices.PAUSED,
@@ -473,22 +473,26 @@ class TestRecoverOrchestratorState:
 
         paused_child.refresh_from_db()
         paused_result.refresh_from_db()
-        sealed_child.refresh_from_db()
+        unattempted_child.refresh_from_db()
         sealed_started_child.refresh_from_db()
         assert paused_child.status == Snapshot.StatusChoices.PAUSED
         assert paused_child.retry_at == RETRY_AT_MAX
         assert paused_result.status == ArchiveResult.StatusChoices.QUEUED
-        assert sealed_child.status == Snapshot.StatusChoices.PAUSED
-        assert sealed_child.retry_at is not None
-        assert sealed_child.retry_at <= timezone.now()
+        assert unattempted_child.status == Snapshot.StatusChoices.PAUSED
+        assert unattempted_child.retry_at is not None
+        assert unattempted_child.retry_at <= timezone.now()
         assert sealed_started_child.status == Snapshot.StatusChoices.STARTED
         assert sealed_started_child.retry_at is not None
         assert sealed_started_child.retry_at <= timezone.now()
 
-        assert run_due_snapshot(sealed_child, lock_seconds=60) is True
-        sealed_child.refresh_from_db()
-        assert sealed_child.status == Snapshot.StatusChoices.SEALED
-        assert sealed_child.retry_at is None
+        assert run_due_snapshot(unattempted_child, lock_seconds=60) is True
+        unattempted_child.refresh_from_db()
+        # Cancelling wakes every open child for reconciliation. A URL that
+        # never ran must stay paused so it can be resumed later.
+        assert unattempted_child.status == Snapshot.StatusChoices.PAUSED
+        assert unattempted_child.retry_at == RETRY_AT_MAX
+        assert unattempted_child.downloaded_at is None
+        assert not unattempted_child.archiveresult_set.exists()
 
         assert run_due_snapshot(sealed_started_child, lock_seconds=60) is True
         sealed_started_child.refresh_from_db()
