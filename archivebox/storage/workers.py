@@ -1056,6 +1056,7 @@ def remove_uploaded(path, info, digest):
 
 
 def trim_snapshot(storage, pk, checkpoint, excess, cutoff, *, native_paths=None):
+    from django.db import connections
     from django.db.models import Exists
 
     from archivebox.core.models import Snapshot
@@ -1088,6 +1089,14 @@ def trim_snapshot(storage, pk, checkpoint, excess, cutoff, *, native_paths=None)
         # Checkpoints use native filenames. A truncated wget character would
         # otherwise prevent the database driver from encoding the entire query.
         outputs = outputs.filter(path__in=[storage_name(prefix + name) for name in completed])
+    # A single page can have thousands of responses. Compile the ownership
+    # and lease checks once, but execute them afresh for every removal so a
+    # takeover or catalog change takes effect even halfway through this loop.
+    eligible = catalog.filter(Exists(rows), archiveresult__snapshot=snapshot).order_by().values("pk")
+    db = connections[eligible.db]
+    table = db.ops.quote_name(File._meta.db_table)
+    sql, params = eligible.query.get_compiler(using=eligible.db).as_sql()
+    sql += f' AND {table}."id" = %s AND {table}."path" = %s AND {table}."size" = %s'
     freed = 0
     # Within the oldest capture, reclaim the largest files first. A single
     # PDF can satisfy the excess without touching thousands of small assets.
@@ -1122,7 +1131,10 @@ def trim_snapshot(storage, pk, checkpoint, excess, cutoff, *, native_paths=None)
         # Check both conditions in the same database snapshot. A separate
         # query per condition doubles network round trips to a remote index
         # and leaves a window for a rerun between the two checks.
-        if not catalog.filter(Exists(rows), archiveresult__snapshot=snapshot, pk=file_id, path=name, size=size).exists():
+        with db.cursor() as cursor:
+            cursor.execute(sql, (*params, File._meta.pk.get_db_prep_value(file_id, db), name, size))
+            current = cursor.fetchone()
+        if current is None:
             if not rows.exists():
                 break
             continue
