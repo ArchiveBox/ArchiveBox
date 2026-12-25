@@ -1156,6 +1156,7 @@ body.model-crawl.change-list #result_list td.field-short_id a {
     line-height: 1;
 }
 
+[data-change-share] .snapshot-permissions-icon,
 .model-snapshot .snapshot-permissions-icon {
     font-size: 18px;
     color: #94a3b8;
@@ -4838,7 +4839,8 @@ body.model-tag.change-list #content #changelist #toolbar .changelist-toolbar-row
 
     &, .abx-share-body, select, input { box-sizing: border-box; }
     &[inert] { filter: brightness(.95); translate: -5px 0; }
-    &[data-placement] { overflow: visible; max-height: none; padding: 0; }
+    &:has(> .abx-share-body) { padding: 0; }
+    &[data-placement] { overflow: visible; max-height: none; }
     .abx-share-body { display: block; max-height: var(--share-height); overflow: auto; padding: 8px; border-radius: inherit; }
     &[data-placement]::before {
         content: "";

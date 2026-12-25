@@ -55,12 +55,24 @@ def test_crawl_config_links_and_save(admin_user, crawl, live_server, browser_run
         expect(count).to_be_focused()
         expect(count).to_have_value("120")
         count.fill("150")
+        expect(page.locator("select[data-config-key=PERMISSIONS]")).to_have_count(0)
+        page.get_by_role("button", name="Share", exact=True).click()
+        share = page.get_by_role("dialog", name="Share: Crawl example.com")
+        expect(share.locator(".snapshot-owner")).to_contain_text(admin_user.username)
+        expect(share.get_by_role("link", name="Edit individual snapshot permissions")).to_have_attribute(
+            "href",
+            reverse("admin:core_snapshot_changelist", query={"crawl": crawl.pk}),
+        )
+        with page.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/set-permissions/")) as changed:
+            share.get_by_role("menuitemradio", name="Unlisted").click()
+        assert changed.value.json()["permissions"] == "unlisted"
+        page.keyboard.press("Escape")
         with page.expect_response(lambda response: response.request.method == "POST" and response.url == url) as saved:
             page.locator(".ab-settings-save-footer [name=_continue]").click()
         assert saved.value.status == 302
         browser.close()
     crawl.refresh_from_db()
-    assert crawl.config == {**original, "SNAPSHOT_MAX_SIZE": 75000000, "CRAWL_MAX_URLS": 150}
+    assert crawl.config == {**original, "SNAPSHOT_MAX_SIZE": 75000000, "CRAWL_MAX_URLS": 150, "PERMISSIONS": "unlisted"}
 
 
 def test_crawl_admin_change_diagram(admin_client, admin_user, crawl, snapshot):

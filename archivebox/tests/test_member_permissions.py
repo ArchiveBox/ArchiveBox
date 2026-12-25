@@ -403,7 +403,9 @@ def test_folder_sharing_inherits_and_revokes(member, library, admin_user, admin_
     assert row.xpath(".//option[@selected]/@value") == ["write"]
     assert row.xpath(".//button/@title") == [f"Inherited from {root.name}"]
     assert row.xpath(".//button/@data-permissions-url") == [endpoint]
-    form = library.get(url).context["adminform"].form
+    page = library.get(url)
+    assert b"data-change-share=" not in page.content
+    form = page.context["adminform"].form
     assert "title" in form.fields
     assert {"permissions_config", "config", "crawl", "folder"}.isdisjoint(form.fields)
     response = library.post(

@@ -473,6 +473,7 @@ class CrawlAdminForm(PluginConfigFormMixin, forms.ModelForm):
             for key, prop in core["properties"].items()
             if ArchiveBoxConfig.scope_for_key(key) in (self.settings_scopes or ())
             and key not in {"URL_ALLOWLIST", "URL_DENYLIST", "ONLY_NEW"}
+            and (key != "PERMISSIONS" or self.instance._state.adding)
         }
         return schemas
 

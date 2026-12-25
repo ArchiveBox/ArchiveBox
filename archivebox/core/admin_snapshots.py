@@ -89,7 +89,6 @@ from archivebox.core.admin_permissions import PermissionsAdminMixin
 from archivebox.core.permissions import (
     PERMISSIONS_CHOICES,
     PERMISSIONS_META,
-    get_snapshot_permissions,
     normalize_permissions,
 )
 from archivebox.core.widgets import FolderPicker, TagEditorWidget, InlineTagEditorWidget
@@ -736,6 +735,9 @@ class SnapshotAdminForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        # The last raw setting can disappear when Share owns PERMISSIONS.
+        if "config" in self.fields:
+            self.fields["config"].required = False
         if "folder" in self.fields:
             cast(ModelChoiceField, self.fields["folder"]).empty_label = "No folder"
         # A UUID is assigned before insert. Django also builds an unsaved
@@ -744,12 +746,9 @@ class SnapshotAdminForm(forms.ModelForm):
             self.initial["tags_editor"] = ",".join(
                 sorted(tag.name for tag in self.instance.tags.all()),
             )
-            # This declared field survives Django's model-field exclusions.
-            # Only an owner can change publication or its backing configuration.
-            if "config" not in self.fields:
-                self.fields.pop("permissions_config", None)
-            else:
-                self.initial["permissions_config"] = get_snapshot_permissions(self.instance)
+            # Share saves separately. A declared form field survives Django's
+            # model-field exclusions and would replay a stale value on Save.
+            self.fields.pop("permissions_config", None)
 
     def clean_crawl(self):
         crawl = self.cleaned_data["crawl"]
@@ -761,10 +760,8 @@ class SnapshotAdminForm(forms.ModelForm):
 
     def save(self, commit=True):
         instance = super().save(commit=False)
-        permissions = self.cleaned_data.get("permissions_config", get_snapshot_permissions(instance))
-        config = dict(instance.config or {})
-        config["PERMISSIONS"] = permissions
-        instance.config = config
+        if "permissions_config" in self.cleaned_data:
+            instance.config = {**(instance.config or {}), "PERMISSIONS": self.cleaned_data["permissions_config"]}
 
         # Handle tags_editor field
         if commit:
@@ -839,9 +836,11 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
         # the separate linked badges and the stored visibility field.
         editable = obj is None or self.has_change_permission(request, obj)
         tags = "tags_editor" if editable else "tags_badges"
-        permissions = "permissions_config" if editable and "permissions" not in self.get_readonly_fields(request, obj) else "permissions"
+        folder = ("folder", "permissions_config") if obj is None else "folder"
+        if obj is not None and (not editable or "permissions" in self.get_readonly_fields(request, obj)):
+            folder = ("folder", "permissions")
         sections: list[tuple[str | None, "_FieldOpts"]] = [
-            ("Snapshot", {"fields": ("title", "url", tags, ("folder", permissions))}),
+            ("Snapshot", {"fields": ("title", "url", tags, folder)}),
         ]
         if obj:
             sections.append(("Files", {"fields": ("snapshot_summary", "admin_actions")}))

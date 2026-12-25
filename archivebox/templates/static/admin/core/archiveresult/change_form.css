@@ -6,13 +6,14 @@ body.model-archiveresult.change-form #content .archivebox-toolbar:has(.result-so
     .ab-toolbar-title {
         grid-area: 1 / 1 / 3 / 2;
         display: grid;
-        grid-template-columns: auto minmax(0, 1fr);
+        grid-template-columns: auto minmax(0, 1fr) auto;
         gap: 5px 12px;
         padding-right: 14px;
     }
     .ab-toolbar-title h1 { border-left: 1px solid #ccd6e1; padding-left: 12px; }
+    .ab-toolbar-title [data-change-share] { grid-area: 1 / 3 / 3 / 4; padding-inline: 10px; }
     .result-source {
-        grid-column: 1 / -1;
+        grid-column: 1 / 3;
         overflow: hidden;
         text-overflow: ellipsis;
         color: #54708a;

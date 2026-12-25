@@ -305,7 +305,16 @@ assert Client().get(path, follow=True).status_code == 200
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize(
     "model,scenario",
-    [("snapshot", "signup"), ("snapshot", "login"), ("folder", "signup"), ("folder", "login"), ("folder", "revoke"), ("folder", "preview")],
+    [
+        ("snapshot", "signup"),
+        ("snapshot", "login"),
+        ("snapshot", "change"),
+        ("folder", "signup"),
+        ("folder", "login"),
+        ("folder", "revoke"),
+        ("folder", "preview"),
+        ("folder", "change"),
+    ],
 )
 @pytest.mark.parametrize("mode", ["auto", "safe-onedomain-nojsreplay"])
 def test_private_email_invitation(live_server, browser_runtime, admin_user, settings, mailpit, model, scenario, mode):
@@ -365,7 +374,10 @@ def test_private_email_invitation(live_server, browser_runtime, admin_user, sett
         page.on("request", lambda request: requests_seen.append(request.url))
 
         def open_share():
-            if folder and scenario != "revoke":
+            if scenario == "change":
+                page.goto(f"/admin/core/{model}/{record.pk}/change/")
+                page.get_by_role("button", name="Share", exact=True).click()
+            elif folder and scenario != "revoke":
                 page.set_viewport_size({"width": 1280, "height": 900})
                 page.goto("/admin/core/snapshot/")
                 sidebar = page.locator("#folder-sidebar")
@@ -442,7 +454,7 @@ def test_private_email_invitation(live_server, browser_runtime, admin_user, sett
             expect(revoke).to_have_count(0)
             assert require(visitor.reload()).status == 404
         else:
-            if scenario in ("signup", "preview"):
+            if scenario in ("signup", "preview", "change"):
                 visitor.locator('[name="username"]').fill("leah")
                 visitor.locator('[name="password1"]').fill(guest_password)
                 visitor.locator('[name="password2"]').fill(guest_password)

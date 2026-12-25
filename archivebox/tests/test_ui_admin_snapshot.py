@@ -784,7 +784,6 @@ def test_snapshot_admin_attributes_new_tags_to_authenticated_user(client, snapsh
             "url": snapshot.url,
             "title": snapshot.title or "",
             "tags_editor": "admin-created-tag",
-            "permissions_config": "private",
             "status": snapshot.status,
             "retry_at": "",
             "bookmarked_at_0": snapshot.bookmarked_at.date().isoformat(),
@@ -2374,7 +2373,21 @@ def test_snapshot_change_form_saves_new_folder_on_mobile(configured_snapshot_adm
         page.keyboard.press("Escape")
         expect(menu).to_be_hidden()
         page.locator("#id_title").fill("Development notes")
-        page.locator("#id_permissions_config").select_option("private")
+        expect(page.locator("#id_permissions_config")).to_have_count(0)
+        page.get_by_role("button", name="Share", exact=True).click()
+        share = page.get_by_role("dialog", name="Share")
+        expect(share).to_contain_text(snapshot.title or snapshot.url)
+        expect(share.get_by_label("Owner", exact=True)).to_be_visible()
+        bounds = share.bounding_box()
+        assert bounds and 0 <= bounds["x"] < bounds["x"] + bounds["width"] <= 390
+        unlisted = share.get_by_role("menuitemradio", name="Unlisted")
+        unlisted.click()
+        expect(unlisted).to_be_checked()
+        expect(share.get_by_label("Share URL")).to_be_visible()
+        with page.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/set-permissions/")) as changed:
+            share.get_by_role("menuitemradio", name="Private").click()
+        assert changed.value.json()["permissions"] == "private"
+        expect(share).to_have_count(0)
         page.locator('button[name="_continue"]').click()
         expect(page.locator(".messagelist")).to_contain_text("changed successfully")
         browser.close()
@@ -3182,3 +3195,87 @@ def test_mobile_view_only_staff_keep_filters(configured_snapshot_admin, browser_
         expect(page.locator("#changelist-filter")).to_be_visible()
         expect(page.locator(".snapshot-mobile-mode")).to_be_visible()
         browser.close()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_change_form_sharing(configured_snapshot_admin, browser_runtime, admin_user, crawl, snapshot):
+    from playwright.sync_api import expect, sync_playwright
+    from archivebox.core.models import ArchiveResult, Folder, Tag
+    from archivebox.crawls.models import CrawlSchedule
+    from archivebox.personas.models import Persona
+
+    origin = configured_snapshot_admin.url
+    reader = type(admin_user).objects.create_user(username="iris", is_staff=True)
+    type(admin_user).objects.create_user(username="maya", is_staff=True)
+    folder = Folder.objects.create(name="Research", created_by=admin_user)
+    folder.shared_with.add(reader)
+    smart = Folder.objects.create(
+        name="Public records",
+        created_by=admin_user,
+        rules={"field": "url", "lookup": "icontains", "value": "archives.gov"},
+    )
+    snapshot.folder = folder
+    snapshot.save(update_fields=["folder"])
+    result = ArchiveResult.objects.create(snapshot=snapshot, plugin="title")
+    tag = Tag.objects.create(name="research", created_by=admin_user)
+    snapshot.tags.add(tag)
+    schedule = CrawlSchedule.objects.create(template=crawl, schedule="@daily", created_by=admin_user)
+    persona = Persona.objects.create(name="Research", created_by=admin_user, config={"PERMISSIONS": "private"})
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
+        page = browser.new_page()
+        page.goto(f"{origin}/admin/login/")
+        page.locator("#id_username").fill(admin_user.username)
+        page.locator("#id_password").fill("testpassword")
+        page.locator('input[type="submit"]').click()
+
+        def open_share(record):
+            route = f"admin:{record._meta.app_label}_{record._meta.model_name}_change"
+            page.goto(origin + reverse(route, args=[record.pk]))
+            expect(page.locator("select[name=permissions], #id_permissions_config")).to_have_count(0)
+            page.locator(".archivebox-toolbar [data-change-share]").click()
+            dialog = page.get_by_role("dialog", name="Share")
+            expect(dialog).to_be_visible()
+            return dialog
+
+        dialog = open_share(result)
+        expect(dialog.locator(".abx-share-heading")).to_have_text(f"Share: {snapshot.url}")
+        dialog.get_by_role("button", name="Inherited from Research").click()
+        parent = page.get_by_role("dialog", name="Share: Folder Research")
+        parent.get_by_label("Access for iris").select_option(label="Editor")
+        expect(parent.locator("option[selected]", has_text="Editor")).to_have_count(1)
+        parent.get_by_role("button", name="Close").click()
+        expect(dialog.get_by_label("Access for iris")).to_have_value("write")
+        page.keyboard.press("Escape")
+
+        for record, label in [(folder, "Folder Research"), (smart, "Smart Folder Public records")]:
+            dialog = open_share(record)
+            expect(dialog.locator(".abx-share-heading")).to_have_text(f"Share: {label}")
+            expect(dialog.get_by_role("menuitemradio")).to_have_count(2)
+            expect(dialog.get_by_label("Add person")).to_be_visible()
+            dialog.get_by_role("menuitemradio", name="Private").click()
+            expect(dialog.get_by_role("menuitemradio", name="Private")).to_be_checked()
+            page.keyboard.press("Escape")
+            page.locator('button[name="_continue"]').click()
+            expect(page.locator(".messagelist")).to_contain_text("changed successfully")
+
+        for record, key in [(tag, "tag"), (schedule, "crawl_schedule"), (persona, "persona")]:
+            dialog = open_share(record)
+            link = reverse("admin:core_snapshot_changelist", query={key: record.pk})
+            expect(dialog.get_by_label("Share URL")).to_have_value(origin + link)
+            expect(dialog.get_by_role("link", name="Edit individual snapshot permissions")).to_have_attribute("href", link)
+            expect(dialog.get_by_label("Add person")).to_have_count(0)
+            if key == "persona":
+                dialog.get_by_role("menuitemradio", name="Unlisted").click()
+                page.keyboard.press("Escape")
+                page.locator('.archivebox-toolbar button[name="_continue"]').click()
+                expect(page.locator(".messagelist")).to_contain_text("changed successfully")
+            else:
+                expect(dialog.get_by_role("menuitemradio")).to_have_count(0)
+        browser.close()
+    assert folder.editors.filter(pk=reader.pk).exists()
+    for record in (folder, smart):
+        record.refresh_from_db()
+        assert record.permissions == "private"
+    persona.refresh_from_db()
+    assert persona.config["PERMISSIONS"] == "unlisted"

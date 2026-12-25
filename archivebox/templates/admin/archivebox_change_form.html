@@ -1,5 +1,5 @@
 {% extends "admin/change_form.html" %}
-{% load i18n admin_urls static %}
+{% load i18n admin_urls static core_tags %}
 {% load add_preserved_filters from admin_urls %}
 
 {% comment %}
@@ -180,6 +180,18 @@ Each action dict may set:
 Keep the toolbar outside the edit form. Capture and crawl actions submit
 independent POSTs, while Save uses the main form via its form attribute.
 {% endcomment %}
+{% partialdef share_button %}
+    {% change_form_share as share %}
+    {% if share %}
+      <button type="button" class="ab-btn" data-change-share="{{ share.mode }}" data-share-name="{{ share.name }}"
+              data-permissions-url="{{ share.url }}" data-share-filter="{{ share.filter }}" data-current-permissions="{{ share.visibility }}"
+              aria-haspopup="dialog" aria-expanded="false" title="Share"{% if result_detail %} aria-label="Share snapshot"{% endif %}>
+        {% if share.visibility %}<span class="snapshot-permissions-icon">{{ share.visibility|permission_icon }}</span>{% else %}{% include "admin/action_icon.html" with action="link" %}{% endif %}Share
+      </button>
+      <template data-change-share-menu>{% include "admin/share.html" with sidebar_share=True choices=share.choices %}</template>
+    {% endif %}
+{% endpartialdef %}
+
 {% block content %}
 {% if not is_popup %}
 <div class="archivebox-toolbar" role="toolbar" aria-label="Actions">
@@ -188,6 +200,7 @@ independent POSTs, while Save uses the main form via its form attribute.
       {% if result_detail %}
         <a href="{% add_preserved_filters list_url %}">{{ opts.verbose_name_plural|capfirst }}</a>
         <h1>{{ original.plugin }}</h1>
+        {% partial share_button %}
         <a class="result-source" href="{{ result_detail.snapshot_url }}" title="{{ result_detail.snapshot.url }}">{{ result_detail.snapshot.url }}</a>
       {% else %}
       {% if has_view_permission %}<a href="{% add_preserved_filters list_url %}">{{ opts.verbose_name_plural|capfirst }}</a><span aria-hidden="true">/</span>{% endif %}
@@ -204,6 +217,7 @@ independent POSTs, while Save uses the main form via its form attribute.
   {% endif %}
   {% endif %}
   {% if original %}
+    {% if not result_detail %}{% partial share_button %}{% endif %}
     {% url opts|admin_urlname:'history' original.pk|admin_urlquote as history_url %}
     <a class="ab-btn" role="button" href="{{ history_url }}" title="{% translate 'View change history' %}">{% include "admin/action_icon.html" with action="history" %}<span class="ab-action-label">{% translate 'History' %}</span></a>
   {% endif %}
@@ -308,6 +322,8 @@ independent POSTs, while Save uses the main form via its form attribute.
   {% endif %}
 </div>
 {% if machine_diagram or crawl_diagram %}{% include "admin/change_diagram.html" %}{% endif %}
+{% elif original %}
+  {% partial share_button %}
 {% endif %}
 {{ block.super }}
 {% endblock %}

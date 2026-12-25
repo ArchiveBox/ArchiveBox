@@ -115,7 +115,13 @@ class FolderAdmin(PermissionsAdminMixin):
     list_select_related = ("parent", "created_by")
     list_editable = ("position",)
     search_fields = ("name",)
-    fields = ("name", "permissions", "parent", "rules", "position", "created_by")
+
+    def get_fields(self, request, obj=None):
+        fields = ("parent", "rules", "position", "created_by")
+        if obj is None or "permissions" in self.get_readonly_fields(request, obj):
+            return ("name", "permissions", *fields)
+        return ("name", *fields)
+
     readonly_fields = ("created_by",)
 
     def save_model(self, request, obj, form, change):

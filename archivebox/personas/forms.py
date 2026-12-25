@@ -131,6 +131,8 @@ class PersonaAdminForm(PluginConfigFormMixin, forms.ModelForm):
 
         self.fields["import_mode"].widget.attrs["class"] = "abx-import-mode"
         self.fields["import_discovered_profile"].widget.attrs["class"] = "abx-profile-picker"
+        if not self.instance._state.adding:
+            self.fields["permissions"].widget = forms.HiddenInput()
         self.fields["permissions"].initial = str((self.instance.config or {}).get("PERMISSIONS") or "public").strip().lower()
 
         if self.discovered_profiles:

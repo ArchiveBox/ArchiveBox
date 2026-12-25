@@ -301,6 +301,11 @@ class ConfigEditorMixin(admin.ModelAdmin):
         nothing to merge over).
         """
         stored = {}
+        # Share saves independently. Preserve the latest visibility even if
+        # Save submits stale raw JSON or clears the last other setting.
+        shared = change and self.opts.model_name in {"snapshot", "crawl"}
+        if shared and obj.config is None:
+            obj.config = {}
         if change and obj.pk and obj.config is not None:
             try:
                 stored = type(obj).objects.filter(pk=obj.pk).values_list("config", flat=True).first() or {}
@@ -309,6 +314,8 @@ class ConfigEditorMixin(admin.ModelAdmin):
         if isinstance(obj.config, dict):
             # Preserve the original defaults even on a stale wizard POST.
             excluded = self.config_excluded_keys() | set(getattr(form, "environment_keys", ()))
+            if shared:
+                excluded = excluded | {"PERMISSIONS"}
             new_config = {key: value for key, value in obj.config.items() if key.upper() not in excluded}
             if isinstance(stored, dict):
                 # Hidden settings cannot be overwritten or removed by unrelated
@@ -381,6 +388,9 @@ class BaseModelAdmin(DjangoObjectActions, admin.ModelAdmin):
         **kwargs: object,
     ):
         form = super().get_form(request, obj, change=change, **kwargs)
+        if change and self.opts.model_name in {"snapshot", "crawl", "persona"} and "config" in form.base_fields:
+            # The raw editor must not offer a second visibility control.
+            form.base_fields["config"].widget.excluded_keys |= {"PERMISSIONS"}
         if getattr(form, "include_core_settings", False):
             from archivebox.config.common import get_request_config
 

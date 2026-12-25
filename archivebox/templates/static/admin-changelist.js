@@ -458,10 +458,11 @@ function setupSnapshotPermissionsQuickEdit() {
             menu.style.left = Math.max(6, Math.min(child.left + 20, innerWidth - menu.offsetWidth - 6)) + 'px'
             return
         }
-        if (active.anchor) {
+        if (active.anchor || toggle.dataset.changeShare) {
             // The sidebar can be narrower than Share. Clamp the bubble to
             // the viewport but keep its caret centered on the action button.
-            const left = Math.max(6, Math.min(r.right + 8, innerWidth - 6) - menu.offsetWidth)
+            const edge = active.anchor ? r.right + 8 : r.left + (r.width + menu.offsetWidth) / 2
+            const left = Math.max(6, Math.min(edge, innerWidth - 6) - menu.offsetWidth)
             const below = innerHeight - r.bottom - 15
             const above = r.top - 15
             const up = menu.querySelector('.abx-share-body').scrollHeight + 2 > below && above > below
@@ -568,10 +569,14 @@ function setupSnapshotPermissionsQuickEdit() {
     }
     function updateBadge(wrapper, data) {
         wrapper.dataset.currentPermissions = data.permissions
-        const button = wrapper.querySelector('.snapshot-permissions-button')
+        const button = wrapper.dataset.changeShare ? wrapper : wrapper.querySelector('.snapshot-permissions-button')
         if (!button) return
         const compact = wrapper.closest('tr')?.querySelector('.snapshot-row-permission')
         button.querySelector('.snapshot-permissions-icon').innerHTML = data.icon
+        if (wrapper.dataset.changeShare) {
+            button.title = 'Share: ' + data.label
+            return
+        }
         if (compact) compact.innerHTML = data.icon
         if (compact) compact.setAttribute('aria-label', compact.title = data.label)
         button.className = 'snapshot-permissions-button snapshot-permissions-' + data.permissions
@@ -596,12 +601,13 @@ function setupSnapshotPermissionsQuickEdit() {
         const row = wrapper.matches('.snapshot-permissions-quick') ? wrapper.closest('tr') : null
         const snapshot = row?.querySelector('.field-title_str a[title]')?.title
         const crawl = row?.querySelector('[data-crawl-name]')?.dataset.crawlName
-        const mode = anchor?.closest('#folder-sidebar').dataset.mode || (snapshot ? 'snapshots' : crawl ? 'crawls' : 'folders')
-        const name = folder?.name || anchor?.querySelector('[data-folder-label]')?.textContent || anchor?.title ||
+        const mode = wrapper.dataset.changeShare || anchor?.closest('#folder-sidebar').dataset.mode || (snapshot ? 'snapshots' : crawl ? 'crawls' : 'folders')
+        const name = folder?.name || wrapper.dataset.shareName || anchor?.querySelector('[data-folder-label]')?.textContent || anchor?.title ||
             snapshot || crawl || wrapper.dataset.parentName || row?.querySelector('.field-name')?.textContent.trim()
         const heading = menu.querySelector('.abx-share-heading > span')
         const icon = mode === 'folders' ? '<path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v10H3Z"/>'
-            : mode === 'tags' ? '<use href="#library-tag"/>'
+            : mode === 'tags' && anchor ? '<use href="#library-tag"/>'
+            : mode === 'tags' ? '<path d="M3 3h8l10 10-8 8L3 11Z"/><circle cx="7.5" cy="7.5" r="1"/>'
             : mode === 'snapshots' ? '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M7 6.5h.1m3 0h.1"/>'
             : '<circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/>'
         heading.insertAdjacentHTML('beforeend', ' <svg aria-hidden="true" viewBox="0 0 24 24">' + icon + '</svg> ')
@@ -617,7 +623,8 @@ function setupSnapshotPermissionsQuickEdit() {
     }
     async function openShare(toggle, wrapper, link, previous, focus = true) {
         const sidebar = link || previous
-        const template = sidebar && document.querySelector('template[data-sidebar-share-menu]') ||
+        const template = toggle.dataset.changeShare && document.querySelector('template[data-change-share-menu]') ||
+            sidebar && document.querySelector('template[data-sidebar-share-menu]') ||
             toggle.closest('#changelist')?.querySelector('template[data-snapshot-permissions-menu]')
         if (!template) return
         const menu = template.content.firstElementChild.cloneNode(true)
@@ -625,6 +632,15 @@ function setupSnapshotPermissionsQuickEdit() {
         if (previous) {
             previous.menu.inert = true
             previous.menu.after(menu)
+        } else if (toggle.dataset.changeShare) {
+            // Keep email and recipient controls outside the record form and
+            // independent of any embedded snapshot changelist on this page.
+            document.querySelector('#content').append(menu)
+            toggle.setAttribute('aria-expanded', 'true')
+            if (toggle.dataset.changeShare === 'snapshots') {
+                menu.querySelector('.share-scope').remove()
+                menu.querySelector('.share-edit-snapshots')?.remove()
+            }
         } else if (link) toggle.closest('.folder-row-actions').after(menu)
         else {
             const host = toggle.matches('.snapshot-row-permission') ? toggle.closest('th, td') : wrapper
@@ -633,11 +649,22 @@ function setupSnapshotPermissionsQuickEdit() {
             toggle.setAttribute('aria-expanded', 'true')
         }
         if (!wrapper.dataset.permissionsUrl) {
-            menu.querySelector('[role=menu]').remove()
+            const href = link?.href || wrapper.dataset.shareFilter
             menu.querySelector('.abx-share-email')?.remove()
-            menu.querySelector('.share-scope').textContent = 'Only signed in users can see this view'
-            menu.querySelector('.share-edit-snapshots')?.setAttribute('href', link.href)
-            showLink(menu, link.href)
+            const scope = menu.querySelector('.share-scope')
+            if (wrapper.dataset.changeShare === 'persona' && wrapper.dataset.currentPermissions) {
+                scope.textContent = 'Default visibility for new captures'
+                menu.querySelector('[data-permissions="private"] small').textContent = 'Owner only'
+                const note = scope.cloneNode()
+                note.textContent = 'Only signed in users can see this view'
+                menu.querySelector('[data-share-people]').after(note)
+                markSelection(menu, document.querySelector('#persona_form [name=permissions]').value)
+            } else {
+                menu.querySelector('[role=menu]').remove()
+                scope.textContent = 'Only signed in users can see this view'
+            }
+            menu.querySelector('.share-edit-snapshots')?.setAttribute('href', href)
+            showLink(menu, href)
         } else {
             if (sidebar) menu.querySelector('[data-permissions="unlisted"]')?.remove()
             await update(state)
@@ -694,14 +721,14 @@ function setupSnapshotPermissionsQuickEdit() {
         else items[index > 0 ? index - 1 : items.length - 1].focus()
     })
     document.addEventListener('click', async event => {
-        const toggle = event.target.closest('.snapshot-permissions-button, .snapshot-row-permission')
+        const toggle = event.target.closest('.snapshot-permissions-button, .snapshot-row-permission, [data-change-share]')
         if (toggle) {
             const same = active?.toggle === toggle
             while (active) closeMenu()
             // Compact rows already have a permission icon inside the date link.
             // Anchor to that icon without changing the size or position of the date.
             const compact = toggle.matches('.snapshot-row-permission')
-            const wrapper = compact ? toggle.closest('tr')?.querySelector('.snapshot-permissions-quick') : toggle.closest('.snapshot-permissions-quick')
+            const wrapper = compact ? toggle.closest('tr')?.querySelector('.snapshot-permissions-quick') : toggle.closest('.snapshot-permissions-quick, [data-change-share]')
             if (!wrapper) return
             event.preventDefault()
             if (same) return
@@ -735,7 +762,14 @@ function setupSnapshotPermissionsQuickEdit() {
         }
         if (event.target.matches('.share-link input')) event.target.select()
         const item = event.target.closest('.snapshot-permissions-menu-item')
-        if (item) save({permissions:item.dataset.permissions})
+        if (item && active.wrapper.dataset.changeShare === 'persona') {
+            // Persona visibility is a default saved with the other settings.
+            const field = document.querySelector('#persona_form [name=permissions]')
+            field.value = item.dataset.permissions
+            field.dispatchEvent(new Event('change', {bubbles:true}))
+            updateBadge(active.wrapper, {permissions:field.value, icon:item.querySelector('svg').outerHTML, label:item.querySelector('span').textContent})
+            markSelection(menu, field.value)
+        } else if (item) save({permissions:item.dataset.permissions})
     })
 }
 function setupChangelistFormHandlers() {

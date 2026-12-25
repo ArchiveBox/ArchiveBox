@@ -51,6 +51,64 @@ register = template.Library()
 register.filter(can_manage_sharing)
 
 
+@register.simple_tag(takes_context=True)
+def change_form_share(context):
+    from django.urls import reverse
+    from archivebox.core.permissions import PERMISSIONS_CHOICES, PERMISSIONS_META, normalize_permissions
+
+    obj = context["original"]
+    request = context["request"]
+    admin = context["adminform"].model_admin
+    can_change = context["has_change_permission"]
+    # Results inherit access from the snapshot. Use the snapshot admin's
+    # permission check and endpoint even when editing an individual result.
+    if obj._meta.model_name == "archiveresult":
+        obj = obj.snapshot
+        admin = admin.admin_site.get_model_admin(type(obj))
+        can_change = admin.has_change_permission(request, obj)
+    opts = obj._meta
+    model = opts.model_name
+    if model in {"snapshot", "folder", "crawl"}:
+        if not can_change or not can_manage_sharing(obj, request.user):
+            return None
+        if model == "crawl":
+            from archivebox.core.sidebar_crawls import _crawl_name
+
+            name = _crawl_name({"label": obj.label, "seed": obj.urls[:512], "pk": obj.pk})
+        else:
+            name = (obj.title or obj.url) if model == "snapshot" else obj.name
+        return {
+            "mode": model + "s",
+            "name": name,
+            "url": reverse(f"admin:{opts.app_label}_{model}_set_permissions", args=[obj.pk]),
+            "visibility": normalize_permissions(obj.permissions),
+            "choices": admin.snapshot_permissions_choices(),
+        }
+
+    # These sidebar filters have no recipient grants. Link to the filtered
+    # library without evaluating the query or copying grants to its matches.
+    if model not in {"tag", "crawlschedule", "persona"}:
+        return None
+    if not (request.user.has_perm("core.view_snapshot") or request.user.has_perm("core.change_snapshot")):
+        return None
+    scope = "crawl_schedule" if model == "crawlschedule" else model
+    if model == "crawlschedule":
+        from archivebox.core.sidebar_schedules import _schedule_name
+
+        name = _schedule_name({"urls": obj.template.urls, "schedule": obj.schedule, "pk": obj.pk})
+    else:
+        name = obj.name
+    share = {
+        "mode": "tags" if model == "tag" else scope,
+        "name": name,
+        "filter": reverse("admin:core_snapshot_changelist", query={scope: obj.pk}),
+    }
+    if model == "persona" and can_change:
+        share["visibility"] = normalize_permissions(context["adminform"].form["permissions"].value())
+        share["choices"] = [(value, label, PERMISSIONS_META[value][0]) for value, label in PERMISSIONS_CHOICES]
+    return share
+
+
 @register.simple_tag
 def password_signup_enabled(request):
     # Use the same policy as the signup view, including startup settings.
