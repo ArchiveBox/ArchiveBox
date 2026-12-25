@@ -1,9 +1,9 @@
 {% load static l10n %}
 {% localize off %}
 <div id="archivebox-migrations">
-    <details open><summary class="abx-row">
+    <details open><summary class="abx-row" hidden>
         <b>{% if m.updating %}Site is updating{% else %}Server{% endif %}</b>
-        <div class="abx-versions" data-node="{{ m.node }}" data-owner="{{ m.owner }}" data-release="{{ m.release }}">
+        <div class="abx-versions" data-node="{{ m.node }}" data-version="{{ m.version }}" data-owner="{{ m.owner }}" data-release="{{ m.release }}">
             <div class="abx-server">
                 <span class="abx-chip serving" title="Serving this request">● {{ m.node }} <strong>v{{ m.version }}</strong>{% if m.release == m.version %} ✓{% endif %}</span>
                 {% if m.release and m.release != m.version %}<span>→ <span class="abx-chip target">v{{ m.release }}</span></span>{% endif %}
@@ -44,6 +44,7 @@
 <style>
     #archivebox-migrations {padding:4px 14px 6px;background:var(--darkened-bg);color:var(--body-quiet-color);font:400 12px/1.5 system-ui;text-align:left;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
     #archivebox-migrations .abx-row {display:grid;grid-template-columns:132px 185px minmax(0,1fr);gap:2px 12px;align-items:center;min-height:25px}
+    #archivebox-migrations summary[hidden] {display:none}
     #archivebox-migrations summary {cursor:pointer}
     #archivebox-migrations summary::-webkit-details-marker {display:none}
     #archivebox-migrations b {color:var(--body-fg);font-weight:600}

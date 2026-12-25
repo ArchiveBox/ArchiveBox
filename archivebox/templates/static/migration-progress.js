@@ -44,11 +44,19 @@ function showMigrationProgress(stage, data) {
 
 const servers = document.querySelector('#archivebox-migrations .abx-versions');
 function showPeers(nodes) {
-    const {node, owner, release} = servers.dataset;
+    const {node, version: current, owner, release} = servers.dataset;
     // The lock holder's release is newer evidence than a pre-upgrade sample.
     const peers = {...nodes};
     if (owner && owner !== 'this server') peers[owner] = release;
     delete peers[node];
+    const summary = servers.closest('summary');
+    summary.hidden = (!release || release === current) && Object.values(peers).every(version => version === current);
+    if (summary.hidden) {
+        // A rollout can finish while the user has collapsed the migration details.
+        // Keep progress accessible when its disclosure control disappears.
+        summary.closest('details').open = true;
+        return;
+    }
     document.getElementById('abx-peers').replaceChildren(...Object.entries(peers).map(([name, version]) => {
         const badge = document.createElement('span');
         badge.className = 'abx-chip';
