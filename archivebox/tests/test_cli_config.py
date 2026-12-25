@@ -6,8 +6,9 @@ Verify config reads/writes ArchiveBox.conf file correctly.
 
 import json
 import sqlite3
+from configparser import BasicInterpolation
 from archivebox.tests.conftest import run_archivebox_cmd, run_python_cwd
-from archivebox.config.configset import read_ini_config
+from archivebox.config.configset import CaseConfigParser, read_ini_config
 import pytest
 
 
@@ -379,6 +380,18 @@ def test_config_file_preserves_literal_percent_templates(tmp_path):
     config_file.write_text("[ARCHIVING_CONFIG]\nYTDLP_OUTPUT_TEMPLATE = %(title)s.%(ext)s\n")
 
     assert read_ini_config(config_file)["YTDLP_OUTPUT_TEMPLATE"] == "%(title)s.%(ext)s"
+
+
+@pytest.mark.parametrize("interpolation", [None, BasicInterpolation()])
+def test_case_config_parser_accepts_parser_options_without_interpolating(interpolation):
+    parser = CaseConfigParser({"TIMEOUT": "60"}, allow_no_value=True, delimiters=(":",), interpolation=interpolation)
+    parser.read_string("[ARCHIVING_CONFIG]\nYTDLP_OUTPUT_TEMPLATE: %(title)s=100%\nONLY_NEW\n")
+
+    assert dict(parser["ARCHIVING_CONFIG"]) == {
+        "TIMEOUT": "60",
+        "YTDLP_OUTPUT_TEMPLATE": "%(title)s=100%",
+        "ONLY_NEW": None,
+    }
 
 
 @pytest.mark.parametrize("value", ["(uid=%(user)s)", "(cn=100%)", "(cn=%%)"])

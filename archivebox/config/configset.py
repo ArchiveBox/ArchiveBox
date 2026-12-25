@@ -35,9 +35,10 @@ COMPUTED_CONFIG_KEYS = (
 
 
 class CaseConfigParser(ConfigParser):
-    def __init__(self) -> None:
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
         # Values are literal: "%" is common in yt-dlp templates, LDAP filters and URL escapes.
-        super().__init__(interpolation=None)
+        kwargs["interpolation"] = None
+        super().__init__(*args, **kwargs)
 
     def optionxform(self, optionstr: str) -> str:
         return optionstr
