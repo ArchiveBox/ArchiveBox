@@ -510,12 +510,26 @@ def get_sock_file():
     return TMP_DIR / SUPERVISORD_SOCKET_FILENAME
 
 
-def create_supervisord_config():
+def writable_log_path(path: Path) -> Path:
+    """Keep optional process output separate from required control files."""
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a") as stream:
+            # Opening an existing log can succeed with zero bytes available.
+            # Supervisor configures these files before starting any workers.
+            if os.fstatvfs(stream.fileno()).f_bavail == 0:
+                raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+    except OSError as error:
+        logger.warning("Cannot write %s: %s. Disabling this log.", path, error)
+        return Path(os.devnull)
+    return path
+
+
+def create_supervisord_config(log_file: Path):
     SOCK_FILE = get_sock_file()
     WORKERS_DIR = SOCK_FILE.parent / WORKERS_DIR_NAME
     CONFIG_FILE = SOCK_FILE.parent / CONFIG_FILE_NAME
     PID_FILE = SOCK_FILE.parent / PID_FILE_NAME
-    LOG_FILE = CONSTANTS.LOGS_DIR / LOG_FILE_NAME
     user_config = f"user = {ARCHIVEBOX_USER}" if os.geteuid() == 0 and ARCHIVEBOX_USER != 0 else ""
     environment = ",".join(
         f"{key}={json.dumps(str(value))}"
@@ -527,14 +541,15 @@ def create_supervisord_config():
         }.items()
     )
 
-    CONSTANTS.LOGS_DIR.mkdir(parents=True, exist_ok=True)
     config_content = f"""
 [supervisord]
 nodaemon = true
+silent = true
 environment = {environment}
 pidfile = {PID_FILE}
-logfile = {LOG_FILE}
-childlogdir = {CONSTANTS.LOGS_DIR}
+logfile = {log_file}
+{"logfile_maxbytes = 0" if log_file == Path(os.devnull) else ""}
+childlogdir = {SOCK_FILE.parent if log_file == Path(os.devnull) else CONSTANTS.LOGS_DIR}
 directory = {CONSTANTS.DATA_DIR}
 strip_ansi = true
 nocleanup = true
@@ -594,15 +609,6 @@ def create_worker_config(daemon):
     log_base_dir = _worker_log_base_dir(daemon)
 
     Path.mkdir(WORKERS_DIR, exist_ok=True, parents=True)
-    for logfile_key in ("stdout_logfile", "stderr_logfile"):
-        logfile = daemon.get(logfile_key)
-        if not logfile:
-            continue
-        logfile_path = Path(logfile)
-        if not logfile_path.is_absolute():
-            logfile_path = log_base_dir / logfile_path
-        logfile_path.parent.mkdir(parents=True, exist_ok=True)
-
     name = daemon["name"]
     worker_conf = WORKERS_DIR / f"{name}.conf"
 
@@ -615,7 +621,8 @@ def create_worker_config(daemon):
         if key in ("stdout_logfile", "stderr_logfile"):
             logfile_path = Path(value)
             if not logfile_path.is_absolute():
-                value = str(log_base_dir / logfile_path)
+                logfile_path = log_base_dir / logfile_path
+            value = "NONE" if writable_log_path(logfile_path) == Path(os.devnull) else str(logfile_path)
         # Worker values are literals, not Supervisor interpolation templates.
         # In particular IPv6 interface scopes contain a literal percent sign.
         worker_str += f"{key}={str(value).replace('%', '%%')}\n"
@@ -1062,7 +1069,7 @@ def start_new_supervisord_process(daemonize=False):
 
     SOCK_FILE = get_sock_file()
     WORKERS_DIR = SOCK_FILE.parent / WORKERS_DIR_NAME
-    LOG_FILE = CONSTANTS.LOGS_DIR / LOG_FILE_NAME
+    LOG_FILE = writable_log_path(CONSTANTS.LOGS_DIR / LOG_FILE_NAME)
     CONFIG_FILE = SOCK_FILE.parent / CONFIG_FILE_NAME
     PID_FILE = SOCK_FILE.parent / PID_FILE_NAME
     stop_grace_seconds = configured_stopwaitsecs(tuple(_desired_supervisord_workers.values()))
@@ -1081,12 +1088,15 @@ def start_new_supervisord_process(daemonize=False):
     CONFIG_FILE.unlink(missing_ok=True)
 
     # create the supervisord config file
-    create_supervisord_config()
+    create_supervisord_config(LOG_FILE)
 
     # Open log file for supervisord output
-    LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
     supervisord_binary = resolve_env_binary("supervisord")
 
+    # Supervisor reports file-handler errors on stderr. Pointing stderr
+    # back at that file makes ENOSPC in a single worker log kill Supervisor
+    # and orphan all workers. Its own rotating activity log stays enabled.
+    error_output = subprocess.DEVNULL if daemonize or os.environ.get("ARCHIVEBOX_SERVER_DAEMON_CHILD") else None
     with open(LOG_FILE, "a") as log_handle:
         if daemonize:
             # Start supervisord in background (daemon mode)
@@ -1094,7 +1104,7 @@ def start_new_supervisord_process(daemonize=False):
                 [str(supervisord_binary), f"--configuration={CONFIG_FILE}"],
                 stdin=None,
                 stdout=log_handle,
-                stderr=log_handle,
+                stderr=error_output,
                 start_new_session=True,
             )
             current_started_at = psutil.Process(proc.pid).create_time()
@@ -1113,7 +1123,7 @@ def start_new_supervisord_process(daemonize=False):
             [str(supervisord_binary), f"--configuration={CONFIG_FILE}"],
             stdin=None,
             stdout=log_handle,
-            stderr=log_handle,
+            stderr=error_output,
             start_new_session=True,
         )
 
@@ -1203,9 +1213,7 @@ def run_runner_worker(
     log_path = Path(worker["stdout_logfile"])
     if not log_path.is_absolute():
         log_path = CONSTANTS.DATA_DIR / log_path
-    log_path.parent.mkdir(parents=True, exist_ok=True)
-    log_path.touch()
-    log_handle = log_path.open()
+    log_handle = writable_log_path(log_path).open()
     log_handle.seek(0, 2)
     started_workers = sync_supervisord_workers(supervisor, workers, prune=False)
     final_states = {"STOPPED", "EXITED", "FATAL", "UNKNOWN"}
@@ -1525,26 +1533,14 @@ def tail_multiple_worker_logs(log_files: list[str], follow=True, proc=None, keep
         proc: Optional subprocess.Popen object - stop tailing when this process exits
     """
     import re
-    from pathlib import Path
 
-    # Convert relative paths to absolute paths
-    log_paths = []
-    for log_file in log_files:
-        log_path = Path(log_file)
-        if not log_path.is_absolute():
-            log_path = CONSTANTS.DATA_DIR / log_path
-
-        # Create log file if it doesn't exist
-        if not log_path.exists():
-            log_path.parent.mkdir(parents=True, exist_ok=True)
-            log_path.touch()
-
-        log_paths.append(log_path)
-
-    # Open all log files
     file_handles = []
-    for log_path in log_paths:
+    for log_file in log_files:
+        log_path = CONSTANTS.DATA_DIR / log_file
         try:
+            if not log_path.exists():
+                log_path.parent.mkdir(parents=True, exist_ok=True)
+                log_path.touch()
             f = log_path.open()
             # Seek to end - only show NEW logs from now on, not old logs
             f.seek(0, 2)  # Go to end
@@ -1552,10 +1548,11 @@ def tail_multiple_worker_logs(log_files: list[str], follow=True, proc=None, keep
             file_handles.append((log_path, f, os.fstat(f.fileno())))
             logger.info(f"    [tailing {log_path.name}]")
         except OSError as e:
-            logger.warning("Could not open %s: %s", log_path, e, exc_info=True)
+            logger.warning("Could not open %s: %s", log_path, e)
 
-    if not file_handles:
-        logger.warning("No log files could be opened")
+    # The same loop owns foreground worker lifetime. Missing logs must
+    # never look like a request to stop a healthy server.
+    if not file_handles and proc is None and keep_running is None:
         return
 
     # Log display needs a short refresh interval, but each ownership check

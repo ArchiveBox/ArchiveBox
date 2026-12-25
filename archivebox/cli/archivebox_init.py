@@ -72,8 +72,13 @@ def init(force: bool = False, quick: bool = False, install: bool = False) -> Non
     logs_path = _display_data_path(CONSTANTS.LOGS_DIR, CONSTANTS.DATA_DIR)
     print(f"    + {archive_path}, {sources_path}, {logs_path}...")
     for path in (Path(CONSTANTS.SOURCES_DIR), CONSTANTS.ARCHIVE_DIR, CONSTANTS.USERS_DIR, Path(CONSTANTS.LOGS_DIR)):
-        path.mkdir(parents=True, exist_ok=True)
-        path.chmod(int(config.OUTPUT_PERMISSIONS, base=8) | 0o111)
+        try:
+            path.mkdir(parents=True, exist_ok=True)
+            path.chmod(int(config.OUTPUT_PERMISSIONS, base=8) | 0o111)
+        except OSError as error:
+            if path != CONSTANTS.LOGS_DIR:
+                raise
+            print(f"Cannot prepare logs: {error}", file=sys.stderr)
 
     print(f"    + {_display_data_path(CONSTANTS.CONFIG_FILE, CONSTANTS.DATA_DIR)}...")
 

@@ -104,3 +104,46 @@ def test_outbound_http_logs_leave_json_stdout_and_full_plain_stderr(initialized_
     assert "\x1b[" not in result.stderr
     assert sum(url in line for line in result.stderr.splitlines()) == 1, result.stderr
     assert "HTTP Request:" in result.stderr
+
+
+@pytest.mark.parametrize("failure", ["open", "full"] if os.path.exists("/dev/full") else ["open"])
+def test_unwritable_error_log_does_not_prevent_startup(initialized_archive, failure):
+    log = initialized_archive / "logs" / "errors.log"
+    log.unlink(missing_ok=True)
+    if failure == "open":
+        log.mkdir()
+    else:
+        # The kernel accepts the open and fails the buffered write with ENOSPC.
+        log.symlink_to("/dev/full")
+
+    result = run_archivebox_cmd(["status"], cwd=initialized_archive)
+    assert result.returncode == 0, result.stderr
+    assert "index" in result.stdout.lower()
+    assert "errors.log" in result.stderr
+    assert "Traceback" not in result.stderr
+
+    if failure == "open":
+        log.rmdir()
+    else:
+        log.unlink()
+    resumed = run_archivebox_cmd(["status"], cwd=initialized_archive)
+    assert resumed.returncode == 0, resumed.stderr
+    assert "status" in log.read_text()
+
+
+def test_server_survives_unavailable_logs(initialized_archive, archivebox_daemon_server):
+    from urllib.request import urlopen
+
+    logs = initialized_archive / "logs"
+    logs.rename(initialized_archive / "old-logs")
+    logs.write_text("unavailable")
+    server = archivebox_daemon_server(PLUGINS="hashes", WEB_CONCURRENCY="1")
+    with urlopen(f"http://127.0.0.1:{server.port}/health/", timeout=5) as response:
+        assert response.status == 200
+        assert response.read().strip() == b"OK"
+    assert logs.read_text() == "unavailable"
+    # The usual wait_for_workers reads supervisord.log. Check the live
+    # processes directly when the entire log directory is unavailable.
+    workers = server.worker_state()
+    for name in ("worker_uvicorn", "worker_runner"):
+        assert workers[name]["statename"] == "RUNNING", workers

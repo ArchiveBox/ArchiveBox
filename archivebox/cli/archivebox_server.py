@@ -313,10 +313,9 @@ def server(
         print()
 
     if daemonize and os.environ.get("ARCHIVEBOX_SERVER_DAEMON_CHILD") != "1":
-        from archivebox.workers.supervisord_util import resolve_env_binary
+        from archivebox.workers.supervisord_util import resolve_env_binary, writable_log_path
 
-        log_path = CONSTANTS.LOGS_DIR / "server.log"
-        log_path.parent.mkdir(parents=True, exist_ok=True)
+        log_path = writable_log_path(CONSTANTS.LOGS_DIR / "server.log")
         daemon_env = os.environ.copy()
         daemon_env["ARCHIVEBOX_SERVER_DAEMON_CHILD"] = "1"
         daemon_cmd = [str(resolve_env_binary("archivebox")), "server"]

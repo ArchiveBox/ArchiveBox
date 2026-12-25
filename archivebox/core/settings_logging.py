@@ -3,8 +3,8 @@ __package__ = "archivebox.core"
 import re
 import os
 import sys
-import tempfile
 import logging
+from logging.handlers import RotatingFileHandler
 
 
 from archivebox.config import CONSTANTS
@@ -116,15 +116,37 @@ class StripANSIColorCodesFilter(logging.Filter):
         return True
 
 
-ERROR_LOG = tempfile.NamedTemporaryFile().name
+class ArchiveBoxLogHandler(RotatingFileHandler):
+    """Keep console logging alive when the collection cannot store logs."""
+
+    warned = False
+
+    def handleError(self, record: logging.LogRecord) -> None:
+        error = sys.exception()
+        if not isinstance(error, OSError):
+            super().handleError(record)
+            return
+
+        # Dispose of buffered data after a failed flush. The next record
+        # reopens the log, so freeing space restores logging without a restart.
+        stream, self.stream = self.stream, None
+        if stream is not None:
+            try:
+                stream.close()
+            except OSError:
+                pass
+        # Never try to log a file error through this handler, or print the
+        # command line and its arguments in logging's default traceback.
+        if not self.warned:
+            self.warned = True
+            try:
+                os.write(2, f"Cannot write {self.baseFilename}: {error}. Continuing without file logging.\n".encode())
+            except OSError:
+                pass  # stderr may be redirected to the same full disk.
+
 
 LOGS_DIR = CONSTANTS.LOGS_DIR
-
-if os.access(LOGS_DIR, os.W_OK) and LOGS_DIR.is_dir():
-    ERROR_LOG = LOGS_DIR / "errors.log"
-else:
-    # historically too many edge cases here around creating log dir w/ correct permissions early on
-    pass
+ERROR_LOG = LOGS_DIR / "errors.log"
 
 LOG_LEVEL_DATABASE = "WARNING"  # change to DEBUG to log all SQL queries
 LOG_LEVEL_REQUEST = "WARNING"  # if DEBUG else 'WARNING'
@@ -189,13 +211,17 @@ SETTINGS_LOGGING = {
         },
         "logfile": {
             "level": "INFO",
-            "class": "logging.handlers.RotatingFileHandler",
+            # Opening during dictConfig would make a log failure abort django.setup().
+            "()": ArchiveBoxLogHandler,
+            "delay": True,
             "filename": ERROR_LOG,
             "maxBytes": 1024 * 1024 * 25,  # 25 MB
             "backupCount": 10,
             "formatter": "plain",
             "filters": ["noisyrequestsfilter", "daphneclosetimeout", "asynciocancelledshield", "stripansi"],
-        },
+        }
+        if LOGS_DIR.is_dir()
+        else {"class": "logging.NullHandler"},
         "httpx": {
             **(
                 {
@@ -225,6 +251,12 @@ SETTINGS_LOGGING = {
         "formatter": "rich",
     },
     "loggers": {
+        # The command line belongs only in the file, never on stdout/stderr.
+        "archivebox.startup": {
+            "handlers": ["logfile"],
+            "level": "INFO",
+            "propagate": False,
+        },
         "uvicorn": {
             "handlers": ["default", "logfile"],
             "level": "INFO",

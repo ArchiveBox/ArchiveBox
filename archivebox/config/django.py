@@ -3,6 +3,7 @@ __package__ = "archivebox.config"
 import os
 import sys
 from datetime import UTC, datetime
+from logging import getLogger
 
 import django
 import django.db
@@ -117,16 +118,16 @@ def setup_django(check_db=False) -> None:
                 traceback.print_exc()
             return
 
-        from archivebox.core.settings_logging import ERROR_LOG as DEFAULT_ERROR_LOG
-
-        # log startup message to the error log
-        error_log = DEFAULT_ERROR_LOG
-        with open(error_log, "a", encoding="utf-8") as f:
-            command = " ".join(sys.argv)
-            ts = datetime.now(UTC).strftime("%Y-%m-%d__%H:%M:%S")
-            # Process flags already came from the bootstrap config. Opening
-            # Django's app registry does not make Machine overrides apply here.
-            f.write(f"\n> {command}; TS={ts} VERSION={CONSTANTS.VERSION} IN_DOCKER={CONFIG.IN_DOCKER} IS_TTY={CONFIG.IS_TTY}\n")
+        # Use the same best-effort handler for startup and runtime. A direct
+        # append here can fail even after open succeeds (e.g. ENOSPC on flush).
+        getLogger("archivebox.startup").info(
+            "> %s; TS=%s VERSION=%s IN_DOCKER=%s IS_TTY=%s",
+            " ".join(sys.argv),
+            datetime.now(UTC).strftime("%Y-%m-%d__%H:%M:%S"),
+            CONSTANTS.VERSION,
+            CONFIG.IN_DOCKER,
+            CONFIG.IS_TTY,
+        )
 
         if check_db:
             # make sure the data dir is owned by a non-root user

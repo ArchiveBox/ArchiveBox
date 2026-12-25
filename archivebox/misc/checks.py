@@ -95,7 +95,12 @@ def check_data_folder(config=None, **config_kwargs) -> None:
     create_and_chown_dir(CONSTANTS.SOURCES_DIR)
     create_and_chown_dir(CONSTANTS.USERS_DIR)
     create_and_chown_dir(CONSTANTS.PERSONAS_DIR / "Default")
-    create_and_chown_dir(CONSTANTS.LOGS_DIR)
+    # Only diagnostic output is optional. A broken logs path must not
+    # prevent access to an otherwise healthy archive.
+    try:
+        create_and_chown_dir(CONSTANTS.LOGS_DIR)
+    except OSError as error:
+        print(f"Cannot prepare logs: {error}", file=sys.stderr)
 
     # Create /tmp and /lib dirs if they don't exist
     tmp_dir = get_or_create_working_tmp_dir(autofix=True, quiet=False, config=config)
