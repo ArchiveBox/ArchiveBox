@@ -378,7 +378,8 @@ def test_private_email_invitation(live_server, browser_runtime, admin_user, sett
         expect(dialog.locator(".share-scope")).to_have_count(0)
         expect(dialog.get_by_label("Owner", exact=True)).to_have_value(str(admin_user.pk))
         if folder:
-            expect(dialog.locator(".share-heading")).to_have_text(f"Share: Folder {folder.name}")
+            expect(dialog.locator(".abx-share-heading")).to_be_visible()
+            expect(dialog.locator(".abx-share-heading")).to_have_text(f"Share: Folder {folder.name}")
             assert parse_qs(urlsplit(edit_snapshots.get_attribute("href")).query)["folder"] == [str(folder.pk)]
         else:
             expect(edit_snapshots).to_have_count(0)

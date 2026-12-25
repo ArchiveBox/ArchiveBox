@@ -4818,6 +4818,7 @@ body.model-tag.change-list #content #changelist #toolbar .changelist-toolbar-row
     }
 }
 
+/* Social filters hide unprefixed share-body, share-heading and share-email classes. */
 /* The native popover escapes sticky rows. Scroll its body so the sidebar caret can project outside. */
 #content .snapshot-permissions-menu[popover] {
     position: fixed;
@@ -4835,10 +4836,10 @@ body.model-tag.change-list #content #changelist #toolbar .changelist-toolbar-row
     text-align: left;
     white-space: normal;
 
-    &, .share-body, select, input { box-sizing: border-box; }
+    &, .abx-share-body, select, input { box-sizing: border-box; }
     &[inert] { filter: brightness(.95); translate: -5px 0; }
     &[data-placement] { overflow: visible; max-height: none; padding: 0; }
-    .share-body { display: block; max-height: var(--share-height); overflow: auto; padding: 8px; border-radius: inherit; }
+    .abx-share-body { display: block; max-height: var(--share-height); overflow: auto; padding: 8px; border-radius: inherit; }
     &[data-placement]::before {
         content: "";
         pointer-events: none;
@@ -4863,7 +4864,7 @@ body.model-tag.change-list #content #changelist #toolbar .changelist-toolbar-row
         stroke-linejoin: round;
         stroke-width: 1.8;
     }
-    button, .share-heading, .share-heading > span, .snapshot-owner, .share-link, .share-email, .share-edit-snapshots {
+    button, .abx-share-heading, .abx-share-heading > span, .snapshot-owner, .share-link, .abx-share-email, .share-edit-snapshots {
         display: flex;
         align-items: center;
         gap: 6px;
@@ -4880,10 +4881,10 @@ body.model-tag.change-list #content #changelist #toolbar .changelist-toolbar-row
         cursor: pointer;
     }
     button:hover { background: #f1f4f8; }
-    .share-heading { justify-content: space-between; padding: 0 2px 6px 10px; font: 650 15px/1.3 var(--font-family-primary); }
-    .share-heading > span { gap: 5px; min-width: 0; }
-    .share-heading > span svg, .share-scope { color: #52627b; }
-    .share-heading > span > span {
+    .abx-share-heading { justify-content: space-between; padding: 0 2px 6px 10px; font: 650 15px/1.3 var(--font-family-primary); }
+    .abx-share-heading > span { gap: 5px; min-width: 0; }
+    .abx-share-heading > span svg, .share-scope { color: #52627b; }
+    .abx-share-heading > span > span {
         color: #34445c;
         font-size: 13px;
         font-weight: 550;
@@ -4894,7 +4895,7 @@ body.model-tag.change-list #content #changelist #toolbar .changelist-toolbar-row
         -webkit-line-clamp: 2;
         overflow: hidden;
     }
-    .share-heading small { color: #56667e; font-size: 11px; font-weight: 550; white-space: nowrap; background: #eef2f7; border-radius: 4px; padding: 1px 4px; }
+    .abx-share-heading small { color: #56667e; font-size: 11px; font-weight: 550; white-space: nowrap; background: #eef2f7; border-radius: 4px; padding: 1px 4px; }
     .share-scope { display: block; padding: 0 7px 7px; font-size: 12px; }
     [data-share-close], [data-cancel-email] { flex: none; width: 28px; height: 28px; justify-content: center; color: #637188; }
     .snapshot-permissions-menu-item { width: 100%; gap: 8px; padding-right: 8px; justify-content: flex-start; }
@@ -4942,7 +4943,7 @@ body.model-tag.change-list #content #changelist #toolbar .changelist-toolbar-row
         color: #667085; font: 500 12px var(--font-family-primary); text-align: right;
     }
     .share-add:is(:hover, :focus-visible) { color: #a51c50; }
-    .share-email { padding-left: 10px; margin-top: 6px; }
+    .abx-share-email { padding-left: 10px; margin-top: 6px; }
     .share-link { padding: 8px 1px 1px; }
     [data-share-people] + .share-scope { border-top: 1px solid #e6eaf0; padding: 8px 0 0 10px; margin-top: 6px; }
     [data-share-people] + .share-scope ~ .share-link { border-top: 0; margin-top: 0; }

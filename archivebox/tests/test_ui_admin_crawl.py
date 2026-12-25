@@ -800,8 +800,8 @@ def test_visibility_menu_keeps_shared_icons_after_saving(
             choice = wrapper.locator(f'.snapshot-permissions-menu-item[data-permissions="{permission}"]')
             expect(choice).to_have_role("menuitemradio")
             name = "Crawl example.com" if surface == "crawl" else snapshot.url
-            expect(wrapper.locator(".share-heading")).to_have_text(f"Share: {name}")
-            expect(wrapper.locator(".share-heading > span svg")).to_be_visible()
+            expect(wrapper.locator(".abx-share-heading")).to_have_text(f"Share: {name}")
+            expect(wrapper.locator(".abx-share-heading > span svg")).to_be_visible()
             if surface == "crawl":
                 expect(wrapper.locator(".snapshot-owner")).to_contain_text(admin_user.username)
                 expect(wrapper.get_by_label("Add person")).to_have_count(0)
@@ -864,7 +864,7 @@ def test_visibility_menu_keeps_shared_icons_after_saving(
                 reverse("admin:core_snapshot_set_permissions", args=[snapshot.pk]),
             )
             rows.locator(".snapshot-permissions-button").click()
-            expect(rows.locator(".share-heading")).to_have_text(f"Share: {snapshot.url}")
+            expect(rows.locator(".abx-share-heading")).to_have_text(f"Share: {snapshot.url}")
         browser.close()
     if surface == "snapshot" and not alone:
         assert not snapshot.shared_with.filter(pk=iris.pk).exists()

@@ -1,6 +1,6 @@
       <span class="snapshot-permissions-menu" role="dialog" aria-label="Share" popover="manual" data-snapshot-permissions-menu>
-        {% if sidebar_share %}<span class="share-body">{% endif %}
-        <span class="share-heading"><span>Share:</span> <button type="button" aria-label="Close" data-share-close><svg viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg></button></span>
+        {% if sidebar_share %}<span class="abx-share-body">{% endif %}
+        <span class="abx-share-heading"><span>Share:</span> <button type="button" aria-label="Close" data-share-close><svg viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg></button></span>
         {% if sidebar_share or cl.opts.model_name != "snapshot" %}<span class="share-scope"></span>{% endif %}
         <span role="menu" aria-label="Visibility">
           {% for value, label, icon in cl.model_admin.snapshot_permissions_choices %}
@@ -13,7 +13,7 @@
         </span>
         <span data-share-people></span>
         {% if request.archivebox_config.EMAIL_HOST %}
-          <span class="share-email" hidden>
+          <span class="abx-share-email" hidden>
             <input type="email" autocomplete="email" placeholder="Email address" aria-label="Email address" maxlength="254">
             <button type="button" data-send-email>Send</button>
             <button type="button" aria-label="Cancel email" data-cancel-email><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>

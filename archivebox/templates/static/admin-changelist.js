@@ -463,7 +463,7 @@ function setupSnapshotPermissionsQuickEdit() {
             const left = Math.max(6, Math.min(r.right + 8, innerWidth - 6) - menu.offsetWidth)
             const below = innerHeight - r.bottom - 15
             const above = r.top - 15
-            const up = menu.querySelector('.share-body').scrollHeight + 2 > below && above > below
+            const up = menu.querySelector('.abx-share-body').scrollHeight + 2 > below && above > below
             menu.dataset.placement = up ? 'above' : 'below'
             menu.style.setProperty('--share-height', (up ? above : below) - 2 + 'px')
             menu.style.setProperty('--share-caret', r.left + r.width / 2 - left - 1 + 'px')
@@ -487,7 +487,7 @@ function setupSnapshotPermissionsQuickEdit() {
         const url = wrapper.dataset.permissionsUrl
         const status = menu.querySelector('[role=status]')
         const people = menu.querySelector('[data-share-people]')
-        const email = menu.querySelector('.share-email')
+        const email = menu.querySelector('.abx-share-email')
         const csrf = document.querySelector('input[name="csrfmiddlewaretoken"]')?.value
         status.textContent = fields?.email ? 'Sending…' : ''
         try {
@@ -598,7 +598,7 @@ function setupSnapshotPermissionsQuickEdit() {
         const mode = anchor?.closest('#folder-sidebar').dataset.mode || (snapshot ? 'snapshots' : crawl ? 'crawls' : 'folders')
         const name = folder?.name || anchor?.querySelector('[data-folder-label]')?.textContent || anchor?.title ||
             snapshot || crawl || wrapper.dataset.parentName || row?.querySelector('.field-name')?.textContent.trim()
-        const heading = menu.querySelector('.share-heading > span')
+        const heading = menu.querySelector('.abx-share-heading > span')
         const icon = mode === 'folders' ? '<path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v10H3Z"/>'
             : mode === 'tags' ? '<use href="#library-tag"/>'
             : mode === 'snapshots' ? '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M7 6.5h.1m3 0h.1"/>'
@@ -633,7 +633,7 @@ function setupSnapshotPermissionsQuickEdit() {
         }
         if (!wrapper.dataset.permissionsUrl) {
             menu.querySelector('[role=menu]').remove()
-            menu.querySelector('.share-email')?.remove()
+            menu.querySelector('.abx-share-email')?.remove()
             menu.querySelector('.share-scope').textContent = 'Only signed in users can see this view'
             menu.querySelector('.share-edit-snapshots')?.setAttribute('href', link.href)
             showLink(menu, link.href)
@@ -674,7 +674,7 @@ function setupSnapshotPermissionsQuickEdit() {
             return
         }
         if (!active) return
-        if (event.key === 'Enter' && event.target.matches('.share-email input')) {
+        if (event.key === 'Enter' && event.target.matches('.abx-share-email input')) {
             event.preventDefault()
             return active.menu.querySelector('[data-send-email]').click()
         }
