@@ -138,7 +138,13 @@ def test_password_reset_from_machine_settings(initialized_archive, browser_runti
             if wizard:
                 encryption.select_option("none")
                 expect(page.locator('input[data-config-key="EMAIL_PORT"]')).to_have_value(str(smtp_port))
-                page.locator("#archivebox-setup-review").click()
+                # Finish saves the persona and machine with fetch before
+                # navigating back to the same admin URL. Wait for that actual
+                # navigation, not the document that still contains the wizard.
+                with page.expect_event("framenavigated", predicate=lambda frame: frame == page.main_frame) as navigation:
+                    page.locator("#archivebox-setup-review").click()
+                assert navigation.value.url == base + "/admin/"
+                page.wait_for_load_state("domcontentloaded")
                 expect(page.locator("#archivebox-setup-wizard")).to_have_count(0)
             else:
                 page.locator('input[data-config-key="EMAIL_USE_TLS"]').uncheck()

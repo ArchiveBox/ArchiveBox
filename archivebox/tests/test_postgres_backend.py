@@ -1209,6 +1209,21 @@ assert crawl.resume()
     assert snapshot_states() == [("sealed",)] * 5
 
 
+def disconnect_clients(pg_server, dbname):
+    # A short-lived client can close between the activity scan and the
+    # signal. Require a real disconnect and verify every original PID is gone,
+    # including clients PostgreSQL reported as already exiting.
+    dropped = pg_query(
+        pg_server,
+        dbname,
+        "SELECT pid, pg_terminate_backend(pid, 5000) FROM pg_stat_activity "
+        "WHERE datname=current_database() AND backend_type='client backend' AND pid<>pg_backend_pid()",
+    )
+    assert any(signaled for _, signaled in dropped), dropped
+    remaining = pg_query(pg_server, dbname, "SELECT pid FROM pg_stat_activity WHERE datname=current_database()")
+    assert {pid for pid, _ in dropped}.isdisjoint(pid for (pid,) in remaining), (dropped, remaining)
+
+
 def test_postgres_server_keeps_serving_after_disconnect(pg_server, tmp_path, free_tcp_port_factory):
     import time
     from .conftest import get_http_response, start_archivebox_server, stop_archivebox_process
@@ -1219,12 +1234,7 @@ def test_postgres_server_keeps_serving_after_disconnect(pg_server, tmp_path, fre
     port = free_tcp_port_factory()
     server = start_archivebox_server(tmp_path, port=port, env=env, log_name="foreground.log")
     try:
-        dropped = pg_query(
-            pg_server,
-            dbname,
-            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid()",
-        )
-        assert dropped and all(row[0] for row in dropped)
+        disconnect_clients(pg_server, dbname)
         # Cross multiple ownership polls. Losing the parent's session must
         # not stop HTTP or the queue worker it already started.
         for _ in range(3):
@@ -1266,12 +1276,7 @@ def test_postgres_crawl_id_reconnects_after_disconnect(pg_server, tmp_path):
             time.sleep(0.05)
         # A primary switch drops all sessions at once. Let the command
         # reacquire its own crawl and finish through normal queue selection.
-        dropped = pg_query(
-            pg_server,
-            dbname,
-            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid()",
-        )
-        assert dropped and all(row[0] for row in dropped)
+        disconnect_clients(pg_server, dbname)
         assert runner.wait(timeout=120) == 0, log.read_text()
         assert pg_query(pg_server, dbname, "SELECT status FROM core_snapshot") == [("sealed",)]
         assert pg_query(pg_server, dbname, "SELECT status FROM core_archiveresult WHERE plugin='hashes'") == [("succeeded",)]
@@ -1304,12 +1309,7 @@ def test_postgres_daemon_reconnects_after_disconnect(pg_server, tmp_path):
             if count == 1:
                 # Drop the daemon's scheduler and async ORM connections in this
                 # disposable database. The same PID must handle the next add.
-                dropped = pg_query(
-                    pg_server,
-                    dbname,
-                    "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid()",
-                )
-                assert dropped and all(row[0] for row in dropped)
+                disconnect_clients(pg_server, dbname)
         assert pg_query(pg_server, dbname, "SELECT status FROM core_snapshot") == [("sealed",), ("sealed",)]
     finally:
         runner.terminate()
