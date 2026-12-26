@@ -1517,7 +1517,12 @@ def _build_snapshot_replay_response(request: HttpRequest, snapshot: Snapshot, pa
     # Raw source previews and thumbnails are rendered by the file server.
     # Only plugin templates can need metadata for other files in the capture.
     plugin_preview_requested = (
-        request.GET.get("preview") not in (None, "", "thumbnail") and not request.GET.get("raw") and not request.GET.get("files")
+        request.GET.get("preview") not in (None, "", "thumbnail")
+        and not request.GET.get("raw")
+        and not request.GET.get("files")
+        # A saved PDF with an ArchiveResult must use the same download
+        # page as a standalone PDF instead of embedding a native viewer.
+        and not (request_config.SHOULD_NEUTER_RISKY_REPLAY and rel_path.lower().endswith(".pdf"))
     )
     with measure_replay_io(request, "replay_result_metadata", storage=False):
         rel_path, archive_result, fallback_relpaths = _resolve_archiveresult_relpath(

@@ -2315,23 +2315,34 @@ class TestUrlRouting:
                     config = get_request_config(response.wsgi_request)
                     origins = tuple(dict.fromkeys((get_web_base_url(config=config), get_admin_base_url(config=config), get_base_url(config=config))))
                     ancestors = next(d.strip() for d in csp.split(';') if d.strip().startswith('frame-ancestors'))
-                    assert ancestors == "frame-ancestors 'self' " + ' '.join(origins), ancestors
+                    download_only = path.endswith('.pdf') and config.SHOULD_NEUTER_RISKY_REPLAY
+                    if download_only:
+                        assert ancestors == "frame-ancestors 'self'", ancestors
+                        assert "sandbox allow-downloads allow-same-origin;" in csp
+                        assert "default-src 'none'" in csp and "script-src 'none'" in csp
+                    else:
+                        assert ancestors == "frame-ancestors 'self' " + ' '.join(origins), ancestors
+                        assert "script-src 'self'" in csp  # trusted viewer can run
                     assert '*' not in ancestors  # no unrelated snapshots/sites
                     assert "object-src 'none'" in csp
                     assert "form-action 'none'" in csp
                     assert "base-uri 'none'" in csp
-                    assert "script-src 'self'" in csp  # trusted viewer can run
                     if path.endswith('.pdf'):
                         viewer = response_body(response).decode()
                         saved = client.get(target.path, HTTP_HOST=target.netloc)
                         assert saved.status_code == 200
                         assert saved['Content-Type'] == 'application/pdf'
                         assert saved['X-Content-Type-Options'] == 'nosniff'
-                        assert '<iframe' in viewer
-                        assert '#toolbar=1' in viewer
-                        assert not saved.get('Content-Disposition', '').startswith('attachment')
-                        if config.SHOULD_NEUTER_RISKY_REPLAY:
+                        if download_only:
+                            assert '<iframe' not in viewer and '<embed' not in viewer and '<script' not in viewer
+                            assert 'Download PDF' in viewer
+                            assert saved['Content-Disposition'].startswith('attachment')
                             assert "script-src 'none'" in saved['Content-Security-Policy']
+                            assert "sandbox;" in saved['Content-Security-Policy']
+                        else:
+                            assert '<iframe' in viewer
+                            assert '#toolbar=1' in viewer
+                            assert not saved.get('Content-Disposition', '').startswith('attachment')
                     if path.endswith('.mhtml'):
                         assert 'sandbox="allow-popups allow-popups-to-escape-sandbox allow-same-origin"' in response_body(response).decode()
 

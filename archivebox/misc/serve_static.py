@@ -1720,7 +1720,7 @@ def _serve_static_response(
         # download sends the reader's SameSite cookie. PDF bytes never do.
         response["Content-Security-Policy"] = (
             "sandbox allow-downloads allow-same-origin; default-src 'none'; style-src 'unsafe-inline'; "
-            "base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
+            "script-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
         )
         response["Cache-Control"] = "no-store"
         response["Referrer-Policy"] = "no-referrer"
