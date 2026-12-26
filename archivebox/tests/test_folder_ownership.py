@@ -4,7 +4,7 @@ from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
 
 from archivebox.core.models import Folder
-from archivebox.tests.conftest import ADMIN_TEST_HOST
+from archivebox.tests.conftest import ADMIN_TEST_HOST, set_persona_cookies
 
 pytestmark = pytest.mark.django_db
 HOST = {"HTTP_HOST": ADMIN_TEST_HOST}
@@ -128,6 +128,7 @@ def test_share_review_keeps_previous_owners_inherited_access(admin_client, admin
     persona = Persona.objects.create(name="Research", created_by=admin_user)
     snapshot.crawl.persona = persona
     snapshot.crawl.save(update_fields=["persona"])
+    set_persona_cookies(snapshot.crawl, "example.com")
     owner = user_manager().create_user(username="maya", is_staff=True)
     url = f"/admin/core/snapshot/{snapshot.pk}/set-permissions/"
     draft = {"share_action": "save", "owner": owner.pk}
@@ -150,6 +151,7 @@ def test_bulk_share_review_follows_crawl_overrides(admin_client, admin_user):
 
     persona = Persona.objects.create(name="Library", created_by=admin_user)
     crawl = Crawl.objects.create(urls="https://www.loc.gov/", created_by=admin_user, persona=persona, config={"PERMISSIONS": "private"})
+    set_persona_cookies(crawl, "www.loc.gov", "www.nasa.gov")
     original = Snapshot.objects.create(crawl=crawl, url=crawl.urls)
     override = Snapshot.objects.create(crawl=crawl, url="https://www.nasa.gov/", config={"PERMISSIONS": "unlisted"})
     url = "/admin/crawls/crawl/"
@@ -191,3 +193,61 @@ def test_folder_share_batch_is_atomic_and_groups_writes(admin_client, admin_user
         table = relation.through._meta.db_table
         writes = [q for q in queries if q["sql"].startswith(("INSERT", "DELETE")) and table in q["sql"]]
         assert len(writes) <= 2
+
+
+def test_share_review_matches_only_cookie_hosts_before_grouping(admin_client, admin_user):
+    import json
+    from lxml.html import fromstring
+    from archivebox.core.models import Snapshot
+    from archivebox.crawls.models import Crawl
+    from archivebox.personas.models import Persona
+
+    persona = Persona.objects.create(name="Library", created_by=admin_user)
+    persona.ensure_dirs()
+    folder = Folder.objects.create(name="Research", created_by=admin_user, permissions="private")
+    crawl = Crawl.objects.create(urls="https://www.loc.gov/", created_by=admin_user, persona=persona, folder=folder)
+    for host in ("www.loc.gov", "catalog.loc.gov", "news.google.co.uk", "www.nasa.gov", "notgoogle.co.uk"):
+        Snapshot.objects.create(crawl=crawl, url=f"https://{host}/", folder=folder, config={"PERMISSIONS": "private"})
+    endpoint = f"/admin/core/folder/{folder.pk}/set-permissions/"
+    draft = {"share_action": "save", "permissions": "public"}
+    (persona.path / "cookies.txt").write_text("#HttpOnly_.google.co.uk\tTRUE\t/\tTRUE\t0\treader\tprivate-value\n")
+    (persona.path / "auth.json").write_text(
+        json.dumps(
+            {
+                "cookies": [{"name": "session", "value": "private-value", "domain": "catalog.loc.gov", "hostOnly": True}],
+                "origins": [{"origin": "https://www.nasa.gov", "localStorage": [{"name": "key", "value": "private-value"}]}],
+            }
+        )
+    )
+    response = admin_client.post(endpoint, draft, **HOST)
+    review = response.json()["review"]
+    assert "private-value" not in review
+    danger = fromstring(review).xpath('//*[contains(@class, "share-persona")][.//strong[@class="danger"]]')
+    assert len(danger) == 1
+    content = danger[0].text_content()
+    assert "2 snapshots" in content and "google.co.uk" in content and "loc.gov" in content
+    assert "nasa.gov" not in content and "notgoogle.co.uk" not in content
+    folder.refresh_from_db()
+    assert folder.permissions == "private"
+    (persona.path / "cookies.txt").write_text("")
+    (persona.path / "auth.json").write_text('{"cookies": []}')
+    response = admin_client.post(endpoint, draft, **HOST)
+    assert "review" not in response.json()
+    folder.refresh_from_db()
+    assert folder.permissions == "public"
+
+
+def test_share_review_uses_saved_request_cookie_after_persona_clear(admin_client, admin_user, snapshot):
+    import json
+
+    set_persona_cookies(snapshot.crawl, "example.com")
+    (snapshot.crawl.persona.path / "cookies.txt").write_text("")
+    path = snapshot.output_dir / "headers" / "headers.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"request_headers": {"cookie": "reader=private-value"}}))
+    url = f"/admin/core/snapshot/{snapshot.pk}/set-permissions/"
+    draft = {"share_action": "save", "permissions": "unlisted"}
+    review = admin_client.post(url, draft, **HOST).json()["review"]
+    assert "Dangerous to share" in review and "private-value" not in review
+    path.write_text(json.dumps({"request_headers": {}, "response_headers": {"Set-Cookie": "reader=private-value"}}))
+    assert "review" not in admin_client.post(url, draft, **HOST).json()

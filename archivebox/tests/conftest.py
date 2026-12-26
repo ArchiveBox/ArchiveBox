@@ -1540,6 +1540,18 @@ def admin_user(request):
     )
 
 
+def set_persona_cookies(crawl, *hosts):
+    from archivebox.personas.models import Persona
+
+    if not crawl.persona_id:
+        crawl.persona = Persona.objects.create(name="Signed in", created_by=crawl.created_by)
+        crawl.save(update_fields=["persona"])
+    crawl.persona.ensure_dirs()
+    (crawl.persona.path / "cookies.txt").write_text(
+        "# Netscape HTTP Cookie File\n" + "".join(f"{host}\tFALSE\t/\tTRUE\t0\treader\tmember\n" for host in hosts),
+    )
+
+
 def set_machine_config(**values) -> None:
     """Persist settings where the next request reads them, independently of Django startup."""
     from archivebox.machine.models import Machine

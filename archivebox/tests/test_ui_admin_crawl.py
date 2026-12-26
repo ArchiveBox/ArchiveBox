@@ -1196,6 +1196,7 @@ def test_share_persona_review(live_server, browser_runtime, admin_user, settings
     from archivebox.core.models import Folder
     from archivebox.machine.models import Machine
     from archivebox.personas.models import Persona
+    from archivebox.tests.conftest import set_persona_cookies
 
     config = {"BASE_URL": live_server.url, "SERVER_SECURITY_MODE": "safe-onedomain-nojsreplay"}
     settings.CONFIG = get_config(overrides=config)
@@ -1224,6 +1225,8 @@ def test_share_persona_review(live_server, browser_runtime, admin_user, settings
             folder=folder,
             config={"PERMISSIONS": "private"},
         )
+        if name != "Anonymous":
+            set_persona_cookies(crawl, *domains)
         for url in sources:
             Snapshot.objects.create(crawl=crawl, url=url, folder=folder, config={"PERMISSIONS": "private"})
     with ThreadPoolExecutor(1) as pool, sync_playwright() as playwright:

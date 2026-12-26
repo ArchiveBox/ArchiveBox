@@ -21,7 +21,7 @@ from django.test import Client, RequestFactory
 from django.urls import reverse
 
 from archivebox.core.middleware import ADMIN_LOGIN_HINT_COOKIE
-from archivebox.tests.conftest import ADMIN_TEST_HOST
+from archivebox.tests.conftest import ADMIN_TEST_HOST, set_persona_cookies
 from archivebox.tests.test_archive_result_service import _run_shipped_snapshot_hook
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -2394,6 +2394,7 @@ def configured_snapshot_admin(live_server):
 def test_snapshot_change_form_saves_new_folder_on_mobile(configured_snapshot_admin, browser_runtime, admin_user, snapshot):
     from playwright.sync_api import expect, sync_playwright
 
+    set_persona_cookies(snapshot.crawl, "example.com")
     origin = configured_snapshot_admin.url
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
@@ -3263,6 +3264,7 @@ def test_change_form_sharing(configured_snapshot_admin, browser_runtime, admin_u
     from archivebox.crawls.models import CrawlSchedule
     from archivebox.personas.models import Persona
 
+    set_persona_cookies(snapshot.crawl, "example.com")
     origin = configured_snapshot_admin.url
     reader = type(admin_user).objects.create_user(username="iris", is_staff=True)
     type(admin_user).objects.create_user(username="maya", is_staff=True)

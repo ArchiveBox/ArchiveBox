@@ -245,6 +245,42 @@ def auth_domain_entries(payload):
         yield normalized_domain(entry.get("origin") or entry.get("url")), count
 
 
+def profile_cookie_counts(root):
+    for directory in profile_directories(root):
+        for database in (directory / "Cookies", directory / "Network" / "Cookies"):
+            if database.exists():
+                with sqlite3.connect(database.as_uri() + "?mode=ro", uri=True, timeout=0.1) as connection:
+                    yield from connection.execute("SELECT host_key, count(*) FROM cookies GROUP BY host_key")
+
+
+def cookie_domains(persona):
+    """Only cookie scopes, without the full profile walk or unrelated browser storage."""
+    from archivebox.storage.inputs import persona_file
+
+    domains = set()
+
+    def add(host, subdomains):
+        host = normalized_domain(host)
+        if host:
+            domains.add(("." if subdomains else "") + host.encode("idna").decode("ascii"))
+
+    for line in (persona_file(persona, "cookies.txt") or b"").splitlines():
+        fields = line.removeprefix(b"#HttpOnly_").split(b"\t", 6)
+        if len(fields) == 7 and not fields[0].startswith(b"#"):
+            add(fields[0].decode(), fields[1] == b"TRUE")
+    auth = json.loads(persona_file(persona, "auth.json") or b"{}")
+    if not isinstance(auth, dict) or not isinstance(auth.get("cookies", []), list):
+        raise ValueError("Invalid cookie export")
+    for cookie in auth.get("cookies", []):
+        if not isinstance(cookie, dict) or not isinstance(cookie.get("domain"), str):
+            raise ValueError("Invalid cookie domain")
+        host = cookie["domain"]
+        add(host, not cookie["hostOnly"] if "hostOnly" in cookie else host.startswith("."))
+    for host, _ in profile_cookie_counts(persona.path / "chrome_profile"):
+        add(host, host.startswith("."))
+    return domains
+
+
 def browser_state_summary(persona, profile_inventory=None):
     """Counts and exact hostnames only: credential values never enter the result."""
     domains = {}
@@ -279,13 +315,9 @@ def browser_state_summary(persona, profile_inventory=None):
             updated = datetime.fromtimestamp(stat.st_mtime, timezone.utc)
             if not profile["updated"] or updated > profile["updated"]:
                 profile["updated"] = updated
-        for directory in [] if profile_inventory is not None else profile_directories(root):
-            for database in (directory / "Cookies", directory / "Network" / "Cookies"):
-                if not database.exists():
-                    continue
-                with sqlite3.connect(database.as_uri() + "?mode=ro", uri=True, timeout=0.1) as connection:
-                    for domain, count in connection.execute("SELECT host_key, count(*) FROM cookies GROUP BY host_key"):
-                        add(domain, count, "Chrome")
+        if profile_inventory is None:
+            for domain, count in profile_cookie_counts(root):
+                add(domain, count, "Chrome")
     except (OSError, ValueError, sqlite3.Error):
         unavailable.append("Chrome profile")
 

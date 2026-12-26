@@ -331,7 +331,7 @@ def test_private_email_invitation(live_server, browser_runtime, admin_user, sett
     from archivebox.config.common import get_config
     from archivebox.core.models import Folder, Snapshot
     from archivebox.crawls.models import Crawl
-    from archivebox.tests.conftest import set_machine_config
+    from archivebox.tests.conftest import set_machine_config, set_persona_cookies
     from archivebox.tests.test_snapshot_output_stacks import IMAGE_FIXTURE, save_response_image
 
     port, password, inbox = mailpit
@@ -365,6 +365,7 @@ def test_private_email_invitation(live_server, browser_runtime, admin_user, sett
         config={"PERMISSIONS": "private"},
         status=Snapshot.StatusChoices.SEALED,
     )
+    set_persona_cookies(crawl, "www.si.edu")
     save_response_image(snapshot)
     record = folder or snapshot
 
