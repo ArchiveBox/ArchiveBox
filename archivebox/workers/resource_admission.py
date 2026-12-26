@@ -405,7 +405,9 @@ class ResourceAdmission:
         # measured growth can also invalidate a previously learned limit.
         # Otherwise one release of RAM can start several hook trees at once.
         capacity = min(configured, active + slots)
-        if active:
+        # Concurrent crawls share this estimate. A smaller crawl's configured
+        # ceiling limits its own slots, but says nothing about host capacity.
+        if active and capacity < configured:
             self._concurrency = min(self._concurrency, capacity)
         ceiling = self.concurrency_limit(
             capacity,

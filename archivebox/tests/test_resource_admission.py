@@ -526,6 +526,16 @@ def test_auto_admission_grows_gradually_and_backs_off_without_canceling_work():
     assert admission.concurrency_limit(1, pressure=False, now=40) == 1
 
 
+def test_smaller_crawl_does_not_throttle_other_crawls_on_the_same_runner():
+    admission = ResourceAdmission()
+    cost = 1024 * 1024
+    assert admission.additional_snapshot_slots(8, active=1, observed_cost=cost, initial=8) == 7
+    # A four-slot crawl checks for work between two refills of an eight-slot
+    # crawl. Its own limit still applies even if the host has spare capacity.
+    assert admission.additional_snapshot_slots(4, active=4, observed_cost=cost) == 0
+    assert admission.additional_snapshot_slots(8, active=4, observed_cost=cost) == 4
+
+
 def test_memory_limited_refills_do_not_accumulate_parallel_starts():
     import psutil
 
