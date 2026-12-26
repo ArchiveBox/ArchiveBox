@@ -257,3 +257,60 @@ def test_scoped_file_browser_keeps_originals_and_only_previews_saved_images(snap
         expect(capture).to_be_visible()
         assert capture.evaluate("async img => { await img.decode(); return img.naturalWidth > 0; }")
         browser.close()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_document_preview_uses_saved_response_images(snapshot, live_server, browser_runtime):
+    import hashlib
+    import json
+    from pathlib import Path
+
+    from archivebox.core.routes_util import build_snapshot_url
+    from archivebox.machine.models import Machine
+
+    machine = Machine.current()
+    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{urlsplit(live_server.url).port}"}
+    machine.save(update_fields=["config"])
+    snapshot.permissions = "public"
+    snapshot.save(update_fields=["permissions"])
+    url = "https://archivebox.io/assets/icon.png?resize=192,192"
+    # Responsive sites often save only a srcset candidate, with no response for src.
+    documents = {
+        "defuddle/content.html": f'<img src="https://archivebox.io/assets/icon.png" srcset="{url} 192w" alt="Icon">',
+        "readability/content.md": f"![Icon]({url})",
+    }
+    image = (Path(__file__).parents[2] / "publicsite/assets/icon.png").read_bytes()
+    record = {"url": url, "method": "GET", "status": 200, "path": "./all/captured.png"}
+    files = {
+        **{name: source.encode() for name, source in documents.items()},
+        "responses/all/captured.png": image,
+        "responses/index.jsonl": json.dumps(record).encode(),
+    }
+    inventory = []
+    for name, body in files.items():
+        path = snapshot.output_dir / name
+        path.parent.mkdir(exist_ok=True, parents=True)
+        path.write_bytes(body)
+        inventory.append({"path": name, "hash": hashlib.sha256(body).hexdigest(), "size": len(body)})
+    hashes = snapshot.output_dir / "hashes/hashes.json"
+    hashes.parent.mkdir(exist_ok=True)
+    hashes.write_text(json.dumps({"files": inventory}))
+
+    root = build_snapshot_url(str(snapshot.id), "").rstrip("/") + "/"
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(
+            executable_path=str(browser_runtime["chrome_binary"]),
+            args=[*browser_runtime["chrome_args"], f"--host-resolver-rules=MAP {urlsplit(root).hostname} 127.0.0.1"],
+        )
+        page = browser.new_page()
+        requests = []
+        page.on("request", lambda req: requests.append(req.url))
+        for name, source in documents.items():
+            page.goto(root + name + "?preview=1&raw=1&view=preview")
+            reader = page.frame_locator("iframe.document-preview")
+            expect(reader.locator('img[alt="Icon"]')).to_have_count(1)
+            assert reader.locator("img").evaluate("async img => { await img.decode(); return img.naturalWidth; }") == 192
+            page.get_by_role("button", name="Source").click()
+            expect(page.locator("pre.archivebox-text-preview")).to_have_text(source)
+        assert all(url.startswith(root) for url in requests)
+        browser.close()

@@ -1003,6 +1003,7 @@ def _render_text_preview_document(
     passive_preview: bool = False,
     saved_images=None,
     original_url="",
+    replay_html: str | None = None,
 ) -> str:
     escaped_title = html.escape(title)
     escaped_text = html.escape(text)
@@ -1013,7 +1014,13 @@ def _render_text_preview_document(
     if suffix in {".md", ".markdown", ".html", ".htm"}:
         controls = loader.render_to_string(
             "static/preview_mode.html",
-            {"standalone": True, "markdown": suffix in {".md", ".markdown"}, "saved_images": saved_images, "original_url": original_url},
+            {
+                "standalone": True,
+                "markdown": suffix in {".md", ".markdown"},
+                "saved_images": saved_images,
+                "original_url": original_url,
+                "replay_html": replay_html,
+            },
         )
         icon = loader.render_to_string("static/download_icon.html")
         controls += f'<a href="{html.escape(download_url)}" download="{escaped_title}" aria-label="Download" style="color:inherit;display:flex">{icon}</a>'
@@ -1021,7 +1028,7 @@ def _render_text_preview_document(
     if passive_preview and controls:
         # One-domain replay blocks viewer JS as well as captured scripts.
         # Use normal links and keep the existing replay CSP on both documents.
-        rendered = _render_markdown_document(text) if suffix in {".md", ".markdown"} else text
+        rendered = replay_html or (_render_markdown_document(text) if suffix in {".md", ".markdown"} else text)
         body = f'<iframe class="document-preview" sandbox="" title="{escaped_title}" srcdoc="{html.escape(rendered)}"></iframe>'
     return f"""<!doctype html>
 <html lang="en" class="{"plain" if plain else ""}">
@@ -1967,13 +1974,22 @@ def _serve_static_response(
             if unknown_source and re.search(r"[\x00-\x08\x0e-\x1a\x1c-\x1f]", decoded):
                 decoded = "Preview unavailable for this file type. Use Download."
         saved_images = {}
+        replay_html = None
         original_url = getattr(request, "archivebox_snapshot_url", "")
+        suffix = display_path.suffix.lower()
         if (
             original_url
             and document_root
-            and display_path.suffix.lower() in {".md", ".markdown", ".html", ".htm"}
-            and ("<img" in decoded or "![" in decoded)
+            and suffix in {".md", ".markdown", ".html", ".htm"}
+            and ("<img" in decoded.lower() or "![" in decoded)
         ):
+            # Run the same replay hooks as direct HTML and Markdown views.
+            # Keep the original bytes for Source and only send a second copy
+            # when a plugin actually resolved resources in the rendered page.
+            rendered = _render_markdown_document(decoded) if suffix in {".md", ".markdown"} else decoded
+            rewritten, count = _rewrite_replay_document_for_request(request, rendered, document_root, rel_path)
+            if count:
+                replay_html = rewritten
             # A host/path projection is independent of the tool that saved it.
             # Use only literal saved names, never URLs extracted from the text.
             for name in _load_file_inventory(document_root) or {}:
@@ -1991,6 +2007,7 @@ def _serve_static_response(
             display_path.name,
             saved_images=saved_images,
             original_url=original_url,
+            replay_html=replay_html,
             passive_preview=is_archive_replay and config.SHOULD_NEUTER_RISKY_REPLAY and request.GET.get("view") == "preview",
         )
         response = HttpResponse(wrapped, content_type="text/html; charset=utf-8")

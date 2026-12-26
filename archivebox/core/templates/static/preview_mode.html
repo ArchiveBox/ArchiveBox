@@ -34,6 +34,7 @@
 </div>
 {% if output_path or markdown %}<script{% if request.archivebox_viewer_nonce %} nonce="{{ request.archivebox_viewer_nonce }}"{% endif %} id="archivebox-marked">{% include "static/marked.umd.min.js" %}</script>{% endif %}
 {% if saved_images %}{{ saved_images|json_script:"saved-images" }}{% endif %}
+{% if replay_html %}{{ replay_html|json_script:"replay-html" }}{% endif %}
 <script{% if request.archivebox_viewer_nonce %} nonce="{{ request.archivebox_viewer_nonce }}"{% endif %} id="archivebox-preview-mode">
   // Both file URLs and ZIP members select a view without changing the download.
   const modeButtons = document.querySelector(".preview-mode");
@@ -107,7 +108,8 @@
     frame.referrerPolicy = "no-referrer";
     const markdown = /\.(md|markdown)$/i.test(name);
     const text = pre.textContent;
-    let body = markdown ? marked.parse(text) : text;
+    const replay = document.getElementById("replay-html");
+    let body = replay ? JSON.parse(replay.textContent) : markdown ? marked.parse(text) : text;
     // Parse in an inert template. Attaching captured markup to the viewer
     // would start requests before we could resolve the archived images.
     if (/<(?:img|iframe|object|embed)\b/i.test(body)) {
@@ -137,13 +139,22 @@
       const images = JSON.parse(document.getElementById("saved-images").textContent);
       let remaining = 16 * 1024 * 1024;
       let count = 0;
-      for (const node of template.content.querySelectorAll("[srcset]")) node.removeAttribute("srcset");
-      for (const img of template.content.querySelectorAll("img[src]")) {
-        const src = img.getAttribute("src");
+      // Replay may have found only responsive variants. Pick one saved body
+      // before discarding srcset, and fetch only paths from the inventory.
+      const saved = new Map(Object.values(images).map(path => [new URL(path, location.href).pathname, path]));
+      for (const img of template.content.querySelectorAll("img")) {
+        const src = img.getAttribute("src") || "";
         if (/^data:image\//i.test(src)) continue;
         try {
           const original = new URL(src, "{{ original_url|escapejs }}");
-          const path = images[original.host + decodeURIComponent(original.pathname)];
+          let path;
+          for (const candidate of [src, ...img.srcset.split(/,\s+/)]) {
+            if (!candidate) continue;
+            const url = new URL(candidate.trim().split(/\s+/)[0], location.href);
+            if (url.origin === location.origin) path = saved.get(url.pathname);
+            if (path) break;
+          }
+          path ||= images[original.host + decodeURIComponent(original.pathname)];
           if (path && remaining && ++count <= 64) {
             const blob = await savedImage(path, remaining);
             if (blob) {
@@ -155,6 +166,7 @@
         } catch { /* The snapshot may contain only part of a page. */ }
         img.replaceWith(img.alt);
       }
+      for (const node of template.content.querySelectorAll("[srcset]")) node.removeAttribute("srcset");
     }
     {% endif %}
     function display(params) {
