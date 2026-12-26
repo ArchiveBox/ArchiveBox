@@ -747,3 +747,107 @@ def test_folder_grants_stay_in_the_snapshot_query(member, admin_user):
     root.shared_with.remove(member)
     assert not visible.exists()
     assert not can_read_private_snapshot(member, article)
+
+
+def test_storage_records_follow_snapshot_grants(member, library, admin_user):
+    from archivebox.core.models import ArchiveResult, Folder
+    from archivebox.core.permissions import scoped_records
+    from archivebox.storage.models import ArchiveResultFile, File
+
+    member.is_staff = True
+    member.save(update_fields=["is_staff"])
+    grant(member, "core.view_archiveresult", "core.add_archiveresult", "core.change_archiveresult", "core.view_snapshot")
+    folder = Folder.objects.create(name="References", created_by=admin_user)
+    child = Folder.objects.create(name="Manuals", parent=folder, created_by=admin_user)
+    snapshot = capture(admin_user, "https://docs.djangoproject.com/en/stable/topics/files/")
+    snapshot.folder = child
+    snapshot.save(update_fields=["folder"])
+    result = ArchiveResult.objects.create(snapshot=snapshot, plugin="title", output_files={"title.txt": {"size": 13}})
+    link = result.file_links.get()
+
+    def check_grants(*, read, write):
+        for rows in (File.all_objects.filter(pk=link.file_id), ArchiveResultFile.objects.filter(pk=link.pk)):
+            assert scoped_records(member, rows).exists() is read
+            assert scoped_records(member, rows, "change").exists() is write
+        detail = library.get(f"/admin/core/archiveresult/{result.pk}/change/")
+        if read:
+            assert detail.status_code == 200 and b"title.txt" in detail.content
+            assert detail.context["has_change_permission"] is write
+        else:
+            assert detail.status_code == 302 and b"title.txt" not in detail.content
+        response = library.get("/admin/core/archiveresult/add/")
+        assert response.status_code == 200
+        choices = response.context["adminform"].form.fields["snapshot"].queryset
+        assert choices.filter(pk=snapshot.pk).exists() is write
+        for term in ("", "django"):
+            suggestions = library.get(
+                "/admin/autocomplete/",
+                {"app_label": "core", "model_name": "archiveresult", "field_name": "snapshot", "term": term},
+            )
+            assert suggestions.status_code == 200
+            assert [item["id"] for item in suggestions.json()["results"]] == ([str(snapshot.pk)] if write else [])
+
+    folder.shared_with.add(member)
+    check_grants(read=True, write=False)
+    folder.editors.add(member)
+    check_grants(read=True, write=True)
+    folder.editors.remove(member)
+    folder.shared_with.remove(member)
+    check_grants(read=False, write=False)
+    snapshot.shared_with.add(member)
+    check_grants(read=True, write=False)
+    snapshot.shared_with.remove(member)
+    check_grants(read=False, write=False)
+
+
+def test_private_remote_output_follows_live_folder_grants(member, library, admin_user, settings, tmp_path):
+    from pathlib import Path
+    from urllib.parse import urlsplit
+
+    from django.http import StreamingHttpResponse
+
+    from archivebox.config import CONSTANTS
+    from archivebox.core.models import ArchiveResult, Folder
+    from archivebox.storage.workers import upload
+
+    bucket = tmp_path / "bucket"
+    settings.STORAGES = {
+        **settings.STORAGES,
+        "archive_remote": {"BACKEND": "django.core.files.storage.FileSystemStorage", "OPTIONS": {"location": bucket}},
+    }
+    folder = Folder.objects.create(name="Reading", created_by=admin_user, permissions="private")
+    snapshot = capture(admin_user, "https://archivebox.io/")
+    snapshot.folder = folder
+    snapshot.save(update_fields=["folder"])
+    image = (Path(__file__).parents[2] / "publicsite/assets/social-card.png").read_bytes()
+    output = snapshot.output_dir / "screenshot/screenshot.png"
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_bytes(image)
+    result = ArchiveResult.objects.create(
+        snapshot=snapshot,
+        plugin="screenshot",
+        status="succeeded",
+        output_files={output.name: {"size": len(image)}},
+    )
+    snapshot.write_index_jsonl()
+    assert snapshot.seal()
+    upload("snapshot", snapshot.pk)
+    assert result.file_links.get().file.is_registered
+    assert (bucket / output.relative_to(CONSTANTS.ARCHIVE_DIR)).read_bytes() == image
+    output.unlink()
+
+    folder.shared_with.add(member)
+    path = "/screenshot/screenshot.png?raw=1"
+    response = library.get("/admin/core/snapshot/replay-auth/", {"snapshot": snapshot.pk, "next": path})
+    assert response.status_code == 302
+    # Replay has its own host and never receives the admin session cookie.
+    target = urlsplit(response["Location"])
+    replay = Client(HTTP_HOST=target.netloc)
+    assert replay.get(target.path + "?" + target.query).status_code == 302
+    partial = replay.get(path, HTTP_RANGE="bytes=12-33")
+    assert partial.status_code == 206
+    assert isinstance(partial, StreamingHttpResponse)
+    assert b"".join(partial) == image[12:34]
+    folder.shared_with.remove(member)
+    denied = replay.get(path, HTTP_RANGE="bytes=12-33")
+    assert denied.status_code == 302 and "/admin/core/snapshot/replay-auth/" in denied["Location"]
