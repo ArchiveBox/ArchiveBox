@@ -528,12 +528,16 @@ def test_auto_admission_grows_gradually_and_backs_off_without_canceling_work():
 
 def test_smaller_crawl_does_not_throttle_other_crawls_on_the_same_runner():
     admission = ResourceAdmission()
+    # A real stall on the CI host must block all parallel starts. Test how
+    # two crawls share the learned limit when both fit in available memory.
     cost = 1024 * 1024
-    assert admission.additional_snapshot_slots(8, active=1, observed_cost=cost, initial=8) == 7
-    # A four-slot crawl checks for work between two refills of an eight-slot
-    # crawl. Its own limit still applies even if the host has spare capacity.
-    assert admission.additional_snapshot_slots(4, active=4, observed_cost=cost) == 0
-    assert admission.additional_snapshot_slots(8, active=4, observed_cost=cost) == 4
+    available = 8 * cost
+    slots = admission.slots_for_headroom(8, active=1, observed_cost=cost, available=available)
+    assert admission.refill_slots(8, 1, slots, now=0, initial=8) == (8, 7)
+    slots = admission.slots_for_headroom(4, active=4, observed_cost=cost, available=available)
+    assert admission.refill_slots(4, 4, slots, now=1) == (4, 0)
+    slots = admission.slots_for_headroom(8, active=4, observed_cost=cost, available=available)
+    assert admission.refill_slots(8, 4, slots, now=2) == (8, 4)
 
 
 def test_memory_limited_refills_do_not_accumulate_parallel_starts():

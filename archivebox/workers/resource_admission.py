@@ -401,22 +401,7 @@ class ResourceAdmission:
             parallel_headroom = self.http_memory_headroom(minimum_free=minimum_free, required_memory=required)
             parallel_slots = self.slots_for_headroom(configured, active, observed_cost, parallel_headroom, active_memory=active_memory)
             slots = min(slots, max(first_slot, parallel_slots))
-        # Only grow into slots that fit. While captures are running, their
-        # measured growth can also invalidate a previously learned limit.
-        # Otherwise one release of RAM can start several hook trees at once.
-        capacity = min(configured, active + slots)
-        # Concurrent crawls share this estimate. A smaller crawl's configured
-        # ceiling limits its own slots, but says nothing about host capacity.
-        if active and capacity < configured:
-            self._concurrency = min(self._concurrency, capacity)
-        ceiling = self.concurrency_limit(
-            capacity,
-            pressure=partial,
-            now=time.monotonic(),
-            partial_pressure=partial,
-            initial=initial,
-        )
-        slots = max(0, ceiling - active)
+        ceiling, slots = self.refill_slots(configured, active, slots, now=time.monotonic(), partial=partial, initial=initial)
         if ceiling != previous_limit or slots < max(0, configured - active):
             logging.getLogger(__name__).info(
                 "Snapshot admission decision: configured=%s adaptive=%s active=%s slots=%s observed_cost=%s available=%s active_memory=%s parallel_available=%s pressure=%s",
@@ -434,6 +419,27 @@ class ResourceAdmission:
             required_memory = snapshot_memory_requirement(observed_cost, active=False)
             return slots, f"memory headroom {headroom} bytes below capture requirement {required_memory} bytes"
         return slots, None
+
+    def refill_slots(
+        self, configured: int, active: int, slots: int, *, now: float, partial: bool = False, initial: int = 1
+    ) -> tuple[int, int]:
+        """Apply the shared concurrency limit to the slots that fit this crawl."""
+        # Only grow into slots that fit. While captures are running, their
+        # measured growth can also invalidate a previously learned limit.
+        # Otherwise one release of RAM can start several hook trees at once.
+        capacity = min(configured, active + slots)
+        # Concurrent crawls share this estimate. A smaller crawl's configured
+        # ceiling limits its own slots, but says nothing about host capacity.
+        if active and capacity < configured:
+            self._concurrency = min(self._concurrency, capacity)
+        ceiling = self.concurrency_limit(
+            capacity,
+            pressure=partial,
+            now=now,
+            partial_pressure=partial,
+            initial=initial,
+        )
+        return ceiling, max(0, ceiling - active)
 
     @staticmethod
     def slots_for_headroom(
