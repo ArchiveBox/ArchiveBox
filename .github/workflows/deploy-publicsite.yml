@@ -5,6 +5,11 @@ on:
     branches: [dev]
   pull_request:
   workflow_dispatch:
+    inputs:
+      capture_run:
+        description: Recover validated screenshot bundles from a completed dev run
+        type: string
+        required: false
   # Pick up independent wiki, README and gallery updates without coupling
   # their release workflows or giving other repositories deployment access.
   schedule:
@@ -56,14 +61,96 @@ jobs:
           version: "0.13.5"
           # Match core CI: the locked native dependencies support Python 3.13.
           python-version: "3.13"
+      # Recover a completed capture whose base succeeded but whose plugin
+      # jobs prevented assembly. Never combine artifacts from different runs.
+      - name: Verify the original screenshot run
+        id: recovery
+        if: inputs.capture_run != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CAPTURE_RUN: ${{ inputs.capture_run }}
+        run: |
+          [[ "$CAPTURE_RUN" =~ ^[1-9][0-9]*$ ]]
+          uv run --no-project python - <<'PY'
+          import os, sys
+          from pathlib import Path
+          sys.path.insert(0, 'bin')
+          import screenshot_gallery_helpers as gallery
+          api = gallery.pages_artifacts()
+          run = api.api(gallery.REPO, 'actions/runs/' + os.environ['CAPTURE_RUN'])
+          assert api.trusted(run, gallery.REPO, 'screenshots.yml', gallery.BRANCH, successful=False)
+          assert run['status'] == 'completed' and run['conclusion'] in ('success', 'failure')
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
+              print('revision=' + run['head_sha'], file=out)
+              print('attempt=' + str(run['run_attempt']), file=out)
+              print('date=' + run['updated_at'], file=out)
+          PY
+          gh run download "$CAPTURE_RUN" --repo "$GITHUB_REPOSITORY" --pattern 'gallery-capture-*' --dir "$RUNNER_TEMP/captures"
+          receipt=$(find "$RUNNER_TEMP/captures" -path '*/gallery-capture-*-base/receipt.json' | sort -V | tail -1)
+          plugins=$(jq -er .identity.PLUGIN_REVISION "$receipt")
+          [[ "$plugins" =~ ^[a-f0-9]{40}$ ]]
+          status=$(gh api "repos/ArchiveBox/abx-plugins/compare/$plugins...main?per_page=1" --jq .status)
+          [[ "$status" == ahead || "$status" == identical ]]
+          echo "plugins=$plugins" >> "$GITHUB_OUTPUT"
+      - name: Load the original plugin recipes
+        if: inputs.capture_run != ''
+        uses: actions/checkout@v4
+        with:
+          repository: ArchiveBox/abx-plugins
+          ref: ${{ steps.recovery.outputs.plugins }}
+          persist-credentials: false
+          path: .gallery-plugins
+          sparse-checkout: abx_plugins
       - name: Restore latest complete screenshots
         run: |
           mkdir "$RUNNER_TEMP/manual-screenshots"
           git ls-files -z 'publicsite/screenshots/*.png' | while IFS= read -r -d '' image; do
             mv "$image" "$RUNNER_TEMP/manual-screenshots/"
           done
-          uv run --no-project python bin/screenshot_gallery_helpers.py restore publicsite/screenshots
+          if [[ -z "$CAPTURE_RUN" ]]; then
+            uv run --no-project python bin/screenshot_gallery_helpers.py restore publicsite/screenshots
+            exit 0
+          fi
+          # Read the old dependency pins and version as data. Only the current
+          # gallery renderer and validation code are used for recovery.
+          git merge-base --is-ancestor "$CAPTURE_REVISION" HEAD
+          mkdir -p "$RUNNER_TEMP/recovery/bin"
+          git show "$CAPTURE_REVISION:uv.lock" > "$RUNNER_TEMP/recovery/uv.lock"
+          git show "$CAPTURE_REVISION:pyproject.toml" > "$RUNNER_TEMP/recovery/pyproject.toml"
+          cp -R bin/templates bin/screenshot_gallery_helpers.py "$RUNNER_TEMP/recovery/bin/"
+          uv run --no-project python - <<'PY'
+          import json, os, sys
+          from pathlib import Path
+          tmp = Path(os.environ['RUNNER_TEMP'])
+          sys.path[:0] = [str(tmp / 'recovery/bin'), '.gallery-plugins', '.github/pages']
+          import screenshot_gallery_helpers as gallery
+          import artifacts
+          revision = os.environ['CAPTURE_REVISION']
+          published = json.loads(artifacts.fetch(gallery.BASE, gallery.MANIFEST))
+          assert gallery.capture_meets_published_floor(revision, published, gallery.capture_revision_order(Path.cwd()), repo_dir=Path.cwd())
+          os.environ.update(GITHUB_SHA=revision, GITHUB_RUN_ID=os.environ['CAPTURE_RUN'], GITHUB_RUN_ATTEMPT=os.environ['CAPTURE_ATTEMPT'])
+          rows, missing = tmp / 'gallery.jsonl', tmp / 'unavailable.txt'
+          gallery.merge(tmp / 'captures', tmp / 'screenshots', rows, missing)
+          dest = Path('publicsite/screenshots')
+          for image in (tmp / 'screenshots').glob('*.png'):
+              (dest / image.name).write_bytes(image.read_bytes())
+          gallery.build_galleries(rows, tmp / 'Screenshots.md', dest / 'index.html', gallery.unavailable_names(missing))
+          manifest = gallery.validate_published_gallery(dest, {'head_sha': revision})
+          assert manifest['capture_count'] >= 3 * 35
+          assert all(f'{view}-{profile}.png' in manifest['files'] for view in ('navigation-tools-menu','first-time-setup-wizard') for profile in gallery.CAPTURE_PROFILES)
+          gallery_date = manifest['generated_at']
+          manifest['generated_at'] = os.environ['CAPTURE_DATE']
+          (dest / gallery.MANIFEST).write_text(json.dumps(manifest, indent=2, sort_keys=True) + '\n')
+          page = dest / 'index.html'
+          page.write_text(page.read_text().replace(gallery_date, manifest['generated_at']))
+          gallery.retain_published_plugin_captures(dest, published)
+          PY
         env:
+          CAPTURE_RUN: ${{ inputs.capture_run }}
+          CAPTURE_REVISION: ${{ steps.recovery.outputs.revision }}
+          CAPTURE_ATTEMPT: ${{ steps.recovery.outputs.attempt }}
+          CAPTURE_DATE: ${{ steps.recovery.outputs.date }}
+          PLUGIN_REVISION: ${{ steps.recovery.outputs.plugins }}
           GH_TOKEN: ${{ github.token }}
       - name: Keep manually captured screenshots
         run: |
