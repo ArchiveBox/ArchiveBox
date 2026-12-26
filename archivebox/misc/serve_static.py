@@ -1416,9 +1416,10 @@ def _apply_archive_replay_headers[Response: HttpResponse | StreamingHttpResponse
         # plugin viewer or worker. Installed replay assets use a separate route.
         response.headers["Content-Type"] = "text/plain; charset=utf-8"
     if mime == "application/pdf":
-        # Chrome requires its native viewer to load outside the HTML
-        # sandbox. Keep the strict PDF MIME type and deny web scripts.
-        response.headers["Content-Security-Policy"] = "script-src 'none'; base-uri 'none'; form-action 'none'; connect-src 'none'"
+        # The native viewer requires dropping the sandbox. On a shared
+        # origin keep the same sandbox as other documents, even for ranges.
+        response.headers["Content-Disposition"] = content_disposition_header(True, (display_path or fullpath).name)
+        patch_vary_headers(response, ("Range", "Sec-Fetch-Dest"))
 
     # The browser can receive partial or mislabeled outputs. Use the same
     # policy even when no bytes are available to inspect (HEAD, 304, Range).
@@ -1697,6 +1698,41 @@ def _serve_static_response(
     # Available captured assets can change without changing the CSS source.
     # Raw/ranges keep stored bytes; HEAD must not fetch a cold payload.
     content_type, encoding = _file_type(display_path.name)
+    if (
+        is_archive_replay
+        and config.SHOULD_NEUTER_RISKY_REPLAY
+        and content_type == "application/pdf"
+        and not request.GET.get("raw")
+        and not request.META.get("HTTP_RANGE")
+        and (request.headers.get("Sec-Fetch-Dest") == "iframe" or request.GET.get("preview"))
+    ):
+        # A preview must not start an automatic download. Return a fixed
+        # document without opening the PDF or running any viewer scripts.
+        response = HttpResponse(
+            '<!doctype html><meta charset="utf-8"><title>PDF</title>'
+            '<body style="display:grid;place-items:center;height:100vh;margin:0;font:500 15px system-ui;color-scheme:light dark">'
+            '<a href="?raw=1&amp;download=1" download style="display:flex;align-items:center;gap:8px;'
+            'padding:10px 16px;border-radius:8px;background:#831e42;color:white;text-decoration:none">'
+            + loader.render_to_string("static/download_icon.html")
+            + "Download PDF</a></body>",
+        )
+        # Only this fixed, scriptless link retains its origin so a private
+        # download sends the reader's SameSite cookie. PDF bytes never do.
+        response["Content-Security-Policy"] = (
+            "sandbox allow-downloads allow-same-origin; default-src 'none'; style-src 'unsafe-inline'; "
+            "base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
+        )
+        response["Cache-Control"] = "no-store"
+        response["Referrer-Policy"] = "no-referrer"
+        patch_vary_headers(response, ("Range", "Sec-Fetch-Dest"))
+        return _apply_archive_replay_headers(
+            response,
+            fullpath=fullpath,
+            display_path=display_path,
+            content_type="text/html",
+            is_archive_replay=True,
+            config=config,
+        )
     if encoding and request.GET.get("raw") and not request.GET.get("preview"):
         # A compressed archive is itself the requested file. Content-Encoding
         # would decompress it in the browser and invalidate digests and ranges.

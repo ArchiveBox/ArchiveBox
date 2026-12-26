@@ -1234,6 +1234,17 @@
             })();
         </script>
         <script>
+            function isNativePdfPreview(raw) {
+                const url = new URL(raw || 'about:blank', location.href)
+                if (!url.pathname.toLowerCase().endsWith('.pdf')) return false
+                {% if STATIC_EXPORT %}
+                return true
+                {% else %}
+                // Only an isolated capture origin can host the native PDF viewer.
+                const base = new URL("{% snapshot_base_url snapshot %}", location.href)
+                return url.origin === base.origin && base.origin !== location.origin
+                {% endif %}
+            }
             function versionSnapshotPreviewUrl(raw, outputRevision) {
                 // Refreshed outputs reuse their paths. Keep warm browser caching,
                 // but select new bytes after the already-loaded DB row changes.
@@ -1263,7 +1274,7 @@
                 if (window.location.hash) return
                 const target = versionSnapshotPreviewUrl(frame.dataset.defaultSrc || "{% snapshot_files_url snapshot %}", frame.dataset.outputRevision)
                 if (target) {
-                    if (new URL(target, window.location.href).pathname.endsWith('.pdf')) {
+                    if (isNativePdfPreview(target)) {
                         frame.removeAttribute('sandbox')
                     }
                     frame.src = target
@@ -1449,7 +1460,7 @@
             }
 
             function attachPreviewFrameHandlers(frame) {
-                if (new URL(frame.src || 'about:blank', window.location.href).pathname.endsWith('.pdf')) {
+                if (isNativePdfPreview(frame.src)) {
                     frame.removeAttribute('sandbox')
                     const pdfUrl = new URL(frame.src, window.location.href)
                     const options = new URLSearchParams(pdfUrl.hash.slice(1))
@@ -1460,9 +1471,6 @@
                 frame.onload = function() {
                     if (this.id === 'main-frame' && this.src && this.src !== 'about:blank') {
                         document.getElementById('replay-screenshot-cover')?.remove()
-                    }
-                    if (new URL(this.src || 'about:blank', window.location.href).pathname.endsWith('.pdf')) {
-                        this.removeAttribute('sandbox')
                     }
                     // Local files can have separate opaque origins. WebKit
                     // rejects even reading contentDocument on those frames.
@@ -1506,7 +1514,6 @@
                 cards.forEach(prioritizeCardThumbnail)
             }
 
-            // un-sandbox iframes showing pdfs (required to display pdf viewer)
             document.querySelectorAll('iframe').forEach((frame) => attachPreviewFrameHandlers(frame))
 
             // A gallery and a rendered document can share a filename. Keep
@@ -1761,10 +1768,7 @@
                 try {
                     nextSrcAbs = new URL(nextSrc, window.location.href).href
                 } catch (err) {}
-                const sandboxRequired = !(
-                    new URL(target, window.location.href).pathname.endsWith('.pdf')
-                    || isIsolatedPluginPreview(target)
-                )
+                const sandboxRequired = !(isNativePdfPreview(target) || isIsolatedPluginPreview(target))
                 // A viewer's own links can navigate without changing iframe.src.
                 // An explicit card click must reopen its viewer even in that case.
                 const reloadPreview = updateHash || currentSrc !== nextSrcAbs

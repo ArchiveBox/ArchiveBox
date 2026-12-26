@@ -446,6 +446,45 @@ def test_single_domain_installed_card_and_full_scripts(snapshot, client):
         assert scripts == "script-src 'self'", (provider, extension)
 
 
+def test_pdf_delivery_follows_replay_mode(snapshot, client, browser_runtime):
+    from pathlib import Path
+    from urllib.parse import urlsplit
+    from playwright.sync_api import sync_playwright
+    from archivebox.core.routes_util import build_snapshot_url
+
+    snapshot.permissions = "public"
+    snapshot.save(update_fields=["permissions"])
+    output = snapshot.output_dir / "pdf" / "output.pdf"
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]))
+        page = browser.new_page()
+        page.goto((Path(__file__).parent / "fixtures/crontab-resources/page.html").as_uri())
+        source = page.pdf()
+        browser.close()
+    output.write_bytes(source)
+    for mode in ("safe-subdomains-fullreplay", "safe-onedomain-nojsreplay", "auto"):
+        configure_hosts(mode=mode, base_url="http://archivebox.example.test:5797")
+        target = urlsplit(build_snapshot_url(str(snapshot.pk), "pdf/output.pdf"))
+        for method, headers in ((client.head, {}), (client.get, {}), (client.get, {"HTTP_RANGE": "bytes=0-63"})):
+            response = method(target.path, HTTP_HOST=target.netloc, **headers)
+            assert response.status_code == (206 if headers else 200)
+            assert response["Content-Type"] == "application/pdf"
+            if mode == "safe-subdomains-fullreplay":
+                assert not response.get("Content-Disposition", "").startswith("attachment")
+            else:
+                assert response["Content-Disposition"] == 'attachment; filename="output.pdf"'
+                assert "sandbox;" in response["Content-Security-Policy"]
+            if method == client.get:
+                assert b"".join(response.streaming_content) == (source[:64] if headers else source)
+        if mode != "safe-subdomains-fullreplay":
+            preview = client.get(target.path, HTTP_HOST=target.netloc, HTTP_SEC_FETCH_DEST="iframe")
+            assert preview["Content-Type"].startswith("text/html")
+            assert b"Download PDF" in preview.content
+            assert "sandbox allow-downloads allow-same-origin; default-src 'none'" in preview["Content-Security-Policy"]
+            assert "Sec-Fetch-Dest" in preview["Vary"]
+
+
 def test_saved_document_policy_ignores_manifest_mime_and_parse_errors(snapshot, client):
     from urllib.parse import urlsplit
 
