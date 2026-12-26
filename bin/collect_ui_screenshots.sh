@@ -111,7 +111,7 @@ PYSTOP
 
     # Keep bounded logs and whitelisted navigation metadata when a gallery fails.
     # Do not copy browser profiles, auth storage, screenshots, or response bodies.
-    if [[ "$cleanup_status" != "0" && -n "${SCREENSHOT_FAILURE_DIR:-}" && "$SCREENSHOT_FAILURE_DIR" == /* ]]; then
+    if [[ ( "$cleanup_status" != "0" || -s "$UNAVAILABLE_OUT" ) && -n "${SCREENSHOT_FAILURE_DIR:-}" && "$SCREENSHOT_FAILURE_DIR" == /* ]]; then
         local diagnostics_dir
         diagnostics_dir="$SCREENSHOT_FAILURE_DIR/$(basename "$CAPTURE_ROOT")"
         if (
@@ -535,6 +535,13 @@ PYOUTPUT
         fi
         if [[ -z "$discovered_preview_url" ]]; then
             echo "[!] The $supplementary_plugin snapshot did not expose its own verified output in the real snapshot UI" >&2
+            # The provider may have run successfully while its chosen output
+            # failed. Show hook states and timing without logging page data.
+            awk -v owner="$supplementary_plugin" -v output="$output_plugin" '
+                /^on_(Snapshot|CrawlSetup)__/ && ($2 == "failed" || index($1, "_" owner) || index($1, "_" output)) {
+                    print $1, $2, $4
+                }
+            ' "$capture_log" >&2
             if [[ -n "$UNAVAILABLE_OUT" ]] && (
                 cd "$DATA_DIR"
                 UI_SCREENSHOT_PLAN="$PLUGIN_SCREENSHOT_PLAN" UI_SCREENSHOT_SNAPSHOT_ID="$snapshot_id" \
