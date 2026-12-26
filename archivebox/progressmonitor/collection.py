@@ -24,8 +24,8 @@ from django.conf import settings
 from django.core.cache import cache, caches
 from django.db import DatabaseError, close_old_connections, connections
 from archivebox.misc.db import preview_query_budget, preview_timed_out
-from django.db.models import Count, Exists, F, Min, OuterRef, Q, Sum
-from django.db.models.functions import Now, Substr
+from django.db.models import Count, Exists, F, Max, Min, OuterRef, Q, RowRange, Sum, Window
+from django.db.models.functions import Coalesce, Greatest, Now, Substr
 from django.utils import timezone
 
 
@@ -207,6 +207,58 @@ def failed_load_count():
     return Count("downloaded_at", filter=Q(Exists(failed), status=Snapshot.StatusChoices.SEALED))
 
 
+def capture_times(crawl_id, snapshot_id, sampled_at):
+    """Active seconds for the crawl and the average per completed URL."""
+    from archivebox.core.models import ArchiveResult, Snapshot
+    from archivebox.machine.models import Process
+
+    completed = Q(snapshot__status=Snapshot.StatusChoices.SEALED)
+    # Missing download times indicate cancellation on sealed rows. Later
+    # hooks such as indexing don't belong to the original capture.
+    captured = completed & Q(start_ts__lt=F("snapshot__downloaded_at"))
+    unfinished = Q(snapshot__status__in=[Snapshot.StatusChoices.STARTED, Snapshot.StatusChoices.PAUSED])
+    finished_hook = Q(status__in=ArchiveResult.FINAL_STATES, end_ts__gt=F("start_ts"))
+    # A STARTED row alone can outlive its worker after an interruption.
+    running_hook = Q(
+        Exists(Process.objects.filter(pk=OuterRef("process_id"), status=Process.StatusChoices.RUNNING)),
+        snapshot__status=Snapshot.StatusChoices.STARTED,
+        status=ArchiveResult.StatusChoices.STARTED,
+        end_ts__isnull=True,
+        start_ts__lt=sampled_at,
+    )
+    results = ArchiveResult.objects.filter(
+        ((captured | unfinished) & finished_hook) | running_hook,
+        snapshot__crawl_id=crawl_id,
+    )
+    if snapshot_id is not None:
+        results = results.filter(snapshot_id=snapshot_id)
+
+    # Count each second once across all hooks for Active, and once per URL
+    # for AVG. A nested hook can finish before a previous one, so use the
+    # furthest previous end, never the span from first start to last end.
+    def previous_end(partition_by=None):
+        return Window(
+            Max(Coalesce("end_ts", sampled_at)),
+            partition_by=partition_by,
+            order_by=["start_ts", "pk"],
+            frame=RowRange(start=None, end=-1),
+        )
+
+    def duration(previous):
+        start = Greatest("start_ts", Coalesce(F(previous), "start_ts"))
+        return Greatest(Coalesce("end_ts", sampled_at), start) - start
+
+    timings = results.annotate(crawl_end=previous_end(), url_end=previous_end("snapshot_id")).aggregate(
+        active=Sum(duration("crawl_end")),
+        per_url=Sum(duration("url_end"), filter=completed),
+        timed=Count("snapshot_id", filter=completed, distinct=True),
+    )
+    return {
+        "active_time": timings["active"].total_seconds() if timings["active"] is not None else None,
+        "avg_snapshot_time": timings["per_url"].total_seconds() / timings["timed"] if timings["timed"] else None,
+    }
+
+
 def crawl_summary(crawl_id, *, snapshot_id=None, completed=None, total=None, active=False):
     """Sample sealed snapshot metadata without adding table scans to polls."""
     # A poll can land on any HTTP worker. Share the aggregate and its
@@ -251,11 +303,24 @@ def crawl_summary(crawl_id, *, snapshot_id=None, completed=None, total=None, act
                 totals = snapshots.aggregate(
                     first_snapshot_at=Min("created_at"),
                     snapshots=Count("pk", filter=sealed),
+                    unfinished=Count("pk", filter=Q(status__in=[Snapshot.StatusChoices.STARTED, Snapshot.StatusChoices.PAUSED])),
                     cancelled=Count("pk", filter=sealed & Q(downloaded_at__isnull=True)),
                     failed=failed_load_count(),
                     bytes=Sum("output_size", filter=sealed, default=0),
                     disk_bytes=Sum("output_size", default=0),
                 )
+                totals.update(active_time=None, avg_snapshot_time=None)
+                if totals.pop("unfinished") or totals["snapshots"] > totals["cancelled"]:
+                    # A large hook history must not hold up the runner or prevent
+                    # the other totals from refreshing on a slow collection.
+                    try:
+                        with preview_query_budget(snapshots.db):
+                            totals.update(capture_times(crawl_id, snapshot_id, datetime.fromtimestamp(sampled_at, UTC)))
+                    except DatabaseError as error:
+                        if not preview_timed_out(error):
+                            raise
+                        for field in ("active_time", "avg_snapshot_time"):
+                            totals[field] = (summary or {}).get(field)
                 if snapshot_id is None:
                     urls = Crawl.objects.filter(pk=crawl_id).values_list("urls", flat=True).first()
                     totals["urls_count"] = sum(1 for _, url in Crawl.iter_url_lines(urls or "") if url)

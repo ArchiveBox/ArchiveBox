@@ -93,6 +93,8 @@ def test_live_progress_keeps_surviving_snapshot_cards_after_adjacent_rows_finish
         plugin="chrome",
         hook_name="on_Snapshot__30_chrome_navigate",
         status="failed",
+        start_ts=now - timedelta(seconds=12),
+        end_ts=now,
     )
     crawl_summary(crawl.pk, completed=1)
     for thread in threads():
@@ -102,8 +104,18 @@ def test_live_progress_keeps_surviving_snapshot_cards_after_adjacent_rows_finish
 
     def seal_finished_snapshots():
         try:
+            # Only one of the two newly sealed URLs has recorded hook times.
+            ArchiveResult.objects.create(
+                snapshot_id=deleted[0],
+                plugin="wget",
+                hook_name="on_Snapshot__wget",
+                status="succeeded",
+                start_ts=now - timedelta(seconds=6),
+                end_ts=now,
+            )
             return Snapshot.objects.filter(pk__in=deleted).update(
                 status=Snapshot.StatusChoices.SEALED,
+                downloaded_at=now,
                 retry_at=None,
                 output_size=8_000_000,
             )
@@ -127,36 +139,55 @@ def test_live_progress_keeps_surviving_snapshot_cards_after_adjacent_rows_finish
         expect(rows).to_have_count(5)
         badges = page.locator("#crawl-tree .crawl-badges")
         # Current resource use stays visible even with mobile settings closed.
-        usage = page.get_by_role("group", name="Crawl resource usage")
-        expect(usage).to_contain_text("Disk 8 MB")
+        usage = badges.get_by_role("group", name="Disk usage")
+        crawl_size = usage.locator('[title="Total saved output of all URLs in this crawl"]')
+        expect(crawl_size).to_have_text("Crawl 8 MB")
+        expect(crawl_size.locator("svg")).to_be_visible()
+        expect(usage.locator('[title="Average disk usage per completed snapshot"]')).to_be_hidden()
         page.get_by_role("button", name="Crawl settings").click()
         expect(badges.locator('[href$="#id_max_depth"]')).to_have_text("Depth 1")
-        count = badges.locator('.crawl-options [href$="#id_max_urls"]')
-        expect(count).to_have_text("6 URLs")
-        expect(count.locator("svg")).to_be_visible()
-        limits = badges.get_by_role("group", name="Maximums", include_hidden=True)
-        average = badges.get_by_role("group", name="Avg per snapshot", include_hidden=True)
-        expect(limits.locator('[href$="#id_max_urls"].error')).to_have_text("6 URLs")
-        expect(limits.locator(".blocked")).to_have_count(0)
-        expect(limits.locator('[href$="#id_snapshot_max_size"].warning')).to_have_text("10 MB/URL")
-        for field in ("max_urls", "snapshot_max_size"):
-            badge = limits.locator(f'[href$="#id_{field}"]')
+        urls = badges.get_by_role("group", name="URLs", exact=True)
+        timing = badges.get_by_role("group", name="Crawl time")
+        count = urls.locator('[href$="#id_max_urls"]').first
+        expect(count).to_have_text("URLs 6")
+        expect(count.locator("b")).to_have_text("URLs")
+        expect(count.locator("svg")).to_have_count(0)
+        expect(urls.locator('[href$="#id_max_urls"].error')).to_have_text("MAX 6")
+        expect(badges.locator(".blocked")).to_have_count(0)
+        per_url = usage.locator('[href$="#id_snapshot_max_size"].warning')
+        expect(per_url).to_have_text("MAX 10 MB/URL")
+        expect(per_url).to_have_attribute("title", re.compile("8 MB.*10 MB"))
+        for badge, color in ((urls.locator(".error"), "rgb(220, 38, 38)"), (per_url, "rgb(217, 119, 6)")):
             expect(badge).to_have_css("border-bottom-width", "2px")
-            expect(badge).to_have_css("border-bottom-color", "rgb(220, 38, 38)")
-        # Even a slow capture must not advertise the runner's internal
-        # sum of hook deadlines as an editable per-URL timeout.
-        expect(limits.locator('[title^="Maximum time per snapshot attempt"]')).to_have_count(0)
-        expect(limits.locator('[href$="#id_snapshot_max_size"]')).to_have_attribute("title", re.compile("8 MB.*10 MB"))
-        expect(average).to_contain_text("8 MB/URL")
-        average_time = average.locator('[title="Average elapsed time per completed snapshot"]')
-        expect(average_time).to_have_text("16d")
-        size = limits.locator('[href$="#id_crawl_max_size"]')
-        elapsed = limits.locator('[href$="#id_crawl_timeout"]')
+            expect(badge).to_have_css("border-bottom-color", color)
+        # The 16 days spent in the queue count only toward the wall-clock timeout.
+        expect(badges.locator('[title^="Maximum time per snapshot attempt"]')).to_have_count(0)
+        active_time = timing.locator('[title="Time with at least one capture running"]')
+        expect(active_time).to_have_text("Active 12s")
+        expect(active_time.locator("svg")).to_be_visible()
+        average_time = timing.locator('[title="Average active capture time per completed snapshot"]')
+        expect(average_time).to_have_text("AVG 12s/URL")
+        average_size = usage.locator('[title="Average disk usage per completed snapshot"]')
+        expect(average_size).to_have_text("AVG 8 MB/URL")
+        for average in (average_time, average_size):
+            expect(average.locator("svg + b")).to_have_text("AVG")
+            expect(average.locator("svg")).to_be_visible()
+        expect(badges.locator(".crawl-usage:last-child")).to_have_attribute("aria-label", "Disk usage")
+        header = page.locator("#crawl-tree .expanded > .crawl-header").first
+        header.screenshot(path=str(tmp_path / "crawl-limits-light.png"))
+        page.locator(".navbar-user-menu summary").click()
+        page.get_by_role("switch", name="Dark mode").click()
+        page.keyboard.press("Escape")
+        expect(per_url).to_have_css("border-bottom-color", "rgb(237, 209, 149)")
+        expect(urls.locator(".error")).to_have_css("border-bottom-color", "rgb(255, 153, 150)")
+        header.screenshot(path=str(tmp_path / "crawl-limits-dark.png"))
+        size = usage.locator('[href$="#id_crawl_max_size"]')
+        elapsed = timing.locator('[href$="#id_crawl_timeout"]')
         # One completed URL is too early to project either crawl limit.
         expect(size).to_have_count(0)
         expect(elapsed).to_have_count(0)
-        expect(limits.locator(".crawl-badge")).to_have_count(2)
-        expect(limits.locator(".warning")).to_have_count(1)
+        expect(badges.locator(".crawl-usage a:is(.warning, .error)")).to_have_count(2)
+        expect(badges.locator(".warning")).to_have_count(1)
         row_list = rows.first.locator("..")
         assert row_list.evaluate("el => [...el.childNodes].some(node => node.nodeType === Node.TEXT_NODE && !node.textContent.trim())")
         original_rows = [
@@ -168,16 +199,25 @@ def test_live_progress_keeps_surviving_snapshot_cards_after_adjacent_rows_finish
         expect(rows).to_have_count(3)
         # One result was insufficient. At this pace six URLs will cost 48 MB
         # and 32 days, but neither measured total has reached 80% yet.
-        expect(size).to_have_text("40 MB")
-        expect(elapsed).to_have_text("30d")
-        expect(limits.locator(".projected")).to_have_count(2)
+        expect(size).to_have_text("MAX 40 MB")
+        expect(elapsed).to_have_text("MAX 30d")
+        expect(badges.locator(".projected")).to_have_count(2)
         expect(size).to_have_attribute("title", re.compile("24 MB used"))
-        expect(usage).to_contain_text("Disk 24 MB")
+        expect(crawl_size).to_have_text("Crawl 24 MB")
         expect(size).to_have_class(re.compile(r"\bwarning\b"))
         expect(elapsed).to_have_class(re.compile(r"\bwarning\b"))
         expect(elapsed).to_have_css("border-bottom-width", "0px")
         expect(elapsed).to_have_attribute("title", re.compile("16d elapsed"))
-        expect(average_time).to_have_text("5d")
+        expect(average_time).to_have_text("AVG 9s/URL")
+        expect(active_time).to_have_text("Active 12s")
+        # Each cap must stay beside its own measurement, even if the two
+        # disk comparisons need separate lines on a narrow phone.
+        for width in (320, 390, 1300, 440):
+            page.set_viewport_size({"width": width, "height": 670})
+            assert header.evaluate("""el => el.scrollWidth <= el.clientWidth && [...el.querySelectorAll('.crawl-usage > span')].every(
+                pair => new Set([...pair.children].map(item => item.offsetTop)).size === 1
+            )""")
+            header.screenshot(path=str(tmp_path / f"crawl-usage-{width}.png"))
         assert rows.evaluate_all("cards => cards.map(card => card.dataset.snapshotId)") == surviving
         assert row_list.evaluate("el => [...el.childNodes].every(node => node.nodeType !== Node.TEXT_NODE || !node.textContent.trim())")
         assert all(row.evaluate("el => el.isConnected") for row in original_rows)
@@ -194,9 +234,11 @@ def test_live_progress_keeps_surviving_snapshot_cards_after_adjacent_rows_finish
         assert cold.value.json()["active_crawls"][0]["failed_snapshots"] is None
         page.evaluate("() => new Promise(requestAnimationFrame)")
         expect(failures).to_have_text("1")
+        expect(average_time).to_have_text("AVG 9s/URL")
+        expect(active_time).to_have_text("Active 12s")
         expect(size).to_have_attribute("title", re.compile("24 MB used"))
         expect(elapsed).to_have_attribute("title", re.compile("16d elapsed"))
-        expect(limits.locator(".warning")).to_have_count(3)
+        expect(badges.locator(".warning")).to_have_count(3)
         page.locator("#crawl-tree .crawl-stats").first.screenshot(path=str(tmp_path / "failure-count.png"))
 
         def finish_retry():
@@ -593,6 +635,12 @@ assert (job["worker_pid"] is not None) == local
 assert job["ram_bytes"] > 0, job.keys()
 assert job["cpu_percent"] >= 0, job.keys()
 assert job["max_snapshot_size_display"] == "750 MB"
+# The first URL is still loading. It contributes to active time before
+# there is any completed URL to use for the per-snapshot average.
+from archivebox.progressmonitor.collection import capture_times
+timings = capture_times(crawl.pk, None, timezone.now())
+assert timings["active_time"] > 0, timings
+assert timings["avg_snapshot_time"] is None, timings
 launch.refresh_from_db()
 assert launch.status == "running"
 print(local)
@@ -680,8 +728,8 @@ print(local)
                 expect(setup.locator(".extractor-badge.failed")).to_contain_text("chrome wait")
                 # Setup has no measurements yet and no limit is at risk.
                 expect(header.locator('[href$="#id_max_depth"]')).to_have_count(0)
-                expect(header.get_by_role("group", name="Maximums", include_hidden=True)).to_have_count(0)
-                expect(header.get_by_role("group", name="Avg per snapshot", include_hidden=True)).to_have_count(0)
+                expect(header.locator(".crawl-usage :is(.warning, .error, .blocked)")).to_have_count(0)
+                expect(header.locator('[title^="Average "]')).to_have_count(0)
                 assert header.locator(".crawl-badges > span").evaluate_all("rows => new Set(rows.map(row => row.offsetTop)).size") == 1
                 for width in [1440, 1024, 901, 768, 390, 320]:
                     page.set_viewport_size({"width": width, "height": 900})
@@ -711,7 +759,7 @@ print(local)
                 with page.expect_response(lambda response: urlsplit(response.url).path == "/progress.json"):
                     settings.click()
                 expect(persona).to_be_visible()
-                expect(header.get_by_role("group", name="Avg per snapshot", include_hidden=True)).to_have_count(0)
+                expect(header.locator('[title^="Average "]')).to_have_count(0)
                 expect(persona).to_have_attribute("href", f"/admin/personas/persona/{crawl.persona_id}/change/")
                 settings.press("Enter")
                 expect(persona).not_to_be_visible()

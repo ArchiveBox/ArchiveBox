@@ -7,6 +7,10 @@
     const crawlTree = document.getElementById('crawl-tree');
     const idleMessage = document.getElementById('idle-message');
     const screencastPanel = document.getElementById('screencast-panel');
+    // Reuse the toolbar artwork without copying its interactive controls into each crawl.
+    const clockIcon = monitor.querySelector('#metric-io-delay svg').innerHTML;
+    const diskIcon = monitor.querySelector('#metric-disk svg').innerHTML;
+    const snapshotIcon = '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8L14 2Zm0 0v6h6M8 12h8m-8 4h6"/>';
 
     let pollInterval = null;
     let pollDelayMs = 1000;
@@ -963,12 +967,12 @@
         const expanded = expandedCrawl === 'auto' ? !crawl.collapsed : expandedCrawl === crawl.id;
         const adminUrl = `/admin/crawls/crawl/${crawl.id || 'unknown'}/change/`;
         const adminFieldUrl = (fieldName) => `${adminUrl}#id_${fieldName}`;
-        const crawlBadge = (icon, value, href, title, style = '') => {
+        const crawlBadge = (icon, value, href, title, style = '', label = '') => {
             const tag = href ? 'a' : 'span';
             const hrefAttr = href ? ` href="${escapeAttr(href)}"` : '';
             const symbol = icon ? `<svg viewBox="0 0 24 24" aria-hidden="true">${icon}</svg>` : '';
             return `<${tag} class="crawl-badge ${style}"${hrefAttr} title="${escapeAttr(title)}" aria-label="${escapeAttr(title + ': ' + value)}">
-                ${symbol}<span>${escapeHtml(value)}</span></${tag}>`;
+                ${symbol}${label ? `<b>${escapeHtml(label)}</b> ` : ''}<span>${escapeHtml(value)}</span></${tag}>`;
         };
         const crawlId = (crawl.id || 'unknown').toString();
         const crawlShortId = crawlId === 'unknown' ? 'unknown' : crawlId.slice(-8);
@@ -1051,13 +1055,10 @@
         const elapsed = crawl.first_snapshot_at
             ? Math.max(0, (serverNowMs() - Date.parse(crawl.first_snapshot_at)) / 1000)
             : crawl.total_snapshots ? null : 0;
-        // Use the same wall-clock pace for the display and the projection,
-        // so concurrent captures don't count overlapping seconds twice.
-        const avgTime = done && crawl.first_snapshot_at ? elapsed / done : null;
-        const averages = [
-            avgTime != null ? crawlBadge('', avgTime < 3600 ? `${Math.round(avgTime)}s` : crawlDuration(avgTime), '', 'Average elapsed time per completed snapshot') : '',
-            done && crawl.avg_snapshot_size != null ? crawlBadge('', `${crawl.avg_snapshot_size_display}/URL`, '', 'Average disk usage per completed snapshot') : '',
-        ].join('');
+        // The crawl timeout runs on wall time, even when captures overlap or
+        // the queue stalls. Active and AVG only measure recorded capture work.
+        const pace = done && elapsed != null ? elapsed / done : null;
+        const avgTime = done ? crawl.avg_snapshot_time : null;
         const timeout = crawl.crawl_timeout;
         // The byte sample can lag the completed count. Project the sampled
         // average over all URLs so a newly finished row isn't lost between polls.
@@ -1065,12 +1066,13 @@
         const limitBadge = (field, title, used, max, maxText, average = 0) => {
             let style = '';
             if (max > 0 && used != null) {
-                if (used >= max) style = 'error';
+                if (field && field === crawl.limit_stop_reason) style = 'blocked';
+                else if (used >= max) style = 'error';
                 else if (used >= max * 0.8) style = 'warning';
                 else if (predict && average * currentUrlCount > max) style = 'warning projected';
             }
             if (!style) return '';
-            return crawlBadge('', maxText, field ? adminFieldUrl(field) : '', title, style);
+            return crawlBadge('', maxText, adminFieldUrl(field), title, style, 'MAX');
         };
         const hasSettings = expanded && !crawl.collapsed;
         // These are measurements of this crawl, independent of host pressure.
@@ -1078,31 +1080,40 @@
         const resources = hasSettings ? [
             crawl.ram_bytes != null ? crawlBadge('', `RAM ${crawl.ram_display}`, '', 'Resident memory of active hooks and their child processes') : '',
             crawl.cpu_percent != null ? crawlBadge('', `CPU ${crawl.cpu_percent}%`, '', 'CPU used by active hooks and their child processes · 100% per core') : '',
-            crawl.disk_bytes || (crawl.status === 'started' && monitor.dataset.progressScope !== 'snapshot' && !monitor.classList.contains('is-guest'))
-                ? crawlBadge('', `Disk ${crawl.disk_display || '…'}`, '', 'Total saved output of all URLs in this crawl') : '',
         ].join('') : '';
-        // Only render the divider when both crawl and per-URL limits are at risk.
-        const limits = hasSettings ? [
-            [
-                limitBadge('max_urls', 'Edit max URLs', currentUrlCount, crawl.max_urls, `${crawl.max_urls} URLs`),
-                limitBadge('crawl_timeout', `Edit max crawl time · ${crawlDuration(elapsed)} elapsed`, elapsed, timeout, crawlDuration(timeout, true), avgTime),
-                limitBadge('crawl_max_size', `Edit max crawl size · ${crawl.disk_display || crawl.crawl_output_size_display} used`,
-                    crawl.disk_bytes ?? crawl.crawl_output_size, crawl.max_crawl_size, crawl.max_crawl_size_display, crawl.avg_snapshot_size),
-            ].join(''),
-            limitBadge('snapshot_max_size', `Edit max snapshot size · ${crawl.avg_snapshot_size_display} average · ${crawl.max_snapshot_size_display} limit per URL`,
-                crawl.avg_snapshot_size, crawl.max_snapshot_size, `${crawl.max_snapshot_size_display}/URL`),
-        ].filter(Boolean).map(group => `<span>${group}</span>`).join('') : '';
+        const disk = crawl.disk_bytes || (crawl.status === 'started' && monitor.dataset.progressScope !== 'snapshot' && !monitor.classList.contains('is-guest'))
+            ? crawlBadge(diskIcon, `Crawl ${crawl.disk_display || '…'}`, '', 'Total saved output of all URLs in this crawl') : '';
+        // Keep each measurement and its own cap together. A crawl total and
+        // a per-URL average have different limits and can wrap independently.
+        const urls = crawlBadge('', currentUrlCount, adminFieldUrl('max_urls'), 'URLs in crawl · Edit max URLs', '', 'URLs');
+        const urlLimit = limitBadge('max_urls', 'Edit max URLs', currentUrlCount, crawl.max_urls, crawl.max_urls);
+        const activeBadge = crawl.active_time != null
+            ? crawlBadge(clockIcon, `Active ${crawlDuration(crawl.active_time)}`, '', 'Time with at least one capture running') : '';
+        const timeLimit = limitBadge('crawl_timeout', `Edit max crawl time · ${crawlDuration(elapsed)} elapsed including waits`,
+            elapsed, timeout, crawlDuration(timeout, true), pace);
+        const averageTime = avgTime != null ? crawlBadge(snapshotIcon, `${avgTime < 3600 ? Math.round(avgTime) + 's' : crawlDuration(avgTime)}/URL`,
+            '', 'Average active capture time per completed snapshot', '', 'AVG') : '';
+        const diskLimit = limitBadge('crawl_max_size', `Edit max crawl size · ${crawl.disk_display || crawl.crawl_output_size_display} used`,
+            crawl.disk_bytes ?? crawl.crawl_output_size, crawl.max_crawl_size, crawl.max_crawl_size_display, crawl.avg_snapshot_size);
+        const averageSize = done && crawl.avg_snapshot_size != null ? crawlBadge(snapshotIcon, `${crawl.avg_snapshot_size_display}/URL`,
+            '', 'Average disk usage per completed snapshot', '', 'AVG') : '';
+        const snapshotLimit = limitBadge('snapshot_max_size', `Edit max snapshot size · ${crawl.avg_snapshot_size_display} average · ${crawl.max_snapshot_size_display} limit per URL`,
+            crawl.avg_snapshot_size, crawl.max_snapshot_size, `${crawl.max_snapshot_size_display}/URL`);
+        const usage = (label, total, average, resources = false) => {
+            const pairs = [total, average].filter(Boolean).map(pair => `<span>${pair}</span>`).join('');
+            return pairs ? `<span class="crawl-usage${resources ? ' crawl-resources' : ''}" role="group" aria-label="${label}">${pairs}</span>` : '';
+        };
         const crawlBadges = hasSettings ? [
             resources ? `<span class="crawl-resources" role="group" aria-label="Crawl resource usage">${resources}</span>` : '',
             '<span class="crawl-options">',
             // Public snapshot viewers get no persona: it names a private login.
             crawl.persona ? crawlBadge('<circle cx="12" cy="7" r="4"/><path d="M4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2"/>', crawl.persona, crawl.persona_admin_url, 'Edit persona config') : '',
             crawl.max_depth >= 1 ? crawlBadge('<circle cx="4" cy="18" r="2.5"/><circle cx="20" cy="18" r="2.5"/><path d="M4 12a8 8 0 0 1 16 0m-4-3 4 3 3-4"/>', `Depth ${crawl.max_depth}`, adminFieldUrl('max_depth'), 'Edit crawl depth') : '',
-            crawlBadge('<path d="M8 5h13M8 12h13M8 19h13M3 5h.5M3 12h.5M3 19h.5"/>', `${currentUrlCount} URL${currentUrlCount === 1 ? '' : 's'}`, adminFieldUrl('max_urls'), 'Edit max URLs'),
             crawl.tags?.length ? crawlBadge('<path d="M3 3h9l10 10-9 9L3 12z"/><circle cx="8" cy="8" r="1.4"/>', crawl.tags.join(', '), adminFieldUrl('tags_editor'), 'Edit crawl tags') : '',
             '</span>',
-            limits ? `<span class="crawl-usage" role="group" aria-label="Maximums"><b>MAX</b>${limits}</span>` : '',
-            averages ? `<span class="crawl-usage" role="group" aria-label="Avg per snapshot"><b>AVG</b><span>${averages}</span></span>` : '',
+            usage('URLs', urls + urlLimit),
+            usage('Crawl time', activeBadge + timeLimit, averageTime),
+            usage('Disk usage', disk + diskLimit, averageSize + snapshotLimit, Boolean(disk)),
         ].join('') : '';
         const host = (crawl.hostname || '').replace(/\.local\.?$/i, '');
         // Queued previews omit snapshot counts. Show those on expansion
@@ -1460,7 +1471,7 @@
             const last = prior.get(crawl.id);
             if (last?.totals_sampled_at > (crawl.totals_sampled_at ?? 0)) {
                 for (const key of ['failed_snapshots', 'totals_sampled_at', 'first_snapshot_at', 'crawl_output_size',
-                    'crawl_output_size_display', 'disk_bytes', 'disk_display', 'avg_snapshot_size', 'avg_snapshot_size_display']) {
+                    'crawl_output_size_display', 'disk_bytes', 'disk_display', 'active_time', 'avg_snapshot_time', 'avg_snapshot_size', 'avg_snapshot_size_display']) {
                     if (last[key] !== undefined) crawl[key] = last[key];
                 }
             }

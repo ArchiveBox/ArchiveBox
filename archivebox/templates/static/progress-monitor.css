@@ -570,7 +570,7 @@
     background: var(--paper);
 }
 #progress-monitor .expanded > .crawl-header {
-    background: linear-gradient(100deg, light-dark(#f5f8ff, var(--selected)), var(--paper) 56%);
+    background: linear-gradient(100deg, light-dark(#f5f8ff, var(--hint)), var(--paper) 56%);
     box-shadow: inset 3px 0 #5287db;
 }
 #progress-monitor .crawl-header:hover { background: light-dark(#f3f7fc, var(--base)); }
@@ -619,16 +619,15 @@
     align-items: center;
 }
 #progress-monitor .crawl-badges { margin-top: 3px; gap: 4px; }
-#progress-monitor .crawl-options,
-#progress-monitor .crawl-usage > span {
+#progress-monitor .crawl-options {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
     gap: 4px;
 }
 #progress-monitor .crawl-usage {
-    display: grid;
-    grid-template-columns: 36px auto auto;
+    display: flex;
+    flex-wrap: wrap;
     align-items: center;
     max-width: 100%;
     border-radius: 4px;
@@ -636,12 +635,17 @@
     color: light-dark(#33465b, var(--ink));
     font-variant-numeric: tabular-nums;
 }
-#progress-monitor .crawl-usage > span + span {
-    gap: 0;
-    margin-left: 4px;
-    padding-left: 4px;
-    border-left: 1px solid light-dark(#c7d1df, var(--line));
+#progress-monitor .crawl-usage > span {
+    display: flex;
+    align-items: center;
+    max-width: 100%;
+    gap: 1px;
 }
+#progress-monitor .crawl-usage > span + span {
+    border-inline-start: 1px solid light-dark(#c7d1df, var(--line));
+    padding-inline-start: 2px;
+}
+#progress-monitor .crawl-usage a.crawl-badge b { color: inherit; }
 #progress-monitor .crawl-usage b {
     text-align: center;
     font-size: 10px;
@@ -651,13 +655,14 @@
     padding: 3px 6px;
     border-radius: 3px;
     color: light-dark(#6243a1, #c5b0ff);
-    background: light-dark(#f0ecff, #36304e);
+    background: light-dark(#f0ecff, var(--base));
     line-height: 18px;
     font-weight: 400;
 }
-#progress-monitor .crawl-options :is([href$="#id_max_depth"], [href$="#id_max_urls"]) {
+#progress-monitor .crawl-options [href$="#id_max_depth"],
+#progress-monitor .crawl-usage [href$="#id_max_urls"]:first-child {
     color: light-dark(#225c9f, var(--blue));
-    background: light-dark(#e5f0ff, var(--selected));
+    background: light-dark(#e5f0ff, var(--base));
 }
 #progress-monitor .crawl-resources {
     display: flex;
@@ -669,21 +674,25 @@
     font-variant-numeric: tabular-nums;
     cursor: help;
 }
-#progress-monitor .crawl-resources .crawl-badge + .crawl-badge { border-left: 1px solid light-dark(#c7d1df, var(--line)); border-radius: 0; }
+#progress-monitor .crawl-resources > .crawl-badge + .crawl-badge { border-left: 1px solid light-dark(#c7d1df, var(--line)); border-radius: 0; }
 #progress-monitor .crawl-resources .crawl-badge,
 #progress-monitor .crawl-usage .crawl-badge {
     background: transparent;
     color: inherit;
     padding: 3px 5px;
 }
-#progress-monitor .crawl-badges [href$="#id_tags_editor"] { color: light-dark(#923759, #ef91a6); background: light-dark(#fce9f0, #42242e); }
+#progress-monitor .crawl-badges [href$="#id_tags_editor"] { color: light-dark(#923759, #ef91a6); background: light-dark(#fce9f0, var(--base)); }
 #progress-monitor .crawl-badges .crawl-badge.warning { color: light-dark(#994207, #edd195); background: light-dark(#ffedd5, #403520); }
 #progress-monitor .crawl-badges .crawl-badge.error { color: light-dark(#b4232a, #ff9996); background: light-dark(#fee2e2, #48282e); }
-/* Reserve the red line for measured usage. Forecasts alone stay orange. */
+#progress-monitor .crawl-badges .crawl-badge.blocked { color: #fff; background: #991b1b; }
+/* Underline measured limits in their own color. Leave projections unlined. */
 #progress-monitor .crawl-usage .crawl-badge:is(.warning, .error):not(.projected) {
-    border-bottom: 2px solid light-dark(#dc2626, #ff9996);
+    border-bottom-style: solid;
+    border-bottom-width: 2px;
     padding-bottom: 1px;
 }
+#progress-monitor .crawl-usage .crawl-badge.warning { border-bottom-color: light-dark(#d97706, #edd195); }
+#progress-monitor .crawl-usage .crawl-badge.error { border-bottom-color: light-dark(#dc2626, #ff9996); }
 #progress-monitor .crawl-badges a.crawl-badge:hover { box-shadow: inset 0 0 0 1px currentColor; }
 #progress-monitor .crawl-stats .duration-badge {
     padding-inline-start: 10px;
@@ -800,15 +809,16 @@
     #progress-monitor .crawl-title-link { flex-basis: 0; }
     #progress-monitor .crawl-settings { display: grid; place-items: center; }
     #progress-monitor .crawl-info:has(.crawl-settings[aria-expanded=false]) + .crawl-badges {
-        &:not(:has(.crawl-resources)), > :not(.crawl-resources) { display: none; }
+        /* The disk total stays beside RAM and CPU when settings are closed. */
+        &:not(:has(.crawl-resources)), > :not(.crawl-resources),
+        .crawl-usage > span + span, .crawl-usage a { display: none; }
     }
 }
 
 @container (max-width: 600px) {
-    /* Keep the per-URL limits together below the crawl limits. */
-    #progress-monitor .crawl-options { flex-basis: 100%; }
-    #progress-monitor .crawl-usage { grid-template-columns: 36px auto; }
-    #progress-monitor .crawl-usage > span + span { grid-column: 2; margin: 0; padding: 0; border: 0; }
+    /* Wrap between measurements, keeping each value next to its limit. */
+    #progress-monitor .crawl-options { display: contents; }
+    #progress-monitor .crawl-usage .crawl-badge { padding-inline: 2px; }
     /* Reserve the middle of the row for live tabs, even with two counts. */
     #progress-monitor .crawl-info { gap: 3px; }
     #progress-monitor .crawl-info .crawl-title-link { flex: none; }
@@ -834,6 +844,21 @@
     #progress-monitor .queued .crawl-stats time.duration-badge { display: block; font-size: inherit; padding-inline-start: 6px; }
     #progress-monitor .crawl-tabs .preview-tab { min-width: 28px; }
     #progress-monitor .crawl-tabs .tab { gap: 3px; padding-inline: 4px; }
+}
+
+@container (max-width: 410px) {
+    /* With both caps the page icon pushes the second pair onto a new line
+       on phones. Align the limits without stacking shorter, uncapped totals. */
+    #progress-monitor .crawl-usage.crawl-resources:has(> span:first-child > a):has(> span + span > a) {
+        flex-direction: column;
+        align-items: stretch;
+        > span { justify-content: space-between; }
+        > span + span {
+            border: 0;
+            padding: 0;
+            border-top: 1px solid light-dark(#c7d1df, var(--line));
+        }
+    }
 }
 
 /* Progress Bar */

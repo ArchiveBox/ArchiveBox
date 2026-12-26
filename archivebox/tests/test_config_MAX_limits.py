@@ -8,7 +8,7 @@ import pytest
 
 from archivebox.core.models import Snapshot
 from archivebox.crawls.models import Crawl
-from archivebox.tests.conftest import cli_env, run_archivebox_cmd
+from archivebox.tests.conftest import ADMIN_TEST_HOST, cli_env, run_archivebox_cmd
 from archivebox.tests.test_orm_helpers import use_archivebox_db
 from archivebox.workers.models import RETRY_AT_MAX
 
@@ -193,12 +193,14 @@ def test_run_snapshot_pauses_descendant_when_crawl_max_size_is_reached(tmp_path,
 
 
 @pytest.mark.parametrize("limit", ["crawl_max_size", "crawl_timeout"])
-def test_seal_snapshot_pauses_queued_descendants_at_limit(limit):
+def test_seal_snapshot_pauses_queued_descendants_at_limit(limit, admin_client):
     from datetime import timedelta
+    from threading import enumerate as threads
     from django.utils import timezone
     from archivebox.base_models.models import get_or_create_system_user_pk
     from archivebox.crawls.models import Crawl
     from archivebox.core.models import Snapshot
+    from archivebox.progressmonitor.collection import crawl_summary
     from archivebox.services.snapshot_service import SnapshotService
     from abx_dl.events import SnapshotCleanupEvent, SnapshotCompletedEvent, SnapshotEvent
     from abx_dl.orchestrator import create_bus
@@ -270,6 +272,21 @@ def test_seal_snapshot_pauses_queued_descendants_at_limit(limit):
     assert (child.status, child.retry_at) == (Snapshot.StatusChoices.PAUSED, RETRY_AT_MAX)
     assert child.downloaded_at is None
     assert not child.archiveresult_set.exists()
+
+    # Live Progress samples the sealed output and first snapshot in the background.
+    crawl_summary(crawl.pk, completed=1)
+    for thread in threads():
+        if thread.name == "crawl-summary":
+            thread.join(timeout=10)
+
+    def progress_reason():
+        data = admin_client.get("/progress.json", HTTP_HOST=ADMIN_TEST_HOST).json()
+        return next(row["limit_stop_reason"] for row in data["active_crawls"] if row["id"] == str(crawl.pk))
+
+    assert progress_reason() == limit
+    assert crawl.resume()
+    assert crawl.pause()
+    assert progress_reason() == ""
 
 
 def test_recursive_crawl_respects_max_urls(tmp_path, initialized_archive, recursive_test_site):

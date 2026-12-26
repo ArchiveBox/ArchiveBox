@@ -1,6 +1,7 @@
 """Crawl display totals must aggregate without hydrating capture history."""
 
 from archivebox.tests import require
+from datetime import timedelta
 from threading import enumerate as threads
 
 import pytest
@@ -11,7 +12,7 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from archivebox.core.models import ArchiveResult, Snapshot
-from archivebox.progressmonitor.collection import crawl_summary
+from archivebox.progressmonitor.collection import capture_times, crawl_summary
 
 
 @pytest.mark.django_db(transaction=True)
@@ -48,12 +49,42 @@ def test_failed_load_count_ignores_plugin_misses_and_cancelled_snapshots(crawl):
     for thread in threads():
         if thread.name == "crawl-summary":
             thread.join(timeout=10)
-    assert require(crawl_summary(crawl.pk))["failed"] == 2
+    summary = require(crawl_summary(crawl.pk))
+    assert summary["failed"] == 2
+    assert summary["avg_snapshot_time"] is None
+    assert summary["active_time"] is None
     cache.clear()
 
 
+@pytest.mark.django_db
+def test_active_time_excludes_waiting_and_interrupted_hooks(snapshot):
+    now = timezone.now()
+    ArchiveResult.objects.create(
+        snapshot=snapshot,
+        plugin="chrome",
+        hook_name="on_Snapshot__30_chrome_navigate",
+        status=ArchiveResult.StatusChoices.SUCCEEDED,
+        start_ts=now - timedelta(seconds=30),
+        end_ts=now - timedelta(seconds=18),
+    )
+    # A runner interruption can leave an open result without a running process.
+    ArchiveResult.objects.create(
+        snapshot=snapshot,
+        plugin="title",
+        hook_name="on_Snapshot__54_title",
+        status=ArchiveResult.StatusChoices.STARTED,
+        start_ts=now - timedelta(seconds=17),
+    )
+    expected = {"active_time": 12, "avg_snapshot_time": None}
+    assert capture_times(snapshot.crawl_id, None, now) == expected
+    assert snapshot.pause()
+    snapshot.refresh_from_db()
+    assert snapshot.status == Snapshot.StatusChoices.PAUSED
+    assert capture_times(snapshot.crawl_id, None, now + timedelta(days=1)) == expected
+
+
 @pytest.mark.django_db(transaction=True)
-@pytest.mark.parametrize("scope", ["crawl", "snapshot", "empty"])
+@pytest.mark.parametrize("scope", ["crawl", "snapshot", "timed", "empty"])
 def test_crawl_summary_aggregates_sealed_rows_once(crawl, scope):
     cache.clear()
     snapshots = Snapshot.objects.bulk_create(
@@ -69,7 +100,25 @@ def test_crawl_summary_aggregates_sealed_rows_once(crawl, scope):
             for index in range(202)
         ],
     )
-    snapshot_id = None if scope == "crawl" else snapshots[12 if scope == "snapshot" else -1].pk
+    snapshot_id = {"crawl": None, "snapshot": snapshots[12].pk, "timed": snapshots[13].pk, "empty": snapshots[-1].pk}[scope]
+    # Three overlapping hooks, a pause and a final hook take 12 active seconds.
+    # The cancelled and queued snapshots also have results but cannot count.
+    now = timezone.now()
+    for index, intervals in [
+        (13, [(90, 83), (88, 87), (85, 80), (4, 2)]),
+        (14, [(8, 2), (-1, -31)]),  # overlaps the first URL, then post-capture indexing
+        (12, [(120, 1)]),
+        (201, [(120, 1)]),
+    ]:
+        for hook, (start, end) in enumerate(intervals):
+            ArchiveResult.objects.create(
+                snapshot=snapshots[index],
+                plugin="chrome",
+                hook_name=f"on_Snapshot__{hook}_chrome",
+                status="succeeded",
+                start_ts=now - timedelta(seconds=start),
+                end_ts=now - timedelta(seconds=end),
+            )
     background_queries = []
 
     def record_query(execute, sql, params, many, context):
@@ -94,9 +143,12 @@ def test_crawl_summary_aggregates_sealed_rows_once(crawl, scope):
     assert len(reads) == 1, reads
     assert "COUNT(" in reads[0].upper() and "SUM(" in reads[0].upper(), reads
     summary = crawl_summary(crawl.pk, snapshot_id=snapshot_id)
-    expected = {"crawl": (201, 67, 20100), "snapshot": (1, 1, 12), "empty": (0, 0, 0)}[scope]
+    expected = {"crawl": (201, 67, 20100), "snapshot": (1, 1, 12), "timed": (1, 0, 13), "empty": (0, 0, 0)}[scope]
     assert summary is not None
     assert tuple(summary[key] for key in ("snapshots", "cancelled", "bytes")) == expected
+    assert summary["avg_snapshot_time"] == {"crawl": 9, "timed": 12}.get(scope)
+    # Six seconds on the second URL include two seconds already counted on the first.
+    assert summary["active_time"] == {"crawl": 16, "timed": 12}.get(scope)
     assert summary["sampled_at"] > 0
     Snapshot.objects.filter(pk=snapshots[12].pk).update(output_size=99999)
     with CaptureQueriesContext(connection) as cached_queries:

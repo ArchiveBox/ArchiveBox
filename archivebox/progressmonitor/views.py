@@ -635,8 +635,19 @@ def live_progress_view(request, *, authorized_snapshot=None):
         include_tree = request.GET.get("tree") != "0"
         owner_filter = f"&created_by__id__exact={request.user.pk}" if is_admin and not request.user.is_superuser else ""
 
+        # pause_for_limit stamps the crawl and the work it blocked together.
+        # A manual pause updates them separately, even when a budget is full.
+        blocked_snapshots = Snapshot.objects.filter(
+            crawl_id=OuterRef("pk"),
+            status=Snapshot.StatusChoices.PAUSED,
+            modified_at=OuterRef("modified_at"),
+        )
+        crawl_scope = crawl_scope.annotate(
+            limit_paused=Case(When(status=Crawl.StatusChoices.PAUSED, then=Exists(blocked_snapshots)), default=Value(False)),
+        )
         active_crawl_fields = (
             "id",
+            "limit_paused",
             "created_at",
             "created_by_id",
             "modified_at",
@@ -1635,6 +1646,14 @@ def live_progress_view(request, *, authorized_snapshot=None):
             # Check if retry_at is in the future (would prevent worker from claiming)
             retry_at_future = crawl["retry_at"] > now if crawl["retry_at"] else False
             is_paused = crawl["status"] == Crawl.StatusChoices.PAUSED
+            limit_stop_reason = ""
+            if is_admin and not scoped_snapshot and crawl["limit_paused"] and first_snapshot_at:
+                # Match the runner's priority at the pause instant. Time spent
+                # paused must never turn a size stop into a timeout.
+                if crawl_timeout > 0 and (crawl["modified_at"] - first_snapshot_at).total_seconds() >= crawl_timeout:
+                    limit_stop_reason = "crawl_timeout"
+                elif crawl_max_size > 0 and (crawl_output_size or 0) >= crawl_max_size:
+                    limit_stop_reason = "crawl_max_size"
             seconds_until_retry = (
                 0 if is_paused else int((crawl["retry_at"] - now).total_seconds()) if crawl["retry_at"] and retry_at_future else 0
             )
@@ -1663,6 +1682,7 @@ def live_progress_view(request, *, authorized_snapshot=None):
                 "max_depth": crawl["max_depth"],
                 "max_urls": max_urls,
                 "max_crawl_size": crawl_max_size,
+                "limit_stop_reason": limit_stop_reason,
                 "crawl_timeout": crawl_timeout,
                 "first_snapshot_at": first_snapshot_at.isoformat() if first_snapshot_at else None,
                 "max_snapshot_size": snapshot_max_size,
@@ -1672,6 +1692,8 @@ def live_progress_view(request, *, authorized_snapshot=None):
                 if snapshot_max_size
                 else "unlimited",
                 "crawl_output_size": crawl_output_size,
+                "active_time": (totals or {}).get("active_time"),
+                "avg_snapshot_time": (totals or {}).get("avg_snapshot_time"),
                 "avg_snapshot_size": avg_snapshot_size,
                 "crawl_output_size_display": printable_filesize(crawl_output_size or 0) if totals is not None else "…",
                 "avg_snapshot_size_display": printable_filesize(avg_snapshot_size, base=snapshot_base)
