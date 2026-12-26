@@ -34,9 +34,14 @@ def test_graph_pinch_continues_with_one_finger(admin_user, snapshot, live_server
             assert box is not None
             x, y = box["x"] + box["width"] * 0.25, box["y"] + box["height"] * 0.85
             cdp = page.context.new_cdp_session(page)
-            for layer in ("domains", "urls", "domains"):
-                frame.locator("#layer").select_option(layer)
-                expect(frame.locator("#layer")).to_have_value(layer)
+            for step in range(3):
+                if step == 1:
+                    frame.locator("#detail .site").first.tap()
+                    expect(frame.locator("#detail .pageNode").first).to_be_visible()
+                    expect(frame.locator("#scope")).to_contain_text(require(urlsplit(snapshot.url).hostname))
+                elif step == 2:
+                    frame.get_by_role("button", name="Back", exact=True).tap()
+                    expect(frame.locator("#detail .site").first).to_be_visible()
                 expect(canvas).to_be_visible()
                 # CDP sends trusted touch input. Lifting only one finger must
                 # transition out of the two-pointer dolly state before moving.
@@ -147,19 +152,21 @@ def test_graph_viewer_switch_and_edit_rules(admin_user, crawl, live_server, brow
         # The graph follows the full selection, even when a list page holds one row.
         expect(frame.locator("#metrics b").first).to_have_text("3")
         expect(frame.locator("#plot canvas")).to_be_visible()
-        expect(frame.locator("#layer")).to_have_value("combined")
+        expect(frame.locator("#scope")).to_contain_text("Entire collection")
         expect(frame.locator("#metrics")).to_contain_text("cluster")
         expect(frame.locator("#caption")).to_contain_text("2 / 2 connections")
         expect(frame.locator(".site")).to_have_count(3)
         page.screenshot(path=tmp_path / "graph-list.png")
         frame.locator('.site[title^="github.com"]').click()
         expect(frame.locator(".pageNode").first).to_be_visible()
+        expect(frame.locator("#scope")).to_contain_text("github.com")
+        assert "zoom=github.com" in page.url
         node = frame.locator(".pageNode").first
         node.click()
         expect(frame.locator("#caption")).to_contain_text("github.com/django/django")
         node.dblclick()
         expect(frame.locator("#story")).to_have_text("Repository")
-        expect(frame.locator("#layer")).to_have_value("crawl")
+        expect(frame.locator("#points .destination").first).to_contain_text("djangoproject.com")
         expect(frame.locator(".laneTitle").first).to_contain_text("incoming")
         frame.get_by_role("button", name="Back", exact=True).click()
         expect(frame.locator(".pageNode").first).to_be_visible()
@@ -209,7 +216,7 @@ def test_graph_viewer_switch_and_edit_rules(admin_user, crawl, live_server, brow
             (output / "urls.jsonl").write_text(json.dumps({"type": "Snapshot", "url": destination}) + "\n")
         page.set_viewport_size({"width": 1400, "height": 900})
         page.reload()
-        expect(frame.locator("#layer")).to_have_value("links")
+        expect(frame.locator("#story")).to_have_text("Django")
         expect(frame.locator(".laneTitle").first).to_contain_text("1 indexed incoming")
         expect(frame.locator(".laneTitle").last).to_contain_text("1 outgoing")
         expect(frame.locator(".redirectCount")).to_have_text("1 via redirect")
