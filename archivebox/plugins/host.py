@@ -441,6 +441,7 @@ class ArchiveBoxHost:
         outputs=(),
         indexed=False,
         connected=False,
+        query=None,
     ):
         """Stream narrow snapshot metadata using the existing primary-key index."""
         from archivebox.core.domain_grouping import domain_key_from_url, group_domain_key
@@ -449,7 +450,26 @@ class ArchiveBoxHost:
         scope = self._collection_snapshots(request)
         limit = min(max(limit, 1), 1024)
         queryset = scope
-        if connected:
+        if query:
+            from contextlib import closing
+            from itertools import islice
+            from threading import Event, Timer
+
+            from archivebox.search.interpreter import SnapshotSearch
+
+            # A viewer needs only the first hits from the same ranked passes
+            # as the admin list. Cancel sparse searches as well as full pages.
+            stop = Event()
+            search = SnapshotSearch(scope, query, config=request.archivebox_config, streaming=True, stop_event=stop)
+            timer = Timer(2, stop.set)
+            timer.start()
+            try:
+                with closing(search.stream()) as hits:
+                    queryset = scope.filter(pk__in=list(islice(hits, limit)))
+            finally:
+                stop.set()
+                timer.cancel()
+        elif connected:
             # A crawl can have millions of independent root captures. Only
             # fetch endpoints of parent relationships inside this selection.
             children = self._crawl_children(scope)
