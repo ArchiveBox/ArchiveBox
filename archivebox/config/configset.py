@@ -35,6 +35,11 @@ COMPUTED_CONFIG_KEYS = (
 
 
 class CaseConfigParser(ConfigParser):
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        # Values are literal: "%" is common in yt-dlp templates, LDAP filters and URL escapes.
+        kwargs["interpolation"] = None
+        super().__init__(*args, **kwargs)
+
     def optionxform(self, optionstr: str) -> str:
         return optionstr
 
@@ -63,7 +68,7 @@ def read_ini_config(config_path: str | Path) -> dict[str, Any]:
         return {}
     # Only changed content needs parsing, including rapid same-sized edits.
     if parsed is None or parsed[0] != config_path or parsed[1] != config_text:
-        parser = CaseConfigParser(interpolation=None)
+        parser = CaseConfigParser()
         parser.read_string(config_text, source=str(config_path))
         flattened = {key.upper(): value for section in parser.sections() for key, value in parser.items(section)}
     else:
