@@ -429,9 +429,13 @@ class Folder(models.Model):
         from archivebox.core.permissions import accessible_folders
 
         member = request.user if public and request is not None and request.user.is_active else None
-        allowed = accessible_folders(member) if member is not None and not member.is_superuser else set()
+        allowed = set(accessible_folders(member)) if member is not None and not member.is_superuser else set()
         if folders is None:
             folders = cls.objects.order_by()
+            # Avoid decoding private rules for anonymous suggestions and exports.
+            # The tree walk below still prunes hidden branches of public rows.
+            if public and not allowed and not (member and member.is_superuser):
+                folders = folders.filter(permissions=PERMISSIONS_PUBLIC)
         children, by_id = {}, {folder.pk: folder for folder in folders}
         shared_roots = {}
         for folder in folders:

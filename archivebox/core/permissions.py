@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 from typing import cast, TYPE_CHECKING
+from django.db import connections
 from django.db.models import Exists, OuterRef, Q, QuerySet
+from django.db.models.expressions import RawSQL
 from django.http import HttpRequest
 from django.utils.html import format_html
 
@@ -92,7 +94,12 @@ def can_manage_sharing(record, user):
 
 
 def personal_snapshots(user):
-    return Q(owner=user) | Q(owner__isnull=True, crawl__created_by=user)
+    from archivebox.crawls.models import Crawl
+
+    # Keep ownership inside the visibility predicate. A join under the OR
+    # can compare every recent snapshot with every crawl before LIMIT applies.
+    owned = Crawl.objects.filter(created_by=user).order_by().values("pk")
+    return Q(owner=user) | Q(owner__isnull=True, crawl_id__in=owned)
 
 
 def _grants(model, user, write):
@@ -104,16 +111,40 @@ def _grants(model, user, write):
     return grants
 
 
-def accessible_folders(user, *, write=False):
+def accessible_folders(user, *, write=False, folder_id=None):
     from archivebox.core.models import Folder
 
     if not user.is_active or (write and not user.is_staff):
-        return set()
+        return Folder.objects.none().values_list("pk", flat=True)
     # Only stored membership conveys access, never smart-folder matches.
     roots = _grants(Folder, user, write)
     if user.is_staff:
         roots |= Q(owner=user) | Q(owner__isnull=True, created_by=user)
-    return folder_descendants(set(Folder.objects.filter(roots).order_by().values_list("pk", flat=True)))
+    # Keep inherited access inside the calling query. Loading every parent
+    # in Python made even a single file read scale with the entire collection.
+    # UNION visits overlapping grants once and terminates on cyclic legacy data.
+    granted = Folder.objects.filter(roots).order_by().values("pk")
+    db = connections[granted.db]
+    table = db.ops.quote_name(Folder._meta.db_table)
+    sql, params = granted.query.get_compiler(using=granted.db).as_sql()
+    if folder_id is None:
+        sql = f"""WITH RECURSIVE granted(id) AS (
+            {sql}
+            UNION
+            SELECT f.id FROM {table} f JOIN granted g ON f.parent_id = g.id
+        ) SELECT id FROM granted"""
+    else:
+        # A single replay asset only needs its ancestor chain, even if a
+        # grant covers thousands of siblings. Return the starting folder ID
+        # so the outer query still checks the snapshot's current membership.
+        sql = f"""WITH RECURSIVE branch(origin, id, parent_id) AS (
+            SELECT id, id, parent_id FROM {table} WHERE id = %s
+            UNION
+            SELECT b.origin, f.id, f.parent_id FROM {table} f JOIN branch b ON f.id = b.parent_id
+        ) SELECT origin FROM branch WHERE id IN ({sql})"""
+        params = (Folder._meta.pk.get_db_prep_value(folder_id, db), *params)
+    ids = RawSQL(sql, params, output_field=Folder._meta.pk)
+    return Folder.objects.filter(pk__in=ids).order_by().values_list("pk", flat=True)
 
 
 def folder_descendants(allowed):
@@ -132,7 +163,7 @@ def folder_descendants(allowed):
     return allowed
 
 
-def snapshot_access(user, *, write=False) -> Q:
+def snapshot_access(user, *, write=False, snapshot=None) -> Q:
     from archivebox.core.models import Snapshot
 
     if not user.is_active or (write and not user.is_staff):
@@ -140,7 +171,9 @@ def snapshot_access(user, *, write=False) -> Q:
     access = _grants(Snapshot, user, write)
     if user.is_staff:
         access |= personal_snapshots(user)
-    return access | Q(folder_id__in=accessible_folders(user, write=write))
+    if snapshot is not None and snapshot.folder_id is None:
+        return access
+    return access | Q(folder_id__in=accessible_folders(user, write=write, folder_id=snapshot.folder_id if snapshot is not None else None))
 
 
 def scoped_records(user, queryset, action="view"):
@@ -180,7 +213,10 @@ def scoped_records(user, queryset, action="view"):
 def can_read_private_snapshot(user, snapshot) -> bool:
     if not user.is_active:
         return False
-    return (user.is_staff and user.is_superuser) or type(snapshot).objects.filter(snapshot_access(user), pk=snapshot.pk).exists()
+    return (user.is_staff and user.is_superuser) or type(snapshot).objects.filter(
+        snapshot_access(user, snapshot=snapshot),
+        pk=snapshot.pk,
+    ).exists()
 
 
 def can_add_crawl(request: HttpRequest) -> bool:

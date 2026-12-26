@@ -114,7 +114,7 @@ def run_benchmarks(rows: int) -> dict[str, float]:
 
     from archivebox.core.models import ArchiveResult, Snapshot
     from archivebox.misc.db import approximate_row_counts
-    from archivebox.search.views import iter_url_prefix_search_ids
+    from archivebox.search.views import url_prefix_predicate
 
     now = dj_timezone.now()
     results: dict[str, float] = {}
@@ -137,7 +137,9 @@ def run_benchmarks(rows: int) -> dict[str, float]:
         "snapshot_detail_archiveresults": lambda: list(
             ArchiveResult.objects.filter(snapshot__url=target_url).order_by("start_ts").values("id", "plugin", "status")[:100],
         ),
-        "url_prefix_search": lambda: list(iter_url_prefix_search_ids("https://site500.example.org/", Snapshot.objects.all())),
+        "url_prefix_search": lambda: list(
+            Snapshot.objects.filter(url_prefix_predicate("https://site500.example.org/", connection.alias)).values_list("pk", flat=True),
+        ),
         "worker_queue_scan": lambda: list(
             Snapshot.objects.filter(status="queued", retry_at__lte=now)
             .order_by("retry_at", "created_at")
@@ -189,9 +191,7 @@ def main() -> None:
     print("running ANALYZE...", flush=True)
     analyze_tables()
     print("benchmarks (median of 5):", flush=True)
-    results = run_benchmarks(args.rows)
-    results["_backend"] = connection.vendor
-    results["_rows"] = args.rows
+    results = {**run_benchmarks(args.rows), "_backend": connection.vendor, "_rows": args.rows}
     if args.json_path:
         with open(args.json_path, "w", encoding="utf-8") as f:
             json.dump(results, f, indent=2)

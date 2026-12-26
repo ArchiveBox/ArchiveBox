@@ -1547,9 +1547,14 @@ def tags_autocomplete(request: HttpRequest, q: str = ""):
     elif not cast(User, request.user).is_superuser:
         scope = discoverable_snapshots_queryset(request, Snapshot.objects.all())
     if scope is not None:
-        # Stop at the first visible assignment for each matching name. Only
-        # count assignments for the handful of choices on this page.
-        queryset = queryset.filter(Exists(scope.filter(tags=OuterRef("pk"))))
+        # PostgreSQL otherwise hashes all visible tag assignments before
+        # filtering the names. A typed search can join just matching tags.
+        from django.db import connections
+
+        if q and connections[queryset.db].vendor == "postgresql":
+            queryset = queryset.filter(snapshot_set__in=scope.order_by()).distinct()
+        else:
+            queryset = queryset.filter(Exists(scope.filter(tags=OuterRef("pk"))))
     tags = list(queryset[: 50 if not q else 20])
     add_snapshot_counts(tags, snapshot_queryset=scope)
 

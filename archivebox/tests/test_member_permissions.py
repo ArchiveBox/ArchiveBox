@@ -717,3 +717,33 @@ def test_folder_picker_pages_across_shared_roots(member, admin_user, library):
     second = library.get(picker, {"q": "Letters", "after": first["next"]}).json()
     assert not second["next"]
     assert [row["name"] for row in first["choices"] + second["choices"]] == [f"Letters {idx:02d}" for idx in range(22)]
+
+
+def test_folder_grants_stay_in_the_snapshot_query(member, admin_user):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+    from archivebox.core.models import Folder
+    from archivebox.core.permissions import can_read_private_snapshot, scoped_records
+
+    member.is_staff = True
+    member.save(update_fields=["is_staff"])
+    root = Folder.objects.create(name="Library", created_by=admin_user, permissions="private")
+    child = Folder.objects.create(name="Periodicals", parent=root, created_by=admin_user, permissions="private")
+    root.shared_with.add(member)
+    article = capture(admin_user, "https://www.loc.gov/collections/chronicling-america/")
+    Snapshot.objects.filter(pk=article.pk).update(folder=child)
+    with CaptureQueriesContext(connection) as queries:
+        visible = scoped_records(member, Snapshot.objects.all())
+        assert list(visible.values_list("pk", flat=True)) == [article.pk]
+    # A single page must not read the whole folder tree into Python or bind
+    # a parameter per descendant. Reusing the query must also see revocation.
+    assert len(queries) == 1
+    assert not scoped_records(member, Snapshot.objects.all(), "change").exists()
+    article.refresh_from_db()
+    assert can_read_private_snapshot(member, article)
+    Snapshot.objects.filter(pk=article.pk).update(folder=None)
+    assert not can_read_private_snapshot(member, article)
+    Snapshot.objects.filter(pk=article.pk).update(folder=child)
+    root.shared_with.remove(member)
+    assert not visible.exists()
+    assert not can_read_private_snapshot(member, article)

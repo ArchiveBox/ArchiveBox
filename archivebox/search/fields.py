@@ -45,7 +45,9 @@ def suggestions(request):
     # Literal choices and folder names have no Snapshot dependency. Still
     # validate the target and its model permissions before returning them.
     needs_scope = key not in {"folder", "filetype", "after", "before", "bookmarked"}
-    scope = discoverable_snapshots_queryset(request, Snapshot.objects.all()).order_by()
+    scope = Snapshot.objects.all().order_by()
+    if needs_scope:
+        scope = discoverable_snapshots_queryset(request, scope)
     list_url = request.GET.get("search_url", "")
     if list_url:
         from archivebox.core.admin_site import archivebox_admin

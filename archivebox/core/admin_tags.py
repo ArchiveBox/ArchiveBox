@@ -92,6 +92,9 @@ class TagAdmin(BaseModelAdmin):
     actions = ["delete_selected", "merge_tags"]
     action_form = SnapshotActionForm
     ordering = ["name", "id"]
+    # Preserve the exact filtered count. A second unfiltered COUNT rechecks
+    # every tag's visible assignments even for a one-name search.
+    show_full_result_count = False
 
     fieldsets = (
         (

@@ -146,7 +146,9 @@ def add_snapshot_counts(tags: list[Tag], snapshot_queryset: QuerySet[Snapshot] |
 
     queryset = SnapshotTag.objects.filter(tag_id__in=tag_ids)
     if snapshot_queryset is not None:
-        queryset = queryset.filter(snapshot_id__in=snapshot_queryset.values("id"))
+        # Check the assignments for the requested page, rather than building
+        # a list of every readable snapshot to count a few matching tags.
+        queryset = queryset.filter(Exists(snapshot_queryset.filter(pk=OuterRef("snapshot_id"))))
     counts = {int(row["tag_id"]): row["num_snapshots"] for row in queryset.values("tag_id").annotate(num_snapshots=Count("*"))}
     for tag in tags:
         tag.num_snapshots = counts.get(int(tag.pk), 0)
