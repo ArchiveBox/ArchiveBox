@@ -267,6 +267,8 @@ def url_search_q(query: str) -> Q:
 
 def snapshot_metadata_search_waves(query: str, *, include_id_matches: bool = False, public: bool = False) -> list[Q]:
     """Build ordered metadata predicates for Snapshot search."""
+    from archivebox.search.language import owner_predicate
+
     waves = []
     if include_id_matches:
         waves.append(Q(id__istartswith=query) | Q(id__iendswith=query))
@@ -278,7 +280,7 @@ def snapshot_metadata_search_waves(query: str, *, include_id_matches: bool = Fal
     waves.extend(
         [
             Q(notes__icontains=query) | Q(crawl__notes__icontains=query) | Q(crawl__label__icontains=query),
-            Q(crawl__created_by__username=query),
+            owner_predicate(Q(username=query)),
         ],
     )
 

@@ -23,7 +23,7 @@ from django.utils.safestring import mark_safe
 
 from archivebox.base_models.admin import BaseModelAdmin
 from archivebox.core.admin_snapshots import SnapshotActionForm
-from archivebox.core.permissions import scoped_records
+from archivebox.core.permissions import can_view_snapshots, scoped_records
 from archivebox.core.models import Snapshot, SnapshotTag, Tag
 from archivebox.core.tag_merge import MERGE_MAX_TAGS, merge_selected_tags
 from archivebox.core.widgets import TagEditorWidget
@@ -295,7 +295,7 @@ class TagAdmin(BaseModelAdmin):
         # Snapshot, including counts, previews and actions started on a Tag.
         if request.user.is_superuser:
             return None
-        if not request.user.has_perm("core.view_snapshot"):
+        if not can_view_snapshots(request):
             return Snapshot.objects.none()
         return scoped_records(request.user, Snapshot.objects.all())
 
@@ -341,7 +341,9 @@ class TagAdmin(BaseModelAdmin):
             raise PermissionDenied
         snapshot_request = copy(request)
         snapshot_request.GET = QueryDict()
-        snapshot_scope = snapshot_admin.get_queryset(snapshot_request)
+        # A merge rewrites assignments on every tagged page, including
+        # pages that are visible through a read-only grant.
+        snapshot_scope = scoped_records(request.user, snapshot_admin.get_queryset(snapshot_request), "change")
         try:
             target, retired, snapshots = merge_selected_tags(
                 tags,

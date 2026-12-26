@@ -397,7 +397,9 @@ def collection_summary(user, *, public=False, refresh=True):
                         )
                 else:
                     if user_id is not None:
-                        snapshots = snapshots.filter(crawl__created_by_id=user_id)
+                        from archivebox.core.permissions import scoped_records
+
+                        snapshots = scoped_records(user, snapshots)
                     # COUNT(*) + SUM(output_size) can use Snapshot's covering size index.
                     # Snapshot.output_size is maintained when ArchiveResult sizes change.
                     with preview_query_budget(snapshots.db):

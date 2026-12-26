@@ -3,6 +3,7 @@ __package__ = "archivebox.core"
 import html
 import json
 import shlex
+from copy import copy
 from functools import reduce
 from itertools import islice
 from operator import and_
@@ -26,7 +27,7 @@ from django.utils.text import smart_split
 from archivebox.core.admin_permissions import ScopedAdminMixin
 from archivebox.base_models.admin import BaseModelAdmin
 from archivebox.core.models import ArchiveResult, Snapshot
-from archivebox.core.permissions import PERMISSIONS_PRIVATE, get_snapshot_permissions
+from archivebox.core.permissions import PERMISSIONS_PRIVATE, get_snapshot_permissions, require_superuser, scoped_records
 from archivebox.core.routes_util import (
     build_snapshot_detail_url,
     build_snapshot_files_url,
@@ -563,7 +564,28 @@ class ArchiveResultAdmin(ScopedAdminMixin, BaseModelAdmin):
             *super().get_urls(),
         ]
 
+    def get_list_display(self, request):
+        fields = super().get_list_display(request)
+        return (
+            fields
+            if request.user.is_superuser
+            else tuple(field for field in fields if field not in {"process_link", "machine_link", "cmd_str"})
+        )
+
+    def get_fieldsets(self, request, obj=None):
+        sections = super().get_fieldsets(request, obj)
+        if request.user.is_superuser:
+            return sections
+        return tuple(
+            (title, {**options, "fields": tuple(field for field in options["fields"] if field != "process_link")})
+            for title, options in sections
+            if title != "Command"
+        )
+
     def replay_command(self, request, object_id):
+        # Replaying includes the machine's recorded environment. A grant
+        # to the result itself covers its output, not host configuration.
+        require_superuser(request)
         # Only Copy needs the recorded environment. Loading it while rendering
         # each row would undo defer() with one additional query per result.
         result = get_object_or_404(
@@ -592,6 +614,7 @@ class ArchiveResultAdmin(ScopedAdminMixin, BaseModelAdmin):
         return ArchiveResultChangeList
 
     def change_view(self, request, object_id, form_url="", extra_context=None):
+        self = copy(self)
         self.request = request
         return super().change_view(request, object_id, form_url, extra_context)
 
@@ -607,7 +630,9 @@ class ArchiveResultAdmin(ScopedAdminMixin, BaseModelAdmin):
     def result_detail(self, request, result, manifest):
         snapshot = result.snapshot
         crawl = snapshot.crawl
-        process = result.process_record
+        if not request.user.is_superuser and not self.admin_site.get_model_admin(Crawl).has_view_or_change_permission(request, crawl):
+            crawl = None
+        process = result.process_record if request.user.is_superuser else None
         primary = result.embed_path() or ""
         primary_meta = manifest.get(primary) or manifest.get(primary.removeprefix(f"{result.plugin}/")) or {}
         sample = tuple(islice(manifest.values(), 12))
@@ -697,6 +722,9 @@ class ArchiveResultAdmin(ScopedAdminMixin, BaseModelAdmin):
         ]
 
     def changelist_view(self, request, extra_context=None):
+        # Admin instances are shared. Keep link rendering and page size
+        # bound to the same request as the scoped queryset.
+        self = copy(self)
         self.request = request
         selected = request.GET.getlist(ACTION_CHECKBOX_NAME)
         if request.method == "GET" and request.GET.get("action") == "delete_selected" and selected:
@@ -720,7 +748,7 @@ class ArchiveResultAdmin(ScopedAdminMixin, BaseModelAdmin):
             request.GET.clear()
             request.META["QUERY_STRING"] = ""
             try:
-                handoff_snapshot = Snapshot.objects.filter(pk=handoff_snapshot).first()
+                handoff_snapshot = scoped_records(request.user, Snapshot.objects.filter(pk=handoff_snapshot)).first()
             except (ValidationError, ValueError):
                 handoff_snapshot = None
         saved_list_per_page = self.list_per_page
@@ -730,9 +758,11 @@ class ArchiveResultAdmin(ScopedAdminMixin, BaseModelAdmin):
             if (
                 handoff_snapshot
                 and response.status_code in (301, 302)
-                and not ArchiveResult.objects.filter(
+                and not self.get_queryset(request)
+                .filter(
                     pk__in=request.POST.getlist(ACTION_CHECKBOX_NAME),
-                ).exists()
+                )
+                .exists()
             ):
                 return redirect(build_snapshot_detail_url(handoff_snapshot, request=request))
             return response
@@ -815,7 +845,7 @@ class ArchiveResultAdmin(ScopedAdminMixin, BaseModelAdmin):
                 | Q(hook_name__icontains=bit)
                 | Q(output_str__icontains=bit)
                 | Q(output_json_text__icontains=bit)
-                | Q(cmd_text__icontains=bit),
+                | (Q(cmd_text__icontains=bit) if request.user.is_superuser else Q()),
             )
 
         return queryset.filter(reduce(and_, filters)).distinct(), True

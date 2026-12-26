@@ -23,7 +23,7 @@ from django.http import HttpResponse, HttpResponseBadRequest, HttpResponseForbid
 from archivebox.search.progress import SearchProgress
 from archivebox.search.config import get_search_mode, get_search_mode_base
 from archivebox.misc.util import equivalent_urls
-from archivebox.search.language import sql_predicate_cost, url_prefix_upper_bound
+from archivebox.search.language import owner_predicate, sql_predicate_cost, url_prefix_upper_bound
 from archivebox.search.query import MAX_SEARCH_RANK_IDS, crawl_config_values_search_wave, iter_query_search_ids, url_search_q
 
 
@@ -303,7 +303,7 @@ def metadata_waves(query, queryset, *, prefixes=False, public=False):
     if public:
         return
     yield Q(notes__icontains=query)
-    yield Q(crawl__notes__icontains=query) | Q(crawl__label__icontains=query) | Q(crawl__created_by__username=query)
+    yield Q(crawl__notes__icontains=query) | Q(crawl__label__icontains=query) | owner_predicate(Q(username=query))
     config_wave = crawl_config_values_search_wave(query, crawl_ids=queryset.order_by().values("crawl_id"))
     if config_wave is not None:
         yield config_wave

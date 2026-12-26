@@ -161,7 +161,7 @@ def test_public_domain_favicon_is_shared_and_cached(client, crawl, django_assert
     from archivebox.tests.conftest import WEB_TEST_HOST
 
     cache.clear()
-    captured = Snapshot.objects.create(crawl=crawl, url="https://news.ycombinator.com/item?id=1", permissions="private")
+    captured = Snapshot.objects.create(crawl=crawl, url="https://news.ycombinator.com/item?id=1", permissions="public")
     icon = captured.output_dir / "favicon/favicon.ico"
     icon.parent.mkdir(parents=True, exist_ok=True)
     icon.write_bytes((Path(__file__).parents[1] / "templates/static/favicon.ico").read_bytes())
@@ -182,5 +182,13 @@ def test_public_domain_favicon_is_shared_and_cached(client, crawl, django_assert
     assert response.content and "public" in response["Cache-Control"]
     assert str(captured.pk) not in url
     assert client.get(reverse("domain-favicon", args=["other.ycombinator.com"]), HTTP_HOST=WEB_TEST_HOST).status_code == 204
-    with django_assert_num_queries(0):
+    # The current plugin revalidates the source on every hit. The older
+    # standalone app still caches the response without consulting the host.
+    revalidates = "must-revalidate" in response["Cache-Control"]
+    with django_assert_num_queries(1 if revalidates else 0):
         assert client.get(url, HTTP_HOST=WEB_TEST_HOST).content == response.content
+    assert host.public_domain_favicon("news.ycombinator.com")[0] == icon.read_bytes()
+    Snapshot.objects.filter(pk=captured.pk).update(permissions="private")
+    assert host.public_domain_favicon("news.ycombinator.com") is None
+    if revalidates:
+        assert client.get(url, HTTP_HOST=WEB_TEST_HOST).status_code == 204

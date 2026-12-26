@@ -178,7 +178,7 @@ def system_metrics_path():
 
 def progress_metrics(user, *, crawl_id=None, snapshot_id=None, system_only=False):
     """Keep authorization scope in the cache key; never disclose host stats to guests."""
-    if not (user.is_staff or user.is_superuser):
+    if not (user.is_active and user.is_staff) or (system_only and not user.is_superuser):
         return None
     owner_id = None if user.is_superuser else user.pk
     key = f"progress-metrics:{owner_id}:{crawl_id}:{snapshot_id}"
@@ -220,7 +220,9 @@ def progress_metrics(user, *, crawl_id=None, snapshot_id=None, system_only=False
                         downloaded_at__lte=now,
                     )
                     if owner_id is not None:
-                        scope = scope.filter(crawl__created_by_id=owner_id)
+                        from archivebox.core.permissions import scoped_records
+
+                        scope = scoped_records(user, scope)
                     if crawl_id:
                         scope = scope.filter(crawl_id=crawl_id)
                     if snapshot_id:
@@ -249,8 +251,8 @@ def progress_metrics(user, *, crawl_id=None, snapshot_id=None, system_only=False
                     if not throughput["navigation_failures"]:
                         del throughput["navigation_failures"]
                     nodes = recent_nodes(now, scope.filter(captured), content) if owner_id is None else None
-                system = cache.get("progress-system-metrics")
-                if system is None or time() - system["sampled_at"] >= REFRESH_SECONDS:
+                system = cache.get("progress-system-metrics") if owner_id is None else None
+                if owner_id is None and (system is None or time() - system["sampled_at"] >= REFRESH_SECONDS):
                     system = get_live_system_stats(CONSTANTS.DATA_DIR)
                     cache.set("progress-system-metrics", system, timeout=3600)
                     # Publish once per sample; readers never start another sampler.

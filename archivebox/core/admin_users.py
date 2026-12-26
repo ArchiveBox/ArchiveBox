@@ -22,6 +22,7 @@ from django.template.loader import render_to_string
 from django.urls import reverse
 
 from archivebox.core.models import Snapshot
+from archivebox.core.permissions import can_view_snapshots, scoped_records
 from archivebox.core.routes_util import build_snapshot_export_urls
 from archivebox.misc.db import preview_query_budget, preview_timed_out
 from archivebox.workers.archive_jobs import enqueue_archive_user_delete
@@ -132,11 +133,16 @@ class CustomUserAdmin(UserAdmin):
         names = [str(user) for user in objs]
         return names, {"users": len(names)}, set(), []
 
+    def get_fieldsets(self, request, obj=None):
+        fields = super().get_fieldsets(request, obj)
+        # The raw related-record previews include keys and machine rules.
+        return fields if request.user.is_superuser else tuple(section for section in fields if section[0] != "Data")
+
     def get_queryset(self, request):
         # Only ordering by this column needs all users' counts. Keep the
         # related tables out of pagination, change forms and bulk actions.
         totals = (
-            Snapshot.objects.filter(crawl__created_by_id=OuterRef("pk"))
+            scoped_records(request.user, Snapshot.objects.filter(crawl__created_by_id=OuterRef("pk")))
             .order_by()
             .values("crawl__created_by_id")
             .annotate(total=Count("*"))
@@ -146,11 +152,11 @@ class CustomUserAdmin(UserAdmin):
     def changelist_view(self, request, extra_context=None):
         response = super().changelist_view(request, extra_context)
         cl = getattr(response, "context_data", {}).get("cl")
-        if cl is not None:
+        if cl is not None and can_view_snapshots(request):
             users = list(cl.result_list)
             # A slow badge total must leave the account list usable. Keep
             # materializing the users themselves outside the optional budget.
-            counts = Snapshot.objects.filter(crawl__created_by_id__in=[user.pk for user in users]).order_by()
+            counts = scoped_records(request.user, Snapshot.objects.filter(crawl__created_by_id__in=[user.pk for user in users])).order_by()
             try:
                 with preview_query_budget(counts.db):
                     totals = dict(
@@ -176,10 +182,13 @@ class CustomUserAdmin(UserAdmin):
             )
 
         fields = list(super().get_list_display(request))
+        if not can_view_snapshots(request):
+            fields.remove("snapshot_count_column")
+            return fields
         return [fields[0], snapshot_exports, *fields[1:]]
 
     def render_change_form(self, request, context, add=False, change=False, form_url="", obj=None):
-        if obj:
+        if obj and can_view_snapshots(request):
             context["snapshot_export_urls"] = build_snapshot_export_urls({"crawl__created_by__id__exact": obj.pk})
         return super().render_change_form(request, context, add=add, change=change, form_url=form_url, obj=obj)
 

@@ -4,13 +4,13 @@ import sys
 
 from django.conf import settings
 from django.contrib import messages
-from django.core.exceptions import PermissionDenied
 from django.http import JsonResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_http_methods, require_POST
 
+from archivebox.core.permissions import superuser_required
 from archivebox.core.admin_site import archivebox_admin
 from .connection import BACKENDS, save_connection, storage_summary
 from .forms import ConnectionForm, DestinationForm
@@ -34,9 +34,8 @@ S3_GUIDES = (
 
 
 @archivebox_admin.admin_view
+@superuser_required
 def index(request):
-    if not request.user.is_superuser:
-        raise PermissionDenied
     storage = storage_summary(saved=True)
     return render(
         request,
@@ -52,11 +51,10 @@ def index(request):
 
 
 @archivebox_admin.admin_view
+@superuser_required
 @sensitive_post_parameters()
 @require_http_methods(["GET", "POST"])
 def configure(request):
-    if not request.user.is_superuser:
-        raise PermissionDenied
     if settings.ARCHIVE_STORAGE_PROVIDER:
         return redirect("storage:index")
     selection = DestinationForm(request.GET)
@@ -85,11 +83,10 @@ def configure(request):
 
 
 @archivebox_admin.admin_view
+@superuser_required
 @sensitive_post_parameters()
 @require_POST
 def check(request):
-    if not request.user.is_superuser:
-        raise PermissionDenied
     selection = DestinationForm(request.GET)
     if not selection.is_valid() or selection.cleaned_data["provider"] == "local":
         return JsonResponse({"error": "Choose a remote provider."}, status=400)

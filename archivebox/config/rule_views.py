@@ -75,8 +75,10 @@ def url_rule_errors(allowlist, denylist) -> list[dict[str, str]]:
 def persona_exclusions(request):
     """Add selects personas by name, while the admin change URL needs the primary key."""
     from archivebox.config.common import get_request_config
+    from archivebox.core.permissions import require_superuser
     from archivebox.personas.models import Persona
 
+    require_superuser(request)
     persona = get_object_or_404(
         Persona.objects.only("id"),
         name__iexact=request.GET.get("persona") or get_request_config(request).DEFAULT_PERSONA,

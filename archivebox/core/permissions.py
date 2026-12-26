@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 from typing import cast, TYPE_CHECKING
+from functools import wraps
+from django.core.exceptions import PermissionDenied
+from django.views.decorators.cache import never_cache
 from django.db import connections
 from django.db.models import Exists, OuterRef, Q, QuerySet
 from django.db.models.expressions import RawSQL
@@ -79,6 +82,26 @@ def is_admin_user(request: HttpRequest) -> bool:
     return bool(user.is_authenticated and user.is_active and cast("User", user).is_staff)
 
 
+def require_superuser(request):
+    """Collection-wide settings, machine telemetry and raw storage require full access."""
+    if not is_admin_user(request) or not request.user.is_superuser:
+        raise PermissionDenied
+
+
+def superuser_required(view):
+    from django.contrib.auth.views import redirect_to_login
+
+    @wraps(view)
+    @never_cache
+    def wrapped(request, *args, **kwargs):
+        if not request.user.is_authenticated:
+            return redirect_to_login(request.get_full_path(), login_url="/admin/login/")
+        require_superuser(request)
+        return view(request, *args, **kwargs)
+
+    return wrapped
+
+
 def sharing_owner(record):
     if record._meta.model_name == "crawl":
         return record.created_by_id
@@ -94,12 +117,14 @@ def can_manage_sharing(record, user):
 
 
 def personal_snapshots(user):
+    """Match the effective owner, including username matches from search."""
     from archivebox.crawls.models import Crawl
 
     # Keep ownership inside the visibility predicate. A join under the OR
     # can compare every recent snapshot with every crawl before LIMIT applies.
-    owned = Crawl.objects.filter(created_by=user).order_by().values("pk")
-    return Q(owner=user) | Q(owner__isnull=True, crawl_id__in=owned)
+    ids = user.order_by().values("pk") if isinstance(user, QuerySet) else [user.pk]
+    owned = Crawl.objects.filter(created_by_id__in=ids).order_by().values("pk")
+    return Q(owner_id__in=ids) | Q(owner__isnull=True, crawl_id__in=owned)
 
 
 def _grants(model, user, write):
@@ -200,11 +225,14 @@ def scoped_records(user, queryset, action="view"):
         access = snapshot_access(user, write=write)
     elif model == "folder":
         access = Q(pk__in=accessible_folders(user, write=write))
-    else:
+    elif model in {"tag", "persona", "crawl", "crawlschedule"}:
         access = Q(created_by=user)
         if model in {"crawl", "crawlschedule"}:
             folder = "folder_id" if model == "crawl" else "template__folder_id"
             access |= Q(**{f"{folder}__in": accessible_folders(user, write=write)})
+    else:
+        # A creator field alone does not establish ownership for a new model.
+        return queryset.none()
     if not write and model in {"snapshot", "folder", "persona"}:
         access |= Q(permissions=PERMISSIONS_PUBLIC)
     return queryset.filter(access)
@@ -217,6 +245,14 @@ def can_read_private_snapshot(user, snapshot) -> bool:
         snapshot_access(user, snapshot=snapshot),
         pk=snapshot.pk,
     ).exists()
+
+
+def can_view_snapshots(request: HttpRequest) -> bool:
+    """Use the list's own entry check before offering an admin viewer."""
+    from archivebox.core.admin_site import archivebox_admin
+    from archivebox.core.models import Snapshot
+
+    return archivebox_admin.has_permission(request) and archivebox_admin.get_model_admin(Snapshot).has_view_or_change_permission(request)
 
 
 def can_add_crawl(request: HttpRequest) -> bool:

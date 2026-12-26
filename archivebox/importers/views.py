@@ -1,18 +1,15 @@
 from typing import cast, TYPE_CHECKING
-from functools import wraps
 from pathlib import Path
 
 from django.contrib import messages
-from django.contrib.auth.views import redirect_to_login
-from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
 from django.db.models import Prefetch
 from django.http import FileResponse, Http404, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.template.loader import render_to_string
-from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
+from archivebox.core.permissions import superuser_required
 from archivebox.config.constants import CONSTANTS
 from archivebox.core.admin_site import archivebox_admin
 from archivebox.core.models import Snapshot, Tag
@@ -33,24 +30,11 @@ if TYPE_CHECKING:
     from archivebox.core.admin_snapshots import SnapshotAdmin
 
 
-def importer_admin(view):
-    @wraps(view)
-    @never_cache
-    def wrapped(request, *args, **kwargs):
-        if not request.user.is_authenticated:
-            return redirect_to_login(request.get_full_path(), login_url="/admin/login/")
-        if not request.user.is_active or not request.user.is_superuser:
-            raise PermissionDenied("Importer access requires a superuser account.")
-        return view(request, *args, **kwargs)
-
-    return wrapped
-
-
 def page(request, template, context):
     return render(request, template, {**archivebox_admin.each_context(request), **context})
 
 
-@importer_admin
+@superuser_required
 @require_GET
 def index(request):
     definitions = get_importers()
@@ -77,7 +61,7 @@ def index(request):
     )
 
 
-@importer_admin
+@superuser_required
 @require_http_methods(["GET", "POST"])
 def configure(request, plugin=None, feed=None, source_id=None):
     source = get_object_or_404(ImporterSource, pk=source_id) if source_id else ImporterSource(created_by=request.user)
@@ -114,7 +98,7 @@ def configure(request, plugin=None, feed=None, source_id=None):
     )
 
 
-@importer_admin
+@superuser_required
 @require_GET
 def detail(request, source_id):
     source = get_object_or_404(ImporterSource.objects.select_related("persona", "folder"), pk=source_id)
@@ -140,7 +124,7 @@ def detail(request, source_id):
     )
 
 
-@importer_admin
+@superuser_required
 @require_POST
 def action(request, source_id, action):
     source = get_object_or_404(ImporterSource, pk=source_id)
@@ -161,7 +145,7 @@ def action(request, source_id, action):
     return redirect(source)
 
 
-@importer_admin
+@superuser_required
 @require_GET
 def run_detail(request, run_id):
     run = get_object_or_404(ImporterRun.objects.select_related("source__persona", "crawl").defer("request"), pk=run_id)
@@ -183,7 +167,7 @@ def run_detail(request, run_id):
     )
 
 
-@importer_admin
+@superuser_required
 @require_GET
 def source_activity(request, source_id):
     # Materialize bounded DB reads before accessing files; never hold a cursor
@@ -213,7 +197,7 @@ def _run_settings_context(run):
     }
 
 
-@importer_admin
+@superuser_required
 @require_GET
 def run_activity(request, run_id):
     run = get_object_or_404(ImporterRun.objects.select_related("source", "crawl").defer("request"), pk=run_id)
@@ -231,7 +215,7 @@ def run_activity(request, run_id):
     )
 
 
-@importer_admin
+@superuser_required
 @require_GET
 def run_artifact(request, run_id, name, screenshot=False):
     run = get_object_or_404(ImporterRun.objects.only("source_id"), pk=run_id)
@@ -254,7 +238,7 @@ def run_artifact(request, run_id, name, screenshot=False):
     return response
 
 
-@importer_admin
+@superuser_required
 @require_GET
 def run_json(request, run_id):
     run = get_object_or_404(ImporterRun, pk=run_id)
@@ -262,7 +246,7 @@ def run_json(request, run_id):
     return JsonResponse({"id": str(run.pk), "status": run.status, "action": run.action, "items": run.items, "message": run.message})
 
 
-@importer_admin
+@superuser_required
 @require_GET
 def guide_image(request, plugin, feed, step):
     try:
@@ -289,7 +273,7 @@ def plugin_image(request, plugin, filename):
     return response
 
 
-@importer_admin
+@superuser_required
 @require_GET
 def brand_icon(request, plugin, feed):
     try:
@@ -298,7 +282,7 @@ def brand_icon(request, plugin, feed):
         raise Http404 from error
 
 
-@importer_admin
+@superuser_required
 @require_GET
 def export_sources(request, format):
     from archivebox.core.exports import model_export_response
@@ -312,7 +296,7 @@ def export_sources(request, format):
     )
 
 
-@importer_admin
+@superuser_required
 @require_GET
 def export_runs(request, source_id, format):
     from archivebox.core.exports import model_export_response

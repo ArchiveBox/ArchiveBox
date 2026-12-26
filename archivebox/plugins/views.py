@@ -15,8 +15,9 @@ from django.http import Http404, HttpRequest
 from django.utils.html import format_html
 from django.utils.safestring import mark_safe
 
+from archivebox.core.permissions import superuser_required
 from archivebox.config.common import get_live_config_url
-from archivebox.config.views import get_environment_binary_url, is_superuser
+from archivebox.config.views import get_environment_binary_url
 from archivebox.plugins.discovery import BUILTIN_PLUGINS_DIR, USER_PLUGINS_DIR, discover_plugin_configs, iter_plugin_dirs
 from archivebox.plugins.documentation import get_plugin_docs_url
 
@@ -328,10 +329,9 @@ def get_config_definition_link(key: str) -> tuple[str, str]:
     )
 
 
+@superuser_required
 @render_with_table_view
 def plugins_list_view(request: HttpRequest, **kwargs) -> TableContext:
-    assert is_superuser(request), "Must be a superuser to view configuration settings."
-
     rows = {
         "Name": [],
         "Source": [],
@@ -368,10 +368,9 @@ def plugins_list_view(request: HttpRequest, **kwargs) -> TableContext:
     )
 
 
+@superuser_required
 @render_with_item_view
 def plugin_detail_view(request: HttpRequest, key: str, **kwargs) -> ItemContext:
-    assert is_superuser(request), "Must be a superuser to view configuration settings."
-
     plugin = get_filesystem_plugins().get(key)
     if plugin is None:
         raise Http404(f"Plugin not found: {key}")

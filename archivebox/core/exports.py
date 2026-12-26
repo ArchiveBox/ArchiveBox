@@ -231,20 +231,21 @@ def get_export_queryset(query, *, user=None, public_only=True, config=None, requ
     queryset = Snapshot.objects.all()
     if selection_before is not None:
         queryset = queryset.filter(created_at__lte=selection_before)
+    folders_by_id = None
     if public_only:
         queryset = public_snapshots_queryset(queryset)
         if params.get("folder") or params.get("folder_name"):
-            public_folders = Folder.tree(public=True)
+            folders_by_id = {f.pk: f for f in Folder.tree(public=True)}
             if request is not None:
-                request._public_folder_ids = {f.pk for f in public_folders}
-            if params.get("folder") and params["folder"] not in {"unfiled", *(str(f.pk) for f in public_folders)}:
-                return queryset.none()
-            if params.get("folder_name"):
-                queryset = queryset.filter(folder_id__in=[f.pk for f in public_folders])
+                request._public_folder_ids = set(folders_by_id)
     elif user is not None:
         # Web requests and export workers must start with the same rows as the
         # snapshot list, before searching or limiting. Local CLI exports have no user.
         queryset = scoped_records(user, queryset)
+        if not user.is_superuser and (params.get("folder") or params.get("folder_name")):
+            folders_by_id = {f.pk: f for f in scoped_records(user, Folder.objects.all())}
+    if folders_by_id is not None and params.get("folder_name"):
+        queryset = queryset.filter(folder_id__in=list(folders_by_id))
     # Selection stays lazy: constructing an export must not fetch admin pages,
     # run counts, or load list-card manifests before the writer consumes it.
     try:
@@ -254,6 +255,7 @@ def get_export_queryset(query, *, user=None, public_only=True, config=None, requ
             site_scopes=params.getlist("site_scope"),
             domain_search=params.get("domain_search"),
             folder_id=params.get("folder"),
+            folders_by_id=folders_by_id,
             provenance=params if not public_only else None,
             status=params.get("snapshot_status") if params.get("snapshot_status") in Snapshot.StatusChoices.values else None,
             archive_state=params.get("archive_state"),
@@ -452,7 +454,7 @@ def write_snapshot_metadata(snapshots, format, output, *, request=None):
         writer.writeheader()
     # Web exports drop these fields below; do not fetch or serialize them.
     folders = None
-    if request is not None and (not request.user.is_staff or request.GET.get("public_only") == "1"):
+    if request is not None and (not request.user.is_superuser or request.GET.get("public_only") == "1"):
         from archivebox.core.models import Folder
 
         reader = None if request.GET.get("public_only") == "1" else request
@@ -523,9 +525,7 @@ def _spooled_export_response(request, write, *, content_type, filename):
 def _principal(request, *, session_authorized=False):
     from archivebox.api.auth import auth_using_token, token_from_request
     from archivebox.config.common import get_request_config
-    from archivebox.core.admin_site import archivebox_admin
-    from archivebox.core.models import Snapshot
-    from archivebox.core.permissions import is_admin_user
+    from archivebox.core.permissions import can_view_snapshots, is_admin_user
 
     key = token_from_request(request)
     if key:
@@ -542,7 +542,7 @@ def _principal(request, *, session_authorized=False):
         user = request.user
     selected = copy(request)
     selected.user = user
-    if not archivebox_admin.has_permission(selected) or not archivebox_admin._registry[Snapshot].has_view_permission(selected):
+    if not can_view_snapshots(selected):
         return None, HttpResponse(status=403)
     # Export URLs and request telemetry must use the same identity that passed
     # authorization, including tokens on these explicitly public API routes.

@@ -8,7 +8,7 @@ import os
 import posixpath
 import time
 from contextlib import closing
-from copy import deepcopy
+from copy import copy, deepcopy
 from functools import cached_property, lru_cache, reduce
 from pathlib import Path
 from typing import Any, cast
@@ -74,9 +74,9 @@ from archivebox.memento.views import add_memento_headers, timegate_response, tim
 from archivebox.core.permissions import (
     PERMISSIONS_PUBLIC,
     PERMISSIONS_UNLISTED,
+    can_view_snapshots,
     can_view_snapshot,
     discoverable_snapshots_queryset,
-    is_admin_user,
     can_read_private_snapshot,
     can_add_crawl,
 )
@@ -246,7 +246,7 @@ def _clean_replay_next(path: str | None) -> str:
     return path
 
 
-def _replay_payload_is_valid(request, payload: dict, snapshot: Snapshot) -> bool:
+def _replay_user(request, payload: dict, snapshot: Snapshot) -> User | None:
     """A replay cookie is not its own auth source; it must point at a live admin session.
 
     Replayed pages can execute hostile JS, so admin cookies stay host-only on admin.*.
@@ -259,32 +259,34 @@ def _replay_payload_is_valid(request, payload: dict, snapshot: Snapshot) -> bool
     make the replay cookie inert without needing admin.* to delete a cookie on snap-*.
     """
     if payload.get("snapshot_id") != str(snapshot.id):
-        return False
+        return None
     try:
         replay_session = Session.objects.get(session_key=str(payload.get("replay_session") or ""), expire_date__gt=timezone.now())
         replay = replay_session.get_decoded().get("replay")
         if not isinstance(replay, dict) or replay.get("snapshot_id") != str(snapshot.id):
-            return False
+            return None
         if replay.get("original_domain") != payload.get("original_domain"):
-            return False
+            return None
         session = Session.objects.get(session_key=str(replay.get("session_key") or ""), expire_date__gt=timezone.now())
         session_data = session.get_decoded()
         user_id = str(session_data.get(SESSION_KEY) or "")
         auth_hash = str(session_data.get(HASH_SESSION_KEY) or "")
-        user = get_user_model().objects.get(pk=user_id)
+        user = cast(User, get_user_model().objects.get(pk=user_id))
     except (Session.DoesNotExist, get_user_model().DoesNotExist, KeyError, TypeError, ValueError):
-        return False
+        return None
     # A replay host has no Django user cookie. Carry the cache decision,
     # never the admin identity, across the replay authorization boundary.
-    if not cast(User, user).is_superuser:
+    if not user.is_superuser:
         request.archivebox_revalidate_replay = True
-    return (
+    if (
         str(replay.get("user_id")) == user_id
         and str(replay.get("auth_hash") or "") == auth_hash
         and user.is_active
         and can_read_private_snapshot(user, snapshot)
         and auth_hash == user.get_session_auth_hash()
-    )
+    ):
+        return user
+    return None
 
 
 def _has_replay_cookie(request: HttpRequest, snapshot: Snapshot) -> bool:
@@ -295,7 +297,7 @@ def _has_replay_cookie(request: HttpRequest, snapshot: Snapshot) -> bool:
         payload = signing.loads(value, salt=REPLAY_AUTH_SALT, max_age=settings.SESSION_COOKIE_AGE)
     except signing.BadSignature:
         return False
-    return isinstance(payload, dict) and _replay_payload_is_valid(request, payload, snapshot)
+    return isinstance(payload, dict) and _replay_user(request, payload, snapshot) is not None
 
 
 def _private_snapshot_auth_redirect(request: HttpRequest, snapshot: Snapshot, path: str = "", *, preserve_query: bool = True):
@@ -315,7 +317,7 @@ def _replay_auth_response(request: HttpRequest, snapshot: Snapshot):
     except signing.BadSignature:
         return _private_snapshot_auth_redirect(request, snapshot, "index.html", preserve_query=False)
 
-    if not isinstance(payload, dict) or not _replay_payload_is_valid(request, payload, snapshot):
+    if not isinstance(payload, dict) or _replay_user(request, payload, snapshot) is None:
         return _private_snapshot_auth_redirect(request, snapshot, "index.html", preserve_query=False)
 
     cookie_value = signing.dumps(payload, salt=REPLAY_AUTH_SALT)
@@ -395,7 +397,9 @@ class SnapshotReplayAuthView(View):
 class HomepageView(View):
     def get(self, request):
         request_config = get_request_config(request)
-        if request.user.is_authenticated and not request.user.is_staff and request_config.CONTROL_PLANE_ENABLED:
+        # Staff with unrelated model permissions still use the public library
+        # to browse published and explicitly shared captures.
+        if request.user.is_authenticated and not can_view_snapshots(request) and request_config.CONTROL_PLANE_ENABLED:
             return redirect("public-index")
         if not request_config.BASE_URL:
             return _admin_login_redirect_or_forbidden(request)
@@ -1292,8 +1296,8 @@ def _archive_result_card(request, snapshot, result_pk):
     )
 
 
-def _has_original_domain_replay_cookie(request: HttpRequest, domain: str) -> bool:
-    """A host-only replay grant may cover saved pages from one original host."""
+def _original_domain_replay_user(request: HttpRequest, domain: str) -> User | None:
+    """Resolve the viewer of the original host without logging in the replay request."""
     for name, value in request.COOKIES.items():
         if not name.startswith(REPLAY_COOKIE_PREFIX):
             continue
@@ -1304,12 +1308,14 @@ def _has_original_domain_replay_cookie(request: HttpRequest, domain: str) -> boo
         if not isinstance(payload, dict) or payload.get("original_domain") != domain:
             continue
         snapshot = _find_snapshot_by_ref(str(payload.get("snapshot_id") or ""), request=request)
-        if snapshot and urlsplit(snapshot.url).hostname == domain and _replay_payload_is_valid(request, payload, snapshot):
-            return True
-    return False
+        if snapshot and urlsplit(snapshot.url).hostname == domain and (user := _replay_user(request, payload, snapshot)):
+            return user
+    return None
 
 
-def _visible_replay_snapshots_for_domain(request: HttpRequest, domain: str, *, snapshot_id: UUID | None = None) -> list[Snapshot]:
+def _visible_replay_snapshots_for_domain(
+    request: HttpRequest, domain: str, *, snapshot_id: UUID | None = None, raw: bool = False
+) -> list[Snapshot]:
     if not domain:
         return []
 
@@ -1328,7 +1334,7 @@ def _visible_replay_snapshots_for_domain(request: HttpRequest, domain: str, *, s
             else:
                 domain_query |= Q(url__gte=prefix, url__lt=f"{prefix}\U0010ffff")
 
-    if snapshot_id is not None:
+    if raw and snapshot_id is not None:
         candidates = Snapshot.objects.filter(domain_query, pk=snapshot_id)
     else:
         # Resolve domain IDs before joining crawl/owner data. Otherwise SQLite can
@@ -1339,15 +1345,25 @@ def _visible_replay_snapshots_for_domain(request: HttpRequest, domain: str, *, s
         .defer("crawl__urls", "crawl__config", "crawl__notes")
         .order_by("-bookmarked_at", "-created_at", "-timestamp")
     )
-    domain_authorized = _has_original_domain_replay_cookie(request, requested_domain)
-    setattr(request, "archivebox_original_authorized", domain_authorized)
+    # A grant identifies the viewer, not the visibility of other captures on
+    # this host. Check the whole domain in SQL before building rewritten links.
+    viewer = _original_domain_replay_user(request, requested_domain)
+    setattr(request, "archivebox_original_authorized", viewer is not None)
+    scope = request
+    if viewer is not None:
+        scope = copy(request)
+        scope.user = viewer
+    visible = discoverable_snapshots_queryset(scope, candidates, direct=raw and snapshot_id is not None)
+    if snapshot_id is not None and not raw:
+        # A preview may rewrite links to siblings. Only the explicitly named
+        # file receives the additional unlisted direct-link permission.
+        visible |= candidates.filter(pk=snapshot_id, permissions=PERMISSIONS_UNLISTED)
     return [
         snapshot
-        for snapshot in candidates
+        for snapshot in visible
         # A coarse host: prefix also matches userinfo such as host:password@other.
         # Check the parsed hostname before granting access to any private row.
         if urlsplit(snapshot.url).hostname == requested_domain
-        and (domain_authorized or can_view_snapshot(request, snapshot) or _has_replay_cookie(request, snapshot))
     ]
 
 
@@ -1709,23 +1725,25 @@ def _serve_original_domain_replay(request: HttpRequest, domain: str, path: str =
     if rel_path is None:
         raise Http404
 
-    if path.startswith("_archivebox/files/") and request.GET.get("raw") and not request.GET.get("preview"):
-        parts = path.split("/", 3)
+    parts = path.split("/", 3) if path.startswith("_archivebox/files/") else None
+    snapshot_id = None
+    if parts:
         if len(parts) != 4:
             raise Http404
         try:
             snapshot_id = UUID(parts[2])
         except ValueError as error:
             raise Http404 from error
+    if parts and request.GET.get("raw") and not request.GET.get("preview"):
         # An exact raw file never rewrites document links. Authorize only the
         # named snapshot instead of hydrating all captures of its original host.
-        snapshots = _visible_replay_snapshots_for_domain(request, domain, snapshot_id=snapshot_id)
+        snapshots = _visible_replay_snapshots_for_domain(request, domain, snapshot_id=snapshot_id, raw=True)
         if not snapshots or str(snapshots[0].id) != parts[2]:
             raise Http404
         setattr(request, "archivebox_original_domain", domain)
         return _serve_snapshot_replay(request, snapshots[0], parts[3])
 
-    snapshots = _visible_replay_snapshots_for_domain(request, domain)
+    snapshots = _visible_replay_snapshots_for_domain(request, domain, snapshot_id=snapshot_id)
     original_links = {
         urlsplit(snapshot.url)._replace(scheme="", fragment="").geturl(): build_original_url(
             domain,
@@ -1737,10 +1755,7 @@ def _serve_original_domain_replay(request: HttpRequest, domain: str, path: str =
     }
     setattr(request, "archivebox_original_links", original_links)
     setattr(request, "archivebox_original_domain", domain)
-    if path.startswith("_archivebox/files/"):
-        parts = path.split("/", 3)
-        if len(parts) != 4:
-            raise Http404
+    if parts:
         snapshot = next((item for item in snapshots if str(item.id) == parts[2]), None)
         if not snapshot:
             raise Http404
@@ -2265,7 +2280,7 @@ class PublicIndexView(ListView):
         return qs.none()
 
     def get(self, *args, **kwargs):
-        if is_admin_user(self.request):
+        if can_view_snapshots(self.request):
             return redirect("/admin/core/snapshot/")
         if self.request.user.is_authenticated or get_request_config(self.request).PUBLIC_INDEX:
             phase = self.request.headers.get("X-ArchiveBox-Search-Fragment")
@@ -2554,7 +2569,7 @@ class AddView(UserPassesTestMixin, FormView):
         from abx_plugins.plugins.parse_txt_urls.document_sources import iter_document_content
         from archivebox.misc.util import find_all_urls
 
-        if not is_admin_user(request) or not request.user.has_perm("crawls.add_crawl"):
+        if not can_add_crawl(request):
             return HttpResponseForbidden()
         if Path(workbook.name).suffix.lower() != ".xlsx" or workbook.size > settings.DATA_UPLOAD_MAX_MEMORY_SIZE:
             return JsonResponse({}, status=400)

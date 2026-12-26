@@ -41,6 +41,7 @@ from archivebox.search.language import (
     has_uppercase,
     leaves,
     literal_pattern,
+    owner_predicate,
     parse,
     plugin_operators,
     recorded_path_contains,
@@ -632,12 +633,7 @@ class SnapshotSearch:
             tags = tag_assignments_matching(Q(name__in=spellings))
             hints |= Q(pk__in=tags.values("snapshot_id"))
         if term.field == "owner" or (term.field == "meta" and not public):
-            from django.contrib.auth import get_user_model
-            from archivebox.crawls.models import Crawl
-
-            users = get_user_model().objects.filter(username__in=spellings).order_by()
-            crawls = Crawl.objects.filter(created_by_id__in=users.values("pk")).order_by()
-            hints |= Q(crawl_id__in=crawls.values("pk"))
+            hints |= owner_predicate(Q(username__in=spellings))
         if term.field == "meta" and value.isascii() and value.isalnum():
             domains = self.scope.model.objects.using(self.scope.db).filter(reversed_domain__icontains=value)
             hints |= Q(reversed_domain__in=domains.order_by().values("reversed_domain").distinct()) & substring("url", value)

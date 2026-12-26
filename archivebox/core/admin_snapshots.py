@@ -842,6 +842,14 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
         folder = ("folder", "permissions_config") if obj is None else "folder"
         if obj is not None and (not editable or "permissions" in self.get_readonly_fields(request, obj)):
             folder = ("folder", "permissions")
+        overview = ("status", "retry_at", "crawl")
+        if obj and not request.user.is_superuser:
+            # A direct share can expose just one page. Django's read-only
+            # foreign keys would still print the hidden parent's name.
+            if obj.folder_id and not scoped_records(request.user, Folder.objects.filter(pk=obj.folder_id)).exists():
+                folder = "permissions"
+            if not self.admin_site.get_model_admin(Crawl).has_view_or_change_permission(request, obj.crawl):
+                overview = ("status", "retry_at")
         sections: list[tuple[str | None, "_FieldOpts"]] = [
             ("Snapshot", {"fields": ("title", "url", tags, folder)}),
         ]
@@ -849,14 +857,14 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
             sections.append(("Files", {"fields": ("snapshot_summary", "admin_actions")}))
         sections.extend(
             [
-                ("Overview", {"fields": ("status", "retry_at", "crawl")}),
+                ("Overview", {"fields": overview}),
                 ("Timestamps", {"fields": ("bookmarked_at", "created_at", "downloaded_at", "modified_at")}),
             ],
         )
-        if obj:
+        if obj and self.admin_site.get_model_admin(ArchiveResult).has_view_or_change_permission(request):
             sections.append(("Archive Results", {"fields": ("archiveresults_list",), "classes": ("wide",)}))
         sections.append(("Config", {"fields": ("config",), "classes": ("wide", "collapse")}))
-        if obj:
+        if obj and request.user.is_superuser:
             sections.append(("Output directory", {"fields": ("output_dir",), "classes": ("wide", "collapse")}))
         return self.config_fieldsets(request, tuple(sections))
 
@@ -1573,6 +1581,12 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
     @admin.display(description="Archive Results")
     def archiveresults_list(self, obj):
         request = self.request
+        if not request.user.is_superuser:
+            # The inline table includes machine paths and process commands.
+            # Delegated users have the same results via their scoped list.
+            return format_html(
+                '<a href="{}?snapshot__id__exact={}">Archive Results</a>', reverse("admin:core_archiveresult_changelist"), obj.pk
+            )
         return render_archiveresults_list(
             obj.archiveresult_set.all(),
             config=request.archivebox_config,

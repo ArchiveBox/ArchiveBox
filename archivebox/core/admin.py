@@ -12,8 +12,10 @@ from archivebox.core.admin_users import CustomUserAdmin
 
 
 def register_admin(admin_site):
-    admin_site.register(get_user_model(), CustomUserAdmin)
+    # User and tag admins scope their related snapshots and bulk actions
+    # separately because these records are shared across the collection.
+    admin_site.register(get_user_model(), CustomUserAdmin, scoped=True)
     admin_site.register(ArchiveResult, ArchiveResultAdmin)
     admin_site.register(Snapshot, SnapshotAdmin)
-    admin_site.register(Tag, TagAdmin)
+    admin_site.register(Tag, TagAdmin, scoped=True)
     admin_site.register(Folder, FolderAdmin)

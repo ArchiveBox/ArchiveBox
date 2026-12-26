@@ -164,7 +164,9 @@
 
             {% if not is_popup and not setup_editor %}
                 {% if has_permission %}
-                    {% include 'progressmonitor/progress_monitor.html' %}
+                    {% if perms.core.view_snapshot or perms.core.change_snapshot %}
+                        {% include 'progressmonitor/progress_monitor.html' %}
+                    {% endif %}
                 {% endif %}
 
                 {% block breadcrumbs %}

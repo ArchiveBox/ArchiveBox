@@ -34,9 +34,11 @@ class InvitationView(PasswordResetConfirmView):
 
 @login_required
 def shared_folder(request, pk):
+    from archivebox.core.permissions import can_view_snapshots
+
     # A copied link selects a folder after login. The destination checks the
     # current grant on every visit, including after the owner removes access.
-    view = "admin:core_snapshot_changelist" if request.user.is_staff else "public-index"
+    view = "admin:core_snapshot_changelist" if can_view_snapshots(request) else "public-index"
     return redirect(reverse(view, query={"folder": pk}))
 
 

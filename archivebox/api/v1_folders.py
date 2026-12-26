@@ -85,7 +85,9 @@ def folders_autocomplete(request, q: str = "", destination: bool = False, exclud
     salt = "folder-autocomplete-tree"
     from archivebox.core.permissions import scoped_records
 
-    folders = scoped_records(user, Folder.objects.all())
+    # Match the form's writable destinations. Read-only shares remain
+    # available when the picker is choosing a filter instead of a target.
+    folders = scoped_records(user, Folder.objects.all(), "change" if destination else "view")
     last = None
     if after:
         try:

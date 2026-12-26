@@ -20,7 +20,7 @@ from archivebox.core.domain_grouping import domain_row_data
 from archivebox.core.exports import normalize_export_query
 from archivebox.core.list_results_util import favicon_results, snapshot_favicon_data
 from archivebox.core.models import Folder, Snapshot, Tag, FolderQuerySet, SnapshotQuerySet
-from archivebox.core.permissions import discoverable_snapshots_queryset, public_snapshots_queryset, scoped_records
+from archivebox.core.permissions import can_view_snapshots, discoverable_snapshots_queryset, public_snapshots_queryset, scoped_records
 from archivebox.core.routes_util import build_snapshot_export_urls
 from archivebox.core.sidebar_ranked import ranked_domains_page, ranked_tags_page
 from archivebox.core.tag_colors import tag_color_style
@@ -415,7 +415,13 @@ def sidebar_page(request, *, mode, public=False, folder_tree=None, adapters=None
             by_id.update((folder.pk, folder) for folder in ancestors)
             pending = {folder.parent_id for folder in ancestors if folder.parent_id} - by_id.keys()
         export_filters = _sidebar_view_filters(request)
+        # Read grants include public folders. Resolve writable destinations
+        # once for this page, not once per menu or drag target.
+        writable = None
+        if member and not public:
+            writable = set(scoped_records(request.user, Folder.objects.filter(pk__in=by_id), "change").values_list("pk", flat=True))
         for folder in by_id.values():
+            folder.can_write = not public and (writable is None or folder.pk in writable)
             if preload:
                 siblings = children[folder.pk]
                 included = [child for child in siblings if child.pk in preloaded_ids]
@@ -467,7 +473,7 @@ def sidebar_view(request, *, public=False):
     if public:
         if not request.user.is_authenticated and not get_request_config(request).PUBLIC_INDEX:
             raise PermissionDenied
-    elif not request.user.has_perm("core.view_snapshot"):
+    elif not can_view_snapshots(request):
         raise PermissionDenied
     mode = request.GET.get("sidebar", "folders")
     adapters = _object_sidebar_adapters(request, public)

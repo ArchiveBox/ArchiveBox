@@ -1,6 +1,5 @@
 from typing import Any, cast
 from django.forms import ChoiceField
-from functools import wraps
 from heapq import nlargest, nsmallest
 import logging
 from threading import Thread
@@ -9,8 +8,6 @@ from urllib.parse import urlencode, urlsplit
 
 from django.contrib import messages
 from django.contrib.admin.helpers import ActionForm
-from django.contrib.auth.views import redirect_to_login
-from django.core.exceptions import PermissionDenied
 from django.core.cache import cache
 from django.core.paginator import Paginator
 from django.core import signing
@@ -19,9 +16,9 @@ from django.db.models import Prefetch
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
-from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods, require_POST
 
+from archivebox.core.permissions import superuser_required
 from archivebox.config import CONSTANTS
 from archivebox.config.common import get_request_config
 from archivebox.machine.models import Machine
@@ -43,19 +40,6 @@ from archivebox.crawls.models import Crawl
 # Django's local cache handles expiry and refresh throttling. Keep the rows
 # directly so paginating does not deserialize the entire collection each time.
 _domain_metadata = ("", ())
-
-
-def clone_admin(view):
-    @wraps(view)
-    @never_cache
-    def wrapped(request, *args, **kwargs):
-        if not request.user.is_authenticated:
-            return redirect_to_login(request.get_full_path(), login_url="/admin/login/")
-        if not request.user.is_active or not request.user.is_superuser:
-            raise PermissionDenied("Domain management requires a superuser account.")
-        return view(request, *args, **kwargs)
-
-    return wrapped
 
 
 def _store_domain_rows(key, rows):
@@ -175,7 +159,7 @@ def _domain_index_page(request, query, ordering, snapshots, filters):
     return snapshots.domain_page_summary(choices), previous_url, next_url
 
 
-@clone_admin
+@superuser_required
 @require_http_methods(["GET", "POST"])
 def index(request):
     from archivebox.core.exports import get_export_queryset, normalize_export_query
@@ -411,7 +395,7 @@ def _site_context(request, clone_id=None):
     return crawl, scope
 
 
-@clone_admin
+@superuser_required
 @require_http_methods(["GET"])
 def detail(request, clone_id=None):
     _crawl, scope = _site_context(request, clone_id)
@@ -422,7 +406,7 @@ def detail(request, clone_id=None):
     return redirect(reverse("admin:core_snapshot_changelist") + "?" + urlencode({"domain": ",".join(domains)}))
 
 
-@clone_admin
+@superuser_required
 @require_POST
 def action(request, clone_id, action):
     crawl = get_object_or_404(Crawl, pk=clone_id, tags_str__regex=r"(^|,)site-clone(,|$)")
@@ -439,7 +423,7 @@ def action(request, clone_id, action):
     return redirect(crawl.admin_change_url)
 
 
-@clone_admin
+@superuser_required
 @require_POST
 def replay_settings(request, clone_id=None):
     crawl, scope = _site_context(request, clone_id)

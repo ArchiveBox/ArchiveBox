@@ -17,7 +17,7 @@ from django.shortcuts import get_object_or_404
 from django.template.loader import render_to_string
 from django.urls import path
 
-from archivebox.core.permissions import scoped_records
+from archivebox.core.permissions import can_manage_sharing, scoped_records
 from archivebox.core.admin_permissions import PermissionsAdminMixin
 from archivebox.core.models import Folder, Snapshot
 from archivebox.core.widgets import FolderPicker
@@ -476,12 +476,22 @@ class FolderAdmin(PermissionsAdminMixin):
             target = get_object_or_404(scoped_records(request.user, Folder.objects.all(), "change"), pk=target_id) if target_id else None
             if target == folder or (not target and placement != "inside"):
                 return JsonResponse({"error": "Choose another folder."}, status=400)
-            folder.parent = target if placement == "inside" or target is None else target.parent
+            parent_id = target.pk if placement == "inside" and target else target.parent_id if target else None
+            # A move changes the audience inherited from the parent. A grant
+            # to a sibling does not grant access to that sibling's parent.
+            if parent_id != folder.parent_id:
+                if not can_manage_sharing(folder, request.user):
+                    raise PermissionDenied
+                if parent_id and not scoped_records(request.user, Folder.objects.all(), "change").filter(pk=parent_id).exists():
+                    raise PermissionDenied
+                folder.parent_id = parent_id
             try:
                 folder.full_clean()
             except ValidationError as error:
                 return JsonResponse({"error": " ".join(error.messages)}, status=400)
-            siblings = list(scoped_records(request.user, Folder.objects.all(), "change").filter(parent=folder.parent).exclude(pk=folder.pk))
+            siblings = list(
+                scoped_records(request.user, Folder.objects.all(), "change").filter(parent_id=folder.parent_id).exclude(pk=folder.pk)
+            )
             index = (
                 len(siblings)
                 if placement == "inside" or target is None
@@ -535,7 +545,12 @@ class FolderAdmin(PermissionsAdminMixin):
                 return JsonResponse({"error": "Choose a folder to rename."}, status=400)
             return self.rename_folder(request, folder)
         form = FolderForm(request.POST, instance=folder)
-        cast(ModelChoiceField, form.fields["parent"]).queryset = scoped_records(request.user, Folder.objects.all(), "change")
+        if folder and not can_manage_sharing(folder, request.user):
+            # Editing smart folder rules must retain the existing parent,
+            # including when that parent is outside the editor's own tree.
+            del form.fields["parent"]
+        else:
+            cast(ModelChoiceField, form.fields["parent"]).queryset = scoped_records(request.user, Folder.objects.all(), "change")
         if not form.is_valid():
             return JsonResponse({"error": " ".join(str(error) for errors in form.errors.values() for error in errors)}, status=400)
         folder = form.save(commit=False)

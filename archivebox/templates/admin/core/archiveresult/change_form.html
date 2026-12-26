@@ -47,12 +47,14 @@
   </div>
 
   <ol class="result-timeline" aria-label="Capture timeline">
+    {% if detail.crawl %}
     <li>
       <span class="result-timeline-label">{% include "admin/action_icon.html" with action="rearchive" %}Crawl</span>
       <a href="{% url 'admin:crawls_crawl_change' detail.crawl.pk %}">{{ detail.crawl.label|default:"Open crawl" }}</a>
       <span class="status-badge {{ detail.crawl.status }}">{{ detail.crawl.get_status_display }}</span>
       <time datetime="{{ detail.crawl.created_at|date:'c' }}">{{ detail.crawl.created_at|date:"Y-m-d H:i:s" }}</time>
     </li>
+    {% endif %}
     <li>
       <span class="result-timeline-label">{% include "admin/action_icon.html" with action="view" %}Snapshot</span>
       <a href="{{ detail.snapshot_url }}">{{ detail.snapshot.title|default:detail.snapshot.url }}</a>
@@ -65,6 +67,7 @@
       {{ detail.status_badge }}
       {% with when=original.start_ts|default:original.created_at %}<time datetime="{{ when|date:'c' }}">{{ when|date:"Y-m-d H:i:s" }}</time>{% endwith %}
     </li>
+    {% if user.is_superuser %}
     <li class="result-command">
       <span class="result-timeline-label">{% include "admin/action_icon.html" with action="terminal" %}Command</span>
       <code>{{ detail.command|default:"No process command recorded" }}</code>
@@ -74,6 +77,7 @@
         {% if detail.process.started_at %}<time datetime="{{ detail.process.started_at|date:'c' }}">{{ detail.process.started_at|date:"Y-m-d H:i:s" }}</time>{% endif %}
       {% endif %}
     </li>
+    {% endif %}
     <li class="result-output">
       <span class="result-timeline-label" title="output_str">{% include "admin/action_icon.html" with action="book" %}Output</span>
       <code>{{ detail.output_preview|default:"—" }}{% if detail.output_truncated %}…{% endif %}</code>
@@ -140,7 +144,7 @@
 {% endwith %}
 <details class="result-fields"{% if errors %} open{% endif %}>
   <summary>Result fields and raw data</summary>
-  <button type="button" class="ab-btn" data-command-url="{% url 'admin:core_archiveresult_replay_command' original.pk %}">Copy replay command</button>
+  {% if user.is_superuser %}<button type="button" class="ab-btn" data-command-url="{% url 'admin:core_archiveresult_replay_command' original.pk %}">Copy replay command</button>{% endif %}
   {{ block.super }}
 </details>
 {% else %}{{ block.super }}{% endif %}

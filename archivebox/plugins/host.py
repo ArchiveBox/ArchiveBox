@@ -7,6 +7,8 @@ from io import BytesIO
 from pathlib import Path
 from uuid import UUID
 
+from archivebox.core.permissions import require_superuser
+
 
 def _read_remote_output(path: Path, stop: int) -> bytes:
     """Read a bounded optional viewer input without losing the other files in its batch."""
@@ -304,20 +306,10 @@ class ArchiveBoxHost:
 
         return [sys.executable, "-m", "archivebox", "plugin", plugin, command]
 
-    def _require_collection_admin(self, request):
-        from django.core.exceptions import PermissionDenied
-
-        user = self.authenticate(request)
-        if not user or not user.is_active or not user.is_superuser:
-            raise PermissionDenied
-
     def can_view_snapshots(self, request):
-        from archivebox.core.admin_site import archivebox_admin
-        from archivebox.core.models import Snapshot
+        from archivebox.core.permissions import can_view_snapshots
 
-        return archivebox_admin.has_permission(request) and archivebox_admin.get_model_admin(Snapshot).has_view_or_change_permission(
-            request,
-        )
+        return can_view_snapshots(request)
 
     def _collection_snapshots(self, request):
         """Use the same authorized queryset for every batch of a list viewer."""
@@ -650,18 +642,22 @@ class ArchiveBoxHost:
         )
 
     @staticmethod
-    def _domain_favicon_paths(domain):
+    def _domain_favicon_paths(domain, *, public_only=True):
         """Bound both lookups by indexed snapshot IDs, including manifest-only imports."""
         from django.db.models import OuterRef, Subquery
         from archivebox.core.list_results_util import favicon_results, snapshot_favicon_paths
         from archivebox.core.models import Snapshot
+        from archivebox.core.permissions import public_snapshots_queryset
         from archivebox.plugins.discovery import get_plugin_default_output_path, get_snapshot_role_names
         from archivebox.storage.models import File
 
         try:
             scope = domain if ":" in domain or "[" in domain else f"*.{domain}"
             # Sorting the entire domain by date would defeat the host index.
-            ids = Snapshot.objects.filter_by_domain(scope).order_by().values("pk")[:128]
+            candidates = Snapshot.objects.filter_by_domain(scope)
+            if public_only:
+                candidates = public_snapshots_queryset(candidates)
+            ids = candidates.order_by().values("pk")[:128]
         except ValueError:
             return []
         captures = Snapshot.objects.filter(pk__in=ids).order_by()
@@ -682,7 +678,34 @@ class ArchiveBoxHost:
                 paths[pk, path] = None
         return list(paths)[:3]
 
+    def public_domain_favicon(self, domain):
+        """The public icon route runs before authentication on every origin."""
+        from django.core.cache import cache
+        from archivebox.core.models import Snapshot
+        from archivebox.core.permissions import public_snapshots_queryset
+
+        key = f"public-favicon:{domain}"
+        cached = cache.get(key)
+        if cached is False:
+            return None
+        if cached:
+            pk, icon = cached
+            # A bulk permission change or deletion must take effect even
+            # when another worker already cached the bytes from storage.
+            if public_snapshots_queryset(Snapshot.objects.filter(pk=pk)).exists():
+                return icon
+        for pk, icon in self._public_favicon_files(domain):
+            cache.set(key, (pk, icon), 300)
+            return icon
+        cache.set(key, False, 30)
+        return None
+
     def domain_favicon_files(self, domain):
+        # Older favicon plugins consume the candidate iterator directly.
+        for _, icon in self._public_favicon_files(domain):
+            yield icon
+
+    def _public_favicon_files(self, domain):
         from abx_plugins.plugins.base.filesystem import resolve_contained_file
         from archivebox.misc.serve_static import favicon_content_type
         from archivebox.storage.backends import archive_storage, valid_name
@@ -717,7 +740,7 @@ class ArchiveBoxHost:
             # Try the next saved file instead of caching that error.
             mime = favicon_content_type(data)
             if mime == "image/svg+xml" or data.startswith((b"\0\0\1\0", b"\x89PNG", b"GIF8", b"\xff\xd8", b"RIFF")):
-                yield data, mime
+                yield pk, (data, mime)
 
     def domain_favicons(self, request, domains, *, preferred=None, fallbacks=False):
         """Resolve several archived candidates for each visible domain."""
@@ -726,10 +749,14 @@ class ArchiveBoxHost:
         from archivebox.core.routes_util import build_snapshot_url, domain_favicon_url
 
         icons = {}
+        # Only the full collection administrator can reuse a global list of
+        # replay URLs. Other viewers may still request a specific visible icon.
+        fallbacks = fallbacks and request.user.is_active and request.user.is_staff and request.user.is_superuser
         # A viewer with a specific capture can use its own icon first.
         preferred = {str(snapshot): domain for domain, snapshot in (preferred or {}).items() if domain in domains[:30]}
         if preferred:
-            for result in favicon_results().filter(snapshot_id__in=list(preferred)).order_by("-pk"):
+            visible = self._collection_snapshots(request).filter(pk__in=list(preferred))
+            for result in favicon_results().filter(snapshot_id__in=visible.values("pk")).order_by("-pk"):
                 domain = preferred[str(result.snapshot_id)]
                 if domain not in icons and (icon := snapshot_favicon_data(result.snapshot_id, [result], request=request)):
                     icons[domain] = [icon["url"]]
@@ -748,7 +775,7 @@ class ArchiveBoxHost:
             key = f"domain-favicons:{domain}"
             paths = cache.get(key)
             if paths is None:
-                paths = self._domain_favicon_paths(domain)
+                paths = self._domain_favicon_paths(domain, public_only=False)
                 cache.set(key, paths, 300 if paths else 30)
             if paths:
                 urls = (build_snapshot_url(str(pk), path, request=request) for pk, path in paths)
@@ -758,7 +785,7 @@ class ArchiveBoxHost:
     def snapshot_relationships(self, request, *, snapshot_id, limit=2):
         """Read a small, permission-scoped set of recorded crawl relationships."""
         from archivebox.core.models import Snapshot
-        from archivebox.core.permissions import PERMISSIONS_PUBLIC, can_view_snapshot, public_snapshots_queryset
+        from archivebox.core.permissions import PERMISSIONS_PUBLIC, can_view_snapshot, public_snapshots_queryset, scoped_records
 
         empty = {"root": None, "parent": None, "children": []}
         try:
@@ -775,13 +802,14 @@ class ArchiveBoxHost:
         if snapshot is None or not can_view_snapshot(request, snapshot):
             return empty
 
-        user = self.authenticate(request)
         related = Snapshot.objects.all()
         # A public detail page must not serialize private relationships, even
         # when requested by an admin. Public-origin presentation cookies are
         # never identity or permission to disclose a neighboring capture.
-        if snapshot.permissions == PERMISSIONS_PUBLIC or not (user and user.is_active and user.is_superuser):
+        if snapshot.permissions == PERMISSIONS_PUBLIC or not self.can_view_snapshots(request):
             related = public_snapshots_queryset(related)
+        else:
+            related = scoped_records(request.user, related)
         records = related.values("id", "url", "title")
         parent = records.filter(pk=snapshot.parent_snapshot_id).first() if snapshot.parent_snapshot_id else None
         # The parent FK index can stop at the requested few children without sorting a high-fanout crawl.
@@ -880,7 +908,7 @@ class ArchiveBoxHost:
         from archivebox.config.schema import PLUGIN_CONFIG_SCHEMAS
         from archivebox.machine.models import Machine
 
-        self._require_collection_admin(request)
+        require_superuser(request)
         if not values.keys() <= PLUGIN_CONFIG_SCHEMAS[plugin]["properties"].keys():
             raise ValueError("Unknown plugin setting")
         # Another server worker may have edited unrelated settings since startup.
@@ -955,7 +983,7 @@ class ArchiveBoxHost:
         """Bounded current-machine processes plus newly created lifecycle rows."""
         from archivebox.machine.models import Machine, Process
 
-        self._require_collection_admin(request)
+        require_superuser(request)
         limit = min(max(limit, 1), 128)
         processes = Process.objects.filter(machine=Machine.current_readonly())
         fields = PROCESS_RECORD_FIELDS
@@ -999,7 +1027,7 @@ class ArchiveBoxHost:
 
     def process_history_records(self, request, *, before=None, since=None, limit=128):
         """Page recorded downloads for the collection across machine identities."""
-        self._require_collection_admin(request)
+        require_superuser(request)
         reporters = self.download_reporters(request, self.plugin_catalog())
         return self._process_history_page(request, reporters, before, since, limit)
 
@@ -1015,7 +1043,7 @@ class ArchiveBoxHost:
         from archivebox.crawls.models import Crawl
         from archivebox.machine.models import NetworkInterface
 
-        self._require_collection_admin(request)
+        require_superuser(request)
         limit = min(max(limit, 1), 256)
         crawls = Crawl.objects.order_by("-pk")
         if before:
@@ -1043,7 +1071,7 @@ class ArchiveBoxHost:
         from archivebox.core.models import ArchiveResult
         from archivebox.machine.models import Machine, Process
 
-        self._require_collection_admin(request)
+        require_superuser(request)
         limit = min(max(limit, 1), 128)
         before_id = UUID(before) if before else None
         complete = Process.objects.filter(status=Process.StatusChoices.EXITED, ended_at__isnull=False)
@@ -1079,7 +1107,7 @@ class ArchiveBoxHost:
         """Identify plugins that can report completed download measurements."""
         from archivebox.plugins.discovery import get_plugin_presentation_module
 
-        self._require_collection_admin(request)
+        require_superuser(request)
         return {
             name: report
             for name in dict.fromkeys(plugins)
@@ -1092,7 +1120,7 @@ class ArchiveBoxHost:
 
         from archivebox.machine.models import Process
 
-        self._require_collection_admin(request)
+        require_superuser(request)
         # Use the primary-key index for the supplied page. Filtering on status
         # in SQL can make SQLite scan every exited process and load its log.
         rows = Process.objects.filter(pk__in=ids[:128]).order_by().annotate(tail=Right("stderr", 65536))
@@ -1102,7 +1130,7 @@ class ArchiveBoxHost:
         """Group a bounded set of hostnames using the collection's offline PSL."""
         from archivebox.core.domain_grouping import domain_suffixes
 
-        self._require_collection_admin(request)
+        require_superuser(request)
         return {
             host: domain_suffixes()(host, include_psl_private_domains=False).top_domain_under_public_suffix or host
             for host in hosts[:512]

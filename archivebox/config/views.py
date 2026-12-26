@@ -1,6 +1,5 @@
 __package__ = "archivebox.config"
 
-from django.contrib.auth.models import User
 import inspect
 import os
 from pathlib import Path
@@ -17,6 +16,7 @@ from django.utils import timezone
 from django.utils.html import format_html
 from django.utils.safestring import mark_safe
 
+from archivebox.core.permissions import superuser_required
 from archivebox.config import CONSTANTS
 from archivebox.machine.models import Binary, Process
 from archivebox.misc.util import parse_date
@@ -31,10 +31,6 @@ def _read_text_tail(path: Path, max_bytes: int = LOG_DETAIL_TAIL_BYTES) -> str:
         size = path.stat().st_size
         log_file.seek(max(size - max_bytes, 0))
         return log_file.read(max_bytes).decode("utf-8", errors="replace")
-
-
-def is_superuser(request: HttpRequest) -> bool:
-    return bool(cast(User, request.user).is_superuser)
 
 
 def format_parsed_datetime(value: object) -> str:
@@ -166,10 +162,9 @@ def get_db_binaries_by_name() -> dict[str, Binary]:
     return grouped
 
 
+@superuser_required
 @render_with_table_view
 def binaries_list_view(request: HttpRequest, **kwargs) -> TableContext:
-    assert is_superuser(request), "Must be a superuser to view configuration settings."
-
     rows = {
         "Binary Name": [],
         "Recorded Version": [],
@@ -193,10 +188,9 @@ def binaries_list_view(request: HttpRequest, **kwargs) -> TableContext:
     )
 
 
+@superuser_required
 @render_with_item_view
 def binary_detail_view(request: HttpRequest, key: str, **kwargs) -> ItemContext:
-    assert is_superuser(request), "Must be a superuser to view configuration settings."
-
     key = {
         "youtube-dl": "yt-dlp",
     }.get(key, key)
@@ -247,10 +241,9 @@ def binary_detail_view(request: HttpRequest, key: str, **kwargs) -> ItemContext:
     )
 
 
+@superuser_required
 @render_with_table_view
 def worker_list_view(request: HttpRequest, **kwargs) -> TableContext:
-    assert is_superuser(request), "Must be a superuser to view configuration settings."
-
     rows = {
         "Name": [],
         "Type": [],
@@ -437,10 +430,9 @@ def worker_list_view(request: HttpRequest, **kwargs) -> TableContext:
     )
 
 
+@superuser_required
 @render_with_item_view
 def worker_detail_view(request: HttpRequest, key: str, **kwargs) -> ItemContext:
-    assert is_superuser(request), "Must be a superuser to view configuration settings."
-
     from archivebox.workers.supervisord_util import CONFIG_FILE_NAME, get_existing_supervisord_process, get_sock_file, get_worker
 
     SOCK_FILE = get_sock_file()
@@ -519,10 +511,9 @@ def worker_detail_view(request: HttpRequest, key: str, **kwargs) -> ItemContext:
     )
 
 
+@superuser_required
 @render_with_table_view
 def log_list_view(request: HttpRequest, **kwargs) -> TableContext:
-    assert is_superuser(request), "Must be a superuser to view configuration settings."
-
     log_files: list[Path] = []
     for logfile in sorted(CONSTANTS.LOGS_DIR.glob("*.log"), key=os.path.getmtime)[::-1]:
         if isinstance(logfile, Path):
@@ -557,10 +548,9 @@ def log_list_view(request: HttpRequest, **kwargs) -> TableContext:
     )
 
 
+@superuser_required
 @render_with_item_view
 def log_detail_view(request: HttpRequest, key: str, **kwargs) -> ItemContext:
-    assert is_superuser(request), "Must be a superuser to view configuration settings."
-
     log_file = next(logfile for logfile in CONSTANTS.LOGS_DIR.glob("*.log") if key in logfile.name)
 
     log_text = _read_text_tail(log_file)

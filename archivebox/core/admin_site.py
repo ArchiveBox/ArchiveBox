@@ -1,6 +1,5 @@
 __package__ = "archivebox.core"
 
-from functools import wraps
 from django.contrib.auth.models import User
 from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import urlsplit
@@ -20,7 +19,6 @@ from django.contrib.auth import REDIRECT_FIELD_NAME, get_user_model, login as au
 from django.contrib.auth.decorators import login_not_required
 from django.contrib.auth.forms import UserCreationForm
 from django.contrib.auth.views import LoginView
-from django.core.exceptions import PermissionDenied
 from django.db import connection, transaction
 from django.http import HttpResponseRedirect
 from django.template.response import TemplateResponse
@@ -32,6 +30,7 @@ from django.views.decorators.cache import never_cache
 
 from archivebox.config import CONSTANTS, VERSION
 from archivebox.core.context_processors import get_static_cache_key
+from archivebox.core.permissions import superuser_required
 from archivebox.core.routes_util import is_allowed_archivebox_redirect_url
 from archivebox.misc.db import sqlite_immediate_transaction_mode
 
@@ -82,6 +81,16 @@ class ArchiveBoxAdmin(admin.AdminSite):
     index_title = "Admin Views"
     site_title = "Admin"
     namespace = "admin"
+
+    def register(self, model_or_iterable, admin_class=None, **options):
+        from archivebox.core.admin_permissions import ScopedAdminMixin, SuperuserAdminMixin
+
+        # Django model permissions alone allow every row. New registrations,
+        # including third-party admins, must opt into delegated collection access.
+        admin_class = admin_class or admin.ModelAdmin
+        if not options.pop("scoped", False) and not issubclass(admin_class, (ScopedAdminMixin, SuperuserAdminMixin)):
+            admin_class = type(admin_class.__name__, (SuperuserAdminMixin, admin_class), {"__module__": admin_class.__module__})
+        return super().register(model_or_iterable, admin_class, **options)
 
     def each_context(self, request: "HttpRequest") -> dict[str, Any]:
         context = super().each_context(request)
@@ -213,11 +222,15 @@ class ArchiveBoxAdmin(admin.AdminSite):
     def index(self, request: "HttpRequest", extra_context: dict[str, Any] | None = None) -> "TemplateResponse":
         response = super().index(request, extra_context)
         assert response.context_data is not None
+        # Planner statistics count every owner's records. Avoid per-model
+        # COUNT scans just to display badges on a member's dashboard.
+        if not cast(User, request.user).is_superuser:
+            return response
 
         models_by_table: dict[str, list[dict[str, Any]]] = {}
         for app in response.context_data.get("app_list", []):
             for model in app.get("models", []):
-                if model.get("name") == "Logs" and cast(User, request.user).is_superuser:
+                if model.get("name") == "Logs":
                     count, label, _ = self._format_object_count(sum(path.is_file() for path in CONSTANTS.LOGS_DIR.glob("*.log")))
                     model.update(object_count=count, object_count_label=label, object_count_title=f"Log files: {count:,}")
                 model_class = model.get("model")
@@ -246,19 +259,10 @@ class ArchiveBoxAdmin(admin.AdminSite):
     def get_admin_data_urls(self) -> list["URLResolver | URLPattern"]:
         # Environment views show machine-wide state. Protect the whole group,
         # including the index and downloads, before any view builds its data.
-        def superuser_view(view):
-            @wraps(view)
-            def checked(request, *args, **kwargs):
-                if self.has_permission(request) and not request.user.is_superuser:
-                    raise PermissionDenied
-                return view(request, *args, **kwargs)
-
-            return checked
-
         urls = adv_get_admin_data_urls(self)
         for pattern in urls:
             if isinstance(pattern, URLPattern):
-                pattern.callback = superuser_view(pattern.callback)
+                pattern.callback = superuser_required(pattern.callback)
         return urls
 
     def get_urls(self) -> list["URLResolver | URLPattern"]:

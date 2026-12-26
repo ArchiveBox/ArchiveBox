@@ -1,11 +1,9 @@
 """Edit rules and their folder scopes."""
 
 import json
-from functools import wraps
 from uuid import UUID
 
-from django.contrib.auth.views import redirect_to_login
-from django.core.exceptions import PermissionDenied, ValidationError
+from django.core.exceptions import ValidationError
 from django.db import IntegrityError, OperationalError
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -14,6 +12,7 @@ from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_GET, require_POST, require_safe, require_http_methods
 from signal_webhooks.utils import model_from_reference
 
+from archivebox.core.permissions import superuser_required
 from archivebox.core.admin_site import archivebox_admin
 from archivebox.core.models import Folder, Tag
 from archivebox.core.widgets import TagEditorWidget
@@ -24,18 +23,6 @@ from . import rule_runs
 from .models import Rule
 from .webhook_actions import configurable_fields
 from .webhook_events import RELATIONSHIP_EVENTS, TAG_EVENTS, can_run, event_catalog, signal_choices
-
-
-def rule_admin(view):
-    @wraps(view)
-    def wrapped(request, *args, **kwargs):
-        if not request.user.is_authenticated:
-            return redirect_to_login(request.get_full_path(), login_url="/admin/login/")
-        if not request.user.is_active or not request.user.is_superuser:
-            raise PermissionDenied
-        return view(request, *args, **kwargs)
-
-    return wrapped
 
 
 def tag_scope(hook):
@@ -104,7 +91,7 @@ def editor_data():
     }
 
 
-@rule_admin
+@superuser_required
 @require_GET
 @ensure_csrf_cookie
 def index(request):
@@ -120,7 +107,7 @@ def index(request):
     )
 
 
-@rule_admin
+@superuser_required
 @require_safe
 def legacy_model_redirect(request, suffix=""):
     """Keep old admin bookmarks without offering another way to edit rules."""
@@ -137,7 +124,7 @@ def legacy_model_redirect(request, suffix=""):
     return redirect("rules:index")
 
 
-@rule_admin
+@superuser_required
 @require_GET
 def data(request):
     return JsonResponse(editor_data())
@@ -204,7 +191,7 @@ def validation_error(error):
     return JsonResponse({"error": "; ".join(error.messages) if isinstance(error, ValidationError) else "Invalid rule data."}, status=400)
 
 
-@rule_admin
+@superuser_required
 @require_POST
 def save(request):
     try:
@@ -215,14 +202,14 @@ def save(request):
     return JsonResponse({"hook": webhook_data(hook)})
 
 
-@rule_admin
+@superuser_required
 @require_POST
 def delete(request, rule_id):
     get_object_or_404(Rule, pk=rule_id).delete()
     return JsonResponse({"deleted": True})
 
 
-@rule_admin
+@superuser_required
 @require_POST
 def preview(request):
     try:
@@ -237,7 +224,7 @@ def preview(request):
     return JsonResponse({"available": available, **results})
 
 
-@rule_admin
+@superuser_required
 @require_http_methods(["POST"])
 def run(request):
     try:
@@ -254,14 +241,14 @@ def run(request):
     return JsonResponse({"id": str(job.pk)}, status=202)
 
 
-@rule_admin
+@superuser_required
 @require_http_methods(["GET"])
 def recent_runs(request):
     jobs = rule_runs.runs().order_by("-created_at").only("id", "stdout", "status", "created_at")[:30]
     return JsonResponse({"runs": [rule_runs.progress(job) for job in jobs]})
 
 
-@rule_admin
+@superuser_required
 @require_http_methods(["GET", "POST"])
 def progress(request, run_id):
     job = get_object_or_404(rule_runs.runs(), pk=run_id)

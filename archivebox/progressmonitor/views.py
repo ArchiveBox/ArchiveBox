@@ -23,7 +23,7 @@ from django.http import HttpResponse, JsonResponse
 from django.urls import reverse
 from django.utils import timezone
 
-from archivebox.core.permissions import can_view_snapshot, is_admin_user
+from archivebox.core.permissions import can_view_snapshot, can_view_snapshots, scoped_records
 from archivebox.core.routes_util import (
     build_snapshot_detail_url,
     build_snapshot_url,
@@ -209,7 +209,7 @@ def _list_progress(request, *, public=False):
     from archivebox.core.admin_snapshots import SnapshotAdmin
     from archivebox.core.list_results_util import _archive_result_from_row, load_snapshot_list_results
     from archivebox.core.models import Snapshot
-    from archivebox.core.permissions import public_snapshots_queryset
+    from archivebox.core.permissions import discoverable_snapshots_queryset
     from archivebox.core.templatetags.core_tags import plugin_card
     from archivebox.core.views import PublicIndexView
     from archivebox.plugins.discovery import get_snapshot_thumbnail_card_order
@@ -219,9 +219,9 @@ def _list_progress(request, *, public=False):
     keys = {key: count for key, _, count in (item.partition(":") for item in request.GET["rows"].split(",")[:20])}
     rows = Snapshot.objects.filter(pk__in=[k for k in keys if len(k) == 32 and all(c in "0123456789abcdef" for c in k)])
     if public:
-        rows = public_snapshots_queryset(rows)
-    elif not request.user.is_superuser:
-        rows = rows.filter(crawl__created_by=request.user)
+        rows = discoverable_snapshots_queryset(request, rows)
+    else:
+        rows = scoped_records(request.user, rows)
     rows = rows.select_related("crawl__created_by").only(*PublicIndexView()._base_public_snapshot_fields(), "retry_at")
     summaries = load_snapshot_list_results(rows, images_only=True)
     order = get_snapshot_thumbnail_card_order()
@@ -286,7 +286,8 @@ def _add_telemetry(payload, request, *, background=False):
     if not payload["is_admin"]:
         return
     # A load balancer can switch web servers between minute-long node samples.
-    payload["server_hostname"] = os.environ.get("ARCHIVEBOX_MACHINE_ID", "").strip() or socket.gethostname()
+    if request.user.is_superuser:
+        payload["server_hostname"] = os.environ.get("ARCHIVEBOX_MACHINE_ID", "").strip() or socket.gethostname()
     if not background and request.GET.get("rows"):
         payload["rows"] = _list_progress(request)
     if request.GET.get("metrics") == "1" or request.GET.get("collection") == "1":
@@ -315,7 +316,7 @@ def _poll_summary(request, scope, snapshot, is_admin, header_key, background):
                 if not is_admin:
                     snapshots = snapshots.filter(pk=snapshot.pk)
                 elif not request.user.is_superuser:
-                    snapshots = snapshots.filter(crawl__created_by=request.user)
+                    snapshots = scoped_records(request.user, snapshots)
                 queued = snapshots.filter(status=Snapshot.StatusChoices.QUEUED).count()
                 # Multiple hooks can share a snapshot and STARTED can outlive
                 # a worker. Match the same directory IDs as the expanded tree
@@ -398,7 +399,8 @@ def live_progress_view(request, *, authorized_snapshot=None):
 
         snapshot_id_filter = (request.GET.get("snapshot_id") or "").strip().replace("-", "")
         crawl_id_filter = (request.GET.get("crawl_id") or "").strip().replace("-", "")
-        is_admin = is_admin_user(request)
+        is_admin = can_view_snapshots(request)
+        can_view_crawls = is_admin and (request.user.has_perm("crawls.view_crawl") or request.user.has_perm("crawls.change_crawl"))
         screenshots_only = request.GET.get("screenshots") == "1"
         focus_snapshot = request.GET.get("focus_snapshot", "")
         if not re.fullmatch("[0-9a-f]{32}", focus_snapshot):
@@ -414,20 +416,20 @@ def live_progress_view(request, *, authorized_snapshot=None):
                 _uuid.UUID(snapshot_id_filter)
             except (TypeError, ValueError):
                 return JsonResponse({"error": "Invalid snapshot_id"}, status=400)
-            scoped_snapshot = Snapshot.objects.filter(id=snapshot_id_filter).only("id", "permissions", "status", "crawl_id", "url").first()
+            scoped_snapshot = (
+                Snapshot.objects.filter(id=snapshot_id_filter).only("id", "permissions", "status", "crawl_id", "folder_id", "url").first()
+            )
             authorized_snapshot_id = str(getattr(authorized_snapshot, "id", "")).replace("-", "")
             if scoped_snapshot is None or (
                 authorized_snapshot_id != str(scoped_snapshot.id).replace("-", "") and not can_view_snapshot(request, scoped_snapshot)
             ):
                 return JsonResponse({"error": "Permission denied"}, status=403)
-        elif crawl_id_filter:
-            # Crawl-only scope still requires staff: there's no per-crawl ACL helper,
-            # and a crawl can mix snapshot permissions levels.
-            if not is_admin:
-                return JsonResponse({"error": "Permission denied"}, status=403)
-        else:
-            if not is_admin:
-                return JsonResponse({"error": "Permission denied"}, status=403)
+            # A shared Snapshot grants its progress, not the parent Crawl's
+            # seeds, tags or persona. Use the single-page projection in that case.
+            if is_admin and not request.user.is_superuser:
+                is_admin = can_view_crawls and scoped_records(request.user, Crawl.objects.filter(pk=scoped_snapshot.crawl_id)).exists()
+        elif not is_admin or (crawl_id_filter and not can_view_crawls):
+            return JsonResponse({"error": "Permission denied"}, status=403)
 
         scope = {
             "snapshot_id": str(scoped_snapshot.pk) if scoped_snapshot is not None else "",
@@ -445,6 +447,9 @@ def live_progress_view(request, *, authorized_snapshot=None):
                 response = _poll_summary(request, scope, scoped_snapshot, is_admin, header_key, request.GET.get("background") == "1")
                 response["Server-Timing"] = f"progress;dur={(time.perf_counter() - started) * 1000:.1f}"
                 return response
+        # Delegated grants can change between polls. Cache counts but
+        # re-evaluate access before returning any delegated rows.
+        if header_key and (not is_admin or request.user.is_superuser):
             # Rendered URLs depend on the origin. Different owners, expanded
             # buckets, and scoped snapshot states must never share a tree.
             key_parts = (
@@ -475,9 +480,9 @@ def live_progress_view(request, *, authorized_snapshot=None):
         snapshot_scope = Snapshot.objects.all()
         archiveresult_scope = ArchiveResult.objects.all()
         if is_admin and not request.user.is_superuser:
-            crawl_scope = crawl_scope.filter(created_by=request.user)
-            snapshot_scope = snapshot_scope.filter(crawl__created_by=request.user)
-            archiveresult_scope = archiveresult_scope.filter(snapshot__crawl__created_by=request.user)
+            crawl_scope = scoped_records(request.user, crawl_scope) if can_view_crawls else crawl_scope.none()
+            snapshot_scope = scoped_records(request.user, snapshot_scope)
+            archiveresult_scope = archiveresult_scope.filter(snapshot_id__in=snapshot_scope.order_by().values("pk"))
         # Header badges (queued, active, workers, throughput) always describe the
         # admin's whole collection; only the tree below follows the page's scope.
         # Guests on a public snapshot page only ever see that snapshot.
@@ -636,11 +641,10 @@ def live_progress_view(request, *, authorized_snapshot=None):
         expanded_snapshot_bucket = request.GET.get("more_snapshots", "")
         # A collapsed monitor shows only the header counts. Skip the tree.
         include_tree = request.GET.get("tree") != "0"
-        owner_filter = f"&created_by__id__exact={request.user.pk}" if is_admin and not request.user.is_superuser else ""
 
         # pause_for_limit stamps the crawl and the work it blocked together.
         # A manual pause updates them separately, even when a budget is full.
-        blocked_snapshots = Snapshot.objects.filter(
+        blocked_snapshots = snapshot_scope.filter(
             crawl_id=OuterRef("pk"),
             status=Snapshot.StatusChoices.PAUSED,
             modified_at=OuterRef("modified_at"),
@@ -669,7 +673,7 @@ def live_progress_view(request, *, authorized_snapshot=None):
         # Start with runnable children, not every historical snapshot belonging
         # to a paused crawl. These uncorrelated subqueries run once per poll.
         due_paused_snapshots = (
-            Snapshot.objects.filter(
+            snapshot_scope.filter(
                 status__in=Snapshot.RUNNABLE_STATES,
                 retry_at__lte=now,
             )
@@ -677,7 +681,7 @@ def live_progress_view(request, *, authorized_snapshot=None):
             .values("crawl_id")
         )
         queued_paused_results = (
-            ArchiveResult.objects.filter(
+            archiveresult_scope.filter(
                 status=ArchiveResult.StatusChoices.QUEUED,
             )
             .order_by()
@@ -741,7 +745,7 @@ def live_progress_view(request, *, authorized_snapshot=None):
                     section_total = len(window)
                 # Submission may create queued snapshots before any work starts.
                 # Recovery can put them back in that state after a hook ran.
-                children = Snapshot.objects.filter(crawl_id=OuterRef("pk"))
+                children = snapshot_scope.filter(crawl_id=OuterRef("pk"))
                 started_children = children.filter(status__in=[Snapshot.StatusChoices.STARTED, Snapshot.StatusChoices.SEALED])
                 interrupted = children.filter(Q(downloaded_at__isnull=False) | Q(archiveresult__start_ts__isnull=False))
                 # Short-circuit on the (crawl, status) index before considering
@@ -782,7 +786,7 @@ def live_progress_view(request, *, authorized_snapshot=None):
                     hidden -= len(queued_crawls)
                 if hidden > 0:
                     hidden_crawls.append(
-                        {"status": status, "count": hidden, "url": f"/admin/crawls/crawl/?status__exact={status}{owner_filter}"},
+                        {"status": status, "count": hidden, "url": f"/admin/crawls/crawl/?status__exact={status}"},
                     )
 
         if include_tree:

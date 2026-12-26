@@ -915,26 +915,32 @@ def tags_predicate(term, *, exact=False):
     return reduce(and_, (snapshots_with_matching_tags(predicate) for predicate in predicates))
 
 
+def owner_predicate(lookup):
+    from django.contrib.auth import get_user_model
+    from archivebox.core.permissions import personal_snapshots
+
+    # A transfer changes the snapshot owner without rewriting its crawl.
+    # Evaluate the username lookup once, including for indexed search hints.
+    users = get_user_model().objects.filter(lookup).order_by()
+    return Q(Exists(users)) & personal_snapshots(users)
+
+
 def text_metadata(term, *, public):
     # These are positive witnesses for ordinary or quoted text. An absent
     # metadata match still leaves the configured index free to confirm the row.
     from archivebox.crawls.models import Crawl
 
     fields = ["title", "url", "timestamp"]
-    crawl_fields = ["created_by__username"]
+    crawl_match = owner_predicate(substring("username", term.value))
     if not public:
         fields.append("notes")
-        crawl_fields.extend(("notes", "label"))
-    # A shared crawl and its owner need one substring comparison per crawl,
-    # not a join and repeated comparisons for every snapshot. Known candidates
-    # use the same point-lookup alternative as tag and domain predicates.
-    crawls = Crawl.objects.filter(reduce(or_, (substring(f, term.value) for f in crawl_fields))).order_by()
-    crawl_match = Q(
-        _CandidateRowPredicate(
-            Q(crawl_id__in=crawls.values("pk")),
-            Q(Exists(crawls.filter(pk=OuterRef("crawl_id")))),
-        ),
-    )
+        crawls = Crawl.objects.filter(substring("notes", term.value) | substring("label", term.value)).order_by()
+        crawl_match |= Q(
+            _CandidateRowPredicate(
+                Q(crawl_id__in=crawls.values("pk")),
+                Q(Exists(crawls.filter(pk=OuterRef("crawl_id")))),
+            ),
+        )
     tags = snapshots_with_matching_tags(substring("name", term.value))
     return reduce(or_, (substring(f, term.value) for f in fields)) | crawl_match | tags
 
@@ -971,14 +977,7 @@ def sql_leaf(term, db, *, rules=None, stack=(), public=False):
     if f in {"status", "title", "url"}:
         return substring(f, v)
     if f == "owner":
-        from django.contrib.auth import get_user_model
-        from archivebox.crawls.models import Crawl
-
-        # Match each username once. Keep both joins inside SQL so an OR
-        # with an unrelated term never forces every snapshot through them.
-        users = get_user_model().objects.filter(substring("username", v)).order_by()
-        crawls = Crawl.objects.filter(created_by_id__in=users.values("pk")).order_by()
-        return Q(Exists(users)) & Q(crawl_id__in=crawls.values("pk"))
+        return owner_predicate(substring("username", v))
     if f in {"after", "before", "bookmarked"}:
         formats = {4: "%Y", 7: "%Y-%m", 10: "%Y-%m-%d"}
         if len(v) not in formats:
@@ -1081,14 +1080,14 @@ def sql_leaf(term, db, *, rules=None, stack=(), public=False):
         from archivebox.crawls.models import Crawl
 
         # A single crawl can own thousands of snapshots with the same metadata.
-        # Match its scalar config values and owner once, then test membership by
+        # Match its scalar config values once, then test membership by
         # crawl ID while walking snapshots in the requested display order.
-        crawl_fields = ("notes", "label", "created_by__username")
+        crawl_fields = ("notes", "label")
         crawl_matches = (
             reduce(or_, (substring(Cast(field, TextField()), v) for field in crawl_fields)),
             Q(ConfigContains("config", v)),
         )
-        result = base | Q(ConfigContains("config", v))
+        result = base | Q(ConfigContains("config", v)) | owner_predicate(substring("username", v))
         for predicate in crawl_matches:
             # Keep independent OR proofs visible to the common cost planner.
             # Hiding a scalar check and JSON traversal inside one IN subquery

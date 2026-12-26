@@ -201,6 +201,7 @@ class Folder(models.Model):
         # Populated on the instances returned by the folder tree and sidebar queries.
         level: int
         has_children: bool
+        can_write: bool
         sidebar_children_loaded: bool
         sidebar_children_next: str
         export_urls: dict[str, str]
@@ -1772,7 +1773,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         )
 
     @classmethod
-    def crawl_total_and_status_counts(cls, crawl_ids: Iterable[Any], *, status: str) -> dict[str, dict[str, Any]]:
+    def crawl_total_and_status_counts(cls, crawl_ids: Iterable[Any], *, status: str, queryset=None) -> dict[str, dict[str, Any]]:
         """Return Snapshot counts keyed by Crawl ID, with the first creation time
         and total output size that Crawl.limit_stop_reason() checks."""
         crawl_ids = list(crawl_ids)
@@ -1785,7 +1786,8 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
                 "first_created_at": row["first_created_at"],
                 "output_size": row["output_size"] or 0,
             }
-            for row in cls.objects.filter(crawl_id__in=crawl_ids)
+            for row in (queryset if queryset is not None else cls.objects)
+            .filter(crawl_id__in=crawl_ids)
             .values("crawl_id")
             .annotate(
                 total=models.Count("pk"),

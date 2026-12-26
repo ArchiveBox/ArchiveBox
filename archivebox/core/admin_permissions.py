@@ -28,11 +28,22 @@ from archivebox.core.permissions import (
     normalize_permissions,
     render_permission_icon,
     scoped_records,
+    superuser_required,
 )
 
 
-class SuperuserAdminMixin:
+class SuperuserAdminMixin(admin.ModelAdmin):
     """Only server administrators manage keys and host resources."""
+
+    def get_urls(self):
+        from django.urls import URLPattern
+
+        # Custom model routes can bypass Django's change-list checks.
+        urls = super().get_urls()
+        for pattern in urls:
+            if isinstance(pattern, URLPattern):
+                pattern.callback = superuser_required(pattern.callback)
+        return urls
 
     def has_module_permission(self, request):
         return request.user.is_superuser
@@ -107,7 +118,10 @@ class ScopedAdminMixin(admin.ModelAdmin):
                 if related._meta.model_name == "persona" and not cast(User, request.user).has_perm("personas.view_persona"):
                     kwargs["queryset"] = rows.filter(permissions="public")
                 else:
-                    kwargs["queryset"] = scoped_records(request.user, rows)
+                    # Parent and folder choices change inherited access. An
+                    # ArchiveResult also writes through to its parent Snapshot.
+                    writes_parent = related is Folder or (related is Snapshot and self.opts.model_name == "archiveresult")
+                    kwargs["queryset"] = scoped_records(request.user, rows, "change" if writes_parent else "view")
         return super().formfield_for_foreignkey(db_field, request, **kwargs)
 
     def save_model(self, request, obj, form, change):

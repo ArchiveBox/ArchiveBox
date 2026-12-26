@@ -33,7 +33,9 @@ from archivebox.core.permissions import (
     PERMISSIONS_META,
     PERMISSIONS_PRIVATE,
     can_manage_sharing,
+    can_view_snapshots,
     render_permission_icon,
+    scoped_records,
 )
 from archivebox.core.routes_util import build_snapshot_detail_url, build_snapshot_export_urls, domain_favicon_url
 from archivebox.core.forms import URLFiltersField
@@ -54,21 +56,24 @@ def crawl_diagram(site, request, obj):
     from archivebox.machine.models import Binary, Process
     from archivebox.personas.models import Persona
 
-    def visible(model):
-        return site.get_model_admin(model).has_view_or_change_permission(request)
+    def visible(model, record=None):
+        return site.get_model_admin(model).has_view_or_change_permission(request, record)
 
     diagram = {"current": obj._meta.model_name}
     # Project only the columns used by the icons and links. In particular,
     # avoid fetching URL lists, plugin output, environments or persona config.
-    crawls = Crawl.objects.only("persona_id", "schedule_id", "label", "status").order_by("-created_at")
-    snapshots = Snapshot.objects.only("url", "crawl_id", "bookmarked_at").order_by("-created_at")
-    results = ArchiveResult.objects.only("plugin", "status").order_by("-created_at")
+    # Each preview needs its own row scope. A shared child doesn't
+    # grant the rest of the tree, and a visible parent can have private children.
+    crawls = scoped_records(request.user, Crawl.objects.only("persona_id", "schedule_id", "label", "status")).order_by("-created_at")
+    snapshots = scoped_records(request.user, Snapshot.objects.only("url", "crawl_id", "bookmarked_at")).order_by("-created_at")
+    results = scoped_records(request.user, ArchiveResult.objects.only("plugin", "status")).order_by("-created_at")
+    schedules = scoped_records(request.user, CrawlSchedule.objects.only("schedule", "label"))
+    personas = scoped_records(request.user, Persona.objects.only("name"))
     crawl = snapshot = None
     if isinstance(obj, Persona):
         diagram["persona"] = obj
         if visible(CrawlSchedule) and visible(Crawl):
-            schedules = CrawlSchedule.objects.only("schedule", "label").order_by("-created_at")
-            diagram["schedules"] = related_preview(schedules, {"template__persona_id": obj.pk})
+            diagram["schedules"] = related_preview(schedules.order_by("-created_at"), {"template__persona_id": obj.pk})
         if visible(Crawl):
             diagram["crawls"] = related_preview(crawls, {"persona_id": obj.pk})
     elif isinstance(obj, CrawlSchedule):
@@ -77,7 +82,7 @@ def crawl_diagram(site, request, obj):
             diagram["crawls"] = related_preview(crawls, {"schedule_id": obj.pk})
             # The template determines the persona, even before the first run.
             if visible(Persona):
-                diagram["persona"] = Persona.objects.only("name").filter(crawls=obj.template_id).first()
+                diagram["persona"] = personas.filter(crawls=obj.template_id).first()
     elif isinstance(obj, Crawl):
         crawl = obj
     elif isinstance(obj, Snapshot):
@@ -94,14 +99,14 @@ def crawl_diagram(site, request, obj):
 
     if snapshot:
         diagram["snapshot"] = snapshot
-        if visible(Crawl):
+        if visible(Crawl, snapshot.crawl):
             crawl = snapshot.crawl
     if crawl:
         diagram["crawl"] = crawl
         if crawl.persona_id and visible(Persona):
-            diagram["persona"] = Persona.objects.only("name").get(pk=crawl.persona_id)
+            diagram["persona"] = personas.filter(pk=crawl.persona_id).first()
         if crawl.schedule_id and visible(CrawlSchedule):
-            diagram["schedule"] = CrawlSchedule.objects.only("schedule", "label").get(pk=crawl.schedule_id)
+            diagram["schedule"] = schedules.filter(pk=crawl.schedule_id).first()
 
     if visible(Snapshot) and not isinstance(obj, ArchiveResult):
         if snapshot:
@@ -141,7 +146,7 @@ def render_snapshots_list(snapshots_qs, request=None, crawl=None, page_size=50, 
     status_filter = (request.GET.get(status_param, "") if request is not None else "").strip()
     valid_statuses = {choice[0] for choice in Snapshot.StatusChoices.choices}
 
-    filtered_qs = snapshots_qs
+    filtered_qs = scoped_records(request.user, snapshots_qs) if request is not None else snapshots_qs
     if query:
         from archivebox.misc.util import filter_queryset_by_uuid_substring
 
@@ -857,6 +862,7 @@ class CrawlAdmin(PermissionsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
         return CrawlChangeList
 
     def changelist_view(self, request, extra_context=None):
+        self = copy(self)
         self.request = request
         self.crawl_admin_base_config = request.archivebox_config
         self.stop_reason_cache = {}
@@ -873,7 +879,9 @@ class CrawlAdmin(PermissionsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
         crawl_ids = [crawl.pk for crawl in crawl_list]
         if not crawl_ids:
             return
-        counts = Snapshot.crawl_total_and_status_counts(crawl_ids, status=Snapshot.StatusChoices.SEALED)
+        counts = Snapshot.crawl_total_and_status_counts(
+            crawl_ids, status=Snapshot.StatusChoices.SEALED, queryset=scoped_records(self.request.user, Snapshot.objects.all())
+        )
         for crawl in crawl_list:
             row = counts.get(str(crawl.pk), {})
             crawl.num_snapshots_cached = row.get("total", 0)
@@ -884,17 +892,19 @@ class CrawlAdmin(PermissionsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
         return super().get_queryset(request).prefetch_related("created_by", "persona", "schedule__template")
 
     def change_view(self, request, object_id, form_url="", extra_context=None):
+        self = copy(self)
         self.request = request
         self.crawl_admin_base_config = request.archivebox_config
         self.stop_reason_cache = {}
         crawl = self.get_object(request, object_id)
         if crawl:
             self.hydrate_visible_snapshot_counts([crawl])
+        show_snapshots = crawl and can_view_snapshots(request)
         extra_context = {
             **(extra_context or {}),
             "crawl_stop_reason": self.stop_reason_for_crawl(crawl) if crawl else "",
-            "snapshot_export_urls": build_snapshot_export_urls({"crawl_id": crawl.pk}) if crawl else {},
-            "crawl_snapshots_changelist": self.snapshots_changelist(crawl) if crawl else "",
+            "snapshot_export_urls": build_snapshot_export_urls({"crawl_id": crawl.pk}) if show_snapshots else {},
+            "crawl_snapshots_changelist": self.snapshots_changelist(crawl) if show_snapshots else "",
         }
         if crawl and crawl.status in {
             Crawl.StatusChoices.QUEUED,
@@ -1412,16 +1422,28 @@ class CrawlScheduleAdmin(ScopedAdminMixin, BaseModelAdmin):
         folder = obj.template.folder
         return format_html('<a href="{}">{}</a>', obj.template.admin_change_url, folder or "No folder")
 
-    def get_queryset(self, request):
+    def changelist_view(self, request, extra_context=None):
+        self = copy(self)
         self.request = request
+        return super().changelist_view(request, extra_context)
+
+    def get_queryset(self, request):
         queryset = super().get_queryset(request).select_related("created_by", "template")
         # The edit form has its own bounded previews. Only the list renders
         # and sorts by these two totals.
         if not request.resolver_match or request.resolver_match.url_name != "crawls_crawlschedule_changelist":
             return queryset
-        crawl_counts = Crawl.objects.filter(schedule_id=OuterRef("pk")).order_by().values("schedule_id").annotate(total=Count("*"))
+        crawl_counts = (
+            scoped_records(request.user, Crawl.objects.filter(schedule_id=OuterRef("pk")))
+            .order_by()
+            .values("schedule_id")
+            .annotate(total=Count("*"))
+        )
         snapshot_counts = (
-            Snapshot.objects.filter(crawl__schedule_id=OuterRef("pk")).order_by().values("crawl__schedule_id").annotate(total=Count("*"))
+            scoped_records(request.user, Snapshot.objects.filter(crawl__schedule_id=OuterRef("pk")))
+            .order_by()
+            .values("crawl__schedule_id")
+            .annotate(total=Count("*"))
         )
         return queryset.annotate(
             # Scalar counts avoid joining/grouping the entire snapshot table
@@ -1431,6 +1453,7 @@ class CrawlScheduleAdmin(ScopedAdminMixin, BaseModelAdmin):
         )
 
     def change_view(self, request, object_id, form_url="", extra_context=None):
+        self = copy(self)
         self.request = request
         from django.db import router
         from archivebox.misc.db import sqlite_immediate_transaction_mode
@@ -1448,7 +1471,20 @@ class CrawlScheduleAdmin(ScopedAdminMixin, BaseModelAdmin):
         assert self.fieldsets is not None
         if obj is None:
             return tuple(fieldset for fieldset in self.fieldsets if fieldset[0] not in {"Crawl Jobs", "Snapshots"})
-        return self.fieldsets
+        hidden = set()
+        if not can_view_snapshots(request):
+            hidden.add("Snapshots")
+        if not self.admin_site.get_model_admin(Crawl).has_view_or_change_permission(request):
+            hidden.add("Crawl Jobs")
+        return tuple(section for section in self.fieldsets if section[0] not in hidden)
+
+    def get_list_display(self, request):
+        hidden = set()
+        if not can_view_snapshots(request):
+            hidden.add("num_snapshots")
+        if not self.admin_site.get_model_admin(Crawl).has_view_or_change_permission(request):
+            hidden.update(("crawls", "template_str", "num_crawls"))
+        return tuple(field for field in super().get_list_display(request) if field not in hidden)
 
     def save_model(self, request, obj, form, change):
         if not obj.created_by_id and request.user.is_authenticated:
@@ -1463,14 +1499,14 @@ class CrawlScheduleAdmin(ScopedAdminMixin, BaseModelAdmin):
     def num_crawls(self, obj):
         count = obj.__dict__.get("crawl_count")
         if count is None:
-            count = snapshot_page_count(obj.crawl_set.all())
+            count = snapshot_page_count(scoped_records(self.request.user, obj.crawl_set.all()))
         return count
 
     @admin.display(description="# Snapshots", ordering="snapshot_count")
     def num_snapshots(self, obj):
         count = obj.__dict__.get("snapshot_count")
         if count is None:
-            count = snapshot_page_count(Snapshot.objects.filter(crawl__schedule=obj))
+            count = snapshot_page_count(scoped_records(self.request.user, Snapshot.objects.filter(crawl__schedule=obj)))
         return count
 
     @admin.display(description="Crawl Jobs")
@@ -1478,7 +1514,10 @@ class CrawlScheduleAdmin(ScopedAdminMixin, BaseModelAdmin):
         return format_html_join(
             "<br/>",
             ' - <a href="{}">{}</a>',
-            ((crawl.admin_change_url, crawl) for crawl in obj.crawl_set.all().order_by("-created_at")[:20]),
+            (
+                (crawl.admin_change_url, crawl)
+                for crawl in scoped_records(self.request.user, obj.crawl_set.all()).order_by("-created_at")[:20]
+            ),
         ) or mark_safe("<i>No Crawl Jobs yet...</i>")
 
     def snapshots(self, obj):

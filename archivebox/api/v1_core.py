@@ -930,10 +930,8 @@ class SnapshotFilterSchema(FilterSchema):
     folder_id: UUID | None = None
 
     def filter_folder_id(self, value):
-        if value is None:
-            return Q()
-        folder = get_object_or_404(Folder, pk=value)
-        return Q(pk__in=Snapshot.objects.in_folder(folder.pk).values("pk"))
+        # Folder visibility depends on the caller, so resolve it in get_snapshots.
+        return Q()
 
     domain: str | None = None
     crawl_id: Annotated[UUID | None, FilterLookup("crawl_id")] = None
@@ -995,6 +993,19 @@ def get_snapshots(request: HttpRequest, response: HttpResponse, filters: Query[S
         raise HttpError(400, str(err)) from err
     if getattr(request, "_api_token").restricted:
         queryset = queryset.filter(personal_snapshots(request.user))
+    if filters.folder_id is not None:
+        # Compile rule references from the same visible folder tree used
+        # to serialize metadata. Restricted keys still only read owned rows.
+        folders = None
+        if getattr(request, "_api_token").restricted:
+            folders = Folder.tree(public=True, request=request)
+            visible = {folder.pk for folder in folders}
+            setattr(request, "_visible_folder_ids", visible)
+            if filters.folder_id not in visible:
+                raise HttpError(404, "Folder not found")
+        else:
+            get_object_or_404(Folder, pk=filters.folder_id)
+        queryset = queryset.filter(pk__in=Snapshot.objects.in_folder(filters.folder_id, folders=folders).values("pk"))
     # Prefetch only the paginated snapshots. Without this, serialization reads
     # tags and result counts once per item on every client metadata poll.
     queryset = queryset.prefetch_related("tags")
