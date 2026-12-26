@@ -107,19 +107,6 @@
         color: var(--blue);
       }
       #breadcrumbs svg { display: block; }
-      #file-count {
-        min-width: 18px;
-        padding: 0 5px;
-        border-radius: 999px;
-        background: var(--line);
-        color: var(--ink);
-        font-size: 11px;
-        font-weight: 600;
-        line-height: 18px;
-        text-align: center;
-        white-space: nowrap;
-        font-variant-numeric: tabular-nums;
-      }
       #search {
         width: 160px;
         border: 1px solid var(--line);
@@ -637,7 +624,6 @@
             {% if title %}<span>/</span><span>{{ title }}</span>{% endif %}
           {% endif %}
         </div>
-        <span id="file-count" aria-live="polite"><span id="count"><span id="visible-file-count">{{ file_list|length }}</span></span></span>
         <span id="filename"></span>
       </div>
       {% include "static/preview_mode.html" %}
@@ -657,7 +643,9 @@
       </div>
       <input id="search" type="search" aria-label="{% translate "Filter files" %}" placeholder="{% translate "Filter files" %}">
       <a id="fullscreen" target="_blank" rel="noopener" aria-label="{% translate "Open fullscreen preview" %}" title="{% translate "Open fullscreen preview" %}" hidden>
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/></svg>
+        <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M7 2H2v5m0-5 5.5 5.5M13 2h5v5m0-5-5.5 5.5M2 13v5h5m-5 0 5.5-5.5M13 18h5v-5m0 5-5.5-5.5"/>
+        </svg>
       </a>
       <button id="download" aria-label="Download" title="Download">
         {% include "static/download_icon.html" %}
@@ -716,7 +704,7 @@
             {% endif %}
           </tbody>
         </table>
-        <div class="empty" id="empty"{% if file_list or output_path %} hidden{% endif %}>{% translate "This directory is empty." %}</div>
+        <div class="empty" id="empty"{% if entries or output_path %} hidden{% endif %}>{% translate "This directory is empty." %}</div>
       </section>
       <section id="preview" aria-label="File preview" hidden>
         <div id="content"></div>
@@ -773,17 +761,14 @@
           const query = search.value.trim().toLowerCase();
           if (layout === "grid") return renderGrid(query);
           const rows = document.createDocumentFragment();
-          if (parentRow && !query) rows.append(parentRow);
-          // Bound both tiny range requests and total decompressed bytes.
-          let count = 0;
           for (const file of files) {
             if (!(file.keywords || file.name.toLowerCase()).includes(query)) continue;
             rows.append(file.row);
-            count++;
           }
+          // The parent link is still available in an empty directory.
+          byId("empty").hidden = rows.hasChildNodes();
+          if (parentRow && !query) rows.prepend(parentRow);
           table.replaceChildren(rows);
-          byId("visible-file-count").textContent = count;
-          byId("empty").hidden = count > 0;
         }
         function sortRows() {
           files.sort((a, b) => {

@@ -245,10 +245,8 @@
             button.textContent = key + " " + totals.get(key);
             button.setAttribute("aria-pressed", String(group === key));
           }
-          const visible = tiles.childElementCount;
+          byId("empty").hidden = tiles.hasChildNodes();
           gallery.replaceChildren(tiles);
-          byId("visible-file-count").textContent = visible === gridFiles.length ? visible : visible + " / " + gridFiles.length;
-          byId("empty").hidden = visible > 0;
         }
         function saveLayout() {
           if (compact || !ready) return;

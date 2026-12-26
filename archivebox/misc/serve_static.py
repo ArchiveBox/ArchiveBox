@@ -740,7 +740,6 @@ def _render_directory_index(
         return HttpResponse(template.render(listing))
 
     entries = []
-    file_list = []
     visible_entries = []
     # Walk the already validated inode when available. Reopening the archive
     # pathname here would repeat metadata lookups across remote ancestors.
@@ -809,7 +808,6 @@ def _render_directory_index(
         url = str(entry.relative_to(fullpath))
         if is_dir:
             url += "/"
-        file_list.append(url)
 
         preview_kind = ""
         mime = _file_type(entry.name)[0] or "application/octet-stream"
@@ -885,7 +883,6 @@ def _render_directory_index(
         # Never select templates using a client-supplied query parameter.
         "directory_plugin": path.strip("/").split("/")[0] if snapshot else "",
         "snapshot": snapshot,
-        "file_list": file_list,
         "entries": entries,
         "zip_url": zip_url,
         "directory_query": directory_query,

@@ -66,7 +66,7 @@ def test_snapshot_file_navigation(snapshot, live_server, browser_runtime, surfac
         expect(source).to_have_text("saved folder content")
         expect(files.locator("#breadcrumbs a")).to_have_text(["", "ytdlp", nested.name])
         expect(files.locator("#breadcrumbs").get_by_role("link", name="Files", exact=True).locator("svg")).to_be_visible()
-        expect(files.locator("#file-count")).to_have_text("1")
+        expect(files.locator("#file-count")).to_have_count(0)
         expect(files.locator("#filename")).to_have_text("note.txt")
         expect(files.locator("#filename")).to_be_visible()
         split_url = nested_url + "&layout=split&file=note.txt"
@@ -74,7 +74,7 @@ def test_snapshot_file_navigation(snapshot, live_server, browser_runtime, surfac
         files.get_by_role("button", name="Full preview", exact=True).click()
         expect(page).to_have_url(nested_url + "&layout=preview&file=note.txt")
         expect(files.locator("#breadcrumbs")).to_be_visible()
-        expect(files.locator("#file-count")).to_be_visible()
+        expect(files.locator("#filename")).to_be_visible()
         page.reload()
         expect(source).to_have_text("saved folder content")
         expect(files.locator(".listing")).to_be_hidden()
@@ -226,7 +226,7 @@ def test_scoped_file_browser_keeps_originals_and_only_previews_saved_images(snap
         # A selection outside this view cannot expand the scope.
         page.goto(root + "?files=1&card=article&file=mercury%2Fcontent.txt")
         expect(page.locator("#filename")).to_have_text("defuddle/content.md")
-        expect(page.locator("#file-count")).to_have_text("3")
+        expect(page.locator("#file-count")).to_have_count(0)
         reader = page.frame_locator("#content iframe").frame_locator("iframe.document-preview")
         expect(reader.locator("h1")).to_have_text("Saved article")
         assert reader.locator("img").evaluate("async img => { await img.decode(); return img.naturalWidth > 0; }")
@@ -246,7 +246,7 @@ def test_scoped_file_browser_keeps_originals_and_only_previews_saved_images(snap
         page.goto(root + "?files=1&card=gallery")
         expect(page.locator("#file-views")).to_have_count(0)
         expect(page.locator("#gallery .tile")).to_have_count(1)
-        expect(page.locator("#file-count")).to_have_text("1")
+        expect(page.locator("#empty")).to_be_hidden()
         expect(page.locator("#gallery .details")).to_contain_text("×2")
         # Reopening a shared Gallery preview should still close back to the grid.
         page.locator("#gallery .tile > a").click()

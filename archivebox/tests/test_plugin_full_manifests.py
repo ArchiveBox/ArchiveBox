@@ -166,9 +166,10 @@ def test_full_viewers_render_saved_sibling_files(snapshot, live_server, browser_
                     expect(page.locator("#gallery .tile:visible")).to_have_count(1)
                     page.get_by_role("button", name="Documents 0", exact=True).click()
                     expect(page.locator("#gallery .tile:visible")).to_have_count(0)
-                    expect(page.locator("#count")).to_have_text("0 / 1")
+                    expect(page.locator("#empty")).to_be_visible()
                     page.get_by_role("button", name="All 1", exact=True).click()
                     expect(page.locator("#gallery .tile:visible")).to_have_count(1)
+                    expect(page.locator("#empty")).to_be_hidden()
             elif plugin == "seo":
                 expect(page.locator(".link-copy")).to_contain_text("Saved social title" + caption)
                 expect(page.locator("metadata-marker")).to_have_count(0)

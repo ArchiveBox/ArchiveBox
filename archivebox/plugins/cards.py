@@ -107,7 +107,6 @@ def file_card_context(snapshot, key, request, hashes):
         "request": request,
         "directory": "/",
         "snapshot_page_url": request.path,
-        "file_list": entries,
         "entries": entries,
         "layout": spec["layout"],
         "initial_file": entries[0]["name"] if spec["layout"] in ("preview", "split") else "",
