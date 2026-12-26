@@ -247,7 +247,7 @@
           }
           const visible = tiles.childElementCount;
           gallery.replaceChildren(tiles);
-          byId("visible-file-count").textContent = visible + " / " + gridFiles.length;
+          byId("visible-file-count").textContent = visible === gridFiles.length ? visible : visible + " / " + gridFiles.length;
           byId("empty").hidden = visible > 0;
         }
         function saveLayout() {

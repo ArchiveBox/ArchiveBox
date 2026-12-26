@@ -867,9 +867,20 @@ def _render_directory_index(
         snapshot_page_url = request.path
         if path_suffix and snapshot_page_url.endswith(path_suffix):
             snapshot_page_url = snapshot_page_url[: -len(path_suffix)]
+    # Relative links preserve the browser's encoding of each ancestor, even
+    # for literal percent escapes in saved filenames.
+    parts = Path(path.strip("/")).parts
+    breadcrumbs = []
+    for index, name in enumerate(parts):
+        depth = len(parts) - index - 1
+        href = f"{'../' * depth or './'}{directory_query}"
+        if static_previews is not None and depth and not (fullpath.parents[depth - 1] / "index.html").is_file():
+            href = ""
+        breadcrumbs.append((name, href))
     context = {
         "request": request,
         "directory": f"{path}/",
+        "breadcrumbs": breadcrumbs,
         # Only the owning plugin may enrich a grid with saved metadata.
         # Never select templates using a client-supplied query parameter.
         "directory_plugin": path.strip("/").split("/")[0] if snapshot else "",

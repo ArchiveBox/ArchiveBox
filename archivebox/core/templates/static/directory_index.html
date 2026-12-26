@@ -88,8 +88,17 @@
         display: flex;
         gap: 5px;
         align-items: center;
-        flex-wrap: wrap;
         min-width: 0;
+        /* Start at the current folder and let long paths scroll back to Files. */
+        justify-content: flex-end;
+        overflow-x: auto;
+        scrollbar-width: none;
+        color: var(--muted);
+      }
+      #breadcrumbs > * {
+        flex: none;
+        width: auto;
+        white-space: nowrap;
       }
       #breadcrumbs button {
         border: 0;
@@ -100,7 +109,7 @@
       #file-count {
         color: var(--muted);
         white-space: nowrap;
-        margin-left: auto;
+        font-variant-numeric: tabular-nums;
       }
       #search {
         width: 160px;
@@ -170,7 +179,6 @@
         width: 44px;
         padding: 0 8px;
       }
-      .preview-head [hidden] { display: none; }
       #fullscreen:not([hidden]),
       .entry-download,
       #download:not([hidden]), #close {
@@ -241,16 +249,18 @@
       .preview-head {
         display: flex;
         align-items: center;
-        gap: 8px;
+        gap: 5px;
         flex: 1;
         min-width: 0;
+        font-size: 14px;
       }
-      .preview-head::before { content: "/"; color: var(--muted); }
-      #filename { max-width: 60ch; font-weight: 500; margin-right: auto; }
+      #breadcrumbs { font-weight: 600; }
+      #filename::before { content: "/"; color: var(--muted); margin-right: 5px; }
+      #filename { flex: none; max-width: min(60ch, 45%); font-weight: 500; }
       /* Alternate formats often differ only at the end of the filename. */
       body[data-layout=split] .directory-entry:not(.folder) .entry-name { direction: rtl; text-align: left; }
       body[data-layout=split] .directory-entry:not(.folder) .entry-name::before { content: "\200E" / ""; }
-      body:has(#preview[hidden]) .toolbar :is(.preview-head, #fullscreen, #download, #close),
+      body:has(#preview[hidden]) .toolbar :is(#filename, .preview-mode, #fullscreen, #download, #close),
       body[data-layout=preview] :is(.listing, #search) { display: none; }
       body[data-layout=preview] #preview { width: 100%; border: 0; }
       #content iframe { background: white; }
@@ -451,27 +461,24 @@
       #layouts svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 1.5; stroke-linecap: round; }
 
       #search { min-width: 0; height: 31px; background: var(--paper); }
-      /* The breadcrumb, slash and filename share one text baseline across flex containers. */
-      #breadcrumbs, .preview-head { font-size: 14px; }
-      #breadcrumbs { font-weight: 600; }
-      #file-count { font-size: 12px; font-variant-numeric: tabular-nums; }
       #layouts button:disabled { opacity: .42; cursor: default; }
       .toolbar .preview-mode { background: var(--hint); border-color: var(--line); }
       .toolbar .preview-mode a { color: var(--muted); line-height: 25px; }
       .toolbar .preview-mode a[aria-pressed=true] { background: var(--paper); color: var(--blue); }
       @media (max-width: 860px) {
-        .toolbar, .preview-head { gap: 5px; }
+        .toolbar { gap: 5px; }
         #search { width: 100px; }
         #layouts button { width: 28px; }
         .toolbar .preview-mode a { padding: 0 5px; }
-        #breadcrumbs, .preview-head { font-size: 12px; }
-        body:has(#preview:not([hidden])) #file-count { display: none; }
+        .preview-head { font-size: 12px; }
       }
       @media (max-width: 660px) {
-        .toolbar { padding: 6px; flex-wrap: nowrap; }
+        .toolbar { padding: 6px; flex-wrap: wrap; }
         #preview { min-height: 0; }
         body[data-layout=split] .listing { flex: 0 1 34%; min-height: 98px; }
-        body:has(#preview:not([hidden])) #breadcrumbs, .preview-head::before { display: none; }
+        /* Keep the path legible when the preview actions need the full row. */
+        body:has(#preview:not([hidden])) .preview-head { flex-basis: 100%; }
+        #layouts { margin-left: auto; }
         .toolbar .preview-mode a { padding: 0 4px; font-size: 11px; }
         #layouts { gap: 1px; }
         #layouts button { width: 26px; }
@@ -481,13 +488,10 @@
       @media (max-width: 510px) {
         .toolbar { gap: 3px; }
         .toolbar :is(#download, #close, #fullscreen:not([hidden])) { width: 22px; }
-        #file-count { display: none; }
+        .preview-head { flex-basis: 100%; }
         body[data-layout=split] #search { display: none; }
-        #filename { direction: rtl; text-align: left; }
-        #filename::before { content: "\200E"; }
       }
       @media (max-width: 375px) {
-        .preview-head:has(.preview-mode:not([hidden])) #filename { display: none; }
         #layouts button { width: 23px; }
       }
       #gallery, #grid-filters { display: none; }
@@ -599,14 +603,21 @@
       </nav>
     </header>{% endif %}
     <div class="toolbar">
-      <div id="breadcrumbs">
-        {% if not output_path and not title %}<a class="directory-link" href="{% if static_export %}{{ snapshot_page_url }}{% else %}{{ snapshot_page_url }}?files=1{% endif %}">{% translate "Files" %}</a>{% endif %}
-      </div>
       <div class="preview-head">
+        <div id="breadcrumbs">
+          {% if not output_path %}
+            <a class="directory-link" href="{{ snapshot_page_url }}{% if not static_export %}?files=1{% endif %}">{% translate "Files" %}</a>
+            {% for name, href in breadcrumbs %}
+              <span>/</span>
+              {% if href %}<a class="directory-link" href="{{ href }}">{{ name }}</a>{% else %}<span>{{ name }}</span>{% endif %}
+            {% endfor %}
+            {% if title %}<span>/</span><span>{{ title }}</span>{% endif %}
+          {% endif %}
+        </div>
+        <span id="file-count" aria-live="polite">[<span id="count"><span id="visible-file-count">{{ file_list|length }}</span></span>]</span>
         <span id="filename"></span>
-        {% include "static/preview_mode.html" %}
       </div>
-      <span id="file-count" aria-live="polite">{% if output_path or not title %}{% translate "Items" %}: {% endif %}<span id="count"><span id="visible-file-count">{{ file_list|length }}</span></span>{% if title and not output_path %} {% blocktranslate count total=file_list|length %}file{% plural %}files{% endblocktranslate %}{% endif %}</span>
+      {% include "static/preview_mode.html" %}
       <div id="layouts" role="group" aria-label="{% translate "File view" %}">
         <button type="button" data-layout="grid" title="{% translate "Icon grid" %}" aria-label="{% translate "Icon grid" %}" aria-pressed="false">
           <svg viewBox="0 0 20 20"><rect x="3" y="3" width="5.5" height="5.5" rx="1"/><rect x="11.5" y="3" width="5.5" height="5.5" rx="1"/><rect x="3" y="11.5" width="5.5" height="5.5" rx="1"/><rect x="11.5" y="11.5" width="5.5" height="5.5" rx="1"/></svg>
