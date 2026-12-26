@@ -47,6 +47,12 @@ def test_staff_exports_follow_snapshot_access(admin_user, format):
     private = capture(admin_user, "https://news.ycombinator.com/show")
     folder = Folder.objects.create(name="News", created_by=admin_user)
     folder.snapshots.add(private)
+    smart_folder = Folder.objects.create(
+        name="Hacker News",
+        created_by=admin_user,
+        permissions="public",
+        rules={"field": "url", "lookup": "icontains", "value": "news.ycombinator.com"},
+    )
     client = Client(HTTP_HOST=ADMIN_TEST_HOST)
     assert client.login(username=staff.username, password="export-reader")
     api = f"/api/v1/core/snapshots/export/{format}"
@@ -59,8 +65,19 @@ def test_staff_exports_follow_snapshot_access(admin_user, format):
             assert response.status_code == 200
             assert exported_ids(response, format) == {str(snapshot.pk) for snapshot in expected}
 
+        # The private and unlisted URLs sort first. They must not consume the
+        # result limit when a saved search matches more than the reader can see.
+        query = {"folder": str(smart_folder.pk), "q": "news.ycombinator.com", "search_mode": "url", "sort": "-url", "max_results": 1}
+        first = keyed.get(api, query)
+        assert first.status_code == 200
+        assert exported_ids(first, format) == {str(max(expected, key=lambda row: row.url).pk)}
+        published = keyed.get(api, {**query, "public_only": "1"})
+        assert published.status_code == 200
+        assert exported_ids(published, format) == {str(public.pk)}
+
     check([own, public])
     unlisted.shared_with.add(staff)
+    check([own, public, unlisted])
     folder.shared_with.add(staff)
     check([own, public, unlisted, private])
     unlisted.shared_with.remove(staff)
