@@ -19,7 +19,7 @@ permissions:
   actions: read
 
 env:
-  # Verify the original site before mounting the other repositories.
+  # Verify the original site in parallel with the combined build.
   SITE_OUTPUT: _site
   DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
 
@@ -155,15 +155,12 @@ jobs:
         run: uv run --no-project python .github/pages/site.py render _site --source publicsite
       # END REPOSITORY-SPECIFIC BUILD
 
-      - name: Verify website in Chromium
-        run: |
-          # Hosted Ubuntu already provides Chrome and its runtime libraries.
-          # This static site check needs no archive capture browser install.
-          CHROME_BINARY="$(command -v google-chrome)"
-          export CHROME_BINARY
-          "$CHROME_BINARY" --version
-          uv sync --locked --no-sources --no-install-project
-          uv run --no-sync --no-sources python .github/pages/verify.py "$SITE_OUTPUT" --evidence "$RUNNER_TEMP/site-evidence"
+      - name: Build archivebox.io
+        uses: ArchiveBox/monorepo/.github/pages@ca1b2a835cb3628bcee6546ae70c53ae07297401
+        with:
+          path: ${{ env.SITE_OUTPUT }}
+          output: _combined
+
       - name: Save website verification evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -172,12 +169,6 @@ jobs:
           path: ${{ runner.temp }}/site-evidence
           if-no-files-found: warn
           retention-days: 14
-
-      - name: Build archivebox.io
-        uses: ArchiveBox/monorepo/.github/pages@36dc47563ea079e75e86fca4b583042a40fcaf64
-        with:
-          path: ${{ env.SITE_OUTPUT }}
-          output: _combined
 
       - name: Upload website
         uses: actions/upload-pages-artifact@v3
