@@ -519,13 +519,10 @@ class SnapshotView(View):
         request.archivebox_cache_policy = "public" if snapshot.permissions == PERMISSIONS_PUBLIC else "private"
         with measure_replay_phase(request, "render"):
             context = snapshot.get_html_details_context(request=request)
-            if is_admin_user(request):
-                from archivebox.core.admin_site import archivebox_admin
-
-                # Only the admin knows whether this user may change this row.
-                # Keep personalized controls out of shared replay caches.
+            # web.* only has the one-bit login hint. Never check the Django
+            # session here. Keep personalized links out of shared replay caches.
+            if context["admin_login_hint"]:
                 request.archivebox_cache_policy = "private"
-                context["can_edit_snapshot"] = archivebox_admin.get_model_admin(Snapshot).has_change_permission(request, snapshot)
             response = render(request, "core/snapshot.html", context)
         return add_memento_headers(request, snapshot, response)
 

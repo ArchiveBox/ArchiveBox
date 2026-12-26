@@ -65,6 +65,7 @@
             let deleteUrl = button?.dataset.deleteUrl
             if (!deleteUrl) return window.alert('Delete failed: missing admin request data')
             deleteOutputButtons.forEach((button) => button.disabled = true)
+            {% if delete_handoff %}
             if (button.dataset.deleteHandoff) {
                 // web.* and snap-* only get the one-bit login hint, never the
                 // admin session or CSRF cookie. Navigate to admin.* so its
@@ -75,8 +76,9 @@
                 deleteUrl.searchParams.set('snapshot', button.dataset.deleteSnapshotId)
                 queuedOutputIds.forEach((id) => deleteUrl.searchParams.append('_selected_action', id))
                 window.location.assign(deleteUrl)
-                return
             }
+            {% else %}
+            // Only the Django admin inline has the session and CSRF token to POST.
             const csrf = document.querySelector('input[name="csrfmiddlewaretoken"]')?.value
             if (!csrf) return window.alert('Delete failed: missing admin request data')
             const body = new URLSearchParams({action: 'delete_selected', post: 'yes', csrfmiddlewaretoken: csrf})
@@ -95,6 +97,7 @@
                 renderDeleteCountdown()
                 window.alert(error.message)
             })
+            {% endif %}
         }
 
         deleteOutputButtons.forEach((button) => button.addEventListener('click', () => toggleOutputDeletion(button)))

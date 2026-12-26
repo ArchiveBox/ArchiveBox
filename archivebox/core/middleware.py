@@ -184,6 +184,24 @@ class ArchiveBoxSessionMiddleware(SessionMiddleware):
             super().process_request(request)
 
 
+def admin_login_hint(request) -> bool:
+    """Presentation only. Never use this bit to authorize access or a change."""
+    if request is None:
+        return False
+    config = get_request_config(request)
+    if not config.CONTROL_PLANE_ENABLED:
+        return False
+    if request.COOKIES.get(ADMIN_LOGIN_HINT_COOKIE) == "1":
+        return True
+    # Only the admin origin itself can supply the equivalent bit locally
+    # (including single-domain installs, which have no shared hint cookie).
+    # Never try to resolve a Django session on web.*, snap-* or public aliases.
+    if not host_matches(request.get_host(), get_admin_host(config=config, request=request)):
+        return False
+    user = getattr(request, "user", None)
+    return bool(user and user.is_authenticated and user.is_active and user.is_superuser)
+
+
 def shared_cookie_domain(config) -> str | None:
     """Scope the login hint and theme preference across ArchiveBox subdomains.
 

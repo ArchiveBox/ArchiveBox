@@ -179,8 +179,20 @@ def test_isolated_snapshot_delete_button_hands_off_to_admin_without_sharing_admi
         assert ADMIN_LOGIN_HINT_COOKIE in web_cookies & snap_cookies
         assert not any(name.startswith("archivebox_sessionid_") or "csrf" in name.lower() for name in web_cookies | snap_cookies)
 
-        page.goto(f"{web_origin}/{snapshot.url_path}/index.html")
+        viewer = f"{web_origin}/{snapshot.url_path}/index.html"
+        response = require(page.goto(viewer))
         assert urlsplit(page.url).hostname == "web.archivebox.localhost"
+        edit = page.get_by_role("link", name="Edit snapshot")
+        assert edit.is_visible()
+        assert "private" in response.headers["cache-control"]
+        assert page.get_by_role("link", name="Download snapshot ZIP").is_visible()
+        edit.click()
+        page.wait_for_url(admin_origin + reverse("admin:core_snapshot_change", args=[snapshot.pk]))
+        assert page.locator("#snapshot_form #id_title").is_editable()
+        files = require(page.goto(f"{snap_origin}/?files=1"))
+        assert "private" in files.headers["cache-control"]
+        assert page.locator('a[href*="download=zip"]').count() >= 2
+        page.goto(viewer)
         page.locator(".output-stack-metadata").click()
         delete_button = page.locator(f'.stack-tray [data-archive-result-ids="{result.id}"]')
         delete_button.click()
@@ -1495,13 +1507,29 @@ class TestSnapshotOutputDeletion:
 
         request.user = AnonymousUser()
         anonymous_html = SnapshotView.render_live_index(request, snapshot).content.decode()
+        assert 'aria-label="Edit snapshot"' not in anonymous_html
         assert "data-archive-result-ids" not in anonymous_html
         assert 'title="Delete this output"' not in anonymous_html
 
         request.COOKIES[ADMIN_LOGIN_HINT_COOKIE] = "1"
         hinted_html = SnapshotView.render_live_index(request, snapshot).content.decode()
+        assert 'aria-label="Edit snapshot"' in hinted_html
         assert f'data-archive-result-ids="{result.id}"' in hinted_html
         assert "delete-output-csrf" not in hinted_html
+        assert "fetch(deleteUrl" not in hinted_html
+
+    def test_empty_snapshot_edit_links_use_the_same_admin_login_hint(self, snapshot):
+        from archivebox.core.views import SnapshotView
+
+        request = RequestFactory().get(f"/{snapshot.url_path}/index.html", HTTP_HOST="web.archivebox.localhost:5797")
+        request.user = AnonymousUser()
+        change_path = reverse("admin:core_snapshot_change", args=[snapshot.pk])
+        anonymous = SnapshotView.render_live_index(request, snapshot).content.decode()
+        assert change_path not in anonymous
+        request.COOKIES[ADMIN_LOGIN_HINT_COOKIE] = "1"
+        html = SnapshotView.render_live_index(request, snapshot).content.decode()
+        assert html.count(f'href="http://{ADMIN_TEST_HOST}{change_path}"') == 2
+        assert "Edit in admin" in html
 
     def test_snapshot_delete_handoff_requires_superuser_confirmation_then_uses_standard_admin_action(self, client, snapshot, admin_user):
         from archivebox.core.models import ArchiveResult

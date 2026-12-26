@@ -1785,6 +1785,9 @@
     }
 
     function patchProgressItem(url, action, btn, errorLabel) {
+        // Snapshot detail embeds this monitor read-only. Its login hint can
+        // show links to Django admin, never authorize a PATCH from the viewer.
+        if (monitor.dataset.progressScope === 'snapshot') return Promise.resolve();
         if (!url || !action) return;
         setActionButtonState(btn, true);
 

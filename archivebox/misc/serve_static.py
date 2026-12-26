@@ -724,6 +724,8 @@ def _render_directory_index(
     static_export_root: Path | None = None,
     listing: dict | None = None,
 ) -> HttpResponse:
+    from archivebox.core.middleware import admin_login_hint
+
     try:
         template = loader.select_template(
             [
@@ -894,9 +896,12 @@ def _render_directory_index(
         "STATIC_EXPORT_DIR": fullpath,
         "snapshot_page_url": snapshot_page_url,
         "static_export": static_previews is not None,
-        "authenticated": getattr(getattr(request, "user", None), "is_authenticated", False),
+        "admin_login_hint": static_previews is None and admin_login_hint(request),
         "STATIC_CACHE_KEY": static_cache_key,
     }
+    if context["admin_login_hint"]:
+        # The ZIP links vary with the same hint as the snapshot header.
+        request.archivebox_cache_policy = "private"
     with measure_replay_phase(request, "render"):
         return HttpResponse(template.render(context))
 

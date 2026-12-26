@@ -1,4 +1,10 @@
 {% load static tz core_tags %}
+{% comment %}
+    Snapshot detail only gets the one-bit admin_login_hint on web.*. Never
+    check request.user or the Django session for viewer controls. Send every
+    privileged action to a Django admin page for authentication, object
+    permissions and CSRF checks. File reads use the snapshot's replay access.
+{% endcomment %}
 
 <!DOCTYPE html>
 <html {% ui_theme %} lang="en">
@@ -1220,7 +1226,7 @@
                     <div class="snapshot-empty-actions">
                         <button type="button" id="snapshot-empty-refresh" class="snapshot-empty-btn">🔄 Refresh page</button>
                         <a href="{{ url }}" target="_blank" rel="noopener noreferrer" class="snapshot-empty-btn">🌐 Open original URL</a>
-                        {% if can_edit_snapshot %}
+                        {% if admin_login_hint %}
                         <a href="{% admin_base_url %}/admin/core/snapshot/{{ snapshot_id }}/change/" class="snapshot-empty-btn">✏️ Edit in admin</a>
                         {% endif %}
                     </div>
@@ -1333,13 +1339,13 @@
                                 <a class="header-url-action" href="https://web.archive.org/web/{{url}}" target="_blank" rel="noreferrer" aria-label="Search Archive.org" title="Search for this URL in Archive.org">
                                     <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m2 6 8-4 8 4H2Zm0 12h16M3 15h14M4 8v5m4-5v5m4-5v5m4-5v5"/></svg>
                                 </a>
-                            {% if can_edit_snapshot %}
+                            {% if admin_login_hint %}
                             <a class="header-url-action header-url-edit" href="{% admin_base_url %}/admin/core/snapshot/{{snapshot_id|default:id}}/change/" aria-label="Edit snapshot" title="Edit this snapshot">
                                 <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m12 3 5 5M3 12 13 2a2 2 0 0 1 3 0l2 2a2 2 0 0 1 0 3L8 17l-6 1 1-6Z"/></svg>
                             </a>
                             {% endif %}
                                 {% if not STATIC_EXPORT %}
-                                {% if request.user.is_authenticated %}<a href="{% snapshot_zip_url snapshot %}"{% else %}<button type="button" data-zip-path="{% snapshot_url snapshot %}"{% endif %} class="header-url-action header-url-download" onclick="return window.archiveboxHandleZipClick(this, event);" aria-label="Download snapshot ZIP" title="Download the entire snapshot directory as ZIP">
+                                {% if admin_login_hint %}<a href="{% snapshot_zip_url snapshot %}"{% else %}<button type="button" data-zip-path="{% snapshot_url snapshot %}"{% endif %} class="header-url-action header-url-download" onclick="return window.archiveboxHandleZipClick(this, event);" aria-label="Download snapshot ZIP" title="Download the entire snapshot directory as ZIP">
                                 {% endif %}
                                     <span class="header-status" title="Snapshot output counts">
                                 {% if num_outputs or num_failures %}
@@ -1352,7 +1358,7 @@
                                 {% if not STATIC_EXPORT %}
                                     <span class="header-download-size"><span class="desktop-size">{{size}}</span><span class="mobile-size">{{size}}</span></span>
                                     <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2v11m-4-4 4 4 4-4M3 13v4a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-4"/></svg>
-                                {% if request.user.is_authenticated %}</a>{% else %}</button>{% endif %}
+                                {% if admin_login_hint %}</a>{% else %}</button>{% endif %}
                                 {% endif %}
                                 </div>
                             </div>
@@ -1409,7 +1415,7 @@
         </header>
 
         {{ output_groups|json_script:"snapshot-output-groups" }}
-        {% if can_delete_outputs %}{% include "includes/output_delete_controls.html" %}{% endif %}
+        {% if admin_login_hint %}{% include "includes/output_delete_controls.html" with delete_handoff=True only %}{% endif %}
 
         <script>
             const snapshotBaseUrl = "{% snapshot_base_url snapshot %}";

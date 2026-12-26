@@ -5016,6 +5016,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
     ) -> dict[str, Any]:
         """Build the one context used by both served and on-disk snapshot pages."""
         from archivebox.config.common import get_request_config
+        from archivebox.core.middleware import admin_login_hint
         from archivebox.core.permissions import discoverable_snapshots_queryset, get_snapshot_permissions, render_permission_icon
         from archivebox.core.tag_colors import tag_color_style
         from archivebox.misc.logging_util import printable_filesize
@@ -5205,18 +5206,6 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             (rel_path for rel_path in hash_index if rel_path.startswith("warc/") and ".warc" in Path(rel_path).name),
             "warc/",
         )
-        user = getattr(request, "user", None)
-        # The parent-domain hint is only a presentation bit for web.*/snap-*;
-        # it never authorizes deletion. The X button navigates to admin.*,
-        # where the host-only session and CSRF checks guard the real action.
-        can_delete_outputs = bool(
-            static_export_dir is None
-            and request is not None
-            and (
-                (user and user.is_authenticated and user.is_active and user.is_superuser)
-                or request.COOKIES.get("archivebox_admin_logged_in") == "1"
-            ),
-        )
         return {
             "id": str(self.id),
             "snapshot_id": str(self.id),
@@ -5268,7 +5257,9 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             "related_years": related_years,
             "loose_items": loose_items,
             "failed_items": failed_items,
-            "can_delete_outputs": can_delete_outputs,
+            # Snapshot detail and discovered cards share one presentation bit.
+            # The admin destination checks the real session and object permissions.
+            "admin_login_hint": static_export_dir is None and admin_login_hint(request),
             "title_tags": [{"name": tag.name, "style": tag_color_style(tag.name)} for tag in sorted(tags, key=lambda tag: tag.name)],
             "STATIC_EXPORT": static_export_dir is not None,
             "STATIC_EXPORT_DIR": static_export_dir,
