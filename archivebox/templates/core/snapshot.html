@@ -1460,6 +1460,9 @@
                     if (new URL(this.src || 'about:blank', window.location.href).pathname.endsWith('.pdf')) {
                         this.removeAttribute('sandbox')
                     }
+                    // Local files can have separate opaque origins. WebKit
+                    // rejects even reading contentDocument on those frames.
+                    if (location.protocol === 'file:') return
                     tryCenterImageFrame(this)
                     try {
                         // doesnt work if frame origin rules prevent accessing its DOM via JS
