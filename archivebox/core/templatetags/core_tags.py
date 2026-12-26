@@ -1457,7 +1457,7 @@ def snapshot_index_row(context, link, files=None) -> str:
 
 
 @register.simple_tag(takes_context=True)
-def snapshot_preview_url(context, snapshot, path: str = "", result=None) -> str:
+def snapshot_preview_url(context, snapshot, path: str = "", result=None, *, snapshot_files: bool = True) -> str:
     snapshot_id = _snapshot_id(snapshot)
     if context.get("STATIC_EXPORT") and (preview := context.get("STATIC_PREVIEW_PATHS", {}).get(path)):
         return _snapshot_url_for_context(context, snapshot, preview)
@@ -1469,7 +1469,8 @@ def snapshot_preview_url(context, snapshot, path: str = "", result=None) -> str:
     folder, _, filename = path.rpartition("/")
     config = context.get("CONFIG")
     if (
-        folder in get_snapshot_role_names("files")
+        snapshot_files
+        and folder in get_snapshot_role_names("files")
         and (not plugin or plugin == folder)
         and filename
         and not context.get("STATIC_EXPORT")

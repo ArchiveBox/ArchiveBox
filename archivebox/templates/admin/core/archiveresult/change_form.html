@@ -111,7 +111,8 @@
       {% endif %}
     </section>
     <section class="result-panel" aria-labelledby="result-preview-heading">
-      {% if detail.primary %}{% snapshot_preview_url detail.snapshot detail.primary original as preview_url %}{% endif %}
+      {# The adjacent Output files panel already provides the file browser. #}
+      {% if detail.primary %}{% snapshot_preview_url detail.snapshot detail.primary original snapshot_files=False as preview_url %}{% endif %}
       <header>{% include "admin/action_icon.html" with action="view" %}<h3 id="result-preview-heading">Plugin preview</h3><a href="{{ preview_url|default:detail.output_url }}" target="_blank" rel="noopener noreferrer">Open output ↗</a></header>
       {% if preview_url %}
         {% with frame_url=preview_url frame_class="result-preview-frame" frame_title=original.plugin %}
