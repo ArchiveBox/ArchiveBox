@@ -22,7 +22,7 @@ from archivebox.tests.conftest import captured_page
 def test_article_viewer_height_grows_and_shrinks_without_nested_scrolling(snapshot, live_server, browser_runtime, plugin):
     port = urlsplit(live_server.url).port
     machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
+    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}", "UI_THEME": "dark"}
     machine.save(update_fields=["config"])
     snapshot.permissions = "public"
     snapshot.save(update_fields=["permissions"])
@@ -69,6 +69,9 @@ def test_article_viewer_height_grows_and_shrinks_without_nested_scrolling(snapsh
                 viewer = page.locator("#main-frame").content_frame
                 article = viewer.locator("#reader").content_frame
                 expect(article.locator("body")).to_contain_text(articles[filename], use_inner_text=True)
+                expect(viewer.locator("body")).to_have_css("background-color", "rgb(30, 30, 30)")
+                expect(article.locator("body")).to_have_css("background-color", "rgb(30, 30, 30)")
+                expect(article.locator("body")).to_have_css("color", "rgb(244, 240, 230)")
                 viewer_frame = viewer.locator("html").element_handle().owner_frame()
                 heights = []
                 for width, height in ((1440, 900), (390, 844), (844, 390), (320, 700), (1440, 900)):

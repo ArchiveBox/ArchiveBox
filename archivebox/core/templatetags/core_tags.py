@@ -52,9 +52,8 @@ register = template.Library()
 register.filter(can_manage_sharing)
 
 
-@register.simple_tag(takes_context=True)
-def ui_theme(context):
-    """Set the scheme before first paint, including file views rendered without context processors."""
+def ui_color_scheme(context):
+    """Use the same preference in the application and generated viewer documents."""
     from archivebox.config.common import get_request_config
 
     request = context.get("request")
@@ -70,8 +69,15 @@ def ui_theme(context):
             # Let WebViews choose before first paint, even for the file browser
             # and embedded previews that don't mount the native navigation.
             if theme == "light" and "ArchiveBoxNative/" in request.headers.get("User-Agent", ""):
-                return format_html('data-theme="{}" style="color-scheme: light dark"', theme)
-    return format_html('data-theme="{}" style="color-scheme: {}"', theme, theme)
+                return "light dark"
+    return theme
+
+
+@register.simple_tag(takes_context=True)
+def ui_theme(context):
+    """Set the scheme before first paint, including file views rendered without context processors."""
+    scheme = ui_color_scheme(context)
+    return format_html('data-theme="{}" style="color-scheme: {}"', "dark" if scheme == "dark" else "light", scheme)
 
 
 @register.simple_tag(takes_context=True)
@@ -1531,17 +1537,30 @@ def _version_card_url(context, result, url: str) -> str:
     return urlunsplit(parts._replace(query=urlencode([*query, ("_abx_rev", revision)])))
 
 
+def _viewer_styles(context, plugin=None):
+    from django.template.loader import render_to_string
+
+    stylesheet = render_to_string("core/typography.html", context)
+    # Only the installed viewer owns this head. Never inject viewer styles
+    # into a replayed web page, raw download or the captured files on disk.
+    scheme = ui_color_scheme(context)
+    if scheme != "light":
+        stylesheet += render_to_string("core/viewer_theme.html", {"scheme": scheme, "plugin": plugin, "request": context.get("request")})
+    if plugin == "ytdlp":
+        stylesheet += render_to_string("core/ytdlp.html", {"request": context.get("request")})
+    return stylesheet
+
+
 def card_document(fragment, context):
     """Use the same isolated viewport for fragment cards in both transports."""
     if str(fragment).lstrip().lower().startswith("<!doctype html"):
         return str(fragment)
-    from django.template.loader import render_to_string
 
     return (
         '<!doctype html><html><head><meta charset="utf-8"><style>'
         "html,body{margin:0;width:100%;height:100%;overflow:hidden}"
         "body>iframe{display:block;width:100%;height:100%;border:0}"
-        f"</style>{CARD_OVERFLOW_STYLE}{render_to_string('core/typography.html', context)}</head><body>"
+        f"</style>{CARD_OVERFLOW_STYLE}{_viewer_styles(context)}</head><body>"
         f"{fragment}</body></html>"
     )
 
@@ -1712,6 +1731,11 @@ def render_plugin_full_document(snapshot, rel_path, result, *, output_url, snaps
         return ""
     context = context or {}
 
+    if plugin == "ytdlp":
+        # The installed player repeats this fallback in its heading and queue
+        # script. Clear only template literals, before any saved titles are read.
+        source = source.replace("In this archive", "")
+
     def record_urls():
         # Django resolves context callables only when a template reads them.
         # Most viewers need no admin links; querying every capture result and
@@ -1783,9 +1807,7 @@ def render_plugin_full_document(snapshot, rel_path, result, *, output_url, snaps
         )
     )
 
-    from django.template.loader import render_to_string
-
-    stylesheet = render_to_string("core/typography.html", context)
+    stylesheet = _viewer_styles(context, plugin)
     return add_replay_document_metadata(document.replace("</head>", stylesheet + "</head>", 1), snapshot.url)
 
 
@@ -2174,9 +2196,7 @@ def render_plugin_card_document(context, result) -> str:
             # Only return non-empty content (strip whitespace to check)
             if rendered.strip():
                 if rendered.lstrip().lower().startswith("<!doctype html"):
-                    from django.template.loader import render_to_string
-
-                    stylesheet = render_to_string("core/typography.html", context.flatten())
+                    stylesheet = _viewer_styles(context.flatten())
                     rendered = rendered.replace("</head>", CARD_OVERFLOW_STYLE + stylesheet + "</head>", 1)
                     rendered = add_replay_document_metadata(rendered, result.snapshot.url)
                 if context.get("STATIC_EXPORT") and context.get("STATIC_CARD_PATHS") is not None:

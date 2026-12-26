@@ -81,7 +81,7 @@ def test_full_viewers_render_saved_sibling_files(snapshot, live_server, browser_
 
     port = urlsplit(live_server.url).port
     machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}", "SERVER_SECURITY_MODE": mode}
+    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}", "SERVER_SECURITY_MODE": mode, "UI_THEME": "dark"}
     machine.save(update_fields=["config"])
     snapshot.permissions = "public"
     snapshot.save(update_fields=["permissions"])
@@ -171,10 +171,13 @@ def test_full_viewers_render_saved_sibling_files(snapshot, live_server, browser_
                     expect(page.locator("#gallery .tile:visible")).to_have_count(1)
                     expect(page.locator("#empty")).to_be_hidden()
             elif plugin == "seo":
+                expect(page.locator(".social")).to_have_css("background-color", "rgb(30, 30, 30)")
                 expect(page.locator(".link-copy")).to_contain_text("Saved social title" + caption)
                 expect(page.locator("metadata-marker")).to_have_count(0)
                 expect(page.locator(".site-icon")).to_have_js_property("naturalWidth", image_width)
             elif plugin == "git":
+                expect(page.locator("body")).to_have_css("background-color", "rgb(30, 30, 30)")
+                expect(page.frame_locator("#readme iframe").locator("body")).to_have_css("background-color", "rgb(30, 30, 30)")
                 listing = page.frame_locator("#repository-archive iframe")
                 expect(listing.locator("#entries")).to_contain_text("README.md")
                 listing.get_by_role("button", name="Icon grid").click()
@@ -184,10 +187,17 @@ def test_full_viewers_render_saved_sibling_files(snapshot, live_server, browser_
                 expect(page.locator("#description")).to_have_text("Saved repository description")
                 expect(page.locator("#readme iframe").content_frame.locator("body")).to_contain_text("Saved repository")
             else:
+                expect(page.locator(".queue")).to_have_css("background-color", "rgb(30, 30, 30)")
+                expect(page.locator("#title")).to_have_css("color", "rgb(244, 240, 230)")
                 expect(page.locator("#title")).to_have_text("Saved media title" + caption)
                 expect(page.locator("metadata-marker")).to_have_count(0)
                 expect(page.locator("#byline")).to_contain_text("Saved creator")
                 expect(page.locator("#count")).to_contain_text("1 item")
+                expect(page.locator(".queue")).to_be_hidden()
+                assert page.locator("main").evaluate(
+                    "el => el.firstElementChild.clientWidth === el.clientWidth - 2 * parseFloat(getComputedStyle(el).paddingLeft)",
+                )
+                expect(page.locator(".queue-head")).not_to_contain_text("In this archive")
             assert errors == [], (plugin, errors)
         browser.close()
 
@@ -219,7 +229,10 @@ def test_ytdlp_viewer_pairs_trimmed_media_with_metadata(snapshot, live_server, b
         audio.writeframes(b"\x00\x00" * 8000)
     if exact_media:
         (output_dir / "clip....wav").write_bytes((output_dir / "clip...wav").read_bytes())
-    (output_dir / "clip....info.json").write_text(json.dumps({"title": "Saved media title", "uploader": "Saved creator", "duration": 1}))
+    metadata = {"title": "Saved media title", "uploader": "Saved creator", "duration": 1, "asr": 8000, "acodec": "pcm_s16le"}
+    if exact_media:
+        metadata["playlist_title"] = "Saved playlist"
+    (output_dir / "clip....info.json").write_text(json.dumps(metadata))
     (output_dir / "clip...description").write_text("Saved media description")
     (output_dir / "clip...en.vtt").write_text("WEBVTT\n\n00:00.000 --> 00:01.000\nSaved subtitle\n")
     ArchiveResult.objects.create(
@@ -235,23 +248,70 @@ def test_ytdlp_viewer_pairs_trimmed_media_with_metadata(snapshot, live_server, b
             executable_path=str(browser_runtime["chrome_binary"]),
             args=["--host-resolver-rules=MAP *.archivebox.localhost 127.0.0.1"],
         )
-        page = browser.new_page()
+        page = browser.new_page(viewport={"width": 360, "height": 720})
         response = page.goto(f"{origin}/ytdlp/clip...wav?preview=1")
         assert response is not None
         assert response.status == 200
         expect(page.locator("#count")).to_have_text("2 items · 2 playable · 0:01" if exact_media else "1 item · 1 playable · 0:01")
+        expect(page.locator(".queue-head")).not_to_contain_text("In this archive")
+        expect(page.locator("#position")).to_contain_text("Now selected")
+        # An audio file without cover art needs room for its controls only.
+        assert page.locator("#stage").evaluate("stage => stage.clientHeight") < 120
         if exact_media:
+            expect(page.locator(".queue")).to_be_visible()
+            expect(page.locator("#playlist-name")).to_have_text("Saved playlist")
             expect(page.locator("#title")).to_have_text("clip...wav")
             expect(page.locator("#byline")).to_contain_text("Unknown creator")
             page.locator("#queue .item").filter(has_text="Saved media title").click()
         expect(page.locator("#title")).to_have_text("Saved media title")
         expect(page.locator("#byline")).to_contain_text("Saved creator")
+        # The header links need visible labels even at phone widths.
+        expect(page.locator("#files span")).to_be_visible()
+        expect(page.locator("#files")).to_have_text("All files")
+        expect(page.locator("#raw span")).to_be_visible()
+        expect(page.locator("#raw")).to_have_text("Raw file")
+        assert page.locator("#raw").get_attribute("href") == page.locator("#download").get_attribute("href")
+        expect(page.locator("#download")).to_have_text("")
+        expect(page.locator("#download svg")).to_be_visible()
+        expect(page.locator("#metadata summary")).to_have_text("[JSON]")
+        expect(page.locator("#json-link")).not_to_be_visible()
+        expect(page.locator("#details dt")).to_have_text(["File", "Audio"])
+        expect(page.locator("#details dd").last.locator("span")).to_have_text(["pcm_s16le", "8,000 Hz"])
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         if exact_media:
             expect(page.locator("#description")).to_have_text("No description saved.")
-        else:
-            expect(page.locator("#description")).to_have_text("Saved media description")
-            expect(page.locator("#language option")).to_have_text("en.vtt")
+            expect(page.locator("#description")).to_be_hidden()
+            # The transcript belongs to the selected track, not the whole playlist.
+            subtitles = page.locator(".card").filter(has=page.locator("#transcript"))
+            expect(subtitles).to_be_hidden()
+            page.locator("#queue .item").filter(has_text="clip...wav").click()
+            page.get_by_text("Transcript", exact=True).click()
             expect(page.locator("#transcript")).to_contain_text("Saved subtitle")
+            page.locator("#queue .item").filter(has_text="Saved media title").click()
+            expect(subtitles).to_be_hidden()
+        else:
+            expect(page.locator(".queue")).to_be_hidden()
+            expect(page.locator("#description")).to_have_text("Saved media description")
+            expect(page.locator("#description")).to_be_visible()
+            expect(page.locator("#language option")).to_have_text("en.vtt")
+            expect(page.locator("#transcript")).not_to_be_visible()
+            page.get_by_text("Transcript", exact=True).click()
+            expect(page.locator("#transcript")).to_be_visible()
+            expect(page.locator("#language")).not_to_be_visible()
+            expect(page.locator("#subtitle-download")).to_be_visible()
+            expect(page.locator("#transcript")).to_contain_text("Saved subtitle")
+        page.locator("#metadata summary").click()
+        expect(page.locator("#json")).to_contain_text("pcm_s16le")
+        expect(page.locator("#json")).to_be_visible()
+        expect(page.locator("#json-link")).to_be_visible()
+        # Long transcripts and metadata scroll beneath the mobile controls.
+        page.set_viewport_size({"width": 360, "height": 480})
+        page.evaluate("scrollTo(0, document.documentElement.scrollHeight)")
+        assert page.locator("audio").evaluate("el => el.getBoundingClientRect().bottom === innerHeight")
+        last_element = "#queue" if exact_media else "#metadata"
+        assert page.locator(last_element).evaluate(
+            "el => el.getBoundingClientRect().bottom <= document.querySelector('audio').getBoundingClientRect().top",
+        )
         page.locator("audio").evaluate("audio => audio.play()")
         page.wait_for_function("document.querySelector('audio').currentTime > 0")
         browser.close()

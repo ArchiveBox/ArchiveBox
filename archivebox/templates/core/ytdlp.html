@@ -1,0 +1,159 @@
+{% include "core/ytdlp.css.html" %}
+<script{% if request.archivebox_viewer_nonce %} nonce="{{ request.archivebox_viewer_nonce }}"{% endif %}>
+document.addEventListener("DOMContentLoaded", () => {
+  const byId = id => document.getElementById(id);
+  const stage = byId("stage");
+  if (!stage || !byId("details")) return;
+
+  const paths = {
+    files: "M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z M3 10h18",
+    download: "M12 3v12m-5-5 5 5 5-5M3.5 15v3a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-3",
+    language: "M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM2 12h20M12 2c-5.5 5.5-5.5 14.5 0 20 5.5-5.5 5.5-14.5 0-20Z",
+    raw: "M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Zm0 0v6h6M9 11l6 3-6 3Z",
+    source: "M14 4h6v6M20 4l-9 9M10 5H5a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h13a1 1 0 0 0 1-1v-5",
+    file: "M6 2h8l5 5v14H5V2h1m8 0v6h5M9 12h6m-6 4h4",
+    video: "M4 4h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM9 21h6M10 8l5 3-5 3Z",
+    audio: "M2 10v4m4-8v12m4-15v18m4-13v8m4-11v14m4-9v4",
+    captions: "M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Zm6 5H8a2 2 0 0 0-2 2v2a2 2 0 0 0 2 2h2m8-6h-2a2 2 0 0 0-2 2v2a2 2 0 0 0 2 2h2",
+    playlist: "M3 5h17M3 11h10M3 17h7m6-5 6 4-6 4Z",
+    previous: "M5 5v14M19 5 8 12l11 7Z", next: "M19 5v14M5 5l11 7-11 7Z",
+    play: "M7 4 20 12 7 20Z",
+    chevron: "m6 9 6 6 6-6",
+  };
+  function icon(name) {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    const path = document.createElementNS(svg.namespaceURI, "path");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("class", "icon");
+    svg.setAttribute("aria-hidden", "true");
+    path.setAttribute("d", paths[name]);
+    svg.append(path);
+    return svg;
+  }
+  // Keep the plugin's links and event handlers. It updates their targets
+  // whenever the user switches tracks, including partial downloads.
+  function action(id, glyph, label, title) {
+    const link = byId(id);
+    link.title = title || link.title;
+    link.setAttribute("aria-label", link.title);
+    link.replaceChildren(icon(glyph));
+    if (label) {
+      const text = document.createElement("span");
+      text.textContent = label;
+      link.append(text);
+    }
+  }
+  const brand = document.querySelector("header .brand");
+  brand.replaceChildren(icon("play"), "yt-dlp");
+  action("files", "files", "All files");
+  action("header-download", "download");
+  action("raw", "raw", "Raw file", "Open raw file");
+  action("download", "download", "", "Download media");
+  action("source", "source", "Original", "Original page");
+  action("json-link", "download", "", "Download JSON metadata");
+  action("subtitle-download", "download", "", "Download subtitles");
+  action("previous", "previous");
+  action("next", "next");
+
+  const summary = byId("metadata").querySelector("summary");
+  summary.title = summary.textContent;
+  summary.setAttribute("aria-label", summary.title);
+  summary.textContent = "[JSON]";
+  summary.after(byId("json-link"));
+  const facts = byId("facts");
+  const eyebrow = byId("eyebrow");
+  const description = byId("description");
+  const heading = document.createElement("div");
+  heading.className = "media-title";
+  byId("title").before(heading);
+  heading.append(byId("title"), eyebrow);
+  // A separate description file may arrive after the metadata. Give the
+  // description space only when there is something to read.
+  function updateDescription() {
+    description.hidden = description.textContent === "No description saved.";
+  }
+  new MutationObserver(updateDescription).observe(description, {childList: true});
+  const transcript = byId("transcript");
+  const subtitles = transcript.closest(".card");
+  const panel = subtitles.querySelector(".panel-head");
+  const disclosure = document.createElement("details");
+  const toggle = document.createElement("summary");
+  toggle.append(icon("captions"), "Transcript", icon("chevron"));
+  disclosure.append(toggle);
+  panel.querySelector("h2").remove();
+  // The native chooser selects both the displayed captions and the file
+  // offered for download. Only expose it when a choice actually exists.
+  const tracks = document.createElement("label");
+  tracks.className = "subtitle-tracks";
+  tracks.title = "Choose subtitle track";
+  tracks.append(icon("language"), byId("language"));
+  panel.append(tracks, byId("subtitle-download"));
+  subtitles.prepend(disclosure);
+  disclosure.append(panel, transcript);
+
+  // A track can arrive asynchronously. Group the actual fields supplied by
+  // the extractor, leaving unknown fields and the original JSON intact.
+  const specs = byId("details");
+  const groups = [
+    ["File", "file", ["File", "Language"]],
+    ["Video", "video", ["Quality", "Frame rate", "Video codec"]],
+    ["Audio", "audio", ["Audio codec", "Audio bitrate", "Sample rate"]],
+  ];
+  function groupFields() {
+    const fields = new Map(Array.from(specs.children, field => [field.querySelector("dt").textContent, field]));
+    const rows = [];
+    // Keep the duration with the saved file. Views and publication dates
+    // stay with the description, regardless of which fields are available.
+    const duration = Array.from(facts.children).find(item => /^\d+:\d{2}(:\d{2})?$/.test(item.textContent));
+    for (const [label, glyph, names] of groups) {
+      const row = document.createElement("div");
+      const term = document.createElement("dt");
+      const values = document.createElement("dd");
+      term.append(icon(glyph), label);
+      for (const name of names) {
+        if (!fields.has(name)) continue;
+        const text = fields.get(name).querySelector("dd").textContent;
+        const parts = name === "File" && !fields.has("Language") ? text.split(" · ") : [text];
+        for (const part of parts) {
+          const value = document.createElement("span");
+          value.title = name;
+          value.textContent = part;
+          values.append(value);
+        }
+        fields.delete(name);
+      }
+      if (label === "File" && duration && values.childElementCount) {
+        duration.title = "Duration";
+        values.append(duration);
+      }
+      if (values.childElementCount) {
+        row.append(term, values);
+        rows.push(row);
+      }
+    }
+    specs.replaceChildren(...rows, ...fields.values());
+  }
+
+  // The player replaces the media element on every selection. That change
+  // also marks the end of its synchronous update of the capture fields.
+  function selected() {
+    groupFields();
+    updateDescription();
+    // Generic audio/video labels already appear beside their specs. Keep
+    // the platform name when an extractor supplied one.
+    eyebrow.hidden = ["Audio", "Video"].includes(eyebrow.textContent) &&
+      Array.from(specs.querySelectorAll("dt")).some(term => term.textContent === eyebrow.textContent);
+    if (!byId("count").querySelector("svg")) byId("count").prepend(icon("playlist"));
+    const placeholder = stage.querySelector(".placeholder");
+    if (placeholder) placeholder.replaceChildren(icon("audio"));
+    for (const thumb of document.querySelectorAll("span.thumb:not(:has(svg))")) {
+      thumb.replaceChildren(icon(thumb.textContent === "♫" ? "audio" : "play"));
+    }
+    // The plugin hides its select only when this track has no saved subtitles.
+    subtitles.hidden = byId("language").hidden;
+    if (subtitles.hidden) disclosure.open = false;
+  }
+  new MutationObserver(selected).observe(stage, {childList: true});
+  selected();
+});
+</script>

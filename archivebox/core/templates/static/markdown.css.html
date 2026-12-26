@@ -1,0 +1,12 @@
+/* The sandboxed Markdown frame follows its embedding viewer. A standalone
+   document supplies ArchiveBox's selected color scheme on the root element. */
+:root { color-scheme: light dark; }
+:root, :root body { background: light-dark(white, #1e1e1e); color: light-dark(#1f2328, #f4f0e6); }
+a { color: light-dark(#245dc1, #9fc6ee); }
+pre, code, kbd { background: light-dark(#f6f8fa, #181818); border-radius: 4px; }
+pre { padding: 12px; overflow: auto; }
+blockquote { color: light-dark(#596a80, #bcb8b0); border-inline-start: 3px solid light-dark(#dce2e9, #76213e); margin-inline: 0; padding-inline-start: 1em; }
+table { border-collapse: collapse; }
+td, th { border: 1px solid light-dark(#dce2e9, #424242); padding: 5px 10px; }
+th { background: light-dark(#f6f8fa, #2a2a2a); }
+hr { border: 0; border-top: 1px solid light-dark(#dce2e9, #424242); }

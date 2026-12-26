@@ -453,7 +453,8 @@ def test_git_repository_fits_listing_and_readme(snapshot, live_server, browser_r
 
 
 @pytest.mark.django_db(transaction=True)
-def test_document_modes_share_urls_and_keep_text_plain(snapshot, live_server, browser_runtime):
+@pytest.mark.parametrize("theme", ["light", "dark"])
+def test_document_modes_share_urls_and_keep_text_plain(snapshot, live_server, browser_runtime, theme):
     import re
     from pathlib import Path
 
@@ -462,7 +463,7 @@ def test_document_modes_share_urls_and_keep_text_plain(snapshot, live_server, br
 
     port = urlsplit(live_server.url).port
     machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
+    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}", "UI_THEME": theme}
     machine.save(update_fields=["config"])
     snapshot.permissions = "public"
     snapshot.save(update_fields=["permissions"])
@@ -486,7 +487,7 @@ def test_document_modes_share_urls_and_keep_text_plain(snapshot, live_server, br
             executable_path=str(browser_runtime["chrome_binary"]),
             args=[*browser_runtime["chrome_args"], f"--host-resolver-rules=MAP {host} 127.0.0.1"],
         )
-        page = browser.new_page()
+        page = browser.new_page(color_scheme="light" if theme == "dark" else "dark")
         page.set_default_timeout(5000)
         for kind in ("file", "directory", "zip"):
             for name, text in files.items():
@@ -504,8 +505,8 @@ def test_document_modes_share_urls_and_keep_text_plain(snapshot, live_server, br
                 if name.endswith(".TXT"):
                     expect(preview).to_have_count(0)
                     expect(source.locator("span")).to_have_count(0)
-                    expect(source).to_have_css("color", "rgb(0, 0, 0)")
-                    expect(source).to_have_css("background-color", "rgb(255, 255, 255)")
+                    expect(source).to_have_css("color", "rgb(0, 0, 0)" if theme == "light" else "rgb(244, 240, 230)")
+                    expect(source).to_have_css("background-color", "rgb(255, 255, 255)" if theme == "light" else "rgb(30, 30, 30)")
                     continue
                 expect(source.locator("span").first).to_be_visible()
                 preview.click()
@@ -513,6 +514,10 @@ def test_document_modes_share_urls_and_keep_text_plain(snapshot, live_server, br
                 expect(rendered.locator("h1")).to_have_text("ArchiveBox")
                 if name.endswith(".md"):
                     expect(rendered.locator("strong")).to_have_text("saved")
+                    expect(rendered.locator("body")).to_have_css(
+                        "background-color",
+                        "rgb(255, 255, 255)" if theme == "light" else "rgb(30, 30, 30)",
+                    )
                     if kind == "zip":
                         picture = rendered.get_by_role("img", name="Card")
                         expect(picture).to_have_attribute("src", re.compile("^data:image/png"))

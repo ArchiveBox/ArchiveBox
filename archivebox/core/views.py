@@ -1241,7 +1241,7 @@ def _plugin_card_document_response(request: HttpRequest, snapshot: Snapshot, res
         fragment = card["thumbnail"]()
     else:
         fragment = _archive_result_card(request, snapshot, result_pk)
-    card_html = card_document(fragment, {})
+    card_html = card_document(fragment, {"request": request})
     if request.GET.get("_abx_thumbnail") == "1":
         # A painted card must cover the parent thumbnail's fallback letter.
         # Empty cards (such as a missing favicon after its onerror) stay transparent.

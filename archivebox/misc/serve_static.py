@@ -984,7 +984,10 @@ def _render_text_preview_document(
     saved_images=None,
     original_url="",
     replay_html: str | None = None,
+    request=None,
 ) -> str:
+    from archivebox.core.templatetags.core_tags import ui_theme
+
     escaped_title = html.escape(title)
     escaped_text = html.escape(text)
     suffix = Path(title).suffix.lower()
@@ -1008,30 +1011,26 @@ def _render_text_preview_document(
     if passive_preview and controls:
         # One-domain replay blocks viewer JS as well as captured scripts.
         # Use normal links and keep the existing replay CSP on both documents.
-        rendered = replay_html or (_render_markdown_document(text) if suffix in {".md", ".markdown"} else text)
+        rendered = replay_html or (_render_markdown_document(text, request=request) if suffix in {".md", ".markdown"} else text)
         body = f'<iframe class="document-preview" sandbox="" title="{escaped_title}" srcdoc="{html.escape(rendered)}"></iframe>'
     return f"""<!doctype html>
-<html lang="en" class="{"plain" if plain else ""}">
+<html lang="en" class="{"plain" if plain else ""}" {ui_theme({"request": request})}>
 <head>
 {loader.render_to_string("core/typography.html")}
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>{escaped_title}</title>
     <style>
-        :root {{
-            color-scheme: dark;
-        }}
         html, body {{
             margin: 0;
             padding: 0;
-            background: #111;
-            color: #f3f3f3;
+            background: var(--paper);
+            color: var(--ink);
             font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
         }}
         html.plain, .plain body, .plain .archivebox-text-preview, .plain .archivebox-text-preview-header {{
-            color-scheme: light;
-            background: white;
-            color: black;
+            background: var(--paper);
+            color: light-dark(black, var(--ink));
         }}
         .archivebox-text-preview-header {{
             display: flex;
@@ -1045,9 +1044,9 @@ def _render_text_preview_document(
             font-family: var(--font-family-primary);
             font-size: 12px;
             line-height: 1.4;
-            color: #bbb;
-            background: rgba(17, 17, 17, 0.96);
-            border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+            color: var(--muted);
+            background: var(--base);
+            border-bottom: 1px solid var(--line);
             backdrop-filter: blur(8px);
         }}
         .archivebox-text-preview {{
@@ -1070,25 +1069,24 @@ def _render_text_preview_document(
 </html>"""
 
 
-def _render_image_preview_document(image_url: str, title: str) -> str:
+def _render_image_preview_document(image_url: str, title: str, *, request=None) -> str:
+    from archivebox.core.templatetags.core_tags import ui_theme
+
     escaped_title = html.escape(title)
     escaped_url = html.escape(image_url, quote=True)
     return f"""<!doctype html>
-<html lang="en">
+<html lang="en" {ui_theme({"request": request})}>
 <head>
 {loader.render_to_string("core/typography.html")}
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>{escaped_title}</title>
     <style>
-        :root {{
-            color-scheme: dark;
-        }}
         html, body {{
             margin: 0;
             padding: 0;
             width: 100%;
-            background: #fff;
+            background: var(--paper);
         }}
         body {{
             overflow: visible;
@@ -1343,17 +1341,22 @@ def _set_transformed_response_headers(
         response.headers["Content-Encoding"] = encoding
 
 
-def _render_markdown_document(markdown_text: str) -> str:
+def _render_markdown_document(markdown_text: str, *, request=None) -> str:
+    from archivebox.core.templatetags.core_tags import ui_theme
+
     # Saved repository READMEs need the same table/code rendering in every install;
     # an optional dependency silently degraded them to a partial handwritten parser.
     body = markdown(markdown_text, extensions=["extra", "toc", "sane_lists"], output_format="html")
+    theme = ui_theme({"request": request})
     wrapped = (
-        '<!doctype html><html><head><meta charset="utf-8">'
+        f'<!doctype html><html {theme}><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
         "<style>body{max-width:900px;margin:24px auto;padding:0 16px;"
         "font-family:var(--font-family-primary);"
-        "line-height:1.55;} img{max-width:100%;} pre{background:#f6f6f6;padding:12px;overflow:auto;}"
-        ".toc ul{list-style:none;padding-left:0;} .toc li{margin:4px 0;}</style>"
+        "line-height:1.55;} img{max-width:100%;}"
+        ".toc ul{list-style:none;padding-left:0;} .toc li{margin:4px 0;}"
+        + loader.render_to_string("static/markdown.css.html")
+        + "</style>"
         + loader.render_to_string("core/typography.html")
         + "</head><body>"
         + f"{body}"
@@ -1939,7 +1942,7 @@ def _serve_static_response(
             raw_image_url = request.path
             if preview_query:
                 raw_image_url = f"{raw_image_url}?{urlencode(list(preview_query.lists()), doseq=True)}"
-            wrapped = _render_image_preview_document(raw_image_url, display_path.name)
+            wrapped = _render_image_preview_document(raw_image_url, display_path.name, request=request)
             response = HttpResponse(wrapped, content_type="text/html; charset=utf-8")
             _set_transformed_response_headers(response, fullpath, statobj, encoding, cache_policy)
             return _apply_archive_replay_headers(
@@ -2017,7 +2020,7 @@ def _serve_static_response(
             # Run the same replay hooks as direct HTML and Markdown views.
             # Keep the original bytes for Source and only send a second copy
             # when a plugin actually resolved resources in the rendered page.
-            rendered = _render_markdown_document(decoded) if suffix in {".md", ".markdown"} else decoded
+            rendered = _render_markdown_document(decoded, request=request) if suffix in {".md", ".markdown"} else decoded
             rewritten, count = _rewrite_replay_document_for_request(request, rendered, document_root, rel_path)
             if count:
                 replay_html = rewritten
@@ -2039,6 +2042,7 @@ def _serve_static_response(
             saved_images=saved_images,
             original_url=original_url,
             replay_html=replay_html,
+            request=request,
             passive_preview=is_archive_replay and config.SHOULD_NEUTER_RISKY_REPLAY and request.GET.get("view") == "preview",
         )
         response = HttpResponse(wrapped, content_type="text/html; charset=utf-8")
@@ -2161,7 +2165,7 @@ def _serve_static_response(
                     rewritten_count += link_count
                 markdown_candidate = _extract_markdown_candidate(decoded)
                 if content_type.startswith("text/markdown") or _looks_like_markdown(markdown_candidate):
-                    wrapped = _render_markdown_document(markdown_candidate)
+                    wrapped = _render_markdown_document(markdown_candidate, request=request)
                     wrapped, _rewrite_count = _rewrite_replay_document_for_request(request, wrapped, document_root, rel_path)
                     wrapped = _apply_transformed_html_preview_style(wrapped)
                     response = HttpResponse(wrapped, content_type="text/html; charset=utf-8")

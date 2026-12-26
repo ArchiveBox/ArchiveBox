@@ -1,0 +1,93 @@
+{# Installed viewers are separate documents. Reuse the file browser colors even when the plugin declares a light-only scheme. #}
+<style>
+  :root { color-scheme: {{ scheme }}; }
+  {% if scheme == "light dark" %}@media (prefers-color-scheme: dark) { {% endif %}
+  :root {
+    --bg: var(--base);
+    --panel: var(--paper);
+    --text: var(--ink);
+    --accent: var(--blue);
+    --tint: var(--selected);
+    --soft: var(--hint);
+    --request: var(--blue);
+    --response: #99dbad;
+  }
+  {% if not plugin %}
+  /* Empty thumbnail frames must leave the fallback letter visible. */
+  body:has(> :not(style,script,link,meta,noscript,[hidden])) { background: var(--paper); color: var(--ink); }
+  body > svg text { fill: var(--ink); }
+  body > header, body > header h1, li { color: var(--ink); border-color: var(--line); }
+  #count, .size, #summary, #more { color: var(--muted); }
+  #readme-excerpt a, a { color: var(--blue); }
+  .topic, .status, body .ytdlp-file-badge { background: var(--hint); color: var(--ink); border-color: var(--line); }
+  .status.success { color: #99dbad; }
+  .status.failed { color: #ff9996; }
+  .liteparse-thumbnail, .liteparse-thumbnail > *, .liteparse-thumbnail > * > * {
+    background-color: var(--paper) !important; color: var(--ink) !important; border-color: var(--line) !important;
+  }
+  {% else %}
+  /* Some viewers set their own accent on body, others set it on :root. */
+  body { --accent: var(--blue); --bg: var(--base); }
+  html, body, main, .files, #sheet { background: var(--paper); color: var(--ink); }
+  header, main article, li, th, td, .day, .weekday, .attachment { border-color: var(--line); }
+  small, time, .size, #notice, .outside, main h1 span { color: var(--muted); }
+  pre, main code, .note, .frontmatter, .navigation-flow, .final, .session, .outside,
+  .proof-tree summary:hover, tbody tr:nth-child(even) { background: var(--base); color: var(--ink); }
+  body > header, .readme-head, .panel-head, .browser-caption, .route, .story-text,
+  .metadata pre, .rich pre, .image, #preview { background: var(--base); color: var(--ink); }
+  header nav a, .button, button, select, .chooser select, input, .format, .panel,
+  .social, .metadata, .thread-links a, .row, .node, .reader, .readme iframe, .tree iframe {
+    background-color: var(--paper);
+    border-color: var(--line);
+    color: var(--ink);
+  }
+  a, header a, .rich a, .attachment, .profiles a { color: var(--blue); }
+  .flow-block, .submission-records > li > details > ul > li, .info-card, .outline-row, .frame,
+  .endpoint-badge, .verifier-badge, .role, .event, .pill, .author, a.action, main article > div,
+  button[aria-pressed=true], button[aria-current=true] {
+    background: var(--hint); border-color: var(--line); color: var(--ink);
+  }
+  .badge, .topic, .tag, .avatar, .stat, .description-card, th, .link-preview > img,
+  header nav a:hover, .button:hover, button:hover, .action:hover, .format:hover,
+  .thread-links a:hover, .link-preview:hover { background: var(--hint); color: var(--ink); }
+  .topic, .avatar { color: var(--blue); }
+  .metadata > summary, .link-copy p, .stat .icon, .rich blockquote { color: var(--muted); }
+  .status-good, .step-status.good { color: #99dbad; }
+  .status.good, .status.verified, .node a .added { background: #203b2a; color: #99dbad; }
+  .status.bad, .status.failed, .node.error, .node a .removed { background: var(--selected); color: #ff9996; }
+  .step-status.bad, #errors { color: #ff9996; }
+  .item[aria-current=true], .cue.active, .format[aria-pressed=true] { background: var(--selected); color: var(--ink); }
+  {% if plugin == "ytdlp" or plugin == "video" or plugin == "audio" %}
+  body { background: var(--base); }
+  .queue, .card, header { background: var(--paper); }
+  .card.description-card { background: var(--hint); }
+  .stage.audio { background: linear-gradient(145deg, var(--selected), var(--paper) 75%); }
+  {% endif %}
+  {% endif %}
+  {% if scheme == "light dark" %}}{% endif %}
+</style>
+{% if plugin == "readability" or plugin == "defuddle" or plugin == "mercury" %}
+<script{% if request.archivebox_viewer_nonce %} nonce="{{ request.archivebox_viewer_nonce }}"{% endif %}>
+  // The reader lays out an isolated article after each navigation. Its saved
+  // styles can specify a light page and inline colors independently of the toolbar.
+  document.addEventListener("load", event => {
+    if (event.target.id !== "reader") return;
+    const article = event.target.contentDocument;
+    if (!article?.head) return;
+    const style = article.createElement("style");
+    style.textContent = `
+      {% if scheme == "light dark" %}@media (prefers-color-scheme: dark) { {% endif %}
+      html, body { color-scheme: dark; background: #1e1e1e !important; color: #f4f0e6 !important; }
+      body :where(main, article, section, header, footer, aside, div, p, span, h1, h2, h3, h4, h5, h6,
+                  strong, em, small, font, ul, ol, li, blockquote, table, tr, td, th, a) {
+        color: inherit !important; background-color: transparent !important; border-color: #424242 !important;
+      }
+      body a[href] { color: #9fc6ee !important; }
+      body :is(code, pre, kbd, th) { background-color: #181818 !important; color: #f4f0e6 !important; }
+      body :is(figcaption, blockquote) { color: #bcb8b0 !important; }
+      {% if scheme == "light dark" %}}{% endif %}
+    `;
+    article.head.append(style);
+  }, true);
+</script>
+{% endif %}

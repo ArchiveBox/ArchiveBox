@@ -6,12 +6,12 @@
   pre .syntax-value { color: light-dark(#7541ac, #ceb1ff); }
   pre .syntax-keyword { color: light-dark(#b3254d, #ff91a2); }
   pre .syntax-symbol { color: light-dark(#596f89, #acbfd6); }
-  :is(.archivebox-text-preview, .thumbnail-text-pre) .syntax-comment { color: #a1aab8; }
-  :is(.archivebox-text-preview, .thumbnail-text-pre) .syntax-string { color: #99dbad; }
-  :is(.archivebox-text-preview, .thumbnail-text-pre) .syntax-key { color: #8ac4ff; }
-  :is(.archivebox-text-preview, .thumbnail-text-pre) .syntax-value { color: #ceb1ff; }
-  :is(.archivebox-text-preview, .thumbnail-text-pre) .syntax-keyword { color: #ff91a2; }
-  :is(.archivebox-text-preview, .thumbnail-text-pre) .syntax-symbol { color: #acbfd6; }
+  .thumbnail-text-pre .syntax-comment { color: #a1aab8; }
+  .thumbnail-text-pre .syntax-string { color: #99dbad; }
+  .thumbnail-text-pre .syntax-key { color: #8ac4ff; }
+  .thumbnail-text-pre .syntax-value { color: #ceb1ff; }
+  .thumbnail-text-pre .syntax-keyword { color: #ff91a2; }
+  .thumbnail-text-pre .syntax-symbol { color: #acbfd6; }
 </style>
 <script{% if request.archivebox_viewer_nonce %} nonce="{{ request.archivebox_viewer_nonce }}"{% endif %} id="archivebox-highlight">
   function highlightCode(pre) {
