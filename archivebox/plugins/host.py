@@ -140,13 +140,7 @@ class ArchiveBoxHost:
         from archivebox.api.auth import authenticated_user_from_request
         from archivebox.config.common import get_config
         from archivebox.core.models import Snapshot
-        from archivebox.core.permissions import (
-            PERMISSIONS_PUBLIC,
-            PERMISSIONS_UNLISTED,
-            can_view_snapshot,
-            is_admin_user,
-            normalize_permissions,
-        )
+        from archivebox.core.permissions import can_view_crawl, can_view_snapshot
         from archivebox.crawls.models import Crawl
         from archivebox.misc.util import filter_queryset_by_uuid_substring
 
@@ -179,15 +173,11 @@ class ArchiveBoxHost:
                 crawl = filter_queryset_by_uuid_substring(Crawl.objects.all(), crawl_id).get()
             except Crawl.DoesNotExist:
                 raise HttpError(404, "Crawl not found")
-            user = authenticated_user_from_request(request)
-            if not is_admin_user(request):
-                permissions = normalize_permissions(crawl.permissions)
-                is_owner = bool(user and crawl.created_by_id == user.pk)
-                # UUIDv7 prefixes are guessable timestamps, not unlisted links.
-                ref, full_id = crawl_id.replace("-", "").lower(), str(crawl.id).replace("-", "")
-                by_prefix = ref != full_id and full_id.startswith(ref)
-                if not is_owner and not (permissions == PERMISSIONS_PUBLIC or (permissions == PERMISSIONS_UNLISTED and not by_prefix)):
-                    raise HttpError(404, "Crawl not found")
+            authenticated_user_from_request(request)
+            # Only a complete crawl reference is an unlisted link.
+            direct = crawl_id.replace("-", "").lower() == str(crawl.pk).replace("-", "")
+            if not can_view_crawl(request, crawl, direct=direct):
+                raise HttpError(404, "Crawl not found")
             directories = crawl.output_dir_candidates
             config = get_config(crawl=crawl, resolve_plugins=False)
             context = {"id": str(crawl.id)}

@@ -857,7 +857,7 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
         sections.append(("Config", {"fields": ("config",), "classes": ("wide", "collapse")}))
         if obj:
             sections.append(("Output directory", {"fields": ("output_dir",), "classes": ("wide", "collapse")}))
-        return tuple(sections)
+        return self.config_fieldsets(request, tuple(sections))
 
     def get_admin_toolbar_actions(self, request, obj):
         if not obj or not self.has_change_permission(request, obj):

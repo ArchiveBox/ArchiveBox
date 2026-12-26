@@ -283,9 +283,11 @@ document.addEventListener('DOMContentLoaded', function () {
 {% endblock %}
 
 {% block after_fieldset %}
+    {% if adminform.form.config %}
     {% if not add and 'persona-card-primary' in fieldset.classes or add and 'persona-card-import' in fieldset.classes %}
         <div id="plugin-config" class="persona-plugin-config">
             {% plugin_settings_grid adminform.form %}
         </div>
+    {% endif %}
     {% endif %}
 {% endblock %}

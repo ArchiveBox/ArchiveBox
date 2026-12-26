@@ -163,7 +163,13 @@ class PersonaAdmin(ScopedAdminMixin, ConfigEditorMixin, BaseModelAdmin):
         )
 
     def get_fieldsets(self, request, obj=None) -> "_FieldsetSpec":
-        return cast("_FieldsetSpec", self.change_fieldsets if obj else self.add_fieldsets)
+        sections = self.config_fieldsets(request, self.change_fieldsets if obj else self.add_fieldsets)
+        if not cast(User, request.user).is_superuser:
+            sections = tuple(
+                (title, {**options, "fields": ("import_artifact_status",)}) if "persona_paths" in options["fields"] else (title, options)
+                for title, options in sections
+            )
+        return cast("_FieldsetSpec", sections)
 
     def get_admin_toolbar_actions(self, request, obj):
         actions = super().get_admin_toolbar_actions(request, obj)
@@ -210,7 +216,8 @@ class PersonaAdmin(ScopedAdminMixin, ConfigEditorMixin, BaseModelAdmin):
         if persona is None:
             raise Http404
         inspecting = request.POST.get("action") == "inspect-domains"
-        if not (self.has_view_or_change_permission(request, persona) if inspecting else self.has_change_permission(request, persona)):
+        # Even inspection refreshes a local copy of the complete profile.
+        if not self.has_change_permission(request, persona):
             raise PermissionDenied
         form = PersonaStateForm(request.POST)
         if form.is_valid():

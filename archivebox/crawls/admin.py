@@ -556,9 +556,13 @@ class CrawlAdminForm(PluginConfigFormMixin, forms.ModelForm):
             folder = cast(forms.ModelChoiceField, self.fields["folder"])
             folder.queryset = cast(FolderQuerySet, Folder.objects.all()).destinations()
             folder.empty_label = "No folder"
-        config = dict(self.instance.config or {}) if self.instance and self.instance.pk else {}
         if self.instance and self.instance.pk:
             self.initial["tags_editor"] = self.instance.tags_str
+        if "config" not in self.fields:
+            # Declared form fields survive ModelAdmin fieldset exclusions.
+            self.fields.pop("url_filters", None)
+            return
+        config = dict(self.instance.config or {}) if self.instance and self.instance.pk else {}
         effective_only_new = self.effective_only_new(self.instance if self.instance and self.instance.pk else None)
         derived_filter_toggles = self.derive_filter_toggles(
             self.instance.urls if self.instance and self.instance.pk else "",
@@ -715,7 +719,7 @@ class CrawlAdminForm(PluginConfigFormMixin, forms.ModelForm):
         instance.tags_str = self.cleaned_data.get("tags_editor", "")
         if visibility := self.cleaned_data.get("permissions_config"):
             instance.config = {**(instance.config or {}), "PERMISSIONS": visibility}
-        if f"{self.add_prefix('url_filters')}_allowlist" in self.data or f"{self.add_prefix('url_filters')}_denylist" in self.data:
+        if "url_filters" in self.fields and any(self.add_prefix(f"url_filters_{key}") in self.data for key in ("allowlist", "denylist")):
             url_filters = self.cleaned_data.get("url_filters") or {}
             # Frozen defaults can match today's inherited values. Only release
             # them back to inheritance when the user changes the filter.
@@ -912,6 +916,7 @@ class CrawlAdmin(PermissionsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
     def get_fieldsets(self, request, obj=None) -> "_FieldsetSpec":
         fieldsets = self.fieldsets if obj else self.add_fieldsets
         assert fieldsets is not None
+        fieldsets = self.config_fieldsets(request, fieldsets)
         if not self._defer_urls_editor(request, obj):
             return fieldsets
         link = "edit_urls_link" if self.has_change_permission(request, obj) else "view_urls_link"

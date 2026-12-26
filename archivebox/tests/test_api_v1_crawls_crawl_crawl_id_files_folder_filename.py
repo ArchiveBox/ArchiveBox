@@ -123,6 +123,10 @@ def test_crawl_file_rejects_paths_outside_crawl_dir(client, api_admin_user, api_
 def test_crawl_files_and_plugin_previews_share_access_rules(client, django_user_model, api_headers, permissions, path):
     owner = django_user_model.objects.create_user(username="capture-owner")
     stranger = django_user_model.objects.create_user(username="capture-stranger")
+    staff = django_user_model.objects.create_user(username="capture-staff", is_staff=True)
+    from archivebox.tests.test_member_permissions import grant
+
+    grant(staff, "crawls.view_crawl")
     crawl = Crawl.objects.create(urls="https://example.com/shared-access", created_by=owner, config={"PERMISSIONS": permissions})
     assert crawl.permissions == permissions
     output = crawl.output_dir / path
@@ -131,7 +135,7 @@ def test_crawl_files_and_plugin_previews_share_access_rules(client, django_user_
     url = f"/api/v1/crawls/crawl/{crawl.pk}/files/{path}"
     prefix_url = url.replace(str(crawl.pk), crawl.pk.hex[:8])
 
-    for user in (None, stranger, owner):
+    for user in (None, stranger, owner, staff):
         if user is None:
             client.logout()
         else:
@@ -146,6 +150,17 @@ def test_crawl_files_and_plugin_previews_share_access_rules(client, django_user_
         assert response.status_code == (200 if prefix_allowed else 404)
         if prefix_allowed:
             assert b"".join(response.streaming_content) == b"saved capture"
+    if permissions == "private":
+        from archivebox.core.models import Folder
+
+        folder = Folder.objects.create(name="Shared reading", created_by=owner, permissions="private")
+        Crawl.objects.filter(pk=crawl.pk).update(folder=folder)
+        folder.shared_with.add(staff)
+        shared = client.get(url)
+        assert shared.status_code == 200
+        assert b"".join(shared.streaming_content) == b"saved capture"
+        folder.shared_with.remove(staff)
+        assert client.get(url).status_code == 404
     client.logout()
     for request_url in (url, prefix_url):
         response = client.get(request_url, **api_headers)

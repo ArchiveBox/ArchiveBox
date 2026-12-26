@@ -280,7 +280,7 @@ def test_plugin_detail_view_renders_shipped_plugin_config_in_dedicated_sections(
     assert config_section["fields"] == {}
     assert "<pre style=" in config_section["description"]
     assert "WGET_ENABLED" in config_section["description"]
-    assert '<span style="color: #0550ae;">"properties"</span>' in config_section["description"]
+    assert '<span style="color: light-dark(#0550ae, var(--blue));">"properties"</span>' in config_section["description"]
 
     assert properties_section["name"] == "Config Properties"
     assert properties_section["fields"] == {}

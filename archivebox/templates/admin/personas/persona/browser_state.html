@@ -1,4 +1,4 @@
-<section id="persona-browser-state" class="persona-browser-state" data-state-url="{{ state_url }}" data-state-profile="{% if state.profile.exists %}true{% else %}false{% endif %}" data-state-editable="{% if can_change %}true{% else %}false{% endif %}">
+<section id="persona-browser-state" class="persona-browser-state" data-state-url="{{ state_url }}" data-state-profile="{% if can_change and state.profile.exists %}true{% else %}false{% endif %}" data-state-editable="{% if can_change %}true{% else %}false{% endif %}">
     <header class="persona-state-heading">
         <strong><span data-state-total>{{ state.site_count }}</span> <span data-state-sites>site{{ state.site_count|pluralize }}</span></strong>
         {% if can_change %}<button type="button" data-state-add aria-label="Add browser state" aria-expanded="false" title="Add cookies or browser storage">+</button>{% endif %}
@@ -9,13 +9,13 @@
         <textarea data-state-payload rows="4" aria-label="Paste browser state" placeholder="Paste cookies.txt, auth.json, or Playwright storage state" autocomplete="off" spellcheck="false"></textarea>
         <div class="persona-state-actions"><input type="file" data-state-file accept=".txt,.json,text/plain,application/json" aria-label="Upload browser state"><button type="button" data-state-action="merge">Apply browser state</button></div>
     </details>
-    {% endif %}
     <div class="persona-profile-metadata">
         <div class="persona-profile-path"><span>Chrome profile</span><code>{{ state.profile.path }}</code></div>
         <div><span>Size</span><strong data-profile-size>{{ state.profile.size|filesizeformat }}</strong></div>
         <div><span>LastVersion</span><strong data-profile-version>{{ state.profile.version }}</strong></div>
         <div><span>Updated</span><strong data-profile-updated>{% if state.profile.updated %}{{ state.profile.updated|timesince }} ago{% else %}—{% endif %}</strong></div>
     </div>
+    {% endif %}
     <div class="persona-state-domains" data-state-domains>
     {% for row in state.domains %}
         <div class="persona-state-domain" data-state-domain="{{ row.domain }}">
@@ -28,6 +28,6 @@
     <p class="persona-state-empty" data-state-empty {% if state.domains %}hidden{% endif %}>No saved sites</p>
     <div class="persona-state-message" data-state-status role="status" aria-live="polite"></div>
     {% if state.unavailable %}<small class="persona-state-unavailable">Summary unavailable: {{ state.unavailable|join:', ' }}</small>{% endif %}
-    {% include 'admin/personas/persona/extension_setup.html' %}
+    {% if can_change %}{% include 'admin/personas/persona/extension_setup.html' %}{% endif %}
 </section>
 {% include 'admin/personas/persona/browser_state_assets.html' %}

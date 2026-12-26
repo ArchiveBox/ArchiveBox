@@ -147,11 +147,74 @@ def test_public_library_has_no_management_routes(member, library):
     assert own.permissions == "private" and own.status != Snapshot.DELETING_STATE
 
 
+def test_capture_settings_require_a_superuser(member, library, admin_client):
+    from archivebox.personas.models import Persona
+
+    member.is_staff = True
+    member.save(update_fields=["is_staff"])
+    grant(member, "core.change_snapshot", "core.add_snapshot", "crawls.change_crawl", "crawls.add_crawl", "personas.view_persona")
+    own = capture(member, "https://docs.djangoproject.com/en/6.0/topics/auth/")
+    persona = Persona.objects.create(name="Reading", created_by=member, config={"PERMISSIONS": "public", "TIMEOUT": 38})
+    assert library.get("/admin/core/snapshot/add/")["Location"] == "/add/"
+    for path in (
+        f"/admin/core/snapshot/{own.pk}/change/",
+        "/admin/crawls/crawl/add/",
+        f"/admin/crawls/crawl/{own.crawl_id}/change/",
+        f"/admin/personas/persona/{persona.pk}/change/",
+    ):
+        admin_page = admin_client.get(path, HTTP_HOST=ADMIN_TEST_HOST)
+        assert admin_page.status_code == 200, path
+        assert "config" in admin_page.context["adminform"].form.fields, path
+        editor_page = library.get(path)
+        assert editor_page.status_code == 200, path
+        form = editor_page.context["adminform"].form
+        assert {"config", "url_filters"}.isdisjoint(form.fields), path
+        assert b'class="field-config"' not in editor_page.content
+        assert b'id="plugin-config"' not in editor_page.content
+        if path.startswith("/admin/personas/"):
+            assert str(persona.path).encode() in admin_page.content
+            assert str(persona.path).encode() not in editor_page.content
+            inspect = f"/admin/personas/persona/{persona.pk}/browser-state/"
+            assert library.post(inspect, {"action": "inspect-domains"}).status_code == 403
+
+    crawl = own.crawl
+    crawl.config = {"TIMEOUT": 38, "PERMISSIONS": "private"}
+    crawl.save(update_fields=["config"])
+    settings = crawl.config.copy()
+    response = library.post(
+        f"/admin/crawls/crawl/{crawl.pk}/change/",
+        {
+            "urls": crawl.urls,
+            "label": "Reading list",
+            "max_depth": "0",
+            "status": crawl.status,
+            "config": '{"TIMEOUT": 60}',
+            "url_filters_allowlist": "docs.djangoproject.com",
+            "_save": "Save",
+        },
+    )
+    assert response.status_code == 302, response.context and response.context["adminform"].form.errors
+    crawl.refresh_from_db()
+    assert crawl.label == "Reading list" and crawl.config == settings
+
+
+def test_agent_requires_superuser(member, library):
+    set_machine_config(OPENCODE_ENABLED=True)
+    for staff in (False, True):
+        member.is_staff = staff
+        member.save(update_fields=["is_staff"])
+        assert library.get("/admin/agent/").status_code == 403
+        assert library.get("/admin/agent/opencode/global/health").status_code == 403
+
+
 def test_staff_owner_edits_and_queues_deletion_in_admin(member, library):
     member.is_staff = True
     member.save(update_fields=["is_staff"])
     grant(member, "core.view_snapshot", "core.change_snapshot", "core.delete_snapshot", "crawls.view_crawl")
     own = capture(member, "https://docs.djangoproject.com/en/6.0/topics/auth/default/")
+    own.config = {**own.config, "TIMEOUT": 38}
+    own.save(update_fields=["config"])
+    settings = own.config.copy()
     url = "/admin/core/snapshot/"
     response = library.post(
         f"{url}{own.pk}/change/",
@@ -164,13 +227,14 @@ def test_staff_owner_edits_and_queues_deletion_in_admin(member, library):
             "bookmarked_at_0": own.bookmarked_at.date().isoformat(),
             "bookmarked_at_1": own.bookmarked_at.time().isoformat(),
             "crawl": str(own.crawl_id),
-            "config": '{"PERMISSIONS": "private"}',
+            "config": '{"PERMISSIONS": "private", "TIMEOUT": 60}',
             "_save": "Save",
         },
     )
     assert response.status_code == 302, response.context and response.context["adminform"].form.errors
     own.refresh_from_db()
     assert own.title == "Django authentication"
+    assert own.config == settings
     selection = {"action": "delete_selected", "_selected_action": str(own.pk)}
     assert library.post(url, selection).status_code == 200
     own.refresh_from_db()

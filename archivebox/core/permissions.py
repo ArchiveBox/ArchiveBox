@@ -189,6 +189,22 @@ def can_view_snapshot(request: HttpRequest, snapshot) -> bool:
     return permissions == PERMISSIONS_PUBLIC or unlisted_ok or can_read_private_snapshot(request.user, snapshot)
 
 
+def can_view_crawl(request: HttpRequest, crawl, *, direct: bool) -> bool:
+    permissions = normalize_permissions(crawl.permissions)
+    if permissions == PERMISSIONS_PUBLIC or (direct and permissions == PERMISSIONS_UNLISTED):
+        return True
+    user = cast("User", request.user)
+    if not user.is_authenticated or not user.is_active:
+        return False
+    if user.pk == crawl.created_by_id or (user.is_staff and user.is_superuser):
+        return True
+    # File and plugin requests use the same live folder grants as the admin.
+    # An unrelated staff account has no implicit access to a private crawl.
+    if not crawl.folder_id or not user.has_perm("crawls.view_crawl"):
+        return False
+    return scoped_records(user, type(crawl).objects.filter(pk=crawl.pk)).exists()
+
+
 def public_snapshots_queryset(queryset: QuerySet) -> QuerySet:
     return queryset.filter(permissions=PERMISSIONS_PUBLIC)
 

@@ -251,6 +251,13 @@ class ConfigEditorMixin(admin.ModelAdmin):
     config_includes_machine_settings = False
     reserve_sqlite_config_writer = False
 
+    def config_fieldsets(self, request, fieldsets):
+        # Django displays readonly model values verbatim. Omit settings entirely
+        # for staff who can edit metadata or select a preset Persona.
+        if request.user.is_superuser:
+            return fieldsets
+        return tuple(section for section in fieldsets if not {"config", "url_filters"}.intersection(section[1]["fields"]))
+
     @timed_admin_view
     def changeform_view(self, request, *args, **kwargs):
         return super().changeform_view(request, *args, **kwargs)
@@ -300,6 +307,17 @@ class ConfigEditorMixin(admin.ModelAdmin):
         still clears it (the key is gone from the submitted JSON, so there's
         nothing to merge over).
         """
+        if not getattr(request.user, "is_superuser", False):
+            # ModelForms can update config indirectly through plugin widgets.
+            # Only the separate, validated visibility choice belongs to a new
+            # staff capture. Existing settings, including Share, stay intact.
+            if change:
+                obj.config = type(obj).objects.values_list("config", flat=True).get(pk=obj.pk)
+            else:
+                visibility = form.cleaned_data.get("permissions_config")
+                obj.config = {"PERMISSIONS": visibility} if visibility else {}
+            return super().save_model(request, obj, form, change)
+
         stored = {}
         # Share saves independently. Preserve the latest visibility even if
         # Save submits stale raw JSON or clears the last other setting.
