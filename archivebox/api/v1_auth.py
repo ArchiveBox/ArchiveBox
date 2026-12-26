@@ -73,6 +73,8 @@ def check_api_token(request: HttpRequest, token_data: TokenAuthSchema):
     summary="Exchange an administrator API key for a normal browser session",
 )
 def browser_session(request: HttpRequest):
+    from datetime import timedelta
+
     from django.conf import settings
     from django.contrib.auth import login
     from django.http import JsonResponse
@@ -84,12 +86,13 @@ def browser_session(request: HttpRequest):
     if not user.is_active or not user.is_staff or not user.is_superuser:
         raise HttpError(403, "An active administrator is required")
     login(request, user, backend="django.contrib.auth.backends.ModelBackend")
-    # A browser session must not outlive the key used to establish it.
+    # Django applies a relative lifetime at save time. An absolute deadline
+    # keeps both the stored session and the client cookie within the key's life.
     token = getattr(request, "_api_token")
-    lifetime = settings.SESSION_COOKIE_AGE
+    expires = timezone.now() + timedelta(seconds=settings.SESSION_COOKIE_AGE)
     if token.expires:
-        lifetime = min(lifetime, max(0, int((token.expires - timezone.now()).total_seconds())))
-    request.session.set_expiry(lifetime)
+        expires = min(expires, token.expires)
+    request.session.set_expiry(expires)
     request.session.save()
     response = JsonResponse(
         {
