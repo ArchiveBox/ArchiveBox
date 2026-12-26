@@ -112,7 +112,7 @@ jobs:
       packages: write
       id-token: write
     needs: prepare
-    if: needs.prepare.outputs.run_jobs == 'true'
+    if: needs.prepare.outputs.run_jobs == 'true' || needs.prepare.outputs.dev_image_only == 'true'
     name: Tested Docker images
     uses: ./.github/workflows/docker.yml
     with:

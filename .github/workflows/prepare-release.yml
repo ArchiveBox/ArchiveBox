@@ -6,6 +6,9 @@ on:
       run_jobs:
         description: Whether this revision owns its release version and should run expensive jobs
         value: ${{ jobs.prepare.outputs.run_jobs }}
+      dev_image_only:
+        description: A newer dev push arrived before this run could reserve its version
+        value: ${{ jobs.prepare.outputs.dev_image_only }}
 
 permissions:
   contents: write
@@ -18,6 +21,10 @@ jobs:
     runs-on: ubuntu-26.04
     outputs:
       run_jobs: ${{ github.event_name != 'push' || steps.channel.outputs.stable == 'true' || steps.version.outputs.action == 'ready' || steps.version.outputs.action == 'reserved' }}
+      # A continuous stream of pushes can outrun version reservation. Allow
+      # only the original dev push to queue its commit-addressed image.
+      # A successful bump already triggers its own run for the reserved SHA.
+      dev_image_only: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' && github.run_attempt == 1 && steps.version.outputs.action == 'stale' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:

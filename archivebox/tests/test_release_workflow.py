@@ -184,7 +184,10 @@ def test_release_uses_registered_publisher_and_authorized_tag_credentials():
     for name, job in ci["jobs"].items():
         if name not in {"prepare", "required", "dev-image", "docker-validation"}:
             assert job["needs"] == "prepare"
-            assert job["if"] == "needs.prepare.outputs.run_jobs == 'true'"
+            if name == "docker-digests":
+                assert job["if"] == "needs.prepare.outputs.run_jobs == 'true' || needs.prepare.outputs.dev_image_only == 'true'"
+            else:
+                assert job["if"] == "needs.prepare.outputs.run_jobs == 'true'"
     early = ci["jobs"]["dev-image"]
     assert early["needs"] == "docker-digests"
     assert early["runs-on"] == "ubuntu-26.04-arm"
@@ -298,7 +301,13 @@ def test_dev_builds_coalesce_pushes_without_cancelling_the_running_build():
     assert "github.ref == 'refs/heads/dev'" in ci["concurrency"]["group"]
     assert "github.run_id" in ci["concurrency"]["group"]
     assert "github.event.pull_request.number" in ci["concurrency"]["group"]
+    prepare = yaml.load((REPO_ROOT / jobs["prepare"]["uses"]).read_text(), Loader=yaml.BaseLoader)
     assert jobs["prepare"]["concurrency"]["cancel-in-progress"] is False
+    assert prepare["on"]["workflow_call"]["outputs"]["dev_image_only"]["value"] == "${{ jobs.prepare.outputs.dev_image_only }}"
+    assert prepare["jobs"]["prepare"]["outputs"]["dev_image_only"] == (
+        "${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' && github.run_attempt == 1 && steps.version.outputs.action == 'stale' }}"
+    )
+    assert "stale" not in prepare["jobs"]["prepare"]["outputs"]["run_jobs"]
     build = jobs["docker-digests"]["concurrency"]
     assert build["cancel-in-progress"] is False
     assert "github.event_name == 'push' && github.ref == 'refs/heads/dev'" in build["group"]
