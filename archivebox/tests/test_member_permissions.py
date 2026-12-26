@@ -84,6 +84,38 @@ def test_member_library_and_replay_follow_live_grants(member, admin_user, librar
     assert library.get("/public/").context["object_list"] == [public]
 
 
+def test_public_rest_routes_follow_public_index(member, library, client, admin_user):
+    from archivebox.api.models import APIToken
+    from archivebox.tests.conftest import API_TEST_HOST
+    from archivebox.tests.test_snapshot_exports import exported_ids
+
+    set_machine_config(PUBLIC_INDEX=True)
+    visible = capture(admin_user, "https://www.djangoproject.com/", "public")
+    hidden = capture(admin_user, "https://docs.djangoproject.com/", "private")
+    hidden.shared_with.add(member)
+    grant(member, "core.view_snapshot")
+    token = APIToken.objects.create(created_by=member)
+    keyed = Client(HTTP_HOST=API_TEST_HOST, HTTP_X_ARCHIVEBOX_API_KEY=token.token)
+    for path in ("/api/v1/core/snapshots", "/api/v1/machine/machines", "/api/v1/personas/personas"):
+        assert keyed.get(path).status_code == 401
+        assert library.get(path).status_code == 401
+    for format in ("rss", "jsonl", "csv"):
+        path = f"/api/v1/core/snapshots/export/{format}"
+        assert exported_ids(client.get(path, HTTP_HOST=API_TEST_HOST), format) == {str(visible.pk)}
+        assert exported_ids(library.get(path, {"public_only": "1"}), format) == {str(visible.pk)}
+        assert keyed.get(path).status_code == 401
+    set_machine_config(PUBLIC_INDEX=False)
+    for path in ("/api/v1/core/snapshots/export/jsonl", "/api/v1/core/snapshots/export/html_zip", "/api/v1/core/tags/autocomplete/"):
+        assert client.get(path, HTTP_HOST=API_TEST_HOST).status_code == 401
+        assert library.get(path, {"public_only": "1"}).status_code == 401
+    member.is_staff = True
+    member.save(update_fields=["is_staff"])
+    for reader in (library, keyed):
+        assert reader.get("/api/v1/core/tags/autocomplete/").status_code == 200
+        response = reader.get("/api/v1/core/snapshots/export/jsonl")
+        assert exported_ids(response, "jsonl") == {str(visible.pk), str(hidden.pk)}
+
+
 def test_member_autocomplete_uses_visible_snapshots(member, admin_user, library):
     from archivebox.core.models import Tag
     from archivebox.tests.conftest import API_TEST_HOST
@@ -101,8 +133,13 @@ def test_member_autocomplete_uses_visible_snapshots(member, admin_user, library)
     url = "/api/v1/core/tags/autocomplete/?q=Program"
     assert library.get(url, HTTP_HOST=API_TEST_HOST).json()["tags"] == []
     own.shared_with.add(member)
-    assert library.get(url, HTTP_HOST=API_TEST_HOST).json()["tags"] == [{"id": tag.pk, "name": tag.name, "num_snapshots": 1}]
+    assert library.get(url, HTTP_HOST=API_TEST_HOST).json()["tags"] == []
     assert library.get("/public/", {"folder": str(folder.pk)}).context["object_list"] == [own]
+    member.is_staff = True
+    member.save(update_fields=["is_staff"])
+    grant(member, "core.view_snapshot")
+    assert library.get(url, HTTP_HOST=API_TEST_HOST).json()["tags"] == [{"id": tag.pk, "name": tag.name, "num_snapshots": 1}]
+    assert library.get(url + "&public_only=1", HTTP_HOST=API_TEST_HOST).json()["tags"] == []
 
 
 def test_member_add_uses_only_public_personas(member, library):
@@ -531,11 +568,17 @@ def test_tag_assignment_follows_snapshot_access(member, library, client, admin_u
     tag = Tag.objects.get(name="bookclub")
     assert tag.snapshot_set.count() == 2
     autocomplete = "/api/v1/core/tags/autocomplete/?q=book"
+    assert library.get(autocomplete, HTTP_HOST=API_TEST_HOST).json()["tags"] == []
+    member.is_staff = True
+    member.save(update_fields=["is_staff"])
     assert library.get(autocomplete, HTTP_HOST=API_TEST_HOST).json()["tags"][0]["num_snapshots"] == 1
+    member.is_staff = False
+    member.save(update_fields=["is_staff"])
     for visibility, published in (("private", False), ("public", True), ("unlisted", False)):
         Snapshot.objects.filter(pk=own.pk).update(config={"PERMISSIONS": visibility})
         assert (b"bookclub" in client.get("/public/?sidebar=tags", HTTP_HOST=WEB_TEST_HOST).content) == published
         assert bool(client.get(autocomplete, HTTP_HOST=API_TEST_HOST).json()["tags"]) == published
+        assert bool(library.get(autocomplete, HTTP_HOST=API_TEST_HOST).json()["tags"]) == published
         for query in ("tag:bookclub", "tags__name__in:bookclub,history", "tags__name__not_in:history,travel"):
             assert library.get("/public/", {"q": query}).context["object_list"] == [own], query
             rows = client.get("/public/", {"q": query}, HTTP_HOST=WEB_TEST_HOST).context["object_list"]

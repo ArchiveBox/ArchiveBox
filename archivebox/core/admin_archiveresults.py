@@ -127,7 +127,7 @@ def render_archiveresults_list(archiveresults_qs, config=None, can_delete=False)
 
     if not results:
         return mark_safe(
-            '<div style="color: light-dark(#64748b, var(--muted)); font-style: italic; padding: 16px 0;">No Archive Results yet...</div>'
+            '<div style="color: light-dark(#64748b, var(--muted)); font-style: italic; padding: 16px 0;">No Archive Results yet...</div>',
         )
 
     # Status colors

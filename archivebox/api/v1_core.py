@@ -36,9 +36,9 @@ from ninja.security import django_auth_is_staff
 from pydantic import field_serializer, model_validator
 
 from archivebox.core.models import Folder, Snapshot, ArchiveResult, Tag
-from archivebox.core.permissions import discoverable_snapshots_queryset, personal_snapshots
+from archivebox.core.permissions import discoverable_snapshots_queryset, is_admin_user, personal_snapshots, public_snapshots_queryset
 from archivebox.api.auth import API_AUTH_METHODS, authenticated_user_from_request, snapshot_token_auth
-from archivebox.config.common import get_config
+from archivebox.config.common import get_request_config
 from archivebox.core.routes_util import build_snapshot_detail_path, build_web_url, get_snapshot_base_url
 from archivebox.misc.util import equivalent_urls, validate_url_length
 from archivebox.core.tag_util import (
@@ -1530,28 +1530,23 @@ def search_tags(
     }
 
 
-def _public_tag_listing_enabled() -> bool:
-    return get_config().PUBLIC_INDEX
-
-
-def _request_has_tag_autocomplete_access(request: HttpRequest) -> bool:
-    if authenticated_user_from_request(request):
-        return True
-
-    return _public_tag_listing_enabled()
-
-
 @router.get("/tags/autocomplete/", response=TagAutocompleteSchema, url_name="tags_autocomplete", auth=None)
 def tags_autocomplete(request: HttpRequest, q: str = ""):
     """Return tags matching the query for autocomplete."""
-    if not _request_has_tag_autocomplete_access(request):
+    authenticated_user_from_request(request)
+    staff = is_admin_user(request)
+    if not staff and not get_request_config(request).PUBLIC_INDEX:
         raise HttpError(401, "Authentication required")
 
     queryset = get_matching_tags(q).select_related(None).only("pk", "name")
     scope = None
-    if not (cast(User, request.user).is_staff and cast(User, request.user).is_superuser):
-        # Suggestions and counts must be scoped to exactly the same captures.
+    # A signed-in reader can browse their shares in the library. Public API
+    # suggestions and counts must both stay on the published selection.
+    if not staff or request.GET.get("public_only") == "1":
+        scope = public_snapshots_queryset(Snapshot.objects.all())
+    elif not cast(User, request.user).is_superuser:
         scope = discoverable_snapshots_queryset(request, Snapshot.objects.all())
+    if scope is not None:
         # Stop at the first visible assignment for each matching name. Only
         # count assignments for the handful of choices on this page.
         queryset = queryset.filter(Exists(scope.filter(tags=OuterRef("pk"))))

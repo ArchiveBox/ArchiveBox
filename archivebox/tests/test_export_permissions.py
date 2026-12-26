@@ -63,7 +63,7 @@ from django.test import Client
 from archivebox.api.models import APIToken
 from archivebox.core.models import ArchiveResult, Snapshot
 from archivebox.crawls.models import Crawl
-from archivebox.machine.models import Process
+from archivebox.machine.models import Machine, Process
 
 user = get_user_model().objects.create_superuser(username='export-owner', password='export-owner')
 other = get_user_model().objects.create_superuser(username='other-owner', password='other-owner')
@@ -95,6 +95,7 @@ for authentication in ('token', 'session'):
     response = client.post('/api/v1/core/snapshots/export/html_zip?public_only=1', '{}', content_type='application/json', **headers)
     assert response.status_code == 202, response.content
     job = response.json()
+    assert 'destination' not in job['result']
     process = Process.objects.get(pk=job['id'])
     assert '--public-only' in process.cmd and '--user' in process.cmd
     assert process.cmd[process.cmd.index('--user') + 1] == str(user.pk)
@@ -103,6 +104,9 @@ for authentication in ('token', 'session'):
     for viewer in (client, anonymous):
         response = viewer.get(job['status_url'])
         assert response.status_code == 200, response.content
+        assert response.json()['result']['complete']
+        assert 'destination' not in response.json()['result']
+        assert 'selection_digest' not in response.json()['result']
         response = viewer.get(job['download_url'])
         assert response.status_code == 200, (response.content if not response.streaming else response.status_code, list(Snapshot.objects.values_list('pk','permissions')), viewer.get(job['status_url']).json(), process.cmd)
         with zipfile.ZipFile(io.BytesIO(b''.join(response.streaming_content))) as bundle:
@@ -112,6 +116,14 @@ for authentication in ('token', 'session'):
         response.close()
     assert anonymous.post(job['cancel_url']).status_code == 403
     jobs.append(job)
+machine = Machine.current()
+machine.config = {**machine.config, 'PUBLIC_INDEX': False}
+machine.save(update_fields=['config'])
+for job in jobs:
+    assert anonymous.get(job['status_url']).status_code == 401
+    assert anonymous.get(job['download_url']).status_code == 401
+machine.config = {**machine.config, 'PUBLIC_INDEX': True}
+machine.save(update_fields=['config'])
 # Session creation without public_only must retain its owner and private selection.
 response = client.post('/api/v1/core/snapshots/export/html_zip', '{}', content_type='application/json', **headers)
 assert response.status_code == 202, response.content

@@ -522,22 +522,24 @@ def _spooled_export_response(request, write, *, content_type, filename):
 
 def _principal(request, *, session_authorized=False):
     from archivebox.api.auth import auth_using_token, token_from_request
+    from archivebox.config.common import get_request_config
     from archivebox.core.admin_site import archivebox_admin
     from archivebox.core.models import Snapshot
+    from archivebox.core.permissions import is_admin_user
 
     key = token_from_request(request)
     if key:
         user = auth_using_token(key, request=request)
         if user is None or not user.is_active:
             return None, HttpResponse(status=401)
-    elif session_authorized:
-        # Member Library links explicitly request the public export. Keep
-        # the worker and its selection on the same public scope as visitors.
-        if not request.user.is_staff and request.GET.get("public_only") == "1":
-            return AnonymousUser(), None
-        user = request.user
-    else:
+    elif not session_authorized or (not request.user.is_staff and request.GET.get("public_only") == "1"):
+        # A feed, preview or completed download must follow the current
+        # library setting, even if the export started before it changed.
+        if not is_admin_user(request) and not get_request_config(request).PUBLIC_INDEX:
+            return None, HttpResponse(status=401)
         return AnonymousUser(), None
+    else:
+        user = request.user
     selected = copy(request)
     selected.user = user
     if not archivebox_admin.has_permission(selected) or not archivebox_admin._registry[Snapshot].has_view_permission(selected):
@@ -593,15 +595,37 @@ def _job_data(process, *, api=False):
             )
             .count()
         )
+    public = "--public-only" in process.cmd
+    report = process.export_report
+    if public:
+        # Public progress needs counts, never the worker's paths, diagnostic
+        # output or the digest used to authorize a completed download.
+        fields = {
+            "format",
+            "complete",
+            "snapshots",
+            "total_snapshots",
+            "pages",
+            "total_pages",
+            "total_recordings",
+            "bytes",
+            "total_bytes",
+            "part",
+            "remaining",
+            "remaining_snapshots",
+            "remaining_parts",
+            "max_bytes",
+        }
+        report = {key: value for key, value in report.items() if key in fields}
     return {
         "id": str(process.pk),
         "status": process.status,
         "queued_ahead": ahead,
         "timeout": process.timeout,
         "exit_code": process.exit_code,
-        "result": process.export_report,
+        "result": report,
         "filename": _export_filename(process),
-        "can_cancel": "--public-only" not in process.cmd,
+        "can_cancel": not public,
         **_job_urls(process, api=api),
     }
 
