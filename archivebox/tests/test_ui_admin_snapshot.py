@@ -902,13 +902,13 @@ class TestSnapshotProgressStats:
     @pytest.mark.parametrize(
         "result_status,downloaded,output_size,background,label",
         [
-            (None, False, 0, "#f3f4f6", "No capture"),
-            (None, True, 0, "#f3f4f6", "No outputs"),
-            ("noresults", True, 0, "#f3f4f6", "No outputs"),
-            ("noresults", False, 0, "#f3f4f6", "No outputs"),
-            ("failed", True, 0, "#fee2e2", "1 failed"),
-            ("succeeded", False, 42, "#d1fae5", "SEALED"),
-            (None, False, 42, "#d1fae5", "SEALED"),
+            (None, False, 0, "light-dark(#f3f4f6, var(--base))", "No capture"),
+            (None, True, 0, "light-dark(#f3f4f6, var(--base))", "No outputs"),
+            ("noresults", True, 0, "light-dark(#f3f4f6, var(--base))", "No outputs"),
+            ("noresults", False, 0, "light-dark(#f3f4f6, var(--base))", "No outputs"),
+            ("failed", True, 0, "light-dark(#fee2e2, #48282e)", "1 failed"),
+            ("succeeded", False, 42, "light-dark(#d1fae5, #203e34)", "SEALED"),
+            (None, False, 42, "light-dark(#d1fae5, #203e34)", "SEALED"),
         ],
     )
     def test_sealed_status_does_not_imply_saved_outputs(
