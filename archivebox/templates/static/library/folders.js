@@ -1285,6 +1285,23 @@ document.addEventListener('DOMContentLoaded', () => {
   });
   // Any branches opened before the pager was available still need their children.
   sidebarLayout.loadChildren = loadChildren;
+  const params = new URLSearchParams(location.search);
+  const domain = params.get('domain_label');
+  if (sidebar.dataset.mode === 'domains' && domain && params.has('domain')) {
+    // A domain deep link can land beyond the first page. Seek with the
+    // existing sidebar search instead of walking every preceding page.
+    revealedFolders.add(domain);
+    sidebarLayout.desktopHidden = false;
+    sidebarLayout.mobileCollapsed = false;
+    viewportChanged();
+    if (!rowsById.has(domain)) {
+      search.value = domain;
+      toggleFolderSearch(true);
+      searchSidebar();
+    } else {
+      rowsById.get(domain).scrollIntoView({block: 'nearest'});
+    }
+  }
   renderTree();
   // Public folders share navigation and exports, but have no move endpoint.
   if (!sidebar.dataset.moveUrl) return;

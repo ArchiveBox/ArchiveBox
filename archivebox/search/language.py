@@ -58,7 +58,7 @@ class Expr:
 TOKEN = re.compile(r'\s+|[()~]|[^\s()~"]+')
 UNQUOTED_ITEM = re.compile(r'[^",\s]+')
 JSON_STRING = json.JSONDecoder()
-ALIASES = {"tag": "tags", "site": "domain", "linkedto": "linksto"}
+ALIASES = {"tag": "tags", "plugin": "plugins", "site": "domain", "linkedto": "linksto"}
 PUBLIC_ADVANCED_FIELDS = {"title", "url", "bookmarked_at", "created_at", "status", "permissions", "tags__name", "domain", "output_size"}
 OPERATORS = {
     "folder": ("folder", "Folder name or nested path"),
@@ -156,6 +156,10 @@ def parse(source):
         if word.startswith('"'):
             return Term("literal", json.loads(word))
         field, sep, value = word.partition(":")
+        # Accept Django lookup notation pasted from a filter. Keep plain
+        # key=value text and URL query parameters as ordinary search terms.
+        if re.match(r"^[a-z][a-z0-9_.]*__[a-z_]+=", word, re.I):
+            field, sep, value = word.partition("=")
         if not sep or word.lower().startswith(("https://", "http://")):
             return Term("word", word)
         field = field.lower()

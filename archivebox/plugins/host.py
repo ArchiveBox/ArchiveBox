@@ -311,20 +311,31 @@ class ArchiveBoxHost:
         if not user or not user.is_active or not user.is_superuser:
             raise PermissionDenied
 
+    def can_view_snapshots(self, request):
+        from archivebox.core.admin_site import archivebox_admin
+        from archivebox.core.models import Snapshot
+
+        return archivebox_admin.has_permission(request) and archivebox_admin.get_model_admin(Snapshot).has_view_or_change_permission(
+            request
+        )
+
     def _collection_snapshots(self, request):
         """Use the same authorized queryset for every batch of a list viewer."""
         from urllib.parse import urlsplit
 
         from django.contrib.admin.options import IncorrectLookupParameters
+        from django.core.exceptions import PermissionDenied
         from django.urls import reverse
 
         from archivebox.core.admin_site import archivebox_admin
         from archivebox.core.models import Snapshot
+        from archivebox.core.permissions import scoped_records
         from archivebox.search.views import snapshot_view_scope
 
-        self._require_collection_admin(request)
+        if not self.can_view_snapshots(request):
+            raise PermissionDenied
         if "search_url" not in request.GET:
-            return Snapshot.objects.all()
+            return scoped_records(request.user, Snapshot.objects.all())
         url = request.GET["search_url"]
         if urlsplit(url).path not in (reverse("admin:core_snapshot_changelist"), reverse("admin:grid")):
             raise ValueError("Invalid snapshot list URL")
@@ -334,6 +345,24 @@ class ArchiveBoxHost:
             raise ValueError("Invalid snapshot filters") from exc
         # Each reader has its own narrow projection and keyset order.
         return scope.order_by().select_related(None).prefetch_related(None).defer(None)
+
+    def collection_matches(self, request, *, query, ids, domains):
+        """Filter a viewer's current selection without hydrating results or reading files."""
+        from archivebox.core.domain_grouping import group_domain_key
+        from archivebox.search.query import apply_snapshot_filters, apply_snapshot_search, filter_search_ids
+
+        scope = self._collection_snapshots(request)
+        if domains:
+            scope = apply_snapshot_filters(scope, domain=",".join(domains))
+        else:
+            scope = filter_search_ids(scope, [UUID(pk) for pk in ids])
+        matches = apply_snapshot_search(scope, query, config=request.archivebox_config).order_by()
+        if domains:
+            # A single grouped node can cover many subdomains. Use the same
+            # domain boundaries as the sidebar, without enumerating captures.
+            keys = matches.values_list("reversed_domain", flat=True).distinct()
+            return list({group_domain_key(key)[1] for key in keys if key})
+        return [pk.hex for pk in matches.values_list("pk", flat=True).distinct()]
 
     def outlink_records(self, request, *, ids):
         """Read the saved URL outputs for one bounded batch in the current selection."""
@@ -488,7 +517,10 @@ class ArchiveBoxHost:
 
             # Open the selected page immediately, even at the end of a large collection.
             root_id = UUID(root)
-            parent = scope.filter(pk=root_id).values_list("parent_snapshot_id", flat=True).first()
+            root_row = scope.filter(pk=root_id).values("parent_snapshot_id").first()
+            if not root_row:
+                return {"records": [], "cursor": None}
+            parent = root_row["parent_snapshot_id"]
             queryset = scope.filter(Q(pk__in=[root_id, parent]) | Q(parent_snapshot_id=root_id))
             queryset = queryset.annotate(is_root=Q(pk=root_id))
         elif urls:
@@ -708,8 +740,10 @@ class ArchiveBoxHost:
                 continue
             # Single-icon viewers can use the same lazy URL as list rows.
             # Graph requests explicit alternatives for invisible or stale icons.
-            if not fallbacks and (url := domain_favicon_url(f"https://{domain}")):
-                icons[domain] = [url]
+            if not fallbacks:
+                # Replay candidates can include captures outside this viewer's scope.
+                if url := domain_favicon_url(f"https://{domain}"):
+                    icons[domain] = [url]
                 continue
             key = f"domain-favicons:{domain}"
             paths = cache.get(key)
@@ -840,7 +874,6 @@ class ArchiveBoxHost:
         """Map URLs to collection domain groups without reading snapshot rows."""
         from archivebox.core.domain_grouping import domain_label_from_key, domain_key_from_url
 
-        self._require_collection_admin(request)
         return {url: domain_label_from_key(key) for url in urls[:256] if (key := domain_key_from_url(url))}
 
     def save_plugin_config(self, request, plugin, values):
