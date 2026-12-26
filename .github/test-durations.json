@@ -6,7 +6,8 @@
     "https://github.com/ArchiveBox/ArchiveBox/actions/runs/43950313816",
     "https://github.com/ArchiveBox/ArchiveBox/actions/runs/43974720094",
     "https://github.com/ArchiveBox/ArchiveBox/actions/runs/48328174330/job/148389356589",
-    "https://github.com/ArchiveBox/ArchiveBox/actions/runs/48910418444"
+    "https://github.com/ArchiveBox/ArchiveBox/actions/runs/48910418444",
+    "https://github.com/ArchiveBox/ArchiveBox/actions/runs/51948524496/job/160615175889"
   ],
   "measurement": "Unbatched files use successful per-file pytest step wall seconds from run 37237793977, including process and fixture startup, on their actual hosted or ugNAS runner. Already-batched files retain prior JUnit measurements plus 9 seconds startup. Queue and shared job setup are excluded; unknown files remain independent. Missing entries were filled from successful single-file pytest steps on hosted ubuntu-24.04 runners in run 43767606082 (rc223), from the official public Observatory snapshot generated 2026-11-15T23:59:47Z. Other existing measurements were retained; failed, cancelled and unknown files were not estimated. The hosted single-worker CLI server lane uses the rounded mean of its successful 347s and 297s test steps from the final two runs. The million-snapshot CLI test uses its measured ugNAS runtime through the command deadline as a lower bound. Additional successful rc14 singleton pytest step timings fill previously unmeasured files.",
   "seconds": {
@@ -343,7 +344,7 @@
     "archivebox/tests/test_snapshot_output_stacks.py": 63,
     "archivebox/tests/test_snapshot_preparation.py": 18,
     "archivebox/tests/test_snapshot_provenance_scopes.py": 10,
-    "archivebox/tests/test_snapshot_reader_height.py": 61,
+    "archivebox/tests/test_snapshot_reader_height.py": 294,
     "archivebox/tests/test_snapshot_ref_lookup.py": 15,
     "archivebox/tests/test_snapshot_result_completion.py": 31,
     "archivebox/tests/test_snapshot_reversed_domain_migration.py": 18,

@@ -1,3 +1,8 @@
+# ci-runner: hosted
+# ci-workers: 1
+# Each case starts a real OpenCode server. Concurrent cold starts stall
+# project initialization during the lock and first-event latency checks.
+
 """Run plugin-owned host integration cases in the ArchiveBox CI matrix."""
 
 from abx_plugins.plugins.opencode.archivebox.agent_3_cases import (
