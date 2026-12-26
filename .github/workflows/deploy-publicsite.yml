@@ -156,7 +156,7 @@ jobs:
       # END REPOSITORY-SPECIFIC BUILD
 
       - name: Build archivebox.io
-        uses: ArchiveBox/monorepo/.github/pages@d12f00028fcfa42db25156d7caf64e4d725c678b
+        uses: ArchiveBox/monorepo/.github/pages@2485b86690a8b4a45b5117d4d433cf2842b17c3e
         with:
           path: ${{ env.SITE_OUTPUT }}
           output: _combined
