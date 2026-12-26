@@ -2762,7 +2762,7 @@ class TestLiveProgressDisplayWindow:
                     expect(eta).to_be_visible()
                     expect(row.locator(".status-badge.queued")).to_be_visible()
                     assert previous.evaluate("el => el.scrollWidth <= el.clientWidth")
-                    assert row.bounding_box()["height"] <= other.bounding_box()["height"]
+                    assert require(row.bounding_box())["height"] <= require(other.bounding_box())["height"]
                     if width == 320:
                         expect(card.locator(".crawl-stats time")).to_be_hidden()
                     assert card.evaluate("el => el.scrollWidth <= el.clientWidth")
