@@ -2,6 +2,10 @@ name: Build Docker image
 
 on:
   workflow_call:
+    outputs:
+      source_ref:
+        description: Exact commit shared by both Docker platforms
+        value: ${{ jobs.source.outputs.source_ref || github.sha }}
     inputs:
       push_digests:
         description: Push validated per-platform images by digest for the release workflow
@@ -45,7 +49,73 @@ permissions:
   id-token: write
 
 jobs:
+  # Resolve the tip *inside* ci-docker-dev. A queued caller can be many
+  # pushes old by the time the previous two architectures finish. Resolve
+  # once so a push between the two checkouts cannot mix revisions.
+  source:
+    name: Select dev revision
+    if: github.event_name == 'push' && github.ref == 'refs/heads/dev' && github.run_attempt == 1
+    runs-on: ubuntu-26.04-arm
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      source_ref: ${{ steps.tip.outputs.sha }}
+      reused: ${{ steps.previous.outputs.run }}
+    steps:
+      - id: tip
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -Eeuo pipefail
+          sha="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/dev" --jq .object.sha)"
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "Building dev at $sha (queued by $GITHUB_SHA)"
+
+      # An earlier caller may already have built this push while it was
+      # preparing its version. Only import a complete pair from our own
+      # dev push workflow. Full validation still runs in this commit's CI.
+      - id: previous
+        if: steps.tip.outputs.sha == github.sha
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -Eeuo pipefail
+          api="repos/$GITHUB_REPOSITORY/actions"
+          run="$(gh api "$api/artifacts?name=dev-image-$GITHUB_SHA" --jq '.artifacts[] | select(.expired == false) | .workflow_run.id' | sed -n '1p')"
+          [[ -n "$run" ]] || exit 0
+          gh api "$api/runs/$run" | jq -e --arg repo "$GITHUB_REPOSITORY" '
+            .event == "push" and .head_branch == "dev" and .head_repository.full_name == $repo and .path == ".github/workflows/ci.yml"' >/dev/null
+          pair="$(gh api "$api/runs/$run/artifacts" | jq -r '
+            [.artifacts[] | select(.expired == false) | .name] | contains(["digest-linux-amd64","digest-linux-arm64"])')"
+          [[ "$pair" == true ]] || exit 0
+          gh run download "$run" -R "$GITHUB_REPOSITORY" -p "digest-linux-*" -D "$RUNNER_TEMP/digests"
+          for arch in amd64 arm64; do
+            [[ "$(< "$RUNNER_TEMP/digests/digest-linux-$arch/source-ref")" == "$GITHUB_SHA" ]]
+          done
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: steps.previous.outputs.run
+        with:
+          name: digest-linux-amd64
+          path: ${{ runner.temp }}/digests/digest-linux-amd64/*
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: steps.previous.outputs.run
+        with:
+          name: digest-linux-arm64
+          path: ${{ runner.temp }}/digests/digest-linux-arm64/*
+          if-no-files-found: error
+          retention-days: 1
+
   build:
+    needs: source
+    # PRs, main, manual builds and reruns keep their original exact SHA.
+    if: ${{ !cancelled() && !failure() && !needs.source.outputs.reused }}
+    env:
+      SOURCE_REF: ${{ needs.source.outputs.source_ref || inputs.source_ref || github.sha }}
     name: build ${{ matrix.platform }}
     runs-on: ${{ matrix.runner }}
     strategy:
@@ -64,13 +134,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: ${{ inputs.source_ref || github.sha }}
+          ref: ${{ env.SOURCE_REF }}
 
       - name: Verify exact source commit
-        if: github.event_name == 'workflow_dispatch'
         shell: bash
-        env:
-          SOURCE_REF: ${{ inputs.source_ref || github.sha }}
         run: |
           set -Eeuo pipefail
           [[ "$SOURCE_REF" =~ ^[0-9a-f]{40}$ ]]
@@ -289,7 +356,7 @@ jobs:
           {
             echo 'labels<<EOF'
             echo "org.opencontainers.image.version=${VERSION}"
-            echo "org.opencontainers.image.revision=${{ inputs.source_ref || github.sha }}"
+            echo "org.opencontainers.image.revision=${SOURCE_REF}"
             echo 'org.opencontainers.image.source=https://github.com/ArchiveBox/ArchiveBox'
             echo "io.archivebox.abx-dl.image=${{ steps.abx_dl_image.outputs.reference }}"
             echo "io.archivebox.abx-plugins.commit=${{ steps.downloader_sources.outputs.plugin_sha }}"
@@ -310,7 +377,7 @@ jobs:
           labels: ${{ steps.docker_meta.outputs.labels }}
           build-args: |
             ABX_DL_IMAGE=${{ steps.abx_dl_image.outputs.image }}
-            ARCHIVEBOX_COMMIT_HASH=${{ inputs.source_ref || github.sha }}
+            ARCHIVEBOX_COMMIT_HASH=${{ env.SOURCE_REF }}
           build-contexts: ${{ steps.abx_dl_image.outputs.context }}
           pull: true
           platforms: ${{ matrix.platform }}
@@ -339,7 +406,7 @@ jobs:
           labels: ${{ steps.docker_meta.outputs.labels }}
           build-args: |
             ABX_DL_IMAGE=${{ steps.abx_dl_image.outputs.image }}
-            ARCHIVEBOX_COMMIT_HASH=${{ inputs.source_ref || github.sha }}
+            ARCHIVEBOX_COMMIT_HASH=${{ env.SOURCE_REF }}
           build-contexts: ${{ steps.abx_dl_image.outputs.context }}
           pull: true
           platforms: ${{ matrix.platform }}
@@ -397,8 +464,7 @@ jobs:
         run: |
           set -Eeuo pipefail
           IMAGE="${{ inputs.push_digests && format('{0}@{1}', env.DOCKERHUB_IMAGE, steps.docker_build.outputs.digest) || matrix.local_tag }}"
-          SHORT_SHA="${{ (inputs.source_ref || github.sha) }}"
-          SHORT_SHA="${SHORT_SHA::7}"
+          SHORT_SHA="${SOURCE_REF::7}"
 
           # Reuse this initialized collection for the Compose upgrade check.
           DATA_DIR="$GITHUB_WORKSPACE/data"
@@ -412,7 +478,7 @@ jobs:
             "$UV_BINARY" run --no-cache --no-project python - \
             "ArchiveBox v${{ steps.docker_meta.outputs.version }}" \
             "COMMIT_HASH=${SHORT_SHA}" \
-            "COMMIT_HASH=${GITHUB_SHA}" <<'PY'
+            "COMMIT_HASH=${SOURCE_REF}" <<'PY'
           import os
           import sys
 
@@ -541,7 +607,7 @@ jobs:
           mkdir -p /tmp/digests
           digest="${{ steps.docker_build.outputs.digest }}"
           touch "/tmp/digests/${digest#sha256:}"
-          printf '%s\n' '${{ inputs.source_ref || github.sha }}' > /tmp/digests/source-ref
+          printf '%s\n' "$SOURCE_REF" > /tmp/digests/source-ref
           printf '%s\n' "$ABX_DL_IMAGE_REF" > "/tmp/digests/abx-dl-image-$ARTIFACT_NAME"
 
       - name: Upload digest
@@ -550,5 +616,16 @@ jobs:
         with:
           name: ${{ matrix.artifact_name }}
           path: /tmp/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+      # One lookup by exact SHA lets a later caller find these normal
+      # platform artifacts without scanning unrelated workflow history.
+      - name: Record the newer dev revision for its own CI run
+        if: inputs.defer_validation && env.SOURCE_REF != github.sha && matrix.platform == 'linux/amd64'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: dev-image-${{ env.SOURCE_REF }}
+          path: /tmp/digests/source-ref
           if-no-files-found: error
           retention-days: 1

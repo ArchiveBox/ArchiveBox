@@ -29,7 +29,9 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
-          submodules: true
+          # Branch comparisons need commit history, but downloading every
+          # historical blob delays the next dev build behind this checkout.
+          filter: blob:none
           token: ${{ github.event_name == 'push' && secrets.RELEASE_GH_TOKEN || github.token }}
 
       - id: changes

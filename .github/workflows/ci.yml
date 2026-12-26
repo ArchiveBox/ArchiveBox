@@ -123,6 +123,8 @@ jobs:
   dev-image:
     name: Publish early dev image
     needs: docker-digests
+    env:
+      SOURCE_REF: ${{ needs.docker-digests.outputs.source_ref }}
     if: github.event_name == 'push' && github.ref_name == 'dev'
     # Serialize the registry read and both tag updates, including reruns.
     concurrency:
@@ -141,6 +143,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          ref: ${{ env.SOURCE_REF }}
           fetch-depth: 0
           filter: blob:none
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
@@ -166,6 +169,13 @@ jobs:
         shell: bash
         run: |
           set -Eeuo pipefail
+          # Only these image checks follow the selected Docker revision.
+          # The CI event and release workflow remain pinned to the original push.
+          [[ "$SOURCE_REF" =~ ^[0-9a-f]{40}$ && "$(git rev-parse HEAD)" == "$SOURCE_REF" ]]
+          if [[ "$SOURCE_REF" != "$GITHUB_SHA" ]]; then
+            echo "Using selected dev image $SOURCE_REF for push $GITHUB_SHA"
+            GITHUB_SHA="$SOURCE_REF"
+          fi
           [[ "$(< /tmp/digests/source-ref)" == "$GITHUB_SHA" ]]
           mapfile -t digests < <(find /tmp/digests -maxdepth 1 -type f -printf '%f\n' | LC_ALL=C sort | grep -E '^[0-9a-f]{64}$')
           [[ "${#digests[@]}" -eq 2 ]]
@@ -204,6 +214,8 @@ jobs:
   docker-validation:
     name: Validate Docker image ${{ matrix.platform }}
     needs: docker-digests
+    env:
+      SOURCE_REF: ${{ needs.docker-digests.outputs.source_ref }}
     if: github.event_name == 'push' && github.ref_name == 'dev'
     runs-on: ${{ matrix.runner }}
     permissions:
@@ -222,6 +234,8 @@ jobs:
             artifact_name: digest-linux-arm64
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ env.SOURCE_REF }}
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: ${{ matrix.artifact_name }}
@@ -231,6 +245,13 @@ jobs:
         shell: bash
         run: |
           set -Eeuo pipefail
+          # Only these image checks follow the selected Docker revision.
+          # The CI event and release workflow remain pinned to the original push.
+          [[ "$SOURCE_REF" =~ ^[0-9a-f]{40}$ && "$(git rev-parse HEAD)" == "$SOURCE_REF" ]]
+          if [[ "$SOURCE_REF" != "$GITHUB_SHA" ]]; then
+            echo "Using selected dev image $SOURCE_REF for push $GITHUB_SHA"
+            GITHUB_SHA="$SOURCE_REF"
+          fi
           [[ "$(< /tmp/digests/source-ref)" == "$GITHUB_SHA" ]]
           mapfile -t digests < <(find /tmp/digests -maxdepth 1 -type f -exec basename {} \; | grep -E '^[0-9a-f]{64}$')
           [[ "${#digests[@]}" -eq 1 ]]
