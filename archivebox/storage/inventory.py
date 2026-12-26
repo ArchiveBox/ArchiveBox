@@ -909,7 +909,10 @@ def backfill_result_files(snapshots, using):
     from .models import ArchiveResultFile
 
     parents = {s.pk: s for s in snapshots}
-    pending = ArchiveResult.objects.using(using).filter(snapshot_id__in=parents).exclude(legacy_output_files={})
+    # Backfill has no lifecycle or membership changes. The normal update
+    # path reads webhook subscriptions before writing, which would upgrade
+    # a deferred SQLite read transaction under contention.
+    pending = ArchiveResult._base_manager.using(using).filter(snapshot_id__in=parents).exclude(legacy_output_files={})
     rows = pending.only("snapshot_id", "plugin", "process_id", "legacy_output_files").order_by("snapshot_id", "modified_at", "pk")
     reports = {}
     for result in rows:
