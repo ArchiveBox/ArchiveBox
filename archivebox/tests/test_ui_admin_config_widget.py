@@ -8,6 +8,7 @@ from django.http import HttpResponse
 from django.template.loader import render_to_string
 from django.templatetags.static import static
 from django.test import RequestFactory
+from django.utils.html import strip_tags
 
 from archivebox.base_models.admin import KeyValueWidget
 from archivebox.config.common import get_config
@@ -492,7 +493,7 @@ def test_unconfigured_banner_does_not_show_setup_wizard_to_non_superusers():
 
     assert 'id="archivebox-setup-wizard"' not in html
     assert html.count('id="archivebox-system-warning-banner"') == 1
-    assert "Ask an ArchiveBox superuser to finish server setup" in html
+    assert strip_tags(html).strip() == "First-time setup not complete, sign up or log in as an admin to continue"
 
 
 @pytest.mark.parametrize(

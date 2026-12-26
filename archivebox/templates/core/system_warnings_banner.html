@@ -6,6 +6,11 @@
 {% endcomment %}
 {% if mode == "unconfigured" and can_configure and machine_admin_url %}
   {% include "setup_wizard.html" %}
+{% elif mode == "unconfigured" %}
+  <div id="archivebox-system-warning-banner" role="status"
+       style="background:#dc2626;color:#fff;padding:6px 12px;text-align:center;text-wrap:balance;font:600 13px/1.4 var(--font-family-primary);">
+    First-time setup not complete, <span style="white-space:nowrap">sign up</span> or log in as an admin to continue
+  </div>
 {% elif mode %}
   <div id="archivebox-system-warning-banner" role="{% if mode == "read_only" %}status{% else %}alert{% endif %}" aria-live="polite"
        style="position:fixed;top:-10px;left:50%;transform:translateX(-50%);
@@ -21,8 +26,7 @@
       {% elif mode == "high_memory" %}⚠ high memory
       {% elif mode == "high_load" %}⚠ high load
       {% elif mode == "unsafe" %}⚠ unsafe
-      {% elif mode == "base_url_mismatch" %}⚠ base_url mismatch
-      {% else %}⚠ base_url not set{% endif %}
+      {% elif mode == "base_url_mismatch" %}⚠ base_url mismatch{% endif %}
     </span>
 
     {% if mode == "read_only" %}
@@ -47,8 +51,6 @@
     {% elif mode == "base_url_mismatch" %}
       This address differs from the configured BASE_URL. Canonical address:
       <a href="{{ configured_base_url }}" style="color:#fff;text-decoration:underline;text-transform:none;">{{ configured_base_url }}</a>
-    {% else %}
-      Ask an ArchiveBox superuser to finish server setup and pin the canonical URL.
     {% endif %}
   </div>
 {% endif %}

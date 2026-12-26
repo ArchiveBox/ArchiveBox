@@ -31,8 +31,9 @@
     </head>
     <body{% block bodyclass %}{% endblock %}>
         <a class="skip-to-content-link" href="#content">Skip to main content</a>
-        {% system_warnings_banner %}
         <div id="container">
+            {# Include the setup banner in the library's viewport height so the footer stays in view. #}
+            {% system_warnings_banner %}
             <div id="header" role="banner">
                 <div id="branding">
                     <h1 id="site-name">

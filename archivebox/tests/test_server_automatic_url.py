@@ -50,6 +50,7 @@ def test_safe_single_domain_login_does_not_require_base_url(tmp_path):
             assert response.status_code == 200, (hostname, response.status_code)
             assert 'name="password"' in response.text, hostname
             assert "base_url not set" not in response.text.lower(), hostname
+            assert "First-time setup not complete" not in response.text, hostname
             assert "archivebox-setup-wizard" not in response.text, hostname
             csrf = re.search(r'name="csrfmiddlewaretoken" value="([^"]+)"', response.text)
             assert csrf, hostname
@@ -74,6 +75,7 @@ def test_safe_single_domain_login_does_not_require_base_url(tmp_path):
             )
             assert admin.status_code == 200, (hostname, admin.status_code)
             assert "base_url not set" not in admin.text.lower(), hostname
+            assert "First-time setup not complete" not in admin.text, hostname
             assert "archivebox-setup-wizard" not in admin.text, hostname
     finally:
         stop_archivebox_process(process)
