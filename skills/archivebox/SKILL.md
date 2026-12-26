@@ -90,6 +90,6 @@ archivebox run
 ## Verification
 
 Run the test suite with `uv run pytest archivebox/tests -x` and repository checks
-with `uv run prek run -c .github/pre-commit-config.yaml --all-files`. For focused work, select the relevant tests.
+with `uv run prek run --all-files`. For focused work, select the relevant tests.
 
 Releases are published only by `.github/workflows/release.yml` after the complete `dev` CI workflow succeeds. Local development and deployment commands must not publish packages, images, tags, or GitHub releases.

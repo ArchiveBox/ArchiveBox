@@ -146,7 +146,7 @@ dev = [
     "viztracer>=0.17.0",                               # usage: viztracer ../.venv/bin/archivebox manage check
     # "snakeviz",                                      # usage: python -m cProfile -o flamegraph.prof ../.venv/bin/archivebox manage check
     ### LINTING
-    "prek>=0.3.6",
+    "prek>=0.6.0",
     "ruff>=0.6.6",
     "pyright>=1.1.406",
     "ty>=0.0.1a19",
@@ -249,6 +249,82 @@ excludes = [
 [tool.setuptools]
 packages = ["archivebox"]
 package-dir = {"archivebox" = "archivebox"}
+
+[tool.prek]
+default_language_version = { python = "python3.13" }
+
+[[tool.prek.repos]]
+repo = "https://github.com/asottile/yesqa"
+rev = "v1.5.0"
+hooks = [{ id = "yesqa" }]
+
+[[tool.prek.repos]]
+repo = "https://github.com/codespell-project/codespell"
+rev = "v2.4.1"
+hooks = [
+    # Captured JavaScript and exact model vocabulary are not prose.
+    { id = "codespell", exclude = '^archivebox/(tests/fixtures/crontab-resources/index\.js|templates/static/tag-color-hues\.js)$', additional_dependencies = ["tomli"] },
+]
+
+[[tool.prek.repos]]
+repo = "https://github.com/asottile/pyupgrade"
+rev = "v3.20.0"
+hooks = [{ id = "pyupgrade", args = ["--py313-plus"] }]
+
+[[tool.prek.repos]]
+repo = "https://github.com/asottile/add-trailing-comma"
+rev = "v3.1.0"
+hooks = [{ id = "add-trailing-comma" }]
+
+[[tool.prek.repos]]
+repo = "local"
+
+[[tool.prek.repos.hooks]]
+id = "oxlint"
+name = "oxlint"
+entry = "uv run --no-sync --no-sources python .github/lint_js.py"
+language = "system"
+files = '\.[cm]?[jt]sx?$|\.html$|^\.github/(?:oxlintrc\.json|lint_js\.py)$'
+pass_filenames = false
+
+[[tool.prek.repos.hooks]]
+id = "ruff-format"
+name = "ruff-format"
+entry = "uv run --active --no-sync --no-sources ruff format"
+language = "system"
+types_or = ["python", "pyi"]
+
+[[tool.prek.repos.hooks]]
+id = "ruff-check"
+name = "ruff-check"
+entry = "uv run --active --no-sync --no-sources ruff check --fix"
+language = "system"
+types_or = ["python", "pyi"]
+
+[[tool.prek.repos]]
+repo = "https://github.com/pre-commit/pre-commit-hooks"
+rev = "v5.0.0"
+hooks = [
+    { id = "check-ast" },
+    { id = "check-toml" },
+    { id = "check-yaml", exclude = '^\.github/workflows/homebrew\.yml$' },
+    { id = "check-json" },
+    { id = "check-merge-conflict" },
+    { id = "check-symlinks" },
+    { id = "destroyed-symlinks" },
+    { id = "check-case-conflict" },
+    { id = "check-illegal-windows-names" },
+    { id = "check-shebang-scripts-are-executable", exclude = '^(archivebox/.*\.py|archivebox/tests/.*\.py|archivebox/personas/export_browser_state\.js)$' },
+    { id = "mixed-line-ending" },
+    { id = "fix-byte-order-marker" },
+    # Preserve exact captured bytes (proofs and stylesheet SRI fixtures).
+    { id = "end-of-file-fixer", exclude = '^archivebox/tests/fixtures/(legacy_proofs/.*\.json|crontab-resources/styles\.css)$' },
+    { id = "detect-private-key" },
+    { id = "debug-statements" },
+    { id = "forbid-submodules", exclude = "^docs$" },
+    { id = "check-added-large-files", args = ["--maxkb=600"] },
+    { id = "name-tests-test", args = ["--pytest-test-first"], exclude = '^archivebox/tests/(data/|fixtures\.py$|migrations_helpers\.py$|export_helpers\.py$)' },
+]
 
 [tool.ruff]
 line-length = 140
