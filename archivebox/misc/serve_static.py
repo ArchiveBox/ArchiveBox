@@ -899,7 +899,7 @@ def _render_directory_index(
         "admin_login_hint": static_previews is None and admin_login_hint(request),
         "STATIC_CACHE_KEY": static_cache_key,
     }
-    if context["admin_login_hint"]:
+    if request is not None and context["admin_login_hint"]:
         # The ZIP links vary with the same hint as the snapshot header.
         request.archivebox_cache_policy = "private"
     with measure_replay_phase(request, "render"):
