@@ -107,7 +107,15 @@
         color: var(--blue);
       }
       #file-count {
-        color: var(--muted);
+        min-width: 18px;
+        padding: 0 5px;
+        border-radius: 999px;
+        background: var(--line);
+        color: var(--ink);
+        font-size: 11px;
+        font-weight: 600;
+        line-height: 18px;
+        text-align: center;
         white-space: nowrap;
         font-variant-numeric: tabular-nums;
       }
@@ -614,7 +622,7 @@
             {% if title %}<span>/</span><span>{{ title }}</span>{% endif %}
           {% endif %}
         </div>
-        <span id="file-count" aria-live="polite">[<span id="count"><span id="visible-file-count">{{ file_list|length }}</span></span>]</span>
+        <span id="file-count" aria-live="polite"><span id="count"><span id="visible-file-count">{{ file_list|length }}</span></span></span>
         <span id="filename"></span>
       </div>
       {% include "static/preview_mode.html" %}
