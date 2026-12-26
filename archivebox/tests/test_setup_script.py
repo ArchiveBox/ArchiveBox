@@ -44,3 +44,15 @@ def test_setup_script_has_valid_bash_syntax():
     result = subprocess.run(["bash", "-n", SETUP_SCRIPT], capture_output=True, text=True, timeout=10)
 
     assert result.returncode == 0, result.stderr
+
+
+def test_setup_script_cut_short_is_a_syntax_error():
+    lines = SETUP_SCRIPT.read_text().splitlines(keepends=True)
+
+    # `curl | bash` runs a script while it is still downloading. The body is one
+    # brace group, which bash reads up to the closing brace before running any
+    # of it, so a download that stops early must not parse as a complete script.
+    for cut in range(2, len(lines)):
+        result = subprocess.run(["bash", "-n"], input="".join(lines[:cut]), capture_output=True, text=True, timeout=10)
+
+        assert result.returncode != 0, f"the first {cut} lines of bin/setup.sh run as a complete script"

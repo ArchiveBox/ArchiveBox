@@ -1,4 +1,10 @@
 #!/usr/bin/env bash
+{
+# The rest of this script is one group in braces. bash reads a group up to its
+# closing brace before it runs any of it. Piped in from curl, a download that
+# stops early is then a syntax error and nothing runs. Read line by line, bash
+# would run the part that arrived and exit 0 with ArchiveBox half set up.
+
 # ArchiveBox Setup Script (Ubuntu/Debian/FreeBSD/macOS)
 #   - Project Homepage: https://github.com/ArchiveBox/ArchiveBox
 #   - Install Documentation: https://github.com/ArchiveBox/ArchiveBox/wiki/Install
@@ -516,3 +522,4 @@ echo "    curl -fsSL 'https://raw.githubusercontent.com/ArchiveBox/ArchiveBox/ma
 echo "    ${FOLLOWUP_SUDO}archivebox add 'https://example.com'"              # archive a new URL
 echo "    ${FOLLOWUP_SUDO}archivebox list                                    # see URLs archived"
 echo "    ${FOLLOWUP_SUDO}archivebox help                                    # see more help & examples"
+}
