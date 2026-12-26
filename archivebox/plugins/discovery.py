@@ -265,7 +265,11 @@ def get_snapshot_role_names(role: str) -> tuple[str, ...]:
     manifest_key = f"snapshot_{role}"
     providers = []
     for plugin in get_plugin_catalog().values():
-        enabled = plugin.manifest.get(manifest_key, False)
+        enabled = plugin.manifest.get(manifest_key)
+        # Older reader manifests already identify replayable article HTML.
+        # An explicit snapshot_files setting always takes precedence.
+        if role == "files" and enabled is None:
+            enabled = plugin.manifest.get("snapshot_html_replay") and plugin.manifest.get("snapshot_output_group") == "article_text"
         order = plugin.manifest.get(f"{manifest_key}_order", 0)
         if enabled:
             providers.append((order, plugin.name))

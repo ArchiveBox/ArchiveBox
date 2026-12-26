@@ -25,6 +25,12 @@ def test_html_replay_roles_cover_saved_page_and_article_producers():
     )
 
 
+def test_article_html_opens_in_the_file_browser():
+    files = set(get_snapshot_role_names("files"))
+    assert {"readability", "defuddle", "mercury", "trafilatura"} <= files
+    assert files.isdisjoint({"dom", "singlefile", "wget", "mediawiki"})
+
+
 def test_replay_bundle_is_declared_by_its_provider():
     declaration = get_plugin_catalog()["archivewebpage"].manifest["replay_assets"]
     assert declaration["wacz"] == ["replay/ui.js", "replay/sw.js", "replay/sw-index.js", "replay/replay.html"]

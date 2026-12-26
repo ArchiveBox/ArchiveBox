@@ -1691,7 +1691,7 @@ def test_responsive_header_and_expanded_stack_scroll_with_page(
         group = page.locator(".output-stack-article_text")
         group.click()
         stack = page.locator(".header-bottom")
-        from archivebox.plugins.discovery import get_plugin_catalog
+        from archivebox.plugins.discovery import get_snapshot_role_names
 
         bottom_card = page.locator("#stack-tray .thumb-card").last
         header_position = """e => ({
@@ -1718,7 +1718,7 @@ def test_responsive_header_and_expanded_stack_scroll_with_page(
             folder, filename = require(selected_path).rsplit("/", 1)
             selection = parse_qs(selected_url.query)
             assert "card" not in selection
-            if get_plugin_catalog()[folder].manifest.get("snapshot_files"):
+            if folder in get_snapshot_role_names("files"):
                 assert selected_url.path.endswith(f"/{folder}/")
                 assert selection["files"] == ["1"]
                 assert selection["file"] == [filename]

@@ -59,10 +59,9 @@ def test_redirected_image_replays_in_article_card_and_full_view(snapshot, live_s
         assert card_url
         expect(page.locator("#main-frame")).to_have_attribute("src", card_url)
         viewer = page.frame_locator("#main-frame")
-        if "files=1" in card_url:
-            expect(viewer.locator("#filename")).to_have_text("content.html")
-            viewer = viewer.frame_locator("#content iframe")
-        full = viewer.frame_locator("iframe")
+        assert "files=1" in card_url
+        expect(viewer.locator("#filename")).to_have_text("content.html")
+        full = viewer.frame_locator("#content iframe").frame_locator("iframe")
         image = full.locator('img[alt="Baidu Inc."]')
         image.wait_for()
         assert image.evaluate("async img => {try {await img.decode(); return img.naturalWidth > 0;} catch {return false;}}")
