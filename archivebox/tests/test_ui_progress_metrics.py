@@ -18,6 +18,53 @@ from archivebox.tests.conftest import ADMIN_TEST_HOST
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
+def test_debug_sql_tracker_survives_collection_refresh(initialized_archive):
+    from textwrap import dedent
+
+    from archivebox.tests.conftest import run_archivebox_cmd
+
+    # The tracker installs its query hooks at Django startup. Exercise the real
+    # debug configuration, including the refresh started by the admin header.
+    script = dedent("""
+        from django.conf import settings
+        from django.contrib.auth import get_user_model
+        from django.core.cache import caches
+        from django.db import connections
+        from django.test import Client
+        from requests_tracker.sql.sql_collector import SQLCollector
+        from requests_tracker.sql.sql_tracker import SQLTracker
+
+        from archivebox.core.models import Snapshot
+        from archivebox.crawls.models import Crawl
+        from archivebox.progressmonitor.collection import _refresh_lock, collection_summary
+
+        assert settings.DEBUG_REQUESTS_TRACKER
+        user = get_user_model().objects.create_superuser(username="collector", password="testpassword")
+        crawl = Crawl.objects.create(urls="https://docs.archivebox.io/", created_by=user)
+        snapshot = Snapshot.objects.create(crawl=crawl, url=crawl.urls)
+        collector = SQLCollector()
+        with SQLTracker(collector) as tracker:
+            assert Snapshot.objects.get(pk=snapshot.pk).url == crawl.urls
+            assert collection_summary(user) is None
+            # Wait for the worker to close its own connection before the next
+            # parameterized query, the order that broke snapshot form rendering.
+            with _refresh_lock:
+                assert collection_summary(user, refresh=False)["snapshots"] == 1
+            assert Snapshot.objects.get(pk=snapshot.pk).url == crawl.urls
+            assert tracker.database_wrapper is connections["default"]
+            assert collector.num_queries == 2
+        caches["progress"].clear()
+        client = Client(HTTP_HOST="admin.archivebox.localhost:5797")
+        client.force_login(user)
+        response = client.get(f"/admin/core/snapshot/{snapshot.pk}/change/")
+        assert response.status_code == 200 and snapshot.url.encode() in response.content
+        print("Verified debug SQL tracking")
+    """)
+    result = run_archivebox_cmd(["manage", "shell", "-c", script], cwd=initialized_archive, env={"DEBUG": "True"})
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "Verified debug SQL tracking" in result.stdout
+
+
 def await_metrics(user, **scope):
     from archivebox.progressmonitor.metrics import progress_metrics
 
