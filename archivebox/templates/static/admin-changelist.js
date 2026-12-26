@@ -493,7 +493,7 @@ if ($) {
     })
 }
 
-// Admin is a shortcut for Django's four model permissions. Keep custom
+// All is a shortcut for Django's four model permissions. Keep custom
 // permissions independent and submit only the original, named inputs.
 for (const row of document.querySelectorAll('.permission-actions')) {
     const all = row.querySelector('[data-permission-all]')
