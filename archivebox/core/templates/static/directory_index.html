@@ -923,6 +923,7 @@
             ogg: "audio/ogg",
             wav: "audio/wav",
             mp4: "video/mp4",
+            mkv: "video/matroska",
             webm: "video/webm",
           }[path.split(".").pop().toLowerCase()])) || "application/octet-stream";
         {% include "static/file_preview.js.html" %}
@@ -946,7 +947,9 @@
           if (!compact && initial && (previewLayout(requested) || !viewParams.has("layout"))) {
             openFile(initial, previewLayout(requested) ? requested : "split");
           } else if (!compact && (["grid", "split", "preview"].includes(requested) || (requested === "list" && sort.length))) {
-            switchLayout(requested);
+            // Older folder links carried a preview layout without a file.
+            // Only an explicit click on a layout button should pick the first file.
+            switchLayout(previewLayout(requested) ? previousLayout : requested);
           } else if (!viewParams.has("layout")) {
             return false;
           }

@@ -272,13 +272,13 @@
             button.setAttribute("aria-pressed", String(button.dataset.layout === layout));
           }
           saveLayout();
-          // Keep the chosen view when navigating folders without carrying a
-          // selected filename or type filter into the next directory.
+          // A folder has no selected file. Return to the list or grid the
+          // preview came from, just as closing the preview does.
           if (!archivePath && location.protocol !== "file:") {
             for (const link of document.querySelectorAll("tr.folder a.entry, tr.parent a.entry, #breadcrumbs a")) {
               const folder = new URL(link.href);
               if (!folder.searchParams.has("files") || folder.searchParams.has("download")) continue;
-              folder.searchParams.set("layout", layout);
+              folder.searchParams.set("layout", previewLayout(layout) ? previousLayout : layout);
               if (sort.length) folder.searchParams.set("sort", sort.join(","));
               link.href = folder.href;
             }

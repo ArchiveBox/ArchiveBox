@@ -185,6 +185,17 @@ def test_snapshot_file_navigation(snapshot, live_server, browser_runtime, surfac
         expect(page).to_have_url(shell)
         expect(page.locator("header .header-toggle")).to_have_count(1)
         assert page.frame_locator("#main-frame").locator("#main-frame").count() == 0
+        # Old breadcrumb URLs carried a preview layout without a selected file.
+        page.goto(nested_url + "&layout=preview")
+        expect(files.get_by_role("link", name="note.txt", exact=True)).to_be_visible()
+        expect(preview).to_be_hidden()
+        files.get_by_role("link", name="note.txt", exact=True).click()
+        files.get_by_role("button", name="Full preview", exact=True).click()
+        expect(source).to_have_text("saved folder content")
+        files.locator("#breadcrumbs a").last.click()
+        expect(page).to_have_url(nested_url + "&layout=list")
+        expect(files.get_by_role("link", name="note.txt", exact=True)).to_be_visible()
+        expect(preview).to_be_hidden()
         browser.close()
 
 
