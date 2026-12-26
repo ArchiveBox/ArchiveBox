@@ -20,6 +20,7 @@ from http import HTTPStatus
 from threading import Lock, Thread
 from time import time
 
+from django.conf import settings
 from django.core.cache import cache, caches
 from django.db import DatabaseError, close_old_connections, connections
 from archivebox.misc.db import preview_query_budget, preview_timed_out
@@ -33,6 +34,19 @@ from django.utils import timezone
 # cached value (or None). Serializing refreshes also avoids competing scans for
 # different crawls/users when many viewer tabs open at once.
 _refresh_lock = Lock()
+
+
+def refresh_context():
+    # copy_context() shares mutable values. The debug SQL tracker remembers
+    # the last connection opened, so sharing it would leave the request
+    # formatting its next query on the refresh thread's closed connection.
+    # Isolate only that tracker and keep the request's user and trace context.
+    if settings.DEBUG_REQUESTS_TRACKER:
+        from requests_tracker.sql.sql_tracker import SQLTracker
+
+        with SQLTracker():
+            return copy_context()
+    return copy_context()
 
 
 def record_rate_limits(crawl_id, deadlines, retry_at):
@@ -256,7 +270,7 @@ def crawl_summary(crawl_id, *, snapshot_id=None, completed=None, total=None, act
         try:
             # The refresh belongs to the request that scheduled it, including
             # its trace and user context, even if the response finishes first.
-            Thread(target=copy_context().run, args=(refresh_counts,), name="crawl-summary", daemon=True).start()
+            Thread(target=refresh_context().run, args=(refresh_counts,), name="crawl-summary", daemon=True).start()
         except RuntimeError:
             _refresh_lock.release()
             logging.getLogger(__name__).exception("Could not start crawl totals refresh")
@@ -386,7 +400,7 @@ def collection_summary(user, *, public=False, refresh=True):
 
         try:
             # Plain threads otherwise drop the initiating request's context.
-            Thread(target=copy_context().run, args=(refresh_counts,), name="collection-summary", daemon=True).start()
+            Thread(target=refresh_context().run, args=(refresh_counts,), name="collection-summary", daemon=True).start()
         except RuntimeError:
             _refresh_lock.release()
             logging.getLogger(__name__).exception("Could not start collection totals refresh")
@@ -431,7 +445,7 @@ def snapshot_list_count(queryset, *, refresh=True):
 
         try:
             # Attribute this count to its requesting page, not an orphan SQL span.
-            Thread(target=copy_context().run, args=(refresh_counts,), name="snapshot-list-count", daemon=True).start()
+            Thread(target=refresh_context().run, args=(refresh_counts,), name="snapshot-list-count", daemon=True).start()
         except RuntimeError:
             _refresh_lock.release()
             logging.getLogger(__name__).exception("Could not start snapshot list count refresh")

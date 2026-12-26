@@ -1,7 +1,6 @@
 from typing import Any, cast
 from django.forms import ChoiceField
 from functools import wraps
-from contextvars import copy_context
 from heapq import nlargest, nsmallest
 import logging
 from threading import Thread
@@ -32,7 +31,7 @@ from archivebox.core.list_results_util import favicon_results, snapshot_favicon_
 from archivebox.core.models import Snapshot
 from archivebox.core.domain_grouping import domain_key_from_url, domain_row_data, domains_with_nested_suffixes
 from archivebox.misc.paginators import snapshot_page_count
-from archivebox.progressmonitor.collection import _refresh_lock
+from archivebox.progressmonitor.collection import _refresh_lock, refresh_context
 from archivebox.core.permissions import PERMISSIONS_PUBLIC, get_snapshot_permissions
 from archivebox.core.routes_util import build_original_url, build_snapshot_detail_url, build_snapshot_export_urls, is_snapshot_subdomain
 from archivebox.personas.models import Persona
@@ -103,7 +102,7 @@ def _domain_rows():
 
         try:
             # The cached summary refresh still belongs to this page request.
-            Thread(target=copy_context().run, args=(refresh,), name="domain-summary", daemon=True).start()
+            Thread(target=refresh_context().run, args=(refresh,), name="domain-summary", daemon=True).start()
         except RuntimeError:
             _refresh_lock.release()
             logging.getLogger(__name__).exception("Could not start domain metadata refresh")

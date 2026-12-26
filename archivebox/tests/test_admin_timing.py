@@ -133,7 +133,7 @@ def test_nonstaff_no_admin_metrics(client, django_user_model):
 
 
 @pytest.mark.parametrize("use_folder", (False, True))
-def test_admin_timing_query_preserves_filter_scope_without_leaking_marker(admin_client, snapshot, use_folder):
+def test_timing_query_preserves_filter_scope_without_leaking_marker(admin_client, snapshot, use_folder):
     from archivebox.core.models import Folder, Snapshot
 
     filters = {}

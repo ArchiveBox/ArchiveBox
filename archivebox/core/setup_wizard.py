@@ -92,7 +92,7 @@ def get_setup_wizard_context(request, config, *, storage=None) -> dict[str, Any]
                         or persona.COOKIES_FILE
                         or persona.AUTH_STORAGE_FILE
                         or (persona.path / "chrome_profile" / "Local State").is_file()
-                    )
+                    ),
                 ),
                 persona_url=reverse("admin:personas_persona_change", args=[persona.pk])
                 if persona

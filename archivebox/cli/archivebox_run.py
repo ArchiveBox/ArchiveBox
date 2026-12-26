@@ -361,10 +361,11 @@ def run_runner(
                     # the outer command's normal error/shutdown handling.
                     from abx_dl.services.crawl_lifecycle_service import SnapshotAttemptError
 
-                    if daemon or not isinstance(e, SnapshotAttemptError):
+                    if not isinstance(e, SnapshotAttemptError) or (daemon and crawl_id is not None):
                         raise
-                    # The failed attempt is already final. Continue only the
-                    # remaining queue, retaining failure for this command's exit.
+                    # A scoped worker reports failure to its caller. The collection
+                    # daemon also owns unrelated crawl threads: exiting here would
+                    # abandon their hooks and profiles over an already sealed attempt.
                     logger.exception("Runner error: %s: %s", type(e).__name__, e)
                     exit_code = 1
         if daemon and shutdown_state.signal_name:

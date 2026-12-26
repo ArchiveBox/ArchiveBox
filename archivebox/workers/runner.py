@@ -239,14 +239,14 @@ def _runner_task_context() -> contextvars.Context:
 
 
 @asynccontextmanager
-async def _snapshot_db_context():
+async def _runner_db_context(*, snapshot: bool = False):
     from asgiref.sync import AsyncToSync, ThreadSensitiveContext
     from django.db import connection, connections
 
-    # Django otherwise serializes every capture behind a single executor.
-    # PostgreSQL can write independent snapshots concurrently. SQLite has
-    # one writer, and an enclosing synchronous caller owns its own connection.
-    if connection.vendor != "postgresql" or getattr(AsyncToSync.executors, "current", None):
+    # Keep SQLite snapshot writes serialized. Crawl setup and teardown
+    # need their own thread on either backend, unless a synchronous caller
+    # already owns the connection.
+    if (snapshot and connection.vendor != "postgresql") or getattr(AsyncToSync.executors, "current", None):
         yield
         return
     async with ThreadSensitiveContext() as context:
@@ -795,7 +795,11 @@ class CrawlRunner:
                 def start_profile(copy, lock):
                     self._profile_copy = asyncio.run_coroutine_threadsafe(asyncio.to_thread(copy, lock), loop)
 
-                snapshot_ids = await sync_to_async(self.load_run_state, thread_sensitive=True)(start_profile=start_profile)
+                # DNS checks for a seed list and persona preparation can take
+                # seconds. Sharing Django's default executor here strands other
+                # crawls' hook completions before they even reach the database.
+                async with _runner_db_context():
+                    snapshot_ids = await sync_to_async(self.load_run_state, thread_sensitive=True)(start_profile=start_profile)
                 register_plugin_eventbus(self.bus, normalize_runtime_config(self.base_config))
                 # Reuse the cost this process already learned even when a limit
                 # is configured: the limit caps concurrency, it is not a reason
@@ -854,9 +858,10 @@ class CrawlRunner:
                     archive_dir = CONSTANTS.ARCHIVE_DIR.resolve()
                     overlaps_archive = lib_dir.is_relative_to(archive_dir) or archive_dir.is_relative_to(lib_dir)
                     projection = partial(project_abxpkg_derived_cache_to_db, lib_dir)
-                    if overlaps_archive or not after_lifecycle_locks(projection):
-                        await sync_to_async(projection, thread_sensitive=True)()
-                    await sync_to_async(self.finalize_run_state, thread_sensitive=True)()
+                    async with _runner_db_context():
+                        if overlaps_archive or not after_lifecycle_locks(projection):
+                            await sync_to_async(projection, thread_sensitive=True)()
+                        await sync_to_async(self.finalize_run_state, thread_sensitive=True)()
                 if self._user_aborted:
                     raise KeyboardInterrupt
 
@@ -2038,7 +2043,7 @@ class CrawlRunner:
 
         # Both explicit and projected batches reserve room via capacity().
         # A second semaphore frozen at startup strands later increases.
-        async with _snapshot_db_context():
+        async with _runner_db_context(snapshot=True):
             parent_event = crawl_start_event or get_current_event()
             if not isinstance(parent_event, CrawlStartEvent):
                 raise RuntimeError("Snapshot events must be emitted from a CrawlStartEvent handler")

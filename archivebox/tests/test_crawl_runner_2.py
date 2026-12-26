@@ -641,3 +641,47 @@ def test_running_crawl_consumes_explicit_sealed_plugin_requests(cached_abxpkg_li
     else:
         assert request_result.end_ts <= queued_result.start_ts
     assert not ArchiveResult.objects.filter(snapshot=maintenance).exists()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_collection_daemon_keeps_serving_after_a_failed_attempt(initialized_archive, cached_abxpkg_lib_dir):
+    import time
+
+    from archivebox.core.models import Snapshot
+    from archivebox.crawls.models import Crawl
+    from archivebox.tests.conftest import cleanup_process_group, cli_env, run_archivebox_cmd
+    from archivebox.tests.test_orm_helpers import use_archivebox_db
+
+    env = cli_env(PLUGINS="hashes")
+    broken_id = _create_crawl(initialized_archive, env, "https://www.wikipedia.org/")
+    with use_archivebox_db(initialized_archive):
+        Crawl.objects.get(pk=broken_id).create_snapshots_from_urls()
+        broken = Snapshot.objects.get(crawl_id=broken_id)
+        broken.output_dir.mkdir(parents=True, exist_ok=True)
+        (broken.output_dir / "hashes").symlink_to("hashes")
+
+    runner = run_archivebox_cmd(["run", "--daemon"], cwd=initialized_archive, env=env, wait=False, start_new_session=True)
+    try:
+        for crawl_id, expected in [(broken_id, "failed"), (None, "succeeded")]:
+            # Submit the second crawl only after the first has been sealed.
+            # The same daemon must still be available to claim it.
+            if crawl_id is None:
+                crawl_id = _create_crawl(initialized_archive, env, "https://www.python.org/")
+            with use_archivebox_db(initialized_archive):
+                deadline = time.monotonic() + 60
+                while time.monotonic() < deadline:
+                    assert runner.poll() is None, runner.communicate()
+                    snapshot = Snapshot.objects.filter(crawl_id=crawl_id, status="sealed").first()
+                    if snapshot:
+                        result = snapshot.archiveresult_set.get(plugin="hashes")
+                        assert result.status == expected
+                        if expected == "failed":
+                            assert "FileExistsError" in result.output_str
+                        else:
+                            assert (snapshot.output_dir / "hashes/hashes.json").is_file()
+                        break
+                    time.sleep(0.1)
+                else:
+                    pytest.fail(f"Daemon did not seal crawl {crawl_id}")
+    finally:
+        cleanup_process_group(runner.pid)
