@@ -63,6 +63,9 @@ def file_preview_url(folder, filename):
         if (
             plugin
             and plugin.manifest.get("snapshot_output_group") == "article_text"
+            # Plain text is the main document for text-only readers. Bypassing
+            # their viewer also loses the article landmark for screen readers.
+            and "text/html" in plugin.manifest.get("output_mimetypes", ())
             and filename.lower().endswith((".md", ".markdown", ".txt"))
         ):
             return f"{quote(filename)}?preview=1&raw=1"

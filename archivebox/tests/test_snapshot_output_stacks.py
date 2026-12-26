@@ -2160,7 +2160,7 @@ def test_refreshed_metadata_card_replaces_warm_saved_output(snapshot, live_serve
             uses_files = plugin in get_snapshot_role_names("files")
             full = listing
             if uses_files:
-                expect(listing.locator(".toolbar #filename")).to_have_text(filename)
+                expect(listing.locator(".toolbar #filename")).to_have_text(output.name)
                 expect(listing.locator("body > header")).to_have_count(0)
                 full = listing.frame_locator('iframe[name="file-preview"]')
                 expect(full.locator("body > header")).to_be_hidden()

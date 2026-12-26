@@ -847,7 +847,7 @@ def _render_directory_index(
         raw_url = ""
         # A card's revision must reach the embedded viewer and its original
         # file too, or a recapture can reopen an immutable cached response.
-        if preview and request.GET.get("file") == url and (revision := request.GET.get("_abx_rev")):
+        if preview and request is not None and request.GET.get("file") == url and (revision := request.GET.get("_abx_rev")):
             suffix = f"&_abx_rev={quote(revision, safe='')}"
             preview_url += suffix
             raw_url = f"{quote(url)}?raw=1{suffix}"

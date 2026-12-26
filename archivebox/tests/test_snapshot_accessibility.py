@@ -231,7 +231,8 @@ def test_main_form_accessible_names(admin_client):
 
 @pytest.mark.django_db(transaction=True)
 def test_browser_accessibility_tree_and_keyboard(snapshot, admin_user, live_server, browser_runtime, tmp_path):
-    from playwright.sync_api import sync_playwright
+    from playwright.sync_api import expect, sync_playwright
+    from archivebox.plugins.discovery import get_plugin_catalog
     from archivebox.machine.models import Machine
 
     port = urlsplit(live_server.url).port
@@ -322,8 +323,24 @@ def test_browser_accessibility_tree_and_keyboard(snapshot, admin_user, live_serv
             preview.click()
             assert preview.get_attribute("aria-current") == "true"
             viewer = page.locator("#main-frame").content_frame
+            # File previews embed the article viewer inside the plugin folder.
+            if get_plugin_catalog()["htmltotext"].manifest.get("snapshot_files"):
+                expect(viewer.locator("body")).to_have_attribute("data-layout", "preview")
+                expect(viewer.locator("#entries .entry-name")).to_have_text(["../", "htmltotext.txt"])
+                with page.expect_download() as download:
+                    viewer.get_by_role("button", name="Download", exact=True).click()
+                assert download.value.suggested_filename == "htmltotext.txt"
+                assert download.value.path().read_text() == "Accessible archived article"
+                viewer = viewer.frame_locator("#content iframe")
             viewer.get_by_role("article").filter(has_text="Accessible archived article").wait_for()
-            assert viewer.get_by_role("link", name="View raw", exact=True).count() == 1
+            # The folder owns the embedded toolbar. Check the viewer's own
+            # raw link on the standalone page where that toolbar is visible.
+            standalone = browser.new_page()
+            output = viewer.locator("body").evaluate("body => body.ownerDocument.URL")
+            standalone.goto(urlsplit(output)._replace(query="preview=1").geturl())
+            expect(standalone.get_by_role("article")).to_have_text("Accessible archived article")
+            expect(standalone.get_by_role("link", name="View raw", exact=True)).to_have_count(1)
+            standalone.close()
             page.get_by_role("button", name="Collapse stack", exact=True).click()
             assert stack.get_attribute("aria-expanded") == "false"
             assert stack.evaluate("e => e === document.activeElement")
@@ -366,7 +383,8 @@ def test_plugin_ui_discovers_snapshot_head_fragments(snapshot):
     context = Context(snapshot.get_html_details_context())
     original_title = context["title"]
     discovered = Template('{% load core_tags %}{% plugin_ui "snapshot_head" %}').render(context)
-    explicit = Template('{% load core_tags %}{% plugin_ui "seo" "snapshot_head" %}').render(context)
+    explicit = Template('{% load core_tags %}{% plugin_ui "base" "snapshot_head" %}{% plugin_ui "seo" "snapshot_head" %}').render(context)
+    assert ".snapshot-card" in explicit
     assert discovered == explicit
     assert fromstring(discovered).xpath('//meta[@property="og:title"]/@content') == ["Registered SEO fragment"]
     assert context["title"] == original_title
