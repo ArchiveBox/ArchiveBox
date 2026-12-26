@@ -673,14 +673,17 @@ def article_results():
     # HTML shell, embedded images or metadata can be large even for a login
     # prompt. Require 500 bytes of extracted text on the same successful row.
     results = ArchiveResult.objects.filter(plugin__in=providers, status=ArchiveResult.StatusChoices.SUCCEEDED)
-    linked = results.filter(
-        legacy_output_files={},
-        file_links__path="content.html",
-        file_links__file__size__gt=0,
-    ).filter(file_links__path="content.txt", file_links__file__size__gte=500)
-    # SQL OR across two joins would multiply every file of a legacy result.
-    # Keep both predicates on one report and both branches indexable.
-    legacy = results.exclude(legacy_output_files={}).filter(
+    from archivebox.storage.models import ArchiveResultFile
+
+    # Correlate both probes to this provider. An IN subquery over all
+    # results can scan the entire archive for a single page of cards.
+    links = ArchiveResultFile.objects.filter(archiveresult_id=OuterRef("pk"))
+    linked = (
+        Q(legacy_output_files={})
+        & Exists(links.filter(path="content.html", file__size__gt=0))
+        & Exists(links.filter(path="content.txt", file__size__gte=500))
+    )
+    legacy = ~Q(legacy_output_files={}) & Q(
         **{
             "legacy_output_files__content.html__size__gt": 0,
             "legacy_output_files__content.html__size__lte": sys.maxsize,
@@ -688,7 +691,7 @@ def article_results():
             "legacy_output_files__content.txt__size__lte": sys.maxsize,
         },
     )
-    return results.filter(Q(pk__in=linked.values("pk")) | Q(pk__in=legacy.values("pk")))
+    return results.filter(linked | legacy)
 
 
 COLLECTION_FILETYPES = {"music", "podcast", "paper"}
