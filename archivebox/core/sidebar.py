@@ -101,7 +101,7 @@ def sidebar_search_placeholder(request, *, entries=(), folder_tree=None, public=
             if folder_tree is None and public:
                 folder_tree = Folder.tree(public=True, request=request)
             if folder_tree is None:
-                name = Folder.objects.filter(pk=value).values_list("name", flat=True).first()
+                name = scoped_records(request.user, Folder.objects.filter(pk=value)).values_list("name", flat=True).first()
             else:
                 name = next((folder.name for folder in folder_tree if str(folder.pk) == value), None)
             icon = "📂"
@@ -115,6 +115,8 @@ def sidebar_search_placeholder(request, *, entries=(), folder_tree=None, public=
                         scope_qs = discoverable_snapshots_queryset(request, Snapshot.objects.all())
                         membership = _tag_snapshot_memberships().filter(snapshot__in=scope_qs)
                         tags = tags.filter(Exists(membership))
+                    else:
+                        tags = scoped_records(request.user, tags)
                     name = tags.values_list("name", flat=True).first()
             else:
                 icon = "🌐"

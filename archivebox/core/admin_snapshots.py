@@ -160,7 +160,7 @@ class SnapshotFolderListFilter(admin.SimpleListFilter):
                 # the sidebar but still need the same viewer and ordering.
                 folders = getattr(request, "_archivebox_folders_by_id", None)
                 if folders is None:
-                    return Folder.objects.filter(pk=folder_id).first()
+                    return scoped_records(request.user, Folder.objects.filter(pk=folder_id)).first()
                 return folders.get(Folder._meta.pk.to_python(folder_id))
             except (ValueError, ValidationError):
                 return None
@@ -173,8 +173,9 @@ class SnapshotFolderListFilter(admin.SimpleListFilter):
             if (folders := getattr(request, "_archivebox_folders_by_id", None)) is not None:
                 folder = folders.get(Folder._meta.pk.to_python(self.value()))
                 return [(str(folder.pk), folder.path_label)] if folder else [("", "")]
-            folders = Folder.objects.filter(pk=self.value()).only("name", "parent")
-            return [(item["id"], item["name"]) for item in Folder.picker_choices(folders)] or [("", "")]
+            visible = scoped_records(request.user, Folder.objects.all())
+            folders = visible.filter(pk=self.value()).only("name", "parent")
+            return [(item["id"], item["name"]) for item in Folder.picker_choices(folders, visible=visible)] or [("", "")]
         except ValidationError:
             return [("", "")]
 
@@ -206,7 +207,7 @@ class TagNameListFilter(admin.SimpleListFilter):
     def lookups(self, request, model_admin):
         selected = self.value()
         if selected and selected.isdigit():
-            tag = Tag.objects.filter(pk=int(selected)).only("name").first()
+            tag = scoped_records(request.user, Tag.objects.filter(pk=int(selected))).only("name").first()
             if tag:
                 return [(selected, tag.name)]
         return [("", "")]

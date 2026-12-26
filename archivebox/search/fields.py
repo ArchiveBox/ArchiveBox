@@ -77,7 +77,8 @@ def suggestions(request):
         values = choices(Tag.objects.filter(Exists(scope.filter(tags=OuterRef("pk")))), "name")
     elif key == "folder":
         if is_admin_user(request):
-            values = [choice["name"] for choice in scoped_records(request.user, Folder.objects.matching_name(prefix)).picker_page(limit=20)]
+            folders = scoped_records(request.user, Folder.objects.all())
+            values = [choice["name"] for choice in folders.picker_page(limit=20, term=prefix)]
         else:
             folders = Folder.tree(public=True, path_pattern=literal_pattern(prefix), request=request)
             values = [folder.path_label for folder in folders[:20]]

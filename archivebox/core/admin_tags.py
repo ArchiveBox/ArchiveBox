@@ -279,7 +279,7 @@ class TagAdmin(BaseModelAdmin):
         return changelist
 
     def get_queryset(self, request):
-        queryset = super().get_queryset(request)
+        queryset = scoped_records(request.user, super().get_queryset(request))
         # Sorting on the count column needs the SQL annotation. Ordinary
         # navigation only needs totals for the tags that reached the page.
         if not request.GET.get("o"):
@@ -457,7 +457,7 @@ class TagAdmin(BaseModelAdmin):
 
         # Include the edited tag in the same bounded membership query
         # as its suggestions, without counting it again in the preview.
-        similar = get_matching_tags(query=current_name)
+        similar = scoped_records(request.user, get_matching_tags(query=current_name))
         if obj and obj.pk:
             similar = similar.exclude(pk=obj.pk)
         tags = list(similar[:12])

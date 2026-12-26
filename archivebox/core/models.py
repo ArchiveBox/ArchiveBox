@@ -100,17 +100,33 @@ class FolderQuerySet(models.QuerySet):
         matches = Q(name__icontains=term)
         parts = term.split(" / ")
         if len(parts) > 1 and all(parts):
-            matches |= Q(**{f"{'parent__' * depth}name__icontains": part for depth, part in enumerate(reversed(parts))})
+            path = Q()
+            for depth, part in enumerate(reversed(parts)):
+                prefix = "parent__" * depth
+                path &= Q(**{f"{prefix}name__icontains": part})
+                if depth and self.query.where:
+                    path &= Q(**{f"{prefix}pk__in": self.order_by().values("pk")})
+            matches |= path
         return self.filter(matches)
 
-    def picker_page(self, *, limit, after=None, exclude=None):
+    def picker_page(self, *, limit, term="", destination=False, after=None, exclude=None):
         """Return matching IDs and breadcrumbs in sidebar order, including across pages."""
         db = connections[self.db]
         table = db.ops.quote_name(self.model._meta.db_table)
         # Keep membership (including destination eligibility) in the ORM. The
         # recursive part has no Django equivalent and is shared by SQLite/Postgres.
-        matches, params = self.order_by().values("pk").query.get_compiler(using=self.db).as_sql()
+        candidates = self.matching_name(term)
+        if destination:
+            candidates = candidates.destinations()
+        matches, params = candidates.order_by().values("pk").query.get_compiler(using=self.db).as_sql()
         params = list(params)
+        # The original queryset defines visibility. Search and destination
+        # filters can omit a readable parent without hiding its breadcrumb.
+        parent_filter = ""
+        if self.query.where:
+            visible, bindings = self.order_by().values("pk").query.get_compiler(using=self.db).as_sql()
+            parent_filter = f"AND f.parent_id IN ({visible})"
+            params.extend(bindings)
         excluded = ""
         if exclude:
             excluded = "WHERE f.id <> %s"
@@ -126,20 +142,23 @@ class FolderQuerySet(models.QuerySet):
         # Rank siblings, not the whole list. Fixed-width numeric components make
         # a parent's key a prefix of every descendant's key, even at page breaks.
         # Ascend from matches first so a rare search only sorts its own branches.
+        # Rank all visible roots together, including children of hidden parents,
+        # so different grants never reuse a cursor position.
         sql = f"""
             WITH RECURSIVE matches(id) AS ({matches}),
             ancestors(id) AS (
                 SELECT id FROM matches
                 UNION
                 SELECT f.parent_id FROM {table} f JOIN ancestors a ON f.id = a.id
-                WHERE f.parent_id IS NOT NULL
+                WHERE f.parent_id IS NOT NULL {parent_filter}
             ),
             siblings AS (
-                SELECT f.id, f.parent_id, f.name,
+                SELECT f.id, parent.id AS parent_id, f.name,
                        CAST(1000000000000000000 + ROW_NUMBER() OVER (
-                           PARTITION BY f.parent_id ORDER BY f.position, f.name COLLATE {collation}, f.id
+                           PARTITION BY parent.id ORDER BY f.position, f.name COLLATE {collation}, f.id
                        ) AS TEXT) AS step
-                FROM {table} f JOIN ancestors a ON a.id = f.id {excluded}
+                FROM {table} f JOIN ancestors a ON a.id = f.id
+                LEFT JOIN ancestors parent ON parent.id = f.parent_id {excluded}
             ),
             tree(id, label, sort_key) AS (
                 SELECT id, CAST(name AS TEXT), step FROM siblings WHERE parent_id IS NULL
@@ -464,11 +483,11 @@ class Folder(models.Model):
         return [(folder.pk, folder.path_label) for folder in (cls.tree() if folders is None else folders)]
 
     @classmethod
-    def ancestor_map(cls, folders):
+    def ancestor_map(cls, folders, *, visible=None):
         by_id = {folder.pk: folder for folder in folders}
         pending = {folder.parent_id for folder in by_id.values() if folder.parent_id} - by_id.keys()
         while pending:
-            ancestors = cls.objects.only("name", "parent").in_bulk(pending)
+            ancestors = (visible if visible is not None else cls.objects).only("name", "parent").in_bulk(pending)
             by_id.update(ancestors)
             pending = {folder.parent_id for folder in ancestors.values() if folder.parent_id} - by_id.keys()
         return by_id
@@ -482,18 +501,19 @@ class Folder(models.Model):
         return list(reversed(path))
 
     @classmethod
-    def picker_choices(cls, folders):
+    def picker_choices(cls, folders, *, visible=None):
         folders = list(folders)
-        by_id = cls.ancestor_map(folders)
+        by_id = cls.ancestor_map(folders, visible=visible)
         return [{"id": str(folder.pk), "name": " / ".join(folder.path_parts(by_id))} for folder in folders]
 
     def to_json(self):
+        parent_id = self.parent_id if getattr(self, "parent_visible", True) else None
         return {
             "type": "Folder",
             "id": str(self.pk),
             "name": self.name,
-            "parent_id": str(self.parent_id) if self.parent_id else None,
-            "parent_name": self.parent.name if self.parent_id else None,
+            "parent_id": str(parent_id) if parent_id else None,
+            "parent_name": self.parent.name if parent_id else None,
             "created_by_id": self.created_by_id,
             "created_by_username": self.created_by.username if self.created_by_id else None,
             "position": self.position,

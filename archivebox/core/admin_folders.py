@@ -7,6 +7,7 @@ from time import monotonic
 
 from django import forms
 from django.apps import apps
+from django.contrib import admin
 from django.core import signing
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import IntegrityError, OperationalError, router, transaction
@@ -111,13 +112,27 @@ class FolderAdmin(PermissionsAdminMixin):
     permission_choices = cast(Field, Folder._meta.get_field("permissions")).choices
     change_form_template = "admin/archivebox_change_form.html"
     change_list_template = "admin/core/folder/change_list.html"
-    list_display = ("name", "permissions_badge", "parent", "position", "created_by")
+    list_display = ("name", "permissions_badge", "parent_name", "position", "created_by")
     list_select_related = ("parent", "created_by")
     list_editable = ("position",)
     search_fields = ("name",)
 
+    def get_queryset(self, request):
+        folders = super().get_queryset(request)
+        if request.user.is_superuser:
+            return folders
+        # A child grant conveys no access to its parent. Check once in the
+        # list/export query and leave the actual relationship intact on save.
+        return folders.annotate(parent_visible=Exists(folders.filter(pk=OuterRef("parent_id"))))
+
+    @admin.display(description="Parent")
+    def parent_name(self, obj):
+        return obj.parent if getattr(obj, "parent_visible", True) else None
+
     def get_fields(self, request, obj=None):
-        fields = ("parent", "rules", "position", "created_by")
+        fields = ("rules", "position", "created_by")
+        if not obj or not obj.parent_id or getattr(obj, "parent_visible", True):
+            fields = ("parent", *fields)
         if obj is None or "permissions" in self.get_readonly_fields(request, obj):
             return ("name", "permissions", *fields)
         return ("name", *fields)
@@ -274,7 +289,7 @@ class FolderAdmin(PermissionsAdminMixin):
 
         visible = [obj for obj in queryset[: 100 if query is None else 20] if related_admin.has_view_or_change_permission(request, obj)]
         if model_label == "core.folder":
-            return Folder.picker_choices(visible)
+            return Folder.picker_choices(visible, visible=self.get_queryset(request))
         choices = []
         for obj in visible:
             label = str(getattr(obj, fields[0]) or "")
@@ -344,6 +359,9 @@ class FolderAdmin(PermissionsAdminMixin):
             )
             for label, values in saved.items()
         }
+        parent_choice = None
+        if current and current.parent_id and self.parent_name(current):
+            parent_choice = Folder.picker_choices([current.parent], visible=self.get_queryset(request))[0]
         owner_html = ""
         if current and current.is_default:
             plugin = current.plugin
@@ -360,7 +378,7 @@ class FolderAdmin(PermissionsAdminMixin):
                 "sort_fields": RuleQuery.sort_fields(),
                 "viewers": {name: {"title": view["title"], "query": view["query"]} for name, view in get_snapshot_list_views().items()},
                 "operators": OPERATORS,
-                "parent_choice": Folder.picker_choices([current.parent])[0] if current and current.parent_id else None,
+                "parent_choice": parent_choice,
                 "rules": current.rules if current else None,
                 "container": current.is_container if current else False,
                 "can_delete": bool(current and self.has_delete_permission(request, current)),
@@ -493,7 +511,11 @@ class FolderAdmin(PermissionsAdminMixin):
             return JsonResponse({"error": "A folder with this name already exists here."}, status=400)
 
         return JsonResponse(
-            {"name": folder.name, "display": folder_display_name(folder.name), "path_label": Folder.picker_choices([folder])[0]["name"]},
+            {
+                "name": folder.name,
+                "display": folder_display_name(folder.name),
+                "path_label": Folder.picker_choices([folder], visible=self.get_queryset(request))[0]["name"],
+            },
         )
 
     def save_folder(self, request):
@@ -521,7 +543,11 @@ class FolderAdmin(PermissionsAdminMixin):
             last_position = Folder.objects.filter(parent=folder.parent).aggregate(last=Max("position"))["last"]
             folder.position = last_position + 1 if last_position is not None else 0
         self.save_model(request, folder, form, change=bool(folder_id))
-        result = {"id": str(folder.pk), "name": folder.name, "path_label": Folder.picker_choices([folder])[0]["name"]}
+        result = {
+            "id": str(folder.pk),
+            "name": folder.name,
+            "path_label": Folder.picker_choices([folder], visible=self.get_queryset(request))[0]["name"],
+        }
         if request.POST.get("refresh_tree") == "1":
             from archivebox.core.sidebar import sidebar_page
 

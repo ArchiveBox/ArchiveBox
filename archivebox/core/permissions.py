@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from typing import cast, TYPE_CHECKING
-from django.db.models import Q, QuerySet
+from django.db.models import Exists, OuterRef, Q, QuerySet
 from django.http import HttpRequest
 from django.utils.html import format_html
 
@@ -151,6 +151,14 @@ def scoped_records(user, queryset, action="view"):
         return queryset
     model = queryset.model._meta.model_name
     write = action != "view"
+    if model == "tag" and not write:
+        from archivebox.core.models import Snapshot
+
+        # Retain the creator's own unused names. Other tags become visible
+        # through an assignment, so a revoked share removes its suggestions.
+        access = Q(created_by=user)
+        assignments = scoped_records(user, Snapshot.objects.filter(tags=OuterRef("pk")))
+        return queryset.filter(access | Q(Exists(assignments)))
     if model == "archiveresult":
         from archivebox.core.models import Snapshot
 

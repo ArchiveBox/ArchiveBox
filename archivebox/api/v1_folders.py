@@ -85,9 +85,7 @@ def folders_autocomplete(request, q: str = "", destination: bool = False, exclud
     salt = "folder-autocomplete-tree"
     from archivebox.core.permissions import scoped_records
 
-    folders = scoped_records(user, Folder.objects.matching_name(term))
-    if destination:
-        folders = folders.destinations()
+    folders = scoped_records(user, Folder.objects.all())
     last = None
     if after:
         try:
@@ -97,7 +95,7 @@ def folders_autocomplete(request, q: str = "", destination: bool = False, exclud
             last = compact_uuid(cursor[3])
         except (signing.BadSignature, ValueError, TypeError, IndexError) as error:
             raise HttpError(400, "Invalid folder cursor.") from error
-    page = folders.picker_page(limit=21, after=last, exclude=exclude)
+    page = folders.picker_page(limit=21, term=term, destination=destination, after=last, exclude=exclude)
     return {
         "choices": page[:20],
         "next": signing.dumps([*scope, page[19]["id"]], salt=salt) if len(page) > 20 else "",

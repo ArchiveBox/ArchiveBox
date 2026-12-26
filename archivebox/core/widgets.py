@@ -68,7 +68,10 @@ class FolderPicker(forms.Select):
         try:
             value = [str(compact_uuid(item)) if item else "" for item in value]
             selected = [item for item in value if item]
-            choices.extend((item["id"], item["name"]) for item in Folder.picker_choices(iterator.queryset.filter(pk__in=selected)))
+            choices.extend(
+                (item["id"], item["name"])
+                for item in Folder.picker_choices(iterator.queryset.filter(pk__in=selected), visible=iterator.queryset)
+            )
         except (ValidationError, ValueError):
             pass  # The bound field displays the invalid-choice error.
         widget = forms.Select(choices=choices)

@@ -309,6 +309,10 @@ def test_tag_delete_checks_csrf_permissions_and_redirect_target(django_user_mode
     staff.user_permissions.add(Permission.objects.get(content_type__app_label="core", codename="delete_tag"))
     assert session.post(url, HTTP_HOST=ADMIN_TEST_HOST).status_code == 403
     assert Tag.objects.filter(pk=tag.pk).exists()
+    # A model permission alone does not grant another creator's unused tag.
+    hidden = session.post(url, HTTP_HOST=ADMIN_TEST_HOST, HTTP_X_CSRFTOKEN=csrf, HTTP_ACCEPT="application/json")
+    assert hidden.status_code == 404
+    assert Tag.objects.filter(pk=tag.pk).update(created_by=staff) == 1
     response = session.post(
         url,
         {"return_to": "//example.com/admin/core/snapshot/"},

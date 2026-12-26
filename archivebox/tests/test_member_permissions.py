@@ -619,3 +619,101 @@ def test_member_folder_visibility_and_metadata(member, admin_user, library, clie
     assert library.get("/public/", {"folder": other.pk}).status_code == 404
     folder.shared_with.remove(member)
     assert library.get("/public/", {"folder": folder.pk}).status_code == 404
+
+
+def test_shared_folder_picker_starts_at_visible_root(member, admin_user, library):
+    from django.urls import reverse
+    from archivebox.core.models import Folder
+
+    member.is_staff = True
+    member.save(update_fields=["is_staff"])
+    grant(member, "core.view_folder")
+    parent = Folder.objects.create(name="Draft proposals", created_by=admin_user, permissions="private")
+    child = Folder.objects.create(name="Reading", parent=parent, created_by=admin_user, permissions="private")
+    child.shared_with.add(member)
+    picker = "/api/v1/core/folders/autocomplete/"
+    expected = [{"id": str(child.pk), "name": "Reading"}]
+    rules = reverse("admin:core_folder_rules")
+    lookup = {"app_label": "core", "model_name": "snapshot", "field_name": "folder", "term": "Reading"}
+    assert library.get(reverse("admin:autocomplete"), lookup).json()["results"] == [{"id": str(child.pk), "text": "Reading"}]
+    assert library.get(picker, {"q": "Reading"}).json()["choices"] == expected
+    assert library.get(picker, {"q": "Draft proposals / Reading"}).json()["choices"] == []
+    assert library.get(rules, {"related_field": "crawl__folder", "q": "Reading"}).json()["choices"] == expected
+    assert library.get(rules, {"folder_id": str(child.pk)}).json()["parent_choice"] is None
+    params = {"operator": "folder", "prefix": "Reading"}
+    assert library.get("/public/search-suggestions/", params).json()["values"] == ["Reading"]
+    listing = reverse("admin:core_folder_changelist")
+    for endpoint in (listing, reverse("admin:core_folder_change", args=[child.pk]), listing + "export.csv", listing + "export.jsonl"):
+        result = library.get(endpoint, {"q": "Reading"} if endpoint == listing else {})
+        assert result.status_code == 200, endpoint
+        body = b"".join(result.streaming_content) if result.streaming else result.content
+        assert b"Reading" in body and parent.name.encode() not in body and str(parent.pk).encode() not in body, endpoint
+    parent.shared_with.add(member)
+    assert parent.name.encode() in library.get(listing, {"q": "Reading"}).content
+    assert library.get(picker, {"q": "Reading"}).json()["choices"] == [{"id": str(child.pk), "name": "Draft proposals / Reading"}]
+    parent.shared_with.remove(member)
+    child.shared_with.remove(member)
+    assert library.get(picker, {"q": "Reading"}).json()["choices"] == []
+    assert library.get(reverse("admin:autocomplete"), lookup).json()["results"] == []
+
+
+@pytest.mark.parametrize("model,field", [("core/tag", "tags"), ("personas/persona", "crawl__persona"), ("crawls/crawl", "crawl")])
+def test_staff_lists_and_rule_choices_use_the_same_grants(member, admin_user, library, model, field):
+    from django.urls import reverse
+    from archivebox.core.models import Tag
+    from archivebox.personas.models import Persona
+
+    member.is_staff = True
+    member.save(update_fields=["is_staff"])
+    grant(member, "core.view_folder", "core.view_snapshot", "core.view_tag", "personas.view_persona", "crawls.view_crawl")
+    rows = []
+    for owner, label, visibility, url in (
+        (admin_user, "Reading history", "private", "https://www.loc.gov/"),
+        (admin_user, "Reading group", "unlisted", "https://www.gutenberg.org/"),
+        (member, "Reading list", "private", "https://openlibrary.org/"),
+    ):
+        snap = capture(owner, url, visibility)
+        snap.save_tags([label], created_by=owner)
+        persona = Persona.objects.create(created_by=owner, name=label, config={"PERMISSIONS": visibility})
+        crawl = snap.crawl
+        crawl.label = label
+        crawl.config = {"PERMISSIONS": visibility}
+        crawl.save(update_fields=["label", "config"])
+        rows.append({"core/tag": Tag.objects.get(name=label), "personas/persona": persona, "crawls/crawl": crawl}[model])
+    expected = {str(rows[-1].pk)}
+    app, source, relation = {
+        "core/tag": ("core", "snapshottag", "tag"),
+        "personas/persona": ("crawls", "crawl", "persona"),
+        "crawls/crawl": ("crawls", "crawlschedule", "template"),
+    }[model]
+    lookup = {"app_label": app, "model_name": source, "field_name": relation, "term": "Reading"}
+    suggestions = library.get(reverse("admin:autocomplete"), lookup).json()
+    assert {row["id"] for row in suggestions["results"]} == expected and not suggestions["pagination"]["more"]
+    listing = library.get(f"/admin/{model}/", {"q": "Reading"})
+    assert listing.status_code == 200
+    assert {str(row.pk) for row in listing.context["cl"].result_list} == expected
+    related = library.get(reverse("admin:core_folder_rules"), {"related_field": field, "q": "Reading"})
+    assert related.status_code == 200
+    assert {str(row["id"]) for row in related.json()["choices"]} == expected
+    mode = model.split("/")[1] + "s"
+    sidebar = library.get(reverse("admin-sidebar"), {"sidebar": mode, "sidebar_q": "Reading", "sidebar_sort": "name"})
+    assert sidebar.status_code == 200
+    assert b"Reading list" in sidebar.content and b"Reading history" not in sidebar.content and b"Reading group" not in sidebar.content
+
+
+def test_folder_picker_pages_across_shared_roots(member, admin_user, library):
+    from archivebox.core.models import Folder
+
+    member.is_staff = True
+    member.save(update_fields=["is_staff"])
+    grant(member, "core.view_folder")
+    for idx in range(22):
+        parent = Folder.objects.create(name=f"Collection {idx}", created_by=admin_user, permissions="private")
+        child = Folder.objects.create(name=f"Letters {idx:02d}", parent=parent, created_by=admin_user, permissions="private")
+        child.shared_with.add(member)
+    picker = "/api/v1/core/folders/autocomplete/"
+    first = library.get(picker, {"q": "Letters"}).json()
+    assert len(first["choices"]) == 20 and first["next"]
+    second = library.get(picker, {"q": "Letters", "after": first["next"]}).json()
+    assert not second["next"]
+    assert [row["name"] for row in first["choices"] + second["choices"]] == [f"Letters {idx:02d}" for idx in range(22)]

@@ -1237,13 +1237,10 @@
             function isNativePdfPreview(raw) {
                 const url = new URL(raw || 'about:blank', location.href)
                 if (!url.pathname.toLowerCase().endsWith('.pdf')) return false
-                {% if STATIC_EXPORT %}
-                return true
-                {% else %}
-                // Only an isolated capture origin can host the native PDF viewer.
-                const base = new URL("{% snapshot_base_url snapshot %}", location.href)
-                return url.origin === base.origin && base.origin !== location.origin
-                {% endif %}
+                // Online, only an isolated capture origin can host the native PDF viewer.
+                const offline = "{{ STATIC_EXPORT|yesno:'yes,no' }}" === "yes"
+                const base = new URL("{% if not STATIC_EXPORT %}{% snapshot_base_url snapshot %}{% endif %}", location.href)
+                return offline || (url.origin === base.origin && base.origin !== location.origin)
             }
             function versionSnapshotPreviewUrl(raw, outputRevision) {
                 // Refreshed outputs reuse their paths. Keep warm browser caching,
