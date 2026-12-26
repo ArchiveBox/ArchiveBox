@@ -550,11 +550,12 @@ def test_archiveresult_admin_copy_command_redacts_sensitive_env_keys(real_hook_r
 
 
 @pytest.mark.django_db(transaction=True)
-def test_process_admin_links_binary_and_iface(real_hook_result):
+def test_process_admin_links_binary_and_iface(real_hook_result, admin_client):
+    from archivebox.tests.conftest import ADMIN_TEST_HOST
     from archivebox.machine.admin import ProcessAdmin
     from archivebox.machine.models import Process
 
-    _, process, _ = real_hook_result
+    _, process, result = real_hook_result
     iface = process.iface
     assert iface is not None
     binary = install_real_binary("python3", machine=process.machine)
@@ -568,6 +569,22 @@ def test_process_admin_links_binary_and_iface(real_hook_result):
 
     assert f"/admin/machine/binary/{binary.id}/change" in binary_html
     assert f"/admin/machine/networkinterface/{iface.id}/change" in iface_html
+    assert result.hook_name in binary_html
+
+    for route, record in (("core_archiveresult", result), ("machine_process", process)):
+        response = admin_client.get(reverse(f"admin:{route}_change", args=[record.pk]), HTTP_HOST=ADMIN_TEST_HOST)
+        assert response.status_code == 200
+        doc = fromstring(response.content)
+        binary_url = reverse("admin:machine_binary_change", args=[binary.pk])
+        (node,) = doc.xpath('//a[contains(@class, "ab-node") and @href=$url]', url=binary_url)
+        assert binary.name in node.text_content()
+        assert "93_hashes.py" in node.text_content()
+        if record == result:
+            (card,) = doc.find_class("result-binary")
+            assert binary.name in card.text_content()
+            assert result.hook_name in card.text_content()
+            assert binary.version in card.text_content() and str(binary.abspath) in card.text_content()
+            assert result.hook_name not in doc.find_class("result-heading")[0].text_content()
 
 
 def test_process_admin_kill_actions_only_terminate_running_processes(running_process_record):

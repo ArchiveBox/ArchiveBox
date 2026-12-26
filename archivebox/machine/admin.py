@@ -754,10 +754,13 @@ class ProcessAdmin(MachineModelAdmin):
     def binary_info(self, process):
         if not process.binary:
             return "-"
+        # The process queryset already joins the result for hooks whose
+        # original argv no longer contains the script path.
+        hook = process.hook_script_name or process.hook_name
         return format_html(
             '<a href="/admin/machine/binary/{}/change"><code>{}</code> v{}</a>',
             process.binary.id,
-            process.binary.name,
+            f"{process.binary.name} {hook}" if hook else process.binary.name,
             process.binary.version,
         )
 

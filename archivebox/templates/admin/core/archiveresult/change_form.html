@@ -15,6 +15,8 @@
 {% if result_detail %}
 {% with detail=result_detail %}
 <section class="result-overview" aria-labelledby="result-overview-heading">
+  {# A runtime such as node runs many hooks. Prefer the script from argv and keep the recorded name for older results. #}
+  {% firstof detail.process.hook_script_name original.hook_name as hook %}
   <div class="result-identity">
     <header class="result-heading">
       <div class="result-title">
@@ -23,19 +25,22 @@
         {{ detail.status_badge }}
       </div>
       {% if detail.description %}<p>{{ detail.description }}</p>{% endif %}
-      {% if original.hook_name %}<code class="result-hook">{{ original.hook_name }}</code>{% endif %}
+      {% if hook and not crawl_diagram.binary %}<code class="result-hook">{{ hook }}</code>{% endif %}
     </header>
-    {% if crawl_diagram.binary %}
+    {% if crawl_diagram.binary and hook %}
       {% with binary=crawl_diagram.binary %}
         <a class="result-binary" href="{% url 'admin:machine_binary_change' binary.pk %}">
           <div class="result-title">
             <span class="result-icon">{% include "admin/action_icon.html" with action="terminal" %}</span>
-            <strong>{{ binary.name }}</strong>
-            <code>{{ binary.version }}</code>
+            {# Let narrow cards wrap before the distinctive part of the hook without changing copied text. #}
+            <strong>{{ binary.name }} <span class="result-hook">{% for part in hook|split:"__" %}{% if not forloop.first %}__<wbr>{% endif %}{{ part }}{% endfor %}</span></strong>
             {% include "admin/action_icon.html" with action="external" %}
           </div>
-          <div class="result-binary-info">Binary{% if binary.binprovider %} · {{ binary.binprovider }}{% endif %}</div>
-          <code>{{ binary.abspath }}</code>
+          <div class="result-binary-info">
+            {% if binary.version %}<code>v{{ binary.version }}</code>{% endif %}
+            {% if binary.binprovider and binary.binprovider != binary.name %}<code>{{ binary.binprovider }}</code>{% endif %}
+            <code>{{ binary.abspath }}</code>
+          </div>
         </a>
       {% endwith %}
     {% endif %}

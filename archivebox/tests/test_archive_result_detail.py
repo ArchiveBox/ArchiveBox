@@ -99,6 +99,8 @@ def test_archive_result_detail_uses_persisted_metadata_and_native_form(client, a
         assert f'name="{field}"' in page
     assert detail["description"] and escape(detail["description"]) in page
     assert 'href="https://plugins.archivebox.io/#screenshot"' in page
+    # A result can outlive its binary. Keep the recorded hook visible.
+    assert f'<code class="result-hook">{result.hook_name}</code>' in page
     assert "Exit 0" in page
     assert reverse("admin:machine_process_change", args=[result.process_id]) in page
     assert "this process log belongs on the process page" not in page

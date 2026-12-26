@@ -70,8 +70,10 @@ body.model-archiveresult.change-form #content .archivebox-toolbar:has(.result-so
 #content #content-main .result-binary { background: linear-gradient(120deg,light-dark(#eff6ff, var(--selected)),var(--paper)); color: light-dark(#203f63, var(--blue)); text-decoration: none; }
 #content .result-binary:hover { border-color: light-dark(#86a9d1, var(--blue)); box-shadow: 0 2px 6px #22477420; }
 .result-binary .result-icon { background: linear-gradient(#455e79, #112038); color: light-dark(#92ffdf, #81d7aa); }
-.result-binary strong { font-size: 19px; overflow-wrap: anywhere; }
-.result-binary .result-title code { background: light-dark(#dfebf8, var(--hint)); border-radius: 5px; padding: 2px 6px; color: light-dark(#28547a, var(--blue)); }
+.result-binary strong { font: 650 14px/1.45 ui-monospace, monospace; overflow-wrap: anywhere; }
+.result-binary-info { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 9px; }
+.result-binary-info code:not(:last-child) { background: light-dark(#dfebf8, var(--hint)); border-radius: 5px; padding: 2px 6px; }
+.result-binary .result-hook { color: light-dark(#28547a, var(--blue)); }
 .result-overview .status-badge{padding:3px 8px;border-radius:12px;font-size:11px;line-height:1.25;white-space:nowrap}
 .result-overview .status-badge.paused{background:light-dark(#fef3c7, #403520);color:light-dark(#92400e, #edd195)}
 .result-overview .status-badge.succeeded,.result-overview .status-badge.sealed{color:light-dark(#065f46, #81d7aa)}
@@ -174,11 +176,10 @@ body.model-archiveresult.change-form #content .archivebox-toolbar:has(.result-so
     }
     .result-identity:has(.result-binary) { grid-template-columns: minmax(0, 1fr); gap: 8px; }
     .result-identity > * { padding: 12px; }
-    .result-identity .result-binary { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 7px; }
+    .result-binary strong { font-size: 12px; }
     .result-binary .result-title > svg { display: none; }
     .result-binary .result-icon { width: 30px; height: 30px; border-radius: 8px; }
-    .result-binary .result-binary-info { margin: 0; font-size: 12px; }
-    .result-binary > code { grid-column: 1 / -1; }
+    .result-binary .result-binary-info { margin: 7px 0 0; }
     #content .result-timeline {
         padding: 2px 10px;
         /* A full-width value keeps URLs and commands readable on phones. */

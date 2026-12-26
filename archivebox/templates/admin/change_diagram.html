@@ -1,3 +1,4 @@
+{% load core_tags %}
 {# Use the saved object, so the diagram describes the current installation or capture until Save. #}
 <figure class="ab-diagram{% if machine_diagram %} machine-diagram{% else %} crawl-diagram{% if crawl_diagram.current == "archiveresult" %} result-diagram{% endif %}{% endif %}">
   <svg width="0" height="0" aria-hidden="true" style="position:absolute">
@@ -125,7 +126,13 @@
     {% else %}
     <a class="ab-node" {% if d.current == "binary" %}aria-current="page"{% elif d.binary %}href="{% url 'admin:machine_binary_change' d.binary.pk %}"{% endif %}>
       {% with terminal=True %}{% partial display %}{% endwith %}
-      <div><span>Binary</span><strong>{{ d.binary.name|default:"—" }}</strong><small>{{ d.binary.version }}</small></div>
+      {# Lead with the distinctive part of the hook in the narrow diagram. #}
+      {% firstof d.process.hook_script_name d.result.hook_name d.process.hook_name as hook %}
+      <div>
+        <span>Binary</span>
+        <strong>{{ d.binary.name|default:"—" }}</strong>
+        {% if hook and d.binary %}<small title="{{ hook }}">{{ hook|split:"__"|last|cut:".daemon"|cut:".finite"|cut:".bg" }}</small>{% else %}<small>{{ d.binary.version }}</small>{% endif %}
+      </div>
     </a>
     {% endif %}
   {% endpartialdef %}
