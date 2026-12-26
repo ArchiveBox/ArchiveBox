@@ -57,6 +57,7 @@ import django
 django.setup()
 import gzip, io, json, zipfile
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Permission
 from django.conf import settings
 from django.test import Client
 from archivebox.api.models import APIToken
@@ -121,6 +122,26 @@ assert process.wait(timeout=30) == 0, process.stderr_file.read_text()
 assert anonymous.get(private['status_url']).status_code == 403
 assert anonymous.get(private['download_url'], HTTP_X_ARCHIVEBOX_API_KEY=other_token.token).status_code == 403
 assert client.get(private['status_url']).status_code == 200
+# The worker runs without a request. Its archive must match the staff preview,
+# and the finished file must stop being downloadable when a grant is revoked.
+reader = get_user_model().objects.create_user(username='export-reader', is_staff=True)
+reader.user_permissions.add(Permission.objects.get(content_type__app_label='core', codename='view_snapshot'))
+saved[1].shared_with.add(reader)
+staff = Client(HTTP_HOST='api.archivebox.localhost:5797', HTTP_X_ARCHIVEBOX_API_KEY=APIToken.objects.create(created_by=reader).token)
+endpoint = '/api/v1/core/snapshots/export/html_zip'
+assert staff.get(endpoint).json()['count'] == 2
+response = staff.post(endpoint, '{}', content_type='application/json')
+assert response.status_code == 202, response.content
+job = response.json()
+process = Process.objects.get(pk=job['id'])
+assert process.wait(timeout=30) == 0, process.stderr_file.read_text()
+response = staff.get(job['download_url'])
+assert response.status_code == 200, response.status_code
+with zipfile.ZipFile(io.BytesIO(b''.join(response.streaming_content))) as bundle:
+    assert {row['url'] for row in json.loads(bundle.read('pages.json'))} == {saved[0].url, saved[1].url}
+response.close()
+saved[1].shared_with.remove(reader)
+assert staff.get(job['download_url']).status_code == 409
 user.is_active = False
 user.save(update_fields=['is_active'])
 assert anonymous.get(private['download_url'], HTTP_X_ARCHIVEBOX_API_KEY=token.token).status_code == 401

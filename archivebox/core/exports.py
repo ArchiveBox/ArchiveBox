@@ -176,7 +176,7 @@ def get_export_queryset(query, *, user=None, public_only=True, config=None, requ
     from django.core.exceptions import FieldDoesNotExist, FieldError
     from django.db.models import Count, Subquery
     from archivebox.core.models import ArchiveResult, Snapshot, Folder
-    from archivebox.core.permissions import public_snapshots_queryset
+    from archivebox.core.permissions import public_snapshots_queryset, scoped_records
     from archivebox.search.query import (
         SNAPSHOT_PROVENANCE_SCOPES,
         apply_snapshot_filters,
@@ -241,6 +241,10 @@ def get_export_queryset(query, *, user=None, public_only=True, config=None, requ
                 return queryset.none()
             if params.get("folder_name"):
                 queryset = queryset.filter(folder_id__in=[f.pk for f in public_folders])
+    elif user is not None:
+        # Web requests and export workers must start with the same rows as the
+        # snapshot list, before searching or limiting. Local CLI exports have no user.
+        queryset = scoped_records(user, queryset)
     # Selection stays lazy: constructing an export must not fetch admin pages,
     # run counts, or load list-card manifests before the writer consumes it.
     try:
@@ -778,13 +782,16 @@ def snapshot_export_job_view(request, process_id, *, action="status", api=False)
     if action == "download":
         if process.status != Process.StatusChoices.EXITED or process.exit_code != 0:
             return HttpResponse("Export is not complete.", status=409)
-        if public_only:
+        # A finished archive may predate a grant revocation or contain rows
+        # selected by an older worker. Check the saved selection before serving it.
+        if public_only or not user.is_superuser:
             cutoff = parse_datetime(value("--before"))
             if cutoff is None:
                 return HttpResponse(status=404)
             snapshots = get_export_queryset(
                 query,
-                public_only=True,
+                user=user,
+                public_only=public_only,
                 config=getattr(request, "archivebox_config", None),
                 selection_before=cutoff,
             )
@@ -797,7 +804,7 @@ def snapshot_export_job_view(request, process_id, *, action="status", api=False)
             else:
                 digest = selection_digest(snapshots, stream_queryset=True)
             if process.export_report.get("selection_digest") != digest:
-                return HttpResponse("The public selection changed. Export it again.", status=409)
+                return HttpResponse("The selection changed. Export it again.", status=409)
         destination = Path(value("--destination"))
         if value("--format") not in {"html_zip", "wacz"}:
             return HttpResponse(status=404)

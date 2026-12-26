@@ -34,6 +34,40 @@ def exported_body_ids(body, format):
     return {json.loads(line)["id"] for line in body.splitlines()}
 
 
+@pytest.mark.parametrize("format", ["jsonl", "csv", "rss"])
+def test_staff_exports_follow_snapshot_access(admin_user, format):
+    from archivebox.api.models import APIToken
+    from archivebox.tests.test_member_permissions import capture, grant
+
+    staff = user_manager().create_user(username="reader", password="export-reader", is_staff=True)
+    grant(staff, "core.view_snapshot")
+    own = capture(staff, "https://news.ycombinator.com/ask")
+    public = capture(admin_user, "https://news.ycombinator.com/", "public")
+    unlisted = capture(admin_user, "https://news.ycombinator.com/newest", "unlisted")
+    private = capture(admin_user, "https://news.ycombinator.com/show")
+    folder = Folder.objects.create(name="News", created_by=admin_user)
+    folder.snapshots.add(private)
+    client = Client(HTTP_HOST=ADMIN_TEST_HOST)
+    assert client.login(username=staff.username, password="export-reader")
+    api = f"/api/v1/core/snapshots/export/{format}"
+    token = APIToken.objects.create(created_by=staff)
+    keyed = Client(HTTP_HOST=API_TEST_HOST, HTTP_X_ARCHIVEBOX_API_KEY=token.token)
+
+    def check(expected):
+        for reader, path in ((client, api), (client, f"/admin/core/snapshot/export.{format}"), (keyed, api)):
+            response = reader.get(path)
+            assert response.status_code == 200
+            assert exported_ids(response, format) == {str(snapshot.pk) for snapshot in expected}
+
+    check([own, public])
+    unlisted.shared_with.add(staff)
+    folder.shared_with.add(staff)
+    check([own, public, unlisted, private])
+    unlisted.shared_with.remove(staff)
+    folder.shared_with.remove(staff)
+    check([own, public])
+
+
 @pytest.mark.parametrize("format", ["rss", "csv", "jsonl"])
 def test_api_and_list_exports_share_selection_and_permissions(admin_client, api_admin_user, api_headers, format):
     # admin_client authenticates the shared client fixture. Public exports need
