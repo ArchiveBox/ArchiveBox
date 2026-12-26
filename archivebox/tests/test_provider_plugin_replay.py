@@ -71,16 +71,18 @@ def check_document_browser(page, preview, manifest):
     expect(preview.locator("#filename")).to_contain_text(pdf["filename"])
     expect(preview.locator("#content iframe")).to_be_visible()
     expect(preview.locator("#formats, #preview-title")).to_have_count(0)
-    with page.expect_popup() as fullscreen:
-        preview.get_by_role("link", name="Open fullscreen preview").click()
-    tab = fullscreen.value
+    preview.get_by_role("button", name="Enter fullscreen").click()
+    expect(page.locator("#main-frame:fullscreen")).to_be_visible()
+    expect(preview.locator("html:fullscreen")).to_be_visible()
 
     def is_pdf(frame):
         return frame.url == "chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/index.html"
 
-    viewer = next(filter(is_pdf, tab.frames), None) or tab.wait_for_event("framenavigated", predicate=is_pdf)
-    check_pdf_viewer(viewer, embedded=False)
-    tab.close()
+    viewer = next(filter(is_pdf, page.frames), None) or page.wait_for_event("framenavigated", predicate=is_pdf)
+    check_pdf_viewer(viewer, embedded=True)
+    preview.get_by_role("button", name="Exit fullscreen").click()
+    expect(page.locator(":fullscreen")).to_have_count(0)
+    expect(preview.locator("#filename")).to_contain_text(pdf["filename"])
     preview.get_by_role("button", name="Split view", exact=True).click()
     expect(preview.locator("body")).to_have_attribute("data-layout", "split")
     for item in manifest["files"]:

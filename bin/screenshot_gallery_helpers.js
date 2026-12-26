@@ -1167,7 +1167,11 @@ async function preparePublicLibrary(page, publicBaseUrl, libraryUrl) {
   await page.waitForSelector('#result_list input.action-select');
   const snapshotIds = await page.$$eval('#result_list input.action-select', nodes => nodes.map(node => node.value.replaceAll('-', '')).sort());
   await page.click('#action-toggle');
-  await Promise.all([page.waitForNavigation({waitUntil: 'domcontentloaded'}), page.select('.action-permissions-select', 'public')]);
+  await page.click('[data-share-bulk="set_snapshot_permissions"]');
+  const share = '[data-snapshot-permissions-menu]:popover-open';
+  await page.waitForSelector(share, {visible: true});
+  await page.click(share + ' [data-permissions="public"]');
+  await Promise.all([page.waitForNavigation({waitUntil: 'domcontentloaded'}), page.click(share + ' [data-share-save]')]);
   const message = await page.$eval('.messagelist', node => node.textContent);
   if (!message.includes('Set permissions to public')) throw new Error(`Publishing the gallery captures failed: ${message}`);
   const url = new URL('/public/', publicBaseUrl);

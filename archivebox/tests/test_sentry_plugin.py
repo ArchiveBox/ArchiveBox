@@ -508,14 +508,18 @@ path.parent.mkdir(parents=True, exist_ok=True)
 path.write_text('captured response bytes')
 preview = Snapshot.objects.create(url=url + '?preview-fixture', crawl=crawl, fs_version='0.9.0', config={'PERMISSIONS': 'public'})
 legacy_root = preview.storage_path_candidates()[1]
-preview_path = legacy_root / 'papersdl' / 'captured.pdf'
+# Single-domain PDF requests use the download page. A screenshot exercises
+# the plugin preview's root and file lookups in the default security mode.
+from pathlib import Path
+import archivebox
+preview_path = legacy_root / 'screenshot' / 'screenshot.png'
 preview_path.parent.mkdir(parents=True)
-preview_path.write_bytes(b'%PDF-1.4\\n%%EOF\\n')
+preview_path.write_bytes((Path(archivebox.__file__).parent / 'templates/static/archive.png').read_bytes())
 assert preview.output_dir == legacy_root, preview.storage_path_candidates()
 ArchiveResult.objects.create(
-    snapshot=preview, plugin='papersdl', hook_name='on_Snapshot__50_papersdl.py',
-    status=ArchiveResult.StatusChoices.SUCCEEDED, output_str='captured.pdf',
-    output_files={'captured.pdf': {'size': preview_path.stat().st_size, 'mimetype': 'application/pdf'}},
+    snapshot=preview, plugin='screenshot', hook_name='on_Snapshot__51_screenshot.js',
+    status=ArchiveResult.StatusChoices.SUCCEEDED, output_str='screenshot.png',
+    output_files={'screenshot.png': {'size': preview_path.stat().st_size, 'mimetype': 'image/png'}},
 )
 
 
@@ -531,7 +535,7 @@ timeout_cases = {'preview_root_timeout', 'preview_open_timeout'}
 async def exchange(case):
     is_preview = case.startswith('preview_')
     pathname = (
-        f'/snapshot/{preview.id}/papersdl/captured.pdf'
+        f'/snapshot/{preview.id}/screenshot/screenshot.png'
         if is_preview else f'/snapshot/{snapshot.id}/files/' + ('' if case == 'directory' else 'captured.txt')
     )
     headers = [(b'host', b'localhost')]
@@ -614,7 +618,7 @@ async def exchange(case):
     elif case == 'preview_blocked':
         assert b'captured response bytes' not in payload
     elif is_preview:
-        assert b'Archived scientific paper' in payload
+        assert b'screenshot-fullscreen' in payload
     else:
         assert (b'captured.txt' if case == 'directory' else b'captured') in payload
 
