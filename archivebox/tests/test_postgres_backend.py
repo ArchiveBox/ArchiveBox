@@ -47,6 +47,15 @@ PG_TEST_USER = "abxtest"
 @pytest.fixture(scope="module")
 def pg_server():
     """A real throwaway PostgreSQL server for the whole test module."""
+    yield from _pg_server()
+
+
+@pytest.fixture
+def pg_peer():
+    yield from _pg_server()
+
+
+def _pg_server():
     bindir = _find_pg_bindir()
     workdir = Path(tempfile.mkdtemp(prefix="abx-pg-test-"))
     datadir = workdir / "data"
@@ -148,10 +157,52 @@ with connection.cursor() as cursor:
     assert result.returncode == 0, result.stderr
 
 
+def test_postgres_multihost_skips_read_only_server(pg_server, pg_peer, tmp_path):
+    import psycopg
+    from psycopg import sql
+
+    dbname = unique_dbname()
+    with psycopg.connect(**pg_peer, dbname="postgres", autocommit=True) as db:
+        db.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(dbname)))
+        db.execute(sql.SQL("ALTER DATABASE {} SET default_transaction_read_only = on").format(sql.Identifier(dbname)))
+    env = pg_cli_env(pg_server, dbname, disable_extractors=True)
+    run_archivebox_cmd(["init", "--quick"], cwd=tmp_path, env=env, check=True)
+    env.pop("PGTARGETSESSIONATTRS", None)
+    env["ARCHIVEBOX_DATABASE_HOST"] = f"{pg_peer['host']},{pg_server['host']}"
+    check = """
+from archivebox.misc.db import _psycopg_connect
+from django.db import connection
+
+with _psycopg_connect() as db:
+    assert db.execute("SHOW transaction_read_only").fetchone() == ("off",)
+with connection.cursor() as cursor:
+    cursor.execute("SELECT count(*) FROM core_snapshot")
+    assert cursor.fetchone() == (0,)
+"""
+    run_archivebox_cmd(["manage", "shell", "-c", check], cwd=tmp_path, env=env, check=True)
+
+
+def test_postgres_readiness_requires_writer(pg_server, tmp_path):
+    env = pg_cli_env(pg_server, unique_dbname(), disable_extractors=True)
+    run_archivebox_cmd(["init", "--quick"], cwd=tmp_path, env=env, check=True)
+    env["PGOPTIONS"] = "-c default_transaction_read_only=on"
+    check = """
+from django.test import Client
+client = Client(HTTP_HOST="admin.archivebox.localhost:8000")
+assert client.get("/health/").status_code == 200
+response = client.get("/ready/")
+assert response.status_code == 503, response.status_code
+assert response["Retry-After"] == "5"
+"""
+    result = run_archivebox_cmd(["manage", "shell", "-c", check], cwd=tmp_path, env=env)
+    assert result.returncode == 0, result.stderr
+
+
 def test_postgres_http_worker_reuses_connections_across_request_threads(pg_server, tmp_path):
     import sys
 
     env = pg_cli_env(pg_server, unique_dbname(), disable_extractors=True)
+    env["ARCHIVEBOX_DATABASE_HOST"] = f"{pg_server['host']},{tmp_path}"
     result = run_archivebox_cmd(["init", "--quick"], cwd=tmp_path, env=env, timeout=300)
     assert result.returncode == 0, result.stderr
 
@@ -188,6 +239,13 @@ try:
         assert connection.pool.get_stats()["pool_size"] == 0
         new_pid, new_count = first.submit(query).result()
         assert new_pid != pid and new_count == count
+
+        # A live session can stop accepting writes after it joined the pool.
+        with connection.cursor() as cursor:
+            cursor.execute("SET default_transaction_read_only = on")
+        connection.close()
+        replacement_pid, replacement_count = first.submit(query).result()
+        assert replacement_pid != new_pid and replacement_count == count
 finally:
     WorkerApplication.shutdown()
 """

@@ -14,6 +14,19 @@ from uvicorn.supervisors import Multiprocess
 from archivebox.workers.memory_observer import MemoryObserver
 
 
+def _check_postgres_writer(conn):
+    # Replace the pool's empty-query ping with one round trip that also
+    # detects a demotion. libpq only checks target_session_attrs on connect.
+    from psycopg import OperationalError
+
+    with conn.cursor() as cursor:
+        cursor.execute("SHOW transaction_read_only")
+        if cursor.fetchone() == ("off",):
+            return
+    conn.close()
+    raise OperationalError("PostgreSQL session became read-only")
+
+
 class WorkerApplication:
     """Initialize and close each spawned worker through ASGI lifespan."""
 
@@ -75,7 +88,9 @@ class WorkerApplication:
             # unused session per max_idle interval, so its ten-minute default
             # can pin a short thumbnail burst across the cluster for over an
             # hour. Shrink on the same timescale as HTTP keep-alive.
-            options.setdefault("pool", {"min_size": 0, "max_size": 8, "max_idle": 5, "timeout": options["connect_timeout"]})
+            pool = options.setdefault("pool", {"min_size": 0, "max_size": 8, "max_idle": 5, "timeout": 10})
+            if options.get("target_session_attrs") == "read-write":
+                pool.setdefault("check", _check_postgres_writer)
             connection.settings_dict["CONN_HEALTH_CHECKS"] = True
 
         assert isinstance(application, ReplayAdmission)

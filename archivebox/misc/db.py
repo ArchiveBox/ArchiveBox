@@ -250,6 +250,15 @@ def postgres_db_params() -> dict[str, str]:
     }
 
 
+def postgres_connection_options(host: str, connect_timeout: int) -> dict[str, Any]:
+    # Bootstrap reads the collection's keys before Django starts. Both must
+    # select the writer, even outside Compose. libpq waits once per host, so
+    # leave time to reach the last of three hosts within the HTTP pool timeout.
+    if "," in host:
+        return {"target_session_attrs": "read-write", "connect_timeout": min(2, connect_timeout)}
+    return {"connect_timeout": connect_timeout}
+
+
 def _psycopg_connect(dbname: str | None = None, connect_timeout: int = 5):
     import psycopg
 
@@ -260,7 +269,7 @@ def _psycopg_connect(dbname: str | None = None, connect_timeout: int = 5):
         password=params["PASSWORD"] or None,
         host=params["HOST"],
         port=params["PORT"],
-        connect_timeout=connect_timeout,
+        **postgres_connection_options(params["HOST"], connect_timeout),
     )
 
 

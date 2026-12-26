@@ -102,7 +102,7 @@ class MigrationMiddleware:
     def __call__(self, request):
         from time import monotonic
 
-        from django.db import DatabaseError
+        from django.db import DatabaseError, connection
         from archivebox.misc.db import collection_read_only, read_only_connection
 
         # Replay can issue hundreds of reads per page. Allow a short delay for
@@ -121,6 +121,13 @@ class MigrationMiddleware:
             or (not read_only and _has_signed_session(request))
         ):
             try:
+                # A standby can answer the migration queries even when the
+                # cluster has no writer. Only readiness needs this extra check.
+                if ready and connection.vendor == "postgresql":
+                    with connection.cursor() as cursor:
+                        cursor.execute("SHOW transaction_read_only")
+                        if cursor.fetchone() != ("off",):
+                            return self.unavailable(request)
                 read_only = collection_read_only()
             except (DatabaseError, OSError):
                 return self.unavailable(request)

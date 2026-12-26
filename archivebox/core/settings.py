@@ -23,7 +23,14 @@ from archivebox.plugins.discovery import BUILTIN_PLUGINS_DIR, get_plugin_apps, g
 
 # DATABASE_ENGINE config selects the backend (sqlite by default); the
 # sqlite-vs-postgres helpers live in archivebox.misc.db.
-from archivebox.misc.db import is_postgres, load_db_machine_configs, load_db_secret, postgres_db_params, uses_crawl_claims
+from archivebox.misc.db import (
+    is_postgres,
+    load_db_machine_configs,
+    load_db_secret,
+    postgres_connection_options,
+    postgres_db_params,
+    uses_crawl_claims,
+)
 
 from .settings_logging import SETTINGS_LOGGING
 
@@ -327,7 +334,7 @@ if is_postgres(CONFIG):
         "default": {
             "ENGINE": "django.db.backends.postgresql",
             **postgres_db_params(),
-            "OPTIONS": {"connect_timeout": 10},
+            "OPTIONS": postgres_connection_options(CONFIG.DATABASE_HOST, connect_timeout=10),
         },
     }
 else:

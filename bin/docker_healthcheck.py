@@ -25,6 +25,9 @@ def main() -> int:
         os.setgid(user.pw_gid)
         os.setuid(user.pw_uid)
     data_dir = Path(os.environ.get("DATA_DIR", "/data")).resolve()
+    # A worker can still answer liveness while PostgreSQL has no writer.
+    postgres = os.environ.get("ARCHIVEBOX_DATABASE_ENGINE", "").strip().lower().startswith("postgres")
+    path = "/ready/" if postgres else "/health/"
     for process in psutil.process_iter(["cmdline", "cwd"]):
         command = process.info["cmdline"] or []
         production_worker = "archivebox.workers.http_server" in command or (
@@ -64,7 +67,7 @@ def main() -> int:
             http_host = f"[{host.split('%', 1)[0]}]" if listener.family == socket.AF_INET6 else host
             connection = HTTPConnection(host, port, timeout=5)
             try:
-                connection.request("GET", "/health/", headers={"Host": f"{http_host}:{port}"})
+                connection.request("GET", path, headers={"Host": f"{http_host}:{port}"})
                 response = connection.getresponse()
                 if response.status == 200 and response.getheader("X-ArchiveBox-Health") == "OK" and response.read(16).strip() == b"OK":
                     print("OK")
