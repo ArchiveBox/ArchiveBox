@@ -2168,6 +2168,9 @@ def test_refreshed_metadata_card_replaces_warm_saved_output(snapshot, live_serve
                     listing.locator(".toolbar #download").click()
                 assert download.value.path().read_bytes() == saved_bytes("RefreshedCapture")
             expect(full.locator("body")).to_contain_text("RefreshedCapture")
+            # Metadata tables load asynchronously. They must resize the
+            # snapshot in both the file browser and older standalone views.
+            expect(page.locator("#main-frame")).to_have_attribute("data-size-mode", "content")
             with localhost_session() as http:
                 for link in ("#download", "#raw"):
                     href = full.locator(link).evaluate("node => node.href")

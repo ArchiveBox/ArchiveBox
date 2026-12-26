@@ -1,8 +1,23 @@
+{% if plugin_preview %}
+<style>
+    html.embedded-output, html.embedded-output body, html.embedded-output body > main { min-height: 0; }
+    /* Let text panels grow. Native document viewers still need a viewport. */
+    html.embedded-output:not(:has(iframe:not([hidden]))),
+    html.embedded-output body:not(:has(iframe:not([hidden]))) { height: auto; }
+    html.embedded-output main :is(aside, pre) { max-height: none; }
+</style>
+{% endif %}
 <script id="archivebox-preview-height"{% if request.archivebox_viewer_nonce %} nonce="{{ request.archivebox_viewer_nonce }}"{% endif %}>
 (() => {
     // The containing directory already shows the filename in its toolbar.
     if (window.name === 'file-preview') document.querySelector('.archivebox-text-preview-header')?.style.setProperty('display', 'none');
     if (parent === window || !['preview', 'file-preview'].includes(window.name)) return;
+    {% if plugin_preview %}
+    // Keep margins (notably Citation Graph's first and last rows) inside the
+    // measured body. Viewport minimums would prevent shrinking after search.
+    if (getComputedStyle(document.body).display === 'block') document.body.style.display = 'flow-root';
+    document.documentElement.classList.add('embedded-output');
+    {% endif %}
     const directory = document.querySelector('main > .listing > .directory-list');
     const content = directory && document.getElementById('content');
     let sizedFrame;

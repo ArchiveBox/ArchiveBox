@@ -382,6 +382,79 @@ def test_scoped_file_browser_keeps_originals_and_only_previews_saved_images(snap
 
 
 @pytest.mark.django_db(transaction=True)
+def test_citation_graph_full_preview_follows_search_height(snapshot, live_server, browser_runtime):
+    import json
+
+    from archivebox.core.models import ArchiveResult
+    from archivebox.machine.models import Machine
+    from archivebox.plugins.discovery import get_snapshot_role_names
+
+    port = urlsplit(live_server.url).port
+    machine = Machine.current()
+    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
+    machine.save(update_fields=["config"])
+    snapshot.permissions = "public"
+    snapshot.save(update_fields=["permissions"])
+
+    # Preserve the old file bookmark for the Earth-Moon paper. Its author list
+    # is taller than the viewport, then shrinks to a single row when filtered.
+    authors = (
+        "Houraa Daher",
+        "Brian K. Arbic",
+        "J. G. Williams",
+        "Joseph K. Ansong",
+        "Dale H. Boggs",
+        "Malte Müller",
+        "Michael Schindelegger",
+        "Jacqueline Austermann",
+    )
+    work = {
+        "title": "Long‐Term Earth‐Moon Evolution With High‐Level Orbit and Ocean Tide Models",
+        "doi": "https://doi.org/10.1029/2021je006875",
+        "authorships": [{"author": {"display_name": name}} for name in authors],
+    }
+    output = snapshot.output_dir / "citationgraph/works.json"
+    output.parent.mkdir(parents=True)
+    output.write_text(json.dumps([work]))
+    ArchiveResult.objects.create(
+        snapshot=snapshot,
+        plugin="citationgraph",
+        status=ArchiveResult.StatusChoices.SUCCEEDED,
+        output_str=output.name,
+        output_files={output.name: {"size": output.stat().st_size, "mimetype": "application/json"}},
+    )
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(
+            executable_path=str(browser_runtime["chrome_binary"]),
+            args=[*browser_runtime["chrome_args"], "--host-resolver-rules=MAP *.archivebox.localhost 127.0.0.1"],
+        )
+        page = browser.new_page(viewport={"width": 844, "height": 390})
+        page.goto(f"http://web.archivebox.localhost:{port}{snapshot.get_absolute_url()}#citationgraph/works.json")
+        frame = page.locator("#main-frame")
+        viewer = frame.content_frame
+        # Both the released standalone template and the file browser need to
+        # resize while the plugins package rolls forward independently.
+        if "citationgraph" in get_snapshot_role_names("files"):
+            expect(viewer.locator("body")).to_have_attribute("data-layout", "preview")
+            expect(viewer.locator("#filename")).to_have_text("works.json")
+            viewer = viewer.frame_locator('iframe[name="file-preview"]')
+            expect(viewer.locator("body > header")).to_be_hidden()
+        expect(viewer.locator(".author")).to_have_count(len(authors))
+        expect(frame).to_have_attribute("data-size-mode", "content")
+        document = require(viewer.locator("html").element_handle())
+        graph = require(document.owner_frame())
+        search = viewer.get_by_role("searchbox")
+        for query, count in (("", len(authors)), ("Arbic", 1), ("", len(authors))):
+            search.fill(query)
+            expect(viewer.locator(".author")).to_have_count(count)
+            graph.wait_for_function(
+                "Math.abs(innerHeight - document.body.getBoundingClientRect().height) <= 1 && document.documentElement.scrollHeight <= innerHeight + 1",
+                timeout=5000,
+            )
+        browser.close()
+
+
+@pytest.mark.django_db(transaction=True)
 def test_document_preview_uses_saved_response_images(snapshot, live_server, browser_runtime):
     import hashlib
     import json

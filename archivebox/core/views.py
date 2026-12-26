@@ -1141,13 +1141,28 @@ def _plugin_full_preview_response(
             snapshot_details_url=build_snapshot_detail_url(snapshot, request=request),
             context={"request": request},
         )
+    thumbnail = request.GET.get("titlebar") == "0" and request.GET.get("view") != "preview"
     if request.GET.get("titlebar") == "0":
         from archivebox.core.templatetags.core_tags import CARD_TITLEBAR_STYLE, TITLEBAR_STYLE
 
         # Both embeds already have controls. Only thumbnail cards should clip
-        # overflow. A file preview needs to scroll through the entire output.
-        style = TITLEBAR_STYLE if request.GET.get("view") == "preview" else CARD_TITLEBAR_STYLE
+        # overflow. A full preview shares the snapshot's scrollbar.
+        style = CARD_TITLEBAR_STYLE if thumbnail else TITLEBAR_STYLE
         rendered = rendered.replace("</head>", style + "</head>", 1)
+
+    # The same generated viewer can open directly from an old bookmark or
+    # inside the file browser. Both need to relay changes after data loads.
+    # Leave thumbnails clipped and keep viewers with their own sizing logic
+    # (e.g. the article reader) in control of their nested documents.
+    if (
+        not thumbnail
+        and (plugin in get_snapshot_role_names("files") or 'id="files"' in template_str)
+        and "archivebox-preview-height" not in rendered
+    ):
+        from django.template.loader import render_to_string
+
+        resize = render_to_string("includes/preview_height.html", {"plugin_preview": True, "request": request})
+        rendered = rendered.replace("</body>", resize + "</body>", 1)
     response = HttpResponse(rendered, content_type="text/html; charset=utf-8")
     response.headers["Content-Disposition"] = cast(str, content_disposition_header(False, f"{Path(rel_path).stem}.html"))
     response.headers["X-Content-Type-Options"] = "nosniff"
