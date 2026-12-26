@@ -6,6 +6,7 @@ import os
 import re
 import stat
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import NamedTuple
@@ -154,6 +155,9 @@ class ResourceAdmission:
         self._last_http_sample: float | None = None
         self._http_cpu: dict[str, tuple[float, float]] = {}
         self.observed_snapshot_cost: int | None = None
+        self._sampling = threading.Lock()
+        self._sample_finished = float("-inf")
+        self._tree_sample: ProcessTreeMemorySample | None = None
         self._concurrency = 1
         self._last_growth = float("-inf")
 
@@ -565,6 +569,17 @@ class ResourceAdmission:
 
     def sample_process_tree_memory(self) -> ProcessTreeMemorySample | None:
         """Measure RAM and swap attributable to this runner and its children."""
+        # Concurrent crawl threads share the same process tree. Walk its page
+        # tables once for overlapping requests. A caller arriving after the
+        # walk always needs a fresh measurement, even on an immediate refill.
+        requested = time.monotonic()
+        with self._sampling:
+            if requested >= self._sample_finished:
+                self._tree_sample = self._measure_process_tree_memory()
+                self._sample_finished = time.monotonic()
+            return self._tree_sample
+
+    def _measure_process_tree_memory(self) -> ProcessTreeMemorySample | None:
         started = time.monotonic()
         cpu = time.thread_time()
         # Learn only this runner's process tree. Sibling web/importer processes
