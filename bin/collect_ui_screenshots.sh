@@ -400,7 +400,45 @@ VIEWS=(
     "Public snapshot list|$PUBLIC_BASE_URL/public/|/public/|archivebox/core/views.py"
 )
 
+record_unavailable() {
+    # Local captures without a publication report, and all required core views,
+    # must still fail instead of leaving an incomplete manifest.
+    [[ -n "$UNAVAILABLE_OUT" ]] || return 1
+    uv run --no-project python "$REPO_DIR/bin/screenshot_gallery_helpers.py" unavailable \
+        "$PLUGIN_SCREENSHOT_PLAN" "$UNAVAILABLE_OUT" "$@"
+}
+
 add_supplementary_template_capture() {
+    local recipe_views="$CAPTURE_ROOT/recipe-views.txt"
+    local missing="$CAPTURE_ROOT/recipe-unavailable.txt"
+    local owners=() entry
+    : >"$missing"
+    # A failed add, discovery or validation must not end the next recipe.
+    # Wait on a child so Bash keeps errexit inside the entire capture function
+    # (an 'if function' silently disables it, including for nested commands).
+    (
+        VIEWS=()
+        if [[ -n "$UNAVAILABLE_OUT" ]]; then
+            export UI_SCREENSHOT_UNAVAILABLE_OUT="$missing"
+            UNAVAILABLE_OUT="$missing"
+        fi
+        discover_supplementary_views "$@"
+        printf '%s\n' ${VIEWS[@]+"${VIEWS[@]}"} >"$recipe_views"
+    ) &
+    if wait "$!"; then
+        while IFS= read -r entry; do
+            [[ -z "$entry" ]] || VIEWS+=("$entry")
+        done <"$recipe_views"
+        if [[ -s "$missing" ]]; then
+            cat "$missing" >>"$UNAVAILABLE_OUT"
+        fi
+    else
+        IFS=',' read -r -a owners <<<"$1"
+        record_unavailable --source-url "$2" "${owners[@]}"
+    fi
+}
+
+discover_supplementary_views() {
     local plugin_names="$1"
     local source_url="$2"
     # Recipes sharing a URL run together. Their combined names can exceed the
@@ -506,6 +544,12 @@ PYOUTPUT
             ); then
                 continue
             fi
+            # A missing hook or a failed delegated preview may leave no
+            # terminal owner row. Preserve siblings sharing this source URL.
+            if [[ -n "$UNAVAILABLE_OUT" ]]; then
+                record_unavailable --source-url "$source_url" "$supplementary_plugin"
+                continue
+            fi
             cat "$capture_log" >&2
             cat "$discovery_report" >&2
             exit 1
@@ -557,12 +601,22 @@ if [[ "$importer_count" != "0" ]]; then
     (
         cd "$DATA_DIR"
         uv run --no-cache --project "$REPO_DIR" python - "$ADMIN_BASE_URL" "$PLUGIN_SCREENSHOT_PLAN" "$SCOPED_GALLERY_OPT_INS" <<'PYIMPORTERS'
-import json, sys
-from screenshot_gallery_helpers import prepare_importers
+import json, os, sys, traceback
+from pathlib import Path
+from screenshot_gallery_helpers import importer_view_names, prepare_importers, record_unavailable_views
 
 plan = json.load(open(sys.argv[2]))
 opt_ins = plan["capture_opt_ins"] if sys.argv[3] == "1" else None
-print("\n".join(prepare_importers(sys.argv[1], plan["importer_views"], capture_opt_ins=opt_ins)))
+
+for recipe in plan["importer_views"]:
+    try:
+        print("\n".join(prepare_importers(sys.argv[1], [recipe], capture_opt_ins=opt_ins)))
+    except Exception:
+        if not (report := os.environ.get("UI_SCREENSHOT_UNAVAILABLE_OUT")):
+            raise
+        traceback.print_exc()
+        names = [recipe["settings_example"]["view"]] if "settings_example" in recipe else importer_view_names(recipe["name"])
+        record_unavailable_views(plan, names, Path(report))
 PYIMPORTERS
     ) >"$CAPTURE_ROOT/importer-views.txt"
     while IFS= read -r importer_view; do
@@ -596,6 +650,7 @@ capture_index=0
 while [[ "$capture_index" -lt "${#VIEWS[@]}" ]]; do
     view="${VIEWS[$capture_index]}"
     IFS='|' read -r name url expected_path source capture_mode <<<"$view"
+    capture_index=$((capture_index + 1))
     # A targeted gallery run can start with an empty collection. Seed only
     # the requested view, once for all three viewport sizes.
     if [[ "$source" == */templates/snapshot_list/*/index.html ]]; then
@@ -603,7 +658,7 @@ while [[ "$capture_index" -lt "${#VIEWS[@]}" ]]; do
             cd "$DATA_DIR"
             UI_SCREENSHOT_NAME="$name" PLUGIN_SCREENSHOT_PLAN="$PLUGIN_SCREENSHOT_PLAN" uv run --no-cache --project "$REPO_DIR" archivebox manage shell --no-imports -c \
                 'import os; from screenshot_gallery_helpers import prepare_snapshot_list_view; prepare_snapshot_list_view(os.environ["PLUGIN_SCREENSHOT_PLAN"], os.environ["UI_SCREENSHOT_NAME"])'
-        )
+        ) || { record_unavailable "$name"; continue; }
     fi
     if [[ "$capture_mode" == "live-progress" ]]; then
         EXAMPLE_CAPTURE_STARTED_AT="$( (
@@ -644,7 +699,6 @@ while [[ "$capture_index" -lt "${#VIEWS[@]}" ]]; do
         url="$LIVE_SNAPSHOT_VIEW_URL"
         expected_path="$LIVE_SNAPSHOT_VIEW_PATH"
     fi
-    capture_index=$((capture_index + 1))
     slug="$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]' | tr -cs '[:alnum:]' '-' | sed 's/^-//; s/-$//')"
     echo "[*] $name: $url"
     snapshot_header=expanded
@@ -693,6 +747,11 @@ while [[ "$capture_index" -lt "${#VIEWS[@]}" ]]; do
     fi
     screenshot_user_data_dir="$PERSONAS_DIR/$ACTIVE_PERSONA/chrome_profile"
     [[ "$capture_mode" != "public" ]] || screenshot_user_data_dir="$CAPTURE_ROOT/public-browser-profile"
+    # Commit one complete set together. A failed mobile render must not
+    # overwrite the last verified desktop/tablet files or enter the manifest.
+    view_root="$CAPTURE_ROOT/$(printf '%02d' "$capture_index")"
+    view_manifest="$CAPTURE_ROOT/view.jsonl"
+    : >"$view_manifest"
     view_timing_report=""
     while IFS='|' read -r profile _viewport_width _viewport_height; do
         filename="$slug-$profile.png"
@@ -830,25 +889,30 @@ PY
                     SCREENSHOT_WAIT_FOR_TEXT="$wait_for_text" \
                     SCREENSHOT_WAIT_SELECTOR="$wait_for_selector" \
                     SCREENSHOT_PREVIEW_WAIT_FOR_TEXT="$preview_wait_for_text" \
-                    node "$REPO_DIR/bin/screenshot_gallery_helpers.js" "$url" "$screenshot_path" >"$capture_dir/report.json"
+                    node "$REPO_DIR/bin/screenshot_gallery_helpers.js" "$url" "$screenshot_path" >"$capture_dir/report.json" \
+                    || { record_unavailable "$name"; continue 2; }
                 view_timing_report="$capture_dir/report.json"
                 timing_report_path="$view_timing_report"
                 uv run --no-cache --project "$REPO_DIR" "$REPO_DIR/bin/screenshot_gallery_helpers.py" validate \
-                    "$capture_dir/report.json" "$expected_path"
+                    "$capture_dir/report.json" "$expected_path" || { record_unavailable "$name"; continue 2; }
             fi
         fi
         if [[ -z "$screenshot_path" || ! -s "$screenshot_path" ]]; then
             echo "[!] Screenshot capture did not produce a $profile PNG for $url" >&2
-            exit 1
+            record_unavailable "$name"
+            continue 2
         fi
-        cp "$screenshot_path" "$OUTPUT_DIR/$filename"
-        cp "$screenshot_path" "$PUBLIC_OUTPUT_DIR/$filename"
         UI_SCREENSHOT_NAME="$name" UI_SCREENSHOT_URL="$url" UI_SCREENSHOT_SOURCE="$source" \
             UI_SCREENSHOT_FILENAME="$filename" UI_SCREENSHOT_PROFILE="$profile" \
             UI_SCREENSHOT_TIMING_REPORT="$timing_report_path" \
             uv run --no-cache --project "$REPO_DIR" "$REPO_DIR/bin/screenshot_gallery_helpers.py" append \
-                "$MANIFEST_FILE" "$OUTPUT_DIR/$filename"
+                "$view_manifest" "$screenshot_path" || { record_unavailable "$name"; continue 2; }
     done <<<"$CAPTURE_PROFILES"
+    while IFS='|' read -r profile _viewport_width _viewport_height; do
+        cp "$view_root/$profile/screenshot.png" "$OUTPUT_DIR/$slug-$profile.png"
+        cp "$view_root/$profile/screenshot.png" "$PUBLIC_OUTPUT_DIR/$slug-$profile.png"
+    done <<<"$CAPTURE_PROFILES"
+    cat "$view_manifest" >>"$MANIFEST_FILE"
 
     # Capture the public views before login because the real admin-login hint
     # intentionally redirects authenticated personas away from /public/.
@@ -1023,13 +1087,13 @@ PY
             SCREENSHOT_WIDTH=1600 \
             SCREENSHOT_HEIGHT=1000 \
             node "$REPO_DIR/bin/screenshot_gallery_helpers.js" "$SNAPSHOT_VIEW_URL" "$CAPTURE_ROOT/snapshot-output-discovery.png" >"$SNAPSHOT_DISCOVERY_REPORT"
-        # Fail here when a required native output is absent, before spending
-        # the rest of the protected job capturing independent provider recipes.
+        # A native plugin can be absent while the snapshot itself is usable.
         SNAPSHOT_OUTPUT_PLUGINS="$(uv run --no-sync --project "$REPO_DIR" python - "$PLUGIN_SCREENSHOT_PLAN" "$SNAPSHOT_DISCOVERY_REPORT" "$MAX_VIEWS" "$PLUGIN_VIEWS" <<'PYOUTPUTS'
 import json
-import sys
+import os, sys
 from pathlib import Path
 from urllib.parse import urlsplit
+from screenshot_gallery_helpers import record_unavailable_views
 
 plan = json.loads(Path(sys.argv[1]).read_text())
 report = json.loads(Path(sys.argv[2]).read_text())
@@ -1040,7 +1104,9 @@ missing = sorted(
     if name == f"Snapshot View ({plugin})" and plugin not in plan["overrides"] and plugin not in available
 )
 if missing and sys.argv[3] == "0" and not sys.argv[4]:
-    raise SystemExit(f"required UI screenshot coverage is missing: {', '.join(missing)}")
+    if not (report := os.environ.get("UI_SCREENSHOT_UNAVAILABLE_OUT")):
+        raise SystemExit(f"required UI screenshot coverage is missing: {', '.join(missing)}")
+    record_unavailable_views(plan, missing, Path(report))
 for output in outputs:
     mode = "wait-replay:microbial ballistics" if urlsplit(output["previewUrl"]).path.endswith(".wacz") else ""
     print(output["plugin"], output["outputPath"], mode, sep="\t")

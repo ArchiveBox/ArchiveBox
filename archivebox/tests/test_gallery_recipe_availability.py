@@ -284,3 +284,32 @@ const {listing, original, intended, other, username, chrome} = JSON.parse(requir
         timeout=45,
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_gallery_availability_is_scoped_to_plugin_views(tmp_path):
+    helper = Path(__file__).resolve().parents[2] / "bin/screenshot_gallery_helpers.py"
+    spec = importlib.util.spec_from_file_location("screenshot_gallery_helpers", helper)
+    assert spec is not None
+    module = importlib.util.module_from_spec(spec)
+    require(spec.loader).exec_module(module)
+    plan = module.plugin_screenshot_plan()
+    report = tmp_path / "unavailable.txt"
+    failed = ["Snapshot View (twocaptcha)", "Snapshot View (screenshot)", "RSS importer settings"]
+    module.record_unavailable_views(plan, failed, report)
+    assert module.unavailable_names(report) == failed
+    outcomes = module.unavailable_recipe_outcomes(failed, {"Snapshot View (puppeteer)"})
+    assert {view for item in outcomes.values() for view in item["views"]} == {module.view_slug(name) for name in failed}
+    for invalid in (["Login"], ["Unknown view"], failed * 2):
+        with pytest.raises(ValueError):
+            module.unavailable_recipe_outcomes(invalid, set())
+    with pytest.raises(ValueError):
+        module.unavailable_recipe_outcomes(failed, {failed[0]})
+    with pytest.raises(ValueError):
+        module.record_unavailable_views(plan, ["Admin dashboard"], report)
+    assert module.unavailable_names(report) == failed
+    # A plugin can have no fresh images. Core must still supply a real gallery.
+    module.validate("twocaptcha", [], tmp_path, {}, failed[:1])
+    with pytest.raises(ValueError):
+        module.validate("base", [], tmp_path, {}, failed[1:])
+    assert module.public_views(plan)["twocaptcha"] == {failed[0]}
+    assert list(module.recipes(plan, split=True))

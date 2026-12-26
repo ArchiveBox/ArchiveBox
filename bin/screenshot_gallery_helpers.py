@@ -701,12 +701,32 @@ def prepare_snapshot_list_view(plan_path, name):
         )
 
 
+def validate_ai_artifact(snapshot, plugin):
+    from archivebox.core.tag_util import normalize_tag_name
+
+    if plugin == "autosummary":
+        if not (snapshot.output_dir / "autosummary/summary.md").read_text().strip():
+            raise RuntimeError(f"Gallery capture has no real summary artifact: {snapshot.url}")
+    elif plugin == "autotag":
+        tag_records = [json.loads(line) for line in (snapshot.output_dir / "autotag/tags.jsonl").read_text().splitlines() if line.strip()]
+        if any(record.get("type") != "Tag" or not isinstance(record.get("name"), str) for record in tag_records):
+            raise RuntimeError(f"Gallery capture has invalid tag records: {snapshot.url}")
+        tags = [record["name"] for record in tag_records]
+        # Tag.save() decodes sanitized text (e.g. "&amp;" becomes "&") before storing it.
+        stored_tags = list(snapshot.tags.values_list("name", flat=True))
+        if not tags or not {unescape(normalize_tag_name(tag)).strip().casefold() for tag in tags}.issubset(
+            {name.casefold() for name in stored_tags},
+        ):
+            raise RuntimeError(
+                f"Gallery tag projection mismatch for {snapshot.url}: emitted={tags!r}, stored={stored_tags!r}",
+            )
+
+
 def prepare_library(evidence_dir, *, model=""):
     from django.utils import timezone
 
     from archivebox.config import CONSTANTS
     from archivebox.core.models import Snapshot
-    from archivebox.core.tag_util import normalize_tag_name
     from archivebox.crawls.models import Crawl
     from archivebox.personas.models import Persona
 
@@ -748,34 +768,19 @@ def prepare_library(evidence_dir, *, model=""):
     ai_snapshots = {}
     for snapshot in snapshots:
         if model:
-            # Native hooks can stop at the snapshot size limit after replay is ready.
-            # Validate actual AI attempts without requiring every replay to have one.
-            available = {
-                plugin: validate_ai_result(snapshot, plugin)
-                for plugin, _, _ in AI_GALLERY_OUTPUTS
-                if snapshot.archiveresult_set.filter(plugin=plugin).exists()
-            }
-            for plugin, succeeded in available.items():
-                if succeeded:
-                    ai_snapshots.setdefault(plugin, snapshot)
-            if available.get("autosummary") and not (snapshot.output_dir / "autosummary/summary.md").read_text().strip():
-                raise RuntimeError(f"Gallery capture has no real summary artifact: {snapshot.url}")
-            if not available.get("autotag"):
-                continue
-            tag_records = [
-                json.loads(line) for line in (snapshot.output_dir / "autotag/tags.jsonl").read_text().splitlines() if line.strip()
-            ]
-            if any(record.get("type") != "Tag" or not isinstance(record.get("name"), str) for record in tag_records):
-                raise RuntimeError(f"Gallery capture has invalid tag records: {snapshot.url}")
-            tags = [record["name"] for record in tag_records]
-            # Tag.save() decodes sanitized text (e.g. "&amp;" becomes "&") before storing it.
-            stored_tags = list(snapshot.tags.values_list("name", flat=True))
-            if not tags or not {unescape(normalize_tag_name(tag)).strip().casefold() for tag in tags}.issubset(
-                {name.casefold() for name in stored_tags},
-            ):
-                raise RuntimeError(
-                    f"Gallery tag projection mismatch for {snapshot.url}: emitted={tags!r}, stored={stored_tags!r}",
-                )
+            # Each output must pass its own checks before it can be shown.
+            # A failed summary should not discard a valid tag or replay capture.
+            for plugin, _, _ in AI_GALLERY_OUTPUTS:
+                if not snapshot.archiveresult_set.filter(plugin=plugin).exists():
+                    continue
+                try:
+                    if validate_ai_result(snapshot, plugin):
+                        validate_ai_artifact(snapshot, plugin)
+                        ai_snapshots.setdefault(plugin, snapshot)
+                except (OSError, ValueError, RuntimeError) as error:
+                    if not os.environ.get("UI_SCREENSHOT_UNAVAILABLE_OUT"):
+                        raise
+                    print(f"::warning title=Invalid {plugin} capture::{error}", file=sys.stderr)
     if model:
         from archivebox.core.routes_util import build_snapshot_detail_path
         from urllib.parse import urlsplit
@@ -803,6 +808,8 @@ def prepare_library(evidence_dir, *, model=""):
                 views.append(
                     f"{name}|{base}{snapshot_path}#{plugin}/{artifact}|{snapshot_path}|archivebox/templates/core/snapshot.html|snapshot-expanded",
                 )
+            elif report := os.environ.get("UI_SCREENSHOT_UNAVAILABLE_OUT"):
+                record_unavailable_views(plugin_screenshot_plan(), [name], Path(report))
             else:
                 raise RuntimeError(f"No captured output for {name}")
         (evidence / "ai-views.txt").write_text("\n".join(views) + "\n")
@@ -1259,7 +1266,7 @@ def plugin_screenshot_plan() -> dict:
             enabled_plugins.remove(plugin)
             capture_opt_ins[plugin] = enabled_key
         for name in required[first_view:]:
-            if name in REQUIRED_VIEW_NAMES or (recipe.get("app_page") and name == recipe["view"]):
+            if name in REQUIRED_VIEW_NAMES:
                 continue  # Ownership remains with the required application UI.
             if name in owned_views:
                 raise ValueError(f"Duplicate plugin screenshot view: {name}")
@@ -1268,6 +1275,7 @@ def plugin_screenshot_plan() -> dict:
         for plugin, title, _ in AI_GALLERY_OUTPUTS:
             name = f"Snapshot View ({title})"
             owned_views[name] = plugin
+            owned_views[f"{title.capitalize()} configuration"] = plugin
     return {
         "required": required,
         "app_pages": app_pages,
@@ -1340,11 +1348,18 @@ def record_unavailable_recipe(plan, snapshot_id, owner, source_url, report):
     names = supplementary_recipe_views(recipe, owner, source_url)
     if not names or any(name in REQUIRED_VIEW_NAMES or plan["owned_views"].get(name) != owner for name in names):
         raise ValueError("Unavailable capture did not resolve to a plugin-owned view")
+    record_unavailable_views(plan, names, report)
+    return True
+
+
+def record_unavailable_views(plan, names, report):
+    """Only a known plugin view can be replaced by its previous viewport set."""
+    if not names or any(name in REQUIRED_VIEW_NAMES or name not in plan["owned_views"] for name in names):
+        raise ValueError("Unavailable capture did not resolve to a plugin-owned view")
     with report.open("a", encoding="utf-8") as out:
         for name in names:
             print(name, file=out)
-            print(f"::warning title=Native plugin screenshot unavailable::{name} (owner: {', '.join(sorted(states))})", file=sys.stderr)
-    return True
+            print(f"::warning title=Native plugin screenshot unavailable::{name}", file=sys.stderr)
 
 
 def capture_settings(plan, plugin_names):
@@ -1746,7 +1761,8 @@ PUBLIC_LANES = {
     "parsers": ("parse_jsonl_urls", "parse_netscape_urls", "parse_rss_urls", "sourcemaps"),
     "archiveimport": ("archiveimport",),
     "web": ("forumdl", "gallerydl", "microsoft365", "nextcloud", "wetransfer"),
-    "browser-automation": ("playwright", "puppeteer", "ublock", "infiniscroll", "modalcloser", "istilldontcareaboutcookies", "twocaptcha"),
+    "browser-automation": ("playwright", "puppeteer", "ublock", "infiniscroll", "modalcloser", "istilldontcareaboutcookies"),
+    "twocaptcha": ("twocaptcha",),
 }
 PUBLIC_OWNERS = {plugin: lane for lane, plugins in PUBLIC_LANES.items() for plugin in plugins}
 
@@ -1821,16 +1837,10 @@ def unavailable_recipe_outcomes(unavailable, captured_names):
         return {}
     plan = plugin_screenshot_plan()
     owners = plan["owned_views"]
-    recipes = {
-        name
-        for owner, recipe in plan["overrides"].items()
-        for name in supplementary_recipe_views(recipe, owner)
-        if owners.get(name) == owner
-    }
     names = set(unavailable)
     if (
         len(names) != len(unavailable)
-        or names - recipes
+        or names - owners.keys()
         or names & REQUIRED_VIEW_NAMES
         or {view_slug(name) for name in names} & {view_slug(name) for name in captured_names}
     ):
@@ -1933,12 +1943,20 @@ def merge(artifact_root, output, manifest, unavailable_out=None):
             raise ValueError("Unexpected capture artifact")
         if lane not in bundles or number > bundles[lane][0]:
             bundles[lane] = number, bundle
-    if bundles.keys() != set(lanes):
+    if "base" not in bundles or (unavailable_out is None and bundles.keys() != set(lanes)):
         raise ValueError("Missing capture artifacts")
     all_files = {}
     all_rows = []
     unavailable = []
+    expected_views = public_views(plugin_screenshot_plan())
     for lane in lanes:
+        # A runner can stop before it uploads a receipt. Only absent plugin
+        # jobs can use published views. Never bypass validation of a receipt.
+        if lane not in bundles:
+            missing = sorted(expected_views[lane])
+            print(f"::warning title=Missing gallery capture::{lane}: {', '.join(missing)}", file=sys.stderr)
+            unavailable.extend(missing)
+            continue
         capture_attempt, bundle = bundles[lane]
         receipt = json.loads((bundle / "receipt.json").read_text())
         expected_identity = {**current, "GITHUB_RUN_ATTEMPT": str(capture_attempt)}
@@ -2373,6 +2391,11 @@ def main():
     recipe_parser = commands.add_parser("recipes")
     recipe_parser.add_argument("plan", type=Path)
     recipe_parser.add_argument("split", choices=("0", "1"))
+    unavailable = commands.add_parser("unavailable")
+    unavailable.add_argument("plan", type=Path)
+    unavailable.add_argument("report", type=Path)
+    unavailable.add_argument("names", nargs="+")
+    unavailable.add_argument("--source-url")
     pack_parser = commands.add_parser("pack")
     pack_parser.add_argument("lane", choices=("base", *PUBLIC_LANES))
     pack_parser.add_argument("manifest", type=Path)
@@ -2410,6 +2433,12 @@ def main():
         return summarize_canva(args.directory)
     elif args.command == "recipes":
         print(*recipes(json.loads(args.plan.read_text()), args.split == "1"), sep="\n")
+    elif args.command == "unavailable":
+        plan = json.loads(args.plan.read_text())
+        names = args.names
+        if args.source_url:
+            names = [name for owner in args.names for name in supplementary_recipe_views(plan["overrides"][owner], owner, args.source_url)]
+        record_unavailable_views(plan, names, args.report)
     elif args.command == "pack":
         pack(args.lane, args.manifest, args.screenshot_root, args.bundle, unavailable_names(args.unavailable))
     elif args.command == "merge":
