@@ -106,6 +106,7 @@
         padding: 0;
         color: var(--blue);
       }
+      #breadcrumbs svg { display: block; }
       #file-count {
         min-width: 18px;
         padding: 0 5px;
@@ -613,8 +614,22 @@
     <div class="toolbar">
       <div class="preview-head">
         <div id="breadcrumbs">
-          {% if not output_path %}
-            <a class="directory-link" href="{{ snapshot_page_url }}{% if not static_export %}?files=1{% endif %}">{% translate "Files" %}</a>
+          {% translate "Files" as files_label %}
+          {% if output_path %}
+            <button type="button" aria-label="{{ files_label }}" title="{{ files_label }}">
+          {% else %}
+            <a class="directory-link" href="{{ snapshot_page_url }}{% if not static_export %}?files=1{% endif %}" aria-label="{{ files_label }}" title="{{ files_label }}">
+          {% endif %}
+            <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linejoin="round">
+              <path stroke-width="1.75" d="M1.5 18.5v-13A2.5 2.5 0 0 1 4 3h4.5L11 5.5h9A2.5 2.5 0 0 1 22.5 8v10.5A2.5 2.5 0 0 1 20 21H4a2.5 2.5 0 0 1-2.5-2.5Z"/>
+              <circle cx="12" cy="13.25" r="5" stroke-width="1.5"/>
+              <ellipse cx="12" cy="13.25" rx="2.1" ry="5" stroke-width="1.25"/>
+              <path d="M7 13.25h10" stroke-width="1.25"/>
+            </svg>
+          {% if output_path %}
+            </button>
+          {% else %}
+            </a>
             {% for name, href in breadcrumbs %}
               <span>/</span>
               {% if href %}<a class="directory-link" href="{{ href }}">{{ name }}</a>{% else %}<span>{{ name }}</span>{% endif %}
@@ -844,13 +859,15 @@
           search.value = "";
           const prefix = next;
           const crumbs = byId("breadcrumbs");
-          crumbs.replaceChildren();
+          // Keep the same root icon when navigating inside a ZIP.
+          const root = crumbs.firstElementChild;
+          crumbs.replaceChildren(root);
+          root.onclick = () => browse("");
           const crumb = (label, path) => {
             const b = el("button", label);
             b.onclick = () => browse(path);
             crumbs.append(b);
           };
-          crumb("Files", "");
           let part = "";
           for (const segment of prefix.split("/").filter(Boolean)) {
             part += segment + "/";

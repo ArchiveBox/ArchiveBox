@@ -239,7 +239,8 @@ def test_directory_filter_and_row_downloads(snapshot, live_server, browser_runti
         expect(names).to_have_text(["nested/", "small.html", "picture.svg", "note.txt", "large.txt"])
         page.get_by_role("searchbox", name="Filter files").fill("NOTE")
         expect(page.locator(".directory-entry:not(.parent):visible")).to_have_count(1)
-        expect(page.locator("#breadcrumbs a")).to_have_text(["Files", "dropbox", "files"])
+        expect(page.locator("#breadcrumbs a")).to_have_text(["", "dropbox", "files"])
+        expect(page.locator("#breadcrumbs").get_by_role("link", name="Files", exact=True).locator("svg")).to_be_visible()
         expect(page.locator("#file-count")).to_have_text("1")
         with page.expect_download() as downloaded:
             page.get_by_role("link", name="Download note.txt", exact=True).click()
@@ -370,7 +371,9 @@ def test_git_repository_fits_listing_and_readme(snapshot, live_server, browser_r
         expect(listing.locator("#content")).to_contain_text("Preview unavailable")
         listing.locator(".entry").filter(has_text="docs").click()
         listing.locator(".entry").filter(has_text="long-name").click()
-        expect(listing.locator("#breadcrumbs button")).to_have_text(["Files", "docs"])
+        expect(listing.locator("#breadcrumbs button")).to_have_text(["", "docs"])
+        root = listing.locator("#breadcrumbs").get_by_role("button", name="Files", exact=True)
+        expect(root.locator("svg")).to_be_visible()
         expect(listing.locator("#file-count")).to_have_text(str(listing.locator("#entries tr").count()))
         expect(listing.locator("#content pre")).to_have_text(script.read_text())
         for width in [1280, 390]:
@@ -379,7 +382,7 @@ def test_git_repository_fits_listing_and_readme(snapshot, live_server, browser_r
             assert listing.locator(".listing").evaluate("el => el.scrollWidth === el.clientWidth")
             assert listing.locator("#filename").evaluate("el => el.scrollWidth > el.clientWidth")
         listing.locator("#close").click()
-        listing.locator("#breadcrumbs button").first.click()
+        root.click()
         for width in [1280, 390, 1050]:
             page.set_viewport_size({"width": width, "height": 900})
             for query in ["", "README"]:
