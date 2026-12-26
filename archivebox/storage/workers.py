@@ -62,7 +62,7 @@ def list_preview_files():
     }
 
 
-def local_outputs(root, base, *, since=0, previews=False, known=None, directories=None):
+def local_outputs(root, base, *, since=0, previews=False, known=None, directories=None, aliases=None):
     from archivebox.plugins.output_groups import output_plugin_order, plugin_card_is_hidden
     from archivebox.storage.backends import valid_name
 
@@ -118,9 +118,10 @@ def local_outputs(root, base, *, since=0, previews=False, known=None, directorie
                 if previews and (directory != root or entry.name not in priority):
                     continue
                 dirs.append((entry.path, prefix + entry.name + "/"))
-            # Response aliases can outnumber retained files after eviction.
-            # Use the directory entry type to skip links without fetching
-            # each inode. Recheck with lstat in case a file was replaced.
+            elif aliases is not None and entry.is_symlink():
+                # Reuse the cache census. Only read link targets if this
+                # snapshot actually reaches the front of the eviction queue.
+                aliases.append(entry.path[len(os.fspath(root)) + 1 :])
             elif not entry.name.startswith(".archivebox-") and entry.is_file(follow_symlinks=False):
                 if previews and (directory == root or (plugin in preview_files and entry.name not in preview_files[plugin])):
                     continue
@@ -490,7 +491,8 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
     rerunning = isinstance(capture, Snapshot) and marker.exists()
     if rerunning:
         since = 0
-    paths = local_outputs(root, Path(storage.location), since=since, previews=previews)
+    aliases = [] if candidates is not None else None
+    paths = local_outputs(root, Path(storage.location), since=since, previews=previews, aliases=aliases)
     first = next(paths, None)
     if first is None:
         if not since and not previews:
@@ -872,7 +874,7 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
     if started:
         marker.unlink(missing_ok=True)
     if total and candidates is not None:
-        candidates.append((last_used, capture.pk, total, checkpoint, native_paths))
+        candidates.append((last_used, capture.pk, total, checkpoint, native_paths, aliases))
     return True
 
 
@@ -1025,7 +1027,7 @@ def sealed_captures(since, retry):
             remaining = rows.filter(pk__lt=page[-1].pk)
 
 
-def remove_uploaded(path, info, digest):
+def remove_uploaded(path, info, digest, *, aliases=()):
     from uuid import uuid4
 
     # Rename changes ctime. Pin the local inode and compare its contents
@@ -1038,6 +1040,22 @@ def remove_uploaded(path, info, digest):
             return False
         if fingerprint(os.fstat(source.fileno())) != fingerprint(info):
             return False
+        # Browsing links are local views of a single uploaded body. Retire
+        # them first so an interruption cannot leave links without a target.
+        for alias, plugin in aliases:
+            try:
+                if alias.parent.resolve() != alias.parent or os.readlink(alias) != os.path.relpath(path, alias.parent):
+                    continue
+                alias.unlink()
+            except FileNotFoundError:
+                continue
+            for directory in alias.parents:
+                if directory == plugin:
+                    break
+                try:
+                    directory.rmdir()
+                except OSError:
+                    break
         staged = path.with_name(f".archivebox-{uuid4().hex}")
         path.rename(staged)
         removed = False
@@ -1063,7 +1081,7 @@ def remove_uploaded(path, info, digest):
                     staged.unlink()
 
 
-def trim_snapshot(storage, pk, checkpoint, excess, cutoff, *, native_paths=None):
+def trim_snapshot(storage, pk, checkpoint, excess, cutoff, *, native_paths=None, aliases=()):
     from django.db import connections
     from django.db.models import Exists
 
@@ -1079,6 +1097,18 @@ def trim_snapshot(storage, pk, checkpoint, excess, cutoff, *, native_paths=None)
     if resolved_root != Path(storage.location).resolve() / root.relative_to(storage.location):
         return 0
     completed = read_checkpoint(checkpoint)
+    # Only direct relative aliases within the same plugin belong to the
+    # output. Never follow a symlink to decide which file to evict.
+    links = {}
+    for alias in aliases:
+        try:
+            target = os.readlink(root / alias)
+        except FileNotFoundError:
+            continue
+        key = os.path.normpath(os.path.join(os.path.dirname(alias), target))
+        plugin = alias.partition(os.sep)[0]
+        if key in completed and key.startswith(plugin + os.sep):
+            links.setdefault(key, []).append((root / alias, root / plugin))
     # Walk trusted catalog rows, never paths supplied by a cache file. Keep
     # manifests, crawl metadata, hardlinks and uncatalogued outputs local.
     # Carry the primary key into the final check. Looking up each path by
@@ -1148,7 +1178,7 @@ def trim_snapshot(storage, pk, checkpoint, excess, cutoff, *, native_paths=None)
             continue
         if fingerprint(path.lstat()) != signature[:5]:
             continue
-        if not remove_uploaded(path, info, signature[5]):
+        if not remove_uploaded(path, info, signature[5], aliases=links.get(key, ())):
             continue
         completed.pop(key)
         freed += size
@@ -1247,12 +1277,12 @@ def reconcile(storage, verified, *, since=None, retry=None, max_bytes=0, min_age
         if candidate[0] <= cutoff:
             heapq.heappush(oldest, candidate)
         while excess > 0 and oldest:
-            _, pk, _, checkpoint, native_paths = heapq.heappop(oldest)
+            _, pk, _, checkpoint, native_paths, aliases = heapq.heappop(oldest)
             if not resuming and time.monotonic() >= next_poll:
                 started = incremental(started)
                 next_poll = time.monotonic() + 2
             try:
-                excess -= trim_snapshot(storage, pk, checkpoint, excess, cutoff, native_paths=native_paths)
+                excess -= trim_snapshot(storage, pk, checkpoint, excess, cutoff, native_paths=native_paths, aliases=aliases)
             except Exception:
                 logger.exception("Unable to reclaim local outputs for %s", pk)
     return started

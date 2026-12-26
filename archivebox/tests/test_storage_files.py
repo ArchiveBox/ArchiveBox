@@ -1003,6 +1003,8 @@ def test_restart_skips_completed_files_after_partial_failure(snapshot, settings,
 
 
 def test_cache_reclaims_uploaded_sealed_outputs_without_remote_io(snapshot, settings, tmp_path, client):
+    import os
+
     from archivebox.core.routes_util import get_snapshot_host
     from archivebox.storage.workers import reconcile
 
@@ -1018,6 +1020,13 @@ def test_cache_reclaims_uploaded_sealed_outputs_without_remote_io(snapshot, sett
     output = snapshot.output_dir / "screenshot/Preview.png"
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_bytes(original)
+    # Like responses/, browse the same body by URL and by resource type.
+    aliases = [output.parent / "site/preview", output.parent / "images/site/preview"]
+    for alias in aliases:
+        alias.parent.mkdir(parents=True)
+        alias.symlink_to(os.path.relpath(output, alias.parent))
+    other = output.parent / "site/metadata"
+    other.symlink_to("../../index.jsonl")
     ArchiveResult.objects.create(
         snapshot=snapshot,
         plugin="screenshot",
@@ -1034,6 +1043,7 @@ def test_cache_reclaims_uploaded_sealed_outputs_without_remote_io(snapshot, sett
     assert read_checkpoint(checkpoint_path(storage, snapshot))["screenshot/Preview.png"][-1] == hashlib.sha256(original).hexdigest()
     reconcile(storage, {}, max_bytes=1)
     assert output.exists()
+    assert all(alias.read_bytes() == original for alias in aliases)
     # Make the bucket unreachable after the upload. Completed files need
     # neither a HEAD nor a GET to repeat the command or reclaim local space.
     from archivebox.storage.workers import upload
@@ -1056,6 +1066,9 @@ def test_cache_reclaims_uploaded_sealed_outputs_without_remote_io(snapshot, sett
     with CaptureQueriesContext(connection) as queries:
         reconcile(storage, {}, max_bytes=1, min_age=0)
     assert not output.exists()
+    assert all(not alias.is_symlink() for alias in aliases)
+    assert not (output.parent / "images").exists()
+    assert other.is_symlink() and other.is_file()
     sql = [query["sql"] for query in queries]
     eviction = next(i for i, q in enumerate(sql) if 'FROM "storage_file"' in q and '"storage_file"."id" =' in q)
     assert eviction < next(i for i, q in enumerate(sql) if 'FROM "crawls_crawl"' in q)
