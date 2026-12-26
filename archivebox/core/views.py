@@ -1145,12 +1145,12 @@ def _plugin_full_preview_response(
             context={"request": request},
         )
     if request.GET.get("titlebar") == "0":
-        from archivebox.core.templatetags.core_tags import CARD_TITLEBAR_STYLE
+        from archivebox.core.templatetags.core_tags import CARD_TITLEBAR_STYLE, TITLEBAR_STYLE
 
-        # The card already has a result header and actions. Only its embedded
-        # trusted full viewer drops the duplicate top bar; opening the same
-        # output directly keeps the complete viewer and controls.
-        rendered = rendered.replace("</head>", CARD_TITLEBAR_STYLE + "</head>", 1)
+        # Both embeds already have controls. Only thumbnail cards should clip
+        # overflow. A file preview needs to scroll through the entire output.
+        style = TITLEBAR_STYLE if request.GET.get("view") == "preview" else CARD_TITLEBAR_STYLE
+        rendered = rendered.replace("</head>", style + "</head>", 1)
     response = HttpResponse(rendered, content_type="text/html; charset=utf-8")
     response.headers["Content-Disposition"] = cast(str, content_disposition_header(False, f"{Path(rel_path).stem}.html"))
     response.headers["X-Content-Type-Options"] = "nosniff"
@@ -3039,7 +3039,7 @@ def live_config_list_view(request: HttpRequest, **kwargs) -> TableContext:
                 "Default": "light-dark(gray, var(--muted))",
             }
             rows["Source"].append(
-                format_html('<code style="color: {}">{}</code>', source_colors.get(source, "light-dark(gray, var(--muted))"), source)
+                format_html('<code style="color: {}">{}</code>', source_colors.get(source, "light-dark(gray, var(--muted))"), source),
             )
 
             rows["Default"].append(
@@ -3093,7 +3093,7 @@ def live_config_value_view(request: HttpRequest, key: str, **kwargs) -> ItemCont
                     source,
                     redact_sensitive_config({key: values[key]})[key],
                     "light-dark(blue, var(--blue))" if source == "Environment" else "light-dark(purple, #c5b0ff)",
-                )
+                ),
             )
 
     # Default value

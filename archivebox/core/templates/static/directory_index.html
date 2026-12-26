@@ -6,7 +6,7 @@
     {% include "core/typography.html" %}
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>{% if output_path or file_view %}{{ title }}{% else %}{% blocktranslate %}Index of {{ directory }}{% endblocktranslate %}{% endif %}</title>
+    <title>{% if output_path or title %}{{ title }}{% else %}{% blocktranslate %}Index of {{ directory }}{% endblocktranslate %}{% endif %}</title>
     {% if not static_export and not output_path %}<script{% if request.archivebox_viewer_nonce %} nonce="{{ request.archivebox_viewer_nonce }}"{% endif %} src="{% static 'zip-download.js' %}" defer></script>{% endif %}
     <style>
       * {
@@ -452,14 +452,6 @@
 
       #search { min-width: 0; height: 31px; background: var(--paper); }
       #breadcrumbs { font-size: 14px; font-weight: 600; }
-      #file-views {
-        font: inherit;
-        color: var(--ink);
-        background: var(--base);
-        max-width: 145px;
-        border: 0;
-        cursor: pointer;
-      }
       #file-count { font-size: 12px; font-variant-numeric: tabular-nums; }
       #layouts button:disabled { opacity: .42; cursor: default; }
       .toolbar .preview-mode { background: var(--hint); border-color: var(--line); }
@@ -582,7 +574,7 @@
     </style>
   </head>
   <body{% if output_path %} data-output="{{ output_path }}" data-size="{{ archive_size }}"{% endif %}>
-    {% if not file_view %}<header>
+    {% if output_path or not title %}<header>
       <h1 id="title">{% if output_path %}{{ title }}{% else %}{{ directory }}{% endif %}</h1>
       {% if output_path %}
       <nav id="actions" aria-label="Output actions">
@@ -607,20 +599,13 @@
     </header>{% endif %}
     <div class="toolbar">
       <div id="breadcrumbs">
-        {% if file_views %}
-        <select id="file-views" aria-label="{% translate 'Files' %}">
-          <option value="?files=1">{% translate "Files" %}</option>
-          {% for key, view in file_views.items %}
-          <option value="?files=1&amp;card={{ key|urlencode }}" {% if key == file_view %}selected{% endif %}>{{ view.title }}</option>
-          {% endfor %}
-        </select>
-        {% elif not output_path %}<a class="directory-link" href="{% if static_export %}{{ snapshot_page_url }}{% else %}{{ snapshot_page_url }}?files=1{% endif %}">{% translate "Files" %}</a>{% endif %}
+        {% if not output_path and not title %}<a class="directory-link" href="{% if static_export %}{{ snapshot_page_url }}{% else %}{{ snapshot_page_url }}?files=1{% endif %}">{% translate "Files" %}</a>{% endif %}
       </div>
       <div class="preview-head">
         <span id="filename"></span>
         {% include "static/preview_mode.html" %}
       </div>
-      <span id="file-count" aria-live="polite">{% if not file_view %}{% translate "Items" %}: {% endif %}<span id="count"><span id="visible-file-count">{{ file_list|length }}</span></span>{% if file_view %} {% blocktranslate count total=file_list|length %}file{% plural %}files{% endblocktranslate %}{% endif %}</span>
+      <span id="file-count" aria-live="polite">{% if output_path or not title %}{% translate "Items" %}: {% endif %}<span id="count"><span id="visible-file-count">{{ file_list|length }}</span></span>{% if title and not output_path %} {% blocktranslate count total=file_list|length %}file{% plural %}files{% endblocktranslate %}{% endif %}</span>
       <div id="layouts" role="group" aria-label="{% translate "File view" %}">
         <button type="button" data-layout="grid" title="{% translate "Icon grid" %}" aria-label="{% translate "Icon grid" %}" aria-pressed="false">
           <svg viewBox="0 0 20 20"><rect x="3" y="3" width="5.5" height="5.5" rx="1"/><rect x="11.5" y="3" width="5.5" height="5.5" rx="1"/><rect x="3" y="11.5" width="5.5" height="5.5" rx="1"/><rect x="11.5" y="11.5" width="5.5" height="5.5" rx="1"/></svg>
@@ -678,7 +663,7 @@
             {% for entry in entries %}
               {% with f=entry.name %}
               <tr class="directory-entry{% if entry.is_dir %} folder{% endif %}" data-name="{{ f }}"{% if entry.hash %} data-hash="{{ entry.hash }}"{% endif %} data-size="{{ entry.size_bytes }}" data-type="{{ entry.mimetype }}"{% if entry.inline_preview %} data-preview{% endif %}><td class="name">
-                <a class="directory-link entry" href="{% if entry.preview_url %}{{ entry.preview_url }}{% else %}{{ f|urlencode }}{% if f|slice:'-1:' == '/' %}{{ directory_query }}{% elif entry.preview %}?preview=1&amp;raw=1{% endif %}{% endif %}"{% if not static_export %}{% if entry.is_dir or entry.preview %} rel="nofollow"{% endif %}{% endif %}>
+                <a class="directory-link entry" href="{% if entry.preview_url %}{{ entry.preview_url }}{% else %}{{ f|urlencode }}{% if f|slice:'-1:' == '/' %}{{ directory_query }}{% endif %}{% endif %}"{% if not static_export %}{% if entry.is_dir or entry.preview %} rel="nofollow"{% endif %}{% endif %}>
                   {% if entry.preview_kind == "image" %}
                     <img class="entry-preview" src="{% if entry.raw_url %}{{ entry.raw_url }}{% else %}{{ f|urlencode }}?raw=1{% endif %}" alt="" loading="lazy" decoding="async">
                   {% elif entry.preview_kind == "text" and not static_export %}
@@ -737,22 +722,7 @@
           return `${Math.round(size * precision) / precision} ${units[unit]}`;
         };
         let files = [],
-          selected = null,
-          controller = null,
-          blobURL = null;
-        const clearPreview = () => {
-          controller?.abort();
-          // Removing a playing element alone can leave its range request alive.
-          const media = byId("content").querySelector("video, audio");
-          if (media) {
-            media.pause();
-            media.removeAttribute("src");
-            media.load();
-          }
-          if (blobURL) URL.revokeObjectURL(blobURL);
-          blobURL = null;
-          byId("content").replaceChildren();
-        };
+          selected = null;
         const report = (error) => {
           if (error.name !== "AbortError")
             byId("error").textContent = error.message;
@@ -886,105 +856,7 @@
             mp4: "video/mp4",
             webm: "video/webm",
           }[path.split(".").pop().toLowerCase()])) || "application/octet-stream";
-        function previewText(bytes) {
-          // Source files, dotfiles and extensionless files share no reliable
-          // suffix. Decode BOM-marked UTF-16 before checking for binary controls.
-          const encoding = bytes[0] === 0xff && bytes[1] === 0xfe ? "utf-16le"
-            : bytes[0] === 0xfe && bytes[1] === 0xff ? "utf-16be" : "utf-8";
-          const text = new TextDecoder(encoding).decode(bytes);
-          // oxlint-disable-next-line no-control-regex -- Reject binary previews while allowing whitespace and ANSI escapes.
-          return /[\x00-\x08\x0e-\x1a\x1c-\x1f]/.test(text) ? null : text;
-        }
-        {% if output_path %}
-        async function resolveZipImages(root, path, signal) {
-          // The projected README has already gone through the snapshot's
-          // replay hooks, including GitHub's canonical URL -> saved image mapping.
-          // Keep using the ZIP for the source, downloads and repository files.
-          const projection = root.nodeType === Node.DOCUMENT_NODE;
-          const images = root.querySelectorAll("img[src]");
-          const savedImages = new Map();
-          if (!projection && zipView === "repository-tree" && /^readme\.md$/i.test(path)) {
-            try {
-              const response = await fetch(new URL("README.md", output), {signal, redirect: "error"});
-              if (response.ok && response.headers.get("Content-Type")?.startsWith("text/html")) {
-                const saved = document.createElement("template");
-                saved.innerHTML = await response.text();
-                // Import only resolved images. The two Markdown renderers may
-                // differ, and the projection also includes standalone page CSS.
-                const matches = saved.content.querySelectorAll("img[src]");
-                if (matches.length === images.length) matches.forEach((match, i) => {
-                  const src = match.getAttribute("src");
-                  if (match.alt === images[i].alt && src.startsWith("../responses/")) {
-                    const url = new URL(src, output);
-                    if (url.href.startsWith(new URL("../responses/", output).href)) savedImages.set(images[i], url);
-                  }
-                });
-              }
-            } catch { /* Older captures may have only the ZIP. */ }
-          }
-
-          // Keep the sandbox data-only. Resolve member paths against the
-          // document's directory, never against the live site or the server.
-          const base = new URL(path.split("/").map(encodeURIComponent).join("/"), "https://archive.invalid/");
-          let remaining = MAX_PREVIEW;
-          if (!projection) {
-            for (const node of root.querySelectorAll("source[srcset], img[srcset]")) node.removeAttribute("srcset");
-          }
-          let count = 0;
-          for (const img of images) {
-            if (signal?.aborted) return;
-            const src = img.getAttribute("src");
-            if (/^data:image\//i.test(src)) continue;
-            // The projected document already loads its saved response URLs.
-            // Only fill missing repository-relative images in that live frame.
-            if (projection) {
-              if (img.naturalWidth || /^(?:[a-z]+:|\/\/|\.\.\/)/i.test(src)) continue;
-            } else img.removeAttribute("src");
-            if (++count > 64 || remaining <= 0) continue;
-            try {
-              let blob;
-              if (savedImages.has(img)) {
-                blob = await savedImage(savedImages.get(img), remaining, signal);
-                if (!blob) continue;
-              } else {
-                const url = new URL(src, base);
-                if (url.origin !== base.origin) continue;
-                const member = decodeURIComponent(url.pathname.slice(1));
-                const type = mime(member);
-                if (!type.startsWith("image/")) continue;
-                const files = listDirectory(member.slice(0, member.lastIndexOf("/") + 1));
-                const file = files.find(entry => !entry.directory && entry.path === member);
-                if (!file || file.size > remaining) continue;
-                const data = await new Response(await file.open(signal)).blob();
-                blob = data.slice(0, data.size, type);
-              }
-              remaining -= blob.size;
-              if (remaining < 0) continue;
-              img.src = await imageData(blob);
-            } catch { /* Missing or malformed images leave their alt text. */ }
-          }
-          for (const img of images) if (!img.hasAttribute("src")) img.replaceWith(img.alt);
-        }
-        {% endif %}
-        function displayMode(mode) {
-          const content = byId("content");
-          if (selected.preview) {
-            const url = new URL(selected.preview);
-            if (url.protocol === "file:") url.hash = "view=" + mode;
-            else url.searchParams.set("view", mode);
-            byId("fullscreen").href = url.href;
-            // A second iframe navigation would add a separate history entry.
-            const frame = content.querySelector("iframe");
-            const next = frame.cloneNode(false);
-            next.src = url.href;
-            frame.replaceWith(next);
-          } else if (content.querySelector("pre")) {
-            {% if output_path %}
-            showDocument(content.querySelector("pre"), selected.name, mode,
-              template => resolveZipImages(template.content, selected.path, controller.signal));
-            {% endif %}
-          }
-        }
+        {% include "static/file_preview.js.html" %}
         modeButtons.onclick = event => {
           const mode = event.target.dataset.view;
           if (!mode || !selected) return;
@@ -992,7 +864,7 @@
           selectView(mode);
           viewParams.set("view", mode);
           saveLayout();
-          displayMode(mode);
+          displayMode(selected, mode);
         };
         function restoreFile() {
           // Resolve URL selections against the current listing, never a path
@@ -1019,14 +891,7 @@
         // Standalone browsers own their history. Embedded browsers are restored
         // by the snapshot shell from the same URL.
         if (parent === window) window.addEventListener("popstate", () => location.reload());
-        function mediaPlayer(type) {
-          const player = el(type.startsWith("audio/") ? "audio" : "video");
-          player.controls = true;
-          player.preload = "metadata";
-          player.playsInline = true;
-          return player;
-        }
-        async function openFile(file, next = "split") {
+        function openFile(file, next = "split") {
           if (lastFile && lastFile !== file) viewParams.delete("view");
           clearPreview();
           lastFile?.row.classList.remove("selected");
@@ -1039,8 +904,6 @@
           setLayout(next);
           if (previousLayout === "grid") file.row.scrollIntoView({block: "nearest"});
           file.row.classList.add("selected");
-          controller = new AbortController();
-          const signal = controller.signal;
           byId("error").textContent = "";
           byId("preview").hidden = false;
           byId("download").hidden = false;
@@ -1052,70 +915,7 @@
           else fullscreen.removeAttribute("href");
           byId("filename").title = file.path;
           byId("filename").textContent = file.name;
-          const content = byId("content");
-          // Use the raw URL so the browser can seek with HTTP byte ranges.
-          // ZIP entries without URLs still use the bounded preview below.
-          if (file.url && /^(audio|video)\//.test(file.type)) {
-            const player = mediaPlayer(file.type);
-            player.src = file.url;
-            content.append(player);
-            return;
-          }
-          // Let staticfiles select and stream its normal viewer, including
-          // ranged formats larger than the in-memory limit for archive entries.
-          if (file.preview) {
-            const frame = el("iframe");
-            frame.name = "file-preview";
-            frame.title = file.path;
-            content.append(frame);
-            if (!modeButtons.hidden) displayMode(mode);
-            else frame.src = file.preview;
-            return;
-          }
-          content.append(el("span", "Loading…", "empty"));
-          if (file.size > MAX_PREVIEW) {
-            content.replaceChildren(
-              el("span", "File is too large to preview. Use Download.", "empty")
-            );
-            return;
-          }
-          try {
-            const stream = await file.open(signal);
-            const blob = await new Response(stream).blob();
-            if (signal.aborted) return;
-            const type = mime(file.path);
-            content.replaceChildren();
-            if (type !== "application/octet-stream") {
-              blobURL = URL.createObjectURL(new Blob([blob], { type }));
-              let node;
-              if (type.startsWith("image/")) {
-                node = el("img");
-                node.alt = file.path;
-              } else if (type === "application/pdf") {
-                node = el("iframe");
-                node.title = file.path;
-                node.setAttribute("sandbox", "");
-              } else {
-                node = mediaPlayer(type);
-              }
-              node.src = blobURL;
-              content.append(node);
-            } else {
-              const text = previewText(new Uint8Array(await blob.arrayBuffer()));
-              if (signal.aborted) return;
-              content.append(
-                text === null
-                  ? el("span", "Preview unavailable for this file type. Use Download.", "empty")
-                  : /\.txt$/i.test(file.name) ? el("pre", text, "plain") : highlightCode(el("pre", text))
-              );
-              if (!modeButtons.hidden) displayMode(viewParams.get("view"));
-            }
-          } catch (error) {
-            if (!signal.aborted) {
-              content.replaceChildren();
-              report(error);
-            }
-          }
+          return renderFilePreview(file, mode);
         }
         function closePreview(next = previousLayout) {
           clearPreview();
@@ -1239,12 +1039,6 @@
         }));
         restoreFile();
         ready = true;
-        const views = byId("file-views");
-        if (views) views.onchange = () => {
-          const url = new URL(views.value, location.href);
-          if (window.parent === window || window.name !== "preview") location.assign(url);
-          else parent.postMessage({type: "archivebox-directory-navigate", href: url.href}, "*");
-        };
         // The snapshot shell owns navigation when this browser is its preview.
         // Downloads and modified clicks retain their ordinary link behavior.
         document.addEventListener("click", (event) => {

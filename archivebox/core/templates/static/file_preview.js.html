@@ -1,0 +1,194 @@
+        let controller = null,
+          blobURL = null;
+        const clearPreview = () => {
+          controller?.abort();
+          // Removing a playing element alone can leave its range request alive.
+          const media = byId("content").querySelector("video, audio");
+          if (media) {
+            media.pause();
+            media.removeAttribute("src");
+            media.load();
+          }
+          if (blobURL) URL.revokeObjectURL(blobURL);
+          blobURL = null;
+          byId("content").replaceChildren();
+        };
+        function previewText(bytes) {
+          // Source files, dotfiles and extensionless files share no reliable
+          // suffix. Decode BOM-marked UTF-16 before checking for binary controls.
+          const encoding = bytes[0] === 0xff && bytes[1] === 0xfe ? "utf-16le"
+            : bytes[0] === 0xfe && bytes[1] === 0xff ? "utf-16be" : "utf-8";
+          const text = new TextDecoder(encoding).decode(bytes);
+          // oxlint-disable-next-line no-control-regex -- Reject binary previews while allowing whitespace and ANSI escapes.
+          return /[\x00-\x08\x0e-\x1a\x1c-\x1f]/.test(text) ? null : text;
+        }
+        {% if output_path %}
+        async function resolveZipImages(root, path, signal) {
+          // The projected README has already gone through the snapshot's
+          // replay hooks, including GitHub's canonical URL -> saved image mapping.
+          // Keep using the ZIP for the source, downloads and repository files.
+          const projection = root.nodeType === Node.DOCUMENT_NODE;
+          const images = root.querySelectorAll("img[src]");
+          const savedImages = new Map();
+          if (!projection && zipView === "repository-tree" && /^readme\.md$/i.test(path)) {
+            try {
+              const response = await fetch(new URL("README.md", output), {signal, redirect: "error"});
+              if (response.ok && response.headers.get("Content-Type")?.startsWith("text/html")) {
+                const saved = document.createElement("template");
+                saved.innerHTML = await response.text();
+                // Import only resolved images. The two Markdown renderers may
+                // differ, and the projection also includes standalone page CSS.
+                const matches = saved.content.querySelectorAll("img[src]");
+                if (matches.length === images.length) matches.forEach((match, i) => {
+                  const src = match.getAttribute("src");
+                  if (match.alt === images[i].alt && src.startsWith("../responses/")) {
+                    const url = new URL(src, output);
+                    if (url.href.startsWith(new URL("../responses/", output).href)) savedImages.set(images[i], url);
+                  }
+                });
+              }
+            } catch { /* Older captures may have only the ZIP. */ }
+          }
+
+          // Keep the sandbox data-only. Resolve member paths against the
+          // document's directory, never against the live site or the server.
+          const base = new URL(path.split("/").map(encodeURIComponent).join("/"), "https://archive.invalid/");
+          let remaining = MAX_PREVIEW;
+          if (!projection) {
+            for (const node of root.querySelectorAll("source[srcset], img[srcset]")) node.removeAttribute("srcset");
+          }
+          let count = 0;
+          for (const img of images) {
+            if (signal?.aborted) return;
+            const src = img.getAttribute("src");
+            if (/^data:image\//i.test(src)) continue;
+            // The projected document already loads its saved response URLs.
+            // Only fill missing repository-relative images in that live frame.
+            if (projection) {
+              if (img.naturalWidth || /^(?:[a-z]+:|\/\/|\.\.\/)/i.test(src)) continue;
+            } else img.removeAttribute("src");
+            if (++count > 64 || remaining <= 0) continue;
+            try {
+              let blob;
+              if (savedImages.has(img)) {
+                blob = await savedImage(savedImages.get(img), remaining, signal);
+                if (!blob) continue;
+              } else {
+                const url = new URL(src, base);
+                if (url.origin !== base.origin) continue;
+                const member = decodeURIComponent(url.pathname.slice(1));
+                const type = mime(member);
+                if (!type.startsWith("image/")) continue;
+                const files = listDirectory(member.slice(0, member.lastIndexOf("/") + 1));
+                const file = files.find(entry => !entry.directory && entry.path === member);
+                if (!file || file.size > remaining) continue;
+                const data = await new Response(await file.open(signal)).blob();
+                blob = data.slice(0, data.size, type);
+              }
+              remaining -= blob.size;
+              if (remaining < 0) continue;
+              img.src = await imageData(blob);
+            } catch { /* Missing or malformed images leave their alt text. */ }
+          }
+          for (const img of images) if (!img.hasAttribute("src")) img.replaceWith(img.alt);
+        }
+        {% endif %}
+        function displayMode(file, mode) {
+          const content = byId("content");
+          if (file.preview) {
+            const url = new URL(file.preview);
+            if (url.protocol === "file:") url.hash = "view=" + mode;
+            else {
+              url.searchParams.set("view", mode);
+              // Source always displays the saved bytes, even for a plugin preview.
+              if (mode === "source") url.searchParams.set("raw", "1");
+            }
+            byId("fullscreen").href = url.href;
+            // A second iframe navigation would add a separate history entry.
+            const frame = content.querySelector("iframe");
+            const next = frame.cloneNode(false);
+            next.src = url.href;
+            frame.replaceWith(next);
+          } else if (content.querySelector("pre")) {
+            {% if output_path %}
+            showDocument(content.querySelector("pre"), file.name, mode,
+              template => resolveZipImages(template.content, file.path, controller.signal));
+            {% endif %}
+          }
+        }
+        function mediaPlayer(type) {
+          const player = el(type.startsWith("audio/") ? "audio" : "video");
+          player.controls = true;
+          player.preload = "metadata";
+          player.playsInline = true;
+          return player;
+        }
+        // Normal files provide a preview URL. Only archive members need a local renderer.
+        async function renderFilePreview(file, mode) {
+          controller = new AbortController();
+          const signal = controller.signal;
+          const content = byId("content");
+          // Use the raw URL so the browser can seek with HTTP byte ranges.
+          // ZIP entries without URLs still use the bounded preview below.
+          if (file.url && /^(audio|video)\//.test(file.type)) {
+            const player = mediaPlayer(file.type);
+            player.src = file.url;
+            content.append(player);
+            return;
+          }
+          // Let staticfiles select and stream its normal viewer, including
+          // ranged formats larger than the in-memory limit for archive entries.
+          if (file.preview) {
+            const frame = el("iframe");
+            frame.name = "file-preview";
+            frame.title = file.path;
+            content.append(frame);
+            if (!modeButtons.hidden) displayMode(file, mode);
+            else frame.src = file.preview;
+            return;
+          }
+          content.append(el("span", "Loading…", "empty"));
+          if (file.size > MAX_PREVIEW) {
+            content.replaceChildren(
+              el("span", "File is too large to preview. Use Download.", "empty")
+            );
+            return;
+          }
+          try {
+            const stream = await file.open(signal);
+            const blob = await new Response(stream).blob();
+            if (signal.aborted) return;
+            const type = mime(file.path);
+            content.replaceChildren();
+            if (type !== "application/octet-stream") {
+              blobURL = URL.createObjectURL(new Blob([blob], { type }));
+              let node;
+              if (type.startsWith("image/")) {
+                node = el("img");
+                node.alt = file.path;
+              } else if (type === "application/pdf") {
+                node = el("iframe");
+                node.title = file.path;
+                node.setAttribute("sandbox", "");
+              } else {
+                node = mediaPlayer(type);
+              }
+              node.src = blobURL;
+              content.append(node);
+            } else {
+              const text = previewText(new Uint8Array(await blob.arrayBuffer()));
+              if (signal.aborted) return;
+              content.append(
+                text === null
+                  ? el("span", "Preview unavailable for this file type. Use Download.", "empty")
+                  : /\.txt$/i.test(file.name) ? el("pre", text, "plain") : highlightCode(el("pre", text))
+              );
+              if (!modeButtons.hidden) displayMode(file, viewParams.get("view"));
+            }
+          } catch (error) {
+            if (!signal.aborted) {
+              content.replaceChildren();
+              report(error);
+            }
+          }
+        }

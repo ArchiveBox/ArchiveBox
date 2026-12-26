@@ -722,6 +722,7 @@ def _render_directory_index(
     pinned_directory: Path | None = None,
     static_previews: dict | None = None,
     static_export_root: Path | None = None,
+    listing: dict | None = None,
 ) -> HttpResponse:
     try:
         template = loader.select_template(
@@ -735,60 +736,8 @@ def _render_directory_index(
     if request is not None and static_previews is None:
         authorize_viewer_scripts(request, template.template.source)
 
-    # Only the snapshot root can aggregate files. Ordinary directories, ZIP
-    # members and raw responses must keep their existing paths and semantics.
-    views = {}
-    if (
-        not path.strip("/")
-        and request is not None
-        and request.GET.get("files")
-        and (owner := getattr(request, "archivebox_snapshot", None))
-    ):
-        from archivebox.core.list_results_util import snapshot_output_files
-        from archivebox.plugins.cards import file_references, file_views
-
-        [(owner, outputs)] = snapshot_output_files([owner], succeeded_only=True)
-        views = file_views(list(file_references(owner, outputs, {"request": request})))
-        if key := request.GET.get("card"):
-            # Query values select a declared view, never a filesystem path or
-            # template. The per-file URLs still go through normal replay checks.
-            if key not in views:
-                raise Http404
-            view = views[key]
-            # Grid grouping can reuse the existing inventory. Never open or
-            # digest response bodies to decide what belongs in a browser.
-            hashes = _load_file_inventory(document_root) or {}
-            entries = [
-                {
-                    "name": file["path"],
-                    "hash": hashes.get(file["path"], {}).get("hash"),
-                    "mimetype": file["mimetype"],
-                    "size_bytes": file["size"],
-                    "size": printable_filesize(file["size"]),
-                    "preview_url": file["preview_url"] + "&raw=1",
-                    "raw_url": file["raw_url"],
-                    "preview_kind": "image" if file["mimetype"].startswith("image/") else "",
-                    "inline_preview": True,
-                }
-                for file in view["files"]
-            ]
-            return HttpResponse(
-                template.render(
-                    {
-                        "request": request,
-                        "directory": "/",
-                        "snapshot_page_url": request.path,
-                        "file_views": views,
-                        "file_view": key,
-                        "file_list": entries,
-                        "entries": entries,
-                        "layout": view["layout"],
-                        "initial_file": entries[0]["name"] if view["layout"] in ("preview", "split") else "",
-                        "initial_view": "preview",
-                        "title": view["title"],
-                    },
-                ),
-            )
+    if listing is not None:
+        return HttpResponse(template.render(listing))
 
     entries = []
     file_list = []
@@ -849,6 +798,8 @@ def _render_directory_index(
                 child, separator, _ = file_path.removeprefix(prefix).partition("/")
                 if separator and child in directories:
                     directory_sizes[child] = directory_sizes.get(child, 0) + size
+    from archivebox.plugins.cards import file_preview_url
+
     for entry, stat_result in visible_entries:
         is_dir = stat.S_ISDIR(stat_result.st_mode)
         directory_size = directory_sizes.get(entry.name) if is_dir else None
@@ -875,6 +826,9 @@ def _render_directory_index(
         # The file URL owns the viewer. ZIPs navigate like folders and native
         # PDF viewers need the snapshot shell to remove its ancestor sandbox.
         preview = not is_dir and static_previews is None
+        preview_url = quote(os.path.relpath(document_root / preview_path, fullpath), safe="/") if preview_path else ""
+        if preview:
+            preview_url = file_preview_url(path.strip("/"), url)
         entries.append(
             {
                 "name": url,
@@ -883,7 +837,7 @@ def _render_directory_index(
                 "preview": preview,
                 "inline_preview": (preview and entry.suffix.lower() not in {".zip", ".pdf"})
                 or bool(preview_path and preview_path.endswith("-source.html")),
-                "preview_url": quote(os.path.relpath(document_root / preview_path, fullpath), safe="/") if preview_path else "",
+                "preview_url": preview_url,
                 "mimetype": "Directory" if is_dir else mime,
                 "size_bytes": (directory_size or 0) if is_dir else stat_result.st_size,
                 "is_dir": is_dir,
@@ -916,7 +870,6 @@ def _render_directory_index(
     context = {
         "request": request,
         "directory": f"{path}/",
-        "file_views": views,
         # Only the owning plugin may enrich a grid with saved metadata.
         # Never select templates using a client-supplied query parameter.
         "directory_plugin": path.strip("/").split("/")[0] if snapshot else "",
@@ -1694,11 +1647,24 @@ def _serve_static_response(
             response.headers["Cache-Control"] = f"{cache_policy}, max-age=60, stale-while-revalidate=300"
             return response
         if show_indexes:
+            # Only legacy snapshot-root links name a card. Resolve them here
+            # so the directory renderer only receives a prepared listing.
+            listing = None
+            if (
+                not path.strip("/")
+                and request.GET.get("files")
+                and (key := request.GET.get("card"))
+                and (owner := getattr(request, "archivebox_snapshot", None))
+            ):
+                from archivebox.plugins.cards import file_card_context
+
+                listing = file_card_context(owner, key, request, _load_file_inventory(canonical_root) or {})
             response = _render_directory_index(
                 request,
                 path,
                 fullpath,
                 canonical_root,
+                listing=listing,
                 pinned_directory=pinned if pinned != fullpath and fullpath.is_relative_to(canonical_root) else None,
             )
             response.headers["Cache-Control"] = f"{cache_policy}, max-age=60, stale-while-revalidate=300"

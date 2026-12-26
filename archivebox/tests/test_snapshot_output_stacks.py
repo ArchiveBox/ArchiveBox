@@ -1691,6 +1691,8 @@ def test_responsive_header_and_expanded_stack_scroll_with_page(
         group = page.locator(".output-stack-article_text")
         group.click()
         stack = page.locator(".header-bottom")
+        from archivebox.plugins.discovery import get_plugin_catalog
+
         bottom_card = page.locator("#stack-tray .thumb-card").last
         header_position = """e => ({
             top: e.getBoundingClientRect().top,
@@ -1711,10 +1713,22 @@ def test_responsive_header_and_expanded_stack_scroll_with_page(
             link.click()
             assert "selected-card" in require(bottom_card.get_attribute("class"))
             selected_path = bottom_card.get_attribute("data-output-path")
-            selection = parse_qs(urlsplit(require(page.locator("#main-frame").get_attribute("src"))).query)
-            assert selection["file"] == [selected_path]
-            assert selection["card"] == ["article"]
-            assert selection["layout"] == ["preview"]
+            # A card only lists its own output folder, even with several readers.
+            selected_url = urlsplit(require(page.locator("#main-frame").get_attribute("src")))
+            folder, filename = require(selected_path).rsplit("/", 1)
+            selection = parse_qs(selected_url.query)
+            assert "card" not in selection
+            if get_plugin_catalog()[folder].manifest.get("snapshot_files"):
+                assert selected_url.path.endswith(f"/{folder}/")
+                assert selection["files"] == ["1"]
+                assert selection["file"] == [filename]
+                assert selection["layout"] == ["preview"]
+                assert selection["view"] == ["preview"]
+            else:
+                # Plugins without a file listing keep their own standalone preview.
+                assert selected_url.path.endswith(f"/{folder}/{filename}")
+                assert selection["preview"] == ["1"]
+                assert "files" not in selection
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
             # Preview sizing can scroll-anchor the page between browser calls.
             # Read viewport position and scroll offset in the same JS execution.

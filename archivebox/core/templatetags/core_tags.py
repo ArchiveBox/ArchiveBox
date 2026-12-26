@@ -288,7 +288,8 @@ CARD_OVERFLOW_STYLE = (
 
 
 # Use the same document for the card iframe and full page in an export.
-CARD_TITLEBAR_STYLE = CARD_OVERFLOW_STYLE + "<style>body > header { display: none !important; }</style>"
+TITLEBAR_STYLE = "<style>body > header { display: none !important; }</style>"
+CARD_TITLEBAR_STYLE = CARD_OVERFLOW_STYLE + TITLEBAR_STYLE
 CARD_TITLEBAR_SCRIPT = (
     "<script>if(new URLSearchParams(location.search).get('titlebar')==='0')"
     f"document.head.insertAdjacentHTML('beforeend',{json.dumps(CARD_TITLEBAR_STYLE)})</script>"
@@ -1453,22 +1454,23 @@ def snapshot_preview_url(context, snapshot, path: str = "", result=None) -> str:
     snapshot_id = _snapshot_id(snapshot)
     if context.get("STATIC_EXPORT") and (preview := context.get("STATIC_PREVIEW_PATHS", {}).get(path)):
         return _snapshot_url_for_context(context, snapshot, preview)
-    # The file chooser needs JavaScript to open the selected file. In
-    # one-domain mode keep the installed plugin viewer instead of relaxing
-    # the saved document's sandbox to make that chooser work.
-    config = context.get("CONFIG")
-    if not context.get("STATIC_EXPORT") and not (config and config.SHOULD_NEUTER_RISKY_REPLAY) and path in context.get("output_files", {}):
-        from archivebox.plugins.cards import file_view_links
-
-        # This context already has the authorized manifests. Share selections
-        # across all cards, leaving standalone previews and exports untouched.
-        cache = context.render_context
-        if "file_links" not in cache:
-            cache["file_links"] = file_view_links(snapshot, context["output_files"], context)
-        if selection := cache["file_links"].get(path):
-            url = snapshot_files_url(context, snapshot) + "&" + urlencode(selection)
-            return _version_card_url(context, result or snapshot, url)
     plugin = getattr(result, "plugin", "") if result else ""
+    # Only cards that opt in open their own folder. Standalone viewers, static
+    # exports and single-origin replay keep their existing embedding rules.
+    from archivebox.plugins.discovery import get_snapshot_role_names
+
+    folder, _, filename = path.rpartition("/")
+    config = context.get("CONFIG")
+    if (
+        folder in get_snapshot_role_names("files")
+        and (not plugin or plugin == folder)
+        and filename
+        and not context.get("STATIC_EXPORT")
+        and not (config and config.SHOULD_NEUTER_RISKY_REPLAY)
+    ):
+        url = snapshot_files_url(context, snapshot, folder)
+        selection = urlencode({"layout": "preview", "file": filename, "view": "preview"})
+        return _version_card_url(context, result or snapshot, f"{url}&{selection}")
     url = _build_snapshot_preview_url(
         str(snapshot_id),
         path,

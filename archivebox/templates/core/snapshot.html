@@ -547,9 +547,10 @@
                 background: var(--paper);
                 pointer-events: none;
             }
-            #snapshot-progress-wrapper {
+            #main-frame-wrapper > .snapshot-header {
                 grid-area: 1 / 1;
                 width: 100%;
+                min-width: 0;
             }
             #snapshot-progress-wrapper #progress-monitor .progress-content {
                 padding-block: 0;
@@ -1153,6 +1154,7 @@
     <body>
         <a class="skip-to-content-link" href="#main-frame-wrapper">Skip to archived content</a>
         <div role="main" tabindex="-1" aria-label="Archived content" id="main-frame-wrapper" class="full-page-wrapper" data-has-outputs="{{ has_outputs|yesno:'1,0' }}" data-snapshot-state="{{ snapshot_state }}">
+            <div class="snapshot-header">
             {% if not STATIC_EXPORT %}
             {% if snapshot_state == 'queued' or snapshot_state == 'started' or snapshot_state == 'paused' %}
             <div id="snapshot-progress-wrapper">
@@ -1160,6 +1162,8 @@
             </div>
             {% endif %}
             {% endif %}
+            {% if has_outputs %}{% plugin_ui "snapshot_header" %}{% endif %}
+            </div>
             {% if has_outputs %}
             {% if preview_screenshot.path %}
             <img id="replay-screenshot-cover" alt="Saved screenshot while archived content loads"
@@ -2056,6 +2060,11 @@
             window.addEventListener('message', (event) => {
                 const frame = document.getElementById('main-frame')
                 if (event.source !== frame?.contentWindow) return
+                // File selection and Source/Preview changes use pushState, so
+                // the snapshot's header and discussion get no hashchange.
+                const selectionChanged = () => document.dispatchEvent(new CustomEvent('snapshot-preview-selected', {
+                    detail: {card: document.querySelector('.thumb-card.selected-card'), revealStack: false}
+                }))
                 if (event.data?.type === 'archivebox-preview-mode') {
                     // Reflect only the selected file and mode. The shell owns
                     // the replay origin and path, and need not reload its frame.
@@ -2070,6 +2079,7 @@
                     destination.hash = getPreviewHashValueFromHref(target.href, false, false)
                     frame.dataset.browserUrl = target.href
                     if (location.href !== destination.href) history.pushState(null, '', destination)
+                    selectionChanged()
                     return
                 }
                 if (event.data?.type !== 'archivebox-directory-navigate') return
@@ -2094,6 +2104,7 @@
                 // the running player and remember its URL for Back/Forward.
                 if (['list', 'grid', 'split', 'preview'].includes(event.data.layout)) {
                     frame.dataset.browserUrl = target.href
+                    selectionChanged()
                     return
                 }
                 selectInitialPreview(false)
