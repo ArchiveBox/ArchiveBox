@@ -314,17 +314,6 @@ def transfer_inactive_crawl_owner(crawl_id: UUID, owner_id: int, *, expected_own
                         ).exists()
                     ):
                         raise ValidationError("One of the accounts changed during the transfer.")
-                    # Keep both provisional and published File identities so
-                    # result links follow ownership without being rebuilt.
-                    from django.db.models import TextField, Value
-                    from django.db.models.functions import Concat, Substr
-                    from archivebox.storage.models import File
-
-                    old = before_account.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix() + "/"
-                    new = after_account.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix() + "/"
-                    File.all_objects.filter(snapshot__crawl_id=crawl_id, path__startswith=old).update(
-                        path=Concat(Value(new), Substr("path", len(old) + 1), output_field=TextField()),
-                    )
                     for process_id, before_pwd, after_pwd in changed_processes:
                         if (
                             Process.objects.filter(
@@ -338,6 +327,25 @@ def transfer_inactive_crawl_owner(crawl_id: UUID, owner_id: int, *, expected_own
             except Exception:
                 Crawl.delete_output_paths(published)
                 raise
+        # A crawl can have millions of files. Preserve their identities
+        # in short statements after switching access, while both copies
+        # still exist. Never hold the owner transaction across the tree.
+        from itertools import batched
+
+        from django.db.models import TextField, Value
+        from django.db.models.functions import Concat, Substr
+        from archivebox.storage.models import File
+
+        old = before_account.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix() + "/"
+        new = after_account.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix() + "/"
+        snapshots = list(crawl.snapshot_set.order_by().values_list("pk", flat=True))
+        for page in batched(snapshots, 32):
+            rows = File.all_objects.filter(snapshot_id__in=page, path__startswith=old)
+            ids = list(rows.values_list("pk", flat=True))
+            for batch in batched(ids, 256):
+                rows.filter(pk__in=batch).update(
+                    path=Concat(Value(new), Substr("path", len(old) + 1), output_field=TextField()),
+                )
         Crawl.delete_output_paths(paths.values())
 
         def check_owner():
