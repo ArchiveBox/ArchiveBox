@@ -52,7 +52,17 @@ class SuperuserAdminMixin:
 
 class ScopedAdminMixin(admin.ModelAdmin):
     def get_queryset(self, request):
-        return scoped_records(request.user, super().get_queryset(request))
+        # Django serves autocomplete from the related admin, independently
+        # of the form field that validates the selected value on submission.
+        action = "view"
+        if request.resolver_match and request.resolver_match.url_name == "autocomplete":
+            action = self._choice_action(request.GET.get("model_name"), request.GET.get("field_name"))
+        return scoped_records(request.user, super().get_queryset(request), action)
+
+    @staticmethod
+    def _choice_action(model, field):
+        # Adding a result writes the snapshot's file manifest.
+        return "change" if (model, field) == ("archiveresult", "snapshot") else "view"
 
     def _allowed(self, request, obj, action):
         if obj is None or request.user.is_superuser:
@@ -107,7 +117,8 @@ class ScopedAdminMixin(admin.ModelAdmin):
                 if related._meta.model_name == "persona" and not cast(User, request.user).has_perm("personas.view_persona"):
                     kwargs["queryset"] = rows.filter(permissions="public")
                 else:
-                    kwargs["queryset"] = scoped_records(request.user, rows)
+                    action = self._choice_action(self.opts.model_name, db_field.name)
+                    kwargs["queryset"] = scoped_records(request.user, rows, action)
         return super().formfield_for_foreignkey(db_field, request, **kwargs)
 
     def save_model(self, request, obj, form, change):

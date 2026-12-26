@@ -18,13 +18,14 @@ class RegisteredFiles(models.Manager):
 
 class File(models.Model):
     objects = RegisteredFiles()
-    all_objects = models.Manager()
+    all_objects: models.Manager["File"] = models.Manager()
     is_registered = models.BooleanField(default=True, db_default=True)
     id = CompactUUIDField(primary_key=True, default=uuid7, editable=False)
     path = models.FileField(storage=archive_storage, max_length=4096)
     mimetype = models.TextField(blank=True, default="", null=True)
     sha256 = models.CharField(max_length=64, null=True, blank=True, editable=False)
     size = models.PositiveBigIntegerField(default=0, null=True)
+    snapshot_id: UUID | None
     snapshot = models.ForeignKey("core.Snapshot", on_delete=models.CASCADE, null=True, blank=True)
     archiveresult_id: UUID | None
     archiveresult = models.ForeignKey("core.ArchiveResult", on_delete=models.SET_NULL, null=True, blank=True)

@@ -2487,7 +2487,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         hydrated = 0
         # Files may live on slow remote storage: finish the bounded read before
         # inspecting outputs or writing their metadata back to the database.
-        for result in cast(ArchiveResultQuerySet, self.archiveresult_set.filter(file_links__isnull=True).order_by("pk")).paged_iterator():
+        for result in self.archiveresult_set.filter(file_links__isnull=True).order_by("pk").paged_iterator():
             hydrated += int(result.update_output_metadata_from_filesystem(snapshot_dir=snapshot_dir))
         return hydrated
 
