@@ -89,7 +89,9 @@ class WorkerApplication:
             # can pin a short thumbnail burst across the cluster for over an
             # hour. Shrink on the same timescale as HTTP keep-alive.
             pool = options.setdefault("pool", {"min_size": 0, "max_size": 8, "max_idle": 5, "timeout": 10})
-            if options.get("target_session_attrs") == "read-write":
+            # A single DNS name or proxy can also change writers. Respect
+            # the same libpq requirement on checkout as on first connect.
+            if options.get("target_session_attrs", os.environ.get("PGTARGETSESSIONATTRS")) == "read-write":
                 pool.setdefault("check", _check_postgres_writer)
             connection.settings_dict["CONN_HEALTH_CHECKS"] = True
 

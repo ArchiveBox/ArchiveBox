@@ -50,7 +50,7 @@ def pg_server():
     yield from _pg_server()
 
 
-@pytest.fixture
+@pytest.fixture(scope="module")
 def pg_peer():
     yield from _pg_server()
 
@@ -198,11 +198,16 @@ assert response["Retry-After"] == "5"
     assert result.returncode == 0, result.stderr
 
 
-def test_postgres_http_worker_reuses_connections_across_request_threads(pg_server, tmp_path):
+@pytest.mark.parametrize("multihost", [False, True])
+def test_postgres_http_worker_reuses_connections_across_request_threads(pg_server, pg_peer, tmp_path, multihost):
     import sys
 
     env = pg_cli_env(pg_server, unique_dbname(), disable_extractors=True)
-    env["ARCHIVEBOX_DATABASE_HOST"] = f"{pg_server['host']},{tmp_path}"
+    if multihost:
+        env["ARCHIVEBOX_DATABASE_HOST"] = f"{pg_server['host']},{pg_peer['host']}"
+        env.pop("PGTARGETSESSIONATTRS", None)
+    else:
+        env["PGTARGETSESSIONATTRS"] = "read-write"
     result = run_archivebox_cmd(["init", "--quick"], cwd=tmp_path, env=env, timeout=300)
     assert result.returncode == 0, result.stderr
 
