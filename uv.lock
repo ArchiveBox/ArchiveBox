@@ -3,16 +3,16 @@ revision = 5
 requires-python = ">=3.13"
 resolution-markers = [
     "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform == 'darwin'",
-    "python_full_version == '3.14.*' and platform_python_implementation != 'PyPy' and sys_platform == 'darwin'",
-    "python_full_version < '3.14' and platform_python_implementation != 'PyPy' and sys_platform == 'darwin'",
     "python_full_version >= '3.15' and platform_python_implementation == 'PyPy' and sys_platform == 'darwin'",
-    "python_full_version == '3.14.*' and platform_python_implementation == 'PyPy' and sys_platform == 'darwin'",
-    "python_full_version < '3.14' and platform_python_implementation == 'PyPy' and sys_platform == 'darwin'",
     "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform == 'linux'",
-    "python_full_version == '3.14.*' and platform_python_implementation != 'PyPy' and sys_platform == 'linux'",
-    "python_full_version < '3.14' and platform_python_implementation != 'PyPy' and sys_platform == 'linux'",
     "python_full_version >= '3.15' and platform_python_implementation == 'PyPy' and sys_platform == 'linux'",
+    "python_full_version == '3.14.*' and platform_python_implementation != 'PyPy' and sys_platform == 'darwin'",
+    "python_full_version == '3.14.*' and platform_python_implementation == 'PyPy' and sys_platform == 'darwin'",
+    "python_full_version == '3.14.*' and platform_python_implementation != 'PyPy' and sys_platform == 'linux'",
     "python_full_version == '3.14.*' and platform_python_implementation == 'PyPy' and sys_platform == 'linux'",
+    "python_full_version < '3.14' and platform_python_implementation != 'PyPy' and sys_platform == 'darwin'",
+    "python_full_version < '3.14' and platform_python_implementation == 'PyPy' and sys_platform == 'darwin'",
+    "python_full_version < '3.14' and platform_python_implementation != 'PyPy' and sys_platform == 'linux'",
     "python_full_version < '3.14' and platform_python_implementation == 'PyPy' and sys_platform == 'linux'",
 ]
 supported-markers = [
@@ -32,7 +32,7 @@ abxpkg = "2100-01-01T00:00:00Z"
 
 [[package]]
 name = "abx-dl"
-version = "1.14.175"
+version = "1.14.176"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "abx-plugins" },
@@ -46,9 +46,9 @@ dependencies = [
     { name = "rich" },
     { name = "rich-click" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/a7/d2/45ed9d0ae01302fe4b5593d1f64fd1053b81409f9a4966bae46553b54738/abx_dl-1.14.175.tar.gz", hash = "sha256:64ebb20e0367f41ac1f6c9eac015c458acfde52a34bb6e973f3d4b3dafaabbd0", size = 133071, upload-time = "2026-12-26T23:27:22.83Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/16/8a/59afcf0462abca9c1b81039708b534ef7eab949a22542215b962b0eb2b93/abx_dl-1.14.176.tar.gz", hash = "sha256:c4633122e59a269b7218b6091aec444b549795ed72efef80198c4ced8d78ac3e", size = 133114, upload-time = "2026-12-26T23:44:10.323Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/17/77/bb88afbd43605e54649adc390584fd0a93dc6053503c7f25b02404c93dec/abx_dl-1.14.175-py3-none-any.whl", hash = "sha256:72480e757851960e01e4cc0edae3b7f6327f9ef8960752aaee346d0a6ebd2aae", size = 137289, upload-time = "2026-12-26T23:27:21.127Z" },
+    { url = "https://files.pythonhosted.org/packages/e9/3b/519e8d7ce4cc19de332f788eea669c8ac15c61eeae9b13d970b791d3559e/abx_dl-1.14.176-py3-none-any.whl", hash = "sha256:cdac42ad4b9f3e1d42d8106e51d764039fe47403a178afddf54308753d9845cd", size = 137290, upload-time = "2026-12-26T23:44:08.201Z" },
 ]
 
 [[package]]
@@ -289,7 +289,7 @@ test = [
 
 [package.metadata]
 requires-dist = [
-    { name = "abx-dl", specifier = "==1.14.175" },
+    { name = "abx-dl", specifier = "==1.14.176" },
     { name = "abx-plugins", extras = ["opencode"], specifier = "==1.14.428" },
     { name = "abxbus", specifier = "==2.5.110" },
     { name = "abxpkg", specifier = "==1.13.240" },
@@ -659,10 +659,10 @@ version = "5.9.0"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
     "python_full_version >= '3.15' and platform_python_implementation == 'PyPy' and sys_platform == 'darwin'",
-    "python_full_version == '3.14.*' and platform_python_implementation == 'PyPy' and sys_platform == 'darwin'",
-    "python_full_version < '3.14' and platform_python_implementation == 'PyPy' and sys_platform == 'darwin'",
     "python_full_version >= '3.15' and platform_python_implementation == 'PyPy' and sys_platform == 'linux'",
+    "python_full_version == '3.14.*' and platform_python_implementation == 'PyPy' and sys_platform == 'darwin'",
     "python_full_version == '3.14.*' and platform_python_implementation == 'PyPy' and sys_platform == 'linux'",
+    "python_full_version < '3.14' and platform_python_implementation == 'PyPy' and sys_platform == 'darwin'",
     "python_full_version < '3.14' and platform_python_implementation == 'PyPy' and sys_platform == 'linux'",
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/bd/cb/09939728be094d155b5d4ac262e39877875f5f7e36eea66beb359f647bd0/cbor2-5.9.0.tar.gz", hash = "sha256:85c7a46279ac8f226e1059275221e6b3d0e370d2bb6bd0500f9780781615bcea", size = 111231, upload-time = "2026-03-22T15:56:50.638Z" }
@@ -686,10 +686,10 @@ version = "6.3.0"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
     "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform == 'darwin'",
-    "python_full_version == '3.14.*' and platform_python_implementation != 'PyPy' and sys_platform == 'darwin'",
-    "python_full_version < '3.14' and platform_python_implementation != 'PyPy' and sys_platform == 'darwin'",
     "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform == 'linux'",
+    "python_full_version == '3.14.*' and platform_python_implementation != 'PyPy' and sys_platform == 'darwin'",
     "python_full_version == '3.14.*' and platform_python_implementation != 'PyPy' and sys_platform == 'linux'",
+    "python_full_version < '3.14' and platform_python_implementation != 'PyPy' and sys_platform == 'darwin'",
     "python_full_version < '3.14' and platform_python_implementation != 'PyPy' and sys_platform == 'linux'",
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/df/61/be007e3421969a4a318b486e4eaf4205872bbc1baf063ea7e679f74015cf/cbor2-6.3.0.tar.gz", hash = "sha256:fd4d6b3533e966eec3fb33ce0f17e925fc09b512500ab7770867ebec7d7d5dc1", size = 105625, upload-time = "2026-11-13T22:58:56.425Z" }
