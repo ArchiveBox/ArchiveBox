@@ -93,7 +93,8 @@ def test_graph_viewer_uses_snapshot_list_scope(admin_client, crawl):
     (graph,) = doc.xpath('//iframe[@title="Graph"]/@srcdoc')
     ui = fromstring(graph).get_element_by_id("networkgraph-ui")
     assert ui.get("data-search-url") == folder_url
-    assert ui.xpath('.//*[@id="plot"]/*[@id="net"]')
+    assert ui.xpath('.//*[@id="plot"]/*[@id="detail"]')
+    assert ui.xpath('.//*[@id="plot"]/*[@id="points"]')
 
     def data(scope, **params):
         result = admin_client.get(reverse("networkgraph-data"), {"search_url": scope, **params}, HTTP_HOST=ADMIN_TEST_HOST)
@@ -166,7 +167,7 @@ def test_graph_viewer_switch_and_edit_rules(admin_user, crawl, live_server, brow
         expect(frame.locator("#caption")).to_contain_text("github.com/django/django")
         node.dblclick()
         expect(frame.locator("#story")).to_have_text("Repository")
-        expect(frame.locator("#points .destination").first).to_contain_text("djangoproject.com")
+        expect(frame.locator('#detail .pageNode[title^="www.djangoproject.com/"]')).to_contain_text("Django")
         expect(frame.locator(".laneTitle").first).to_contain_text("incoming")
         frame.get_by_role("button", name="Back", exact=True).click()
         expect(frame.locator(".pageNode").first).to_be_visible()
@@ -207,7 +208,14 @@ def test_graph_viewer_switch_and_edit_rules(admin_user, crawl, live_server, brow
         page.goto(admin + f"/admin/graph/?snapshot={root.pk.hex}")
         expect(frame.locator("#story")).to_have_text("Django")
         expect(frame.locator(".laneTitle").last).to_contain_text("2 outgoing")
-        expect(frame.locator("#net .arrow")).to_have_count(2)
+        # The canvas draws one arrow per connection. Check the direction and
+        # exact URL of each edge on the rendered buttons, independent of layout.
+        connections = frame.get_by_role("img", name="Connections", exact=True)
+        pages = frame.locator("#detail .pageNode")
+        edges = "buttons => buttons.flatMap(b => b.graphNode.arcs.map(e => [e.a.key, e.b.key])).sort()"
+        expect(connections).to_be_visible()
+        expect(pages).to_have_count(2)
+        assert pages.evaluate_all(edges) == [["root", "https://github.com/django/django"], ["root", python_site.url]]
         page.screenshot(path=tmp_path / "graph-snapshot.png")
 
         for directory, destination in outputs:
@@ -220,9 +228,10 @@ def test_graph_viewer_switch_and_edit_rules(admin_user, crawl, live_server, brow
         expect(frame.locator(".laneTitle").first).to_contain_text("1 indexed incoming")
         expect(frame.locator(".laneTitle").last).to_contain_text("1 outgoing")
         expect(frame.locator(".redirectCount")).to_have_text("1 via redirect")
-        # Desktop draws a domain and its individual URL on each side.
-        expect(frame.locator("#points .destination.path")).to_have_count(2)
-        expect(frame.locator("#net .arrow")).to_have_count(4)
+        # The saved link back to the final URL belongs to the original Django capture.
+        expect(connections).to_be_visible()
+        expect(pages).to_have_count(2)
+        assert pages.evaluate_all(edges) == [[python_site.url, "root"], ["root", "https://github.com/django/django"]]
         page.screenshot(path=tmp_path / "graph-links.png")
         assert errors == []
         browser.close()
