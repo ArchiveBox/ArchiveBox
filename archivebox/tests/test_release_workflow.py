@@ -192,7 +192,8 @@ def test_release_uses_registered_publisher_and_authorized_tag_credentials():
     publish = next(step["run"] for step in early["steps"] if step.get("id") == "publish")
     assert '[[ "$(< /tmp/digests/source-ref)" == "$GITHUB_SHA" ]]' in publish
     assert '[[ "${#digests[@]}" -eq 2 ]]' in publish
-    assert publish.index('if [[ "$head" != "$GITHUB_SHA" ]]') < publish.index('--tag "$image:dev-unstable"')
+    assert publish.index('git merge-base --is-ancestor "$GITHUB_SHA" origin/dev') < publish.index('--tag "$image:dev-unstable"')
+    assert publish.index('git merge-base --is-ancestor "$published" "$GITHUB_SHA"') < publish.index('--tag "$image:dev-unstable"')
     assert '--tag "$image:dev"' not in publish
     assert "dev-image" in ci["jobs"]["required"]["needs"]
     gate = next(step["run"] for step in jobs["candidate"]["steps"] if step.get("id") == "verified")
@@ -288,6 +289,67 @@ def test_release_uses_registered_publisher_and_authorized_tag_credentials():
     create_release_line = logical_lines.index(next(line for line in logical_lines if line.startswith("$GH_BINARY release create ")))
     upload_release_line = logical_lines.index(next(line for line in logical_lines if line.startswith("$GH_BINARY release upload ")))
     assert publish_line < rc_skip_line < create_release_line < upload_release_line
+
+
+def test_dev_builds_coalesce_pushes_without_cancelling_the_running_build():
+    ci = yaml.safe_load(CI_WORKFLOW.read_text())
+    jobs = ci["jobs"]
+    # Cancelling the caller also kills an in-flight reusable Docker workflow.
+    assert "github.ref == 'refs/heads/dev'" in ci["concurrency"]["group"]
+    assert "github.run_id" in ci["concurrency"]["group"]
+    assert "github.event.pull_request.number" in ci["concurrency"]["group"]
+    assert jobs["prepare"]["concurrency"]["cancel-in-progress"] is False
+    build = jobs["docker-digests"]["concurrency"]
+    assert build["cancel-in-progress"] is False
+    assert "github.event_name == 'push' && github.ref == 'refs/heads/dev'" in build["group"]
+    assert "github.run_id" in build["group"]
+    publisher = jobs["dev-image"]["concurrency"]
+    assert publisher["cancel-in-progress"] is False
+    assert publisher["group"] != build["group"]
+    assert jobs["dev-image"]["steps"][0]["with"]["fetch-depth"] == 0
+    for name in ("lint", "install-cli-platform", "tests", "python-artifacts"):
+        assert jobs[name]["concurrency"]["cancel-in-progress"] is True
+
+
+def test_dev_image_promotion_advances_between_pushes_but_never_moves_backwards(tmp_path):
+    ci = yaml.safe_load(CI_WORKFLOW.read_text())
+    publish = next(step["run"] for step in ci["jobs"]["dev-image"]["steps"] if step.get("id") == "publish")
+    # Exercise the publisher's real ancestry checks with three successive
+    # commits and one discarded branch. Never write to a registry in tests.
+    _git(tmp_path, "init", "-b", "dev")
+    _git(tmp_path, "config", "user.name", "ArchiveBox Tests")
+    _git(tmp_path, "config", "user.email", "tests@archivebox.io")
+
+    def commit(message):
+        _git(tmp_path, "commit", "--allow-empty", "-m", message)
+        return _git(tmp_path, "rev-parse", "HEAD")
+
+    first = commit("Running in production")
+    middle = commit("Build in progress")
+    latest = commit("Next push")
+    _git(tmp_path, "update-ref", "refs/remotes/origin/dev", latest)
+    _git(tmp_path, "switch", "-c", "discarded", first)
+    discarded = commit("Removed from dev")
+
+    def promotes(published, candidate):
+        start = publish.index("can_promote()")
+        end = publish.index("\n}", start) + 2
+        result = subprocess.run(
+            ["bash", "-eu", "-c", publish[start:end] + '\ncan_promote "$1"', "bash", published],
+            cwd=tmp_path,
+            env={**os.environ, "GITHUB_SHA": candidate},
+            capture_output=True,
+            text=True,
+        )
+        assert result.returncode in (0, 1), result.stderr
+        return result.returncode == 0
+
+    assert promotes(first, middle)
+    assert promotes(middle, latest)
+    assert promotes(latest, latest)
+    assert not promotes(latest, middle)
+    assert not promotes(first, discarded)
+    assert not promotes(discarded, latest)
 
 
 def test_stacked_feature_prs_run_full_ci_without_publishing():

@@ -13,18 +13,27 @@ permissions:
   packages: write
   security-events: write
 
+# Cancelling a caller kills its reusable Docker build too. Give dev pushes
+# independent callers and coalesce work per job instead. PRs and main keep
+# cancelling obsolete runs, and manual runs remain independent.
 concurrency:
-  group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.event_name == 'workflow_dispatch' && format('manual-{0}', github.run_id) || github.ref }}
+  group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/dev') && github.run_id || github.ref }}
   cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 
 jobs:
   prepare:
+    concurrency:
+      group: ci-prepare-${{ github.event_name == 'push' && github.ref || github.run_id }}
+      cancel-in-progress: false
     permissions:
       contents: write
     uses: ./.github/workflows/prepare-release.yml
     secrets: inherit
 
   lint:
+    concurrency:
+      group: ci-lint-${{ github.event_name == 'push' && github.ref || github.run_id }}
+      cancel-in-progress: true
     permissions:
       contents: read
       id-token: write
@@ -35,6 +44,9 @@ jobs:
     secrets: inherit
 
   install-cli-platform:
+    concurrency:
+      group: ci-install-${{ github.event_name == 'push' && github.ref || github.run_id }}
+      cancel-in-progress: true
     permissions:
       actions: read
       contents: read
@@ -46,6 +58,9 @@ jobs:
     secrets: inherit
 
   tests:
+    concurrency:
+      group: ci-tests-${{ github.event_name == 'push' && github.ref || github.run_id }}
+      cancel-in-progress: true
     permissions:
       actions: read
       contents: read
@@ -72,6 +87,9 @@ jobs:
     secrets: inherit
 
   python-artifacts:
+    concurrency:
+      group: ci-python-${{ github.event_name == 'push' && github.ref || github.run_id }}
+      cancel-in-progress: true
     permissions:
       actions: read
       contents: read
@@ -83,6 +101,11 @@ jobs:
     secrets: inherit
 
   docker-digests:
+    # One running build and one replaceable pending push. Lock the whole
+    # reusable workflow so amd64 and arm64 always advance together.
+    concurrency:
+      group: ci-docker-${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' && 'dev' || github.run_id }}
+      cancel-in-progress: false
     permissions:
       actions: read
       contents: read
@@ -101,6 +124,10 @@ jobs:
     name: Publish early dev image
     needs: docker-digests
     if: github.event_name == 'push' && github.ref_name == 'dev'
+    # Serialize the registry read and both tag updates, including reruns.
+    concurrency:
+      group: ci-publish-dev-unstable
+      cancel-in-progress: false
     # Manifest promotion executes neither image. Keep it off the x86 test queue
     # so completed Docker builds can reach dev-unstable before the full matrix.
     runs-on: ubuntu-26.04-arm
@@ -113,6 +140,9 @@ jobs:
       ready: ${{ steps.publish.outputs.ready }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          filter: blob:none
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
         with:
           driver: docker
@@ -144,11 +174,26 @@ jobs:
             for digest in "${digests[@]}"; do refs+=("$image@sha256:$digest"); done
             docker buildx imagetools create --tag "$image:sha-${GITHUB_SHA::12}" "${refs[@]}"
           done
-          head="$(git ls-remote origin refs/heads/dev | cut -f1)"
-          if [[ "$head" != "$GITHUB_SHA" ]]; then
-            echo "Source $GITHUB_SHA superseded by $head; not promoting dev-unstable."
-            exit 0
-          fi
+          # Newer pushes can be waiting for Docker. Publish a finished
+          # ancestor of dev only if it advances both registries. Equality
+          # lets a rerun finish a partially successful two-registry push.
+          can_promote() {
+            local published="$1"
+            git merge-base --is-ancestor "$GITHUB_SHA" origin/dev &&
+              git merge-base --is-ancestor "$published" "$GITHUB_SHA"
+          }
+          git fetch --no-tags origin +refs/heads/dev:refs/remotes/origin/dev
+          for image in archivebox/archivebox ghcr.io/archivebox/archivebox; do
+            published="$(docker buildx imagetools inspect "$image:dev-unstable" --format '{{json .Image}}' |
+              jq -er '[.["linux/amd64"], .["linux/arm64"]] | map(.config.Labels["org.opencontainers.image.revision"])
+                | unique | select(length == 1) | .[0] | select(test("^[0-9a-f]{40}$"))')"
+            can_promote "$published" || {
+              status=$?
+              [[ "$status" == 1 ]] || exit "$status"
+              echo "Skipping $GITHUB_SHA: outside dev history or behind $image:dev-unstable ($published)."
+              exit 0
+            }
+          done
           for image in archivebox/archivebox ghcr.io/archivebox/archivebox; do
             docker buildx imagetools create --tag "$image:dev-unstable" "$image:sha-${GITHUB_SHA::12}"
           done
