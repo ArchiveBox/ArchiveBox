@@ -5,6 +5,10 @@ on:
     branches: [dev]
   pull_request:
   workflow_dispatch:
+  # Pick up independent wiki, README and gallery updates without coupling
+  # their release workflows or giving other repositories deployment access.
+  schedule:
+    - cron: '17 */6 * * *'
   workflow_run:
     workflows: ['Capture publicsite screenshots']
     types: [completed]
@@ -15,7 +19,7 @@ permissions:
   actions: read
 
 env:
-  # Repository-specific output; all publication logic below is a local copy.
+  # Verify the original site before mounting the other repositories.
   SITE_OUTPUT: _site
   DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
 
@@ -169,10 +173,16 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+      - name: Build archivebox.io
+        uses: ArchiveBox/monorepo/.github/pages@2532960701f8191c3fe391dedb8862d85a40c03c
+        with:
+          path: ${{ env.SITE_OUTPUT }}
+          output: _combined
+
       - name: Upload website
         uses: actions/upload-pages-artifact@v3
         with:
-          path: ${{ env.SITE_OUTPUT }}
+          path: _combined
 
   deploy:
     if: github.event_name != 'pull_request'
