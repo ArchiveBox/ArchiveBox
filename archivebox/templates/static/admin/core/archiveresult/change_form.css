@@ -135,8 +135,8 @@ body.model-archiveresult.change-form #content .archivebox-toolbar:has(.result-so
     li:nth-child(3) svg { color: light-dark(#98284d, #ef91a6); background: light-dark(#fbeaf1, #42242e); }
     .result-command svg { color: light-dark(#425570, var(--muted)); background: light-dark(#ebeff5, var(--base)); }
     .result-output svg { color: light-dark(#774ea2, #c5b0ff); background: light-dark(#f4ecfa, #36304e); }
-    .result-output > code {
-        grid-column: 2 / -1;
+    .result-output > code { grid-column: 2 / -1; }
+    .result-command > code, .result-output > code {
         white-space: pre-wrap;
         max-height: 12rem;
         overflow: auto;
@@ -147,9 +147,7 @@ body.model-archiveresult.change-form #content .archivebox-toolbar:has(.result-so
     time { justify-self: end; font: 12px ui-monospace, monospace; color: var(--result-muted); }
     code { font: 12px/1.5 ui-monospace, monospace; }
 }
-.result-command-lines { overflow-x: auto; }
-.result-command-lines code { display: block; white-space: pre; }
-.result-command-lines .result-shorthand, .result-muted { color: var(--result-muted); }
+.result-muted { color: var(--result-muted); }
 .result-panel > header {
     display: flex;
     align-items: center;

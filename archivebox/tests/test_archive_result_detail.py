@@ -78,10 +78,12 @@ def test_archive_result_detail_uses_persisted_metadata_and_native_form(client, a
     assert detail["primary_size"] and detail["total_size"]
     assert detail["mimes"] == ("image/png", "text/plain") and detail["more_mimes"] == 1
     assert "capture 'argument with spaces'" == detail["command"]
-    assert detail["shorthand"].startswith("abx-dl --plugins=screenshot")
+    assert "shorthand" not in detail
     assert urlsplit(detail["files_url"]).path == "/screenshot/"
     assert urlsplit(detail["files_url"]).query == "files=1"
     page = response.content.decode()
+    assert escape(detail["command"]) in page
+    assert "abx-dl --plugins=screenshot" not in page
     assert page.index("Capture timeline") < page.index('name="output_str"')
     for field in (
         "snapshot",
@@ -117,6 +119,20 @@ def test_archive_result_detail_uses_persisted_metadata_and_native_form(client, a
     assert saved.status_code == 302
     result.refresh_from_db()
     assert result.status == "failed" and result.output_str == "Kept full native edit"
+
+
+@pytest.mark.parametrize("cmd", [["node", "/path with spaces/hook.js", "x" * 2100, "--url=a&b"], "node 'legacy hook.js'", []])
+def test_archive_result_detail_shows_recorded_command(admin_client, snapshot, cmd):
+    import shlex
+    from lxml.html import fromstring
+
+    result = make_detail_result(snapshot)
+    result.process.cmd = cmd
+    result.process.save(update_fields=["cmd"])
+    response = admin_client.get(result_detail_url(result), HTTP_HOST=ADMIN_TEST_HOST)
+    assert response.status_code == 200
+    expected = shlex.join(cmd) if isinstance(cmd, list) else cmd
+    assert fromstring(response.content).xpath('//li[@class="result-command"]//code/text()') == [expected or "No process command recorded"]
 
 
 def test_archive_result_detail_caps_utf8_and_keeps_legacy_raw_data(client, admin_user, snapshot):
@@ -221,6 +237,7 @@ def check_native_result_detail(browser, origin, admin_user, result, mode):
     page.goto(origin + result_detail_url(result))
     expect(page.locator(".result-heading .status-badge")).to_have_text("Succeeded")
     expect(page.locator(".result-timeline .result-timeline-label")).to_have_text(["Crawl", "Snapshot", "Result", "Command", "Output"])
+    expect(page.locator(".result-command code")).to_have_text("capture 'argument with spaces'")
     expect(page.locator(".result-command + .result-output code")).to_have_text(result.output_str)
     expect(page.locator(".result-output-grid > section")).to_have_count(2)
     expect(page.locator(".result-output-grid h3")).to_have_text(["Output files", "Plugin preview"])
@@ -264,6 +281,9 @@ def check_native_result_detail(browser, origin, admin_user, result, mode):
     expect(page.frame_locator(".result-files-frame").get_by_text("main.png", exact=True)).to_be_visible()
     expect(page.locator(".archivebox-toolbar button[name='_continue']")).to_be_visible()
     page.locator(".result-fields > summary").click()
+    expect(page.get_by_role("button", name="Copy replay command")).to_have_attribute(
+        "data-command-url", reverse("admin:core_archiveresult_replay_command", args=[result.pk])
+    )
     expect(page.locator('textarea[name="output_str"]')).to_have_value("main.png")
     page.close()
 

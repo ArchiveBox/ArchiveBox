@@ -479,7 +479,6 @@ class ArchiveResultAdmin(ScopedAdminMixin, BaseModelAdmin):
         "cmd",
         "cmd_version",
         "pwd",
-        "cmd_str",
         "admin_actions",
         "snapshot_info",
         "tags_str",
@@ -527,7 +526,7 @@ class ArchiveResultAdmin(ScopedAdminMixin, BaseModelAdmin):
         (
             "Command",
             {
-                "fields": ("cmd", "cmd_str", "cmd_version", "pwd"),
+                "fields": ("cmd", "cmd_version", "pwd"),
                 "classes": ("card",),
             },
         ),
@@ -632,7 +631,9 @@ class ArchiveResultAdmin(ScopedAdminMixin, BaseModelAdmin):
         limit = 20 * 1024
         output_prefix = output[:limit].encode("utf-8")
         output_preview = output_prefix[:limit].decode("utf-8", errors="ignore")
-        full_command = shlex.join([str(arg) for arg in result.cmd])
+        # Match the Process page. Legacy rows already store a command line,
+        # so only quote individual arguments when we have an argv list.
+        cmd = process.cmd if process else None
         plugin_name = get_plugin_name(result.plugin)
         plugin = get_plugin_catalog().get(plugin_name)
         return {
@@ -643,9 +644,7 @@ class ArchiveResultAdmin(ScopedAdminMixin, BaseModelAdmin):
             "snapshot_url": self.get_snapshot_view_url(result, request=request),
             "status_badge": self.status_badge(result),
             "process": process,
-            "command": full_command[:2048],
-            "command_truncated": len(full_command) > 2048,
-            "shorthand": build_abx_dl_display_command(result),
+            "command": shlex.join(str(arg) for arg in cmd) if isinstance(cmd, list) else str(cmd or ""),
             "output_preview": output_preview,
             "output_truncated": len(output) > limit or len(output_prefix) > limit,
             "primary": primary,

@@ -21,9 +21,12 @@ document.addEventListener('click', async (event) => {
     const command = fetch(button.dataset.commandUrl, {redirect: 'error'}).then(async response => {
         if (!response.ok) throw new Error(response.statusText)
         const {command} = await response.json()
-        button.nextElementSibling.title = command
+        // Only inline replay previews have a shorthand next to the button.
+        const preview = button.nextElementSibling
+        if (preview?.matches('code')) preview.title = command
         return command
     })
+    const label = button.textContent
     try {
         // Safari needs the clipboard write to start during the click, before the fetch completes.
         if (navigator.clipboard?.write && window.ClipboardItem) {
@@ -44,7 +47,7 @@ document.addEventListener('click', async (event) => {
     } catch {
         button.textContent = 'Retry'
     }
-    setTimeout(() => { button.textContent = 'Copy' }, 1500)
+    setTimeout(() => { button.textContent = label }, 1500)
 })
 
 window.setCookie = function(name, value, days) {

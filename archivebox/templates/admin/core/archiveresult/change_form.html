@@ -62,10 +62,7 @@
     </li>
     <li class="result-command">
       <span class="result-timeline-label">{% include "admin/action_icon.html" with action="terminal" %}Command</span>
-      <div class="result-command-lines">
-        <code>{% if detail.command %}{{ detail.command }}{% if detail.command_truncated %}…{% endif %}{% else %}No process command recorded{% endif %}</code>
-        <code class="result-shorthand" title="abx-dl shorthand">{{ detail.shorthand }}</code>
-      </div>
+      <code>{{ detail.command|default:"No process command recorded" }}</code>
       {% if detail.process %}
         {% if detail.process.exit_code is not None %}<a class="status-badge {% if detail.process.exit_code == 0 %}succeeded{% else %}failed{% endif %}" href="{% url 'admin:machine_process_change' detail.process.pk %}">Exit {{ detail.process.exit_code }}</a>
         {% else %}<a class="status-badge {{ detail.process.status }}" href="{% url 'admin:machine_process_change' detail.process.pk %}">{{ detail.process.get_status_display }}</a>{% endif %}
@@ -138,6 +135,7 @@
 {% endwith %}
 <details class="result-fields"{% if errors %} open{% endif %}>
   <summary>Result fields and raw data</summary>
+  <button type="button" class="ab-btn" data-command-url="{% url 'admin:core_archiveresult_replay_command' original.pk %}">Copy replay command</button>
   {{ block.super }}
 </details>
 {% else %}{{ block.super }}{% endif %}
