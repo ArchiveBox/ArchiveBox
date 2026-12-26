@@ -8,7 +8,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import pytest
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
 from .conftest import localhost_session
 
@@ -54,7 +54,15 @@ def test_redirected_image_replays_in_article_card_and_full_view(snapshot, live_s
             f"http://web.archivebox.localhost:{port}{snapshot.get_absolute_url()}/index.html#defuddle/content.html",
             wait_until="domcontentloaded",
         )
-        full = page.frame_locator("#main-frame").frame_locator("iframe")
+        # A saved output-path bookmark should open the same viewer as its card.
+        card_url = page.locator('.thumb-card[data-output-path="defuddle/content.html"]').first.get_attribute("data-preview-url")
+        assert card_url
+        expect(page.locator("#main-frame")).to_have_attribute("src", card_url)
+        viewer = page.frame_locator("#main-frame")
+        if "files=1" in card_url:
+            expect(viewer.locator("#filename")).to_have_text("content.html")
+            viewer = viewer.frame_locator("#content iframe")
+        full = viewer.frame_locator("iframe")
         image = full.locator('img[alt="Baidu Inc."]')
         image.wait_for()
         assert image.evaluate("async img => {try {await img.decode(); return img.naturalWidth > 0;} catch {return false;}}")

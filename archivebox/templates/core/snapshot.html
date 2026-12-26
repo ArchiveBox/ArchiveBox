@@ -1826,11 +1826,13 @@
                 if (pathMatch) {
                     return pathMatch
                 }
-                // Legacy links identify the output by its path. A file view
-                // now carries that path in the query instead of the pathname.
+                // Old bookmarks name the saved output. Folder previews put only
+                // its filename in the query, while grouped views use the full path.
                 const outputLink = previewLinks.find(link => {
                     const params = new URL(link.href).searchParams
-                    return params.has('card') && params.get('files') === '1' && params.get('file') === hashValue
+                    if (params.get('files') !== '1' || !params.has('file')) return false
+                    const output = params.has('card') ? params.get('file') : link.closest('.thumb-card').dataset.outputPath
+                    return output === hashValue
                 })
                 if (outputLink) return outputLink
                 const pluginCard = [...document.querySelectorAll('.thumb-card[data-plugin-name]')].find(
