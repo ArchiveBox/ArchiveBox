@@ -1,0 +1,21 @@
+archivebox/templates/plugins/config_timeout.html
+  s_3edee46b0f31d6::t_e8eda121d761c6 2
+archivebox/templates/static/plugins/config.css
+  s_3edee46b0f31d6::t_10548d6a8a9a58 184-186,190-198
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "f05907c48d6f3a8fe7b86a86f94654cc65f41f54",
+  "prompts": {},
+  "sessions": {
+    "s_3edee46b0f31d6": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28380-f9c0-78b0-892c-7fe6b1158a07",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
