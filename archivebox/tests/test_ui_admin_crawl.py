@@ -1218,7 +1218,11 @@ def test_share_persona_review(live_server, browser_runtime, admin_user, settings
         sources = [f"https://{domain}/" for domain in domains]
         urls.extend(sources)
         crawl = Crawl.objects.create(
-            urls="\n".join(sources), persona=persona, created_by=admin_user, folder=folder, config={"PERMISSIONS": "private"}
+            urls="\n".join(sources),
+            persona=persona,
+            created_by=admin_user,
+            folder=folder,
+            config={"PERMISSIONS": "private"},
         )
         for url in sources:
             Snapshot.objects.create(crawl=crawl, url=url, folder=folder, config={"PERMISSIONS": "private"})

@@ -95,7 +95,7 @@ def review_share(request, snapshots, visibility, audience=()):
                 dangerous=not anonymous and exposed,
                 count=sum(domains.values()),
                 domains=domains,
-            )
+            ),
         )
     if not any(p["dangerous"] for p in profiles):
         return None
@@ -108,6 +108,10 @@ def review_share(request, snapshots, visibility, audience=()):
         profile["more"] = max(0, len(domains) - 4)
         profile["remaining"] = max(0, len(domains) - 100)
     context = dict(
-        visibility=visibility, audience=audience, profiles=profiles, total=sum(p["count"] for p in profiles), can_add=can_add_crawl(request)
+        visibility=visibility,
+        audience=audience,
+        profiles=profiles,
+        total=sum(p["count"] for p in profiles),
+        can_add=can_add_crawl(request),
     )
     return JsonResponse({"review": render_to_string("admin/share.html#review", context)})

@@ -982,7 +982,10 @@ class CrawlAdmin(PermissionsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
             from archivebox.core.share_review import review_share
 
             if review := review_share(
-                request, crawl.snapshot_set.all(), crawl.permissions, [(owner.pk, owner.get_username(), "New owner")]
+                request,
+                crawl.snapshot_set.all(),
+                crawl.permissions,
+                [(owner.pk, owner.get_username(), "New owner")],
             ):
                 return review
         try:
