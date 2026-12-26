@@ -451,7 +451,9 @@
       #layouts svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 1.5; stroke-linecap: round; }
 
       #search { min-width: 0; height: 31px; background: var(--paper); }
-      #breadcrumbs { font-size: 14px; font-weight: 600; }
+      /* The breadcrumb, slash and filename share one text baseline across flex containers. */
+      #breadcrumbs, .preview-head { font-size: 14px; }
+      #breadcrumbs { font-weight: 600; }
       #file-count { font-size: 12px; font-variant-numeric: tabular-nums; }
       #layouts button:disabled { opacity: .42; cursor: default; }
       .toolbar .preview-mode { background: var(--hint); border-color: var(--line); }
@@ -462,7 +464,7 @@
         #search { width: 100px; }
         #layouts button { width: 28px; }
         .toolbar .preview-mode a { padding: 0 5px; }
-        #filename { font-size: 12px; }
+        #breadcrumbs, .preview-head { font-size: 12px; }
         body:has(#preview:not([hidden])) #file-count { display: none; }
       }
       @media (max-width: 660px) {
@@ -479,7 +481,6 @@
       @media (max-width: 510px) {
         .toolbar { gap: 3px; }
         .toolbar :is(#download, #close, #fullscreen:not([hidden])) { width: 22px; }
-        #breadcrumbs { font-size: 12px; }
         #file-count { display: none; }
         body[data-layout=split] #search { display: none; }
         #filename { direction: rtl; text-align: left; }
