@@ -56,6 +56,44 @@ def test_operator_membership(crawl):
     assert not SnapshotSearch(scope, "meta:LabNote", public=True).queryset().exists()
 
 
+def test_plugin_alternatives_share_one_result_lookup(crawl):
+    from archivebox.core.smart_folders import RuleQuery
+
+    scope = Snapshot.objects.filter(crawl=crawl)
+    first = Snapshot.objects.create(crawl=crawl, url="https://www.npr.org/")
+    second = Snapshot.objects.create(crawl=crawl, url="https://www.bbc.com/")
+    other = Snapshot.objects.create(crawl=crawl, url="https://www.pbs.org/")
+    ArchiveResult.objects.create(snapshot=first, plugin="wget", status="succeeded", output_size=4096)
+    ArchiveResult.objects.create(snapshot=second, plugin="screenshot", status="succeeded", output_size=1024)
+    ArchiveResult.objects.create(snapshot=other, plugin="wget", status="failed", output_size=100)
+    ArchiveResult.objects.create(snapshot=other, plugin="title", status="succeeded", output_size=4096)
+    a = "archiveresult__wget__status__exact:succeeded"
+    b = "archiveresult__screenshot__status__exact:succeeded"
+    for query, expected in (
+        (f"{a} OR {b}", {first, second}),
+        (f"~{a} AND ~{b}", {other}),
+        (f"({a} OR {b}) AND domain:bbc.com", {second}),
+        ("archiveresult__wget__output_size__gt:2048 OR archiveresult__screenshot__output_size__gt:2048", {first}),
+    ):
+        predicate = RuleQuery().compile({"query": query})
+        assert set(scope.filter(predicate)) == expected
+        assert set(SnapshotSearch(scope, query).queryset()) == expected
+        assert str(scope.filter(predicate).query).count('FROM "core_archiveresult"') == 1, query
+    assert not SnapshotSearch(scope, f"{a} AND {b}").queryset().exists()
+    assert set(SnapshotSearch(scope, f"{a} OR ~{b}").queryset()) == {first, other}
+
+
+def test_domain_prefix_matches_complete_labels_with_ports(crawl):
+    scope = Snapshot.objects.filter(crawl=crawl)
+    host = Snapshot.objects.create(crawl=crawl, url="https://api.docs.python.org:8443/")
+    Snapshot.objects.create(crawl=crawl, url="https://old.api.docs.python.org/")
+    Snapshot.objects.create(crawl=crawl, url="https://api.docs2.python.org/")
+    query = SnapshotSearch(scope, "domain__istartswith:API.docs.").queryset()
+    assert list(query) == [host]
+    assert "archivebox_domain_authority" not in str(query.query)
+    assert scope.filter(Snapshot.objects.domain_rule_q("istartswith", "api.doc")).count() == 2
+
+
 def test_plugin_scoped_search(crawl):
     from django.core.exceptions import ValidationError
     from archivebox.core.smart_folders import RuleQuery

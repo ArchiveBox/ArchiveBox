@@ -1071,6 +1071,10 @@ class SnapshotQuerySet(PagedQuerySet):
         return self.filter(reversed_domain__in=matching)
 
     def domain_rule_q(self, lookup, value):
+        # A complete leading label becomes a trailing label in the stored
+        # key, even with a port. Partial labels still need the authority.
+        if lookup == "istartswith" and re.fullmatch(r"(?:[a-zA-Z0-9_-]+\.)+", value):
+            return Q(reversed_domain__iendswith="." + ".".join(reversed(value[:-1].split("."))))
         if lookup in {"exact", "in"}:
             query = Q(pk__in=[])
             for host in value if lookup == "in" else [value]:

@@ -76,10 +76,15 @@ def result_scope(field):
 
 
 def result_predicate(filters, comparison, db, *, path=None):
-    # SQLite can otherwise choose (status, snapshot) and read every successful
-    # result before testing the plugin. Keep the more selective plugin seek.
+    # SQLite can start from (status, snapshot) and PostgreSQL can bitmap
+    # every success in the collection before intersecting it with the plugin
+    # index. Filter status on the plugin matches in either case.
     results = ArchiveResult.objects.order_by()
-    if filters.get("plugin") and connections[db].vendor == "sqlite":
+    plugins = {k: v for k, v in filters.items() if k in {"plugin", "plugin__in"}}
+    # Reuse the validated, typed comparison when combining alternatives.
+    # A hook or a second status constraint must stay on its original result.
+    plugin_filter = (filters["plugin"], path, comparison) if path and filters.keys() == {"plugin"} else None
+    if plugins:
         if "status" in filters:
             results = results.filter(models.Case(models.When(status=filters.pop("status"), then=True), default=False))
         if path == "status":
@@ -96,8 +101,8 @@ def result_predicate(filters, comparison, db, *, path=None):
         point = Q(Coalesce(Subquery(hits.values("hit")[:1]), False))
     # Limit the input before evaluating any output data. A LIMIT on successful
     # matches could still read every file manifest in a sparse collection.
-    candidates = ArchiveResult.objects.filter(plugin=filters["plugin"]).order_by().values("snapshot_id") if filters else None
-    return Q(_CandidateRowPredicate(Q(pk__in=results.values("snapshot_id")), point, candidates=candidates))
+    candidates = ArchiveResult.objects.filter(**plugins).order_by().values("snapshot_id") if plugins else None
+    return Q(_CandidateRowPredicate(Q(pk__in=results.values("snapshot_id")), point, candidates=candidates, plugin_filter=plugin_filter))
 
 
 @lru_cache(maxsize=128)

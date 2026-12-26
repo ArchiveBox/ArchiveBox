@@ -388,6 +388,26 @@ def sql_bounds(node, sql, text=None, *, db=None, max_cost=None):
                 for arg in args
                 if not negated_members or (isinstance(arg, Expr) and arg.op == "not")
             }
+            # Identical comparisons on alternative plugins need one scan of
+            # ArchiveResult. Keep independent AND and negative lookups separate
+            # because they may be witnessed by different hooks or snapshots.
+            plugin_groups = {}
+            for arg, term in members.items():
+                leaf = sql.get(term)
+                if not isinstance(leaf, Q) or leaf.negated or len(leaf.children) != 1:
+                    continue
+                proof = leaf.children[0]
+                if isinstance(proof, _CandidateRowPredicate) and proof.plugin_filter:
+                    plugin, path, comparison = proof.plugin_filter
+                    plugin_groups.setdefault((path, comparison), {})[arg] = plugin
+            for (path, comparison), plugins in plugin_groups.items():
+                if len(plugins) < 2:
+                    continue
+                from archivebox.search.advanced import result_predicate
+
+                predicate = result_predicate({"plugin__in": list(plugins.values())}, comparison, db, path=path)
+                grouped.append(~predicate if negated != negated_members else predicate)
+                args = [arg for arg in args if arg not in plugins]
             for field in ("domain", "tags"):
                 terms = {
                     arg: term
@@ -821,9 +841,10 @@ class _CandidateRowPredicate(Func):
 
     arity = 2
 
-    def __init__(self, indexed, point, *, candidates=None):
+    def __init__(self, indexed, point, *, candidates=None, plugin_filter=None):
         super().__init__(indexed, point, output_field=BooleanField())
         self.candidates = candidates
+        self.plugin_filter = plugin_filter
 
     def get_cost_expressions(self):
         # The two forms are alternatives, not cumulative work. Global scan
