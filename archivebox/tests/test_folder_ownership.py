@@ -222,6 +222,7 @@ def test_share_review_matches_only_cookie_hosts_before_grouping(admin_client, ad
     response = admin_client.post(endpoint, draft, **HOST)
     review = response.json()["review"]
     assert "private-value" not in review
+    assert len(fromstring(review).xpath('//*[@class="share-persona"]')) == 1
     danger = fromstring(review).xpath('//*[contains(@class, "share-persona")][.//strong[@class="danger"]]')
     assert len(danger) == 1
     content = danger[0].text_content()

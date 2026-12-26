@@ -119,23 +119,24 @@ def review_share(request, snapshots, visibility, audience=()):
             cookies = cookie_domains(persona) if persona and exposed and not anonymous else set()
         except (OSError, ValueError, sqlite3.Error):
             return JsonResponse({"error": "Could not review these captures. Try again."}, status=503)
-        by_risk = defaultdict(Counter)
-        for key, count in hosts.items():
-            matched = bool(cookies) and matches_cookie_domain(domain_key_parts(key)[0], cookies)
-            if total == 1 and exposed and not anonymous and not matched:
-                matched = sent_cookie(snapshots.get())
-            by_risk[matched][group(key)[0]] += count
-        for dangerous, domains in by_risk.items():
-            profiles.append(
-                dict(
-                    name=persona.name if persona and (pk in visible or anonymous) else "Private persona" if persona else "Unknown persona",
-                    url=reverse("admin:personas_persona_change", args=[pk]) if pk in visible else "",
-                    anonymous=anonymous,
-                    dangerous=dangerous,
-                    count=sum(domains.values()),
-                    domains=domains,
-                ),
-            )
+        # Keep one row per persona. Group only matching hosts in the warning
+        # so sibling hosts cannot give the same domain two different labels.
+        affected = {key: n for key, n in hosts.items() if matches_cookie_domain(domain_key_parts(key)[0], cookies)} if cookies else {}
+        if total == 1 and exposed and not anonymous and not affected and sent_cookie(snapshots.get()):
+            affected = hosts
+        domains = Counter()
+        for key, count in (affected or hosts).items():
+            domains[group(key)[0]] += count
+        profiles.append(
+            dict(
+                name=persona.name if persona and (pk in visible or anonymous) else "Private persona" if persona else "Unknown persona",
+                url=reverse("admin:personas_persona_change", args=[pk]) if pk in visible else "",
+                anonymous=anonymous,
+                dangerous=bool(affected),
+                count=sum(domains.values()),
+                domains=domains,
+            ),
+        )
     if not any(p["dangerous"] for p in profiles):
         return None
     profiles.sort(key=lambda p: (not p["anonymous"], not p["dangerous"], -p["count"]))
