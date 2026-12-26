@@ -314,6 +314,13 @@
       html.embedded:not(:fullscreen) #content iframe {
         height: 480px;
       }
+      html.embedded:not(:fullscreen) body[data-layout=preview] #content {
+        flex: none;
+        max-height: none;
+      }
+      html.embedded:not(:fullscreen) body[data-layout=preview] #content iframe {
+        height: var(--preview-height, 480px);
+      }
       body[data-zip-view^="repository"] #files,
       body[data-zip-view="repository-card"] .toolbar,
       body[data-zip-view="repository-card"] thead,

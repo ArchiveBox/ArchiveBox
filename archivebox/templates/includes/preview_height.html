@@ -2,17 +2,20 @@
 (() => {
     // The containing directory already shows the filename in its toolbar.
     if (window.name === 'file-preview') document.querySelector('.archivebox-text-preview-header')?.style.setProperty('display', 'none');
-    if (parent === window || window.name !== 'preview') return;
+    if (parent === window || !['preview', 'file-preview'].includes(window.name)) return;
     const directory = document.querySelector('main > .listing > .directory-list');
+    const content = directory && document.getElementById('content');
+    let sizedFrame;
     let previousHeight = 0;
     const reportHeight = () => {
-        // Lists and grids should scroll with the snapshot. A split preview
-        // needs its own viewport so the selected file stays beside the list.
-        const split = directory && ['split', 'preview'].includes(document.body.dataset.layout);
-        if (directory) document.documentElement.classList.toggle('embedded', !split);
+        // Only a full preview can grow with its file. Split view keeps the
+        // file beside its list, and fullscreen owns its own viewport.
+        const mode = document.body.dataset.layout;
+        const bounded = directory && (mode === 'split' || (mode === 'preview' && !sizedFrame?.isConnected));
+        if (directory) document.documentElement.classList.toggle('embedded', !bounded);
         // The rendered document owns a viewport. Feeding its viewport height
         // back to the snapshot shell would grow the frame on each resize.
-        if (split || document.querySelector('body > iframe.document-preview')) {
+        if (bounded || document.querySelector('body > iframe.document-preview')) {
             previousHeight = 0;
             parent.postMessage({type: 'archivebox-preview-height', bounded: true}, '*');
             return;
@@ -30,6 +33,20 @@
     // A layout switch can leave the body the same height until we change sizing.
     const layout = directory && new MutationObserver(reportHeight);
     layout?.observe(document.body, {attributeFilter: ['data-layout']});
+    if (content) {
+        // Only the current generated viewer can supply its natural height.
+        // Changing file or mode replaces the frame, invalidating its size.
+        layout.observe(content, {childList: true});
+        window.addEventListener('message', event => {
+            if (event.origin !== location.origin || event.data?.type !== 'archivebox-preview-height') return;
+            const frame = content.querySelector('iframe');
+            if (!frame || event.source !== frame.contentWindow) return;
+            const height = event.data.height;
+            sizedFrame = Number.isSafeInteger(height) && height > 0 ? frame : null;
+            if (sizedFrame) content.style.setProperty('--preview-height', height + 'px');
+            reportHeight();
+        });
+    }
     window.addEventListener('pagehide', () => {
         observer.disconnect();
         layout?.disconnect();
