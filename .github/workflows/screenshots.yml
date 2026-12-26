@@ -107,8 +107,6 @@ jobs:
             plugins: forumdl,gallerydl,microsoft365,nextcloud,wetransfer
           - lane: browser-automation
             plugins: playwright,puppeteer,ublock,infiniscroll,modalcloser,istilldontcareaboutcookies
-          - lane: twocaptcha
-            plugins: twocaptcha
           - lane: iwork
             plugins: iwork
     steps: &gallery-recipe-steps
@@ -218,9 +216,15 @@ jobs:
       - name: Validate and package native plugin recipe
         env:
           PUBLIC_RECIPE: ${{ matrix.lane }}
+          TARGET: ${{ inputs.plugins }}
         run: |
           uv run --no-sync python bin/screenshot_gallery_helpers.py pack "$PUBLIC_RECIPE" \
             "$RUNNER_TEMP/public-recipe-capture.jsonl" "$RUNNER_TEMP/public-recipe-png" "$RUNNER_TEMP/public-recipe-bundle" --unavailable "$RUNNER_TEMP/public-recipe-unavailable.txt"
+
+          # A targeted repair is only successful if it produced fresh images.
+          if [[ "$TARGET" == twocaptcha ]]; then
+            test ! -s "$RUNNER_TEMP/public-recipe-unavailable.txt"
+          fi
 
       - name: Upload capture shard
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -229,6 +233,17 @@ jobs:
           path: ${{ runner.temp }}/public-recipe-bundle
           if-no-files-found: error
           retention-days: 7
+
+      - name: Save selected plugin screenshots
+        if: inputs.plugins == 'twocaptcha'
+        uses: actions/upload-artifact@v4
+        with:
+          name: selected-plugin-screenshots
+          path: |
+            ${{ runner.temp }}/public-recipe-png
+            ${{ runner.temp }}/public-recipe-capture.jsonl
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Retain failed gallery frame and request diagnostics
         if: failure()
@@ -244,6 +259,24 @@ jobs:
         run: |
           rm -f "$RUNNER_TEMP/provider-auth.json"
           rm -rf "$RUNNER_TEMP/public-recipe-data"
+
+  # A targeted demo should use exactly the same clean worker as automatic
+  # captures, without waiting for or loading the protected provider persona.
+  twocaptcha:
+    name: Gallery public recipe /twocaptcha
+    needs: changes
+    if: github.ref == 'refs/heads/dev' && (inputs.plugins == 'twocaptcha' || (needs.changes.outputs.changed == 'true' && inputs.plugin_revision == '' && inputs.plugins == ''))
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+      id-token: write
+    continue-on-error: ${{ inputs.plugins == '' }}
+    strategy:
+      matrix:
+        include:
+          - lane: twocaptcha
+            plugins: twocaptcha
+    steps: *gallery-recipe-steps
 
   provider_recipes:
     name: Gallery provider recipe /${{ matrix.lane }}
@@ -279,7 +312,7 @@ jobs:
       group: gallery-provider-capture-${{ github.ref }}
       cancel-in-progress: false
       queue: max
-    if: (needs.changes.outputs.changed == 'true' || inputs.plugin_revision != '') && github.ref == 'refs/heads/dev' && inputs.plugins != 'canva'
+    if: (needs.changes.outputs.changed == 'true' || inputs.plugin_revision != '') && github.ref == 'refs/heads/dev' && inputs.plugins != 'canva' && inputs.plugins != 'twocaptcha'
     runs-on: ubuntu-26.04
     environment: provider-capture
     permissions:
@@ -475,8 +508,7 @@ jobs:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          TWOCAPTCHA_ENABLED: ${{ inputs.plugins == 'twocaptcha' && 'True' || 'False' }}
-          TWOCAPTCHA_API_KEY: ${{ inputs.plugins == 'twocaptcha' && secrets.TWOCAPTCHA_API_KEY || '' }}
+          TWOCAPTCHA_ENABLED: 'False'
           UI_SCREENSHOT_AI_MODEL: openai/gpt-5.4-mini
           BASE_URL: http://archivebox.localhost:5797
           AUTH_STORAGE_FILE: ${{ runner.temp }}/provider-auth.json
@@ -632,7 +664,7 @@ jobs:
           rm -rf "$RUNNER_TEMP/provider-gallery-data"
 
   assemble:
-    needs: [changes, deploy, public_recipes, provider_recipes]
+    needs: [changes, deploy, public_recipes, provider_recipes, twocaptcha]
     if: inputs.plugin_revision == '' && inputs.plugins == ''
     runs-on: ubuntu-26.04
     timeout-minutes: 15
