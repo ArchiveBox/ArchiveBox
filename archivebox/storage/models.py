@@ -79,7 +79,10 @@ class FileMap(models.Func):
     """Read a result's reported keys with current file metadata in one query."""
 
     def __init__(self, result):
-        super().__init__(result, "legacy_output_files", output_field=models.JSONField())
+        # A filtered relation (e.g. result__pk in crawl budgets) must read
+        # both sources from the same joined ArchiveResult.
+        prefix, separator, _ = result.rpartition("__")
+        super().__init__(result, prefix + separator + "legacy_output_files", output_field=models.JSONField())
 
     @staticmethod
     def aggregate(connection):
