@@ -1,12 +1,27 @@
 <script>
 (() => {
+    const root = document.documentElement;
+    // light-dark() follows the WebView automatically. Keep Django selectors,
+    // the graph and the account switch in sync when the OS changes in place.
+    if (root.style.colorScheme === 'light dark') {
+        const dark = matchMedia('(prefers-color-scheme: dark)');
+        const syncTheme = () => {
+            // A manual selection pins a single scheme, including on Back.
+            if (root.style.colorScheme !== 'light dark') return;
+            root.dataset.theme = dark.matches ? 'dark' : 'light';
+            document.querySelector('.navbar-theme')?.setAttribute('aria-checked', String(dark.matches));
+        };
+        syncTheme();
+        dark.addEventListener('change', syncTheme);
+        window.addEventListener('pageshow', syncTheme);
+    }
+
     // Only the shell's own document gets native chrome. Replay frames share
     // its UA, and responsive web pages (including extension links) use CSS
     // media queries regardless of which device opened them.
     if (window !== window.top) return;
     const platform = navigator.userAgent.match(/(?:^|\s)ArchiveBoxNative\/(iOS|Android|Windows|macOS|Electron)(?=\s|$)/)?.[1];
     if (!platform) return;
-    const root = document.documentElement;
     const ios = platform === 'iOS';
     const mobile = ios || platform === 'Android';
     root.classList.add('archivebox-native-app', `archivebox-${platform.toLowerCase()}-app`,

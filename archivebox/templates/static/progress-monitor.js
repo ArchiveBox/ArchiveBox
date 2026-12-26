@@ -525,22 +525,9 @@
         for (const tab of previews) {
             let button = buttons.get(tab.id);
             if (!button) {
-                button = document.createElement('button');
-                button.type = 'button';
-                button.className = 'tab';
-                button.setAttribute('role', 'tab');
-                button.setAttribute('aria-controls', viewport.id);
+                const group = screencastPanel.querySelector('.preview-tab-template').content.firstElementChild.cloneNode(true);
+                button = group.querySelector('.tab');
                 button.dataset.targetId = tab.id;
-                button.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><circle cx="12" cy="12" r="4"/><path d="M12 8h8.6M8.5 14l-4.3-7.5M15.5 14l-4.3 7.5"/></svg><span class="tab-title"></span>';
-                const group = document.createElement('div');
-                group.className = 'preview-tab';
-                group.setAttribute('role', 'presentation');
-                const close = document.createElement('button');
-                close.type = 'button';
-                close.className = 'close-preview';
-                close.title = 'Hide preview';
-                close.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>';
-                group.append(button, close);
                 tabs.append(group);
                 picker.add(new Option('', tab.id));
             }

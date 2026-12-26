@@ -102,15 +102,23 @@ def test_server_owns_native_header_and_progress(platform, admin_user, snapshot, 
         page = browser.new_page(
             viewport={"width": 1280 if platform in ("desktop", "windows", "macos", "electron") else 440, "height": 844},
             user_agent=user_agent,
+            color_scheme="dark",
         )
         page.add_init_script(
             "window.webkit = {messageHandlers: {archiveBoxNativeHeader: {postMessage(value) { window.testNativeHeaderReady = value; }}}};",
         )
         page.goto(f"{admin}/admin/login/?next=/admin/domains/")
+        theme = "light" if platform in ("browser", "desktop") else "dark"
+        expect(page.locator("html")).to_have_attribute("data-theme", theme)
         page.locator("#id_username").fill(admin_user.username)
         page.locator("#id_password").fill("testpassword")
         page.locator('input[type="submit"]').click()
         page.wait_for_url("**/admin/domains/")
+        expect(page.locator("html")).to_have_attribute("data-theme", theme)
+        page.emulate_media(color_scheme="light")
+        expect(page.locator("html")).to_have_attribute("data-theme", "light")
+        page.emulate_media(color_scheme="dark")
+        expect(page.locator("html")).to_have_attribute("data-theme", theme)
         monitor = page.locator("#progress-monitor")
         expect(monitor).to_have_count(1)
         if platform in ("browser", "desktop", "windows", "macos", "electron"):

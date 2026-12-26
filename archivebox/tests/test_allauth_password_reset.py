@@ -95,7 +95,7 @@ def test_password_reset_from_machine_settings(initialized_archive, browser_runti
             page.get_by_role("button", name="Create admin and continue").click()
             if not wizard:
                 page.locator(".navbar-username").click()
-                page.get_by_role("link", name="Profile", exact=True).click()
+                page.get_by_role("link", name="Account", exact=True).click()
                 page.locator("#id_email").fill(email)
                 page.locator('button[name="_continue"]').click()
                 expect(page.locator(".success")).to_be_visible()

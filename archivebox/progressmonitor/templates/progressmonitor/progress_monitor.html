@@ -39,36 +39,7 @@
             <div class="idle-message" id="idle-message">Loading crawl progress…</div>
             <div id="crawl-tree"></div>
         </div>
-        <aside class="screencast-panel chrome-window" id="screencast-panel" aria-label="Live browser screencast">
-            <div class="chrome-top">
-                <div class="tab-strip" hidden>
-                    <div class="tabs" role="tablist" aria-label="Server tabs"></div>
-                    <label class="open-preview" title="Open a live tab">
-                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg>
-                        <select aria-label="Open a live tab"><option value="" disabled selected>Open a live tab</option></select>
-                    </label>
-                </div>
-                <div class="toolbar">
-                    <button type="button" class="refresh-frame" aria-label="Refresh preview" title="Refresh preview" disabled>
-                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 1 0 0 5M20 4v6h-6"/></svg>
-                    </button>
-                    <a class="omnibox screencast-url" title="Open snapshot"></a>
-                    <button type="button" class="pause-item-btn pause-snapshot" aria-label="Pause snapshot" title="Pause snapshot" disabled>
-                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14M16 5v14" style="stroke-width:4"/></svg>
-                    </button>
-                </div>
-            </div>
-            <a class="viewport screencast-frame" id="screencast-frame">
-                <span class="screencast-placeholder">
-                    <svg class="screencast-placeholder-icon" viewBox="0 0 32 32" aria-hidden="true">
-                        <rect x="2" y="4" width="28" height="24" rx="4"/>
-                        <path d="M2 11h28M6 7.5h.5m3 0h.5m3 0h.5"/>
-                        <path class="capture-check" d="m10 19 4 4 8-8"/>
-                    </svg>
-                    <span class="screencast-placeholder-title"></span>
-                </span>
-            </a>
-        </aside>
+        {% include "progressmonitor/browser.html" %}
     </div>
 </div>
 

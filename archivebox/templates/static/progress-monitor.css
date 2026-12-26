@@ -333,20 +333,20 @@
     min-width: 0;
     position: sticky;
     top: 49px;
-    border: 1px solid light-dark(#b7c1cc, var(--muted));
+    border: 1px solid light-dark(#b7c1cc, var(--line));
     border-radius: 10px;
     background: var(--paper);
     box-shadow: 0 2px 6px #1e293b10;
 }
 #progress-monitor .screencast-panel.visible { display: block; }
-#progress-monitor .screencast-panel [hidden] { display: none; }
-#progress-monitor .chrome-top { background: light-dark(#e6e9ee, var(--hint)); border-color: light-dark(#d6d9dd, var(--line)); }
-#progress-monitor .tab-strip {
+:is(#progress-monitor, .agent-browsers) .screencast-panel [hidden] { display: none; }
+:is(#progress-monitor, .agent-browsers) .chrome-top { background: light-dark(#e6e9ee, var(--hint)); border-color: light-dark(#d6d9dd, var(--line)); }
+:is(#progress-monitor, .agent-browsers) .tab-strip {
     display: flex;
     align-items: center;
     padding: 2px 8px 0 0;
 }
-#progress-monitor .tabs {
+:is(#progress-monitor, .agent-browsers) .tabs {
     position: relative;
     min-width: 0;
     gap: 0;
@@ -356,7 +356,7 @@
     overflow-y: hidden;
     scrollbar-width: none;
 }
-#progress-monitor .preview-tab {
+:is(#progress-monitor, .agent-browsers) .preview-tab {
     position: relative;
     /* Share the strip across nodes before resorting to horizontal scrolling. */
     flex: 1 1 260px;
@@ -365,7 +365,7 @@
     width: 260px;
     height: 100%;
 }
-#progress-monitor .tab {
+:is(#progress-monitor, .agent-browsers) .tab {
     position: relative;
     width: 100%;
     min-width: 0;
@@ -381,10 +381,10 @@
     font: 400 13px/18px system-ui, sans-serif;
     cursor: pointer;
 }
-#progress-monitor .tab :is(svg,img) { flex: none; width: 16px; height: 16px; }
-#progress-monitor .tab svg { fill: none; stroke: currentColor; stroke-width: 2.2; }
-#progress-monitor .tab:hover { background: light-dark(#ffffff70, #ffffff16); }
-#progress-monitor .preview-tab:not([hidden]):has(.tab[aria-selected=false]) + .preview-tab .tab[aria-selected=false]::before {
+:is(#progress-monitor, .agent-browsers) .tab :is(svg,img) { flex: none; width: 16px; height: 16px; }
+:is(#progress-monitor, .agent-browsers) .tab svg { fill: none; stroke: currentColor; stroke-width: 2.2; }
+:is(#progress-monitor, .agent-browsers) .tab:hover { background: light-dark(#ffffff70, #ffffff16); }
+:is(#progress-monitor, .agent-browsers) .preview-tab:not([hidden]):has(.tab[aria-selected=false]) + .preview-tab .tab[aria-selected=false]::before {
     content: "";
     position: absolute;
     left: 0;
@@ -392,28 +392,28 @@
     height: 16px;
     background: #5f63684d;
 }
-#progress-monitor .tab[aria-selected=true] {
+:is(#progress-monitor, .agent-browsers) .tab[aria-selected=true] {
     background: var(--paper);
     color: light-dark(#202124, var(--ink));
     z-index: 1;
 }
 /* Curve the selected tab into the toolbar without adding hit targets. */
-#progress-monitor .tab[aria-selected=true]::before,
-#progress-monitor .tab[aria-selected=true]::after {
+:is(#progress-monitor, .agent-browsers) .tab[aria-selected=true]::before,
+:is(#progress-monitor, .agent-browsers) .tab[aria-selected=true]::after {
     content: "";
     position: absolute;
     bottom: 0;
     width: 9px;
     height: 9px;
     pointer-events: none;
-    background: radial-gradient(circle at top left, transparent 8px, white 8.5px);
+    background: radial-gradient(circle at top left, transparent 8px, var(--paper) 8.5px);
 }
-#progress-monitor .tab[aria-selected=true]::before { right: 100%; }
-#progress-monitor .tab[aria-selected=true]::after { left: 100%; transform: scaleX(-1); }
-#progress-monitor .tab-title { text-align: left; }
-#progress-monitor .tab:focus-visible { outline-offset: -3px; }
-#progress-monitor .toolbar { padding: 5px 4px; gap: 6px; }
-#progress-monitor .chrome-top :is(.toolbar button, .close-preview, .open-preview) {
+:is(#progress-monitor, .agent-browsers) .tab[aria-selected=true]::before { right: 100%; }
+:is(#progress-monitor, .agent-browsers) .tab[aria-selected=true]::after { left: 100%; transform: scaleX(-1); }
+:is(#progress-monitor, .agent-browsers) .tab-title { text-align: left; }
+:is(#progress-monitor, .agent-browsers) .tab:focus-visible { outline-offset: -3px; }
+:is(#progress-monitor, .agent-browsers) .toolbar { padding: 5px 4px; gap: 6px; background: var(--paper); }
+:is(#progress-monitor, .agent-browsers) .chrome-top :is(.toolbar button, .close-preview, .open-preview) {
     display: grid;
     place-items: center;
     flex: none;
@@ -427,7 +427,7 @@
     color: light-dark(#5f6368, var(--muted));
     cursor: pointer;
 }
-#progress-monitor .chrome-top button.close-preview {
+:is(#progress-monitor, .agent-browsers) .chrome-top button.close-preview {
     position: absolute;
     top: 8px;
     right: 8px;
@@ -436,23 +436,23 @@
     z-index: 2;
 }
 @container (max-width: 132px) {
-    #progress-monitor .tab { padding: 6px 8px; gap: 5px; font-size: 12px; }
-    #progress-monitor .chrome-top button.close-preview { right: 3px; }
-    #progress-monitor .preview-tab:not(:hover, :focus-within) .close-preview { visibility: hidden; }
-    #progress-monitor .preview-tab:is(:hover, :focus-within) .tab { padding-right: 23px; }
+    :is(#progress-monitor, .agent-browsers) .tab { padding: 6px 8px; gap: 5px; font-size: 12px; }
+    :is(#progress-monitor, .agent-browsers) .chrome-top button.close-preview { right: 3px; }
+    :is(#progress-monitor, .agent-browsers) .preview-tab:not(:hover, :focus-within) .close-preview { visibility: hidden; }
+    :is(#progress-monitor, .agent-browsers) .preview-tab:is(:hover, :focus-within) .tab { padding-right: 23px; }
 }
 @container (max-width: 90px) {
     /* The same generic browser icon on every tab would crowd out the hostname. */
-    #progress-monitor .tab svg { display: none; }
-    #progress-monitor .tab { padding-inline: 5px; }
+    :is(#progress-monitor, .agent-browsers) .tab svg { display: none; }
+    :is(#progress-monitor, .agent-browsers) .tab { padding-inline: 5px; }
 }
-#progress-monitor .chrome-top label.open-preview {
+:is(#progress-monitor, .agent-browsers) .chrome-top label.open-preview {
     position: relative;
     color: light-dark(#35383c, var(--ink));
     width: 28px;
     height: 28px;
 }
-#progress-monitor .open-preview select {
+:is(#progress-monitor, .agent-browsers) .open-preview select {
     position: absolute;
     inset: 0;
     width: 100%;
@@ -461,12 +461,12 @@
     opacity: 0;
     cursor: pointer;
 }
-#progress-monitor .open-preview:focus-within { outline: 2px solid light-dark(#3575c9, var(--blue)); }
-#progress-monitor .chrome-top :is(.toolbar button:enabled, .close-preview, .open-preview):hover {
+:is(#progress-monitor, .agent-browsers) .open-preview:focus-within { outline: 2px solid light-dark(#3575c9, var(--blue)); }
+:is(#progress-monitor, .agent-browsers) .chrome-top :is(.toolbar button:enabled, .close-preview, .open-preview):hover {
     background: #20212412;
 }
-#progress-monitor .chrome-top .toolbar button:disabled { color: light-dark(#bdc1c6, var(--muted)); cursor: default; }
-#progress-monitor .chrome-top :is(.toolbar button, .close-preview, .open-preview) svg {
+:is(#progress-monitor, .agent-browsers) .chrome-top .toolbar button:disabled { color: light-dark(#bdc1c6, var(--muted)); cursor: default; }
+:is(#progress-monitor, .agent-browsers) .chrome-top :is(.toolbar button, .close-preview, .open-preview) svg {
     width: 20px;
     height: 20px;
     fill: none;
@@ -475,16 +475,16 @@
     stroke-linecap: round;
     stroke-linejoin: round;
 }
-#progress-monitor .chrome-top button.close-preview svg { width: 14px; height: 14px; stroke-width: 1.8; }
-#progress-monitor .omnibox {
+:is(#progress-monitor, .agent-browsers) .chrome-top button.close-preview svg { width: 14px; height: 14px; stroke-width: 1.8; }
+:is(#progress-monitor, .agent-browsers) .omnibox {
     background: light-dark(#f1f3f4, var(--base));
     color: light-dark(#3c4043, var(--ink));
     padding: 6px 12px;
     font: 13px/19px system-ui, sans-serif;
     text-decoration: none;
 }
-#progress-monitor .omnibox:hover { background: light-dark(#e8eaed, var(--hint)); }
-#progress-monitor .omnibox[href]::before {
+:is(#progress-monitor, .agent-browsers) .omnibox:hover { background: light-dark(#e8eaed, var(--hint)); }
+:is(#progress-monitor, .agent-browsers) .omnibox[href]::before {
     content: "";
     display: inline-block;
     width: 16px;
@@ -493,7 +493,7 @@
     margin-right: 8px;
     background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%235f6368' stroke-width='1.5'%3E%3Ccircle cx='8' cy='8' r='6'/%3E%3Cpath d='M8 4.5V6M8 7.5v4'/%3E%3C/svg%3E") center/contain no-repeat;
 }
-#progress-monitor .screencast-frame {
+:is(#progress-monitor, .agent-browsers) .screencast-frame {
     display: block;
     min-height: 0;
     aspect-ratio: 16 / 9;
@@ -502,18 +502,18 @@
     text-decoration: none !important;
     overflow: hidden;
 }
-#progress-monitor .screencast-frame img {
+:is(#progress-monitor, .agent-browsers) .screencast-frame img {
     display: block;
     width: 100%;
     height: 100%;
     object-fit: cover;
     object-position: top center;
 }
-#progress-monitor .screencast-frame img[data-cover] {
+:is(#progress-monitor, .agent-browsers) .screencast-frame img[data-cover] {
     object-fit: contain;
     object-position: center;
 }
-#progress-monitor .screencast-placeholder {
+:is(#progress-monitor, .agent-browsers) .screencast-placeholder {
     display: flex;
     height: 100%;
     align-items: center;
@@ -523,10 +523,10 @@
     color: light-dark(#3a5279, var(--blue));
     background:
         radial-gradient(#436eb51a 1px, transparent 1px) center / 16px 16px,
-        linear-gradient(120deg, #f3f0ff, #eef6ff 55%, #e7faf6);
+        linear-gradient(120deg, light-dark(#f3f0ff, var(--base)), light-dark(#eef6ff, var(--paper)) 55%, light-dark(#e7faf6, var(--base)));
     font-weight: 600;
 }
-#progress-monitor .screencast-placeholder-icon {
+:is(#progress-monitor, .agent-browsers) .screencast-placeholder-icon {
     width: 36px;
     height: 36px;
     padding: 8px;
@@ -539,8 +539,8 @@
     stroke-linejoin: round;
     stroke-linecap: round;
 }
-#progress-monitor .screencast-placeholder:not(.finished) .capture-check { display: none; }
-#progress-monitor .screencast-placeholder.finished .screencast-placeholder-icon { stroke: light-dark(#148166, #81d7aa); }
+:is(#progress-monitor, .agent-browsers) .screencast-placeholder:not(.finished) .capture-check { display: none; }
+:is(#progress-monitor, .agent-browsers) .screencast-placeholder.finished .screencast-placeholder-icon { stroke: light-dark(#148166, #81d7aa); }
 
 /* Idle Message */
 #progress-monitor .idle-message {

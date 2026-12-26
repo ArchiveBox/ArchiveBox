@@ -245,6 +245,19 @@ class ArchiveBoxHost:
             "personas": list(Persona.objects.values_list("name", flat=True)),
         }
 
+    def open_persona_browser(self, name):
+        """Use the same detached browser owner as the CLI, outside the snapshot queue."""
+        import subprocess
+        import sys
+
+        result = subprocess.run(
+            [sys.executable, "-m", "archivebox", "persona", "open", "--headless", "--background", "--", name],
+            capture_output=True,
+            text=True,
+        )
+        if result.returncode:
+            raise RuntimeError(result.stderr.strip() or "Persona browser failed to start")
+
     def browser_binding(self, *, persona_name=None, snapshot_id=None, crawl_id=None, browser_id=None, current=False, create=False):
         from archivebox.config.common import get_config
         from archivebox.core.models import Snapshot

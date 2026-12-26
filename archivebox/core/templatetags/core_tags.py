@@ -63,7 +63,14 @@ def ui_theme(context):
         # Replay subdomains can also set this preference. Accept only the two
         # literal colors and never copy a cookie value into CSS unchecked.
         preference = request.COOKIES.get("archivebox_ui_theme")
-        theme = preference if preference in ("light", "dark") else get_request_config(request).UI_THEME
+        if preference in ("light", "dark"):
+            theme = preference
+        else:
+            theme = get_request_config(request).UI_THEME
+            # Let WebViews choose before first paint, even for the file browser
+            # and embedded previews that don't mount the native navigation.
+            if theme == "light" and "ArchiveBoxNative/" in request.headers.get("User-Agent", ""):
+                return format_html('data-theme="{}" style="color-scheme: light dark"', theme)
     return format_html('data-theme="{}" style="color-scheme: {}"', theme, theme)
 
 

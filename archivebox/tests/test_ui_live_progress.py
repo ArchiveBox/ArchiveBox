@@ -1694,6 +1694,16 @@ print(local)
                 expect(first_tab.locator("img")).to_be_visible()
                 expect(first_tab.locator("img")).to_have_js_property("naturalWidth", 256)
                 expect(second_tab.locator("svg")).to_be_visible()
+                page.locator(".navbar-user-menu summary").click()
+                page.get_by_role("switch", name="Dark mode").click()
+                page.keyboard.press("Escape")
+                # Both curved corners must meet the toolbar without a white seam.
+                surface = "rgb(30, 30, 30)"
+                expect(pane.locator(".toolbar")).to_have_css("background-color", surface)
+                expect(second_tab).to_have_css("background-color", surface)
+                for side in ("::before", "::after"):
+                    assert surface in second_tab.evaluate("(tab, side) => getComputedStyle(tab, side).backgroundImage", side)
+                pane.screenshot(path=str(tmp_path / "dark-tabs.png"))
                 writer_pool.submit(finish_icon).result(timeout=10)
                 expect(first_tab.locator("img")).to_have_attribute("src", re.compile(f"/{snapshots[1].pk}/preview/favicon/"))
                 # An explicit choice on the left wins even while this tab's

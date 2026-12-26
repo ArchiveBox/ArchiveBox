@@ -1,0 +1,58 @@
+<aside class="screencast-panel chrome-window" id="{{ browser_id|default:'screencast-panel' }}" aria-label="Live browser screencast">
+    <div class="chrome-top">
+        <template class="preview-tab-template">
+            <div class="preview-tab" role="presentation">
+                <button type="button" class="tab" role="tab" aria-controls="{{ browser_id|default:'screencast' }}-frame"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><circle cx="12" cy="12" r="4"/><path d="M12 8h8.6M8.5 14l-4.3-7.5M15.5 14l-4.3 7.5"/></svg><span class="tab-title"></span></button>
+                <button type="button" class="close-preview" title="Hide preview">
+                    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>
+                </button>
+            </div>
+        </template>
+        <div class="tab-strip"{% if not agent %} hidden{% endif %}>
+            <div class="tabs" role="tablist" aria-label="Server tabs"></div>
+            {% if agent %}
+            <button type="button" class="open-preview" aria-label="New tab" title="New tab">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg>
+            </button>
+            {% else %}
+            <label class="open-preview" title="Open a live tab">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg>
+                <select aria-label="Open a live tab"><option value="" disabled selected>Open a live tab</option></select>
+            </label>
+            {% endif %}
+        </div>
+        <div class="toolbar">
+            <button type="button" class="refresh-frame" aria-label="Refresh preview" title="Refresh preview" disabled>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 1 0 0 5M20 4v6h-6"/></svg>
+            </button>
+            {% if agent %}
+            <span class="omnibox screencast-url" data-current-url></span>
+            {% else %}
+            <a class="omnibox screencast-url" title="Open snapshot"></a>
+            <button type="button" class="pause-item-btn pause-snapshot" aria-label="Pause snapshot" title="Pause snapshot" disabled>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14M16 5v14" style="stroke-width:4"/></svg>
+            </button>
+            {% endif %}
+        </div>
+    </div>
+    {% if agent %}
+    <div class="viewport screencast-frame" id="{{ browser_id }}-frame">
+        <img alt="Live view of the selected server tab" hidden>
+        <div class="screencast-placeholder">
+            <label hidden>Persona <select aria-label="Persona"></select></label>
+            <span role="status"></span>
+        </div>
+    </div>
+    {% else %}
+    <a class="viewport screencast-frame" id="screencast-frame">
+        <span class="screencast-placeholder">
+            <svg class="screencast-placeholder-icon" viewBox="0 0 32 32" aria-hidden="true">
+                <rect x="2" y="4" width="28" height="24" rx="4"/>
+                <path d="M2 11h28M6 7.5h.5m3 0h.5m3 0h.5"/>
+                <path class="capture-check" d="m10 19 4 4 8-8"/>
+            </svg>
+            <span class="screencast-placeholder-title"></span>
+        </span>
+    </a>
+    {% endif %}
+</aside>
