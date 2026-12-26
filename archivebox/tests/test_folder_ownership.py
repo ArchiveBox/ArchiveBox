@@ -216,8 +216,8 @@ def test_share_review_matches_only_cookie_hosts_before_grouping(admin_client, ad
             {
                 "cookies": [{"name": "session", "value": "private-value", "domain": "catalog.loc.gov", "hostOnly": True}],
                 "origins": [{"origin": "https://www.nasa.gov", "localStorage": [{"name": "key", "value": "private-value"}]}],
-            }
-        )
+            },
+        ),
     )
     response = admin_client.post(endpoint, draft, **HOST)
     review = response.json()["review"]
