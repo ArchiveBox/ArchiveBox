@@ -193,6 +193,8 @@
       #download:hover, #close:hover {
         color: var(--blue);
       }
+      :root:fullscreen #fullscreen .expand,
+      :root:not(:fullscreen) #fullscreen .collapse { display: none; }
       #close {
         font-size: 18px;
       }
@@ -256,7 +258,7 @@
       /* Alternate formats often differ only at the end of the filename. */
       body[data-layout=split] .directory-entry:not(.folder) .entry-name { direction: rtl; text-align: left; }
       body[data-layout=split] .directory-entry:not(.folder) .entry-name::before { content: "\200E" / ""; }
-      body:has(#preview[hidden]) .toolbar :is(#filename, .preview-mode, #fullscreen, #download, #close),
+      body:has(#preview[hidden]) .toolbar :is(#filename, .preview-mode, #download, #close),
       body[data-layout=preview] :is(.listing, #search) { display: none; }
       body[data-layout=preview] #preview { width: 100%; border: 0; }
       #content iframe { background: white; }
@@ -306,23 +308,23 @@
       #error:empty {
         display: none;
       }
-      /* The Git viewer measures this listing and positions the README below
-         it. Only standalone ZIP viewers should fill the viewport. */
-      html.embedded,
-      html.embedded body {
+      /* Embedded lists normally scroll with the parent. In fullscreen the
+         file browser owns the viewport and keeps the toolbar in reach. */
+      html.embedded:not(:fullscreen),
+      html.embedded:not(:fullscreen) body {
         height: auto;
       }
-      html.embedded main {
+      html.embedded:not(:fullscreen) main {
         flex: none;
       }
-      html.embedded .listing {
+      html.embedded:not(:fullscreen) .listing {
         min-height: 0;
       }
       /* Keep long source files from pushing the separate README off the page. */
-      html.embedded #content {
+      html.embedded:not(:fullscreen) #content {
         max-height: 640px;
       }
-      html.embedded #content iframe {
+      html.embedded:not(:fullscreen) #content iframe {
         height: 480px;
       }
       body[data-zip-view^="repository"] #files,
@@ -565,7 +567,6 @@
       .tile .details { display: flex; gap: 8px; align-items: center; min-height: 26px; color: var(--muted); font-size: 12px; }
       .tile .details span { flex: 1; }
       .tile .details a { flex: none; }
-      .tile .fullscreen { display: grid; place-items: center; color: var(--muted); }
       .tile .entry-download { width: 24px; height: 24px; }
       @container (max-width: 500px) {
         body[data-layout=grid] #gallery { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; padding: 8px; }
@@ -642,11 +643,12 @@
         </button>
       </div>
       <input id="search" type="search" aria-label="{% translate "Filter files" %}" placeholder="{% translate "Filter files" %}">
-      <a id="fullscreen" target="_blank" rel="noopener" aria-label="{% translate "Open fullscreen preview" %}" title="{% translate "Open fullscreen preview" %}" hidden>
+      <button type="button" id="fullscreen" data-enter="{% translate "Enter fullscreen" %}" data-exit="{% translate "Exit fullscreen" %}" hidden>
         <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M7 2H2v5m0-5 5.5 5.5M13 2h5v5m0-5-5.5 5.5M2 13v5h5m-5 0 5.5-5.5M13 18h5v-5m0 5-5.5-5.5"/>
+          <path class="expand" d="M7 2H2v5m0-5 5.5 5.5M13 2h5v5m0-5-5.5 5.5M2 13v5h5m-5 0 5.5-5.5M13 18h5v-5m0 5-5.5-5.5"/>
+          <path class="collapse" d="M2 7.5h5.5V2M2 2l5.5 5.5M18 7.5h-5.5V2M18 2l-5.5 5.5M2 12.5h5.5V18M2 18l5.5-5.5M18 12.5h-5.5V18M18 18l-5.5-5.5"/>
         </svg>
-      </a>
+      </button>
       <button id="download" aria-label="Download" title="Download">
         {% include "static/download_icon.html" %}
       </button>
@@ -752,6 +754,20 @@
         };
 
         const table = byId("entries"), search = byId("search");
+        const fullscreen = byId("fullscreen");
+        if (document.fullscreenEnabled) {
+          // Escape and browser controls can also end fullscreen.
+          const updateFullscreen = () => {
+            fullscreen.title = document.fullscreenElement ? fullscreen.dataset.exit : fullscreen.dataset.enter;
+            fullscreen.setAttribute("aria-label", fullscreen.title);
+          };
+          document.addEventListener("fullscreenchange", updateFullscreen);
+          updateFullscreen();
+          fullscreen.hidden = false;
+          fullscreen.onclick = () => (document.fullscreenElement
+            ? document.exitFullscreen()
+            : document.documentElement.requestFullscreen()).catch(report);
+        }
         const downloadIcon = byId("download").querySelector("svg");
         const collator = new Intl.Collator(undefined, {numeric: true, sensitivity: "base"});
         let sortKey = "name", direction = 1;
@@ -929,12 +945,6 @@
           byId("error").textContent = "";
           byId("preview").hidden = false;
           byId("download").hidden = false;
-          // ZIP entries can have no standalone URL. Keep the link in sync
-          // with the selected viewer while Download always reads the original.
-          const fullscreen = byId("fullscreen");
-          fullscreen.hidden = !file.preview;
-          if (file.preview) fullscreen.href = file.preview;
-          else fullscreen.removeAttribute("href");
           byId("filename").title = file.path;
           byId("filename").textContent = file.name;
           return renderFilePreview(file, mode);

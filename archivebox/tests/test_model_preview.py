@@ -74,11 +74,16 @@ def test_model_directory_preview_orbit_download_and_saved_sidecars(snapshot, liv
         expect(canvas).to_have_attribute("data-state", "ready")
         expect(canvas).to_have_attribute("data-triangles", "12")
         expect(canvas).to_have_attribute("data-rendered-triangles", "12")
-        with page.expect_popup() as opened:
-            page.get_by_role("link", name="Open fullscreen preview").click()
-        expect(opened.value.locator("#model")).to_have_attribute("data-rendered-triangles", "12")
-        assert opened.value.url == base + f"Box.{extension}?preview=1&raw=1"
-        opened.value.close()
+        preview_url = page.url
+        page.get_by_role("button", name="Enter fullscreen").click()
+        expect(page.locator("html:fullscreen")).to_be_visible()
+        expect(canvas).to_have_attribute("data-rendered-triangles", "12")
+        assert canvas.evaluate("() => location.href") == base + f"Box.{extension}?preview=1&raw=1"
+        expect(page.locator(".listing")).to_be_visible()
+        page.get_by_role("button", name="Exit fullscreen").click()
+        expect(page.locator(":fullscreen")).to_have_count(0)
+        expect(page).to_have_url(preview_url)
+        assert page.context.pages == [page]
         before = canvas.screenshot()
         page.mouse.move(500, 400)
         page.mouse.down()

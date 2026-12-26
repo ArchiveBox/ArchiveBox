@@ -103,7 +103,6 @@
               // Source always displays the saved bytes, even for a plugin preview.
               if (mode === "source") url.searchParams.set("raw", "1");
             }
-            byId("fullscreen").href = url.href;
             // A second iframe navigation would add a separate history entry.
             const frame = content.querySelector("iframe");
             const next = frame.cloneNode(false);

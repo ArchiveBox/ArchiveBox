@@ -1176,6 +1176,7 @@
                the base host and raw replay scripts are blocked by CSP. Never
                move admin session/CSRF cookies to a snap-* domain.{% endcomment %}
             <iframe id="main-frame" title="Archived content: {{ best_result.name|plugin_name }}"
+                    allow="fullscreen"
                     sandbox="allow-same-origin allow-top-navigation-by-user-activation allow-scripts allow-forms allow-downloads allow-popups allow-popups-to-escape-sandbox"
                     class="full-page-iframe"
                     src="about:blank"
@@ -1635,6 +1636,7 @@
                 frame.id = 'main-frame'
                 frame.name = 'preview'
                 frame.className = 'full-page-iframe'
+                frame.allow = 'fullscreen'
                 frame.sandbox = "allow-same-origin allow-top-navigation-by-user-activation allow-scripts allow-forms allow-downloads allow-popups allow-popups-to-escape-sandbox"
                 frame.title = 'Archived content'
                 frame.loading = 'eager'

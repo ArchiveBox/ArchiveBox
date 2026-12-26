@@ -208,14 +208,6 @@
             action.href = url;
             details.append(action);
           }
-          if (file.preview) {
-            const fullscreen = byId("fullscreen").cloneNode(true);
-            fullscreen.removeAttribute("id");
-            fullscreen.className = "fullscreen";
-            fullscreen.hidden = false;
-            fullscreen.href = file.preview;
-            details.append(fullscreen);
-          }
           const save = file.row.querySelector(".entry-download");
           if (save) {
             const download = save.cloneNode(true);
@@ -306,7 +298,7 @@
               setLayout(next);
               byId("preview").hidden = false;
               modeButtons.hidden = true;
-              byId("fullscreen").hidden = byId("download").hidden = true;
+              byId("download").hidden = true;
               byId("filename").textContent = "Select a file";
             }
           } else {
