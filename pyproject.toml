@@ -194,6 +194,7 @@ build-backend = "pdm.backend"
 # https://github.com/astral-sh/uv/issues/3957
 
 [tool.pdm.build]
+custom-hook = "bin/pdm_build.py"
 includes = ["archivebox/"]
 excludes = [
     ".cache",

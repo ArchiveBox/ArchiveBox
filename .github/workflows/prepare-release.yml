@@ -43,7 +43,7 @@ jobs:
           # Compare the entire push, including merges and deletions. Version
           # bumps change the package files and must still run full CI.
           files="$(git diff --no-renames --name-only "$BEFORE" "$GITHUB_SHA" -- \
-            archivebox/ etc/ pyproject.toml uv.lock pdm_build.py Dockerfile .dockerignore \
+            archivebox/ etc/ pyproject.toml uv.lock bin/pdm_build.py Dockerfile .dockerignore \
             bin/docker_entrypoint.sh bin/docker_healthcheck.py \
             ':!**/tests/**' ':!*.md' ':!archivebox/.flake8')"
           if [[ -n "$files" ]]; then
