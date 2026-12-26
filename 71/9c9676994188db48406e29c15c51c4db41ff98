@@ -1,0 +1,28 @@
+Dockerfile
+  s_83a2f93b1789f4::t_4f6f3a45c88e0b 380-384
+archivebox/tests/test_api_v1_personas_sync.py
+  s_83a2f93b1789f4::t_82b8bd53b3c21a 2,12-28,33-45,47-52,55-56,59,62,64-65
+  s_83a2f93b1789f4::t_262c3b346d23e4 30-32,46
+  s_83a2f93b1789f4::t_6c174ef7599f88 29,53-54,57-58,60-61,63,66-67
+  s_83a2f93b1789f4::t_34914e5ad81f0d 68-71
+archivebox/config/schema.py
+  s_83a2f93b1789f4::t_61c4c95397a73f 707-714
+archivebox/storage/inputs.py
+  s_83a2f93b1789f4::t_8cf8036a087cee 8,97-98,103-116,245-250
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "719c9676994188db48406e29c15c51c4db41ff98",
+  "prompts": {},
+  "sessions": {
+    "s_83a2f93b1789f4": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b4ac-9f74-7623-a645-b6dd4ce765fe",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
