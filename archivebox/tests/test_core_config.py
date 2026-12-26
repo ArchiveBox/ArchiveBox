@@ -203,7 +203,6 @@ def test_repeated_config_loads_see_every_env_and_config_file_edit():
 
 
 def test_unchanged_config_file_reuses_recent_read(tmp_path):
-    import io
     import sys
     import time
 
@@ -215,7 +214,7 @@ def test_unchanged_config_file_reuses_recent_read(tmp_path):
     opens = []
 
     def profile(_frame, event, function):
-        if event == "c_call" and function is io.open:
+        if event == "c_call" and function is open:
             opens.append(function)
 
     previous = sys.getprofile()

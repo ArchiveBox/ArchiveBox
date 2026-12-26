@@ -160,6 +160,19 @@ def test_capture_actions_refuse_to_relabel_saved_capture_config(admin_user):
     assert process.started_at and process.ended_at
 
 
+def test_append_config_with_null_crawl_config(admin_user):
+    from archivebox.api.webhook_events import emit_event
+    from archivebox.crawls.models import Crawl
+
+    snapshot = make_snapshot(admin_user)
+    Crawl.objects.filter(pk=snapshot.crawl_id).update(config=None)
+    snapshot.refresh_from_db()
+    make_hook(admin_user, [{"type": "config_overrides", "append": True, "config_overrides": {"URL_ALLOWLIST": "archivebox.io"}}])
+    emit_event(snapshot, "BEFORE_CAPTURE")
+    snapshot.refresh_from_db()
+    assert "archivebox.io" in snapshot.config["URL_ALLOWLIST"].splitlines()
+
+
 def test_append_config_preserves_inherited_patterns_and_repeated_actions(admin_user):
     from archivebox.api.webhook_events import emit_event
     from archivebox.config.common import get_config

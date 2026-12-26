@@ -341,6 +341,8 @@ def test_backfill_preserves_files_and_is_restartable(snapshot, version):
     from django.db import connection
     from django.db.migrations.executor import MigrationExecutor
 
+    from archivebox.misc.db import migration_lock
+
     snapshot.fs_version = version
     snapshot.save(update_fields=["fs_version"])
     root = snapshot.output_dir
@@ -386,14 +388,17 @@ def test_backfill_preserves_files_and_is_restartable(snapshot, version):
 
     def backfill():
         before = set(File.objects.values_list("id", flat=True))
-        MigrationExecutor(connection).migrate([("storage", "0001_initial")])
-        MigrationExecutor(connection).migrate([("storage", "0002_register_snapshot_files")])
-        assert set(File.objects.values_list("id", flat=True)) == before
-        # Run backfill against the installed schema after proving the old
-        # registration migration did not walk or replace the local archive.
-        executor = MigrationExecutor(connection)
-        executor.migrate(executor.loader.graph.leaf_nodes("storage"))
-        assert set(File.objects.values_list("id", flat=True)) == before
+        # The write guard rejects intermediate schemas unless this connection
+        # owns the migration lock. Release it before scanning any files.
+        with migration_lock():
+            MigrationExecutor(connection).migrate([("storage", "0001_initial")])
+            MigrationExecutor(connection).migrate([("storage", "0002_register_snapshot_files")])
+            assert set(File.objects.values_list("id", flat=True)) == before
+            # Run backfill against the installed schema after proving the old
+            # registration migration did not walk or replace the local archive.
+            executor = MigrationExecutor(connection)
+            executor.migrate(executor.loader.graph.leaf_nodes("storage"))
+            assert set(File.objects.values_list("id", flat=True)) == before
         update_storage(selected, "backfill", batch_size=1)
         snapshot.refresh_from_db()
         assert not snapshot.fs_migration_needed and snapshot.output_dir.name == snapshot.pk.hex

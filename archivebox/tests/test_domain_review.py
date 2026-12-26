@@ -178,6 +178,21 @@ def test_replay_toggle_preserves_config_changed_after_machine_cache(admin_client
     assert Machine.objects.get(pk=cached.pk).config == {**updated, "REWRITE_ARCHIVED_LINKS": True}
 
 
+def test_replay_toggle_with_null_machine_config(admin_client):
+    from archivebox.machine.models import Machine
+
+    machine = Machine.current()
+    Machine.objects.filter(pk=machine.pk).update(config=None)
+    response = admin_client.post(
+        "/admin/domains/site/replay-settings/",
+        {"scope": "archivebox.io", "rewrite_archived_links": "on"},
+        HTTP_HOST=ADMIN_TEST_HOST,
+    )
+    assert response.status_code == 302
+    machine.refresh_from_db()
+    assert machine.config and machine.config["REWRITE_ARCHIVED_LINKS"] is True
+
+
 def test_repeated_pause_does_not_report_success(admin_client):
     from archivebox.crawls.models import Crawl
 

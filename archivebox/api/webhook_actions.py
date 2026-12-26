@@ -185,7 +185,7 @@ def _apply_capture_action(action, instance):
             if action.get("append"):
                 # A snapshot can inherit its list from the crawl. Keep that
                 # order and avoid duplicates when a queued rule runs again.
-                existing = config.get(key, crawl.config.get(key, ArchiveBoxConfig.model_fields[key].default))
+                existing = config.get(key, (crawl.config or {}).get(key, ArchiveBoxConfig.model_fields[key].default))
                 lines = crawl.split_filter_patterns(existing) + crawl.split_filter_patterns(value)
                 value = "\n".join(dict.fromkeys(lines))
             config[key] = value

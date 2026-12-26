@@ -88,7 +88,7 @@ def get_setup_wizard_context(request, config, *, storage=None) -> dict[str, Any]
                     persona
                     and (
                         persona.name.casefold() != "default"
-                        or persona.config.keys() - {"PERMISSIONS"}
+                        or (persona.config or {}).keys() - {"PERMISSIONS"}
                         or persona.COOKIES_FILE
                         or persona.AUTH_STORAGE_FILE
                         or (persona.path / "chrome_profile" / "Local State").is_file()

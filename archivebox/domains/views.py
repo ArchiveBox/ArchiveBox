@@ -445,6 +445,6 @@ def replay_settings(request, clone_id=None):
     crawl, scope = _site_context(request, clone_id)
     machine = Machine.current()
     machine.refresh_from_db(fields=["config"])
-    machine.config = {**machine.config, "REWRITE_ARCHIVED_LINKS": request.POST.get("rewrite_archived_links") == "on"}
+    machine.config = {**(machine.config or {}), "REWRITE_ARCHIVED_LINKS": request.POST.get("rewrite_archived_links") == "on"}
     machine.save(update_fields=["config"])
     return redirect("domains:index")

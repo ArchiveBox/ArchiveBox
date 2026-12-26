@@ -316,7 +316,7 @@ class ArchiveBoxHost:
         from archivebox.core.models import Snapshot
 
         return archivebox_admin.has_permission(request) and archivebox_admin.get_model_admin(Snapshot).has_view_or_change_permission(
-            request
+            request,
         )
 
     def _collection_snapshots(self, request):

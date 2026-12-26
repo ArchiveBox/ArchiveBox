@@ -18,7 +18,6 @@ miss existence probes; the observer catches those, chmod catches anything the
 observer cannot see (C-level reads).
 """
 
-import io
 import os
 import sys
 import types
@@ -48,7 +47,7 @@ _FS_SYSCALLS = frozenset(
         os.listdir,
         os.scandir,
         os.open,
-        io.open,
+        open,
         os.readlink,
         os.mkdir,
         os.chmod,

@@ -420,7 +420,7 @@ class AddLinkForm(PluginConfigFormMixin, forms.Form):
         self.fields["delete_after"].initial = default_config.DELETE_AFTER
         # Only the admin form can expose a persona's custom config. Keep the
         # same rules in the named fields used for validation and submission.
-        persona_config = selected_persona.config if self.can_override_crawl_config and selected_persona else {}
+        persona_config = (selected_persona.config or {}) if self.can_override_crawl_config and selected_persona else {}
         self.fields["url_filters"].initial = {
             "allowlist": persona_config.get("URL_ALLOWLIST") or "",
             "denylist": persona_config.get("URL_DENYLIST") or "",

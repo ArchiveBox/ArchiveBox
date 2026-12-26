@@ -346,6 +346,38 @@ def _poll_summary(request, scope, snapshot, is_admin, header_key, background):
     return JsonResponse(payload)
 
 
+def _result_status_counts(rows) -> dict[str, int]:
+    from archivebox.core.models import ArchiveResult, Snapshot
+    from archivebox.crawls.models import Crawl
+
+    download_plugins, indexing_plugins = _live_progress_plugin_names()
+    results = Counter()
+    downloads = Counter()
+    indexing = Counter()
+    for row in rows:
+        status = row["status"]
+        results[status] += row["count"]
+        # Leftover open results of a finished or cancelled capture are not downloads.
+        if (
+            row["plugin"] in download_plugins
+            and row["snapshot__status"] in Snapshot.RUNNABLE_STATES
+            and row["snapshot__crawl__status"] in Crawl.RUNNABLE_STATES
+        ):
+            downloads[status] += row["count"]
+        if row["plugin"] in indexing_plugins:
+            indexing[status] += row["count"]
+
+    active, queued = ArchiveResult.StatusChoices.STARTED, ArchiveResult.StatusChoices.QUEUED
+    return {
+        "archiveresults_active": results[active],
+        "archiveresults_queued": results[queued],
+        "downloads_active": downloads[active],
+        "downloads_queued": downloads[queued],
+        "indexing_active": indexing[active],
+        "indexing_queued": indexing[queued],
+    }
+
+
 def live_progress_view(request, *, authorized_snapshot=None):
     """Read-only live progress; keep the server-side request below 100 ms.
 
@@ -595,35 +627,6 @@ def live_progress_view(request, *, authorized_snapshot=None):
         crawls_queued = crawl_counts.get(Crawl.StatusChoices.QUEUED, 0)
         crawls_active = crawl_counts.get(Crawl.StatusChoices.STARTED, 0)
         paused_crawl_cutoff = now - timedelta(hours=12)
-        download_plugin_names, indexing_plugin_names = _live_progress_plugin_names()
-        result_statuses = (ArchiveResult.StatusChoices.QUEUED, ArchiveResult.StatusChoices.STARTED)
-        archiveresult_status_counts = {
-            status: sum(row["count"] for row in result_counts if row["status"] == status) for status in result_statuses
-        }
-        # Leftover open results of a finished or cancelled capture are not downloads.
-        download_status_counts = {
-            status: sum(
-                row["count"]
-                for row in result_counts
-                if row["status"] == status
-                and row["plugin"] in download_plugin_names
-                and row["snapshot__status"] in Snapshot.RUNNABLE_STATES
-                and row["snapshot__crawl__status"] in Crawl.RUNNABLE_STATES
-            )
-            for status in result_statuses
-        }
-        indexing_status_counts = {
-            status: sum(row["count"] for row in result_counts if row["status"] == status and row["plugin"] in indexing_plugin_names)
-            for status in result_statuses
-        }
-        archiveresults_queued = archiveresult_status_counts.get(ArchiveResult.StatusChoices.QUEUED, 0)
-        archiveresults_active = archiveresult_status_counts.get(ArchiveResult.StatusChoices.STARTED, 0)
-
-        downloads_queued = download_status_counts.get(ArchiveResult.StatusChoices.QUEUED, 0)
-        downloads_active = download_status_counts.get(ArchiveResult.StatusChoices.STARTED, 0)
-        indexing_queued = indexing_status_counts.get(ArchiveResult.StatusChoices.QUEUED, 0)
-        indexing_active = indexing_status_counts.get(ArchiveResult.StatusChoices.STARTED, 0)
-
         # Build hierarchical active crawls with nested snapshots and archive results.
         # Keep extra queued rows out of the window that loads snapshot and hook details.
         max_displayed_crawls = 3
@@ -1729,12 +1732,7 @@ def live_progress_view(request, *, authorized_snapshot=None):
             "crawls_recent": crawls_recent,
             "snapshots_active": snapshots_active,
             "snapshots_queued": snapshots_queued,
-            "archiveresults_active": archiveresults_active,
-            "archiveresults_queued": archiveresults_queued,
-            "downloads_active": downloads_active,
-            "downloads_queued": downloads_queued,
-            "indexing_active": indexing_active,
-            "indexing_queued": indexing_queued,
+            **_result_status_counts(result_counts),
             "server_time": timezone.now().isoformat(),
         }
         if detail_key and header_key:

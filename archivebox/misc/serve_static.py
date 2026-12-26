@@ -480,7 +480,7 @@ def _iter_zip_files(root: Path, cancelled: threading.Event, remote: bool, includ
     storage = archive_storage()
     prefix = root.relative_to(storage.location).as_posix()
     try:
-        for relative, _ in storage.children(prefix):
+        for relative, _size in storage.children(prefix):
             if cancelled.is_set():
                 return
             if included is not None and relative not in included:
