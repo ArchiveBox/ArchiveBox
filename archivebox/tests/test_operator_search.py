@@ -157,8 +157,11 @@ def test_manifest_search_checks_each_required_plugin_once(crawl):
     sql, params = matches.query.sql_with_params()
     assert sql.count('FROM "core_archiveresult"') == 2, sql
     if connection.vendor == "sqlite":
-        # Names are decoded on import. SQL must only inspect path rows.
-        assert "%pdf%" in params and "storage_archiveresultfile" in sql and "json_each" not in sql
+        # Only results awaiting backfill may decode JSON. SQLite short-circuits
+        # CASE, so converted results must use exclusively the indexed link arm.
+        current, fallback = sql.split(" ELSE EXISTS (SELECT 1 FROM (SELECT key AS path FROM json_each(")
+        assert "%pdf%" in params and "storage_archiveresultfile" in current and "json_each" not in current
+        assert """."output_files" = '{}' THEN EXISTS""" in current and '"output_files"' in fallback
         result.output_files = json.loads(r'{"paper.\u0050DF": {}}')
         result.save(update_fields=["output_files"])
     assert list(SnapshotSearch(scope, f"~({query})").stream()) == [other.pk]

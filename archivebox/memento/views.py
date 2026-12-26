@@ -59,9 +59,11 @@ def _enclosures(request, snapshot):
     if results is None:
         results = snapshot.__dict__.get("_prefetched_objects_cache", {}).get("archiveresult_set")
     if results is None:
+        from django.db.models import Q
+
         results = (
             snapshot.archiveresult_set.filter(
-                file_links__path__icontains=commonprefix(tuple(ARCHIVE_TYPES)),
+                ~Q(legacy_output_files={}) | Q(file_links__path__icontains=commonprefix(tuple(ARCHIVE_TYPES))),
                 status="succeeded",
             )
             .with_files()

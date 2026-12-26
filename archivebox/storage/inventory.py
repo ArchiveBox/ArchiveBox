@@ -3,13 +3,13 @@ import hashlib
 import os
 import re
 from collections import ChainMap, defaultdict
-from itertools import batched
+from itertools import batched, groupby
 from pathlib import Path
 from uuid import uuid5
 
 from abx_dl.output_files import OutputManifest, guess_mimetype
 from django.conf import settings
-from django.db import models, transaction
+from django.db import IntegrityError, models, transaction
 from django.db.models import F
 from django.utils import timezone
 from django.utils.encoding import repercent_broken_unicode
@@ -303,6 +303,9 @@ def reconcile_result_files(results, *, root=None, observed=None, complete=False,
                 # bytes. The local seal can still describe the new bytes
                 # in JSONL, but must preserve the prior PUT's receipt.
                 record_files([result], using, verified="archive_remote" not in settings.STORAGES)
+                # A seal may finish before explicit backfill. Switch only
+                # after publishing the whole corrected report.
+                ArchiveResult.objects.using(using).filter(pk=result.pk).exclude(legacy_output_files={}).update(legacy_output_files={})
                 result._file_map = files
             result.output_size, result.output_mimetypes, result.output_path_filter = size, mimes, path_filter
             changed = True
@@ -901,6 +904,52 @@ def move_file_rows(snapshot, verified, *, claim=None):
                 legacy.update(path=Concat(Value(current), Substr("path", len(prefix) + 1), output_field=models.TextField()))
 
 
+def backfill_result_files(snapshots, using):
+    """Convert a page of saved hook reports without reading the archive."""
+    from .models import ArchiveResultFile
+
+    parents = {s.pk: s for s in snapshots}
+    pending = ArchiveResult.objects.using(using).filter(snapshot_id__in=parents).exclude(legacy_output_files={})
+    rows = pending.only("snapshot_id", "plugin", "process_id", "legacy_output_files").order_by("snapshot_id", "modified_at", "pk")
+    reports = {}
+    for result in rows:
+        if isinstance(result.legacy_output_files, dict) and result.legacy_output_files:
+            result.snapshot = parents[result.snapshot_id]
+            result.output_files = result.legacy_output_files
+            reports[result.pk] = result
+    if not reports:
+        return 0
+    try:
+        record_files(reports.values(), using)
+    except IntegrityError:
+        # A deletion may have removed a parent between two committed pages.
+        # Retry only surviving reports and propagate unrelated integrity errors.
+        surviving = set(pending.values_list("pk", flat=True))
+        if reports.keys() <= surviving:
+            raise
+        reports = {pk: result for pk, result in reports.items() if pk in surviving}
+        record_files(reports.values(), using)
+
+    # Existing registered files can have a newer size than the original
+    # hook report. Keep the JSON authoritative until all keys have links,
+    # including across interruptions or an unsupported historical path.
+    links = ArchiveResultFile.objects.using(using).filter(archiveresult_id__in=reports)
+    totals = file_totals(links, "archiveresult_id").annotate(entries=models.Count("pk")).order_by("archiveresult_id")
+    ready = []
+    for pk, group in groupby(totals, key=lambda row: row[0]):
+        result = reports[pk]
+        sizes = list(group)
+        if sum(row[-1] for row in sizes) != len(result.legacy_output_files):
+            continue
+        result.output_size, result.output_mimetypes = output_summary(row[1:4] for row in sizes)
+        result.output_path_filter = ArchiveResult.path_filter(result.legacy_output_files)
+        result.legacy_output_files = {}
+        ready.append(result)
+    for page in batched(ready, 64):
+        pending.bulk_update(page, ["output_size", "output_mimetypes", "output_path_filter", "legacy_output_files"])
+    return len(ready)
+
+
 def record_files(results, using, *, creating=False, append=False, verified=False):
     """Persist just the paths reported by these hooks. No filesystem or bucket reads."""
     from .models import ArchiveResultFile, File
@@ -998,11 +1047,13 @@ def record_files(results, using, *, creating=False, append=False, verified=False
             row = next(iter(changed.values()))
             writable.filter(pk=row.pk).update(size=row.size, mimetype=row.mimetype, sha256=row.sha256)
         else:
-            writable.bulk_update(changed.values(), ["size", "mimetype", "sha256"], batch_size=500)
+            for page in batched(changed.values(), 64):
+                writable.bulk_update(page, ["size", "mimetype", "sha256"])
     for page in batched(new_links, 500):
         links.bulk_create(page)
     if changed_links:
-        links.bulk_update(changed_links, ["file", "metadata"], batch_size=500)
+        for page in batched(changed_links, 64):
+            links.bulk_update(page, ["file", "metadata"])
     if previous:
         links.filter(pk__in=[link.pk for link in previous.values()]).delete()
         catalog.filter(pk__in=[link.file_id for link in previous.values()], is_registered=False, result_links__isnull=True).delete()

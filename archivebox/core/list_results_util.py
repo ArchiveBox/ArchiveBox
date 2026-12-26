@@ -131,14 +131,21 @@ class _HasSavedOutput(Func):
     """Stop at one saved file; hook scripts/logs alone are not captured output."""
 
     def __init__(self, *expressions, **extra):
-        super().__init__(*expressions, output_field=BooleanField(null=True), **extra)
+        super().__init__(*expressions, "legacy_output_files", output_field=BooleanField(null=True), **extra)
 
     def as_sql(self, compiler, connection, function=None, template=None, arg_joiner=None, **extra_context):
         result, params = compiler.compile(self.source_expressions[0])
+        legacy, _ = compiler.compile(self.source_expressions[1])
+        if connection.vendor == "sqlite":
+            legacy_probe = f"archivebox_has_saved_output({legacy})"
+        else:
+            legacy_probe = f"""EXISTS (SELECT 1 FROM jsonb_each({legacy}) f WHERE jsonb_typeof(f.value) = 'object'
+                AND lower(f.key) NOT LIKE '%%.pid' AND lower(f.key) NOT LIKE '%%.log' AND lower(f.key) NOT LIKE '%%.sh')"""
         # An absent report still permits the legacy output_str fallback.
         # Stop on the first useful filename without reading file metadata.
         return (
-            f"""CASE WHEN EXISTS (SELECT 1 FROM storage_archiveresultfile link
+            f"""CASE WHEN {legacy} <> '{{}}' THEN {legacy_probe}
+            WHEN EXISTS (SELECT 1 FROM storage_archiveresultfile link
                 WHERE link.archiveresult_id = {result} AND lower(link.path) NOT LIKE %s
                 AND lower(link.path) NOT LIKE %s AND lower(link.path) NOT LIKE %s) THEN TRUE
             WHEN EXISTS (SELECT 1 FROM storage_archiveresultfile link
@@ -507,7 +514,7 @@ def load_snapshot_list_results(
                 When(RawSQL("octet_length(output_str) <= 64", (), output_field=BooleanField()), then="output_str"),
                 When(links_output, then="output_str"),
                 default=RawSQL(
-                    """CASE WHEN NOT EXISTS (SELECT 1 FROM storage_archiveresultfile link WHERE link.archiveresult_id = core_archiveresult.id) THEN output_str
+                    """CASE WHEN output_files = '{}' AND NOT EXISTS (SELECT 1 FROM storage_archiveresultfile link WHERE link.archiveresult_id = core_archiveresult.id) THEN output_str
                             WHEN substr(ltrim(output_str, %s), 1, 1) = '/' THEN output_str
                             ELSE '' END""",
                     (_LinkManifest._whitespace,),
@@ -587,6 +594,7 @@ def load_snapshot_list_results(
                 # The admin may try another image from the same capture if its
                 # primary image is unavailable. These captures have small manifests.
                 When(plugin__in=list(card_plugins) if images_only else (), then=Cast(FileMap("pk"), output_field=TextField())),
+                When(links_output & ~Q(legacy_output_files={}), then=Cast("legacy_output_files", output_field=TextField())),
                 When(links_output & Q(plugin__in=path_plugins), then=_LinkManifest("pk", "plugin", "output_str")),
                 When(links_output, then=Cast(FileMap("pk"), output_field=TextField())),
                 default=Value(None),

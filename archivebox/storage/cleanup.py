@@ -186,6 +186,11 @@ def plugin_in_use(snapshot, plugin, using):
 
     if snapshot.archiveresult_set.using(using).filter(plugin=plugin).exists():
         return True
+    from .inventory import manifest_files
+
+    legacy = snapshot.archiveresult_set.using(using).exclude(legacy_output_files={}).values_list("pk", "plugin", "legacy_output_files")
+    if any(name.startswith(plugin + "/") for name in manifest_files(legacy)):
+        return True
     root = snapshot.get_storage_path_for_version(snapshot._fs_current_version())
     prefix = (root / plugin).relative_to(CONSTANTS.ARCHIVE_DIR).as_posix() + "/"
     return File.all_objects.using(using).filter(snapshot=snapshot, path__startswith=prefix, result_links__isnull=False).exists()
@@ -256,6 +261,15 @@ def queue_remote_deletion(capture, using, *, result=None, machine=None):
         # owned by this crawl, never a parent domain or another snapshot.
         enqueue([prefixes])
         return
+    from .inventory import manifest_files
+
+    # A post-delete signal still has the old manifest on the deleted instance.
+    # Do not lose keys when a snapshot is removed before its backfill.
+    legacy = (
+        [(result.pk, plugin, result.legacy_output_files)]
+        if result is not None
+        else capture.archiveresult_set.using(using).exclude(legacy_output_files={}).values_list("pk", "plugin", "legacy_output_files")
+    )
     # Even unverified reports have File rows. Historical prefixes can
     # differ, so include each possible spelling until migration completes.
     rows = File.all_objects.using(using).filter(snapshot=capture)
@@ -269,6 +283,12 @@ def queue_remote_deletion(capture, using, *, result=None, machine=None):
         suffix = next(key[len(prefix) :] for prefix in prefixes if key.startswith(prefix))
         for prefix in prefixes:
             entries.setdefault(prefix + suffix, None)
+    for name in manifest_files(legacy):
+        if not plugin or name.startswith(plugin + "/"):
+            for root in roots:
+                key = (root / name).relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
+                if valid_name(key):
+                    entries.setdefault(key, None)
     enqueue(batched(entries, 500))
     if plugin:
         for batch in batched((pk for pk in entries.values() if pk is not None), 500):

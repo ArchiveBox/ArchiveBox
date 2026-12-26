@@ -188,3 +188,56 @@ run_pending_crawls(daemon=True, maintenance_only=True)
         assert django_user_model.objects.filter(pk=owner.pk).exists()
         assert not target.exists()
         assert not alias.is_symlink()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_transfer_keeps_remote_file_identity_and_changes_access(tmp_path, settings, django_user_model):
+    from archivebox.crawls.owner_transfer import transfer_inactive_crawl_owner
+    from archivebox.storage.backends import archive_storage
+    from archivebox.storage.workers import upload
+
+    bucket = tmp_path / "bucket"
+    settings.STORAGES = {
+        **settings.STORAGES,
+        "archive_remote": {"BACKEND": "django.core.files.storage.FileSystemStorage", "OPTIONS": {"location": bucket}},
+    }
+    owner = django_user_model.objects.create_user(username="original", is_staff=True)
+    recipient = django_user_model.objects.create_user(username="recipient", is_staff=True)
+    url = "https://archivebox.io/"
+    crawl = Crawl.objects.create(created_by=owner, urls=url, status=Crawl.StatusChoices.SEALED, retry_at=None)
+    snapshot = Snapshot.objects.create(crawl=crawl, url=url, config={"PERMISSIONS": "private"}, fs_version=Snapshot._fs_current_version())
+    image = (Path(__file__).parents[2] / "publicsite/assets/social-card.png").read_bytes()
+    root = snapshot.output_dir
+    output = root / "screenshot/screenshot.png"
+    output.parent.mkdir(parents=True)
+    output.write_bytes(image)
+    result = ArchiveResult.objects.create(
+        snapshot=snapshot,
+        plugin="screenshot",
+        status="succeeded",
+        output_files={output.name: {"size": len(image)}},
+    )
+    snapshot.write_index_jsonl()
+    assert snapshot.seal()
+    upload("snapshot", snapshot.pk)
+    row = result.file_links.get().file
+    from archivebox.core.permissions import scoped_records
+    from archivebox.storage.models import File
+
+    files = File.objects.filter(pk=row.pk)
+    assert scoped_records(owner, files).exists() and not scoped_records(recipient, files).exists()
+    old = row.path.name
+    assert (bucket / old).read_bytes() == image
+    shutil.rmtree(root)
+    transfer_inactive_crawl_owner(crawl.pk, recipient.pk)
+    snapshot = Snapshot.objects.get(pk=snapshot.pk)
+    assert snapshot.created_by == recipient
+    assert scoped_records(recipient, files).exists() and not scoped_records(owner, files).exists()
+    row.refresh_from_db()
+    assert row.pk == result.file_links.get().file_id
+    assert row.path.name == (snapshot.output_dir / "screenshot/screenshot.png").relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
+    assert (bucket / row.path.name).read_bytes() == image
+    assert not (bucket / old).exists()
+    assert not archive_storage().exists(old)
+    with archive_storage().open(row.path.name) as stream:
+        assert stream.read() == image

@@ -254,7 +254,11 @@ def missing_indexes():
     rows = with_snapshot_paths(sealed_without_lease(Snapshot)).order_by("pk")
     files = File.objects.filter(snapshot_id=OuterRef("pk"))
     indexes = root_indexes(files)
-    outputs = ArchiveResult.objects.filter(snapshot_id=OuterRef("pk"), status="succeeded", file_links__isnull=False)
+    outputs = ArchiveResult.objects.filter(
+        ~Q(legacy_output_files={}) | Q(file_links__isnull=False),
+        snapshot_id=OuterRef("pk"),
+        status="succeeded",
+    )
     rows = rows.annotate(
         has_files=Q(downloaded_at__isnull=False) | Q(output_size__gt=0) | Exists(files) | Exists(outputs),
         manifest=Subquery(indexes.values("path")[:1]),
@@ -337,18 +341,25 @@ def update_storage(snapshots, action, *, batch_size):
     selected = snapshots.filter(pk__in=settled(snapshots.model).values("pk"))
     if action == "backfill":
         from archivebox.core.models import ArchiveResult
-        from .inventory import migrate_local, register_snapshots
+        from .inventory import backfill_result_files, migrate_local, register_snapshots
 
         # Fetch only the fields needed to resolve historical directory layouts.
         # A single crawl's URL list can otherwise dwarf the entire page.
-        selected = with_snapshot_paths(selected.prefetch_related(None))
+        # Paused and queued snapshots can also have finished hook reports.
+        # Only settled snapshots are eligible for filesystem registration.
+        selected = with_snapshot_paths(snapshots.prefetch_related(None)).annotate(
+            _settled=Exists(settled(snapshots.model).filter(pk=OuterRef("pk"))),
+        )
 
         batch_size = min(64, max(1, batch_size))
         completed = failed = 0
         rows = track(selected.paged_iterator(chunk_size=batch_size), "Registering files for")
         for page in batched(rows, batch_size):
+            backfill_result_files(page, selected.db)
             verified = []
             for snapshot in page:
+                if not snapshot._settled:
+                    continue
                 try:
                     migrate_local(snapshot)
                     verified.append(snapshot)

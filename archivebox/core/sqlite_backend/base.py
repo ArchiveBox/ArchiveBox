@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from typing import cast
 import atexit
+import json
+from json import decoder
 import os
 import sqlite3
 import threading
@@ -13,6 +15,42 @@ from django.db.backends.base.schema import BaseDatabaseSchemaEditor
 from django.db.backends.sqlite3.schema import DatabaseSchemaEditor as DjangoSQLiteSchemaEditor
 from django.db.backends.sqlite3.base import DatabaseWrapper as DjangoSQLiteDatabaseWrapper
 from django.db.backends.sqlite3.base import SQLiteCursorWrapper as DjangoSQLiteCursorWrapper
+
+
+def _has_saved_output(manifest):
+    """Match the icon EXISTS query without parsing unneeded manifest entries.
+
+    JSONField's database constraint already validates the complete JSON. Decode
+    keys and skip only excluded values; an opening brace establishes object
+    metadata for the first real file without decoding the rest of the document.
+    """
+    if manifest == "{}":
+        return None  # Legacy results may instead have only an output_str path.
+    if not manifest:
+        return False
+    index = 0
+    while manifest[index] in " \t\r\n":
+        index += 1
+    if manifest[index] != "{":
+        value = json.loads(manifest)
+        return isinstance(value, list) and any(isinstance(item, dict) for item in value)
+    index += 1
+    decode = None
+    while True:
+        while manifest[index] in " \t\r\n,":
+            index += 1
+        if manifest[index] == "}":
+            return False
+        # A key is always a string, so read it directly. Only excluded entries
+        # need a general JSON decoder to skip their values.
+        key, index = getattr(decoder, "scanstring")(manifest, index + 1)
+        while manifest[index] in " \t\r\n:":
+            index += 1
+        if manifest[index] == "{" and not key.lower().endswith((".pid", ".log", ".sh")):
+            return True
+        if decode is None:
+            decode = json.JSONDecoder().raw_decode
+        _value, index = decode(manifest, index)
 
 
 def _path_contains_pairs(stored, required):
@@ -273,6 +311,7 @@ class DatabaseWrapper(DjangoSQLiteDatabaseWrapper):
         conn.create_function("archivebox_domain_authority", 1, domain_authority_from_key, deterministic=True)
         conn.create_function("archivebox_domain_label", 1, domain_label_from_key, deterministic=True)
         conn.create_function("archivebox_reversed_domain", 1, domain_key_from_url, deterministic=True)
+        conn.create_function("archivebox_has_saved_output", 1, _has_saved_output, deterministic=True)
         conn.create_function("archivebox_path_contains_pairs", 2, _path_contains_pairs, deterministic=True)
         conn.create_function("archivebox_search_regex", 3, _search_regex, deterministic=True)
         if self._idle_pool_key is not None:

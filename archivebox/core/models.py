@@ -2005,7 +2005,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
                 hook_name=self.BROWSER_EXTENSION_UPLOAD_HOOK_NAME,
                 output_size__gt=0,
             )
-            .filter(file_links__isnull=False)
+            .filter(~Q(legacy_output_files={}) | Q(file_links__isnull=False))
             .distinct()
             .with_files()
             .only("id")
@@ -2487,7 +2487,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         hydrated = 0
         # Files may live on slow remote storage: finish the bounded read before
         # inspecting outputs or writing their metadata back to the database.
-        for result in self.archiveresult_set.filter(file_links__isnull=True).order_by("pk").paged_iterator():
+        for result in self.archiveresult_set.filter(legacy_output_files={}, file_links__isnull=True).order_by("pk").paged_iterator():
             hydrated += int(result.update_output_metadata_from_filesystem(snapshot_dir=snapshot_dir))
         return hydrated
 
@@ -5415,7 +5415,7 @@ class ArchiveResultQuerySet(PagedQuerySet):
     def with_files(self):
         from archivebox.storage.models import FileMap
 
-        return self.annotate(_file_map=FileMap("pk"))
+        return self.defer("legacy_output_files").annotate(_file_map=FileMap("pk"))
 
     def update(self, **kwargs):
         from archivebox.api.webhook_events import track_lifecycle_update
@@ -5428,7 +5428,7 @@ class ArchiveResultQuerySet(PagedQuerySet):
             # The conditional update below is the claim. Never hold a
             # snapshot lock across metadata projection and file inserts.
             results = list(self.select_related("snapshot__crawl__created_by").defer("snapshot__crawl__urls"))
-            count = self.update(**kwargs, output_path_filter=ArchiveResult.path_filter(files))
+            count = self.update(**kwargs, legacy_output_files={}, output_path_filter=ArchiveResult.path_filter(files))
             if count:
                 for result in results:
                     result.output_files = files
@@ -5643,6 +5643,9 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
     output_str = models.TextField(blank=True, default="", help_text="Human-readable output summary")
     output_json = models.JSONField(null=True, blank=True, default=None, help_text="Structured metadata (headers, redirects, etc.)")
 
+    # Until backfill completes a nonempty legacy report is authoritative.
+    # New hooks write only File and ArchiveResultFile, leaving this empty.
+    legacy_output_files = models.JSONField(db_column="output_files", default=dict, editable=False)
     output_path_filter = models.BinaryField(null=True)
 
     @staticmethod
@@ -5888,9 +5891,12 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
         using = kwargs.get("using") or self._state.db or "default"
         write_files = "_pending_files" in self.__dict__ and (update_fields is None or "output_files" in update_fields)
         if write_files:
+            self.legacy_output_files = {}
             self.output_path_filter = self.path_filter(self._pending_files)
         if update_fields is not None and "output_files" in update_fields:
-            kwargs["update_fields"] = (set(update_fields) - {"output_files"}) | ({"output_path_filter"} if write_files else set())
+            kwargs["update_fields"] = (set(update_fields) - {"output_files"}) | (
+                {"output_path_filter", "legacy_output_files"} if write_files else set()
+            )
         if is_new and write_files and not self._pending_files:
             vars(self).pop("_pending_files")
             write_files = False

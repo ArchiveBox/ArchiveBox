@@ -125,7 +125,8 @@ def _with_hook_result(snapshots, plugin, hook_name):
         .select_related("hook_result")
         .annotate(
             hook_subscribed=Exists(hook_subscriptions(ArchiveResult)),
-            hook_has_files=Exists(ArchiveResultFile.objects.filter(archiveresult_id=OuterRef("hook_result__pk"))),
+            hook_has_files=~Q(hook_result__legacy_output_files={})
+            | Exists(ArchiveResultFile.objects.filter(archiveresult_id=OuterRef("hook_result__pk"))),
         )
     )
 
