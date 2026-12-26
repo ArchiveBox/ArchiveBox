@@ -647,6 +647,38 @@ else
     sed -n '1,160p' "$readonly_log"
 fi
 
+# Reproduce a non-root systemd service with @chown and @setuid denied.
+# Returning EPERM would miss best-effort calls that systemd kills by default.
+total=$((total + 1))
+service_log="$VALIDATION_ROOT/non-root-service.log"
+cat >"$VALIDATION_ROOT/service.json" <<'JSON'
+{"defaultAction":"SCMP_ACT_ALLOW","syscalls":[{"action":"SCMP_ACT_KILL_PROCESS","names":[
+    "chown","chown32","fchown","fchown32","fchownat","lchown","lchown32",
+    "setgid","setgid32","setgroups","setgroups32","setregid","setregid32",
+    "setresgid","setresgid32","setresuid","setresuid32","setreuid","setreuid32","setuid","setuid32"
+]}]}
+JSON
+# A writable, root-owned tmpfs exercises the ownership mismatch on startup.
+if "${docker_base[@]}" --user archivebox --security-opt no-new-privileges \
+    --security-opt "seccomp=$VALIDATION_ROOT/service.json" \
+    --tmpfs /data:uid=911,gid=911 --tmpfs /tmp/archivebox:mode=1777 \
+    -e IN_DOCKER=False -e WEB_CONCURRENCY=1 -e SEARCH_BACKEND_ENGINE=sqlite \
+    --entrypoint /bin/bash "$IMAGE" -ec '
+        archivebox init
+        archivebox server --daemonize 127.0.0.1:5797
+        test "$(stat -c %u "$TMP_DIR")" = 0
+        test "$(stat -c %u:%a "$TMP_DIR/supervisord.sock")" = "$(id -u):700"
+        supervisorctl -c "$TMP_DIR/supervisord.conf" status worker_uvicorn | grep -w RUNNING
+        archivebox status
+    ' >"$service_log" 2>&1; then
+    passed=$((passed + 1))
+    log "PASS non-root service without @chown or @setuid"
+else
+    failed=$((failed + 1))
+    log "FAIL non-root service without @chown or @setuid (log=$service_log)"
+    tail -80 "$service_log"
+fi
+
 run_case "root-owned empty data auto-detect default" \
     "chown 0:0 /case/data && chmod 755 /case/data" \
     "-" "-" pass 911 911

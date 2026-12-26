@@ -336,24 +336,28 @@ def drop_privileges():
 def SudoPermission(uid=0, fallback=False):
     """Attempt to run code with sudo permissions for a given user (or root)"""
 
-    if os.geteuid() == uid:
-        # no need to change effective UID, we are already that user
+    original_uid = os.geteuid()
+    if original_uid == uid:
+        yield
+        return
+
+    # A service started as an ordinary user has no root identity to regain.
+    # systemd can kill it on seteuid before Python can catch PermissionError.
+    if not IS_ROOT:
+        if not fallback:
+            raise PermissionError(f"Not enough permissions to run code as uid={uid}, please retry with sudo")
         yield
         return
 
     try:
-        # change our effective UID to the given UID
         os.seteuid(uid)
     except PermissionError as err:
         if not fallback:
             raise PermissionError(f"Not enough permissions to run code as uid={uid}, please retry with sudo") from err
+        yield
+        return
     try:
-        # yield back to the caller so they can run code inside context as root
         yield
     finally:
-        # then set effective UID back to DATA_DIR owner
-        try:
-            os.seteuid(ARCHIVEBOX_USER)
-        except PermissionError as err:
-            if not fallback:
-                raise PermissionError(f"Failed to revert uid={uid} back to {ARCHIVEBOX_USER} after running code with sudo") from err
+        # Once elevated, restoring the caller's identity is mandatory.
+        os.seteuid(original_uid)

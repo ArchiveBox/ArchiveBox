@@ -1258,7 +1258,7 @@ def pgrep_data_dir(data_dir: Path) -> list[str]:
                 cmdline = process.cmdline()
                 # Persistent runners retain PID files after their supervisor
                 # exits. A reused PID is not evidence of collection ownership.
-                if not any(Path(arg).name == "supervisord" for arg in cmdline[:2]):
+                if not any(Path(arg).name in ("supervisord", "supervisord.py") for arg in cmdline[:2]):
                     continue
                 config_arg = None
                 for index, arg in enumerate(cmdline):

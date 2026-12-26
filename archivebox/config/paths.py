@@ -206,7 +206,7 @@ def dir_is_writable(dir_path: Path, uid: int | None = None, gid: int | None = No
                 test_file.write(f"Checking if uid={uid} gid={gid} can write to dir")
             return True
     except (OSError, PermissionError):
-        if chown:
+        if chown and IS_ROOT:
             # try fixing it using sudo permissions
             with SudoPermission(uid=uid, fallback=fallback):
                 os.chown(dir_path, uid, gid)
@@ -233,6 +233,11 @@ def assert_dir_can_contain_unix_sockets(dir_path: Path) -> bool:
 def create_and_chown_dir(dir_path: Path) -> None:
     """Create a required runtime dir and fix only that dir's ownership when needed."""
     dir_path.mkdir(parents=True, exist_ok=True)
+
+    # Shared writable directories can legitimately have another owner/group.
+    # Only a root launch needs to hand directories off to the runtime user.
+    if not IS_ROOT:
+        return
 
     try:
         stat = dir_path.stat()

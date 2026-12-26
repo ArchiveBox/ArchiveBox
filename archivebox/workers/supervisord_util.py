@@ -220,7 +220,7 @@ def resolve_env_binary(name: str) -> Path:
     return Path(loaded.loaded_abspath)
 
 
-def _record_supervisord_process(proc: subprocess.Popen, config_file: Path, supervisord_binary: Path) -> None:
+def _record_supervisord_process(proc: subprocess.Popen) -> None:
     try:
         from datetime import datetime
 
@@ -239,7 +239,7 @@ def _record_supervisord_process(proc: subprocess.Popen, config_file: Path, super
             process_type=Process.TypeChoices.SUPERVISORD,
             worker_type="supervisord",
             pwd=str(CONSTANTS.DATA_DIR),
-            cmd=[str(supervisord_binary), f"--configuration={config_file}"],
+            cmd=proc.args,
             pid=proc.pid,
             started_at=started_at,
             status=Process.StatusChoices.RUNNING,
@@ -1105,7 +1105,7 @@ def start_new_supervisord_process(daemonize=False):
     create_supervisord_config(LOG_FILE)
 
     # Open log file for supervisord output
-    supervisord_binary = resolve_env_binary("supervisord")
+    command = [sys.executable, str(Path(__file__).with_name("supervisord.py")), f"--configuration={CONFIG_FILE}"]
 
     # Supervisor reports file-handler errors on stderr. Pointing stderr
     # back at that file makes ENOSPC in a single worker log kill Supervisor
@@ -1115,14 +1115,14 @@ def start_new_supervisord_process(daemonize=False):
         if daemonize:
             # Start supervisord in background (daemon mode)
             proc = subprocess.Popen(
-                [str(supervisord_binary), f"--configuration={CONFIG_FILE}"],
+                command,
                 stdin=None,
                 stdout=log_handle,
                 stderr=error_output,
                 start_new_session=True,
             )
             current_started_at = psutil.Process(proc.pid).create_time()
-            _record_supervisord_process(proc, CONFIG_FILE, supervisord_binary)
+            _record_supervisord_process(proc)
             supervisor = wait_for_supervisord_ready()
             if supervisor is None:
                 _log_supervisord_startup_failure(proc, SOCK_FILE)
@@ -1134,7 +1134,7 @@ def start_new_supervisord_process(daemonize=False):
         # signals and stops supervisord explicitly, so Ctrl+C does not also
         # hit crawl workers and trigger the crawl-interactive abort flow.
         proc = subprocess.Popen(
-            [str(supervisord_binary), f"--configuration={CONFIG_FILE}"],
+            command,
             stdin=None,
             stdout=log_handle,
             stderr=error_output,
@@ -1145,7 +1145,7 @@ def start_new_supervisord_process(daemonize=False):
         global _supervisord_proc
         _supervisord_proc = proc
         current_started_at = psutil.Process(proc.pid).create_time()
-        _record_supervisord_process(proc, CONFIG_FILE, supervisord_binary)
+        _record_supervisord_process(proc)
 
         supervisor = wait_for_supervisord_ready()
         if supervisor is None:
@@ -1688,7 +1688,7 @@ def _is_supervisord_process(proc: psutil.Process | None) -> bool:
     if proc is None:
         return False
     cmdline = _proc_cmdline(proc)
-    return any(Path(part).name == "supervisord" for part in cmdline)
+    return any(Path(part).name in ("supervisord", "supervisord.py") for part in cmdline)
 
 
 def _has_live_archivebox_parent(proc: psutil.Process | None) -> bool:
