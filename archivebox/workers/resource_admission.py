@@ -421,7 +421,14 @@ class ResourceAdmission:
         return slots, None
 
     def refill_slots(
-        self, configured: int, active: int, slots: int, *, now: float, partial: bool = False, initial: int = 1
+        self,
+        configured: int,
+        active: int,
+        slots: int,
+        *,
+        now: float,
+        partial: bool = False,
+        initial: int = 1,
     ) -> tuple[int, int]:
         """Apply the shared concurrency limit to the slots that fit this crawl."""
         # Only grow into slots that fit. While captures are running, their
