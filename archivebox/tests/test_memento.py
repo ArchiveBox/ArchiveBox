@@ -409,7 +409,7 @@ def test_memento_authenticated_discovery(client, captures, admin_user, archive_f
     assert response.content.decode().count('rel="enclosure"') == 12
     assert response["Cache-Control"] == "private, no-store"
     assert "Cookie" in response["Vary"]
-    manifest_queries = [query["sql"] for query in queries if '"core_archiveresult"."output_files"' in query["sql"]]
+    manifest_queries = [query["sql"] for query in queries if "storage_archiveresultfile" in query["sql"]]
     assert len(manifest_queries) == 1, manifest_queries
 
 
@@ -571,7 +571,7 @@ def test_raw_output_enclosures_only_resolve_archive_paths(client, captures, arch
     assert len([link for link in requests.utils.parse_header_links(response["Link"]) if link["rel"] == "enclosure"]) == 3
     assert len(resolved_paths) == 3, resolved_paths
     assert set(resolved_paths) == set(archive_files), resolved_paths
-    manifest_queries = [query["sql"] for query in queries if '"core_archiveresult"."output_files"' in query["sql"]]
+    manifest_queries = [query["sql"] for query in queries if "storage_archiveresultfile" in query["sql"]]
     enclosure_query = manifest_queries[-1]
     assert '"output_str"' not in enclosure_query.split(" FROM ")[0]
     assert "\"status\" = 'succeeded'" in enclosure_query

@@ -5,6 +5,7 @@ from datetime import datetime
 from typing import Any, TypedDict
 
 import pytest
+from django.db.models import F
 from django.db import close_old_connections
 
 from archivebox.core.models import ArchiveResult, Snapshot
@@ -41,7 +42,8 @@ def _snapshot_state(cwd: Path, url: str) -> SnapshotState:
         results = list(
             ArchiveResult.objects.filter(snapshot=snapshot)
             .order_by("plugin", "hook_name")
-            .values("plugin", "hook_name", "status", "output_files", "output_size"),
+            .with_files()
+            .values("plugin", "hook_name", "status", "output_size", output_files=F("_file_map")),
         )
         return {
             "id": str(snapshot.id),
@@ -348,6 +350,8 @@ def test_snapshot_merge_consolidates_only_exact_hook_identity(admin_user):
         hook_name="on_Snapshot__16_archivewebpage_start",
         status=ArchiveResult.StatusChoices.SUCCEEDED,
         output_str="recording started",
+        output_files={"recording.json": {"size": 23}},
+        output_size=23,
     )
 
     Snapshot._merge_snapshots([keeper, duplicate])
@@ -359,7 +363,9 @@ def test_snapshot_merge_consolidates_only_exact_hook_identity(admin_user):
     assert stop_result.status == ArchiveResult.StatusChoices.SUCCEEDED
     assert stop_result.output_str == "archivewebpage.wacz"
     assert set(stop_result.output_files) == {"older.wacz", "archivewebpage.wacz"}
-    assert results.filter(hook_name="on_Snapshot__16_archivewebpage_start").exists()
+    start_result = results.get(hook_name="on_Snapshot__16_archivewebpage_start")
+    assert start_result.output_files == {"recording.json": {"size": 23}}
+    assert start_result.file_links.get().file.snapshot_id == keeper.pk
 
 
 @pytest.mark.timeout(180)

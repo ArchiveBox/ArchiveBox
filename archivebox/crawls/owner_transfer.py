@@ -116,7 +116,7 @@ def _rewrite_index(index: Path, crawl_id: UUID, owner_id: int, username: str, pa
     }
 
 
-def prepare_crawl_owner_transfer(crawl, new_owner, destination: Path, *, operation_id: UUID) -> dict[Path, Path]:
+def prepare_crawl_owner_transfer(crawl, new_owner, destination: Path, *, operation_id: UUID, retire=None) -> dict[Path, Path]:
     """Copy the authorized set for one sealed Crawl into an isolated empty directory.
 
     The caller must hold the Crawl lifecycle lock and protect the source from
@@ -164,33 +164,74 @@ def prepare_crawl_owner_transfer(crawl, new_owner, destination: Path, *, operati
     if any(os.path.lexists(path) for path in paths.values()):
         raise ValidationError("A destination Crawl or Snapshot already exists.")
 
+    from archivebox.storage.backends import archive_storage
+
+    remote = archive_storage().remote if retire is not None else None
     prepared = {}
     for source, after in paths.items():
         if source.resolve() != source or after.resolve() != after:
             raise ValidationError("Crawl and Snapshot paths must not contain symlinks.")
-        if not source.exists():
-            continue
+        prefix = source.relative_to(archive_dir).as_posix() + "/"
+        target = after.relative_to(archive_dir).as_posix() + "/"
         work = destination / str(len(prepared))
-        work.mkdir()
-        fd = os.open(source, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-        try:
-            _copy_directory(fd, source, work, paths, crawl_links)
-        finally:
-            os.close(fd)
-        changed = _rewrite_index(work / CONSTANTS.JSONL_INDEX_FILENAME, UUID(str(crawl.pk)), new_owner.pk, new_owner.username, paths)
-        log = work / "moves.jsonl"
-        hashes_dir = work / "hashes"
-        if not (work / "hashes.json").is_file() and not hashes_dir.is_symlink() and (hashes_dir / "hashes.json").is_file():
-            log = hashes_dir / "moves.jsonl"
-        event = {
-            "operation_id": operation_id.hex,
-            "before": source.relative_to(archive_dir).as_posix(),
-            "after": after.relative_to(archive_dir).as_posix(),
-            "changed_files": [changed] if changed else [],
-        }
-        with os.fdopen(os.open(log, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600), "ab") as log_file:
-            log_file.write(json.dumps(event).encode("utf-8") + b"\n")
-        prepared[work] = after
+
+        def prepare(objects):
+            if not source.exists() and not objects:
+                return {}
+            work.mkdir()
+            if source.exists():
+                fd = os.open(source, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+                try:
+                    _copy_directory(fd, source, work, paths, crawl_links)
+                finally:
+                    os.close(fd)
+            # A cold node needs only the index and prior move history.
+            # Never follow a capture symlink when staging either document.
+            for relative in ("index.jsonl", "moves.jsonl", "hashes/moves.jsonl"):
+                path = work / relative
+                if remote is not None and prefix + relative in objects and not path.exists():
+                    if path.parent.resolve() != path.parent:
+                        raise ValidationError("Invalid archive metadata path.")
+                    path.parent.mkdir(exist_ok=True)
+                    with remote.open(prefix + relative, "rb") as src, path.open("xb") as dst:
+                        for chunk in src.chunks():
+                            dst.write(chunk)
+            changed = _rewrite_index(work / CONSTANTS.JSONL_INDEX_FILENAME, UUID(str(crawl.pk)), new_owner.pk, new_owner.username, paths)
+            log = work / "moves.jsonl"
+            hashes_dir = work / "hashes"
+            if (
+                not (work / "hashes.json").is_file()
+                and not hashes_dir.is_symlink()
+                and ((hashes_dir / "hashes.json").is_file() or prefix + "hashes/hashes.json" in objects)
+            ):
+                hashes_dir.mkdir(exist_ok=True)
+                log = hashes_dir / "moves.jsonl"
+            event = {
+                "operation_id": operation_id.hex,
+                "before": source.relative_to(archive_dir).as_posix(),
+                "after": after.relative_to(archive_dir).as_posix(),
+                "changed_files": [changed] if changed else [],
+            }
+            with os.fdopen(os.open(log, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600), "ab") as log_file:
+                log_file.write(json.dumps(event).encode("utf-8") + b"\n")
+            prepared[work] = after
+            if not objects:
+                return {}
+            replacements = {target + log.relative_to(work).as_posix(): log}
+            if changed:
+                replacements[target + "index.jsonl"] = work / "index.jsonl"
+            return replacements
+
+        if remote is None:
+            prepare({})
+        else:
+            from archivebox.storage.move import move_snapshot
+
+            def check():
+                if not type(crawl).objects.filter(pk=crawl.pk, created_by_id=crawl.created_by_id, modified_at=crawl.modified_at).exists():
+                    raise ValidationError("The Crawl changed during the transfer.")
+
+            move_snapshot(remote, [target, prefix], check=check, require_index=False, prepare=prepare, retire=retire)
     return prepared
 
 
@@ -235,7 +276,8 @@ def transfer_inactive_crawl_owner(crawl_id: UUID, owner_id: int, *, expected_own
         before_account = CONSTANTS.USERS_DIR / before_name
         after_account = CONSTANTS.USERS_DIR / new_owner.get_username()
         with TemporaryDirectory(prefix=".crawl-transfer-", dir=CONSTANTS.ARCHIVE_DIR) as temporary:
-            copies = prepare_crawl_owner_transfer(crawl, new_owner, Path(temporary), operation_id=uuid4())
+            retire = []
+            copies = prepare_crawl_owner_transfer(crawl, new_owner, Path(temporary), operation_id=uuid4(), retire=retire)
             paths = {after: before_account / after.relative_to(after_account) for after in copies.values()}
             moves = {old: new for new, old in paths.items()}
             changed_processes = []
@@ -285,4 +327,30 @@ def transfer_inactive_crawl_owner(crawl_id: UUID, owner_id: int, *, expected_own
             except Exception:
                 Crawl.delete_output_paths(published)
                 raise
+        # A crawl can have millions of files. Preserve their identities
+        # in short statements after switching access, while both copies
+        # still exist. Never hold the owner transaction across the tree.
+        from itertools import batched
+
+        from django.db.models import TextField, Value
+        from django.db.models.functions import Concat, Substr
+        from archivebox.storage.models import File
+
+        old = before_account.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix() + "/"
+        new = after_account.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix() + "/"
+        snapshots = list(crawl.snapshot_set.order_by().values_list("pk", flat=True))
+        for page in batched(snapshots, 32):
+            rows = File.all_objects.filter(snapshot_id__in=page, path__startswith=old)
+            ids = list(rows.values_list("pk", flat=True))
+            for batch in batched(ids, 256):
+                rows.filter(pk__in=batch).update(
+                    path=Concat(Value(new), Substr("path", len(old) + 1), output_field=TextField()),
+                )
         Crawl.delete_output_paths(paths.values())
+
+        def check_owner():
+            if not Crawl.objects.filter(pk=crawl_id, created_by_id=owner_id).exists():
+                raise ValidationError("The Crawl owner changed during cleanup.")
+
+        for remove_sources in retire:
+            remove_sources(check_owner)

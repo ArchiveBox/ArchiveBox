@@ -1959,6 +1959,8 @@ def get_depth_counts(cwd: Path) -> dict[int, int]:
 
 
 def get_crawl_runtime_state(cwd: Path, crawl_id: str) -> dict[str, Any]:
+    from django.db.models import F
+
     from archivebox.core.models import ArchiveResult
     from archivebox.crawls.models import Crawl
     from archivebox.tests.test_orm_helpers import use_archivebox_db
@@ -1975,7 +1977,8 @@ def get_crawl_runtime_state(cwd: Path, crawl_id: str) -> dict[str, Any]:
             ),
         )
         results = list(
-            ArchiveResult.objects.filter(snapshot__crawl=crawl)
+            ArchiveResult.objects.with_files()
+            .filter(snapshot__crawl=crawl)
             .order_by("snapshot_id", "plugin", "hook_name")
             .values(
                 "snapshot_id",
@@ -1983,8 +1986,8 @@ def get_crawl_runtime_state(cwd: Path, crawl_id: str) -> dict[str, Any]:
                 "hook_name",
                 "status",
                 "retry_at",
-                "output_files",
                 "output_size",
+                output_files=F("_file_map"),
             ),
         )
 

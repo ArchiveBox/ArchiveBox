@@ -62,9 +62,10 @@ def test_icon_existence_query_matches_stored_manifest_entries(list_collection):
     ]
     for index, files in enumerate(cases):
         ArchiveResult.objects.create(snapshot=snapshot, plugin="manifest_check", hook_name=str(index), output_files=files)
-    rows = ArchiveResult.objects.filter(snapshot=snapshot).values_list("output_files", _HasSavedOutput("output_files"))
+    rows = ArchiveResult.objects.filter(snapshot=snapshot).with_files().values_list("_file_map", _HasSavedOutput("pk"))
     if connection.vendor == "sqlite" and connection.get_database_version() >= (3, 43):
-        assert "archivebox_saved_output_prefix" in str(rows.query)
+        assert "storage_archiveresultfile" in str(rows.query)
+        assert "json_each" not in str(rows.query)
     for files, actual in rows:
         expected = (
             None
@@ -72,18 +73,12 @@ def test_icon_existence_query_matches_stored_manifest_entries(list_collection):
             else any(isinstance(value, dict) and not key.lower().endswith((".pid", ".log", ".sh")) for key, value in files.items())
         )
         assert actual == expected
-    if connection.vendor == "sqlite":
-        with connection.cursor() as cursor:
-            cursor.execute(
-                "SELECT archivebox_has_saved_output(output_files), CASE WHEN output_files = '{}' THEN NULL ELSE EXISTS ("
-                "SELECT 1 FROM json_each(output_files) AS files WHERE files.type = 'object' "
-                "AND LOWER(files.key) NOT LIKE %s AND LOWER(files.key) NOT LIKE %s AND LOWER(files.key) NOT LIKE %s) END "
-                "FROM core_archiveresult WHERE snapshot_id = %s",
-                ["%.pid", "%.log", "%.sh", snapshot.pk.hex],
-            )
-            values = cursor.fetchall()
-        assert len(values) >= len(cases)
-        assert all(actual == expected for actual, expected in values)
+    # The existence probe must stay independent of the size of the
+    # metadata, including when the first entry has a large value.
+    probes = ArchiveResult.objects.filter(snapshot=snapshot).values_list(_HasSavedOutput("pk"), flat=True)
+    assert len(probes) >= len(cases)
+    assert "metadata" not in str(probes.query)
+    assert "storage_file " not in str(probes.query)
 
 
 @pytest.mark.parametrize("language", ["en", "fr", "de"])
@@ -266,6 +261,8 @@ def test_plugin_icon_anchors_open_the_same_previews(snapshot, live_server, brows
     # Migrated captures still need working preview links before a byte count
     # has been populated. Keep the real file and manifest in this browser flow.
     ArchiveResult.objects.filter(snapshot=snapshot, plugin="singlefile").update(output_size=0)
+    # Resolve the database-backed links before entering the browser event loop.
+    paths = {result.pk: result.embed_path() for result in results}
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(
             executable_path=str(browser_runtime["chrome_binary"]),
@@ -303,7 +300,9 @@ def test_plugin_icon_anchors_open_the_same_previews(snapshot, live_server, brows
                 expect(frame).to_have_attribute("src", re.compile(r"^(?!about:blank$).+"))
                 card_src = frame.get_attribute("src")
                 assert urlsplit(page.url).fragment == result.plugin
-                page.goto(page.url.split("#")[0] + "#" + result.embed_path())
+                path = paths[result.pk]
+                assert path
+                page.goto(page.url.split("#")[0] + "#" + path)
                 expect(frame).to_have_attribute("src", card_src)
 
             if public:

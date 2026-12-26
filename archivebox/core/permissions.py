@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import cast, TYPE_CHECKING
 from django.db import connections
-from django.db.models import Exists, OuterRef, Q, QuerySet
+from django.db.models import Exists, F, OuterRef, Q, QuerySet
 from django.db.models.expressions import RawSQL
 from django.http import HttpRequest
 from django.utils.html import format_html
@@ -192,10 +192,15 @@ def scoped_records(user, queryset, action="view"):
         access = Q(created_by=user)
         assignments = scoped_records(user, Snapshot.objects.filter(tags=OuterRef("pk")))
         return queryset.filter(access | Q(Exists(assignments)))
-    if model == "archiveresult":
+    if model in {"archiveresult", "file", "archiveresultfile"}:
         from archivebox.core.models import Snapshot
 
-        return queryset.filter(snapshot_id__in=Snapshot.objects.filter(snapshot_access(user, write=write)))
+        # The snapshot grants access, even if the producing hook is gone.
+        # During a move, a link must still belong to the same snapshot at both ends.
+        allowed = Snapshot.objects.filter(snapshot_access(user, write=write))
+        if model == "archiveresultfile":
+            return queryset.filter(file__snapshot_id__in=allowed, archiveresult__snapshot_id=F("file__snapshot_id"))
+        return queryset.filter(snapshot_id__in=allowed)
     if model == "snapshot":
         access = snapshot_access(user, write=write)
     elif model == "folder":

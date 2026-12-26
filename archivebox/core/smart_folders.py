@@ -45,7 +45,7 @@ def model_fields():
 
     def visit(model, prefix="", multi=False, ancestors=()):
         for field in model._meta.get_fields():
-            if field.hidden or field.name.startswith("_") or field.name == "reversed_domain":
+            if field.hidden or field.name.startswith("_") or field.name in {"reversed_domain", "legacy_output_files"}:
                 continue
             path = prefix + field.name
             if field.is_relation:
@@ -62,6 +62,9 @@ def model_fields():
                 fields[path] = (getattr(field, "output_field", field), multi)
 
     visit(Snapshot)
+    # Existing saved searches use this path. Compile it against the links,
+    # keeping their stored rules intact across the schema migration.
+    fields["archiveresult__output_files"] = (models.JSONField(verbose_name="output files"), True)
     return fields
 
 
@@ -73,7 +76,7 @@ def field_spec(name, field):
     for part in name.split("__"):
         if model is None:
             raise ValueError(name)
-        descriptor = model._meta.get_field(part)
+        descriptor = field if part == "output_files" else model._meta.get_field(part)
         if descriptor.is_relation and descriptor.related_model is not None:
             model = descriptor.related_model
             label = model._meta.verbose_name_plural if descriptor.one_to_many or descriptor.many_to_many else model._meta.verbose_name
@@ -481,6 +484,14 @@ class RuleQuery:
                     # Match tag names once, then find snapshots by their link
                     # IDs. Empty-tag checks still need the original outer join.
                     result = snapshots_with_matching_tags(Q(**{f"name__{lookup}": value}))
+                elif name == "archiveresult__output_files":
+                    from archivebox.core.models import ArchiveResult
+
+                    from archivebox.search.language import reported_file_predicate
+
+                    matches = ArchiveResult.objects.with_files().filter(snapshot_id=OuterRef("pk"))
+                    matches = matches.filter(reported_file_predicate(lookup, value, matches.db))
+                    result = Q(Exists(matches))
                 elif multi:
                     result = Q(Exists(Snapshot.objects.filter(pk=OuterRef("pk")).filter(**{f"{name}__{lookup}": value})))
                 else:

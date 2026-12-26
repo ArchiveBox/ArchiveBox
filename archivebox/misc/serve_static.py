@@ -798,12 +798,15 @@ def _render_directory_index(
             # recursively opening directories on remote archive storage.
             from archivebox.core.models import ArchiveResult
 
-            results = snapshot.archiveresult_set.filter(output_size__gt=0).only(
-                "id",
-                "modified_at",
-                "plugin",
-                "output_files",
-                "output_size",
+            results = (
+                snapshot.archiveresult_set.filter(output_size__gt=0)
+                .with_files()
+                .only(
+                    "id",
+                    "modified_at",
+                    "plugin",
+                    "output_size",
+                )
             )
             files, _ = ArchiveResult.recorded_output_sizes(results)
             prefix = path.strip("/")
@@ -2220,15 +2223,18 @@ def _serve_static_response(
                     snapshot = request.__dict__.get("archivebox_snapshot")
                     image_url = ""
                     if snapshot is not None:
-                        results = snapshot.archiveresult_set.filter(
-                            plugin__in=get_snapshot_thumbnail_image_names(),
-                            status="succeeded",
-                        ).only(
-                            "snapshot_id",
-                            "plugin",
-                            "status",
-                            "output_str",
-                            "output_files",
+                        results = (
+                            snapshot.archiveresult_set.filter(
+                                plugin__in=get_snapshot_thumbnail_image_names(),
+                                status="succeeded",
+                            )
+                            .with_files()
+                            .only(
+                                "snapshot_id",
+                                "plugin",
+                                "status",
+                                "output_str",
+                            )
                         )
                         if image := next(snapshot_thumbnail_image_paths(results), None):
                             image_url = build_snapshot_url(str(snapshot.id), image[1], request=request, config=config)

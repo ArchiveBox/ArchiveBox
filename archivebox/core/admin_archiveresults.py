@@ -8,6 +8,7 @@ from itertools import islice
 from operator import and_
 from urllib.parse import quote
 
+from django import forms
 from django.contrib import admin
 from django.contrib.admin.actions import delete_selected
 from django.contrib.admin.helpers import ACTION_CHECKBOX_NAME
@@ -102,6 +103,7 @@ def render_archiveresults_list(archiveresults_qs, config=None, can_delete=False)
         # The snapshot admin prefetches only summary fields. Clear that
         # projection before joining the process and loading result details.
         archiveresults_qs.defer(None)
+        .with_files()
         .order_by("plugin")
         .select_related(
             "snapshot",
@@ -456,7 +458,23 @@ class ArchiveResultChangeList(ChangeList):
         self.previous_page_url = self.get_query_string({"p": self.page_num - 1}, remove=["all"]) if self.page_num > 1 else None
 
 
+class ArchiveResultForm(forms.ModelForm):
+    output_files = forms.JSONField(required=False)
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.initial["output_files"] = self.instance.output_files
+
+    def save(self, commit=True):
+        # Preserve the native editor without rewriting a result's links
+        # when only its status or descriptive fields changed.
+        if "output_files" in self.changed_data:
+            self.instance.output_files = self.cleaned_data["output_files"] or {}
+        return super().save(commit=commit)
+
+
 class ArchiveResultAdmin(ScopedAdminMixin, BaseModelAdmin):
+    form = ArchiveResultForm
     diagram_lookups = ("snapshot__crawl_id", "snapshot__crawl__persona_id", "snapshot__crawl__schedule_id")
     change_form_template = "admin/core/archiveresult/change_form.html"
     list_select_related = ()
@@ -772,7 +790,7 @@ class ArchiveResultAdmin(ScopedAdminMixin, BaseModelAdmin):
                 "process",
                 queryset=Process.objects.select_related("machine").defer("env", "stdout", "stderr", "machine__stats", "machine__config"),
             )
-        qs = super().get_queryset(request).prefetch_related(Prefetch("snapshot", queryset=snapshot_queryset), process_prefetch)
+        qs = super().get_queryset(request).with_files().prefetch_related(Prefetch("snapshot", queryset=snapshot_queryset), process_prefetch)
         if ordering_fields:
             # Django applies the selected columns and a deterministic PK tie
             # break. Appending the default start_ts after that unique PK makes

@@ -226,6 +226,10 @@ def test_absent_json_substrings_do_not_visit_unrelated_entries(crawl):
                     connection.connection.set_progress_handler(None, 0)
             counts.append(count)
         steps.append(counts)
+        # A possible match still has to be verified against one complete
+        # name. Do not join the tail of one path to the next one's prefix.
+        assert Snapshot.objects.filter(pk=snap.pk).filter(recorded_path_contains(f"figure-{width - 1}.svg")).exists()
+        assert not Snapshot.objects.filter(pk=snap.pk).filter(recorded_path_contains("svgassets")).exists()
     # A 32-fold larger irrelevant object should not enumerate 32 times as many
     # entries. Relative VM work avoids machine-speed and SQLite-version limits.
     if connection.vendor == "sqlite":
@@ -257,7 +261,8 @@ def test_json_substring_prefilters_preserve_escapes_and_value_boundaries(crawl):
         # JSON. Re-serializing through JSONField would erase that distinction.
         with connection.cursor() as cursor:
             cursor.execute("UPDATE core_snapshot SET config = %s WHERE id = %s", [raw, snap.pk.hex])
-            cursor.execute("UPDATE core_archiveresult SET output_files = %s WHERE id = %s", [raw, result.pk.hex])
+        result.output_files = {key: {} for key in json.loads(raw)}
+        result.save(update_fields=["output_files"])
         rows.append(snap)
     scope = Snapshot.objects.filter(pk__in=[row.pk for row in rows])
     import re
@@ -555,14 +560,14 @@ def test_json_expression_costs_compose_across_fields(crawl):
     ArchiveResult.objects.create(snapshot=snapshot, plugin="wget", output_files={"orbit.pdf": {"description": "rocket"}})
     scope = Snapshot.objects.filter(pk=snapshot.pk)
     scalar = ConfigContains("config", "orbit")
-    values = ConfigContains("output_files", "rocket")
-    keys = OutputPathExists("output_files", substring(RawSQL("j.key", (), output_field=TextField()), "orbit"))
+    values = ConfigContains("_file_map", "rocket")
+    keys = OutputPathExists("pk", substring(RawSQL("j.path", (), output_field=TextField()), "orbit"))
     # JSON traversal belongs to expressions, regardless of the owning field or
     # whether the operator searches keys, scalar values, or related rows.
     for expression in (scalar, values, keys):
         assert sql_predicate_cost(expression)[0] == expression.sql_cost[0] > 0
     for expression in (values, keys):
-        related = Q(Exists(ArchiveResult.objects.filter(snapshot_id=OuterRef("pk")).filter(expression)))
+        related = Q(Exists(ArchiveResult.objects.with_files().filter(snapshot_id=OuterRef("pk")).filter(expression)))
         predicate = Q(scalar) & related
         assert sql_predicate_cost(predicate)[0] == scalar.sql_cost[0] + expression.sql_cost[0]
         assert list(scope.filter(predicate)) == [snapshot]

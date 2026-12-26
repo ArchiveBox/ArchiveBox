@@ -1250,14 +1250,17 @@ def snapshot_thumbnail(context, snapshot, admin=False, width="100px", height="10
         from archivebox.plugins.discovery import get_snapshot_thumbnail_card_order, get_snapshot_thumbnail_image_names
 
         names = get_snapshot_thumbnail_image_names(screenshots_only=True) if admin else tuple(get_snapshot_thumbnail_card_order())
-        results = snapshot.archiveresult_set.filter(plugin__in=names).only(
-            "id",
-            "snapshot_id",
-            "plugin",
-            "status",
-            "output_str",
-            "output_files",
-            "output_size",
+        results = (
+            snapshot.archiveresult_set.filter(plugin__in=names)
+            .with_files()
+            .only(
+                "id",
+                "snapshot_id",
+                "plugin",
+                "status",
+                "output_str",
+                "output_size",
+            )
         )
 
     try:
@@ -1602,7 +1605,7 @@ def snapshot_results(snapshot, plugins: str):
         return [result for result in prefetched if result.plugin in names]
     # The reverse manager needs snapshot_id to attach its known parent without
     # fetching that deferred field separately for every result.
-    return snapshot.archiveresult_set.filter(plugin__in=names).only("snapshot_id", "plugin", "output_files")
+    return snapshot.archiveresult_set.filter(plugin__in=names).with_files().only("snapshot_id", "plugin")
 
 
 @register.simple_tag

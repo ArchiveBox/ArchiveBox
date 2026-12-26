@@ -80,6 +80,8 @@ def result_predicate(filters, comparison, db, *, path=None):
     # every success in the collection before intersecting it with the plugin
     # index. Filter status on the plugin matches in either case.
     results = ArchiveResult.objects.order_by()
+    if path == "output_files":
+        results = results.with_files()
     plugins = {k: v for k, v in filters.items() if k in {"plugin", "plugin__in"}}
     # Reuse the validated, typed comparison when combining alternatives.
     # A hook or a second status constraint must stay on its original result.
@@ -193,5 +195,11 @@ def advanced_term(rules, field, lookup, text, stack, db):
     negative = lookup in NEGATIVE_LOOKUPS
     lookup, value = clean_field_value(model_fields()[field][0], spec, NEGATIVE_LOOKUPS.get(lookup, lookup), value)
     path = field.removeprefix("archiveresult__")
-    predicate = result_predicate(filters, Q(**{f"{path}__{lookup}": value}), db, path=path)
+    if path == "output_files":
+        from archivebox.search.language import reported_file_predicate
+
+        comparison = reported_file_predicate(lookup, value, db)
+    else:
+        comparison = Q(**{f"{path}__{lookup}": value})
+    predicate = result_predicate(filters, comparison, db, path=path)
     return ~predicate if negative else predicate

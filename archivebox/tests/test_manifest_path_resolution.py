@@ -101,7 +101,7 @@ def test_replay_reuses_normalized_large_manifest(snapshot, client, django_assert
     with django_assert_num_queries(0):
         if explicit_primary and not preview:
             assert result.output_file_map() == {"index.html": files["index.html"], "assets/page.css": files["assets/page.css"]}
-            assert "output_files" in result.get_deferred_fields()
+            assert "_file_map" not in result.__dict__
             assert len(result._replay_primary_files) < 256
         else:
             assert result.output_file_map() == files
