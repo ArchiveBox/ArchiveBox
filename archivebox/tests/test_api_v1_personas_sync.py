@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 import pytest
 
@@ -6,6 +7,66 @@ from archivebox.tests.conftest import api_client_request
 
 
 pytestmark = pytest.mark.django_db(transaction=True)
+
+
+@pytest.mark.parametrize("isolation", ["crawl", "snapshot"])
+def test_extension_updates_downloader_cookies_on_next_snapshot(client, api_headers, isolation):
+    from abx_dl.config import GlobalConfig, RuntimeConfig, get_plugin_env
+    from asgiref.sync import async_to_sync
+    from archivebox.core.models import Snapshot
+    from archivebox.crawls.models import Crawl
+    from archivebox.personas.models import Persona
+    from archivebox.workers.runner import CrawlRunner
+
+    identity = {"extension_persona_id": "live-cookies", "name": "live-cookies"}
+
+    def sync(**fields):
+        response = api_client_request(client, "post", "/api/v1/personas/sync", payload={**identity, **fields}, headers=api_headers)
+        assert response.status_code == 200, response.content
+        return Persona.objects.get(pk=response.json()["persona"]["id"])
+
+    persona = sync()
+    urls = [f"https://httpbingo.org/cookies?capture={number}" for number in range(5)]
+    crawl = Crawl.objects.create(
+        urls="\n".join(urls),
+        persona=persona,
+        config={"CHROME_ISOLATION": isolation, "PLUGINS": "wget,ytdlp,gallerydl"},
+    )
+    snapshots = [Snapshot.objects.create(crawl=crawl, url=url) for url in urls]
+    runner = CrawlRunner(crawl, show_progress=False)
+
+    def check(snapshot, expected):
+        payload = async_to_sync(runner.load_snapshot_payload)(str(snapshot.pk))
+        config = RuntimeConfig(user=GlobalConfig(**payload["config"]), derived=runner.derived_config)
+        root = persona.runtime_root_for_snapshot(snapshot) if isolation == "snapshot" else persona.runtime_root_for_crawl(crawl)
+        for name in ("wget", "ytdlp", "gallerydl"):
+            env = async_to_sync(get_plugin_env)(runner.bus, plugin=runner.catalog[name], run_output_dir=snapshot.output_dir, config=config)
+            file = env.to_env().get(f"{name.upper()}_COOKIES_FILE")
+            if expected is None:
+                assert not file
+            else:
+                assert file, name
+                assert Path(file).resolve() == (root / "cookies.txt").resolve(), name
+                assert Path(file).read_text() == expected
+
+    try:
+        runner.load_run_state()
+        check(snapshots[0], None)
+        jar = "# Netscape HTTP Cookie File\nhttpbingo.org\tFALSE\t/\tTRUE\t0\tcolor\tblue\n"
+        cookie = {"domain": "httpbingo.org", "path": "/", "name": "color", "value": "blue", "httpOnly": True, "secure": True}
+        sync(cookies_txt=jar, auth_json={"cookies": [cookie], "SOURCE": "archivebox-browser-extension"})
+        check(snapshots[1], jar)
+        jar = jar.replace("blue", "green")
+        sync(cookies_txt=jar, auth_json={"cookies": [dict(cookie, value="green")], "SOURCE": "archivebox-browser-extension"})
+        check(snapshots[2], jar)
+        sync(settings={"language": "fr-FR"})
+        check(snapshots[3], jar)
+        sync(cookies_txt="", auth_json={"cookies": [], "SOURCE": "archivebox-browser-extension"})
+        check(snapshots[4], "")
+    finally:
+        persona.cleanup_runtime_for_crawl(crawl)
+    assert not persona.runtime_root_for_crawl(crawl).exists()
+    assert all(not persona.runtime_root_for_snapshot(snapshot).exists() for snapshot in snapshots)
 
 
 def test_sync_persona_settings_reach_runtime_and_explicit_clearing(client, api_headers):

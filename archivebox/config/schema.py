@@ -704,6 +704,14 @@ class ArchiveBoxBaseConfig(
             config.update(normalize_runtime_config(runtime_overrides, exclude_keys=host_config_keys(), json_safe=False))
 
         _resolve_cookie_file_paths(config)
+        if persona is not None and runtime_overrides and runtime_overrides.get("COOKIES_FILE"):
+            # Downloader fallbacks were resolved before the runtime persona
+            # was staged. A queued crawl may have frozen an empty value or
+            # the template path. Preserve separately configured cookie jars.
+            template = str(persona.path / "cookies.txt")
+            for key, value in config.items():
+                if key.endswith("_COOKIES_FILE") and (not value or value == template):
+                    config[key] = config["COOKIES_FILE"]
 
         if extra_context:
             context: dict[str, Any] = {}

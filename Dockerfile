@@ -377,6 +377,11 @@ RUN --network=none setpriv --reuid="$ARCHIVEBOX_USER" --regid="$ARCHIVEBOX_USER"
         LDAP_BIND_DN=cn=admin,dc=example,dc=com LDAP_BIND_PASSWORD=test LDAP_USER_BASE=ou=users,dc=example,dc=com \
     archivebox manage shell -c 'from django.contrib.auth import get_backends; from django_auth_ldap.backend import LDAPBackend; assert isinstance(get_backends()[0], LDAPBackend)'
 
+# Verify the inherited yt-dlp still loads curl_cffi after the server install.
+RUN --network=none setpriv --reuid="$ARCHIVEBOX_USER" --regid="$ARCHIVEBOX_USER" --init-groups \
+    abxpkg run --binproviders=env,uv yt-dlp --ignore-config --list-impersonate-targets \
+    | grep -E '^Chrome[^ ]* +[^ ]+ +curl_cffi$'
+
 # ArchiveBox-only plugins must reuse abx-dl's Node, including after installation
 # as the runtime user. Symlink projections do not contain a second executable.
 RUN --network=none node_files="$(find /opt /usr /venv /home /root -type f -name node -executable -print)" \

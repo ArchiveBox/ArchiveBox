@@ -5,6 +5,7 @@ import hashlib
 import json
 import logging
 import re
+from contextlib import nullcontext
 
 from atomicwrites import atomic_write
 from django.conf import settings
@@ -93,21 +94,26 @@ def publish_persona(persona, filenames=PERSONA_FILES, *, exports=None, changes=N
         versions[filename] = version
     if versions:
         updated[PERSONA_KEY] = versions
-    if persona._state.adding:
+    creating = persona._state.adding
+    if creating:
         persona.config = updated
         persona.save()
-    elif updated != config:
-        # The previous settings and both versions are one optimistic check.
-        # An overlapping sync must never resurrect a field its peer cleared.
-        from django.db.models import Q
-
-        previous = Q(config=persona.config) if persona.config is not None else Q(config__isnull=True)
-        if not type(persona).objects.filter(previous, pk=persona.pk).update(config=updated):
-            raise PersonaChanged("Persona changed during upload")
-        persona.config = updated
     if changes is not None:
         persona.ensure_dirs()
-        with persona.lock_runtime_for_crawl():
+    # Snapshot admission can see the new hash as soon as the DB update
+    # commits. Hold the same local lock until both exports are in place.
+    # Disk imports already hold it and never supply extension changes.
+    with persona.lock_runtime_for_crawl() if changes is not None else nullcontext():
+        if not creating and updated != config:
+            # The previous settings and both versions are one optimistic check.
+            # An overlapping sync must never resurrect a field its peer cleared.
+            from django.db.models import Q
+
+            previous = Q(config=persona.config) if persona.config is not None else Q(config__isnull=True)
+            if not type(persona).objects.filter(previous, pk=persona.pk).update(config=updated):
+                raise PersonaChanged("Persona changed during upload")
+            persona.config = updated
+        if changes is not None:
             if enabled:
                 refresh_persona(persona, exports)
             else:
@@ -236,10 +242,12 @@ def stage_persona(persona, runtime_root):
 
 
 def refresh_cookies(persona, root):
-    # Both exports refer to the same versioned DB read. Leave the working
-    # profile's origins, IndexedDB and other non-cookie state pinned.
-    jar = persona_file(persona, "cookies.txt")
-    auth = persona_file(persona, "auth.json")
+    # Versioned remote objects are already pinned by the joined Persona.
+    # Local exports need the publisher's lock to read a consistent pair.
+    with nullcontext() if "archive_remote" in settings.STORAGES else persona.lock_runtime_for_crawl():
+        jar = persona_file(persona, "cookies.txt")
+        auth = persona_file(persona, "auth.json")
+    # Keep origins, IndexedDB and other non-cookie state pinned.
     if auth is not None:
         path = root / "auth.json"
         pinned = json.loads(path.read_bytes()) if path.exists() else {}
