@@ -108,7 +108,7 @@ function setupSnapshotPermissionsQuickEdit() {
             if (data.owner && fields?.has('owner')) return closeMenu(true)
             const edits = !fields && menu.matches(':popover-open') && changes(state)
             review(menu)
-            menu.querySelector('.share-save').hidden = true
+            menu.querySelector('.abx-share-save').hidden = true
             if (fields?.has('permissions') && !data.url && !data.sent) return closeMenu(true)
             if (data.html) {
                 // Django computes effective access once, including grants inherited through the folder tree.
@@ -227,7 +227,7 @@ function setupSnapshotPermissionsQuickEdit() {
     }
     function draft(menu) {
         const changed = changes(active).size > 0
-        menu.querySelector('.share-save').hidden = !changed
+        menu.querySelector('.abx-share-save').hidden = !changed
         menu.querySelector('[role=status]').textContent = ''
         // A link for the old audience must not be copied before Save.
         const link = menu.querySelector('.share-link')
