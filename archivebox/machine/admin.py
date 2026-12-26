@@ -4,7 +4,6 @@ from typing import cast
 from django.contrib.auth.models import User
 from django.forms import ModelChoiceField
 from archivebox.core.models import ArchiveResult
-import json
 import shlex
 from pathlib import Path
 
@@ -13,7 +12,7 @@ from django.contrib import admin, messages
 from django.contrib.admin.options import IncorrectLookupParameters
 from django.contrib.admin.views.main import ChangeList
 from django.db import DatabaseError, transaction
-from django.db.models import DurationField, ExpressionWrapper, F, Prefetch
+from django.db.models import DurationField, ExpressionWrapper, F, Prefetch, Count, Sum, OuterRef, Subquery
 from django.db.models.functions import Coalesce, Now
 from django.shortcuts import redirect
 from django.urls import reverse
@@ -666,11 +665,18 @@ class ProcessAdmin(MachineModelAdmin):
         return ProcessChangeList
 
     def get_queryset(self, request):
+        from archivebox.storage.models import File
+
+        # Probe the process FK only for the displayed page. A joined GROUP
+        # BY here would force a sort of the entire process table.
+        outputs = File.all_objects.filter(process_id=OuterRef("pk")).values("process_id")
         queryset = (
             super()
             .get_queryset(request)
             .select_related("binary", "iface", "archiveresult__snapshot__crawl")
             .annotate(
+                file_count=Subquery(outputs.annotate(n=Count("*")).values("n")),
+                file_bytes=Subquery(outputs.annotate(n=Sum("size")).values("n")),
                 runtime_sort=ExpressionWrapper(
                     Coalesce(F("ended_at"), Now()) - F("started_at"),
                     output_field=DurationField(),
@@ -871,39 +877,15 @@ class ProcessAdmin(MachineModelAdmin):
     def duration_display(self, process):
         return _format_process_duration_seconds(process.started_at, process.ended_at)
 
-    @admin.display(description="Output", ordering="archiveresult__output_size")
+    @admin.display(description="Output", ordering="file_bytes")
     def output_summary(self, process):
-        try:
-            output_files = process.archiveresult.output_files or {}
-        except ArchiveResult.DoesNotExist:
-            output_files = {}
-
-        if isinstance(output_files, str):
-            try:
-                output_files = json.loads(output_files)
-            except (json.JSONDecodeError, TypeError, ValueError):
-                output_files = {}
-
-        file_count = 0
-        total_bytes = 0
-
-        if isinstance(output_files, dict):
-            file_count = len(output_files)
-            items = output_files.values()
-        elif isinstance(output_files, (list, tuple, set)):
-            file_count = len(output_files)
-            items = output_files
+        if hasattr(process, "file_count"):
+            file_count, total_bytes = process.file_count or 0, process.file_bytes or 0
         else:
-            items = ()
+            from archivebox.storage.models import File
 
-        for metadata in items:
-            if not isinstance(metadata, dict):
-                continue
-            size = metadata.get("size", 0)
-            try:
-                total_bytes += int(size or 0)
-            except (TypeError, ValueError):
-                continue
+            totals = File.all_objects.filter(process=process).aggregate(count=Count("*"), size=Sum("size"))
+            file_count, total_bytes = totals["count"], totals["size"] or 0
 
         file_label = "file" if file_count == 1 else "files"
         return format_html(

@@ -51,7 +51,9 @@ def test_full_viewer_selects_only_needed_manifests(snapshot, plugin, source):
         )
     with CaptureQueriesContext(connection) as queries:
         rendered = plugin_full(Context({}), results[plugin])
-    manifest_queries = [query["sql"] for query in queries if '"core_archiveresult"' in query["sql"] and '"output_files"' in query["sql"]]
+    manifest_queries = [
+        query["sql"] for query in queries if '"core_archiveresult"' in query["sql"] and "storage_archiveresultfile" in query["sql"]
+    ]
     if plugin in {"gallerydl", "liteparse", "responses"}:
         # Opening a directory loads the real listing, never a second copy
         # of the complete snapshot manifest in the card document.

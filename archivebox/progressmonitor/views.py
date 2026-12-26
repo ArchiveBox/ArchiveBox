@@ -1073,6 +1073,7 @@ def live_progress_view(request, *, authorized_snapshot=None):
             displayed_archiveresults = (
                 archiveresult_scope.filter(snapshot_id__in=detailed_snapshot_ids)
                 .select_related("process")
+                .with_files()
                 .only(
                     "id",
                     "snapshot_id",
@@ -1080,7 +1081,6 @@ def live_progress_view(request, *, authorized_snapshot=None):
                     "hook_name",
                     "status",
                     "output_str",
-                    "output_files",
                     "output_size",
                     "start_ts",
                     "end_ts",
@@ -1740,7 +1740,8 @@ def live_progress_view(request, *, authorized_snapshot=None):
                         start_ts__gte=now - timedelta(minutes=2),
                         end_ts__isnull=False,
                     )
-                    .only("snapshot_id", "plugin", "output_files", "output_str", "end_ts")
+                    .with_files()
+                    .only("snapshot_id", "plugin", "output_str", "end_ts")
                     .order_by("-start_ts")[:max_displayed_snapshots]
                 )
                 for result in images:
@@ -1807,7 +1808,8 @@ def live_progress_view(request, *, authorized_snapshot=None):
                             plugin__in=get_snapshot_role_names("list_icon"),
                             status=ArchiveResult.StatusChoices.SUCCEEDED,
                         )
-                        .only("snapshot_id", "plugin", "status", "output_files", "output_str")
+                        .with_files()
+                        .only("snapshot_id", "plugin", "status", "output_str")
                         .order_by()
                     ):
                         archiveresults_by_snapshot.setdefault(str(icon.snapshot_id), []).append(icon)

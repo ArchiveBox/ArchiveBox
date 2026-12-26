@@ -95,17 +95,19 @@ def public_replay_snapshot(capture):
     )
     assert snapshot.permissions == "public"
     shutil.copytree(capture.output_dir, snapshot.output_dir, symlinks=True, dirs_exist_ok=True)
-    for output in capture.archiveresult_set.values(
+    from django.db.models import F
+
+    for output in capture.archiveresult_set.with_files().values(
         "plugin",
         "hook_name",
         "output_str",
         "output_json",
-        "output_files",
         "output_size",
         "output_mimetypes",
         "status",
         "start_ts",
         "end_ts",
+        output_files=F("_file_map"),
     ):
         ArchiveResult.objects.create(snapshot=snapshot, **output)
     snapshot.refresh_from_db()

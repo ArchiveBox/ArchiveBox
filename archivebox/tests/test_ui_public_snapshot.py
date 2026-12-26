@@ -621,7 +621,7 @@ class TestPublicIndex:
         ]
         assert row_lookups == [], "Public rows must reuse the page's snapshot, crawl, and owner metadata"
         assert len(result_queries) == 1
-        assert "output_files" in result_queries[0]
+        assert "storage_archiveresultfile" in result_queries[0]
         assert "output_str" in result_queries[0]
         assert response.status_code == 200
         screenshot_result = ArchiveResult.objects.get(snapshot=snapshot, plugin="screenshot")

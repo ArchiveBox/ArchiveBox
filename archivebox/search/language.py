@@ -3,8 +3,8 @@
 from typing import Any, cast
 import json
 import logging
-import re
 import sys
+import re
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache, reduce
@@ -672,18 +672,26 @@ def article_results():
     # Article providers save the reader document and its plain text. A styled
     # HTML shell, embedded images or metadata can be large even for a login
     # prompt. Require 500 bytes of extracted text on the same successful row.
-    return ArchiveResult.objects.filter(
-        plugin__in=providers,
-        status=ArchiveResult.StatusChoices.SUCCEEDED,
-        # JSON strings and SQLite's JSON null sort above numbers. Limit both
-        # bounds to file sizes so unknown sizes cannot count as article text.
+    results = ArchiveResult.objects.filter(plugin__in=providers, status=ArchiveResult.StatusChoices.SUCCEEDED)
+    from archivebox.storage.models import ArchiveResultFile
+
+    # Correlate both probes to this provider. An IN subquery over all
+    # results can scan the entire archive for a single page of cards.
+    links = ArchiveResultFile.objects.filter(archiveresult_id=OuterRef("pk"))
+    linked = (
+        Q(legacy_output_files={})
+        & Exists(links.filter(path="content.html", file__size__gt=0))
+        & Exists(links.filter(path="content.txt", file__size__gte=500))
+    )
+    legacy = ~Q(legacy_output_files={}) & Q(
         **{
-            "output_files__content.html__size__gt": 0,
-            "output_files__content.html__size__lte": sys.maxsize,
-            "output_files__content.txt__size__gte": 500,
-            "output_files__content.txt__size__lte": sys.maxsize,
+            "legacy_output_files__content.html__size__gt": 0,
+            "legacy_output_files__content.html__size__lte": sys.maxsize,
+            "legacy_output_files__content.txt__size__gte": 500,
+            "legacy_output_files__content.txt__size__lte": sys.maxsize,
         },
     )
+    return results.filter(linked | legacy)
 
 
 COLLECTION_FILETYPES = {"music", "podcast", "paper"}
@@ -740,25 +748,37 @@ class MatchingOutputFiles(Func):
         self.filetype = filetype
         self.exists = exists
         expressions = [audio_source()] if filetype in ("music", "podcast") else []
-        super().__init__("output_files", *expressions, output_field=BooleanField() if exists else JSONField())
+        super().__init__("pk", "legacy_output_files", *expressions, output_field=BooleanField() if exists else JSONField())
 
-    def as_sql(self, compiler, connection, function=None, template=None, arg_joiner=None, **extra_context) -> tuple[str, tuple[Any, ...]]:
-        column, params = compiler.compile(self.source_expressions[0])
-        # A response manifest can have thousands of paths. Stop at the first
-        # match for search and transfer just the requested files for rendering.
-        if connection.vendor == "postgresql":
-            entries = f"jsonb_each(CASE WHEN jsonb_typeof({column}) = 'object' THEN {column} ELSE '{{}}'::jsonb END)"
-            params = (*params, *params)
+    def as_sql(self, compiler, connection, function=None, template=None, arg_joiner=None, **extra_context):
+        result, _ = compiler.compile(self.source_expressions[0])
+        legacy, _ = compiler.compile(self.source_expressions[1])
+        # Compile the same media predicate on both representations. CASE only
+        # expands JSON for reports that still need to be converted.
+        current, values = self._query(compiler, connection, result, None)
+        old, params = self._query(compiler, connection, result, legacy)
+        return f"CASE WHEN {legacy} = '{{}}' THEN {current} ELSE {old} END", (*values, *params)
+
+    def _query(self, compiler, connection, result, legacy):
+        from archivebox.storage.models import FileMap
+
+        params = ()
+        if legacy is None:
+            entries = "storage_archiveresultfile link JOIN storage_file stored ON stored.id = link.file_id"
+            scope = f"link.archiveresult_id = {result}"
+            path, size, mime = "link.path", "stored.size", "stored.mimetype"
+            aggregate = FileMap.aggregate(connection)
+        elif connection.vendor == "postgresql":
+            entries = f"jsonb_each(CASE WHEN jsonb_typeof({legacy}) = 'object' THEN {legacy} ELSE '{{}}'::jsonb END) f"
+            scope = "jsonb_typeof(f.value) = 'object'"
+            path, size, mime = "f.key", "f.value ->> 'size'", "f.value ->> 'mimetype'"
             aggregate = "jsonb_object_agg(f.key, f.value)"
-            valid = "jsonb_typeof(f.value) = 'object'"
-            size, mime = "f.value ->> 'size'", "f.value ->> 'mimetype'"
-            match = "f.key ~* %s"
         else:
-            entries = f"json_each({column})"
+            entries = f"json_each({legacy}) f"
+            scope = "typeof(f.key) = 'text' AND f.type = 'object'"
+            path, size, mime = "f.key", "json_extract(f.value, '$.size')", "json_extract(f.value, '$.mimetype')"
             aggregate = "json_group_object(f.key, json(f.value))"
-            valid = "typeof(f.key) = 'text' AND f.type = 'object'"
-            size, mime = "json_extract(f.value, '$.size')", "json_extract(f.value, '$.mimetype')"
-            match = "f.key REGEXP %s"
+        match = f"{path} ~* %s" if connection.vendor == "postgresql" else f"{path} REGEXP %s"
         # MIME types cover extensionless responses. Older captures may have
         # only filenames. Keep absent sizes distinct from known empty files.
         kind = {"music": "audio", "podcast": "audio", "paper": "pdf"}.get(self.filetype, self.filetype)
@@ -767,68 +787,100 @@ class MatchingOutputFiles(Func):
         if connection.vendor == "postgresql":
             # Paths in response manifests can be very long. Only compare the
             # final extension, without running a regex over the whole path.
-            suffix = "(strpos(f.key, '.') > 0 AND lower(split_part(f.key, '.', -1)) = ANY(%s))"
-            params = (*params, mime_pattern, sorted(ext[1:] for ext in extensions))
+            suffix = f"(strpos({path}, '.') > 0 AND lower(split_part({path}, '.', -1)) = ANY(%s))"
+            extensions_param: Any = sorted(ext[1:] for ext in extensions)
+            params = (*params, mime_pattern, extensions_param)
         else:
             suffix = match
             pattern = "|".join(map(re.escape, sorted(extensions)))
             params = (*params, mime_pattern, rf"(?i)(?:{pattern})\Z")
-        conditions = [f"COALESCE(CAST({size} AS TEXT), '1') <> '0'", f"(lower({mime}) LIKE %s OR {suffix})"]
+        nonempty = f"COALESCE(CAST({size} AS TEXT), '1') <> '0'" if legacy else f"({size} IS NULL OR {size} > 0)"
+        conditions = [scope, nonempty, f"(lower({mime}) LIKE %s OR {suffix})"]
         if self.filetype in COLLECTION_FILETYPES:
             conditions.append(f"COALESCE(lower({mime}), '') NOT LIKE 'text/%%'")
         if self.filetype in ("music", "podcast"):
             # A single playlist can contain both songs and episodes. Apply
             # the same classification per entry in search and rendering.
-            source, source_params = compiler.compile(self.source_expressions[1])
+            source, source_params = compiler.compile(self.source_expressions[2])
             conditions.append(f"(CASE {source} WHEN 'podcast' THEN TRUE WHEN 'music' THEN FALSE ELSE {match} END) = %s")
             params += (*source_params, "(?i)" + PODCAST_TITLE, self.filetype == "podcast")
             if self.filetype == "music":
                 # Test the audio bytes alone. The snapshot can include a large video.
-                if connection.vendor == "postgresql":
-                    conditions.append(f"CASE WHEN ({size}) ~ '^[0-9]+$' THEN ({size})::numeric > %s ELSE FALSE END")
-                else:
-                    conditions.append(f"CAST({size} AS INTEGER) > %s")
+                if legacy:
+                    # Historical manifests can contain unknown or invalid sizes.
+                    size = (
+                        f"CASE WHEN {size} ~ '^[0-9]{{1,18}}$' THEN ({size})::bigint END"
+                        if connection.vendor == "postgresql"
+                        else f"CAST({size} AS INTEGER)"
+                    )
+                conditions.append(f"{size} > %s")
                 params += (150_000,)
-        predicate = f"CASE WHEN {valid} THEN {' AND '.join(conditions)} ELSE FALSE END"
         select = "1" if self.exists else aggregate
-        sql = f"(SELECT {select} FROM {entries} AS f WHERE {predicate})"
+        sql = f"""(SELECT {select} FROM {entries} WHERE {" AND ".join(conditions)})"""
         return ("EXISTS " + sql if self.exists else sql), params
 
 
 class OutputPathExists(Func):
-    """Apply a text predicate to recorded paths, which are JSON keys, never metadata values."""
+    """Read only names for this result, stopping at the first match."""
 
-    # Enumerating JSON keys has the same scheduling cost as enumerating values.
+    def __init__(self, result, predicate):
+        super().__init__(result, predicate, "legacy_output_files", output_field=BooleanField())
+
     sql_cost = (1, 0, 0)
 
-    def __init__(self, field, predicate, *, needles=(), match_case=False):
-        self.needles = needles
-        self.match_case = match_case
-        super().__init__(field, predicate, output_field=BooleanField())
-
     def as_sql(self, compiler, connection, function=None, template=None, arg_joiner=None, **extra_context):
-        column, params = compiler.compile(self.source_expressions[0])
+        result, params = compiler.compile(self.source_expressions[0])
         predicate, values = compiler.compile(self.source_expressions[1])
+        legacy, _ = compiler.compile(self.source_expressions[2])
         if connection.vendor == "postgresql":
-            keys = f"jsonb_object_keys(CASE WHEN jsonb_typeof({column}) = 'object' THEN {column} ELSE '{{}}'::jsonb END) AS j(key)"
-            params = (*params, *params)
+            keys = f"jsonb_object_keys(CASE WHEN jsonb_typeof({legacy}) = 'object' THEN {legacy} ELSE '{{}}'::jsonb END)"
+            entries = f"{keys} AS j(path)"
         else:
-            keys = f"json_each({column}) AS j"
-            predicate = f"typeof(j.key) = 'text' AND ({predicate})"
-            if guard := json_substring_guard(column, params, self.needles, match_case=self.match_case, keys_only=True):
-                return f"(CASE WHEN {guard[0]} THEN EXISTS (SELECT 1 FROM {keys} WHERE {predicate}) ELSE 0 END)", (
-                    *guard[1],
-                    *params,
-                    *values,
-                )
-        return f"EXISTS (SELECT 1 FROM {keys} WHERE {predicate})", (*params, *values)
+            entries = f"(SELECT key AS path FROM json_each({legacy})) AS j"
+        return (
+            f"CASE WHEN {legacy} = '{{}}' THEN EXISTS (SELECT 1 FROM storage_archiveresultfile j "
+            f"WHERE j.archiveresult_id = {result} AND ({predicate})) "
+            f"ELSE EXISTS (SELECT 1 FROM {entries} WHERE {predicate}) END",
+            (*params, *values, *values),
+        )
+
+
+def reported_file_predicate(lookup, value, db):
+    if lookup == "has_key":
+        return OutputPathExists("pk", Exact(RawSQL("j.path", (), output_field=TextField()), Value(value)))
+    if lookup == "exact" and connections[db].vendor == "sqlite":
+        # json_group_object emits compact JSON. SQLite compares its text
+        # directly, including whitespace, so compact the operand as well.
+        value = Func(Value(value, output_field=JSONField()), function="json", output_field=JSONField())
+    return Q(**{f"_file_map__{lookup}": value})
+
+
+class PathContainsPairs(Func):
+    def __init__(self, *expressions):
+        super().__init__(*expressions, output_field=BooleanField())
+
+    function = "archivebox_path_contains_pairs"
+
+    def as_postgresql(self, compiler, connection, **extra_context):
+        field, params = compiler.compile(self.source_expressions[0])
+        mask = self.source_expressions[1]
+        assert isinstance(mask, Value)
+        bits = int.from_bytes(mask.value, "little")
+        # PostgreSQL numbers bytea bits from the least significant bit.
+        # Bound expression size for long pasted queries. Testing fewer pairs
+        # only admits additional candidates to the exact substring check.
+        positions = [i for i in range(bits.bit_length()) if bits & (1 << i)][:8]
+        return "(" + " AND ".join(f"get_bit({field}, {i}) = 1" for i in positions) + ")", params * len(positions)
 
 
 def recorded_path_contains(value):
-    key = RawSQL("j.key", (), output_field=TextField())
-    results = ArchiveResult.objects.filter(snapshot_id=OuterRef("pk")).filter(
-        OutputPathExists("output_files", substring(key, value), needles=(value,), match_case=has_uppercase(value)),
-    )
+    key = RawSQL("j.path", (), output_field=TextField())
+    results = ArchiveResult.objects.filter(snapshot_id=OuterRef("pk"))
+    if value.isascii() and (mask := ArchiveResult.path_pairs(value)):
+        results = results.filter(
+            Q(output_path_filter__isnull=True) | PathContainsPairs("output_path_filter", Value(mask.to_bytes(85, "little"))),
+        )
+    results = results.filter(OutputPathExists("pk", substring(key, value)))
     return Q(Exists(results))
 
 
@@ -882,11 +934,9 @@ def filetype_predicate(filetype, db):
     results = article_results() if filetype == "article" else filter_output_plugins(ArchiveResult.objects.all(), filetype)
     if filetype != "article":
         results = results.filter(MatchingOutputFiles(filetype, exists=True))
-    # Most results are empty. Avoid running a set-returning function for
-    # each one, even when a snapshot has dozens of attempted plugins.
     postgres = connections[db].vendor == "postgresql"
     if postgres:
-        results = results.order_by().exclude(output_files={})
+        results = results.order_by()
     point = result_exists(results.filter(snapshot_id=OuterRef("pk")), db)
     if not postgres or filetype not in ("music", "podcast"):
         return point
@@ -1017,7 +1067,7 @@ def sql_leaf(term, db, *, rules=None, stack=(), public=False):
             return grouped | Q(pk__in=[])
         pattern = rf"\.[^./]*(?:{'|'.join(map(re.escape, extensions))})[^./]*\Z"
         lookup = Regex if match_case else IRegex
-        path = RawSQL("j.key", (), output_field=TextField())
+        path = RawSQL("j.path", (), output_field=TextField())
         keys = Q(lookup(path, Value(pattern)))
         if connections[db].vendor == "sqlite" and all(part.isascii() for part in extensions):
             # SQLite runs LIKE natively but calls Python for REGEXP. Most paths
@@ -1027,7 +1077,7 @@ def sql_leaf(term, db, *, rules=None, stack=(), public=False):
             path_hint = reduce(or_, (Q(IContains(path, part)) for part in extensions))
             unicode_path = Q(GreaterThan(Length(Cast(path, BinaryField())), Length(path)))
             keys = (path_hint | unicode_path) & keys
-        return grouped | Q(Exists(results.filter(OutputPathExists("output_files", keys, needles=extensions, match_case=match_case))))
+        return grouped | Q(Exists(results.filter(OutputPathExists("pk", keys))))
     if f == "meta":
         fields = (
             "url",

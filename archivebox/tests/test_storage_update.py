@@ -433,8 +433,8 @@ def test_storage_requires_explicit_backend(initialized_archive):
 
 
 @pytest.mark.django_db
-def test_rerun_replaces_only_successful_declared_outputs(snapshot, bucket, tmp_path, browser_runtime):
-    from archivebox.tests.conftest import cli_env, run_archivebox_cmd
+def test_rerun_replaces_only_successful_declared_outputs(snapshot, bucket, initialized_archive, browser_runtime, httpserver):
+    from archivebox.tests.conftest import capture_replay_page
     from django.utils import timezone
     from archivebox.core.models import ArchiveResult
     from archivebox.storage.workers import prepare_rerun, upload
@@ -456,17 +456,13 @@ def test_rerun_replaces_only_successful_declared_outputs(snapshot, bucket, tmp_p
     prepare_rerun(snapshot)
     # Exercise a real capture between the hook timestamps. An immediate
     # in-process write can predate start_ts on a coarse filesystem clock.
-    capture = tmp_path / "capture"
-    capture.mkdir()
+    # Use the same all-plugin capture and provisioned dependencies as the
+    # replay tests. A public site can change its title or block the runner.
     result.start_ts = timezone.now()
-    run_archivebox_cmd(
-        ["oneshot", "--plugins=title", snapshot.url],
-        cwd=capture,
-        env=cli_env(ABXPKG_LIB_DIR=str(browser_runtime["lib_dir"]), CHROME_BINARY=str(browser_runtime["chrome_binary"])),
-        check=True,
-    )
-    title = (capture / "title/title.txt").read_text()
-    assert title.strip() == "Example Domain"
+    capture_replay_page(initialized_archive, httpserver, browser_runtime)
+    (title_path,) = (item for item in (initialized_archive / "archive/users").glob("*/snapshots/*/*/*/title/title.txt") if item != path)
+    title = title_path.read_text()
+    assert title.strip() == "Reading a tide table"
     path.write_text(title)
     result.end_ts = timezone.now()
     result.output_files = {"title.txt": {"size": path.stat().st_size}}
@@ -475,11 +471,14 @@ def test_rerun_replaces_only_successful_declared_outputs(snapshot, bucket, tmp_p
     with pytest.raises(FileExistsError):
         upload("snapshot", snapshot.pk)
     assert remote.read_text() == snapshot.url
+    assert File.objects.get(snapshot=snapshot, path=name).size == len(snapshot.url.encode())
+    assert File.objects.get(snapshot=snapshot, path=name).sha256 == hashlib.sha256(snapshot.url.encode()).hexdigest()
     result.status = "succeeded"
     result.save()
     upload("snapshot", snapshot.pk)
     assert remote.read_text() == path.read_text()
     assert File.objects.get(snapshot=snapshot, path=name).size == path.stat().st_size
+    assert File.objects.get(snapshot=snapshot, path=name).sha256 == hashlib.sha256(path.read_bytes()).hexdigest()
     path.write_text(title.upper())
     with pytest.raises(FileExistsError):
         upload("snapshot", snapshot.pk)
@@ -545,14 +544,13 @@ def test_storage_delete_queued_and_scoped(snapshot, bucket, settings, expired, a
         status="succeeded",
         output_files={"title/title.txt": {"root_relative": True, "size": path.stat().st_size}},
     )
-    reader.refresh_from_db()
-    assert reader.output_file_path("title/title.txt") == "title/title.txt"
+    original = result.file_links.get().file_id
+    assert reader.file_links.get().file_id == original
     result.delete()
     drain_deletions(storages["archive"])
-    reader.refresh_from_db()
-    assert reader.output_file_path("title/title.txt") == "title/title.txt"
-    assert (path.exists(), remote.exists(), retained.exists()) == (True, True, True)
     assert remote.read_bytes() == path.read_bytes()
+    assert reader.file_links.get().file_id == original
+    # A retry reuses the same physical path after the consumer is gone.
     reader.delete()
     result = ArchiveResult.objects.create(
         snapshot=snapshot,
@@ -560,6 +558,7 @@ def test_storage_delete_queued_and_scoped(snapshot, bucket, settings, expired, a
         status="succeeded",
         output_files={"title.txt": {"size": path.stat().st_size}},
     )
+    assert result.file_links.get().file_id == original
     result.delete()
     assert remote.exists()
     drain_deletions(storages["archive"])
@@ -1733,15 +1732,16 @@ def test_capture_and_reimport_files(initialized_archive, browser_runtime, httpse
 
     root = initialized_archive
 
-    # screenshot.json is absent from stdout. It must be visible to later hooks
-    # before the final scan, alongside the explicitly reported screenshot.
+    # screenshot.json is a side file, absent from the stdout result. A later
+    # hook must be able to find it before the final inventory starts.
     with ThreadPoolExecutor(max_workers=1) as pool:
         capture = pool.submit(capture_replay_page, root, httpserver, browser_runtime, depth=1, max_urls=2)
         with use_archivebox_db(root):
-            live = ArchiveResult.objects.filter(
+            live = File.all_objects.filter(
                 snapshot__url=httpserver.url_for("/"),
-                plugin="screenshot",
-                output_files__has_keys=["screenshot.json", "screenshot.png"],
+                path__endswith="/screenshot/screenshot.json",
+                result_links__archiveresult__plugin="screenshot",
+                result_links__archiveresult__file_links__path="screenshot.png",
                 snapshot__archiveresult__status="started",
             )
             observed = None
@@ -1753,7 +1753,7 @@ def test_capture_and_reimport_files(initialized_archive, browser_runtime, httpse
         url, env, _ = capture.result()
     with use_archivebox_db(root):
         snapshot = Snapshot.objects.get(url=url, status="sealed")
-        assert observed and ArchiveResult.objects.filter(pk=observed, snapshot=snapshot).exists()
+        assert observed and File.objects.filter(pk=observed, snapshot=snapshot).exists()
         # Discovery must work with the primary HTML alone. Follow the
         # article's link through normal URL admission and a second capture.
         child = Snapshot.objects.get(crawl=snapshot.crawl, depth=1, status="sealed")
@@ -1764,13 +1764,32 @@ def test_capture_and_reimport_files(initialized_archive, browser_runtime, httpse
         assert results.filter(plugin="screenshot", status="succeeded").exists()
         assert results.filter(plugin="chrome", status="succeeded").exists()
         directory = next((root / "archive/users").glob(f"*/snapshots/*/*/{snapshot.pk.hex}"))
-        if os.name == "posix":
-            # The worker can reuse the completed hook's digest for this upload.
-            hashes = dict(saved_hashes(directory, upload_results=results))
-            image = directory / "screenshot/screenshot.png"
-            size, cutoff, digest = hashes["screenshot/screenshot.png"]
-            assert (size, digest) == (image.stat().st_size, hashlib.sha256(image.read_bytes()).hexdigest())
-            assert image.stat().st_ctime_ns < cutoff
+        # Verify the reverse direction too. Checking only reported paths
+        # cannot detect a missing side file, a late write or a process log.
+        from archivebox.storage.backends import valid_name
+
+        for page in (snapshot, child):
+            (folder,) = (root / "archive/users").glob(f"*/snapshots/*/*/{page.pk.hex}")
+            disk = {
+                path.relative_to(root / "archive").as_posix(): path.stat().st_size
+                for path in folder.rglob("*")
+                if not path.is_symlink()
+                and path.is_file()
+                and valid_name(path.relative_to(folder).as_posix())
+                and not path.name.startswith(".archivebox-")
+            }
+            registered = File.objects.filter(snapshot=page).values_list("path", "size")
+            assert dict(registered) == disk
+            screenshot = folder / "screenshot/screenshot.png"
+            row = File.objects.get(snapshot=page, path__endswith="/screenshot/screenshot.png")
+            assert row.sha256 == hashlib.sha256(screenshot.read_bytes()).hexdigest()
+            if os.name == "posix":
+                # The upload pass can reuse the completed hook on both pages.
+                hashes = dict(saved_hashes(folder, upload_results=page.archiveresult_set.all()))
+                size, cutoff, digest = hashes["screenshot/screenshot.png"]
+                assert (size, digest) == (row.size, row.sha256)
+                assert screenshot.stat().st_ctime_ns < cutoff
+            assert len(registered) == len(disk)
         index = directory / "index.jsonl"
         records = [json.loads(line) for line in index.read_text().split("\n") if line]
         canonical = {str(r.pk) for r in results}
@@ -1819,6 +1838,14 @@ def test_capture_and_reimport_files(initialized_archive, browser_runtime, httpse
     first_pass = None
     for attempt in range(2):
         run_archivebox_cmd(["update", "--rescan", "--migrate-only"], cwd=restored, env=env, check=True)
+        with use_archivebox_db(restored):
+            # Explicit backfill could otherwise hide a failed registration
+            # or a second provisional File for the same imported path.
+            for page in (snapshot, child):
+                rows = File.all_objects.filter(snapshot_id=page.pk)
+                assert rows.count() == rows.values("path").distinct().count()
+                row = File.objects.get(snapshot_id=page.pk, path__endswith="/screenshot/screenshot.png")
+                assert row.sha256 == hashlib.sha256((restored / "archive" / row.path.name).read_bytes()).hexdigest()
         run_archivebox_cmd(["update", "--storage", "backfill"], cwd=restored, env=env, check=True)
         with use_archivebox_db(restored):
             results = ArchiveResult.objects.filter(snapshot_id=snapshot.pk)

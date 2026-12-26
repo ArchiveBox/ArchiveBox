@@ -3,28 +3,18 @@ from __future__ import annotations
 from typing import cast
 import atexit
 import json
+from json import decoder
 import os
 import sqlite3
 import threading
 import time
 from collections.abc import Mapping, Sequence
-from json import decoder
 import re
 
 from django.db.backends.base.schema import BaseDatabaseSchemaEditor
 from django.db.backends.sqlite3.schema import DatabaseSchemaEditor as DjangoSQLiteSchemaEditor
 from django.db.backends.sqlite3.base import DatabaseWrapper as DjangoSQLiteDatabaseWrapper
 from django.db.backends.sqlite3.base import SQLiteCursorWrapper as DjangoSQLiteCursorWrapper
-
-
-def _search_regex(text, pattern, ignore_case):
-    # SQLite progress handlers cannot interrupt Python's re.search inside
-    # a single SQL function. Bound each match, including in immediate rules.
-    import regex
-
-    if text is None:
-        return None
-    return regex.search(pattern, text, regex.I if ignore_case else 0, timeout=0.1) is not None
 
 
 def _has_saved_output(manifest):
@@ -63,18 +53,19 @@ def _has_saved_output(manifest):
         _value, index = decode(manifest, index)
 
 
-def _saved_output_prefix(connection, rowid):
-    # A responses manifest can occupy thousands of overflow pages. Read one
-    # bounded prefix in the same SQLite read transaction as the outer query.
-    # The JSON constraint guarantees a complete document, so a decisive first
-    # key is sufficient even when its metadata extends beyond this prefix.
-    try:
-        with connection.blobopen("core_archiveresult", "output_files", rowid, readonly=True) as source:
-            return _has_saved_output(source.read(1024).decode("utf-8"))
-    except (IndexError, ValueError, sqlite3.Error):
-        # A split key, UTF-8 character or long excluded entry is inconclusive.
-        # NULL asks SQLite to evaluate the full predicate for that row.
+def _path_contains_pairs(stored, required):
+    mask = int.from_bytes(required, "little")
+    return int.from_bytes(stored, "little") & mask == mask
+
+
+def _search_regex(text, pattern, ignore_case):
+    # SQLite progress handlers cannot interrupt Python's re.search inside
+    # a single SQL function. Bound each match, including in immediate rules.
+    import regex
+
+    if text is None:
         return None
+    return regex.search(pattern, text, regex.I if ignore_case else 0, timeout=0.1) is not None
 
 
 def _sqlite_lock_retry_timeout() -> float:
@@ -320,9 +311,9 @@ class DatabaseWrapper(DjangoSQLiteDatabaseWrapper):
         conn.create_function("archivebox_domain_authority", 1, domain_authority_from_key, deterministic=True)
         conn.create_function("archivebox_domain_label", 1, domain_label_from_key, deterministic=True)
         conn.create_function("archivebox_reversed_domain", 1, domain_key_from_url, deterministic=True)
-        conn.create_function("archivebox_search_regex", 3, _search_regex, deterministic=True)
         conn.create_function("archivebox_has_saved_output", 1, _has_saved_output, deterministic=True)
-        conn.create_function("archivebox_saved_output_prefix", 1, lambda rowid: _saved_output_prefix(conn, rowid))
+        conn.create_function("archivebox_path_contains_pairs", 2, _path_contains_pairs, deterministic=True)
+        conn.create_function("archivebox_search_regex", 3, _search_regex, deterministic=True)
         if self._idle_pool_key is not None:
             self._connection_file_identity = _database_file_identity(conn_params["database"])
         return conn

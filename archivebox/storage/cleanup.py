@@ -168,28 +168,32 @@ def delete_snapshot_files(snapshot, using):
 
     # Global Django delete receivers cause the collector to instantiate and
     # signal every File in a single transaction. Limit each collector instead.
-    rows = File.objects.using(using).filter(snapshot=snapshot)
-    removed = 0
+    rows = File.all_objects.using(using).filter(snapshot=snapshot)
+    from collections import Counter
+
+    removed = Counter()
     while ids := list(rows.values_list("pk", flat=True)[:500]):
         with sqlite_immediate_transaction_mode(using):
-            count, _ = rows.filter(pk__in=ids).delete()
-        removed += count
+            _, counts = rows.filter(pk__in=ids).delete()
+        removed.update(counts)
     return removed
 
 
 def plugin_in_use(snapshot, plugin, using):
+    # A later result can reference an earlier plugin's files by root-relative
+    # path. A directory cleanup would remove those surviving outputs too.
+    from archivebox.config.constants import CONSTANTS
+
+    if snapshot.archiveresult_set.using(using).filter(plugin=plugin).exists():
+        return True
     from .inventory import manifest_files
 
-    results = snapshot.archiveresult_set.using(using)
-    if results.filter(plugin=plugin).exists():
+    legacy = snapshot.archiveresult_set.using(using).exclude(legacy_output_files={}).values_list("pk", "plugin", "legacy_output_files")
+    if any(name.startswith(plugin + "/") for name in manifest_files(legacy)):
         return True
-    # Other plugins can refer to this directory by a root-relative path.
-    # Only decode candidate reports for this snapshot, even before backfill.
-    references = results.filter(output_files__icontains="root_relative").values_list("pk", "plugin", "output_files")
-    for report in references.iterator(chunk_size=16):
-        if any(name.startswith(plugin + "/") for name in manifest_files([report])):
-            return True
-    return False
+    root = snapshot.get_storage_path_for_version(snapshot._fs_current_version())
+    prefix = (root / plugin).relative_to(CONSTANTS.ARCHIVE_DIR).as_posix() + "/"
+    return File.all_objects.using(using).filter(snapshot=snapshot, path__startswith=prefix, result_links__isnull=False).exists()
 
 
 def queue_deletion(sender, instance, using, origin, **kwargs):
@@ -217,7 +221,7 @@ def queue_deletion(sender, instance, using, origin, **kwargs):
 
 def queue_remote_deletion(capture, using, *, result=None, machine=None):
     from archivebox.config.constants import CONSTANTS
-    from archivebox.core.models import ArchiveResult, Snapshot
+    from archivebox.core.models import Snapshot
     from archivebox.machine.models import Machine, Process
 
     plugin = result.plugin if result else ""
@@ -259,22 +263,32 @@ def queue_remote_deletion(capture, using, *, result=None, machine=None):
         return
     from .inventory import manifest_files
 
-    rows = File.objects.using(using).filter(snapshot=capture)
-    entries = {key: pk for pk, key in rows.values_list("pk", "path") if key.startswith(prefixes) and valid_name(key)}
-    # A deletion can precede or interrupt the explicit backfill. Recover
-    # declared keys from SQL only, without scanning or deleting unknown files.
-    results = (
-        [(result.pk, plugin, result.output_files)]
+    # A post-delete signal still has the old manifest on the deleted instance.
+    # Do not lose keys when a snapshot is removed before its backfill.
+    legacy = (
+        [(result.pk, plugin, result.legacy_output_files)]
         if result is not None
-        else ArchiveResult.objects.using(using).filter(snapshot=capture).values_list("pk", "plugin", "output_files")
+        else capture.archiveresult_set.using(using).exclude(legacy_output_files={}).values_list("pk", "plugin", "legacy_output_files")
     )
-    for name in manifest_files(results):
-        if plugin and not name.startswith(plugin + "/"):
+    # Even unverified reports have File rows. Historical prefixes can
+    # differ, so include each possible spelling until migration completes.
+    rows = File.all_objects.using(using).filter(snapshot=capture)
+    entries = {}
+    for pk, key, registered in rows.values_list("pk", "path", "is_registered"):
+        if not key.startswith(prefixes) or not valid_name(key):
             continue
-        for root in roots:
-            key = (root / name).relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
-            if valid_name(key):
-                entries.setdefault(key, None)
+        entries[key] = pk
+        if registered:
+            continue
+        suffix = next(key[len(prefix) :] for prefix in prefixes if key.startswith(prefix))
+        for prefix in prefixes:
+            entries.setdefault(prefix + suffix, None)
+    for name in manifest_files(legacy):
+        if not plugin or name.startswith(plugin + "/"):
+            for root in roots:
+                key = (root / name).relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
+                if valid_name(key):
+                    entries.setdefault(key, None)
     enqueue(batched(entries, 500))
     if plugin:
         for batch in batched((pk for pk in entries.values() if pk is not None), 500):

@@ -3,12 +3,13 @@ import hashlib
 import os
 import re
 from collections import ChainMap, defaultdict
-from itertools import batched
+from itertools import batched, groupby
 from pathlib import Path
+from uuid import uuid5
 
-from abx_dl.output_files import guess_mimetype
+from abx_dl.output_files import OutputManifest, guess_mimetype
 from django.conf import settings
-from django.db import connections, models, transaction
+from django.db import IntegrityError, models, transaction
 from django.db.models import F
 from django.utils import timezone
 from django.utils.encoding import repercent_broken_unicode
@@ -16,7 +17,7 @@ from django.utils.encoding import repercent_broken_unicode
 from archivebox.config.constants import CONSTANTS
 from archivebox.core.models import ArchiveResult, Snapshot
 from archivebox.misc.db import sqlite_immediate_transaction_mode
-from archivebox.uuid_compat import uuid7
+from archivebox.uuid_compat import compact_uuid
 
 from .backends import valid_name
 
@@ -68,10 +69,23 @@ async def discover_hook_files(snapshot_id, event, known, directories):
         return
 
     def append():
+        from .models import File
+
+        using = ArchiveResult.objects.db
         # A sibling can report a name during the directory read. Recheck
         # claims without holding the writer while inspecting other results.
         result = (
-            ArchiveResult.objects.only("snapshot_id", "modified_at", "output_size", "output_files")
+            ArchiveResult.objects.select_related("snapshot__crawl__created_by")
+            .only(
+                "plugin",
+                "process_id",
+                "modified_at",
+                "output_size",
+                "snapshot__url",
+                "snapshot__bookmarked_at",
+                "snapshot__created_at",
+                "snapshot__crawl__created_by__username",
+            )
             .filter(
                 snapshot_id=snapshot_id,
                 plugin=event.plugin_name,
@@ -83,16 +97,27 @@ async def discover_hook_files(snapshot_id, event, known, directories):
         )
         if result is None:
             return None
-        outputs = [output for name, output in discovered.items() if name not in known]
-        if not outputs:
+        prefix = result.snapshot.get_storage_path_for_version(Snapshot._fs_current_version()).relative_to(CONSTANTS.ARCHIVE_DIR)
+        paths = {storage_name(f"{prefix}/{name}"): output for name, output in discovered.items() if name not in known}
+        claimed = File.all_objects.filter(snapshot_id=snapshot_id, path__in=paths, result_links__isnull=False).values_list(
+            "path",
+            flat=True,
+        )
+        for path in claimed:
+            paths.pop(path, None)
+        if not paths:
             return []
-        # Another hook can share this directory. Preserve the explicit paths
-        # and use the result timestamp to avoid overwriting a newer report.
-        files = result.output_files if isinstance(result.output_files, dict) else result.output_file_map()
-        for output in outputs:
-            files.setdefault(storage_name(output.path), output.model_dump(exclude={"path"}))
-        size, mimes = output_summary(files)
-        if not result.safe_update({"output_files": files, "output_size": size, "output_mimetypes": mimes}, refresh=False):
+        outputs = list(paths.values())
+        # Append only the difference. Even a single extra attachment used
+        # to deserialize and rewrite every response in the same result.
+        result.output_files = OutputManifest.from_files(outputs).as_mapping()
+        record_files([result], using, append=True)
+        size, mimes = output_summary(file_totals(result.file_links).order_by())
+        # A later report wins. The seal reconciles the persisted links
+        # after the final writer exits, without blocking that writer here.
+        # During capture a side file may introduce a new pair. Invalidate
+        # the prefilter here and build it once from the complete seal.
+        if not result.safe_update({"output_size": size, "output_mimetypes": mimes, "output_path_filter": None}, refresh=False):
             return None
         return outputs
 
@@ -111,7 +136,9 @@ def finalize_output_files(snapshot, root, *, shared_file=None, cancelled=False):
     # no hook reported, once, to its most recent producer. Never promote a
     # skipped result merely because another hook in that directory succeeded.
     results = list(
-        snapshot.archiveresult_set.only("process_id", "plugin", "status", "output_files", "output_size", "modified_at").order_by(
+        snapshot.archiveresult_set.with_files()
+        .only("process_id", "plugin", "snapshot_id", "status", "output_size", "output_mimetypes", "output_path_filter", "modified_at")
+        .order_by(
             F("end_ts").desc(nulls_last=True),
             "-pk",
         ),
@@ -164,21 +191,24 @@ def finalize_output_files(snapshot, root, *, shared_file=None, cancelled=False):
     return results, file_sizes
 
 
-def output_summary(files):
+def file_totals(links, *fields):
+    # Older reports omit MIME. Group the other rows by MIME alone so that
+    # computing totals never needs to fetch every response path.
+    missing = models.Case(models.When(file__mimetype__isnull=True, then="path"))
+    return links.values_list(*fields, "file__mimetype", missing).annotate(size=models.Sum("file__size"))
+
+
+def output_summary(sizes):
     """Match OutputManifest's MIME order without recreating all the OutputFiles."""
     by_mime = defaultdict(int)
     total = 0
-    for path, info in files.items():
-        if not isinstance(info, dict):
-            info = {}
-        size = ArchiveResult._coerce_output_file_size(info.get("size"))
-        mime = info.get("mimetype")
+    for mime, path, size in sizes:
         # OutputManifest infers an omitted MIME but keeps an explicit blank.
         if mime is None:
             mime = guess_mimetype(path)
-        total += size
+        total += size or 0
         if mime:
-            by_mime[mime] += size
+            by_mime[mime] += size or 0
     return total, ",".join(sorted(by_mime, key=lambda mime: (-by_mime[mime], mime)))
 
 
@@ -240,24 +270,44 @@ def reconcile_result_files(results, *, root=None, observed=None, complete=False,
             if mime and mime != info.get("mimetype"):
                 info["mimetype"] = mime
                 dirty = True
-        if dirty or removed:
-            for key in removed:
-                del files[key]
-            size, mimes = output_summary(files)
+        # A sibling's later report can already have corrected the shared
+        # File, while the earlier result still has its original byte count.
+        for key in removed:
+            del files[key]
+        if not files and not removed:
+            continue
+        size, mimes = output_summary(
+            (info.get("mimetype"), name, ArchiveResult._coerce_output_file_size(info.get("size")))
+            for name, info in files.items()
+            if isinstance(info, dict)
+        )
+        path_filter = ArchiveResult.path_filter(files)
+        if dirty or removed or (size, mimes, path_filter) != (result.output_size, result.output_mimetypes, result.output_path_filter):
             # A new capture can supersede a slow filesystem walk. Never
             # replace its metadata or apply a size delta per shared reference.
-            if (
-                not ArchiveResult.objects.using(result._state.db)
+            using = result._state.db
+            updated = (
+                ArchiveResult.objects.using(using)
                 .filter(pk=result.pk, modified_at=result.modified_at)
                 .update(
-                    output_files=files,
                     output_size=size,
                     output_mimetypes=mimes,
+                    output_path_filter=path_filter,
                     modified_at=timezone.now(),
                 )
-            ):
+            )
+            if not updated:
                 raise OSError(f"ArchiveResult {result.pk} changed during file reconciliation")
-            result.output_size = size
+            if dirty or removed:
+                # On remote storage the worker owns changes to published
+                # bytes. The local seal can still describe the new bytes
+                # in JSONL, but must preserve the prior PUT's receipt.
+                record_files([result], using, verified="archive_remote" not in settings.STORAGES)
+                # A seal may finish before explicit backfill. Switch only
+                # after publishing the whole corrected report.
+                ArchiveResult.objects.using(using).filter(pk=result.pk).exclude(legacy_output_files={}).update(legacy_output_files={})
+                result._file_map = files
+            result.output_size, result.output_mimetypes, result.output_path_filter = size, mimes, path_filter
             changed = True
     return changed
 
@@ -345,7 +395,7 @@ def backfill_file_processes(rows, missing):
             rows.filter(process_id__isnull=True, path__in=batch).update(process_id=process_id)
 
 
-def file_record(snapshot_id, path, relative, size, owners, processes):
+def file_record(snapshot_id, path, relative, size, owners, processes, *, sha256=None):
     owner, info = owners.get(relative, (None, {}))
     return {
         "snapshot_id": snapshot_id,
@@ -354,6 +404,7 @@ def file_record(snapshot_id, path, relative, size, owners, processes):
         "path": path,
         "size": size,
         "mimetype": output_mimetype(relative, info),
+        "sha256": sha256,
     }
 
 
@@ -465,19 +516,30 @@ def snapshot_files(snapshot, results, *, registered=(), missing_indexes=None, ow
         yield {"path": key, "snapshot_id": snapshot.pk, "archiveresult_id": None, "size": size, "mimetype": guess_mimetype(index)}
     if not root.is_dir():
         return
-    # Publication has already validated every directory entry. Only
-    # explicit backfill and import need to enumerate an existing archive.
+    hashes = dict(saved_hashes(root))
     if file_sizes is None:
-        entries = ((name, stat.st_size) for name, stat in local_outputs(root, base))
+        entries = ((name, stat.st_size, stat.st_mtime_ns) for name, stat in local_outputs(root, base))
     else:
-        entries = ((path.relative_to(base).as_posix(), length) for path, length in file_sizes.items())
-    for name, length in entries:
+        entries = ((path.relative_to(base).as_posix(), length, None) for path, length in file_sizes.items())
+    for name, length, mtime in entries:
         if name == key:
             continue
-        # Look up the producing result by the same name used in its manifest.
+        relative = name[len(prefix) + 1 :]
+        digest = None
+        saved = hashes.get(relative)
+        if saved and saved[0] == length:
+            # A later hook can replace even a same-size file after hashing.
+            # Only stat reported paths when the final scan gave us just sizes.
+            if mtime is None:
+                try:
+                    mtime = (base / name).lstat().st_mtime_ns
+                except FileNotFoundError:
+                    continue
+            if mtime <= saved[1]:
+                digest = saved[2]
         name = storage_name(name)
         relative = name[len(prefix) + 1 :]
-        fields = file_record(snapshot.pk, name, relative, length, files, processes or {})
+        fields = file_record(snapshot.pk, name, relative, length, files, processes or {}, sha256=digest)
         if observed is not None and fields["archiveresult_id"] is not None:
             observed[relative] = (length, fields["mimetype"])
         yield fields
@@ -508,7 +570,7 @@ def register_snapshots(
     """Register a page and return the snapshot IDs already in the catalog."""
     ids = [snapshot.pk for snapshot in snapshots]
     results = defaultdict(list)
-    rows = result_model.objects.using(using).filter(snapshot_id__in=ids).order_by(F("end_ts").desc(nulls_last=True), "-pk")
+    rows = result_model.objects.using(using).with_files().filter(snapshot_id__in=ids).order_by(F("end_ts").desc(nulls_last=True), "-pk")
     catalog = file_model.objects.using(using).filter(snapshot_id__in=ids)
     existing = defaultdict(dict)
     if known is not None and (len(ids) != 1 or known):
@@ -521,20 +583,35 @@ def register_snapshots(
         # The upload worker already gets producer IDs from the result batch.
         # Don't select another UUID per remote object just to test for NULL.
         if owners is not None:
-            for name, size, mime in catalog.values_list("path", "size", "mimetype"):
-                yield name, (size, mime)
+            for name, size, mime, digest in catalog.values_list("path", "size", "mimetype", "sha256"):
+                yield name, (size, mime, digest)
             return
         if inventory is not None:
             # Only the final local capture inventory can supersede an old
             # producer. Imports and remote caches can be incomplete.
-            for name, size, mime, result, process in catalog.values_list("path", "size", "mimetype", "archiveresult_id", "process_id"):
+            for name, size, mime, digest, pk, result, process in catalog.values_list(
+                "path",
+                "size",
+                "mimetype",
+                "sha256",
+                "pk",
+                "archiveresult_id",
+                "process_id",
+            ):
                 previous_owners[name] = (result, process)
-                yield name, (size, mime)
+                yield name, (size, mime, digest, pk)
             return
-        for name, size, mime, missing_process in catalog.values_list("path", "size", "mimetype", models.Q(process_id__isnull=True)):
+        for name, size, mime, digest, pk, missing_process in catalog.values_list(
+            "path",
+            "size",
+            "mimetype",
+            "sha256",
+            "pk",
+            models.Q(process_id__isnull=True),
+        ):
             if missing_process:
                 unattributed.add(name)
-            yield name, (size, mime)
+            yield name, (size, mime, digest, pk)
 
     file_sizes = None
     if len(ids) == 1:
@@ -547,7 +624,9 @@ def register_snapshots(
             results[pk], file_sizes = inventory
         else:
             timing = ("start_ts", "end_ts", "status") if upload_hashes is not None else ()
-            results[pk] = list(rows.only("pk", "plugin", "output_files", "modified_at", "process_id", *timing))
+            results[pk] = list(
+                rows.only("pk", "plugin", "output_size", "output_mimetypes", "output_path_filter", "modified_at", "process_id", *timing),
+            )
         # Uploads need sizes and MIME types to update metadata after successful
         # PUTs. Reuse this projection when a preview or previous attempt already
         # registered the whole snapshot, including on repeated conflicts.
@@ -560,18 +639,28 @@ def register_snapshots(
             existing[pk] = paths
     else:
         # Stream backfill pages so the ORM does not cache a second copy.
-        for result in rows.only("snapshot_id", "plugin", "output_files", "modified_at", "process_id").iterator():
+        for result in rows.only(
+            "snapshot_id",
+            "plugin",
+            "output_size",
+            "output_mimetypes",
+            "output_path_filter",
+            "modified_at",
+            "process_id",
+        ).iterator():
             results[result.snapshot_id].append(result)
-        for snapshot_id, name, size, mime, missing_process in catalog.values_list(
+        for snapshot_id, name, size, mime, digest, pk, missing_process in catalog.values_list(
             "snapshot_id",
             "path",
             "size",
             "mimetype",
+            "sha256",
+            "pk",
             models.Q(process_id__isnull=True),
         ).iterator():
             if missing_process:
                 unattributed.add(name)
-            existing[snapshot_id][name] = (size, mime)
+            existing[snapshot_id][name] = (size, mime, digest, pk)
 
     # The upload worker needs the state before publishing rows, including
     # registrations by a different machine. Reuse this batch lookup.
@@ -589,10 +678,20 @@ def register_snapshots(
                     verified = {storage_name(name) for name, _ in local_outputs(root, CONSTANTS.ARCHIVE_DIR)} if root.is_dir() else set()
                     move_file_rows(snapshot, verified)
                     paths = {
-                        name: (size, mime)
-                        for name, size, mime in catalog.filter(snapshot_id=snapshot.pk).values_list("path", "size", "mimetype")
+                        name: (size, mime, digest, pk)
+                        for name, size, mime, digest, pk in catalog.filter(snapshot_id=snapshot.pk).values_list(
+                            "path",
+                            "size",
+                            "mimetype",
+                            "sha256",
+                            "pk",
+                        )
                     }
             reports = results.pop(snapshot.pk, ())
+            # The page already has the owner/date needed for storage paths.
+            # Reuse it on repairs instead of fetching the crawl per result.
+            for report in reports:
+                report.snapshot = snapshot
             if upload_hashes is not None:
                 upload_hashes.update(saved_hashes(root, upload_results=reports))
             producers = file_processes(reports)
@@ -601,6 +700,7 @@ def register_snapshots(
             observed = {}
             missing_processes = defaultdict(list)
             replacements = defaultdict(list)
+            hash_updates = []
             for fields in snapshot_files(
                 snapshot,
                 ((r.pk, r.plugin, r.output_files) for r in reports),
@@ -621,7 +721,7 @@ def register_snapshots(
                     missing_processes[fields["process_id"]].append(fields["path"])
                 if previous is None:
                     yield fields
-                elif previous != (fields["size"], fields["mimetype"]):
+                elif previous[:2] != (fields["size"], fields["mimetype"]):
                     # A local cache may be incomplete. In that case only
                     # remote rescan or a successful PUT can prove a change.
                     if "archive_remote" in settings.STORAGES:
@@ -631,7 +731,14 @@ def register_snapshots(
                     catalog.filter(snapshot=snapshot, path=fields["path"], size=previous[0], mimetype=previous[1]).update(
                         size=fields["size"],
                         mimetype=fields["mimetype"],
+                        sha256=fields.get("sha256"),
                     )
+                elif "archive_remote" not in settings.STORAGES and previous[2] != fields.get("sha256"):
+                    hash_updates.append(file_model(pk=previous[3], sha256=fields.get("sha256")))
+            # Existing collections may be missing every digest. Keep the
+            # backfill bounded and avoid writing unchanged rows on retry.
+            for batch in batched(hash_updates, 500):
+                catalog.filter(snapshot=snapshot).bulk_update(batch, ["sha256"])
             if missing_processes:
                 backfill_file_processes(catalog.filter(snapshot=snapshot), missing_processes)
             # A rerun can write the same number of bytes from a new process.
@@ -656,12 +763,12 @@ def register_snapshots(
     # Keep archive I/O outside transactions, even on a cold remote mount.
     seen = set()
     for batch in batched(missing(), 1000):
-        # Later batches see our own inserts. Only the first locked observation
+        # Later batches see our own inserts. Only the first observation
         # of each snapshot can classify it as an existing remote prefix.
         registered.update(register_files(batch, file_model, using) - seen)
         seen.update(item["snapshot_id"] for item in batch)
     if seen and known is not None:
-        # The locked insert can find a concurrent backfill or a deleted owner.
+        # The insert can find a concurrent backfill or a deleted owner.
         # Only the database can say which rows actually survived that race.
         known.clear()
         known.update(read_catalog())
@@ -669,69 +776,96 @@ def register_snapshots(
 
 
 def register_files(batch, file_model, using):
-    """Serialize manifest and late-file inserts under the same snapshot lock."""
+    """Publish verified paths in bounded, independently committed batches."""
     if not batch:
         return set()
     ids = {item["snapshot_id"] for item in batch}
     manager = file_model.objects.using(using)
-    with sqlite_immediate_transaction_mode(using), transaction.atomic(using=using):
-        live = set(
-            Snapshot.objects.using(using)
-            .select_for_update()
-            .filter(pk__in=ids, fs_version=Snapshot._fs_current_version())
-            .order_by("pk")
-            .values_list("pk", flat=True),
+    live = set(
+        Snapshot.objects.using(using)
+        .filter(pk__in=ids, fs_version=Snapshot._fs_current_version())
+        .order_by("pk")
+        .values_list("pk", flat=True),
+    )
+    # Retention may have removed a snapshot during the scan. Only publish
+    # rows for the snapshots that survived in the current layout.
+    if live != ids:
+        batch = [item for item in batch if item["snapshot_id"] in live]
+        if not batch:
+            return set()
+    rows = manager.filter(snapshot_id__in=live)
+    # A concurrent rescan may have found different keys in this prefix.
+    registered = set(rows.order_by().values_list("snapshot_id", flat=True).distinct())
+    paths = {item["path"] for item in batch}
+    present = set(rows.filter(path__in=paths).values_list("snapshot_id", "path")) if registered else set()
+    fresh = [item for item in batch if (item["snapshot_id"], item["path"]) not in present]
+    # A plugin result can disappear independently of its snapshot.
+    # Check only owners of new rows in one query for the whole batch.
+    owners = {item["archiveresult_id"] for item in fresh if item["archiveresult_id"] is not None}
+    if owners:
+        live_owners = set(
+            ArchiveResult.objects.using(using).filter(pk__in=owners).order_by().values_list("pk", flat=True),
         )
-        # The scan deliberately runs outside the transaction. Retention can
-        # remove one snapshot without invalidating the rest of the page.
-        if live != ids:
-            batch = [item for item in batch if item["snapshot_id"] in live]
-            if not batch:
-                return set()
-        rows = manager.filter(snapshot_id__in=live)
-        # A concurrent rescan may have found different keys in this prefix.
-        registered = set(rows.order_by().values_list("snapshot_id", flat=True).distinct())
-        paths = {item["path"] for item in batch}
-        present = set(rows.filter(path__in=paths).values_list("snapshot_id", "path")) if registered else set()
-        fresh = [item for item in batch if (item["snapshot_id"], item["path"]) not in present]
-        # A plugin result can disappear independently of its snapshot.
-        # Check only owners of new rows in one query for the whole batch.
-        owners = {item["archiveresult_id"] for item in fresh if item["archiveresult_id"] is not None}
-        if owners:
-            live_owners = set(
-                ArchiveResult.objects.using(using).select_for_update().filter(pk__in=owners).order_by("pk").values_list("pk", flat=True),
-            )
-            if live_owners != owners:
-                fresh = [item for item in fresh if item["archiveresult_id"] is None or item["archiveresult_id"] in live_owners]
-        if fresh:
-            insert_files(manager, file_model, using, fresh)
+        if live_owners != owners:
+            fresh = [item for item in fresh if item["archiveresult_id"] is None or item["archiveresult_id"] in live_owners]
+    if fresh:
+        insert_files(manager, file_model, using, fresh)
     return registered
 
 
 def insert_files(manager, file_model, using, batch):
-    connection = connections[using]
-    if connection.vendor != "sqlite":
-        manager.bulk_create([file_model(**fields) for fields in batch])
-        return
-    # Collections with millions of outputs spend most of an SQLite import
-    # constructing FieldFile descriptors. These are already stored names,
-    # so bind the same values directly without allocating model instances.
-    rows = [
-        (
-            uuid7().hex,
-            item["path"],
-            item["mimetype"],
-            item["size"],
-            item["snapshot_id"].hex,
-            item["archiveresult_id"].hex if item["archiveresult_id"] else None,
-            item["process_id"].hex if item.get("process_id") else None,
+    # Publication upgrades provisional reports in place so every link
+    # retains its File identity, including across interrupted uploads.
+    pending = {
+        (row.snapshot_id, row.path.name): row
+        for row in file_model.all_objects.using(using).filter(
+            is_registered=False,
+            snapshot_id__in={item["snapshot_id"] for item in batch},
+            path__in=[item["path"] for item in batch],
         )
-        for item in batch
-    ]
-    with connection.cursor() as cursor:
-        cursor.executemany(
-            "INSERT INTO storage_file (id, path, mimetype, size, snapshot_id, archiveresult_id, process_id) VALUES (%s,%s,%s,%s,%s,%s,%s)",
-            rows,
+    }
+    changed = []
+    if pending:
+        fresh, verified = [], []
+        for item in batch:
+            row = pending.get((item["snapshot_id"], item["path"]))
+            if row is None:
+                fresh.append(item)
+                continue
+            process_id = item.get("process_id") or row.process_id
+            if (row.mimetype, row.size, row.sha256, row.archiveresult_id, row.process_id) == (
+                item["mimetype"],
+                item["size"],
+                item.get("sha256"),
+                item["archiveresult_id"],
+                process_id,
+            ):
+                verified.append(row.pk)
+                continue
+            row.is_registered = True
+            row.sha256 = item.get("sha256")
+            row.mimetype, row.size = item["mimetype"], item["size"]
+            row.archiveresult_id = item["archiveresult_id"]
+            row.process_id = process_id
+            changed.append(row)
+        if verified:
+            # Most response files already match their final stat. Publish
+            # them with one UPDATE instead of building five CASE expressions
+            # per row and rewriting the indexed producer columns.
+            file_model.all_objects.using(using).filter(pk__in=verified).update(is_registered=True)
+        batch = fresh
+    # Concurrent publishers and stdout can both observe an absent path.
+    # Derive the same primary key for new rows. Keep the existing ID on
+    # updates, including rows imported from earlier ArchiveBox versions.
+    # Use one upsert per page even when every size has changed, avoiding
+    # per-file autocommit and Django's per-column CASE expressions.
+    changed.extend(file_model(id=uuid5(compact_uuid(item["snapshot_id"]), item["path"]), **item) for item in batch)
+    for page in batched(changed, 500):
+        manager.bulk_create(
+            page,
+            update_conflicts=True,
+            unique_fields=["id"],
+            update_fields=["size", "mimetype", "sha256", "is_registered", "archiveresult", "process"],
         )
 
 
@@ -768,3 +902,175 @@ def move_file_rows(snapshot, verified, *, claim=None):
                 from django.db.models.functions import Concat, Substr
 
                 legacy.update(path=Concat(Value(current), Substr("path", len(prefix) + 1), output_field=models.TextField()))
+
+
+def backfill_result_files(snapshots, using):
+    """Convert a page of saved hook reports without reading the archive."""
+    from .models import ArchiveResultFile
+
+    parents = {s.pk: s for s in snapshots}
+    # Backfill has no lifecycle or membership changes. The normal update
+    # path reads webhook subscriptions before writing, which would upgrade
+    # a deferred SQLite read transaction under contention.
+    pending = ArchiveResult._base_manager.using(using).filter(snapshot_id__in=parents).exclude(legacy_output_files={})
+    rows = pending.only("snapshot_id", "plugin", "process_id", "legacy_output_files").order_by("snapshot_id", "modified_at", "pk")
+    reports = {}
+    for result in rows:
+        if isinstance(result.legacy_output_files, dict) and result.legacy_output_files:
+            result.snapshot = parents[result.snapshot_id]
+            result.output_files = result.legacy_output_files
+            reports[result.pk] = result
+    if not reports:
+        return 0
+    try:
+        record_files(reports.values(), using)
+    except IntegrityError:
+        # A deletion may have removed a parent between two committed pages.
+        # Retry only surviving reports and propagate unrelated integrity errors.
+        surviving = set(pending.values_list("pk", flat=True))
+        if reports.keys() <= surviving:
+            raise
+        reports = {pk: result for pk, result in reports.items() if pk in surviving}
+        record_files(reports.values(), using)
+
+    # Existing registered files can have a newer size than the original
+    # hook report. Keep the JSON authoritative until all keys have links,
+    # including across interruptions or an unsupported historical path.
+    links = ArchiveResultFile.objects.using(using).filter(archiveresult_id__in=reports)
+    totals = file_totals(links, "archiveresult_id").annotate(entries=models.Count("pk")).order_by("archiveresult_id")
+    ready = []
+    for pk, group in groupby(totals, key=lambda row: row[0]):
+        result = reports[pk]
+        sizes = list(group)
+        if sum(row[-1] for row in sizes) != len(result.legacy_output_files):
+            continue
+        result.output_size, result.output_mimetypes = output_summary(row[1:4] for row in sizes)
+        result.output_path_filter = ArchiveResult.path_filter(result.legacy_output_files)
+        result.legacy_output_files = {}
+        ready.append(result)
+    for page in batched(ready, 64):
+        pending.bulk_update(page, ["output_size", "output_mimetypes", "output_path_filter", "legacy_output_files"])
+    return len(ready)
+
+
+def record_files(results, using, *, creating=False, append=False, verified=False):
+    """Persist just the paths reported by these hooks. No filesystem or bucket reads."""
+    from .models import ArchiveResultFile, File
+
+    results = list(results)
+    if not results:
+        return
+    snapshots = {r.snapshot_id for r in results}
+    links = ArchiveResultFile.objects.using(using)
+    previous = (
+        {}
+        if creating or append
+        else {(row.archiveresult_id, row.path): row for row in links.filter(archiveresult_id__in=[r.pk for r in results])}
+    )
+    reports = []
+    roots = {}
+    for result in results:
+        files = result.output_files
+        if not files:
+            continue
+        if result.snapshot_id not in roots:
+            snapshot = result.snapshot
+            roots[result.snapshot_id] = (
+                snapshot.get_storage_path_for_version(snapshot._fs_current_version()).relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
+            )
+        for key, info in files.items():
+            if not isinstance(info, dict):
+                continue
+            name = ArchiveResult._resolve_output_file_path(result.plugin, key, files)
+            if not name or not valid_name(name):
+                continue
+            path = storage_name(f"{roots[result.snapshot_id]}/{name}")
+            reports.append((result, key, path, info))
+
+    catalog = File.all_objects.using(using)
+    existing = {}
+    # Responses can have thousands of paths. Use the snapshot index once
+    # instead of scanning the same snapshot for every chunk of 500 names.
+    rows = catalog.filter(snapshot_id__in=snapshots)
+    if len(reports) <= 500:
+        rows = rows.filter(path__in={path for _, _, path, _ in reports})
+    for row in rows:
+        existing[(row.snapshot_id, row.path.name)] = row
+    fresh, changed, new_links, changed_links = [], {}, [], []
+    # Callers often render a just-created result before reloading it. Keep
+    # that instance's already normalized mapping without another SQL query.
+    written = defaultdict(dict)
+    for result, key, path, info in reports:
+        identity = result.snapshot_id, path
+        size = ArchiveResult._coerce_output_file_size(info["size"]) if info.get("size") is not None else None
+        mime = info.get("mimetype")
+        row = existing.get(identity)
+        if row is None:
+            # The publisher uses the same key. A losing provisional insert
+            # must not overwrite a committed upload or strand a result link.
+            row = File(
+                id=uuid5(compact_uuid(result.snapshot_id), path),
+                path=path,
+                snapshot_id=result.snapshot_id,
+                archiveresult_id=result.pk,
+                process_id=result.process_id,
+                size=size,
+                mimetype=mime,
+                is_registered=False,
+            )
+            existing[identity] = row
+            fresh.append(row)
+        elif verified or not row.is_registered:
+            # An early listener may report a growing file. Never let its
+            # provisional size overwrite a verified remote publication.
+            values = (size if size is not None else row.size, mime if mime or row.mimetype is None else row.mimetype)
+            if values != (row.size, row.mimetype):
+                if row.size != values[0]:
+                    row.sha256 = None
+                row.size, row.mimetype = values
+                if not row._state.adding:
+                    changed[row.pk] = row
+        metadata = {k: v for k, v in info.items() if k not in ("size", "mimetype")}
+        if creating:
+            written[result.pk][key] = (metadata, row)
+        link = previous.pop((result.pk, key), None)
+        if link is None:
+            new_links.append(ArchiveResultFile(archiveresult_id=result.pk, file_id=row.pk, path=key, metadata=metadata))
+        elif link.file_id != row.pk or link.metadata != metadata:
+            link.file_id, link.metadata = row.pk, metadata
+            changed_links.append(link)
+    # Django wraps multiple insert batches in atomic(). Commit each page
+    # independently so thousands of responses cannot monopolize SQLite.
+    for page in batched(fresh, 500):
+        catalog.bulk_create(page, ignore_conflicts=True)
+    if changed:
+        # A PUT may have finished since the initial read.
+        writable = catalog if verified else catalog.filter(is_registered=False)
+        if len(changed) == 1:
+            row = next(iter(changed.values()))
+            writable.filter(pk=row.pk).update(size=row.size, mimetype=row.mimetype, sha256=row.sha256)
+        else:
+            for page in batched(changed.values(), 64):
+                writable.bulk_update(page, ["size", "mimetype", "sha256"])
+    for page in batched(new_links, 500):
+        links.bulk_create(page)
+    if changed_links:
+        for page in batched(changed_links, 64):
+            links.bulk_update(page, ["file", "metadata"])
+    if previous:
+        links.filter(pk__in=[link.pk for link in previous.values()]).delete()
+        catalog.filter(pk__in=[link.file_id for link in previous.values()], is_registered=False, result_links__isnull=True).delete()
+    for result in results:
+        result.__dict__.pop("_pending_files", None)
+        result.__dict__.pop("_file_map", None)
+        if creating:
+            # A later report in this batch may correct the same File. Only
+            # copy its final values once every writer has been accounted for.
+            result._file_map = {
+                key: {
+                    **metadata,
+                    **({"size": row.size} if row.size is not None else {}),
+                    **({"mimetype": row.mimetype} if row.mimetype is not None else {}),
+                }
+                for key, (metadata, row) in written[result.pk].items()
+            }

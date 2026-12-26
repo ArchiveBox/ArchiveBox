@@ -14,7 +14,7 @@ from .backends import valid_name
 from .s3 import ArchiveS3Storage, linked_snapshot
 
 
-def move_snapshot(remote, prefixes, *, check, require_index):
+def move_snapshot(remote, prefixes, *, check, require_index, prepare=None, retire=None):
     from .maintenance import remote_files
     from .workers import _small_s3_uploads
 
@@ -66,6 +66,13 @@ def move_snapshot(remote, prefixes, *, check, require_index):
     else:
         current = listing(target)
         old = {p: listing(p) for p in dict.fromkeys(sources) if p != target}
+    # Ownership transfer edits only the portable metadata. The capture
+    # payload can stay in object storage for the entire server-side copy.
+    replacements = {}
+    if prepare is not None:
+        if alias is not None or current:
+            raise FileExistsError(target)
+        replacements = prepare(old[sources[0]])
     if not any(old.values()) and alias is None:
         if s3:
             remote._remember_root(root, root)
@@ -119,6 +126,8 @@ def move_snapshot(remote, prefixes, *, check, require_index):
             if key.endswith("/"):
                 continue
             name = target + key.removeprefix(prefix)
+            if name in replacements:
+                continue
             if name in current or name in plan:
                 verify(source, current.get(name) or plan[name])
             else:
@@ -148,6 +157,13 @@ def move_snapshot(remote, prefixes, *, check, require_index):
         for future in pending:
             future.cancel()
         wait(pending)
+    for name, path in replacements.items():
+        from django.core.files import File
+
+        check()
+        with path.open("rb") as body:
+            if remote.save(name, File(body)) != name:
+                raise FileExistsError(name)
     published = listing(target)
     for name, obj in plan.items():
         verify(obj, published[name])
@@ -165,22 +181,31 @@ def move_snapshot(remote, prefixes, *, check, require_index):
         remote.transfer_client.delete_object(Bucket=remote.bucket_name, Key=base + remote.link_suffix)
     if s3:
         remote._remember_root(root, root)
-    # A failed delete leaves the verified target intact. Repeating the
-    # move checks it again and retires only the remaining source keys.
-    for prefix, objects in old.items():
-        keys = sorted(objects, key=lambda name: name in (prefix + "index.jsonl", prefix + "index.json"))
-        for batch in batched(keys, 500):
-            check()
-            if s3:
-                response = remote.transfer_client.delete_objects(
-                    Bucket=remote.bucket_name,
-                    Delete={"Objects": [{"Key": objects[name]["Key"]} for name in batch], "Quiet": True},
-                )
-                if response.get("Errors"):
-                    raise OSError(f"Could not retire all objects in {prefix}")
-            else:
-                for name in batch:
-                    remote.delete(name)
-        if objects and listing(prefix):
-            raise OSError(f"Source still present after migration: {prefix}")
+
+    def remove_sources(check):
+        # A failed delete leaves the verified target intact. Repeating the
+        # move checks it again and retires only the remaining source keys.
+        for prefix, objects in old.items():
+            keys = sorted(objects, key=lambda name: name in (prefix + "index.jsonl", prefix + "index.json"))
+            for batch in batched(keys, 500):
+                check()
+                if s3:
+                    response = remote.transfer_client.delete_objects(
+                        Bucket=remote.bucket_name,
+                        Delete={"Objects": [{"Key": objects[name]["Key"]} for name in batch], "Quiet": True},
+                    )
+                    if response.get("Errors"):
+                        raise OSError(f"Could not retire all objects in {prefix}")
+                else:
+                    for name in batch:
+                        remote.delete(name)
+            if objects and listing(prefix):
+                raise OSError(f"Source still present after migration: {prefix}")
+
+    # An owner change can still fail its revision check. Keep the source
+    # intact until the database has published the new owner and file paths.
+    if retire is None:
+        remove_sources(check)
+    else:
+        retire.append(remove_sources)
     return published

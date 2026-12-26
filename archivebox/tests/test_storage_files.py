@@ -16,16 +16,60 @@ from archivebox.storage.models import File
 pytestmark = pytest.mark.django_db
 
 
-def test_reconcile_preserves_inferred_mime_without_rewriting_the_report(snapshot):
+@pytest.mark.parametrize("extra", [False, True])
+def test_reconcile_preserves_inferred_mime_without_rewriting_the_report(snapshot, extra):
     from archivebox.storage.inventory import reconcile_result_files
 
     files = {"summary.txt": {"size": 8}, "empty.html": {"size": 0, "mimetype": ""}}
     result = ArchiveResult.objects.create(snapshot=snapshot, plugin="wget", output_files=files)
-    reconcile_result_files([result], observed={}, extras={result.pk: files})
+    reconcile_result_files([result], observed={}, extras={result.pk: files} if extra else None)
     result.refresh_from_db()
     assert result.output_files == files
     assert result.output_size == 8
     assert result.output_mimetypes == "text/plain"
+
+
+@pytest.mark.django_db(transaction=True)
+def test_backfill_imports_saved_hashes_and_drops_stale_values(snapshot):
+    import os
+
+    from archivebox.storage.maintenance import update_storage
+
+    root = snapshot.output_dir
+    path = root / "title/title.txt"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("ArchiveBox")
+    snapshot.write_index_jsonl()
+    assert snapshot.seal()
+    selected = type(snapshot).objects.filter(pk=snapshot.pk)
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    report = root / "hashes/hashes.json"
+    report.parent.mkdir(exist_ok=True)
+    entry = {"path": "title/title.txt", "size": path.stat().st_size, "hash": digest}
+    report.write_text(json.dumps({"files": [entry]}))
+    update_storage(selected, "backfill", batch_size=1)
+    row = File.objects.get(snapshot=snapshot, path__endswith="/title/title.txt")
+    assert row.sha256 == digest
+
+    # A same-size edit must invalidate the earlier inventory.
+    path.write_text("archivebox")
+    newer = report.stat().st_mtime_ns + 1_000_000_000
+    os.utime(path, ns=(newer, newer))
+    update_storage(selected, "backfill", batch_size=1)
+    row.refresh_from_db()
+    assert row.sha256 is None
+
+    # Older inventories used path keys and hash_sha256.
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    report.write_text(json.dumps({"title/title.txt": {"size": path.stat().st_size, "hash_sha256": digest}}))
+    os.utime(report, ns=(newer + 1, newer + 1))
+    update_storage(selected, "backfill", batch_size=1)
+    row.refresh_from_db()
+    assert row.sha256 == digest
+    report.with_suffix(".sha256").write_text("0" * 64)
+    update_storage(selected, "backfill", batch_size=1)
+    row.refresh_from_db()
+    assert row.sha256 is None
 
 
 def test_truncated_wget_name_matches_catalog_at_seal(snapshot):
@@ -53,7 +97,8 @@ def test_truncated_wget_name_matches_catalog_at_seal(snapshot):
     assert row["archiveresult_id"] == result.pk
 
 
-@pytest.mark.parametrize("stage", ["seal", "backfill"])
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("stage", ["seal", "backfill", "bulk", "parallel"])
 def test_shared_output_metadata_matches_final_bytes(snapshot, stage):
     from archivebox.storage.maintenance import update_storage
 
@@ -61,7 +106,7 @@ def test_shared_output_metadata_matches_final_bytes(snapshot, stage):
     loads = root / "chrome/frame_loads.json"
     loads.parent.mkdir(parents=True, exist_ok=True)
     loads.write_text("[]")
-    early = ArchiveResult.objects.create(
+    early = ArchiveResult(
         snapshot=snapshot,
         plugin="chrome",
         hook_name="on_Snapshot__01_chrome_tab.daemon.bg",
@@ -69,9 +114,11 @@ def test_shared_output_metadata_matches_final_bytes(snapshot, stage):
         output_files={loads.name: {"size": loads.stat().st_size, "mimetype": "application/json"}},
         output_size=loads.stat().st_size,
     )
+    if stage not in ("bulk", "parallel"):
+        early.save()
     loads.write_text(json.dumps([{"url": snapshot.url}]))
     size = loads.stat().st_size
-    late = ArchiveResult.objects.create(
+    late = ArchiveResult(
         snapshot=snapshot,
         plugin="chrome",
         hook_name="on_Snapshot__30_chrome_navigate",
@@ -79,6 +126,49 @@ def test_shared_output_metadata_matches_final_bytes(snapshot, stage):
         output_files={"chrome/frame_loads.json": {"size": size, "mimetype": "application/json"}},
         output_size=size,
     )
+    if stage == "parallel":
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+
+        from django.db import connections
+        from django.test.utils import CaptureQueriesContext
+
+        # Independent writers can report the same completed file without
+        # serializing the whole snapshot or reserving SQLite's writer.
+        early.output_files[loads.name]["size"] = early.output_size = size
+        ready = Barrier(2)
+
+        def publish(result):
+            conn = connections["default"]
+            try:
+                with CaptureQueriesContext(conn) as queries:
+                    ready.wait()
+                    result.save()
+                return [q["sql"].upper().strip() for q in queries]
+            finally:
+                conn.close()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            for statements in pool.map(publish, (early, late)):
+                assert any("INSERT INTO" in sql and "STORAGE_ARCHIVERESULTFILE" in sql for sql in statements)
+                assert not any(sql.startswith(("BEGIN", "COMMIT", "LOCK ")) or "FOR UPDATE" in sql for sql in statements)
+        assert File.all_objects.filter(snapshot=snapshot, path__endswith="/chrome/frame_loads.json").count() == 1
+    elif stage == "bulk":
+        # Importers can render the returned objects immediately. Both reports
+        # must already agree before a reload or final filesystem inventory.
+        early, late = ArchiveResult.objects.bulk_create([early, late])
+        assert early.output_files[loads.name] == late.output_files["chrome/frame_loads.json"]
+        assert early.output_files[loads.name]["size"] == size
+    else:
+        late.save()
+    # Both hooks refer to one growing file even before the seal pass.
+    shared = early.file_links.get().file
+    assert shared.pk == late.file_links.get().file_id
+    assert not shared.is_registered
+    from archivebox.plugins.output_groups import plugin_output_sizes
+
+    assert plugin_output_sizes(ArchiveResult.objects.filter(snapshot=snapshot, plugin="chrome")) == {"chrome": size}
+    assert "output_files" not in {field.name for field in ArchiveResult._meta.concrete_fields}
     font = root / "responses/latin-normal.woff2"
     font.parent.mkdir(exist_ok=True)
     font.write_bytes((Path(__file__).parents[1] / "templates/static/fonts/open-sans" / font.name).read_bytes())
@@ -99,6 +189,17 @@ def test_shared_output_metadata_matches_final_bytes(snapshot, stage):
         output_files={proof.name: {"size": proof.stat().st_size, "mimetype": ""}},
         output_size=proof.stat().st_size,
     )
+    # Historical Chrome JSONL can still include readiness files after
+    # cleanup. The first pass must drop them even when the ORM deferred
+    # the snapshot FK, without depending on a second backfill.
+    session = ArchiveResult.objects.create(
+        snapshot=snapshot,
+        plugin="chrome",
+        hook_name="on_Snapshot__00_chrome_launch",
+        status="succeeded",
+        output_files={"browser.json": {"size": 120, "mimetype": "application/json"}},
+        output_size=120,
+    )
     selected = None
     if stage == "seal":
         snapshot.finalize_output_metadata()
@@ -110,6 +211,9 @@ def test_shared_output_metadata_matches_final_bytes(snapshot, stage):
         selected = type(snapshot).objects.filter(pk=snapshot.pk)
         update_storage(selected, "backfill", batch_size=1)
 
+    session.refresh_from_db()
+    assert session.output_size == 0 and session.output_files == {}
+    assert not File.all_objects.filter(snapshot=snapshot, path__endswith="/chrome/browser.json").exists()
     for result, path, mime in (
         (early, loads, "application/json"),
         (late, loads, "application/json"),
@@ -119,7 +223,7 @@ def test_shared_output_metadata_matches_final_bytes(snapshot, stage):
         result.refresh_from_db()
         (metadata,) = result.output_files.values()
         assert metadata["size"] == result.output_size == path.stat().st_size
-        assert metadata["mimetype"] == mime
+        assert metadata["mimetype"] == result.output_mimetypes == mime
         if stage == "backfill":
             row = File.objects.get(snapshot=snapshot, path=path.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix())
             assert (row.size, row.mimetype) == (result.output_size, mime)
@@ -387,14 +491,29 @@ def test_backfill_preserves_files_and_is_restartable(snapshot, version):
     def backfill():
         before = set(File.objects.values_list("id", flat=True))
         MigrationExecutor(connection).migrate([("storage", "0001_initial")])
-        MigrationExecutor(connection).migrate([("storage", "0002_register_snapshot_files")])
-        assert set(File.objects.values_list("id", flat=True)) == before
+        state = MigrationExecutor(connection).migrate([("storage", "0002_register_snapshot_files")])
+        old_file = state.apps.get_model("storage", "File")
+        assert set(old_file.objects.values_list("id", flat=True)) == before
+        if before:
+            # The file kept growing after the old hook's stdout report.
+            # Only explicit backfill should repair the stale cached fields.
+            old_result = state.apps.get_model("core", "ArchiveResult")
+            old_result.objects.filter(pk=result.pk).update(output_size=1, output_mimetypes="text/plain")
         # Run backfill against the installed schema after proving the old
         # registration migration did not walk or replace the local archive.
         executor = MigrationExecutor(connection)
-        executor.migrate(executor.loader.graph.leaf_nodes("storage"))
+        executor.migrate(executor.loader.graph.leaf_nodes())
         assert set(File.objects.values_list("id", flat=True)) == before
+        if before:
+            result.refresh_from_db()
+            assert result.output_size == 1 and result.legacy_output_files
+            assert not result.file_links.exists()
         update_storage(selected, "backfill", batch_size=1)
+        if before:
+            result.refresh_from_db()
+            assert not result.legacy_output_files
+            assert result.output_size == sum(info["size"] for info in result.output_files.values())
+            assert set(result.output_mimetypes.split(",")) == {info["mimetype"] for info in result.output_files.values()}
         snapshot.refresh_from_db()
         assert not snapshot.fs_migration_needed and snapshot.output_dir.name == snapshot.pk.hex
         return {Path(row.path.path).relative_to(snapshot.output_dir).as_posix(): row for row in File.objects.filter(snapshot=snapshot)}
@@ -484,7 +603,19 @@ def test_upload_is_explicit_and_local_reads_take_precedence(snapshot, settings, 
     assert snapshot.seal()
     ArchiveResult.objects.create(snapshot=snapshot, plugin="title", status="succeeded", output_files={"title.txt": {"size": 5}})
     (path.parent / "alias").symlink_to(path)
+    # A conflicting first upload must leave the result visible locally,
+    # without promising readers on other nodes a successful publication.
+    provisional = File.all_objects.get(snapshot=snapshot, path=name)
+    remote.parent.mkdir(parents=True, exist_ok=True)
+    remote.write_bytes(b"conflict")
+    with pytest.raises(FileExistsError):
+        upload("snapshot", snapshot.pk)
+    assert remote.read_bytes() == b"conflict"
+    assert not File.objects.filter(snapshot=snapshot, path=name).exists()
+    remote.unlink()
     upload("snapshot", snapshot.pk)
+    assert File.objects.get(snapshot=snapshot, path=name).pk == provisional.pk
+    assert File.objects.get(snapshot=snapshot, path=name).sha256 == hashlib.sha256(b"title").hexdigest()
     upload("snapshot", snapshot.pk)
     assert remote.read_bytes() == path.read_bytes() == b"title"
     assert not (remote.parent / "alias").exists()
@@ -495,6 +626,13 @@ def test_upload_is_explicit_and_local_reads_take_precedence(snapshot, settings, 
     with pytest.raises(FileExistsError):
         upload("snapshot", snapshot.pk)
     assert remote.read_bytes() == b"title"
+    # A second seal can see a longer local copy while the original object
+    # is still published. Its size must survive a rejected replacement.
+    path.write_bytes(b"changed locally")
+    snapshot.finalize_output_metadata()
+    with pytest.raises(FileExistsError):
+        upload("snapshot", snapshot.pk)
+    assert File.objects.get(pk=entry.pk).size == len(remote.read_bytes()) == 5
     path.unlink()
     assert storage.exists(name) and storage.size(name) == 5
     assert "title.txt" in storage.listdir(str(Path(name).parent))[1]
@@ -508,6 +646,7 @@ def test_upload_is_explicit_and_local_reads_take_precedence(snapshot, settings, 
     upload("snapshot", snapshot.pk)
     entry.refresh_from_db()
     assert entry.size == len(remote.read_bytes()) == len(b"updated title")
+    assert entry.archiveresult.output_size == entry.size
     assert entry.mimetype == "text/plain"
 
 
@@ -1406,7 +1545,7 @@ def test_worker_retries_without_another_seal(snapshot, settings, tmp_path):
     # The unrelated response bodies can have thousands of catalog entries.
     assert '"storage_file"."path" IN' in catalog_reads[0]
     assert "title/title.txt" in catalog_reads[0] and "title/description.txt" not in catalog_reads[0]
-    assert not any('"core_archiveresult"."output_files"' in q["sql"] for q in queries)
+    assert not any("storage_archiveresultfile" in q["sql"] for q in queries)
     assert (type(snapshot), snapshot.pk) in retry and remote.read_text() == snapshot.url.upper()
     # A late result can arrive before its bytes. Only the producer with
     # the actual file can publish the new catalog entry.
@@ -2047,7 +2186,7 @@ def test_published_manifest_conflict_rechecks_only_the_index(snapshot, settings,
     assert "index.jsonl" not in read_checkpoint(checkpoint)
     assert local.read_bytes() == changed and (bucket / name).read_bytes() == published
     assert File.objects.get(snapshot=snapshot, path=str(name)).size == len(published)
-    assert not any('"core_archiveresult"."output_files"' in query["sql"] for query in queries)
+    assert not any("storage_archiveresultfile" in query["sql"] for query in queries)
     with pytest.raises(FileExistsError):
         upload_capture(snapshot, storage)
     local.write_bytes(published)
@@ -2115,3 +2254,34 @@ def test_restart_publishes_interrupted_snapshots_before_rechecking_completed_one
         index = snap.output_dir / "index.jsonl"
         assert (tmp_path / "bucket" / index.relative_to(CONSTANTS.ARCHIVE_DIR)).read_bytes() == index.read_bytes()
         assert File.objects.filter(snapshot=snap, path__endswith="/index.jsonl").count() == 1
+
+
+@pytest.mark.django_db(transaction=True)
+def test_storage_backfill_resumes_a_partial_result(snapshot):
+    from archivebox.search.interpreter import SnapshotSearch
+    from archivebox.storage.maintenance import update_storage
+
+    root = snapshot.output_dir / "wget"
+    root.mkdir(parents=True, exist_ok=True)
+    reports = {"a.html": {"size": 3, "mimetype": "text/html", "title": "Saved"}, "paper.pdf": {"size": 4, "mimetype": "application/pdf"}}
+    (root / "a.html").write_bytes(b"abc")
+    (root / "paper.pdf").write_bytes(b"%PDF")
+    result = ArchiveResult.objects.create(snapshot=snapshot, plugin="wget", status="succeeded", output_files=reports)
+    snapshot.write_index_jsonl()
+    assert snapshot.seal()
+    selected = type(snapshot).objects.filter(pk=snapshot.pk)
+    # Simulate a stopped backfill using the original column and one already
+    # committed link. The missing PDF must remain visible during the switch.
+    ArchiveResult.objects.filter(pk=result.pk).update(legacy_output_files=reports)
+    result.file_links.filter(path="paper.pdf").delete()
+    assert result.file_links.count() == 1
+    for attempt in range(3):
+        if attempt:
+            update_storage(selected, "backfill", batch_size=1)
+        result.refresh_from_db()
+        assert result.output_files == reports
+        assert list(SnapshotSearch(selected, "filetype:pdf").stream()) == [snapshot.pk]
+        if attempt:
+            assert result.legacy_output_files == {}
+            assert result.output_size == 7
+            assert result.file_links.count() == 2

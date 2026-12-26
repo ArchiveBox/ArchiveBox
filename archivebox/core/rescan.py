@@ -88,7 +88,7 @@ def _reconcile_unattributed_output_size(snapshot: Snapshot, directory: Path) -> 
 
 
 def _rescan_outputs(directory: Path) -> None:
-    results = ArchiveResult.objects.filter(snapshot_id=uuid.UUID(directory.name))
+    results = ArchiveResult.objects.with_files().filter(snapshot_id=uuid.UUID(directory.name))
     counts = Counter(result.plugin for result in results)
     for result in results:
         # A directory walk can repair a single result. With siblings it would

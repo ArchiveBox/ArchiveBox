@@ -107,7 +107,9 @@ class SearchResultsAdminMixin(admin.ModelAdmin):
         """Apply admin search semantics to a changelist queryset."""
 
         search_term = search_term.strip()
-        if not search_term:
+        # Django's autocomplete expects one response and has no stream or
+        # cached search session. Search its authorized choices directly.
+        if not search_term or (request.resolver_match and request.resolver_match.url_name == "autocomplete"):
             return super().get_search_results(request, queryset, search_term)
         search_mode = get_search_mode(request.GET.get("search_mode") or "query", config=getattr(request, "archivebox_config"))
         if get_search_mode_base(search_mode, config=getattr(request, "archivebox_config")) == "url":

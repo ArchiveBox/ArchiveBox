@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from os.path import commonprefix
 from urllib.parse import quote
 
-from django.db.models import Prefetch, Q
+from django.db.models import Prefetch
 from django.http import Http404, HttpResponse
 from django.shortcuts import redirect
 from django.utils.cache import patch_vary_headers
@@ -59,13 +59,17 @@ def _enclosures(request, snapshot):
     if results is None:
         results = snapshot.__dict__.get("_prefetched_objects_cache", {}).get("archiveresult_set")
     if results is None:
-        # Every card and primary file sends these links. Reject manifests
-        # without even the shared .wa prefix before Django decodes their JSON.
-        # Keep escaped ASCII keys as candidates and verify exact paths below.
-        results = snapshot.archiveresult_set.filter(
-            Q(output_files__icontains=commonprefix(tuple(ARCHIVE_TYPES))) | Q(output_files__icontains=r"\u00"),
-            status="succeeded",
-        ).only("snapshot_id", "plugin", "status", "output_files")
+        from django.db.models import Q
+
+        results = (
+            snapshot.archiveresult_set.filter(
+                ~Q(legacy_output_files={}) | Q(file_links__path__icontains=commonprefix(tuple(ARCHIVE_TYPES))),
+                status="succeeded",
+            )
+            .with_files()
+            .only("snapshot_id", "plugin", "status")
+            .distinct()
+        )
     for result in results:
         if result.status == result.StatusChoices.SUCCEEDED:
             # A raw favicon/image response also adds Memento links. Do not
@@ -137,7 +141,7 @@ def timemap_response(request, snapshot):
             "crawl__created_by__username",
         )
         .prefetch_related(
-            Prefetch("archiveresult_set", queryset=ArchiveResult.objects.only("snapshot_id", "plugin", "status", "output_files")),
+            Prefetch("archiveresult_set", queryset=ArchiveResult.objects.with_files().only("snapshot_id", "plugin", "status")),
         )
     )
     for capture in captures:

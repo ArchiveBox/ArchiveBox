@@ -106,8 +106,9 @@ def _should_update_snapshot_title(current_title: str, next_title: str, *, snapsh
 
 
 def _with_hook_result(snapshots, plugin, hook_name):
-    from django.db.models import Exists, FilteredRelation, Q
+    from django.db.models import Exists, FilteredRelation, Q, OuterRef
 
+    from archivebox.storage.models import ArchiveResultFile
     from archivebox.api.webhook_events import hook_subscriptions
     from archivebox.core.models import ArchiveResult
 
@@ -122,7 +123,11 @@ def _with_hook_result(snapshots, plugin, hook_name):
             ),
         )
         .select_related("hook_result")
-        .annotate(hook_subscribed=Exists(hook_subscriptions(ArchiveResult)))
+        .annotate(
+            hook_subscribed=Exists(hook_subscriptions(ArchiveResult)),
+            hook_has_files=~Q(hook_result__legacy_output_files={})
+            | Exists(ArchiveResultFile.objects.filter(archiveresult_id=OuterRef("hook_result__pk"))),
+        )
     )
 
 
@@ -253,8 +258,9 @@ def _save_archiveresult_event_to_db(
         elif result and result.retry_at:
             defaults["retry_at"] = None
         subscribed = snapshot.hook_subscribed
+        created = False
         if result is None:
-            result, _created = ArchiveResult.create_by_hook(
+            result, created = ArchiveResult.create_by_hook(
                 snapshot,
                 event.plugin,
                 event.hook_name,
@@ -274,7 +280,11 @@ def _save_archiveresult_event_to_db(
         if result.set_delete_at_from_config(retention):
             update_fields.append("delete_at")
         for field, value in defaults.items():
-            if result.__dict__[field] != value:
+            # The insert already wrote its links atomically. Only a later
+            # emission can supersede the files for this result.
+            if field == "output_files" and (created or (not value and not snapshot.hook_has_files)):
+                continue
+            if field == "output_files" or result.__dict__[field] != value:
                 setattr(result, field, value)
                 update_fields.append(field)
     if update_fields:

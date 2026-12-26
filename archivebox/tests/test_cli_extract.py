@@ -67,7 +67,9 @@ def test_extract_runs_on_existing_snapshots(archive_with_extractors):
     assert result_records["wget"]["output_str"] == "wget/archivebox.io/tests/index.html"
 
     with use_archivebox_db(initialized_archive):
-        archiveresults = {row.plugin: row for row in ArchiveResult.objects.filter(snapshot_id=snapshot_id, plugin__in=("wget", "title"))}
+        archiveresults = {
+            row.plugin: row for row in ArchiveResult.objects.with_files().filter(snapshot_id=snapshot_id, plugin__in=("wget", "title"))
+        }
 
     snapshot_dir = find_snapshot_dir(initialized_archive, snapshot_id)
     assert snapshot_dir is not None
@@ -266,7 +268,8 @@ def test_extract_runs_custom_plugin_discovered_from_data_dir(initialized_archive
 
     with use_archivebox_db(initialized_archive):
         archiveresults = {
-            row.plugin: row for row in ArchiveResult.objects.filter(snapshot_id=snapshot["id"], plugin__in=(custom_plugin_name, "hashes"))
+            row.plugin: row
+            for row in ArchiveResult.objects.with_files().filter(snapshot_id=snapshot["id"], plugin__in=(custom_plugin_name, "hashes"))
         }
 
     assert set(archiveresults) == {custom_plugin_name, "hashes"}
@@ -302,7 +305,9 @@ def test_extract_preserves_snapshot_count(archive_with_extractors):
 
     with use_archivebox_db(initialized_archive):
         count_after = Snapshot.objects.count()
-        archiveresults = {row.plugin: row for row in ArchiveResult.objects.filter(snapshot_id=snapshot["id"], plugin__in=("wget", "title"))}
+        archiveresults = {
+            row.plugin: row for row in ArchiveResult.objects.with_files().filter(snapshot_id=snapshot["id"], plugin__in=("wget", "title"))
+        }
 
     assert count_after == count_before
     records = parse_jsonl_output(result.stdout)

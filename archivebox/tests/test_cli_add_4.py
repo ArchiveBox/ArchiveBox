@@ -488,7 +488,8 @@ def test_cli_add_real_urls_with_options_writes_inspectable_outputs(initialized_a
         archive_results = list(
             ArchiveResult.objects.select_related("snapshot")
             .order_by("snapshot__url", "plugin")
-            .values_list("snapshot__url", "plugin", "status", "output_files", "output_size", "output_str"),
+            .with_files()
+            .values_list("snapshot__url", "plugin", "status", "_file_map", "output_size", "output_str"),
         )
         processes = list(Process.objects.filter(process_type="hook").values_list("process_type", "status", "exit_code", "pwd", "cmd"))
 
