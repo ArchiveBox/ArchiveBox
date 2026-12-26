@@ -9,9 +9,10 @@
         {% for option in row.options %}
           <label>
             <input type="checkbox" name="{{ option.name }}" value="{{ option.value }}" id="{{ option.attrs.id }}" data-action="{{ option.action }}"{% if option.selected %} checked{% endif %}{% if option.attrs.disabled %} disabled{% endif %}>
-            <span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 8 3 3 7-7"/></svg>{{ option.label }}</span>
+            {{ option.label }}
           </label>
         {% endfor %}
+        <label hidden><input type="checkbox" data-permission-all>Admin</label>
       </div>
     </div>
   {% endfor %}

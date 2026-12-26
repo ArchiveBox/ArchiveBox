@@ -48,6 +48,49 @@ class TestUserAdmin:
 
 
 @pytest.mark.django_db(transaction=True)
+def test_staff_model_permissions(admin_user, live_server, browser_runtime):
+    from playwright.sync_api import expect, sync_playwright
+
+    from archivebox.machine.models import Machine
+
+    port = urlsplit(live_server.url).port
+    origin = f"http://admin.archivebox.localhost:{port}"
+    machine = Machine.current()
+    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
+    machine.save(update_fields=["config"])
+    staff = user_manager().create_user(username="researcher", is_staff=True)
+    url = origin + reverse("admin:auth_user_change", args=[staff.pk])
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
+        page = browser.new_page(viewport={"width": 390, "height": 844})
+        page.goto(f"{origin}/admin/login/?next=/admin/")
+        page.locator("#id_username").fill(admin_user.username)
+        page.locator("#id_password").fill("testpassword")
+        page.locator('input[type="submit"]').click()
+        page.wait_for_url("**/admin/")
+        page.goto(url)
+        row = page.get_by_role("group", name="Crawl jobs", exact=True)
+        admin = row.get_by_role("checkbox", name="Admin", exact=True)
+        add = row.get_by_role("checkbox", name="Add", exact=True)
+        expect(admin).not_to_be_checked()
+        add.check()
+        expect(admin).to_be_checked(indeterminate=True)
+        assert row.evaluate("el => el.scrollWidth <= el.clientWidth")
+        admin.click()
+        expect(row.locator("input:checked")).to_have_count(5)
+        admin.uncheck()
+        expect(row.locator("input:checked")).to_have_count(0)
+        admin.check()
+        page.get_by_role("button", name="Save", exact=True).click()
+        expect(page.locator(".messagelist .success")).to_be_visible()
+        expect(admin).to_be_checked()
+        browser.close()
+    staff.refresh_from_db()
+    assert not staff.is_superuser
+    assert staff.get_all_permissions() == {f"crawls.{action}_crawl" for action in ("view", "add", "change", "delete")}
+
+
+@pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("bulk", [False, True])
 def test_user_delete_reserves_sqlite_writer_before_webhook_lookup(tmp_path, client, hermetic_lib_dir, bulk):
     import sqlite3
