@@ -174,7 +174,7 @@ jobs:
           retention-days: 14
 
       - name: Build archivebox.io
-        uses: ArchiveBox/monorepo/.github/pages@517bdbd1f578c02150830e064726c8082627bf80
+        uses: ArchiveBox/monorepo/.github/pages@36dc47563ea079e75e86fca4b583042a40fcaf64
         with:
           path: ${{ env.SITE_OUTPUT }}
           output: _combined
