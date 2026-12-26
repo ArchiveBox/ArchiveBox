@@ -181,6 +181,59 @@ def test_snapshot_file_navigation(snapshot, live_server, browser_runtime, surfac
 
 
 @pytest.mark.django_db(transaction=True)
+def test_snapshot_file_sort_survives_grid_and_history(snapshot, live_server, browser_runtime):
+    import json
+    import shutil
+    from pathlib import Path
+
+    from archivebox.machine.models import Machine
+
+    port = urlsplit(live_server.url).port
+    machine = Machine.current()
+    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
+    machine.save(update_fields=["config"])
+    snapshot.permissions = "public"
+    snapshot.save(update_fields=["permissions"])
+    folder = snapshot.output_dir / "responses/all"
+    folder.mkdir(parents=True)
+    fixtures = Path(__file__).parent / "fixtures"
+    shutil.copyfile(fixtures / "crontab-resources/styles.css", folder / "large.css")
+    shutil.copyfile(fixtures / "site-navigation/style.css", folder / "small.css")
+    shutil.copyfile(fixtures / "redirected-image/image.png", folder / "image.png")
+    # Grid metadata may describe a different MIME type than the list column.
+    (folder.parent / "index.jsonl").write_text(json.dumps({"path": "all/small.css", "mimeType": "application/octet-stream"}))
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(
+            executable_path=str(browser_runtime["chrome_binary"]),
+            args=[*browser_runtime["chrome_args"], "--host-resolver-rules=MAP *.archivebox.localhost 127.0.0.1"],
+        )
+        page = browser.new_page()
+        page.goto(f"http://web.archivebox.localhost:{port}{snapshot.get_absolute_url()}#responses/all/?files=1&layout=grid")
+        files = page.frame_locator("#main-frame")
+        expect(files.locator("#gallery .tile")).to_have_count(3)
+        files.get_by_role("button", name="List view").click()
+        listing = page.url.split("#")[0] + "#responses/all/?files=1&layout=list"
+        expect(page).to_have_url(listing)
+        rows = files.locator("#entries tr[data-name] .entry-name")
+        files.locator("th.size").click(position={"x": 5, "y": 5})
+        expect(rows).to_have_text(["small.css", "image.png", "large.css"])
+        expect(page).to_have_url(listing + "&sort=size")
+        files.get_by_role("button", name="Type", exact=True).click()
+        expect(rows).to_have_text(["image.png", "small.css", "large.css"])
+        files.get_by_role("button", name="Type", exact=True).click()
+        expect(page).to_have_url(listing + "&sort=-type,size")
+        expect(rows).to_have_text(["small.css", "large.css", "image.png"])
+        page.reload()
+        expect(rows).to_have_text(["small.css", "large.css", "image.png"])
+        expect(files.locator("th.type")).to_have_attribute("aria-sort", "descending")
+        page.go_back()
+        expect(page).to_have_url(listing + "&sort=type,size")
+        expect(rows).to_have_text(["image.png", "small.css", "large.css"])
+        expect(files.locator("#entries tr").first).to_have_class("directory-entry parent")
+        browser.close()
+
+
+@pytest.mark.django_db(transaction=True)
 def test_scoped_file_browser_keeps_originals_and_only_previews_saved_images(snapshot, live_server, browser_runtime):
     import hashlib
     import json

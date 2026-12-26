@@ -1553,7 +1553,8 @@
                     // Shared snapshot hashes identify an output, not the
                     // deployment that happened to render its current link.
                     searchParams.delete('_abx_rev')
-                    const search = searchParams.toString()
+                    // Match the file browser's readable multi-column sort URL.
+                    const search = searchParams.toString().replace(/(^|&)sort=[^&]*/, part => part.replaceAll('%2C', ','))
                     const suffix = `${search ? `?${search}` : ''}${url.hash || ''}`
                     const value = `${path}${suffix}`.replace(/^\/+/, '')
                     return normalize ? value.toLowerCase() : value

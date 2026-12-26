@@ -271,8 +271,9 @@ def test_directory_filter_and_row_downloads(snapshot, live_server, browser_runti
         page.get_by_role("searchbox", name="Filter files").fill("missing")
         expect(page.locator("#empty")).to_be_visible()
         page.locator("#breadcrumbs").get_by_role("link", name="files", exact=True).click()
-        expect(page).to_have_url(listing_url)
+        expect(page).to_have_url(listing_url + "&layout=list&sort=-name")
         expect(names).to_have_count(5)
+        expect(names).to_have_text(["nested/", "small.html", "picture.svg", "note.txt", "large.txt"])
         expect(page.locator("#empty")).to_be_hidden()
         browser.close()
 

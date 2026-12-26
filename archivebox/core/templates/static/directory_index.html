@@ -106,6 +106,13 @@
         padding: 0;
         color: var(--blue);
       }
+      /* Center the folder under the snapshot header's 32px ArchiveBox logo. */
+      #breadcrumbs > :first-child {
+        display: grid;
+        place-items: center;
+        width: 32px;
+        height: 32px;
+      }
       #breadcrumbs svg { display: block; }
       #search {
         width: 160px;
@@ -160,17 +167,19 @@
         color: var(--muted);
       }
       @container (max-width: 620px) { .type, .entry-type { display: none; } }
+      th[aria-sort] { padding: 0; }
       th button {
         display: block;
         width: 100%;
+        height: 100%;
         text-align: left;
         background: none;
         border: 0;
-        padding: 0;
+        padding: 0 16px;
         color: inherit;
+        white-space: nowrap;
       }
-      th[aria-sort="ascending"] button::after { content: " ↑"; }
-      th[aria-sort="descending"] button::after { content: " ↓"; }
+      th button::after { content: attr(data-order); color: var(--blue); }
       .download-column {
         width: 44px;
         padding: 0 8px;
@@ -399,6 +408,7 @@
         th {
           padding: 8px 12px;
         }
+        th button { padding: 0 12px; }
       }
       .directory-link { width: 100%; }
       .directory-link .entry-icon, .entry-preview {
@@ -471,7 +481,7 @@
         .preview-head { font-size: 12px; }
       }
       @media (max-width: 660px) {
-        .toolbar { padding: 6px; flex-wrap: wrap; }
+        .toolbar { padding: 6px 6px 6px 10px; flex-wrap: wrap; }
         #preview { min-height: 0; }
         body[data-layout=split] .listing { flex: 0 1 34%; min-height: 98px; }
         /* Keep the path legible when the preview actions need the full row. */
@@ -483,6 +493,7 @@
         #search { flex: 1 1 90px; }
         body[data-layout=split] #search { flex: 0 1 72px; }
       }
+      @media (max-width: 600px) { .toolbar { padding-left: 8px; } }
       @media (max-width: 510px) {
         .toolbar { gap: 3px; }
         .toolbar :is(#download, #close, #fullscreen:not([hidden])) { width: 22px; }
@@ -770,9 +781,13 @@
         }
         const downloadIcon = byId("download").querySelector("svg");
         const collator = new Intl.Collator(undefined, {numeric: true, sensitivity: "base"});
-        let sortKey = "name", direction = 1;
         const parentRow = table.querySelector(".parent");
         {% include "static/directory_grid.js.html" %}
+        const sortButtons = [...document.querySelectorAll("th button[data-sort]")];
+        // ZIPs have Modified instead of Type. Accept each displayed column
+        // once and ignore unknown keys from copied links.
+        const sortKeys = new Set(sortButtons.map(button => button.dataset.sort));
+        let sort = (viewParams.get("sort") || "").split(",").filter(key => sortKeys.delete(key.replace(/^-/, "")));
         function renderRows() {
           const query = search.value.trim().toLowerCase();
           if (layout === "grid") return renderGrid(query);
@@ -787,26 +802,43 @@
           table.replaceChildren(rows);
         }
         function sortRows() {
+          const columns = (sort.length ? sort : ["name"]).map(key => ({
+            key: key.replace(/^-/, ""), direction: key.startsWith("-") ? -1 : 1,
+          }));
+          for (const button of sortButtons) {
+            const index = columns.findIndex(column => column.key === button.dataset.sort);
+            const desc = columns[index]?.direction === -1;
+            // aria-sort belongs to the primary header only. Number the
+            // arrows when more than one column participates.
+            button.parentElement.setAttribute("aria-sort", index !== 0 ? "none" : desc ? "descending" : "ascending");
+            button.dataset.order = index < 0 ? "" : ` ${desc ? "↓" : "↑"}${columns.length > 1 ? index + 1 : ""}`;
+          }
           files.sort((a, b) => {
             const folders = Number(b.directory) - Number(a.directory);
             if (folders) return folders;
-            const comparison = sortKey === "size" || sortKey === "date"
-              ? Number(a[sortKey]) - Number(b[sortKey])
-              : collator.compare(a[sortKey], b[sortKey]);
-            return direction * (comparison || collator.compare(a.name, b.name));
+            for (const {key, direction} of columns) {
+              // Grid plugins can enrich file.type from response headers.
+              // The list must still sort by the MIME type shown in its cells.
+              const comparison = key === "type" ? collator.compare(a.row.dataset.type, b.row.dataset.type)
+                : key === "name" ? collator.compare(a.name, b.name)
+                : Number(a[key] || 0) - Number(b[key] || 0);
+              if (comparison) return direction * comparison;
+            }
+            return collator.compare(a.name, b.name);
           });
-          renderRows();
         }
         search.oninput = renderRows;
-        document.querySelectorAll("[data-sort]").forEach(button => {
+        for (const button of sortButtons) {
           button.onclick = () => {
-            direction = sortKey === button.dataset.sort ? -direction : 1;
-            sortKey = button.dataset.sort;
-            document.querySelectorAll("th[aria-sort]").forEach(th => th.setAttribute("aria-sort", "none"));
-            button.parentElement.setAttribute("aria-sort", direction === 1 ? "ascending" : "descending");
+            // The newest column wins. Earlier choices break ties in order.
+            const key = button.dataset.sort;
+            const descending = (sort[0] || "name") === key;
+            sort = sort.filter(item => item !== key && item !== "-" + key);
+            sort.unshift(descending ? "-" + key : key);
             sortRows();
+            setLayout(layout);
           };
-        });
+        }
 
         // A directory already has real links for no-script replay and exports.
         // Hydrate them in place. Entries read in the browser need the same cells.
@@ -852,6 +884,7 @@
           }
           byId("layouts").querySelector('[data-layout="preview"]').disabled = !files.some(canPreview);
           sortRows();
+          renderRows();
           if (layout === "grid") prepareGrid(files).catch(report);
         }
         function browse(next) {
@@ -919,7 +952,7 @@
           lastFile?.row.classList.add("selected");
           if (!compact && initial && (previewLayout(requested) || !viewParams.has("layout"))) {
             openFile(initial, previewLayout(requested) ? requested : "split");
-          } else if (!compact && ["grid", "split", "preview"].includes(requested)) {
+          } else if (!compact && (["grid", "split", "preview"].includes(requested) || (requested === "list" && sort.length))) {
             switchLayout(requested);
           } else if (!viewParams.has("layout")) {
             return false;

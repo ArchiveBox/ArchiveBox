@@ -2,7 +2,7 @@
         // The same export can be opened via file:// or served over HTTP.
         if (!viewParams.has("layout") && location.hash.startsWith("#layout=")) {
           for (const [key, value] of new URLSearchParams(location.hash.slice(1))) {
-            if (["layout", "type", "view", "file"].includes(key)) viewParams.set(key, value);
+            if (["layout", "type", "view", "file", "sort"].includes(key)) viewParams.set(key, value);
           }
         }
         const gallery = byId("gallery"), filters = byId("grid-filters");
@@ -243,12 +243,16 @@
         function saveLayout() {
           if (compact || !ready) return;
           viewParams.set("layout", layout);
+          if (sort.length) viewParams.set("sort", sort.join(","));
+          else viewParams.delete("sort");
           if (lastFile) viewParams.set("file", lastFile.path);
           else viewParams.delete("file");
           if (!selected || modeButtons.hidden) viewParams.delete("view");
           const url = new URL(location.href);
-          if (url.protocol === "file:") url.hash = viewParams;
-          else url.search = viewParams;
+          // Preserve readable sort separators without decoding filenames.
+          const params = viewParams.toString().replace(/(^|&)sort=[^&]*/, part => part.replaceAll("%2C", ","));
+          if (url.protocol === "file:") url.hash = params;
+          else url.search = params;
           if (url.href === location.href) return;
           // Only one history entry per action. The snapshot owns Back and
           // Forward when embedded, even after a plugin redirects to a folder.
@@ -271,10 +275,11 @@
           // Keep the chosen view when navigating folders without carrying a
           // selected filename or type filter into the next directory.
           if (!archivePath && location.protocol !== "file:") {
-            for (const link of document.querySelectorAll("tr.folder a.entry, tr.parent a.entry, header a.toolbar-link:not([data-snapshot-page])")) {
+            for (const link of document.querySelectorAll("tr.folder a.entry, tr.parent a.entry, #breadcrumbs a, header a.toolbar-link:not([data-snapshot-page])")) {
               const folder = new URL(link.href);
               if (!folder.searchParams.has("files") || folder.searchParams.has("download")) continue;
               folder.searchParams.set("layout", layout);
+              if (sort.length) folder.searchParams.set("sort", sort.join(","));
               link.href = folder.href;
             }
           }
