@@ -82,6 +82,18 @@ def get_setup_wizard_context(request, config, *, storage=None) -> dict[str, Any]
                 archivedotorg_enabled=current["ARCHIVEDOTORG_ENABLED"],
                 storage=storage or storage_summary(),
                 persona_name=current.DEFAULT_PERSONA,
+                # Init seeds Default with PERMISSIONS and empty directories.
+                # Permissions have their own section in the wizard.
+                has_persona=bool(
+                    persona
+                    and (
+                        persona.name.casefold() != "default"
+                        or persona.config.keys() - {"PERMISSIONS"}
+                        or persona.COOKIES_FILE
+                        or persona.AUTH_STORAGE_FILE
+                        or (persona.path / "chrome_profile" / "Local State").is_file()
+                    )
+                ),
                 persona_url=reverse("admin:personas_persona_change", args=[persona.pk])
                 if persona
                 else reverse("admin:personas_persona_add"),

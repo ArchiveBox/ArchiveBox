@@ -171,7 +171,7 @@
       </summary>
       <iframe title="LLM Provider API Keys" data-src="{% url 'importers:index' %}?setup=1"></iframe>
     </details>
-    <details data-section="persona" data-status="ready">
+    <details data-section="persona" data-status="{% if has_persona %}ready{% else %}optional{% endif %}">
       <summary>Persona: Logins &amp; configurations used during archiving
         <img class="abx-setup-icon" src="{% static 'personas/chrome.svg' %}" alt="">
         <small>Set crawl limits and use browser sessions for pages that require a login.</small>

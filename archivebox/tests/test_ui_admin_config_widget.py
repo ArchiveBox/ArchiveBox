@@ -278,7 +278,7 @@ def test_unconfigured_superuser_banner_uses_browser_assisted_setup_wizard():
     rows = html_parser.fromstring(html).xpath("//details[@data-section]")
     assert [row.get("data-section") for row in rows] == ["ingress", "auth", "permissions", "storage", "providers", "persona"]
     assert not any("open" in row.attrib for row in rows)
-    assert [row.get("data-status") for row in rows] == ["pending", "ready", "ready", "ready", "optional", "ready"]
+    assert [row.get("data-status") for row in rows] == ["pending", "ready", "ready", "ready", "optional", "optional"]
     assert [row.find("summary").text.strip() for row in rows] == [
         "Ingress: How you access your ArchiveBox Server's main HTTP URL",
         "Auth: Sign-in method & password reset setup",
