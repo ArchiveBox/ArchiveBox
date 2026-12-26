@@ -75,7 +75,13 @@ def test_zip64_browser_seeks_saved_output_from_any_plugin(snapshot, live_server,
         page.locator(".directory-link").filter(has_text="contents.zip").click()
         expect(page.locator("#entries")).to_contain_text("folder")
         expect(page.locator("#entries")).not_to_contain_text("unsafe.txt")
+        expect(page.locator("body > header")).to_have_count(0)
         page.get_by_role("button", name="folder", exact=False).click()
+        with page.expect_download() as folder:
+            page.locator(".toolbar #download-zip").click()
+        with zipfile.ZipFile(folder.value.path()) as archive:
+            assert sorted(archive.namelist()) == ["folder/page.html", "folder/readme.txt"]
+            assert archive.read("folder/readme.txt") == b"Seekable ZIP64 preview content"
         page.get_by_role("button", name="readme.txt", exact=True).click()
         expect(page.locator("#content")).to_have_text("Seekable ZIP64 preview content")
         page.get_by_role("button", name="page.html", exact=True).click()
@@ -425,6 +431,13 @@ def test_git_repository_fits_listing_and_readme(snapshot, live_server, browser_r
         exported = destination / snapshot.static_archive_path
         assert (exported / "git/common.sh").read_bytes() == script.read_bytes()
         page.goto((exported / "git/index.html").as_uri())
+        expect(page.locator("body > header")).to_have_count(0)
+        with page.expect_download() as folder:
+            page.locator(".toolbar #download-zip").click()
+        assert folder.value.suggested_filename == "git.zip"
+        with zipfile.ZipFile(folder.value.path()) as archive:
+            assert archive.read("git/common.sh") == script.read_bytes()
+            assert "git/index.html" not in archive.namelist()
         page.get_by_role("link", name="README.md", exact=True).click()
         source_viewer = page.frame_locator("#content iframe")
         expect(source_viewer.locator("pre.archivebox-text-preview")).to_have_text(readme.read_text())

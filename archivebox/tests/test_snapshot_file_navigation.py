@@ -55,6 +55,8 @@ def test_snapshot_file_navigation(snapshot, live_server, browser_runtime, surfac
         assert "Nested%20%253A%20%26%20caf%C3%A9/" in nested_url
         page.reload()
         expect(files.get_by_role("heading", name=f"ytdlp/{nested.name}/", level=1, exact=True)).to_be_visible()
+        expect(files.locator("body > header")).to_have_count(0)
+        expect(files.locator(".toolbar #download-zip")).to_be_visible()
         frame = page.locator("#main-frame")
         expect(frame).to_have_attribute("data-size-mode", "content")
         files.get_by_role("button", name="Enter fullscreen").click()
@@ -79,6 +81,10 @@ def test_snapshot_file_navigation(snapshot, live_server, browser_runtime, surfac
         expect(files.locator("#file-count")).to_have_count(0)
         expect(files.locator("#filename")).to_have_text("note.txt")
         expect(files.locator("#filename")).to_be_visible()
+        expect(files.locator("#download-zip")).to_be_hidden()
+        with page.expect_download() as original:
+            files.locator(".toolbar #download").click()
+        assert original.value.path().read_bytes() == (nested / "note.txt").read_bytes()
         split_url = nested_url + "&layout=split&file=note.txt"
         expect(page).to_have_url(split_url)
         files.get_by_role("button", name="Full preview", exact=True).click()
@@ -93,6 +99,8 @@ def test_snapshot_file_navigation(snapshot, live_server, browser_runtime, surfac
         expect(files.locator(".listing")).to_be_visible()
         files.get_by_role("button", name="Close preview", exact=True).click()
         expect(preview).not_to_be_visible()
+        expect(files.locator(".toolbar #download-zip")).to_be_visible()
+        expect(files.locator(".toolbar #download")).to_be_hidden()
         expect(frame).to_have_attribute("data-size-mode", "content")
         expect(page).to_have_url(nested_url + "&layout=list&file=note.txt")
         page.go_back()
@@ -306,7 +314,17 @@ def test_scoped_file_browser_keeps_originals_and_only_previews_saved_images(snap
         page.get_by_text("readability/content.txt", exact=True).click()
         expect(page.frame_locator("#content iframe").locator("pre")).to_have_text("Another extraction")
         expect(page.locator("#file-views")).to_have_count(0)
+        page.get_by_role("button", name="List view").click()
+        with page.expect_download() as download:
+            page.locator(".toolbar #download-zip").click()
+        with zipfile.ZipFile(download.value.path()) as archive:
+            assert {name.split("/", 1)[1] for name in archive.namelist()} == {
+                "defuddle/content.md",
+                "defuddle/content.txt",
+                "readability/content.txt",
+            }
         page.goto(root + "?files=1&card=gallery")
+        expect(page.locator(".toolbar #download-zip")).to_be_visible()
         expect(page.locator("#file-views")).to_have_count(0)
         expect(page.locator("#gallery .tile")).to_have_count(1)
         expect(page.locator("#gallery .fullscreen")).to_have_count(0)

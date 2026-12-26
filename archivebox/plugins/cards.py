@@ -54,11 +54,18 @@ def file_references(snapshot, outputs, context, *, largest_only=False):
 
 def file_preview_url(folder, filename):
     """Give the browser a complete embed URL, independent of its layout."""
-    from archivebox.plugins.discovery import get_snapshot_role_names
+    from archivebox.plugins.discovery import get_plugin_catalog, get_snapshot_role_names
 
     # The plugin preview endpoint already limits full templates to the main
     # output. Keep the stock Markdown and plain text renderers for alternate formats.
-    if folder in get_snapshot_role_names("files") and not filename.lower().endswith((".md", ".markdown", ".txt")):
+    if folder in get_snapshot_role_names("files"):
+        plugin = get_plugin_catalog().get(folder)
+        if (
+            plugin
+            and plugin.manifest.get("snapshot_output_group") == "article_text"
+            and filename.lower().endswith((".md", ".markdown", ".txt"))
+        ):
+            return f"{quote(filename)}?preview=1&raw=1"
         return f"{quote(filename)}?preview=1&titlebar=0&view=preview"
     return f"{quote(filename)}?preview=1&raw=1"
 

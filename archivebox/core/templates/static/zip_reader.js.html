@@ -1,4 +1,4 @@
-        // Only expose listing a directory and opening a file. Keep range reads,
+        // List directories and stream files or subfolders. Keep range reads,
         // ZIP64 offsets, decompression and integrity checks private to this reader.
         const indexZip = (() => {
           const CHUNK = 256 * 1024, decoder = new TextDecoder();
@@ -182,7 +182,7 @@
                   local,
                   flags,
                   method,
-                  crc,
+                  crc, time, dosDate: date,
                   archive,
                   date: date
                     ? new Date(
@@ -199,7 +199,7 @@
             }
             // Expose the same per-folder metadata and lazy streams as saved files.
             // Do not decompress or even read local headers until an entry is opened.
-            return (prefix) => {
+            const listDirectory = (prefix) => {
               const children = new Map();
               for (const file of entries) {
                 if (!file.path.startsWith(prefix)) continue;
@@ -217,23 +217,102 @@
               }
               return [...children.values()];
             };
+            // Browsing stays lazy. Only a click on a subfolder's ZIP needs
+            // to read its compressed bytes. The root uses the original URL.
+            listDirectory.folderZip = prefix => {
+              const members = entries.filter(file => !file.directory && file.path.startsWith(prefix));
+              const folder = prefix.split("/").at(-2);
+              return {
+                name: folder + ".zip",
+                size: members.reduce((n, file) => n + file.compressed, 0),
+                open: () => {
+                  const chunks = zipChunks(members, prefix.length - folder.length - 1);
+                  return new ReadableStream({
+                    async pull(controller) {
+                      const chunk = await chunks.next();
+                      if (chunk.done) controller.close();
+                      else controller.enqueue(chunk.value);
+                    },
+                    cancel: () => chunks.return(),
+                  });
+                },
+              };
+            };
+            return listDirectory;
+          }
+          // Copy compressed ranges without expanding untrusted archives or
+          // uploading anything. Rebuild only the names, offsets and directory.
+          // ZIP64 keeps offsets valid for large trees and more than 65535 files.
+          async function* zipChunks(members, start) {
+            const encoder = new TextEncoder(), directory = [];
+            let offset = 0;
+            for (const file of members) {
+              const name = encoder.encode(file.path.slice(start));
+              if (name.length > 65535 || file.flags & 1) throw Error("Unsupported ZIP entry");
+              const local = new DataView(new ArrayBuffer(30));
+              local.setUint32(0, 0x04034b50, true);
+              local.setUint16(4, 45, true);
+              local.setUint16(6, 0x800, true); // UTF-8, sizes known, no data descriptor
+              local.setUint16(8, file.method, true);
+              local.setUint16(10, file.time, true);
+              local.setUint16(12, file.dosDate, true);
+              local.setUint32(14, file.crc, true);
+              local.setUint32(18, 0xffffffff, true);
+              local.setUint32(22, 0xffffffff, true);
+              local.setUint16(26, name.length, true);
+              local.setUint16(28, 20, true);
+              const extra = new DataView(new ArrayBuffer(28));
+              extra.setUint16(0, 1, true);
+              extra.setUint16(2, 16, true);
+              extra.setBigUint64(4, BigInt(file.size), true);
+              extra.setBigUint64(12, BigInt(file.compressed), true);
+              yield new Uint8Array(local.buffer);
+              yield name;
+              yield new Uint8Array(extra.buffer.slice(0, 20));
+              const stream = await compressedStream(file);
+              yield* stream;
+              const record = new DataView(new ArrayBuffer(46));
+              record.setUint32(0, 0x02014b50, true);
+              record.setUint16(4, 45, true);
+              new Uint8Array(record.buffer, 6, 26).set(new Uint8Array(local.buffer, 4));
+              record.setUint16(30, 28, true);
+              record.setUint32(42, 0xffffffff, true);
+              extra.setUint16(2, 24, true);
+              extra.setBigUint64(20, BigInt(offset), true);
+              directory.push(new Uint8Array(record.buffer), name, new Uint8Array(extra.buffer));
+              offset += 50 + name.length + file.compressed;
+            }
+            yield* directory;
+            const size = directory.reduce((n, chunk) => n + chunk.length, 0);
+            // End of central directory, locator, then the classic ZIP trailer.
+            const end = new DataView(new ArrayBuffer(56 + 20 + 22));
+            end.setUint32(0, 0x06064b50, true);
+            end.setBigUint64(4, 44n, true);
+            end.setUint16(12, 45, true);
+            end.setUint16(14, 45, true);
+            end.setBigUint64(24, BigInt(members.length), true);
+            end.setBigUint64(32, BigInt(members.length), true);
+            end.setBigUint64(40, BigInt(size), true);
+            end.setBigUint64(48, BigInt(offset), true);
+            end.setUint32(56, 0x07064b50, true);
+            end.setBigUint64(64, BigInt(offset + size), true);
+            end.setUint32(72, 1, true);
+            end.setUint32(76, 0x06054b50, true);
+            new Uint8Array(end.buffer, 84, 12).fill(255);
+            yield new Uint8Array(end.buffer);
           }
           const crcTable = Uint32Array.from({ length: 256 }, (_, n) => {
             for (let i = 0; i < 8; i++)
               n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1;
             return n >>> 0;
           });
-          async function entryStream(file, signal) {
-            if (file.flags & 1)
-              throw Error("Encrypted ZIP entries cannot be previewed");
-            if (![0, 8].includes(file.method))
-              throw Error("This ZIP compression method cannot be previewed");
+          async function compressedStream(file, signal) {
             const h = view(await range(file.archive, file.local, 30, signal));
             if (h.getUint32(0, true) !== 0x04034b50)
               throw Error("Invalid ZIP file header");
             const start =
               file.local + 30 + h.getUint16(26, true) + h.getUint16(28, true);
-            let stream = file.compressed
+            return file.compressed
               ? (
                   await rangeResponse(
                     file.archive,
@@ -243,6 +322,13 @@
                   )
                 ).body
               : new Blob([]).stream();
+          }
+          async function entryStream(file, signal) {
+            if (file.flags & 1)
+              throw Error("Encrypted ZIP entries cannot be previewed");
+            if (![0, 8].includes(file.method))
+              throw Error("This ZIP compression method cannot be previewed");
+            let stream = await compressedStream(file, signal);
             if (file.method === 8)
               stream = stream.pipeThrough(new DecompressionStream("deflate-raw"));
             let size = 0,

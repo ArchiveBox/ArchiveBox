@@ -211,7 +211,7 @@
           const save = file.row.querySelector(".entry-download");
           if (save) {
             const download = save.cloneNode(true);
-            if (!download.href) download.onclick = () => save.click();
+            if (!download.href && !file.directory) download.onclick = () => save.click();
             details.append(download);
           }
           caption.append(details);
@@ -275,7 +275,7 @@
           // Keep the chosen view when navigating folders without carrying a
           // selected filename or type filter into the next directory.
           if (!archivePath && location.protocol !== "file:") {
-            for (const link of document.querySelectorAll("tr.folder a.entry, tr.parent a.entry, #breadcrumbs a, header a.toolbar-link:not([data-snapshot-page])")) {
+            for (const link of document.querySelectorAll("tr.folder a.entry, tr.parent a.entry, #breadcrumbs a")) {
               const folder = new URL(link.href);
               if (!folder.searchParams.has("files") || folder.searchParams.has("download")) continue;
               folder.searchParams.set("layout", layout);

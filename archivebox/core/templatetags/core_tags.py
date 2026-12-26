@@ -1813,8 +1813,12 @@ def write_static_ui_assets(export_root):
 
 def write_static_plugin_previews(context, *, player_files: dict[str, str] | None = None):
     """Materialize existing output viewers beside unchanged saved files."""
+    import zipfile
+
     from django.template.loader import render_to_string
     from archivebox.misc.serve_static import (
+        _iter_visible_files,
+        _safe_zip_stem,
         _render_directory_index,
         _render_text_preview_document,
         _render_image_preview_document,
@@ -1969,12 +1973,26 @@ def write_static_plugin_previews(context, *, player_files: dict[str, str] | None
                     _render_text_preview_document(source.read_text(errors="replace"), source.name, download_url=output_url),
                     "source",
                 )
+            # A browser opened on disk cannot fetch siblings to assemble a
+            # ZIP. Package the originals before generating child index pages.
+            # Only portable copies materialize directory browsers.
+            # Chrome ignores the download filename across opaque file: origins.
+            # Keep the generated key in the parent and the folder name on disk.
+            key = hashlib.sha256(folder.relative_to(directory).as_posix().encode()).hexdigest()[:16]
+            stem = _safe_zip_stem(folder.name)[:240]
+            bundle = generated / key / f"{stem}.zip"
+            bundle.parent.mkdir()
+            root = folder.resolve()
+            with zipfile.ZipFile(bundle, "x", zipfile.ZIP_DEFLATED) as archive:
+                for entry in _iter_visible_files(root):
+                    archive.write(entry, Path(stem) / entry.relative_to(root))
             response = _render_directory_index(
                 None,
                 folder.relative_to(directory).as_posix(),
                 folder,
                 directory,
                 static_previews=previews | directory_previews,
+                zip_url=quote(os.path.relpath(bundle, folder), safe="/"),
                 static_export_root=context.get("STATIC_EXPORT_ROOT", CONSTANTS.DATA_DIR),
             )
             index.write_bytes(response.content)

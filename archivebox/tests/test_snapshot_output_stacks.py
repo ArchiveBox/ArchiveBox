@@ -2084,6 +2084,7 @@ def test_refreshed_metadata_card_replaces_warm_saved_output(snapshot, live_serve
     from urllib.parse import urlsplit
     from playwright.sync_api import expect, sync_playwright
     from archivebox.machine.models import Machine
+    from archivebox.plugins.discovery import get_snapshot_role_names
 
     port = urlsplit(live_server.url).port
     machine = Machine.current()
@@ -2153,7 +2154,19 @@ def test_refreshed_metadata_card_replaces_warm_saved_output(snapshot, live_serve
             assert card.get_attribute("src") != original_card
             expect(leaf.locator("body")).to_contain_text("RefreshedCapture")
             card.locator("xpath=ancestor::button").click()
-            full = page.frame_locator("#main-frame")
+            listing = page.frame_locator("#main-frame")
+            # Released plugins may still use the standalone viewer. Check
+            # the same output and revision inside either presentation.
+            uses_files = plugin in get_snapshot_role_names("files")
+            full = listing
+            if uses_files:
+                expect(listing.locator(".toolbar #filename")).to_have_text(filename)
+                expect(listing.locator("body > header")).to_have_count(0)
+                full = listing.frame_locator('iframe[name="file-preview"]')
+                expect(full.locator("body > header")).to_be_hidden()
+                with page.expect_download() as download:
+                    listing.locator(".toolbar #download").click()
+                assert download.value.path().read_bytes() == saved_bytes("RefreshedCapture")
             expect(full.locator("body")).to_contain_text("RefreshedCapture")
             with localhost_session() as http:
                 for link in ("#download", "#raw"):
@@ -2164,6 +2177,11 @@ def test_refreshed_metadata_card_replaces_warm_saved_output(snapshot, live_serve
                     if link == "#download":
                         assert response.content == saved_bytes("RefreshedCapture")
                     assert "_abx_rev=" in href
+            if uses_files:
+                listing.locator('[data-view="source"]').click()
+                expect(full.locator("pre")).to_contain_text("RefreshedCapture")
+                listing.locator('[data-view="preview"]').click()
+                expect(full.locator("body")).to_contain_text("RefreshedCapture")
 
         finally:
             browser.close()

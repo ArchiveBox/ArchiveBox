@@ -458,9 +458,17 @@ def _iter_visible_files(root: Path, cancelled: threading.Event | None = None):
                 yield entry
 
 
-def _iter_zip_files(root: Path, cancelled: threading.Event, remote: bool):
-    if not remote:
-        yield from _iter_visible_files(root, cancelled)
+def _iter_zip_files(root: Path, cancelled: threading.Event, remote: bool, included: set[str] | None):
+    seen = set()
+    for entry in _iter_visible_files(root, cancelled):
+        if included is not None or remote:
+            relative = entry.relative_to(root).as_posix()
+            if included is not None and relative not in included:
+                continue
+            if remote:
+                seen.add(relative)
+        yield entry
+    if not remote or cancelled.is_set():
         return
 
     from django.db import connections
@@ -469,18 +477,14 @@ def _iter_zip_files(root: Path, cancelled: threading.Event, remote: bool):
     # Start sending local entries immediately. Downloading an entire B2
     # directory before returning headers can consume the replay deadline
     # and keep fetching files even after the browser has disconnected.
-    seen = set()
-    for entry in _iter_visible_files(root, cancelled):
-        seen.add(entry.relative_to(root).as_posix())
-        yield entry
-    if cancelled.is_set():
-        return
     storage = archive_storage()
     prefix = root.relative_to(storage.location).as_posix()
     try:
         for relative, _ in storage.children(prefix):
             if cancelled.is_set():
                 return
+            if included is not None and relative not in included:
+                continue
             if relative in seen or not valid_name(relative) or any(part.startswith(".") for part in relative.split("/")):
                 continue
             # Keep the same containment rules as the local walk. Do not
@@ -513,6 +517,7 @@ def _build_directory_zip_response(
     mtime: float,
     config=None,
     remote: bool = False,
+    included: set[str] | None = None,
 ) -> StreamingHttpResponse:
     root_name = _safe_zip_stem(fullpath.name or Path(path).name or "archivebox")
     output_queue: queue.Queue[bytes | BaseException | None] = queue.Queue(maxsize=8)
@@ -542,7 +547,7 @@ def _build_directory_zip_response(
             try:
                 zip_file = zipfile.ZipFile(writer, mode="w", compression=zipfile.ZIP_DEFLATED, compresslevel=6)
                 try:
-                    for entry in _iter_zip_files(fullpath, cancelled, remote):
+                    for entry in _iter_zip_files(fullpath, cancelled, remote, included):
                         if cancelled.is_set():
                             break
                         rel_parts = entry.relative_to(fullpath).parts
@@ -722,6 +727,7 @@ def _render_directory_index(
     pinned_directory: Path | None = None,
     static_previews: dict | None = None,
     static_export_root: Path | None = None,
+    zip_url: str = "",
     listing: dict | None = None,
 ) -> HttpResponse:
     from archivebox.core.middleware import admin_login_hint
@@ -735,11 +741,20 @@ def _render_directory_index(
         )
     except TemplateDoesNotExist:
         return static.directory_index(path, fullpath)
+    login_hint = False
     if request is not None and static_previews is None:
         authorize_viewer_scripts(request, template.template.source)
-
-    if listing is not None:
-        return HttpResponse(template.render(listing))
+        # Snapshot hosts only receive the one-bit hint. It controls whether
+        # ZIP links are crawlable and must never require a Django session.
+        login_hint = admin_login_hint(request)
+        if login_hint:
+            request.archivebox_cache_policy = "private"
+        query = request.GET.copy()
+        query["download"] = "zip"
+        zip_url = f"{quote(request.path, safe='/')}?{query.urlencode()}"
+        if listing is not None:
+            listing.update(zip_url=zip_url, card=request.GET["card"], admin_login_hint=login_hint)
+            return HttpResponse(template.render(listing))
 
     entries = []
     visible_entries = []
@@ -829,6 +844,13 @@ def _render_directory_index(
         preview_url = quote(os.path.relpath(document_root / preview_path, fullpath), safe="/") if preview_path else ""
         if preview:
             preview_url = file_preview_url(path.strip("/"), url)
+        raw_url = ""
+        # A card's revision must reach the embedded viewer and its original
+        # file too, or a recapture can reopen an immutable cached response.
+        if preview and request.GET.get("file") == url and (revision := request.GET.get("_abx_rev")):
+            suffix = f"&_abx_rev={quote(revision, safe='')}"
+            preview_url += suffix
+            raw_url = f"{quote(url)}?raw=1{suffix}"
         entries.append(
             {
                 "name": url,
@@ -838,6 +860,7 @@ def _render_directory_index(
                 "inline_preview": (preview and entry.suffix.lower() not in {".zip", ".pdf"})
                 or bool(preview_path and preview_path.endswith("-source.html")),
                 "preview_url": preview_url,
+                "raw_url": raw_url,
                 "mimetype": "Directory" if is_dir else mime,
                 "size_bytes": (directory_size or 0) if is_dir else stat_result.st_size,
                 "is_dir": is_dir,
@@ -848,7 +871,6 @@ def _render_directory_index(
 
     static_cache_key = ""
     if static_previews is not None:
-        zip_url = ""
         directory_query = "index.html"
         snapshot_page_url = quote(os.path.relpath(document_root / "index.html", fullpath), safe="/")
     else:
@@ -856,12 +878,6 @@ def _render_directory_index(
 
         static_cache_key = get_static_cache_key()
         assert request is not None
-        zip_query = request.GET.copy()
-        zip_query["download"] = "zip"
-        zip_url = quote(request.path, safe="/")
-        if zip_query:
-            zip_url = f"{zip_url}?{zip_query.urlencode()}"
-
         directory_query = "?files=1" if request.GET.get("files") else ""
         path_suffix = f"{path.strip('/')}/" if path.strip("/") else ""
         snapshot_page_url = request.path
@@ -896,12 +912,9 @@ def _render_directory_index(
         "STATIC_EXPORT_DIR": fullpath,
         "snapshot_page_url": snapshot_page_url,
         "static_export": static_previews is not None,
-        "admin_login_hint": static_previews is None and admin_login_hint(request),
+        "admin_login_hint": login_hint,
         "STATIC_CACHE_KEY": static_cache_key,
     }
-    if request is not None and context["admin_login_hint"]:
-        # The ZIP links vary with the same hint as the snapshot header.
-        request.archivebox_cache_policy = "private"
     with measure_replay_phase(request, "render"):
         return HttpResponse(template.render(context))
 
@@ -1647,22 +1660,9 @@ def _serve_static_response(
         config = get_config(resolve_plugins=False)
     cache_policy = getattr(request, "archivebox_cache_policy", None) or _cache_policy(config=config)
     if statobj is not None and stat.S_ISDIR(statobj.st_mode):
-        if request.GET.get("download") == "zip" and show_indexes:
-            response = _build_directory_zip_response(
-                fullpath,
-                path,
-                remote="archive_remote" in settings.STORAGES and bool(request.__dict__.get("archivebox_snapshot")),
-                is_archive_replay=is_archive_replay,
-                use_async_stream=_is_asgi_request(request),
-                head_only=request.method == "HEAD",
-                mtime=statobj.st_mtime,
-                config=config,
-            )
-            response.headers["Cache-Control"] = f"{cache_policy}, max-age=60, stale-while-revalidate=300"
-            return response
         if show_indexes:
-            # Only legacy snapshot-root links name a card. Resolve them here
-            # so the directory renderer only receives a prepared listing.
+            # A saved card is a subset of the snapshot. Resolve its manifest
+            # for downloads too, before walking the tree or restoring remote files.
             listing = None
             if (
                 not path.strip("/")
@@ -1673,6 +1673,20 @@ def _serve_static_response(
                 from archivebox.plugins.cards import file_card_context
 
                 listing = file_card_context(owner, key, request, _load_file_inventory(canonical_root) or {})
+            if request.GET.get("download") == "zip":
+                response = _build_directory_zip_response(
+                    fullpath,
+                    path,
+                    included={entry["name"] for entry in listing["entries"]} if listing is not None else None,
+                    remote="archive_remote" in settings.STORAGES and bool(request.__dict__.get("archivebox_snapshot")),
+                    is_archive_replay=is_archive_replay,
+                    use_async_stream=_is_asgi_request(request),
+                    head_only=request.method == "HEAD",
+                    mtime=statobj.st_mtime,
+                    config=config,
+                )
+                response.headers["Cache-Control"] = f"{cache_policy}, max-age=60, stale-while-revalidate=300"
+                return response
             response = _render_directory_index(
                 request,
                 path,
@@ -1681,6 +1695,7 @@ def _serve_static_response(
                 listing=listing,
                 pinned_directory=pinned if pinned != fullpath and fullpath.is_relative_to(canonical_root) else None,
             )
+            cache_policy = getattr(request, "archivebox_cache_policy", None) or cache_policy
             response.headers["Cache-Control"] = f"{cache_policy}, max-age=60, stale-while-revalidate=300"
             response.headers["Last-Modified"] = http_date(statobj.st_mtime)
             return _apply_archive_replay_headers(

@@ -45,34 +45,12 @@
       a.action:hover {
         background: var(--selected);
       }
-      header {
-        display: flex;
-        align-items: center;
-        gap: 12px;
-        padding: 10px 16px;
-        border-bottom: 1px solid var(--line);
-      }
       .entry-name,
-      #filename,
-      h1 {
+      #filename {
         min-width: 0;
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
-      }
-      h1 {
-        font-size: 14px;
-        font-weight: 600;
-        margin: 0;
-      }
-      a.action svg {
-        vertical-align: -3px;
-      }
-      nav {
-        display: flex;
-        gap: 6px;
-        margin-left: auto;
-        flex-shrink: 0;
       }
       .toolbar {
         display: flex;
@@ -337,7 +315,6 @@
         height: 480px;
       }
       body[data-zip-view^="repository"] #files,
-      body[data-zip-view="repository-card"] header,
       body[data-zip-view="repository-card"] .toolbar,
       body[data-zip-view="repository-card"] thead,
       body[data-zip-view="repository-card"] .size,
@@ -376,13 +353,6 @@
         font-size: 10px;
       }
       @media (max-width: 640px) {
-        header {
-          flex-wrap: wrap;
-          padding: 9px 12px;
-        }
-        nav {
-          margin-left: 0;
-        }
         .toolbar {
           padding: 8px 12px;
           gap: 8px;
@@ -437,8 +407,22 @@
       }
       .directory-entry td:has(.directory-link) { height: 50px; padding-block: 6px; }
       .directory-entry .name { overflow: hidden; }
-      .toolbar-link { white-space: nowrap; }
-      nav { flex-wrap: wrap; max-width: 100%; }
+      .toolbar-link, #download-zip {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex: none;
+        gap: 4px;
+        height: 28px;
+        padding: 0 5px;
+        color: var(--muted);
+        border-radius: 5px;
+      }
+      .toolbar-link:hover { background: var(--selected); }
+      /* Closing a preview keeps the last file in history. Only an open
+         preview changes the toolbar download from the folder to that file. */
+      body:has(#preview:not([hidden])) .toolbar:has(#download:not([hidden])) #download-zip,
+      #download-zip.is-loading svg { display: none; }
       a.entry-download { border-radius: 5px; }
       a.entry-download:hover { background: var(--selected); }
       .archivebox-zip-spinner { display: none; width: 12px; height: 12px; border: 2px solid var(--blue); border-right-color: transparent; border-radius: 50%; animation: archivebox-zip-spin .75s linear infinite; }
@@ -496,6 +480,8 @@
       @media (max-width: 600px) { .toolbar { padding-left: 8px; } }
       @media (max-width: 510px) {
         .toolbar { gap: 3px; }
+        .toolbar-link, #download-zip { padding: 0 3px; }
+        #download-zip .archivebox-zip-label { display: none; }
         .toolbar :is(#download, #close, #fullscreen:not([hidden])) { width: 22px; }
         .preview-head { flex-basis: 100%; }
         body[data-layout=split] #search { display: none; }
@@ -587,32 +573,9 @@
     </style>
   </head>
   <body{% if output_path %} data-output="{{ output_path }}" data-size="{{ archive_size }}"{% endif %}>
-    {% if output_path or not title %}<header>
-      <h1 id="title">{% if output_path %}{{ title }}{% else %}{{ directory }}{% endif %}</h1>
-      {% if output_path %}
-      <nav id="actions" aria-label="Output actions">
-        <a class="action" id="files">View all files</a>
-      {% else %}
-      <nav class="directory-toolbar" aria-label="{% translate "Directory navigation" %}">
-        {% if directory != "/" %}
-          <a class="action toolbar-link" href="{{ parent_url }}"{% if not static_export %} rel="nofollow"{% endif %}>↩ {% translate "Up One Level" %}</a>
-        {% endif %}
-        <a class="action toolbar-link" data-snapshot-page href="{{ snapshot_page_url }}">⌂ {% translate "Snapshot Page" %}</a>
-        {% if zip_url %}{% if admin_login_hint %}<a href="{{ zip_url }}"{% else %}<button type="button" data-zip-path="{{ zip_url|url_without_query }}"{% endif %}
-          aria-label="{% translate "Download Zip" %}"
-          class="action toolbar-link archivebox-zip-button"
-          data-loading-label="{% translate "Preparing..." %}"
-          onclick="return window.archiveboxHandleZipClick(this, event);"
-        >
-          <span class="archivebox-zip-spinner" aria-hidden="true"></span>
-          {% include "static/download_icon.html" %} <span class="archivebox-zip-label">ZIP</span>
-        {% if admin_login_hint %}</a>{% else %}</button>{% endif %}{% endif %}
-      {% endif %}
-      </nav>
-    </header>{% endif %}
     <div class="toolbar">
       <div class="preview-head">
-        <div id="breadcrumbs">
+        <div id="breadcrumbs"{% if not output_path %} role="heading" aria-level="1" aria-label="{{ title|default:directory }}"{% endif %}>
           {% translate "Files" as files_label %}
           {% if output_path %}
             <button type="button" aria-label="{{ files_label }}" title="{{ files_label }}">
@@ -654,12 +617,33 @@
         </button>
       </div>
       <input id="search" type="search" aria-label="{% translate "Filter files" %}" placeholder="{% translate "Filter files" %}">
+      {% if output_path %}
+        <a id="files" class="toolbar-link" aria-label="{% translate 'View all files' %}" title="{% translate 'View all files' %}">↩</a>
+      {% else %}
+        <a class="toolbar-link" data-snapshot-page href="{{ snapshot_page_url }}" aria-label="⌂ {% translate 'Snapshot Page' %}" title="{% translate 'Snapshot Page' %}">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 10 12 3l9 7v11h-6v-7H9v7H3z"/>
+          </svg>
+        </a>
+      {% endif %}
       <button type="button" id="fullscreen" data-enter="{% translate "Enter fullscreen" %}" data-exit="{% translate "Exit fullscreen" %}" hidden>
         <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path class="expand" d="M7 2H2v5m0-5 5.5 5.5M13 2h5v5m0-5-5.5 5.5M2 13v5h5m-5 0 5.5-5.5M13 18h5v-5m0 5-5.5-5.5"/>
           <path class="collapse" d="M2 7.5h5.5V2M2 2l5.5 5.5M18 7.5h-5.5V2M18 2l-5.5 5.5M2 12.5h5.5V18M2 18l5.5-5.5M18 12.5h-5.5V18M18 18l-5.5-5.5"/>
         </svg>
       </button>
+      {% if output_path or zip_url %}
+        {% if output_path or static_export %}<a download href="{{ zip_url }}"
+        {% elif admin_login_hint %}<a href="{{ zip_url }}"
+        {% else %}<button type="button" data-zip-path="{{ zip_url|url_without_query }}{% if card %}?card={{ card|urlencode }}{% endif %}"
+        {% endif %}
+          id="download-zip" class="action archivebox-zip-button"
+          aria-label="{% if output_path %}Download ZIP{% else %}{% translate 'Download Zip' %}{% endif %}"
+          title="{% translate 'Download Zip' %}" data-loading-mode="spinner-only">
+          <span class="archivebox-zip-spinner" aria-hidden="true"></span>
+          {% include "static/download_icon.html" %}<span class="archivebox-zip-label">ZIP</span>
+        {% if output_path or static_export or admin_login_hint %}</a>{% else %}</button>{% endif %}
+      {% endif %}
       <button id="download" aria-label="Download" title="Download">
         {% include "static/download_icon.html" %}
       </button>
@@ -687,7 +671,7 @@
             {% if not output_path %}
             {% if directory != "/" %}
               <tr class="directory-entry parent"><td>
-                <a class="directory-link entry" href="{{ parent_url }}"{% if not static_export %} rel="nofollow"{% endif %}>
+                <a class="directory-link entry" aria-label="↩ {% translate 'Up One Level' %}" href="{{ parent_url }}"{% if not static_export %} rel="nofollow"{% endif %}>
                   <span class="entry-icon" aria-hidden="true">↩</span>
                   <span class="entry-label">
                     <span class="entry-name">../</span>
@@ -710,7 +694,7 @@
                   <span class="entry-name" title="{{ f }}">{{ f }}</span>
                 </a>
                 </td><td class="size entry-size">{{ entry.size }}</td><td class="entry-type type" title="{{ entry.mimetype }}">{{ entry.mimetype }}</td><td class="download-column">
-                {% if entry.is_dir %}{% if not static_export %}{% if admin_login_hint %}<a href="{{ f|urlencode }}?files=1&amp;download=zip"{% else %}<button type="button" data-zip-path="{{ f|urlencode }}"{% endif %} class="entry-download archivebox-zip-button" onclick="return window.archiveboxHandleZipClick(this, event);" aria-label="{% blocktranslate %}Download {{ f }}{% endblocktranslate %}" title="{% blocktranslate %}Download {{ f }}{% endblocktranslate %}">{% include "static/download_icon.html" %}{% if admin_login_hint %}</a>{% else %}</button>{% endif %}{% endif %}{% else %}<a class="entry-download" aria-label="{% blocktranslate %}Download {{ f }}{% endblocktranslate %}" title="{% blocktranslate %}Download {{ f }}{% endblocktranslate %}" href="{% if entry.raw_url %}{{ entry.raw_url }}{% else %}{{ f|urlencode }}?raw=1{% endif %}" download>{% include "static/download_icon.html" %}</a>{% endif %}
+                {% if entry.is_dir %}{% if not static_export %}{% if admin_login_hint %}<a href="{{ f|urlencode }}?files=1&amp;download=zip"{% else %}<button type="button" data-zip-path="{{ f|urlencode }}"{% endif %} class="entry-download archivebox-zip-button" aria-label="{% blocktranslate %}Download {{ f }}{% endblocktranslate %}" title="{% blocktranslate %}Download {{ f }}{% endblocktranslate %}">{% include "static/download_icon.html" %}{% if admin_login_hint %}</a>{% else %}</button>{% endif %}{% endif %}{% else %}<a class="entry-download" aria-label="{% blocktranslate %}Download {{ f }}{% endblocktranslate %}" title="{% blocktranslate %}Download {{ f }}{% endblocktranslate %}" href="{% if entry.raw_url %}{{ entry.raw_url }}{% else %}{{ f|urlencode }}?raw=1{% endif %}" download>{% include "static/download_icon.html" %}</a>{% endif %}
               </td></tr>
               {% endwith %}
             {% endfor %}
@@ -742,7 +726,6 @@
         if (repository) document.body.dataset.zipView = compact ? "repository-card" : zipView || "repository-tree";
         if (parent !== window && repository && !compact && window.name === "repository") {
           document.documentElement.classList.add("embedded");
-          if (!archivePath) document.querySelector("header")?.remove();
         }
         const rootReadme = /^(readme(?:\.(?:md|markdown|rst|txt))?)$/i;
         const MAX_PREVIEW = compact ? 64 * 1024 : 16 * 1024 * 1024;
@@ -892,6 +875,17 @@
           if (ready) viewParams.delete("view");
           search.value = "";
           const prefix = next;
+          const zip = byId("download-zip");
+          if (prefix) {
+            zip.href = "#";
+            zip.onclick = event => {
+              event.preventDefault();
+              downloadFile(listDirectory.folderZip(prefix));
+            };
+          } else {
+            zip.href = raw.href;
+            zip.onclick = null;
+          }
           const crumbs = byId("breadcrumbs");
           // Keep the same root icon when navigating inside a ZIP.
           const root = crumbs.firstElementChild;
@@ -902,6 +896,10 @@
             b.onclick = () => browse(path);
             crumbs.append(b);
           };
+          if (!repository) {
+            crumbs.append(el("span", "/"));
+            crumb(document.title, "");
+          }
           let part = "";
           for (const segment of prefix.split("/").filter(Boolean)) {
             part += segment + "/";
@@ -943,11 +941,6 @@
           const requested = viewParams.get("layout") || defaultLayout;
           const file = files.find(file => canPreview(file) && file.path === viewParams.get("file"));
           const initial = file || files.find(file => canPreview(file) && file.path === "{{ initial_file|escapejs }}");
-          // An embedded preview already has snapshot navigation and
-          // file controls. Keep folder navigation on standalone pages.
-          if (initial && parent !== window && !archivePath && requested === "preview") {
-            document.querySelector("header")?.remove();
-          }
           lastFile = initial;
           lastFile?.row.classList.add("selected");
           if (!compact && initial && (previewLayout(requested) || !viewParams.has("layout"))) {
@@ -967,9 +960,12 @@
           clearPreview();
           lastFile?.row.classList.remove("selected");
           lastFile = selected = file;
+          // Plugin viewers replace the generic title bar with the same
+          // Preview / Source switch used by HTML and Markdown files.
+          const pluginPreview = file.preview && new URL(file.preview).searchParams.get("titlebar") === "0";
           const mode = ["preview", "source"].includes(viewParams.get("view"))
-            ? viewParams.get("view") : "{{ initial_view|default:'source'|escapejs }}";
-          modeButtons.hidden = !isDocument(file.name);
+            ? viewParams.get("view") : pluginPreview ? "preview" : "{{ initial_view|default:'source'|escapejs }}";
+          modeButtons.hidden = !pluginPreview && !isDocument(file.name);
           if (!modeButtons.hidden) viewParams.set("view", mode);
           selectView(mode);
           setLayout(next);
@@ -1043,20 +1039,7 @@
         byId("files").href = new URL("./", output).href + "?files=1";
         const raw = new URL(output);
         raw.searchParams.set("raw", "1");
-        const download = el("a", null, "action");
-        download.title = "Download ZIP";
-        download.setAttribute("aria-label", download.title);
-        download.append(downloadIcon.cloneNode(true), " ZIP");
-        download.href = raw.href;
-        download.download = "";
-        if (repository) {
-          // The Git viewer already identifies the repository above this listing.
-          document.querySelector("header").remove();
-          document.querySelector(".toolbar").append(download);
-        } else {
-          byId("actions").insertBefore(download, byId("files"));
-          document.title = byId("title").textContent;
-        }
+        byId("download-zip").href = raw.href;
         let listDirectory;
         indexZip({url: raw.href, size: Number(document.body.dataset.size)})
           .then(list => {
@@ -1104,6 +1087,13 @@
         }));
         restoreFile();
         ready = true;
+        {% if not static_export %}
+        // Use the delegated handler for folder rows and the toolbar alike.
+        document.addEventListener("click", event => {
+          const link = event.target.closest(".archivebox-zip-button");
+          if (link) window.archiveboxHandleZipClick(link, event);
+        });
+        {% endif %}
         // The snapshot shell owns navigation when this browser is its preview.
         // Downloads and modified clicks retain their ordinary link behavior.
         document.addEventListener("click", (event) => {
