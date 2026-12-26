@@ -6,7 +6,7 @@ from django import forms
 from django.core import signing
 from django.db import transaction
 from django.db.models import Q
-from django.contrib import admin
+from django.contrib import admin, messages
 from django.contrib.admin.options import ActionLocation
 from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied
@@ -23,6 +23,7 @@ from archivebox.core.permissions import (
     PERMISSIONS_CHOICES,
     PERMISSIONS_META,
     can_manage_sharing,
+    folder_descendants,
     sharing_owner,
     normalize_permissions,
     render_permission_icon,
@@ -155,9 +156,37 @@ class PermissionsAdminMixin(ScopedAdminMixin):
             raise PermissionDenied
         if request.method == "GET":
             return self.sharing_controls(request, record)
+        if "share_action" in request.POST:
+            return self.save_share(request, record)
         if not crawl and "permissions" not in request.POST:
             return self.edit_sharing(request, record)
 
+        return self.set_visibility(request, record)
+
+    def set_bulk_visibility(self, request, queryset, update):
+        from archivebox.core.share_review import crawl_snapshots, review_share
+        from archivebox.core.permissions import personal_snapshots
+
+        permissions = request.POST.get("permissions", "").strip().lower()
+        if permissions not in dict(self.permission_choices):
+            messages.error(request, "Choose a valid permissions value.")
+            return
+        crawl = self.opts.model_name == "crawl"
+        if not request.user.is_superuser:
+            queryset = queryset.filter(created_by=request.user) if crawl else queryset.filter(personal_snapshots(request.user))
+        if "share_action" in request.POST:
+            # Strip admin annotations and ordering before grouping. In particular
+            # tag joins must not count the same selected snapshot more than once.
+            snapshots = crawl_snapshots(queryset) if crawl else Snapshot.objects.filter(pk__in=queryset.order_by().values("pk"))
+            if review := review_share(request, scoped_records(request.user, snapshots), permissions):
+                return review
+        updated = update(queryset, permissions)
+        messages.success(request, f"Set permissions to {permissions} on {updated} {self.opts.model_name}(s).")
+        if "share_action" in request.POST:
+            return JsonResponse({"redirect": request.get_full_path()})
+
+    def set_visibility(self, request, record):
+        crawl = self.opts.model_name == "crawl"
         permissions = request.POST.get("permissions", "").strip().lower()
         if permissions not in dict(self.permission_choices):
             return HttpResponseBadRequest("Invalid permissions value")
@@ -228,13 +257,11 @@ class PermissionsAdminMixin(ScopedAdminMixin):
             self.invitations(record).filter(email__iexact=email, pk__lt=invitation.pk).delete()
         return self.sharing_controls(request, record, sent=True, invitation=invitation.pk if invitation else None)
 
-    def sharing_controls(self, request, record, **result):
-        from archivebox.core.templatetags.core_tags import folder_display_name
-
+    def sharing_context(self, request, record, *, owner=None, grants=None):
         # Only the open popup needs the user list. Never resolve smart-folder matches here.
         crawl = self.opts.model_name == "crawl"
-        owner = self.sharing_owner_id(record)
-        folder = record if isinstance(record, Folder) else None
+        current_owner = self.sharing_owner_id(record)
+        owner = owner if owner is not None else current_owner
         parent = record.parent if isinstance(record, Folder) else record.folder
         inherited = {}
         if parent:
@@ -254,8 +281,17 @@ class PermissionsAdminMixin(ScopedAdminMixin):
         # Crawl access follows its folder. Never fan out grants to individual captures.
         readers = set() if crawl else set(record.shared_with.values_list("pk", flat=True))
         editors = set() if crawl else set(record.editors.values_list("pk", flat=True))
+        # Preview the draft before resolving inherited roles. In particular a
+        # former owner can still be an editor through a parent folder.
+        for uid, access in (grants or {}).items():
+            readers.discard(uid)
+            editors.discard(uid)
+            if access == "read":
+                readers.add(uid)
+            elif access == "write":
+                editors.add(uid)
         # Keep a deactivated owner visible, without offering them to other records.
-        users = get_user_model().objects.filter(Q(is_active=True) | Q(pk=owner))
+        users = get_user_model().objects.filter(Q(is_active=True) | Q(pk=current_owner))
         if crawl:
             users = users.filter(pk__in=[owner, *inherited])
         users = list(users.order_by("username").values("id", "username", "is_staff"))
@@ -283,16 +319,27 @@ class PermissionsAdminMixin(ScopedAdminMixin):
         smtp = not crawl and bool(request.archivebox_config.EMAIL_HOST)
         invitations = self.invitations(record).values("id", "email") if smtp else []
         context = dict(users=users, owner=owner, people=people, available=available, smtp=smtp, invitations=invitations)
+        context["new_recipient"] = {"options": {"read": "Viewer", "write": "Editor", "remove": "Remove"}}
         if crawl:
-            result["crawl"] = True
             context.update(crawl=record, can_transfer=request.user.is_superuser)
             if parent and can_manage_sharing(parent, request.user):
                 context["share_folder"] = parent
+        return context
+
+    def sharing_controls(self, request, record, **result):
+        from archivebox.core.templatetags.core_tags import folder_display_name
+
+        context = self.sharing_context(request, record)
+        folder = record if isinstance(record, Folder) else None
+        if context.get("crawl"):
+            result["crawl"] = True
         result.update(
             html=render_to_string("admin/share.html#people", context),
-            owner=str(owner),
+            owner=str(context["owner"]),
             permissions=normalize_permissions(record.permissions),
         )
+        icon, label, _, _ = PERMISSIONS_META[result["permissions"]]
+        result.update(icon=icon, label=label)
         result["url"] = self.share_url(request, record, record.permissions)
         if folder:
             result["folder"] = {
@@ -312,6 +359,84 @@ class PermissionsAdminMixin(ScopedAdminMixin):
         )
         return admins.filter(username="system").first() or admins.first()
 
+    def save_share(self, request, record):
+        from archivebox.core.share_review import crawl_snapshots, review_share
+
+        post = request.POST
+        crawl = self.opts.model_name == "crawl"
+        visibility = post.get("permissions", record.permissions)
+        grants = {int(k[7:]): v for k, v in post.items() if k.startswith("access_") and k[7:].isdecimal() and len(k) <= 25}
+        if visibility not in dict(self.permission_choices) or (crawl and (grants or "owner" in post or "email" in post)):
+            return HttpResponseBadRequest("Invalid sharing settings")
+        if "owner" in post and (not post["owner"].isdecimal() or len(post["owner"]) > 18 or "email" in post):
+            return HttpResponseBadRequest("Invalid owner")
+        owner = int(post["owner"]) if "owner" in post else None
+        context = self.sharing_context(request, record, owner=owner, grants=grants)
+        users = {u["id"]: u for u in context["users"]}
+        if "owner" in post and not users.get(owner, {}).get("is_staff"):
+            return HttpResponseBadRequest("Invalid owner")
+        owner = context["owner"]
+        audience = [(p["id"], p["username"], p["options"][p["access"]]) for p in context["people"]]
+        # Keep pending changes visible above the scroll in a long list of existing viewers.
+        audience.sort(key=lambda person: person[0] not in grants)
+        revoked = post.getlist("cancel_invitation")
+        if any(not pk.isdecimal() or len(pk) > 18 for pk in revoked):
+            return HttpResponseBadRequest("Invalid invitation")
+        if visibility == "private" and "owner" not in post and not crawl:
+            audience.extend(
+                (None, i["email"], "Viewer") for i in self.invitations(record).values("email", "id") if str(i["id"]) not in revoked
+            )
+        if "email" in post:
+            if not context["smtp"]:
+                raise PermissionDenied
+            try:
+                forms.EmailField(max_length=254).clean(post["email"])
+            except forms.ValidationError:
+                return HttpResponseBadRequest("Invalid email")
+            audience.insert(0, (None, post["email"], "Viewer"))
+        if owner in users:
+            if "owner" in post:
+                audience.insert(0, (owner, users[owner]["username"], "New owner"))
+            else:
+                audience.append((owner, users[owner]["username"], "Owner"))
+
+        if crawl:
+            snapshots = crawl_snapshots(self.model.objects.filter(pk=record.pk))
+        elif isinstance(record, Folder):
+            # A smart folder grants access to its saved filter, never to
+            # arbitrary matches. Only actual folder membership is inherited.
+            folders = folder_descendants({record.pk}) if record.is_container else [record.pk]
+            snapshots = Snapshot.objects.filter(folder_id__in=folders)
+        else:
+            snapshots = Snapshot.objects.filter(pk=record.pk)
+        if review := review_share(request, scoped_records(request.user, snapshots), visibility, audience):
+            return review
+        if crawl:
+            return self.set_visibility(request, record)
+
+        # Apply the draft together. A failed grant or concurrent transfer
+        # must not leave the visibility or other recipients half changed.
+        with transaction.atomic():
+            if "permissions" in post:
+                response = self.set_visibility(request, record)
+                if response.status_code != 200:
+                    return response
+                record.refresh_from_db()
+            grants.pop(owner, None)
+            if grants and (error := self.set_recipients(request, record, grants)):
+                transaction.set_rollback(True)
+                return error
+            if revoked:
+                self.invitations(record).filter(pk__in=revoked).delete()
+            if "owner" in post:
+                response = self.set_owner(request, record, owner)
+                if response.status_code != 200:
+                    transaction.set_rollback(True)
+                return response
+        if "email" in post:
+            return self.email_share(request, record)
+        return self.sharing_controls(request, record)
+
     def edit_sharing(self, request, record):
         if "email" in request.POST:
             return self.email_share(request, record)
@@ -322,28 +447,19 @@ class PermissionsAdminMixin(ScopedAdminMixin):
                 return HttpResponseBadRequest("Invalid invitation")
             self.invitations(record).filter(pk=pk).delete()
             return self.sharing_controls(request, record, cancelled=True)
-        users = get_user_model().objects.filter(is_active=True)
         target = request.POST.get("owner", request.POST.get("recipient", ""))
         if not target.isdecimal() or len(target) > 18:
             return HttpResponseBadRequest("Invalid user")
         pk = int(target)
         if "recipient" in request.POST:
             access = request.POST.get("access")
-            if access not in {"read", "write", "remove"} or pk == self.sharing_owner_id(record):
-                return HttpResponseBadRequest("Invalid access")
-            if access != "remove" and not users.filter(pk=pk, **({"is_staff": True} if access == "write" else {})).exists():
-                return HttpResponseBadRequest("Invalid recipient")
-            # An individual grant is either read or write. Removing it leaves
-            # access inherited from a parent folder intact.
-            with transaction.atomic():
-                for level, relation in (("read", record.shared_with), ("write", record.editors)):
-                    if access == level:
-                        relation.add(pk)
-                    else:
-                        relation.remove(pk)
-                self.log_change(request, record, f"User {pk}: {access}")
+            if error := self.set_recipients(request, record, {pk: access}):
+                return error
             return self.sharing_controls(request, record, access=access)
-        if not users.filter(pk=pk, is_staff=True).exists():
+        return self.set_owner(request, record, pk)
+
+    def set_owner(self, request, record, pk):
+        if not get_user_model().objects.filter(pk=pk, is_active=True, is_staff=True).exists():
             return HttpResponseBadRequest("Invalid owner")
         # A concurrent transfer must invalidate this operation.
         rows = self.model.objects.filter(pk=record.pk, owner_id=record.owner_id)
@@ -357,8 +473,24 @@ class PermissionsAdminMixin(ScopedAdminMixin):
         if not rows.update(**changes):
             return JsonResponse({"error": "Reload to see the latest changes."}, status=409)
         self.invitations(record).delete()
-        self.log_change(request, record, f"Changed owner to {target}.")
-        return JsonResponse({"owner": target})
+        self.log_change(request, record, f"Changed owner to {pk}.")
+        return JsonResponse({"owner": str(pk)})
+
+    def set_recipients(self, request, record, grants):
+        if self.sharing_owner_id(record) in grants or not set(grants.values()) <= {"read", "write", "remove"}:
+            return HttpResponseBadRequest("Invalid access")
+        readers = {pk for pk, access in grants.items() if access == "read"}
+        editors = {pk for pk, access in grants.items() if access == "write"}
+        users = get_user_model().objects.filter(is_active=True).filter(Q(pk__in=readers) | Q(pk__in=editors, is_staff=True))
+        if set(users.values_list("pk", flat=True)) != readers | editors:
+            return HttpResponseBadRequest("Invalid recipient")
+        # Apply only the submitted changes. Replacing the whole relation
+        # could erase another editor's grants made while the popup was open.
+        with transaction.atomic():
+            for allowed, relation in ((readers, record.shared_with), (editors, record.editors)):
+                relation.remove(*(grants.keys() - allowed))
+                relation.add(*allowed)
+            self.log_change(request, record, ", ".join(f"User {pk}: {access}" for pk, access in grants.items()))
 
     def snapshot_permissions_choices(self):
         return [(value, label, PERMISSIONS_META[value][0]) for value, label in self.permission_choices]

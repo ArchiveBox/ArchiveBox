@@ -1,5 +1,5 @@
       <span class="snapshot-permissions-menu" role="dialog" aria-label="Share" popover="manual" data-snapshot-permissions-menu>
-        {% if sidebar_share %}<span class="abx-share-body">{% endif %}
+        <span class="abx-share-body"><span data-share-edit>
         <span class="abx-share-heading"><span>Share:</span> <button type="button" aria-label="Close" data-share-close><svg viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg></button></span>
         {% if sidebar_share or cl.opts.model_name != "snapshot" %}<span class="share-scope"></span>{% endif %}
         <span role="menu" aria-label="Visibility">
@@ -24,18 +24,34 @@
           <input readonly aria-label="Share URL" type="text">
           <button type="button" data-copy-link><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-2 2M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l2-2"/></svg><span>Copy link</span></button>
         </span>
-        <span role="status"></span>
+
         {% if perms.core.change_snapshot %}
           {% if sidebar_share or cl.opts.model_name != "snapshot" %}
             <a class="share-edit-snapshots"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5 4 4M4 20l4-1L21 6a2.8 2.8 0 0 0-4-4L4 15z"/></svg>Edit individual snapshot permissions</a>
           {% endif %}
         {% endif %}
         {% endif %}
-        {% if sidebar_share %}</span>{% endif %}
+        <span class="share-save" hidden><button type="button" data-share-close>Cancel</button><button type="button" data-share-save>Save</button></span>
+        </span>
+        <span data-share-review hidden></span>
+        <span role="status"></span></span>
       </span>
 
 {% partialdef person %}
   <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="9" r="4"/><path d="M4 22a8 8 0 0 1 16 0"/>{% if crown %}<path class="share-crown" d="M6 0l3.5 2L12-2l2.5 4L18 0l-1.5 5h-9Z"/>{% endif %}</svg>
+{% endpartialdef %}
+
+{% partialdef recipient %}
+      <label><span title="{{ person.username }}">{% partial person %}{{ person.username }}</span>
+        {% if person.source %}
+          <button type="button" data-parent-name="{{ person.source.name }}" data-permissions-url="{{ person.source.url }}" title="Inherited from {{ person.source.name|default:'parent folder' }}" aria-label="Inherited from {{ person.source.name|default:'parent folder' }}"{% if not person.source.url %} disabled{% endif %}>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13"/></svg>
+          </button>
+        {% endif %}
+        <select aria-label="Access for {{ person.username }}" data-recipient="{{ person.id }}"{% if crawl or person.options|length == 1 %} disabled{% endif %}>
+          {% for value, label in person.options.items %}<option value="{{ value }}"{% if value == person.access %} selected{% endif %}>{{ label }}</option>{% endfor %}
+        </select>
+      </label>
 {% endpartialdef %}
 
 {% partialdef people %}
@@ -51,31 +67,80 @@
     </select>
     {% endif %}
   </span>
-  {% if people or invitations %}<span class="share-people">
+  <span class="share-people">
     {% for person in people %}
-      <label><span>{% partial person %}{{ person.username }}</span>
-        {% if person.source %}
-          <button type="button" data-parent-name="{{ person.source.name }}" data-permissions-url="{{ person.source.url }}" title="Inherited from {{ person.source.name|default:'parent folder' }}" aria-label="Inherited from {{ person.source.name|default:'parent folder' }}"{% if not person.source.url %} disabled{% endif %}>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13"/></svg>
-          </button>
-        {% endif %}
-        <select aria-label="Access for {{ person.username }}" data-recipient="{{ person.id }}"{% if crawl or person.options|length == 1 %} disabled{% endif %}>
-          {% for value, label in person.options.items %}<option value="{{ value }}"{% if value == person.access %} selected{% endif %}>{{ label }}</option>{% endfor %}
-        </select>
-      </label>
+      {% partial recipient %}
     {% endfor %}
     {% for invitation in invitations %}
       <label><span title="{{ invitation.email }}">{{ invitation.email }}</span><button type="button" data-revoke="{{ invitation.id }}" aria-label="Revoke invitation for {{ invitation.email }}">Revoke</button></label>
     {% endfor %}
-  </span>{% endif %}
+  </span>
   {% if share_folder %}
     <button type="button" class="share-folder" data-parent-name="{{ share_folder.name }}" data-permissions-url="{% url 'admin:core_folder_set_permissions' share_folder.pk %}">Share folder: {{ share_folder.name }} ↗</button>
   {% endif %}
   {% if available or smtp %}
+    <template data-new-recipient>{% with person=new_recipient %}{% partial recipient %}{% endwith %}</template>
     <select class="share-add" aria-label="Add person">
       <option value="">+ Add person</option>
       {% if smtp %}<option value="email">Email…</option>{% endif %}
-      {% for user in available %}<option value="{{ user.id }}">{{ user.username }}</option>{% endfor %}
+      {% for user in available %}<option value="{{ user.id }}" data-staff="{{ user.is_staff|yesno:'1,0' }}">{{ user.username }}</option>{% endfor %}
     </select>
   {% endif %}
+{% endpartialdef %}
+
+{% load core_tags %}
+{% partialdef review %}
+  <span class="abx-share-heading">
+    <button type="button" data-share-back aria-label="Back"><svg viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg></button>
+    Share with these users?
+    {% if audience|length > 4 %}<small>{{ audience|length|intcomma }} users</small>{% endif %}
+    <button type="button" aria-label="Close" data-share-close><svg viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+  </span>
+  <span class="share-audience">
+    {% if visibility != "private" %}
+      <span>{{ visibility|permission_icon }}{{ visibility|capfirst }} <small>{% if visibility == "public" %}Anyone who can access your server{% else %}Anyone with the link{% endif %}</small><span>Viewer</span></span>
+    {% endif %}
+    {% for id, name, role in audience %}<span>{% if role == "Owner" or role == "New owner" %}{% with crown=True %}{% partial person %}{% endwith %}{% else %}{% partial person %}{% endif %}{{ name }}<span>{{ role }}</span></span>{% endfor %}
+  </span>
+  <span class="share-warning">
+    <svg viewBox="0 0 24 24"><path d="M12 2 3 6v6q0 6 9 10 9-4 9-10V6zM12 8v4m0 4h.01"/></svg>
+    <span><strong>Only share with people you trust completely</strong>
+    Because logged-in captures record the credentials used, viewers can impersonate you or delete your data on the sites below.</span>
+  </span>
+  <span class="share-totals"><strong>Personas used for these captures</strong><span>{{ total|intcomma }} snapshot{{ total|pluralize }}</span></span>
+  <span class="share-profiles">
+  {% for profile in profiles %}
+    <span class="share-persona"{% if forloop.counter > 4 %} hidden{% endif %}>
+      <span class="share-domains">
+        {{ profile.domains|json_script }}
+        {% if profile.domains|length > 4 %}<button type="button" data-more-domains aria-expanded="false">+{{ profile.more|intcomma }} more</button>{% endif %}
+        {% if profile.remaining %}<small>+{{ profile.remaining|intcomma }} others</small>{% endif %}
+      </span>
+      <span class="share-profile">
+        {% partial person %}
+        {% if profile.url %}<a href="{{ profile.url }}" target="_blank" rel="noopener">{{ profile.name }} ↗</a>{% else %}{{ profile.name }}{% endif %}
+        <small>· {{ profile.count|intcomma }} snapshot{{ profile.count|pluralize }}</small>
+        {% if profile.dangerous %}<strong class="danger"><svg viewBox="0 0 24 24"><path d="M12 3 2 21h20ZM12 10v4m0 3h.01"/></svg>Dangerous to share</strong>
+        {% else %}<strong><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m7 12 3 3 7-7"/></svg>Safe to share</strong>{% endif %}
+      </span>
+    </span>
+  {% endfor %}
+  </span>
+  {% if profiles|length > 3 %}
+    <span class="share-pages"><span>1–4 of {{ profiles|length }} personas</span>
+      <button type="button" data-page="-1" aria-label="Previous personas" disabled>‹</button>
+      <button type="button" data-page="1" aria-label="Next personas">›</button>
+    </span>
+  {% endif %}
+  <span class="share-actions">
+    <span>
+      <label><input type="checkbox" data-share-consent>I understand that sharing will expose my credentials.</label>
+      <button type="button" data-share-confirm disabled>Share anyway</button>
+    </span>
+    <small>or</small>
+    <span>
+      {% if can_add %}<button type="button" data-anonymize><svg viewBox="0 0 24 24"><path d="M3 4v6h6M3 10a9 9 0 1 1 2 8M12 7v5l3 2"/></svg>Re-Archive this content as an Anonymous user</button>{% endif %}
+      <button type="button" data-share-close>Cancel share</button>
+    </span>
+  </span>
 {% endpartialdef %}

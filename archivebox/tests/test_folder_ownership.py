@@ -115,3 +115,79 @@ def test_inline_folders_append_and_preserve_manual_order(admin_client):
         response = admin_client.post("/admin/core/folder/save/", {"name": name, "parent": ids[0]}, **HOST)
         assert response.status_code == 200, response.content
     assert list(Folder.objects.filter(parent_id=ids[0]).values_list("name", "position")) == [("Z child", 0), ("A child", 1)]
+
+
+def test_share_review_keeps_previous_owners_inherited_access(admin_client, admin_user, snapshot):
+    from lxml.html import fromstring
+    from archivebox.personas.models import Persona
+
+    parent = Folder.objects.create(name="Library", created_by=admin_user, permissions="private")
+    snapshot.folder = parent
+    snapshot.config = {"PERMISSIONS": "private"}
+    snapshot.save(update_fields=["folder", "config"])
+    persona = Persona.objects.create(name="Research", created_by=admin_user)
+    snapshot.crawl.persona = persona
+    snapshot.crawl.save(update_fields=["persona"])
+    owner = user_manager().create_user(username="maya", is_staff=True)
+    url = f"/admin/core/snapshot/{snapshot.pk}/set-permissions/"
+    draft = {"share_action": "save", "owner": owner.pk}
+    response = admin_client.post(url, draft, **HOST)
+    audience = fromstring(response.json()["review"]).xpath('//*[@class="share-audience"]')[0].text_content()
+    assert admin_user.username in audience and "Editor" in audience
+    assert "maya" in audience and "New owner" in audience
+    snapshot.refresh_from_db()
+    assert snapshot.owner_id is None
+    response = admin_client.post(url, {**draft, "share_action": "confirmed"}, **HOST)
+    assert response.json()["owner"] == str(owner.pk)
+    snapshot.refresh_from_db()
+    assert snapshot.owner == owner
+
+
+def test_bulk_share_review_follows_crawl_overrides(admin_client, admin_user):
+    from archivebox.core.models import Snapshot
+    from archivebox.crawls.models import Crawl
+    from archivebox.personas.models import Persona
+
+    persona = Persona.objects.create(name="Library", created_by=admin_user)
+    crawl = Crawl.objects.create(urls="https://www.loc.gov/", created_by=admin_user, persona=persona, config={"PERMISSIONS": "private"})
+    original = Snapshot.objects.create(crawl=crawl, url=crawl.urls)
+    override = Snapshot.objects.create(crawl=crawl, url="https://www.nasa.gov/", config={"PERMISSIONS": "unlisted"})
+    url = "/admin/crawls/crawl/"
+    draft = {"action": "set_crawl_permissions", "index": "0", "_selected_action": str(crawl.pk), "permissions": "public"}
+    response = admin_client.post(url, {**draft, "share_action": "save"}, **HOST)
+    review = response.json()["review"]
+    assert "1 snapshot" in review and "loc.gov" in review and "nasa.gov" not in review
+    original.refresh_from_db()
+    assert original.permissions == "private"
+    response = admin_client.post(url, {**draft, "share_action": "confirmed"}, **HOST)
+    assert response.json()["redirect"] == url
+    original.refresh_from_db()
+    override.refresh_from_db()
+    assert original.permissions == "public" and override.permissions == "unlisted"
+
+
+def test_folder_share_batch_is_atomic_and_groups_writes(admin_client, admin_user):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    folder = Folder.objects.create(name="Research", created_by=admin_user, permissions="private")
+    staff = get_user_model().objects.bulk_create([get_user_model()(username=f"staff{i}", is_staff=True) for i in range(12)])
+    guest = user_manager().create_user(username="reader")
+    folder.shared_with.add(*staff)
+    endpoint = f"/admin/core/folder/{folder.pk}/set-permissions/"
+    changes = {f"access_{u.pk}": "write" for u in staff}
+    draft = {"share_action": "save", "permissions": "public", **changes}
+    response = admin_client.post(endpoint, {**draft, f"access_{guest.pk}": "write"}, **HOST)
+    assert response.status_code == 400
+    folder.refresh_from_db()
+    assert folder.permissions == "private" and not folder.editors.exists()
+    assert folder.shared_with.count() == len(staff)
+    with CaptureQueriesContext(connection) as queries:
+        response = admin_client.post(endpoint, {**draft, f"access_{guest.pk}": "read"}, **HOST)
+    assert response.status_code == 200
+    assert set(folder.editors.all()) == set(staff)
+    assert list(folder.shared_with.all()) == [guest]
+    for relation in (folder.shared_with, folder.editors):
+        table = relation.through._meta.db_table
+        writes = [q for q in queries if q["sql"].startswith(("INSERT", "DELETE")) and table in q["sql"]]
+        assert len(writes) <= 2

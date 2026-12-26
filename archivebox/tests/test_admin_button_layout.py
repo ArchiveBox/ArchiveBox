@@ -49,7 +49,7 @@ def test_admin_controls_and_plugin_presets_on_mobile(live_server, browser_runtim
                 expect(tag_toggle).to_be_hidden()
                 expect(tag_editor).to_be_visible()
             expect(actions.get_by_role("combobox", name="Re-Archive", exact=True)).to_be_visible()
-            expect(actions.get_by_role("combobox", name="Permissions", exact=True)).to_be_visible()
+            expect(actions.get_by_role("button", name="Permissions", exact=True)).to_be_visible()
             assert page.locator(".actions-folder").count() == 0
             folder_select = page.get_by_role("combobox", name="Move to folder", exact=True)
             expect(folder_select).to_be_visible()
@@ -70,7 +70,7 @@ def test_admin_controls_and_plugin_presets_on_mobile(live_server, browser_runtim
                     assert box["height"] >= 44
             folder_search.press("Escape")
             expect(folder_search).to_be_hidden()
-            page.get_by_role("combobox", name="Permissions", exact=True).focus()
+            page.get_by_role("button", name="Permissions", exact=True).focus()
             expect(folder_select).to_have_value("__choose__")
             page.locator("input.action-select").first.uncheck()
             expect(folder_select).not_to_be_visible()
@@ -85,7 +85,10 @@ def test_admin_controls_and_plugin_presets_on_mobile(live_server, browser_runtim
                     assert box["height"] >= size
             actions.locator(".action-buttons").screenshot(path=str(output / f"snapshot-toolbar-{width}.png"))
             page.screenshot(path=str(output / f"admin-actions-{width}.png"))
-        page.locator(".action-permissions-select").select_option("private")
+        page.locator("[data-share-bulk]").click()
+        page.get_by_role("menuitemradio", name="Private").click()
+        with page.expect_navigation():
+            page.locator("[data-share-save]").click()
         expect(page.locator(".messagelist")).to_contain_text("private")
         # Start interacting while the large settings form is still being parsed.
         # Slow execution exposes clicks arriving before tab handlers are installed.

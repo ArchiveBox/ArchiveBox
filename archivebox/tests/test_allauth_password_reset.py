@@ -429,6 +429,9 @@ def test_private_email_invitation(live_server, browser_runtime, admin_user, sett
             expect(staff.locator("#result_list")).to_contain_text(snapshot.title)
             staff.close()
         page.get_by_role("button", name="Invite", exact=True).click()
+        expect(dialog.locator(".share-audience")).to_contain_text(email)
+        dialog.get_by_role("checkbox").check()
+        dialog.get_by_role("button", name="Share anyway").click()
         expect(page.get_by_text("Invitation sent")).to_be_visible()
         expect(address).to_be_hidden()
         expect(add_person).to_be_visible()
@@ -457,6 +460,8 @@ def test_private_email_invitation(live_server, browser_runtime, admin_user, sett
             expect(visitor.get_by_role("heading", name="Create your account")).to_be_visible()
             revoke = page.get_by_role("button", name=f"Revoke invitation for {email}")
             revoke.click()
+            dialog.locator("[data-share-save]").click()
+            expect(dialog.locator("[data-share-save]")).to_be_hidden()
             expect(revoke).to_have_count(0)
             assert require(visitor.reload()).status == 404
         else:
@@ -504,6 +509,7 @@ def test_private_email_invitation(live_server, browser_runtime, admin_user, sett
             open_share()
             access = page.get_by_label("Access for leah")
             access.select_option("remove")
+            dialog.locator("[data-share-save]").click()
             expect(access).to_have_count(0)
             assert require(visitor.reload()).status == 404
             assert require(probe.goto(image)).status == 404

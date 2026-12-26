@@ -65,6 +65,7 @@ def test_crawl_config_links_and_save(admin_user, crawl, live_server, browser_run
         )
         with page.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/set-permissions/")) as changed:
             share.get_by_role("menuitemradio", name="Unlisted").click()
+            share.locator("[data-share-save]").click()
         assert changed.value.json()["permissions"] == "unlisted"
         page.keyboard.press("Escape")
         with page.expect_response(lambda response: response.request.method == "POST" and response.url == url) as saved:
@@ -893,6 +894,10 @@ def test_visibility_menu_keeps_shared_icons_after_saving(
                             lambda response: permissions_url in response.url and response.request.method == "POST",
                         ) as removed:
                             role.select_option("remove")
+                            wrapper.locator("[data-share-save]").click()
+                        if "review" in removed.value.json():
+                            wrapper.get_by_role("checkbox").check()
+                            wrapper.get_by_role("button", name="Share anyway").click()
                         assert removed.value.ok
                     # The control also disables during the POST. Only the new row lacks the direct grant.
                     expect(role.locator('option[value="remove"]')).to_have_count(0)
@@ -905,6 +910,10 @@ def test_visibility_menu_keeps_shared_icons_after_saving(
             expect(choice.locator("svg path")).to_have_attribute("d", expected_path)
             with page.expect_response(lambda response: permissions_url in response.url and response.request.method == "POST") as saved:
                 choice.click()
+                wrapper.locator("[data-share-save]").click()
+            if "review" in saved.value.json():
+                wrapper.get_by_role("checkbox").check()
+                wrapper.get_by_role("button", name="Share anyway").click()
             assert saved.value.ok
             expect(wrapper).to_have_attribute("data-current-permissions", permission)
             expect(button.locator("svg path")).to_have_attribute("d", expected_path)
@@ -1177,3 +1186,122 @@ def test_schedule_page_only_hydrates_displayed_snapshots(admin_client, admin_use
     filtered = admin_client.get(url, {"schedule_snapshots_q": "Guide 42"}, HTTP_HOST=ADMIN_TEST_HOST)
     assert filtered.status_code == 200
     assert b"1-1 of 1" in filtered.content and b"schedule_snapshots_page=2" not in filtered.content
+
+
+@pytest.mark.django_db(transaction=True)
+def test_share_persona_review(live_server, browser_runtime, admin_user, settings):
+    from concurrent.futures import ThreadPoolExecutor
+    from playwright.sync_api import expect, sync_playwright
+    from archivebox.config.common import get_config
+    from archivebox.core.models import Folder
+    from archivebox.machine.models import Machine
+    from archivebox.personas.models import Persona
+
+    config = {"BASE_URL": live_server.url, "SERVER_SECURITY_MODE": "safe-onedomain-nojsreplay"}
+    settings.CONFIG = get_config(overrides=config)
+    machine = Machine.current()
+    machine.config = {**machine.config, **config}
+    machine.save(update_fields=["config"])
+    admin_user.username = "librarian"
+    admin_user.save(update_fields=["username"])
+    maya = type(admin_user).objects.create_user(username="maya", is_staff=True)
+    iris = type(admin_user).objects.create_user(username="iris")
+    folder = Folder.objects.create(name="Research", created_by=admin_user, permissions="private")
+    urls = []
+    for name, domains in [
+        ("Research Library", ["www.google.co.uk", "news.google.co.uk", "www.loc.gov", "www.jstor.org"]),
+        ("Socials Only", ["www.reddit.com", "reddit.com", "bsky.app", "x.com", "www.facebook.com", "www.instagram.com"]),
+        ("Anonymous", ["www.wikipedia.org", "archive.org", "www.nasa.gov"]),
+        ("News", ["news.ycombinator.com"]),
+    ]:
+        persona = Persona.get_or_create_named(name, defaults={"created_by": admin_user})
+        sources = [f"https://{domain}/" for domain in domains]
+        urls.extend(sources)
+        crawl = Crawl.objects.create(
+            urls="\n".join(sources), persona=persona, created_by=admin_user, folder=folder, config={"PERMISSIONS": "private"}
+        )
+        for url in sources:
+            Snapshot.objects.create(crawl=crawl, url=url, folder=folder, config={"PERMISSIONS": "private"})
+    with ThreadPoolExecutor(1) as pool, sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
+        page = browser.new_page(viewport={"width": 1440, "height": 960})
+        page.goto(f"{live_server.url}/admin/login/")
+        page.locator("#id_username").fill(admin_user.username)
+        page.locator("#id_password").fill("testpassword")
+        page.locator('input[type="submit"]').click()
+        page.goto(live_server.url + reverse("admin:core_folder_change", args=[folder.pk]))
+        posts = []
+        page.on("request", lambda r: posts.append(r.url) if r.method == "POST" and r.url.endswith("/set-permissions/") else None)
+        page.locator('[data-change-share="folders"]').click()
+        menu = page.locator(".snapshot-permissions-menu:popover-open")
+        save = menu.get_by_role("button", name="Save", exact=True)
+        expect(save).to_be_hidden()
+        menu.get_by_role("menuitemradio", name="Public").click()
+        expect(save).to_be_visible()
+        menu.get_by_role("menuitemradio", name="Private").click()
+        expect(save).to_be_hidden()
+        menu.get_by_label("Add person").select_option(label="iris")
+        menu.get_by_label("Access for iris").select_option("remove")
+        expect(save).to_be_hidden()
+        menu.get_by_label("Add person").select_option(label="maya")
+        menu.get_by_label("Access for maya").select_option("write")
+        menu.get_by_label("Add person").select_option(label="iris")
+        expect(menu.get_by_text("Share with these users?")).to_be_hidden()
+        assert not posts
+        assert not pool.submit(lambda: folder.editors.exists() or folder.shared_with.exists()).result()
+        save.click()
+        expect(menu.get_by_text("Share with these users?")).to_be_visible()
+        assert len(posts) == 1
+        assert not pool.submit(lambda: folder.editors.exists() or folder.shared_with.exists()).result()
+        expect(menu.locator(".share-persona").first).to_contain_text("Anonymous")
+        expect(menu.get_by_text("google.co.uk", exact=True)).to_have_count(1)
+        expect(menu.get_by_text("Dangerous to share")).to_have_count(3)
+        domains = menu.locator(".share-persona", has_text="Socials Only").locator(".share-domains")
+        expect(domains.locator("span")).to_have_count(4)
+        domains.get_by_role("button", name="+1 more").click()
+        expect(domains.locator("span")).to_have_count(5)
+        domains.get_by_role("button", name="Show less").click()
+        expect(domains.locator("span")).to_have_count(4)
+        expect(menu.get_by_role("button", name="Share anyway")).to_be_disabled()
+        page.set_viewport_size({"width": 390, "height": 844})
+        expect(menu.get_by_role("button", name="Cancel share")).to_be_in_viewport()
+        assert menu.evaluate("el => el.scrollWidth <= el.clientWidth")
+        menu.get_by_role("button", name="Next personas").click()
+        expect(menu.locator(".share-pages")).to_contain_text("4 of 4")
+        page.set_viewport_size({"width": 375, "height": 812})
+        expect(menu.locator(".share-persona:visible")).to_have_count(1)
+        page.set_viewport_size({"width": 1440, "height": 960})
+        expect(menu.locator(".share-persona:visible")).to_have_count(4)
+        menu.get_by_role("button", name="Back").click()
+        expect(save).to_be_focused()
+        expect(menu.get_by_label("Access for maya")).to_have_value("write")
+        save.click()
+        menu.get_by_role("checkbox").check()
+        menu.get_by_role("button", name="Share anyway").click()
+        expect(menu.get_by_label("Access for maya")).to_be_visible()
+        assert pool.submit(lambda: folder.editors.filter(pk=maya.pk).exists() and folder.shared_with.filter(pk=iris.pk).exists()).result()
+        menu.get_by_label("Access for iris").select_option("remove")
+        save.click()
+        expect(menu.get_by_text("Share with these users?")).to_be_visible()
+        menu.get_by_role("button", name="Back").click()
+        menu.get_by_label("Access for maya").select_option("remove")
+        save.click()
+        expect(menu.get_by_label("Access for maya")).to_have_count(0)
+        assert not pool.submit(lambda: folder.editors.exists() or folder.shared_with.exists()).result()
+        menu.get_by_label("Owner", exact=True).select_option(label="maya")
+        save.click()
+        expect(menu.get_by_text("New owner")).to_be_visible()
+        menu.get_by_role("button", name="Re-Archive this content as an Anonymous user").click()
+        page.wait_for_url("**/admin/crawls/crawl/*/change/")
+        expect(menu).to_have_count(0)
+        browser.close()
+    folder.refresh_from_db()
+    assert not folder.owner_id
+    queued = Crawl.objects.get(tags_str="anonymized")
+    assert queued.persona and queued.persona.name == "Anonymous" and queued.created_by == admin_user
+    assert queued.status == Crawl.StatusChoices.QUEUED and queued.folder_id is None
+    assert Snapshot.objects.filter(folder=folder, permissions="private").count() == len(urls)
+    assert set(queued.get_urls_list()) == set(urls)
+    assert queued.config["ONLY_NEW"] is False
+    assert queued.config["CRAWL_MAX_URLS"] == len(urls)
+    assert queued.max_depth == 0

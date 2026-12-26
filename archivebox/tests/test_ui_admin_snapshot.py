@@ -2436,10 +2436,14 @@ def test_snapshot_change_form_saves_new_folder_on_mobile(configured_snapshot_adm
         assert bounds and 0 <= bounds["x"] < bounds["x"] + bounds["width"] <= 390
         unlisted = share.get_by_role("menuitemradio", name="Unlisted")
         unlisted.click()
+        share.locator("[data-share-save]").click()
+        share.get_by_role("checkbox").check()
+        share.get_by_role("button", name="Share anyway").click()
         expect(unlisted).to_be_checked()
         expect(share.get_by_label("Share URL")).to_be_visible()
         with page.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/set-permissions/")) as changed:
             share.get_by_role("menuitemradio", name="Private").click()
+            share.locator("[data-share-save]").click()
         assert changed.value.json()["permissions"] == "private"
         expect(share).to_have_count(0)
         page.locator('button[name="_continue"]').click()
@@ -2917,6 +2921,7 @@ def test_compact_snapshot_grid_and_svg_permissions(live_server, browser_runtime,
         expect(private_permission).to_be_focused()
         with page.expect_response(lambda response: "set-permissions" in response.url and response.request.method == "POST") as saved:
             private_permission.press("Enter")
+            row.locator("[data-share-save]").click()
         assert saved.value.ok, (saved.value.status, saved.value.headers)
         page.wait_for_function("document.querySelectorAll('.snapshot-permissions-quick[data-current-permissions=private]').length === 2")
         expect(button).to_be_focused()
@@ -3294,12 +3299,32 @@ def test_change_form_sharing(configured_snapshot_admin, browser_runtime, admin_u
 
         dialog = open_share(result)
         expect(dialog.locator(".abx-share-heading")).to_have_text(f"Share: {snapshot.url}")
+        dialog.get_by_label("Add person").select_option(label="maya")
+        dialog.get_by_label("Access for maya").select_option("write")
         dialog.get_by_role("button", name="Inherited from Research").click()
         parent = page.get_by_role("dialog", name="Share: Folder Research")
+        parent.get_by_role("button", name="Close").click()
+        expect(dialog.get_by_label("Access for maya")).to_have_value("write")
+        dialog.get_by_role("button", name="Inherited from Research").click()
         parent.get_by_label("Access for iris").select_option(label="Editor")
+        parent.locator("[data-share-save]").click()
+        parent.get_by_role("checkbox").check()
+        parent.get_by_role("button", name="Share anyway").click()
         expect(parent.locator("option[selected]", has_text="Editor")).to_have_count(1)
         parent.get_by_role("button", name="Close").click()
         expect(dialog.get_by_label("Access for iris")).to_have_value("write")
+        expect(dialog.get_by_label("Access for maya")).to_have_value("write")
+        expect(dialog.locator("[data-share-save]")).to_be_visible()
+        page.keyboard.press("Escape")
+        dialog = open_share(result)
+        expect(dialog.get_by_label("Access for maya")).to_have_count(0)
+        dialog.get_by_role("button", name="Inherited from Research").click()
+        parent.get_by_label("Owner", exact=True).select_option(label="maya")
+        parent.locator("[data-share-save]").click()
+        parent.get_by_role("checkbox").check()
+        parent.get_by_role("button", name="Share anyway").click()
+        expect(dialog.get_by_label("Access for maya")).to_have_value("write")
+        expect(dialog.get_by_label("Access for maya")).to_be_disabled()
         page.keyboard.press("Escape")
 
         for record, label in [(folder, "Folder Research"), (smart, "Smart Folder Public records")]:
@@ -3308,6 +3333,11 @@ def test_change_form_sharing(configured_snapshot_admin, browser_runtime, admin_u
             expect(dialog.get_by_role("menuitemradio")).to_have_count(2)
             expect(dialog.get_by_label("Add person")).to_be_visible()
             dialog.get_by_role("menuitemradio", name="Private").click()
+            with page.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/set-permissions/")) as saved:
+                dialog.locator("[data-share-save]").click()
+            if "review" in saved.value.json():
+                dialog.get_by_role("checkbox").check()
+                dialog.get_by_role("button", name="Share anyway").click()
             expect(dialog.get_by_role("menuitemradio", name="Private")).to_be_checked()
             page.keyboard.press("Escape")
             page.locator('button[name="_continue"]').click()

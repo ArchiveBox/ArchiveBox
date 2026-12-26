@@ -20,7 +20,7 @@ def test_snapshot_action_toolbar_is_server_rendered(admin_client, snapshot):
     assert toolbar.xpath('.//select[@name="action"]/ancestor::*[@hidden]')
     assert toolbar.xpath('.//button[@name="index"]/ancestor::*[@hidden]')
     assert buttons[0].xpath('.//select[@class="action-rearchive-select"]/option[@value="update_snapshots"]')
-    assert buttons[0].xpath('.//select[@class="action-permissions-select"]/option[@value="private"]')
+    assert buttons[0].xpath('.//button[@data-share-bulk="set_snapshot_permissions"]')
     assert toolbar.xpath('.//span[contains(@class, "actions-tags-with-buttons")][@hidden]/button[@name="add_tags"]')
     assert toolbar.xpath('.//input[@class="tag-inline-input"]/@placeholder') == ["Edit tags..."]
 
@@ -101,7 +101,10 @@ def test_snapshot_action_toolbar_in_browser(live_server, browser_runtime, admin_
             if width < 768:
                 toggle.click()
                 expect(group).to_be_hidden()
-        page.locator(".action-permissions-select").select_option("private")
+        page.locator("[data-share-bulk]").click()
+        page.get_by_role("menuitemradio", name="Private").click()
+        with page.expect_navigation():
+            page.locator("[data-share-save]").click()
         expect(page.locator("#result_list tbody tr")).to_have_count(50)
         page.locator("input.action-select").first.check()
         page.once("dialog", lambda dialog: dialog.dismiss())

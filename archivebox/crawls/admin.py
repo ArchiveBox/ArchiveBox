@@ -32,7 +32,6 @@ from archivebox.core.permissions import (
     PERMISSIONS_CHOICES,
     PERMISSIONS_META,
     PERMISSIONS_PRIVATE,
-    PERMISSIONS_VALUES,
     can_manage_sharing,
     render_permission_icon,
 )
@@ -979,6 +978,13 @@ class CrawlAdmin(PermissionsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
         if request.method != "POST":
             return HttpResponseNotAllowed(["GET", "POST"])
         owner = get_object_or_404(get_user_model(), username=request.POST.get("username", "").strip(), is_active=True)
+        if "share_action" in request.POST:
+            from archivebox.core.share_review import review_share
+
+            if review := review_share(
+                request, crawl.snapshot_set.all(), crawl.permissions, [(owner.pk, owner.get_username(), "New owner")]
+            ):
+                return review
         try:
             process = enqueue_crawl_owner_transfer(crawl, owner.pk)
         except ValidationError as error:
@@ -988,6 +994,8 @@ class CrawlAdmin(PermissionsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
                 request,
                 "Ownership transfer queued. The current owner will not change until the worker finishes moving the archive files.",
             )
+            if "share_action" in request.POST:
+                return JsonResponse({"redirect": reverse("admin:machine_process_change", args=[process.pk])})
             return redirect("admin:machine_process_change", process.pk)
         return JsonResponse({"process_id": str(process.pk), "status": process.status}, status=202)
 
@@ -1088,14 +1096,7 @@ class CrawlAdmin(PermissionsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
 
     @admin.action(description="Permissions ▾", permissions=["change"])
     def set_crawl_permissions(self, request, queryset):
-        permissions = (request.POST.get("permissions") or "").strip().lower()
-        if permissions not in PERMISSIONS_VALUES:
-            messages.error(request, "Choose a valid permissions value.")
-            return
-        if not request.user.is_superuser:
-            queryset = queryset.filter(created_by=request.user)
-        updated = self.update_crawl_permissions(queryset, permissions)
-        messages.success(request, f"Set permissions to {permissions} on {updated} crawl(s).")
+        return self.set_bulk_visibility(request, queryset, self.update_crawl_permissions)
 
     def update_crawl_permissions(self, queryset, permissions):
         now = timezone.now()

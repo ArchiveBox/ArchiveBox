@@ -56,6 +56,10 @@ def test_completed_search_browsing(live_server, admin_user, crawl, browser_runti
             lambda response: urlsplit(response.url).path == action_url and response.request.method == "POST",
         ) as saved:
             permissions.get_by_role("menuitemradio", name=selected.title()).click()
+            permissions.locator("[data-share-save]").click()
+        if "review" in saved.value.json():
+            permissions.get_by_role("checkbox").check()
+            permissions.get_by_role("button", name="Share anyway").click()
         assert saved.value.ok
         expect(permissions).to_have_attribute("data-current-permissions", selected)
         expect(page.locator(".snapshot-permissions-menu")).to_have_count(0)

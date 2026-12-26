@@ -368,6 +368,10 @@ class TagAdmin(BaseModelAdmin):
         )
         return self._redirect_to_changelist(target.name)
 
+    def snapshot_permissions_choices(self):
+        admin = self._snapshot_admin()
+        return admin.snapshot_permissions_choices() if admin else []
+
     def _snapshot_admin(self):
         return cast("SnapshotAdmin | None", self.admin_site._registry.get(Snapshot))
 

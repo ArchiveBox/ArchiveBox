@@ -41,7 +41,7 @@ def test_tag_admin_reuses_snapshot_controls_without_tags(admin_client):
     response = admin_client.get(reverse("admin:core_tag_changelist"), {"q": "releasecandidate"}, HTTP_HOST=ADMIN_TEST_HOST)
     controls = render_to_string("admin/actions.html", response.context_data, request=response.wsgi_request)
     assert controls.count('class="action-rearchive-select"') == 1
-    assert controls.count('class="action-permissions-select"') == 1
+    assert controls.count('data-share-bulk="set_snapshot_permissions"') == 1
     assert controls.count('class="action-folder-select"') == 1
     assert controls.count('name="select_across"') == 1
     assert controls.count('name="action"') == 1

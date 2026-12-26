@@ -136,16 +136,6 @@ function fix_actions(container) {
             submitAction('move_to_folder', control)
         } else if (control.matches('.action-rearchive-select') && control.value) {
             submitAction(control.value, control)
-        } else if (control.matches('.action-permissions-select') && control.value) {
-            let permissionsInput = container.querySelector('input[name=permissions]')
-            if (!permissionsInput) {
-                permissionsInput = document.createElement('input')
-                permissionsInput.type = 'hidden'
-                permissionsInput.name = 'permissions'
-                container.append(permissionsInput)
-            }
-            permissionsInput.value = control.value
-            submitAction(control.dataset.adminAction, control)
         }
     })
     if (window.jQuery && window.jQuery.fn.select2) {

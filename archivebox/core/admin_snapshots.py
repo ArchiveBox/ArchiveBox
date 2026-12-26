@@ -1389,14 +1389,7 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
 
     @admin.action(description="Permissions ▾", permissions=["change"])
     def set_snapshot_permissions(self, request, queryset):
-        permissions = (request.POST.get("permissions") or "").strip().lower()
-        if permissions not in dict(PERMISSIONS_CHOICES):
-            messages.error(request, "Choose a valid permissions value.")
-            return
-        if not request.user.is_superuser:
-            queryset = queryset.filter(personal_snapshots(request.user))
-        updated = self.update_snapshot_permissions(queryset, permissions)
-        messages.success(request, f"Set permissions to {permissions} on {updated} snapshot(s).")
+        return self.set_bulk_visibility(request, queryset, self.update_snapshot_permissions)
 
     def update_snapshot_permissions(self, queryset, permissions):
         now = timezone.now()

@@ -13,7 +13,8 @@ function setupSnapshotPermissionsQuickEdit() {
     }
     function closeMenu(restoreFocus = false) {
         if (!active) return
-        const {wrapper, menu, toggle, previous, pending} = active
+        const state = active
+        const {wrapper, menu, toggle, previous, pending} = state
         active = previous
         menu.remove()
         if (previous) {
@@ -21,7 +22,11 @@ function setupSnapshotPermissionsQuickEdit() {
             previous.menu.querySelector('[data-share-close]').focus({preventScroll:true})
             // The save that closed this dialog must finish before we refresh its caller.
             // Returning this promise would make that same save wait on itself.
-            Promise.resolve(pending).then(() => { if (active === previous) update(previous) })
+            Promise.resolve(pending).then(() => {
+                if (!state.saved || active !== previous) return
+                previous.saved = true
+                update(previous)
+            })
             return
         }
         wrapper.classList.remove('is-open')
@@ -31,6 +36,13 @@ function setupSnapshotPermissionsQuickEdit() {
     function positionMenu() {
         if (!active?.menu.matches(':popover-open')) return
         const {menu, toggle} = active
+        if (menu.classList.contains('reviewing')) {
+            menu.removeAttribute('data-placement')
+            menu.style.removeProperty('--share-height')
+            menu.style.left = (innerWidth - menu.offsetWidth) / 2 + 'px'
+            menu.style.top = Math.max(6, (innerHeight - menu.offsetHeight) / 2) + 'px'
+            return
+        }
         const r = toggle.getBoundingClientRect()
         if (!r.width || r.bottom < 0 || r.top > innerHeight) return closeMenu()
         if (active.previous) {
@@ -67,30 +79,46 @@ function setupSnapshotPermissionsQuickEdit() {
     }
     async function update(state, fields) {
         const {wrapper, menu, anchor} = state
-        const url = wrapper.dataset.permissionsUrl
+        const url = state.bulk ? location.href : wrapper.dataset.permissionsUrl
         const status = menu.querySelector('[role=status]')
         const people = menu.querySelector('[data-share-people]')
         const email = menu.querySelector('.abx-share-email')
         const csrf = document.querySelector('input[name="csrfmiddlewaretoken"]')?.value
-        status.textContent = fields?.email ? 'Sending…' : ''
+        status.textContent = fields ? 'Saving…' : ''
         try {
             const response = await fetch(url, {redirect: 'error', ...(fields && {
                 method: 'POST', headers: {'X-CSRFToken': csrf}, body: new URLSearchParams(fields),
             })})
-            if (!response.ok) throw new Error()
+            if (!response.ok && wrapper.hasAttribute('data-share-transfer')) {
+                status.textContent = response.status === 400 ? await response.text() : 'Could not transfer ownership.'
+                return
+            }
             const data = await response.json()
-            if (fields?.permissions) updateBadge(wrapper, data)
+            if (!response.ok) {
+                status.textContent = data.error || 'Could not save sharing settings.'
+                return
+            }
+            status.textContent = ''
+            if (data.redirect) return location.assign(data.redirect)
+            // A transfer returns just the owner id, with no visibility badge.
+            if (fields && !data.review) state.saved = true
+            if (fields && data.icon) updateBadge(wrapper, data)
             if (active !== state) return
-            if (fields?.owner || (fields?.permissions && !data.url)) return closeMenu(true)
+            if (data.review) return review(menu, data.review)
+            if (data.owner && fields?.has('owner')) return closeMenu(true)
+            const edits = !fields && menu.matches(':popover-open') && changes(state)
+            review(menu)
+            menu.querySelector('.share-save').hidden = true
+            if (fields?.has('permissions') && !data.url && !data.sent) return closeMenu(true)
             if (data.html) {
                 // Django computes effective access once, including grants inherited through the folder tree.
                 people.innerHTML = data.html
-                if (fields?.email) {
+                if (data.sent) {
                     toggleEmail(menu, false)
                     status.textContent = data.invitation ? 'Invitation sent' : 'Link sent'
                 }
                 if (email && !email.hidden && people.querySelector('.share-add')) people.querySelector('.share-add').hidden = true
-                const alone = !people.querySelector('.share-people, .share-add')
+                const alone = !people.querySelector('.share-people label, .share-add')
                 menu.querySelector('[data-permissions="private"] small').textContent = alone ? 'Owner only' : 'Only the users below'
             }
             if (data.folder && !menu.matches(':popover-open')) {
@@ -106,20 +134,17 @@ function setupSnapshotPermissionsQuickEdit() {
                 people.after(scope)
                 menu.querySelector('.share-edit-snapshots')?.setAttribute('href', data.url)
             }
-            if (fields?.permissions && data.permissions !== 'private') {
-                for (const button of menu.querySelectorAll('[data-revoke]')) button.closest('label').remove()
-            }
             wrapper.dataset.currentPermissions = data.permissions
             showLink(menu, data.url)
-            markSelection(menu, data.permissions)
+            markSelection(menu, edits && edits.get('permissions') || data.permissions)
+            if (edits?.size) restoreDraft(menu, edits)
         } catch {
             if (!fields) {
                 if (menu.matches(':popover-open')) return closeMenu(true)
                 menu.querySelector('[role=menu]').remove()
                 status.textContent = 'Could not load sharing settings.'
             } else {
-                for (const select of menu.querySelectorAll('select')) select.selectedIndex = Array.from(select.options).findIndex(o => o.defaultSelected)
-                status.textContent = fields.email ? 'Could not send email.' : 'Could not save sharing settings.'
+                status.textContent = fields.has('email') ? 'Could not send email.' : 'Could not save sharing settings.'
             }
         } finally {
             if (active === state) positionMenu()
@@ -137,9 +162,109 @@ function setupSnapshotPermissionsQuickEdit() {
         const control = show ? address : add
         control.focus()
     }
-    function save(fields) {
+    // Build icons only for domains the user has actually opened. A large
+    // selection can otherwise create thousands of hidden images on Save.
+    function showDomains(list, expanded = false) {
+        const data = list.querySelector('script')
+        const domains = JSON.parse(data.textContent)
+        const shown = list.querySelectorAll('span')
+        if (!expanded) for (const item of [...shown].slice(4)) item.remove()
+        for (const [host, icon] of domains.slice(shown.length, expanded ? undefined : 4)) {
+            const item = document.createElement('span')
+            if (icon) item.append(Object.assign(new Image(15, 15), {alt:'', loading:'lazy', src:icon}))
+            item.append(host)
+            data.before(item)
+        }
+    }
+    function showProfiles(menu, direction = 0) {
+        const pager = menu.querySelector('.share-pages')
+        const profiles = [...menu.querySelectorAll('.share-persona')]
+        if (!profiles.length) return
+        const size = innerWidth <= 540 || innerHeight < 800 ? 3 : 4
+        // Keep the first visible persona on screen across rotation or a resize.
+        if (!direction && Number(pager?.dataset.size) === size) return
+        const current = profiles.findIndex(p => !p.hidden)
+        const start = (Math.floor(current / size) + direction) * size
+        profiles.forEach((p, i) => {
+            p.hidden = i < start || i >= start + size
+            if (!p.hidden && !p.querySelector('.share-domains span')) showDomains(p.querySelector('.share-domains'))
+        })
+        if (!pager) return
+        pager.dataset.size = size
+        pager.hidden = profiles.length <= size
+        const end = Math.min(start + size, profiles.length)
+        pager.firstElementChild.textContent = (start + 1) + (start + 1 === end ? '' : '–' + end) + ' of ' + profiles.length + ' personas'
+        pager.querySelector('[data-page="-1"]').disabled = !start
+        pager.querySelector('[data-page="1"]').disabled = start + size >= profiles.length
+        menu.querySelector('.share-profiles').scrollTop = 0
+    }
+    function review(menu, html = '') {
+        const panel = menu.querySelector('[data-share-review]')
+        panel.innerHTML = html
+        panel.hidden = !html
+        menu.querySelector('[data-share-edit]').hidden = !!html
+        menu.classList.toggle('reviewing', !!html)
+        menu.querySelector('.abx-share-body').scrollTop = 0
+        if (html) {
+            showProfiles(menu)
+            panel.querySelector('[data-share-back]').focus({preventScroll:true})
+        }
+        positionMenu()
+    }
+    function changes({menu, wrapper, bulk}) {
+        const fields = new URLSearchParams()
+        const visibility = menu.querySelector('[aria-checked=true]')?.dataset.permissions
+        if (visibility && (bulk || visibility !== wrapper.dataset.currentPermissions)) fields.set('permissions', visibility)
+        const owner = menu.querySelector('.snapshot-owner select')
+        if (owner && !owner.selectedOptions[0].defaultSelected) fields.set('owner', owner.value)
+        for (const select of menu.querySelectorAll('[data-recipient]')) {
+            if (select.selectedOptions[0].defaultSelected) continue
+            const inherited = select.parentNode.querySelector('[data-permissions-url]')
+            fields.set('access_' + select.dataset.recipient, inherited && select.value === 'read' ? 'remove' : select.value)
+        }
+        for (const button of menu.querySelectorAll('label[hidden] [data-revoke]')) fields.append('cancel_invitation', button.dataset.revoke)
+        return fields
+    }
+    function draft(menu) {
+        const changed = changes(active).size > 0
+        menu.querySelector('.share-save').hidden = !changed
+        menu.querySelector('[role=status]').textContent = ''
+        // A link for the old audience must not be copied before Save.
+        const link = menu.querySelector('.share-link')
+        link.hidden = changed || !link.querySelector('input').value
+        positionMenu()
+    }
+    function restoreDraft(menu, edits) {
+        // A parent save can add or remove inherited rows. Replay only the
+        // child's unsaved choices that are still available under the new grants.
+        function select(control, value) {
+            if (!control?.querySelector('option[value="' + value + '"]')) return
+            control.value = value
+            control.dispatchEvent(new Event('change', {bubbles:true}))
+        }
+        for (const [key, value] of edits) {
+            if (key === 'cancel_invitation') menu.querySelector('[data-revoke="' + value + '"]')?.click()
+            if (!key.startsWith('access_')) continue
+            const id = key.slice(7)
+            const row = '[data-recipient="' + id + '"]'
+            if (!menu.querySelector(row) && value !== 'remove') select(menu.querySelector('.share-add'), id)
+            select(menu.querySelector(row), value)
+        }
+        if (edits.has('owner')) select(menu.querySelector('.snapshot-owner select'), edits.get('owner'))
+        draft(menu)
+    }
+    function save(action = 'save') {
         const state = active
         if (state.pending) return
+        const {menu, bulk} = state
+        const fields = new URLSearchParams(bulk)
+        for (const [key, value] of changes(state)) fields.append(key, value)
+        fields.set('share_action', action)
+        const email = menu.querySelector('input[type=email]')
+        if (email?.required) {
+            if (!email.reportValidity()) return
+            fields.set('email', email.value.trim())
+        }
         // Escape may dismiss a parent before its POST completes. Refresh the child only after it settles.
         const controls = state.menu.querySelectorAll('select:enabled, input:enabled, button:enabled:not([data-share-close])')
         for (const control of controls) control.disabled = true
@@ -178,6 +303,12 @@ function setupSnapshotPermissionsQuickEdit() {
             button.setAttribute('aria-checked', selected)
         }
     }
+    document.addEventListener('submit', event => {
+        if (!event.target.matches('[data-share-transfer]')) return
+        event.preventDefault()
+        while (active) closeMenu()
+        openShare(event.target.querySelector('[type=submit]'), event.target)
+    })
     document.addEventListener('archivebox:share', event => {
         while (active) closeMenu()
         openShare(event.target, event.detail.share, event.detail.link)
@@ -212,12 +343,24 @@ function setupSnapshotPermissionsQuickEdit() {
     }
     async function openShare(toggle, wrapper, link, previous, focus = true) {
         const sidebar = link || previous
-        const template = toggle.dataset.changeShare && document.querySelector('template[data-change-share-menu]') ||
+        const transfer = wrapper.hasAttribute('data-share-transfer')
+        const template = transfer && document.querySelector('template[data-snapshot-permissions-menu]') ||
+            toggle.dataset.changeShare && document.querySelector('template[data-change-share-menu]') ||
             sidebar && document.querySelector('template[data-sidebar-share-menu]') ||
             toggle.closest('#changelist')?.querySelector('template[data-snapshot-permissions-menu]')
         if (!template) return
         const menu = template.content.firstElementChild.cloneNode(true)
         const state = active = {toggle, wrapper, menu, anchor: link, previous}
+        menu.addEventListener('error', event => {
+            if (event.target.matches('.share-domains img')) event.target.hidden = true
+        }, true)
+        if (transfer) {
+            document.querySelector('#content').append(menu)
+            state.bulk = new URLSearchParams(new FormData(wrapper))
+            menu.querySelector('[data-share-edit]').hidden = true
+            menu.showPopover()
+            return save()
+        }
         if (previous) {
             previous.menu.inert = true
             previous.menu.after(menu)
@@ -232,12 +375,19 @@ function setupSnapshotPermissionsQuickEdit() {
             }
         } else if (link) toggle.closest('.folder-row-actions').after(menu)
         else {
-            const host = toggle.matches('.snapshot-row-permission') ? toggle.closest('th, td') : wrapper
+            const host = toggle.dataset.shareBulk ? document.getElementById('content') : toggle.matches('.snapshot-row-permission') ? toggle.closest('th, td') : wrapper
             host.append(menu)
             wrapper.classList.add('is-open')
             toggle.setAttribute('aria-expanded', 'true')
         }
-        if (wrapper.hasAttribute('data-share-add')) {
+        if (toggle.dataset.shareBulk) {
+            // Capture the same selection (including select-across) for review and confirmation.
+            state.bulk = new URLSearchParams(new FormData(toggle.form))
+            state.bulk.set('action', toggle.dataset.shareBulk)
+            state.bulk.set('index', '0')
+            menu.querySelector('.share-scope')?.remove()
+            menu.querySelector('[data-permissions="private"] small').textContent = 'Only users with access'
+        } else if (wrapper.hasAttribute('data-share-add')) {
             menu.querySelector('.share-scope')?.remove()
             markSelection(menu, document.getElementById(wrapper.dataset.shareField).value)
         } else if (!wrapper.dataset.permissionsUrl) {
@@ -262,31 +412,57 @@ function setupSnapshotPermissionsQuickEdit() {
             await update(state)
         }
         if (active !== state) return
-        shareHeading(state)
+        if (state.bulk) {
+            const label = toggle.dataset.shareBulk === 'set_crawl_permissions' ? 'Selected crawls' : 'Selected snapshots'
+            menu.querySelector('.abx-share-heading > span').append(' ' + label)
+            menu.setAttribute('aria-label', 'Share: ' + label)
+        } else shareHeading(state)
         menu.showPopover()
         positionMenu()
         if (focus) menu.querySelector('.is-active, [data-copy-link]')?.focus({preventScroll:true})
     }
     document.addEventListener('change', event => {
         const select = event.target
-        if (!active?.menu.contains(select) || !select.matches('select')) return
+        if (!active?.menu.contains(select)) return
+        if (select.matches('[data-share-consent]')) active.menu.querySelector('[data-share-confirm]').disabled = !select.checked
+        if (!select.matches('select')) return
         const {menu} = active
         const value = select.value
-        if (select.closest('.snapshot-owner')) {
-            if (confirm('Transfer ownership to ' + select.selectedOptions[0].text + '?')) save({owner:value})
-            else select.value = select.querySelector('[selected]').value
-        } else if (value === 'email') {
+        if (select.matches('.share-add')) {
+            const option = select.selectedOptions[0]
             select.value = ''
-            toggleEmail(menu, true)
-        } else if (value) {
-            const recipient = select.dataset.recipient
-            const inherited = select.parentNode.querySelector('[data-permissions-url]')
-            const access = !recipient ? 'read' : inherited && value === 'read' ? 'remove' : value
-            save({recipient:recipient || value, access})
+            if (value === 'email') return toggleEmail(menu, true)
+            if (!value) return
+            const label = menu.querySelector('[data-new-recipient]').content.firstElementChild.cloneNode(true)
+            label.querySelector('span').title = option.text
+            label.querySelector('span').append(option.text)
+            const role = label.querySelector('select')
+            role.dataset.recipient = value
+            role.setAttribute('aria-label', 'Access for ' + option.text)
+            if (option.dataset.staff !== '1') role.querySelector('[value=write]').remove()
+            option.hidden = true
+            menu.querySelector('.share-people').append(label)
+            role.focus()
+        } else if (value === 'remove' && !select.querySelector('[selected]')) {
+            menu.querySelector('.share-add [value="' + select.dataset.recipient + '"]').hidden = false
+            select.closest('label').remove()
+        } else if (select.matches('.snapshot-owner select')) {
+            // Ownership transfer invalidates outstanding invitations.
+            const transferred = !select.selectedOptions[0].defaultSelected
+            const add = menu.querySelector('.share-add [value=email]')
+            for (const option of menu.querySelectorAll('.share-add option')) option.disabled = option === add ? transferred : option.value === value
+            if (menu.querySelector('input[type=email]')?.required) toggleEmail(menu, false)
+            for (const role of menu.querySelectorAll('[data-recipient]')) role.closest('label').hidden = role.dataset.recipient === value
         }
+        draft(menu)
     })
-    window.addEventListener('resize', positionMenu)
-    document.addEventListener('scroll', positionMenu, true)
+    window.addEventListener('resize', () => {
+        if (active) showProfiles(active.menu)
+        positionMenu()
+    })
+    document.addEventListener('scroll', event => {
+        if (active && !active.menu.contains(event.target)) positionMenu()
+    }, true)
     document.addEventListener('keydown', event => {
         if (event.target.matches('.snapshot-row-permission') && ['Enter', ' '].includes(event.key)) {
             event.preventDefault()
@@ -313,6 +489,13 @@ function setupSnapshotPermissionsQuickEdit() {
         else items[index > 0 ? index - 1 : items.length - 1].focus()
     })
     document.addEventListener('click', async event => {
+        const bulk = event.target.closest('[data-share-bulk]')
+        if (bulk) {
+            const same = active?.toggle === bulk
+            while (active) closeMenu()
+            if (!same) openShare(bulk, bulk)
+            return
+        }
         const toggle = event.target.closest('.snapshot-permissions-button, .snapshot-row-permission, [data-change-share]')
         if (toggle) {
             const same = active?.toggle === toggle
@@ -333,13 +516,34 @@ function setupSnapshotPermissionsQuickEdit() {
         const parent = event.target.closest('button[data-permissions-url]')
         if (parent) return openShare(active.toggle, parent, null, active)
         const revoke = event.target.closest('[data-revoke]')
-        if (revoke) return save({cancel_invitation:revoke.dataset.revoke})
-        if (event.target.closest('[data-cancel-email]')) return toggleEmail(menu, false)
-        if (event.target.closest('[data-send-email]')) {
-            const address = menu.querySelector('input[type=email]')
-            if (address.reportValidity()) save({email:address.value.trim()})
-            return
+        if (revoke) {
+            revoke.closest('label').hidden = true
+            return draft(menu)
         }
+        if (event.target.closest('[data-share-back]')) {
+            if (active.wrapper.hasAttribute('data-share-transfer')) return closeMenu(true)
+            review(menu)
+            // The Back button was removed. Keep keyboard navigation inside the draft.
+            return menu.querySelector('input[type=email]:required, [data-share-save]').focus()
+        }
+        if (event.target.closest('[data-share-confirm]') && menu.querySelector('[data-share-consent]').checked) return save('confirmed')
+        if (event.target.closest('[data-anonymize]')) return save('anonymize')
+        if (event.target.closest('[data-share-save], [data-send-email]')) return save()
+        const more = event.target.closest('[data-more-domains]')
+        if (more) {
+            const expanded = more.getAttribute('aria-expanded') !== 'true'
+            showDomains(more.parentNode, expanded)
+            more.setAttribute('aria-expanded', expanded)
+            if (expanded) more.dataset.label = more.textContent
+            more.textContent = expanded ? 'Show less' : more.dataset.label
+            return positionMenu()
+        }
+        const page = event.target.closest('[data-page]')
+        if (page) {
+            showProfiles(menu, Number(page.dataset.page))
+            return positionMenu()
+        }
+        if (event.target.closest('[data-cancel-email]')) return toggleEmail(menu, false)
         const copy = event.target.closest('[data-copy-link]')
         if (copy) {
             const field = menu.querySelector('.share-link input')
@@ -361,7 +565,10 @@ function setupSnapshotPermissionsQuickEdit() {
             field.dispatchEvent(new Event('change', {bubbles:true}))
             if (active.wrapper.hasAttribute('data-share-add')) closeMenu(true)
             else markSelection(menu, field.value)
-        } else if (item) save({permissions:item.dataset.permissions})
+        } else if (item) {
+            markSelection(menu, item.dataset.permissions)
+            draft(menu)
+        }
     })
 }
 

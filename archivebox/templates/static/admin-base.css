@@ -1095,47 +1095,6 @@ body.change-list #changelist .actions .actions-tags-with-buttons[hidden] {
     font-size: 14px;
 }
 
-.action-permissions-wrapper {
-    position: relative;
-    display: inline-flex;
-    align-items: center;
-}
-
-.action-permissions-menu {
-    position: absolute;
-    top: calc(100% + 6px);
-    left: 0;
-    z-index: 40;
-    min-width: 138px;
-    padding: 4px;
-    border: 1px solid #cbd5e1;
-    border-radius: 8px;
-    background: #ffffff;
-    box-shadow: 0 10px 24px rgba(15, 23, 42, 0.18);
-}
-
-.action-permissions-menu-item {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    width: 100%;
-    height: 30px;
-    padding: 0 8px;
-    border: 0;
-    border-radius: 6px;
-    background: transparent;
-    color: #334155;
-    font-size: 12px;
-    font-weight: 600;
-    text-align: left;
-    cursor: pointer;
-}
-
-.action-permissions-menu-item:hover {
-    background: #eff6ff;
-    color: #1d4ed8;
-}
-
 .action-folder-wrapper,
 .action-rearchive-wrapper {
     position: relative;
@@ -1144,8 +1103,7 @@ body.change-list #changelist .actions .actions-tags-with-buttons[hidden] {
 
 /* The native select receives the actual click, including in WKWebView. */
 :is(body.change-list, .snapshot-changelist-widget) #changelist .actions .action-folder-select,
-:is(body.change-list, .snapshot-changelist-widget) #changelist .actions .action-rearchive-select,
-:is(body.change-list, .snapshot-changelist-widget) #changelist .actions .action-permissions-select {
+:is(body.change-list, .snapshot-changelist-widget) #changelist .actions .action-rearchive-select {
     position: absolute;
     inset: 0;
     width: 100%;
@@ -1157,8 +1115,7 @@ body.change-list #changelist .actions .actions-tags-with-buttons[hidden] {
 }
 
 :is(body.change-list, .snapshot-changelist-widget) #changelist .action-folder-wrapper > .button,
-:is(body.change-list, .snapshot-changelist-widget) #changelist .action-rearchive-wrapper > .button,
-:is(body.change-list, .snapshot-changelist-widget) #changelist .action-permissions-wrapper > .button {
+:is(body.change-list, .snapshot-changelist-widget) #changelist .action-rearchive-wrapper > .button {
     padding: 8px 18px !important;
     width: max-content;
     min-width: max-content;
@@ -1168,8 +1125,7 @@ body.change-list #changelist .actions .actions-tags-with-buttons[hidden] {
 }
 
 .action-folder-wrapper:focus-within,
-.action-rearchive-wrapper:focus-within,
-.action-permissions-wrapper:focus-within {
+.action-rearchive-wrapper:focus-within {
     outline: 2px solid #2563eb;
     outline-offset: 2px;
     border-radius: 6px;
