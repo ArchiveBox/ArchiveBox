@@ -34,9 +34,24 @@ def render_permission_icon(permissions):
 
 
 PERMISSIONS_META = {
-    PERMISSIONS_PUBLIC: (render_permission_icon(PERMISSIONS_PUBLIC), "Public", "#047857", "#d1fae5"),
-    PERMISSIONS_UNLISTED: (render_permission_icon(PERMISSIONS_UNLISTED), "Unlisted", "#1d4ed8", "#dbeafe"),
-    PERMISSIONS_PRIVATE: (render_permission_icon(PERMISSIONS_PRIVATE), "Private", "#991b1b", "#fee2e2"),
+    PERMISSIONS_PUBLIC: (
+        render_permission_icon(PERMISSIONS_PUBLIC),
+        "Public",
+        "light-dark(#047857, #81d7aa)",
+        "light-dark(#d1fae5, #203e34)",
+    ),
+    PERMISSIONS_UNLISTED: (
+        render_permission_icon(PERMISSIONS_UNLISTED),
+        "Unlisted",
+        "light-dark(#1d4ed8, var(--blue))",
+        "light-dark(#dbeafe, var(--selected))",
+    ),
+    PERMISSIONS_PRIVATE: (
+        render_permission_icon(PERMISSIONS_PRIVATE),
+        "Private",
+        "light-dark(#991b1b, #ff9996)",
+        "light-dark(#fee2e2, #48282e)",
+    ),
 }
 
 

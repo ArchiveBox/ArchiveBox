@@ -209,20 +209,20 @@ def render_snapshots_list(snapshots_qs, request=None, crawl=None, page_size=50, 
     )
 
     controls = f"""
-        <div class="crawl-snapshots-toolbar" style="display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; padding: 10px 12px; background: #f8fafc; border-bottom: 1px solid #e2e8f0;">
+        <div class="crawl-snapshots-toolbar" style="display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; padding: 10px 12px; background: light-dark(#f8fafc, var(--base)); border-bottom: 1px solid light-dark(#e2e8f0, var(--line));">
             <form method="get" style="display: flex; gap: 8px; align-items: center; flex: 1 1 540px; margin: 0;">
                 {preserved_inputs}
                 <input type="search" name="{query_param}" value="{escape(query)}" placeholder="Filter snapshots by title, URL, or ID"
-                       style="min-width: 260px; flex: 1 1 360px; padding: 7px 10px; border: 1px solid #cbd5e1; border-radius: 6px;">
-                <select name="{status_param}" style="max-width: 170px; padding: 7px 10px; border: 1px solid #cbd5e1; border-radius: 6px;">
+                       style="min-width: 260px; flex: 1 1 360px; padding: 7px 10px; border: 1px solid light-dark(#cbd5e1, var(--line)); border-radius: 6px;">
+                <select name="{status_param}" style="max-width: 170px; padding: 7px 10px; border: 1px solid light-dark(#cbd5e1, var(--line)); border-radius: 6px;">
                     <option value="">All statuses</option>
                     {status_options}
                 </select>
                 <input type="hidden" name="{page_param}" value="1">
                 <button type="submit" class="button" style="padding: 7px 12px;">Filter</button>
-                {f'<a href="{querystring(**{query_param: None, status_param: None, page_param: None})}" style="font-size: 12px; color: #64748b;">Clear</a>' if query or status_filter else ""}
+                {f'<a href="{querystring(**{query_param: None, status_param: None, page_param: None})}" style="font-size: 12px; color: light-dark(#64748b, var(--muted));">Clear</a>' if query or status_filter else ""}
             </form>
-            <div style="font-size: 12px; color: #64748b; white-space: nowrap;">
+            <div style="font-size: 12px; color: light-dark(#64748b, var(--muted)); white-space: nowrap;">
                 {page_obj.start_index()}-{page_obj.end_index()}{"" if page_obj.has_next() else f" of {paginator.count}"}
             </div>
         </div>
@@ -230,25 +230,25 @@ def render_snapshots_list(snapshots_qs, request=None, crawl=None, page_size=50, 
 
     if not snapshots:
         return mark_safe(f"""
-            <div data-crawl-snapshots-list style="border: 1px solid #ddd; border-radius: 6px; overflow: hidden; max-width: 100%;">
+            <div data-crawl-snapshots-list style="border: 1px solid light-dark(#ddd, var(--line)); border-radius: 6px; overflow: hidden; max-width: 100%;">
                 {controls}
-                <div style="color: #666; font-style: italic; padding: 12px;">No Snapshots found.</div>
+                <div style="color: light-dark(#666, var(--muted)); font-style: italic; padding: 12px;">No Snapshots found.</div>
             </div>
         """)
 
     # Status colors matching Django admin and progress monitor
     status_colors = {
-        "queued": ("#6c757d", "#f8f9fa"),  # gray
-        "started": ("#856404", "#fff3cd"),  # amber
-        "paused": ("#1d4ed8", "#dbeafe"),  # blue
-        "sealed": ("#155724", "#d4edda"),  # green
-        "failed": ("#721c24", "#f8d7da"),  # red
+        "queued": ("light-dark(#6c757d, var(--muted))", "light-dark(#f8f9fa, var(--base))"),  # gray
+        "started": ("light-dark(#856404, #edd195)", "light-dark(#fff3cd, #403520)"),  # amber
+        "paused": ("light-dark(#1d4ed8, var(--blue))", "light-dark(#dbeafe, var(--selected))"),  # blue
+        "sealed": ("light-dark(#155724, #81d7aa)", "light-dark(#d4edda, #203e34)"),  # green
+        "failed": ("light-dark(#721c24, #ff9996)", "light-dark(#f8d7da, #48282e)"),  # red
     }
 
     rows = []
     for snapshot in snapshots:
         status = snapshot.status or "queued"
-        color, bg = status_colors.get(status, ("#6c757d", "#f8f9fa"))
+        color, bg = status_colors.get(status, ("light-dark(#6c757d, var(--muted))", "light-dark(#f8f9fa, var(--base))"))
         permissions = snapshot.snapshot_permissions
         permission_icon, _permission_label, permission_fg, permission_bg = PERMISSIONS_META[permissions]
 
@@ -263,13 +263,13 @@ def render_snapshots_list(snapshots_qs, request=None, crawl=None, page_size=50, 
         progress_pct = int((done / total) * 100) if total > 0 else 0
         progress_text = f"{done}/{total}" if total > 0 else "-"
         progress_title = f"{succeeded} succeeded, {failed} failed, {running} running, {pending} pending, {skipped} skipped"
-        progress_color = "#28a745"
+        progress_color = "light-dark(#28a745, #81d7aa)"
         if failed:
-            progress_color = "#dc3545"
+            progress_color = "light-dark(#dc3545, #ff9996)"
         elif running:
-            progress_color = "#17a2b8"
+            progress_color = "light-dark(#17a2b8, #7edbd5)"
         elif pending:
-            progress_color = "#ffc107"
+            progress_color = "light-dark(#ffc107, #edd195)"
 
         # Truncate title and URL
         snapshot_title = snapshot.title or "Untitled"
@@ -291,7 +291,7 @@ def render_snapshots_list(snapshots_qs, request=None, crawl=None, page_size=50, 
                         data-confirm="Delete this snapshot from the crawl?"
                         title="Delete this snapshot from the crawl and remove its URL from the crawl queue."
                         aria-label="Delete snapshot"
-                        style="border: 1px solid #ddd; background: #fff; color: #666; border-radius: 4px; width: 28px; height: 28px; cursor: pointer;">🗑</button>
+                        style="border: 1px solid light-dark(#ddd, var(--line)); background: var(--paper); color: light-dark(#666, var(--muted)); border-radius: 4px; width: 28px; height: 28px; cursor: pointer;">🗑</button>
             '''
             exclude_button = f'''
                 <button type="button"
@@ -300,7 +300,7 @@ def render_snapshots_list(snapshots_qs, request=None, crawl=None, page_size=50, 
                         data-confirm="Exclude this domain from the crawl? This removes matching queued URLs, deletes pending matching snapshots, and blocks future matches."
                         title="Exclude this domain from this crawl. This removes matching URLs from the crawl queue, deletes pending matching snapshots, and blocks future matches."
                         aria-label="Exclude domain from crawl"
-                        style="border: 1px solid #ddd; background: #fff; color: #666; border-radius: 4px; width: 28px; height: 28px; cursor: pointer;">⊘</button>
+                        style="border: 1px solid light-dark(#ddd, var(--line)); background: var(--paper); color: light-dark(#666, var(--muted)); border-radius: 4px; width: 28px; height: 28px; cursor: pointer;">⊘</button>
             '''
 
         # Format date
@@ -309,7 +309,7 @@ def render_snapshots_list(snapshots_qs, request=None, crawl=None, page_size=50, 
         favicon_url = domain_favicon_url(snapshot.url)
 
         rows.append(f'''
-            <tr style="border-bottom: 1px solid #eee;">
+            <tr style="border-bottom: 1px solid light-dark(#eee, var(--line));">
                 <td style="padding: 6px 8px; white-space: nowrap;">
                     <span style="display: inline-block; padding: 2px 8px; border-radius: 10px;
                                  font-size: 11px; font-weight: 500; text-transform: uppercase;
@@ -326,27 +326,27 @@ def render_snapshots_list(snapshots_qs, request=None, crawl=None, page_size=50, 
                     </a>
                 </td>
                 <td style="padding: 6px 8px; max-width: 300px;">
-                    <a href="{snapshot.admin_change_url}" style="color: #417690; text-decoration: none; font-weight: 500;"
+                    <a href="{snapshot.admin_change_url}" style="color: light-dark(#417690, var(--blue)); text-decoration: none; font-weight: 500;"
                        title="{escape(snapshot_title)}">{escape(title)}</a>
                 </td>
                 <td style="padding: 6px 8px; max-width: 250px;">
                     <a href="{escape(snapshot.url)}" target="_blank"
-                       style="color: #666; text-decoration: none; font-family: monospace; font-size: 11px;"
+                       style="color: light-dark(#666, var(--muted)); text-decoration: none; font-family: monospace; font-size: 11px;"
                        title="{escape(snapshot.url)}">{escape(url_display)}</a>
                 </td>
                 <td style="padding: 6px 8px; white-space: nowrap; text-align: center;">
                     <div style="display: inline-flex; align-items: center; gap: 6px;" title="{escape(progress_title)}">
-                        <div style="width: 60px; height: 6px; background: #eee; border-radius: 3px; overflow: hidden;">
+                        <div style="width: 60px; height: 6px; background: light-dark(#eee, var(--base)); border-radius: 3px; overflow: hidden;">
                             <div style="width: {progress_pct}%; height: 100%;
                                         background: {progress_color};
                                         transition: width 0.3s;"></div>
                         </div>
                         <a href="/admin/core/archiveresult/?snapshot__id__exact={snapshot.id}"
-                           style="font-size: 11px; color: #417690; min-width: 35px; text-decoration: none;"
+                           style="font-size: 11px; color: light-dark(#417690, var(--blue)); min-width: 35px; text-decoration: none;"
                            title="View archive results">{progress_text}</a>
                     </div>
                 </td>
-                <td style="padding: 6px 8px; white-space: nowrap; color: #888; font-size: 11px;">
+                <td style="padding: 6px 8px; white-space: nowrap; color: light-dark(#888, var(--muted)); font-size: 11px;">
                     {date_str}
                 </td>
                 {f'<td style="padding: 6px 8px; white-space: nowrap; text-align: right;"><div style="display: inline-flex; gap: 6px;">{exclude_button}{delete_button}</div></td>' if crawl is not None else ""}
@@ -356,30 +356,32 @@ def render_snapshots_list(snapshots_qs, request=None, crawl=None, page_size=50, 
     pagination = ""
     if paginator.num_pages > 1:
         pagination = f"""
-            <div style="display: flex; gap: 10px; align-items: center; justify-content: center; padding: 10px 12px; background: #f8fafc; border-top: 1px solid #e2e8f0; font-size: 12px;">
-                {"<a class='button' style='padding: 5px 10px;' href='" + querystring(**{page_param: page_obj.previous_page_number()}) + "'>Previous</a>" if page_obj.has_previous() else "<span style='color:#94a3b8;'>Previous</span>"}
-                <span style="color: #64748b;">Page {page_obj.number}{"" if page_obj.has_next() else f" of {paginator.num_pages}"}</span>
-                {"<a class='button' style='padding: 5px 10px;' href='" + querystring(**{page_param: page_obj.next_page_number()}) + "'>Next</a>" if page_obj.has_next() else "<span style='color:#94a3b8;'>Next</span>"}
+            <div style="display: flex; gap: 10px; align-items: center; justify-content: center; padding: 10px 12px; background: light-dark(#f8fafc, var(--base)); border-top: 1px solid light-dark(#e2e8f0, var(--line)); font-size: 12px;">
+                {"<a class='button' style='padding: 5px 10px;' href='" + querystring(**{page_param: page_obj.previous_page_number()}) + "'>Previous</a>" if page_obj.has_previous() else "<span style='color:light-dark(#94a3b8, var(--muted));'>Previous</span>"}
+                <span style="color: light-dark(#64748b, var(--muted));">Page {page_obj.number}{"" if page_obj.has_next() else f" of {paginator.num_pages}"}</span>
+                {"<a class='button' style='padding: 5px 10px;' href='" + querystring(**{page_param: page_obj.next_page_number()}) + "'>Next</a>" if page_obj.has_next() else "<span style='color:light-dark(#94a3b8, var(--muted));'>Next</span>"}
             </div>
         """
 
     return mark_safe(f"""
-        <div data-crawl-snapshots-list style="border: 1px solid #ddd; border-radius: 6px; overflow: hidden; max-width: 100%;">
+        <div data-crawl-snapshots-list style="border: 1px solid light-dark(#ddd, var(--line)); border-radius: 6px; overflow: hidden; max-width: 100%;">
             {controls}
             <table style="width: 100%; border-collapse: collapse; font-size: 13px;">
                 <thead>
-                    <tr style="background: #f5f5f5; border-bottom: 2px solid #ddd;">
-                        <th style="padding: 8px; text-align: left; font-weight: 600; color: #333;">Status</th>
-                        <th style="padding: 8px 4px; text-align: center; font-weight: 600; color: #333; width: 22px;" title="Visibility">{
+                    <tr style="background: light-dark(#f5f5f5, var(--base)); border-bottom: 2px solid light-dark(#ddd, var(--line));">
+                        <th style="padding: 8px; text-align: left; font-weight: 600; color: light-dark(#333, var(--ink));">Status</th>
+                        <th style="padding: 8px 4px; text-align: center; font-weight: 600; color: light-dark(#333, var(--ink)); width: 22px;" title="Visibility">{
         render_permission_icon(PERMISSIONS_PRIVATE)
     }</th>
-                        <th style="padding: 8px; text-align: left; font-weight: 600; color: #333; width: 24px;"></th>
-                        <th style="padding: 8px; text-align: left; font-weight: 600; color: #333;">Title</th>
-                        <th style="padding: 8px; text-align: left; font-weight: 600; color: #333;">URL</th>
-                        <th style="padding: 8px; text-align: center; font-weight: 600; color: #333;">Progress</th>
-                        <th style="padding: 8px; text-align: left; font-weight: 600; color: #333;">Created</th>
+                        <th style="padding: 8px; text-align: left; font-weight: 600; color: light-dark(#333, var(--ink)); width: 24px;"></th>
+                        <th style="padding: 8px; text-align: left; font-weight: 600; color: light-dark(#333, var(--ink));">Title</th>
+                        <th style="padding: 8px; text-align: left; font-weight: 600; color: light-dark(#333, var(--ink));">URL</th>
+                        <th style="padding: 8px; text-align: center; font-weight: 600; color: light-dark(#333, var(--ink));">Progress</th>
+                        <th style="padding: 8px; text-align: left; font-weight: 600; color: light-dark(#333, var(--ink));">Created</th>
                         {
-        '<th style="padding: 8px; text-align: right; font-weight: 600; color: #333;">Actions</th>' if crawl is not None else ""
+        '<th style="padding: 8px; text-align: right; font-weight: 600; color: light-dark(#333, var(--ink));">Actions</th>'
+        if crawl is not None
+        else ""
     }
                     </tr>
                 </thead>
@@ -1324,12 +1326,12 @@ class CrawlAdmin(PermissionsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
                 <label style="font-weight: bold; display: block; margin-bottom: 4px;">URLs (one per line):</label>
                 <textarea id="{widget_id}_urls"
                           style="width: 100%; font-family: monospace; font-size: 13px;
-                                 padding: 8px; border: 1px solid #ccc; border-radius: 4px;
+                                 padding: 8px; border: 1px solid light-dark(#ccc, var(--line)); border-radius: 4px;
                                  resize: vertical;"
                           rows="{uri_rows}"
                           placeholder="https://example.com&#10;https://example2.com&#10;# Comments start with #"
                           readonly>{escaped_urls}</textarea>
-                <p style="color: #666; font-size: 12px; margin: 4px 0 0 0;">
+                <p style="color: light-dark(#666, var(--muted)); font-size: 12px; margin: 4px 0 0 0;">
                     {line_count} URL{"s" if line_count != 1 else ""} · Note: URLs displayed here for reference only
                 </p>
             </div>

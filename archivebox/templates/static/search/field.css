@@ -3,11 +3,11 @@
        In the app, reuse its CSS variables and toolbar classes directly. */
     .abx-search-field { position:relative; flex:1 1 auto; min-width:0; }
     .abx-search-field {
-      --abx-bg: light-dark(#fff,#202125); --abx-fg: light-dark(#1d2939,#ededf0);
-      --abx-muted: light-dark(#667085,#a9adb8); --abx-line: light-dark(#d0d5dd,#464951);
-      --abx-soft: light-dark(#f7f8fa,#2a2c31); --abx-accent: light-dark(#a51c50,#f291b4);
-      --abx-chip: light-dark(#eeedf8,#353448); --abx-chip-ink: light-dark(#504d70,#dcdaef);
-      --abx-logic: light-dark(#475467,#c1c6d1); --abx-logic-bg: light-dark(#edf0f4,#33363e);
+      --abx-bg: light-dark(#fff,#1e1e1e); --abx-fg: light-dark(#1d2939,#f4f0e6);
+      --abx-muted: light-dark(#667085,#bcb8b0); --abx-line: light-dark(#d0d5dd,#525252);
+      --abx-soft: light-dark(#f7f8fa,#2a2a2a); --abx-accent: light-dark(#a51c50,#ef91a6);
+      --abx-chip: light-dark(#eeedf8,#403520); --abx-chip-ink: light-dark(#504d70,#edd195);
+      --abx-logic: light-dark(#475467,#c1c6d1); --abx-logic-bg: light-dark(#edf0f4,#313131);
       --abx-exact: light-dark(#245787,#9ec9f5); --abx-exact-bg: light-dark(#eaf3fb,#25384d);
       --abx-exclude: light-dark(#9c4329,#f6aa91); --abx-exclude-bg: light-dark(#fbeee8,#493028);
       white-space: normal; text-align: start;
@@ -33,7 +33,7 @@
     .abx-search-field .boolean { color: var(--abx-logic); background: var(--abx-logic-bg); padding: 1px 4px; border-radius: 3px; font-size: .85em; font-weight: 600; }
     .abx-search-field .alternative-separator { color: var(--abx-bg); background: var(--abx-logic); }
     .abx-search-field .and-group {
-      background: light-dark(#f3f6fa,#292e38); box-shadow: inset 0 0 0 1px light-dark(#d6dee8,#485365); border-radius: 5px;
+      background: light-dark(#f3f6fa,#2a2a2a); box-shadow: inset 0 0 0 1px light-dark(#d6dee8,#485365); border-radius: 5px;
       padding: 3px 4px; -webkit-box-decoration-break: clone; box-decoration-break: clone;
     }
     .abx-search-field .group-mark { color: var(--abx-logic); font-weight: 600; }
@@ -99,7 +99,7 @@
 .abx-search-field:not([data-ready]) .enhanced {display:none;}
 .abx-search-field .feedback:empty {display:none;}
 
-.abx-search-standalone { margin: 0; padding: 1rem; color-scheme: light; background: Canvas; font: 1rem system-ui, sans-serif; }
+.abx-search-standalone { margin: 0; padding: 1rem; background: Canvas; font: 1rem system-ui, sans-serif; }
 .abx-search-standalone form { display: flex; align-items: flex-start; gap: .5rem; max-width: 81rem; margin: 0 auto; }
 .abx-search-standalone .query { min-height: 36px; }
 .abx-search-standalone button[type=submit] { min-height: 38px; padding-inline: 1rem; border: 1px solid #9a3051; border-radius: 4px; color: white; background: #a62d54; font: inherit; cursor: pointer; }

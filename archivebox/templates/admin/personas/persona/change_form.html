@@ -33,7 +33,7 @@
         margin: 0 0 22px;
         padding: 22px 24px;
         border-radius: 18px;
-        border: 1px solid #d8dee9;
+        border: 1px solid light-dark(#d8dee9, var(--line));
         background:
             radial-gradient(circle at top right, rgba(67, 97, 238, 0.10), transparent 32%),
             linear-gradient(135deg, #fff7ed 0%, #ffffff 45%, #ecfeff 100%);
@@ -44,20 +44,20 @@
         margin: 0 0 8px;
         font-size: 28px;
         line-height: 1.1;
-        color: #111827;
+        color: light-dark(#111827, var(--ink));
     }
 
     .persona-import-hero p {
         margin: 0;
-        color: #475569;
+        color: light-dark(#475569, var(--muted));
         max-width: 92ch;
         font-size: 14px;
     }
 
     .persona-import-copy {
         cursor: pointer;
-        color: #0f172a;
-        border-bottom: 1px dashed #64748b;
+        color: light-dark(#0f172a, var(--ink));
+        border-bottom: 1px dashed light-dark(#64748b, var(--muted));
     }
 
     .abx-import-mode,
@@ -98,8 +98,8 @@
         align-items: flex-start;
         padding: 14px 16px;
         border-radius: 14px;
-        border: 1px solid #dbe4ee;
-        background: #fff;
+        border: 1px solid light-dark(#dbe4ee, var(--line));
+        background: var(--paper);
         box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
         cursor: pointer;
         transition: transform 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
@@ -108,7 +108,7 @@
     .field-import_mode label:hover,
     .field-import_discovered_profile label:hover {
         transform: translateY(-1px);
-        border-color: #7c3aed;
+        border-color: light-dark(#7c3aed, #c5b0ff);
         box-shadow: 0 8px 20px rgba(124, 58, 237, 0.10);
     }
 
@@ -126,13 +126,13 @@
 
     .abx-import-mode-option strong,
     .abx-profile-option strong {
-        color: #0f172a;
+        color: light-dark(#0f172a, var(--ink));
         font-size: 15px;
     }
 
     .abx-import-mode-option span:last-child,
     .abx-profile-option__meta {
-        color: #64748b;
+        color: light-dark(#64748b, var(--muted));
         font-size: 12px;
         line-height: 1.5;
     }
@@ -142,9 +142,9 @@
         line-height: 1.5;
         white-space: normal;
         overflow-wrap: anywhere;
-        color: #334155;
-        background: #f8fafc;
-        border: 1px solid #e2e8f0;
+        color: light-dark(#334155, var(--ink));
+        background: light-dark(#f8fafc, var(--base));
+        border: 1px solid light-dark(#e2e8f0, var(--line));
         border-radius: 10px;
         padding: 8px 10px;
     }
@@ -161,8 +161,8 @@
         gap: 6px;
         padding: 12px 14px;
         border-radius: 12px;
-        border: 1px solid #e2e8f0;
-        background: #f8fafc;
+        border: 1px solid light-dark(#e2e8f0, var(--line));
+        background: light-dark(#f8fafc, var(--base));
     }
 
     .abx-persona-path-list code,
@@ -185,13 +185,13 @@
     }
 
     .abx-artifact-state--yes {
-        background: #dcfce7;
-        color: #166534;
+        background: light-dark(#dcfce7, #203e34);
+        color: light-dark(#166534, #81d7aa);
     }
 
     .abx-artifact-state--no {
-        background: #fee2e2;
-        color: #991b1b;
+        background: light-dark(#fee2e2, #48282e);
+        color: light-dark(#991b1b, #ff9996);
     }
 
     #content-main #persona_form .persona-card-browser .flex-container { max-width: 100% !important; }
@@ -199,7 +199,7 @@
     #content-main #persona_form .persona-card-browser .readonly { padding: 0; background: transparent; border: 0; }
     .abx-persona-artifacts { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     .abx-persona-path-list { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 12px; }
-    .abx-persona-storage > summary { cursor: pointer; font: 13px/1.5 var(--font-family-primary); color: #475569; }
+    .abx-persona-storage > summary { cursor: pointer; font: 13px/1.5 var(--font-family-primary); color: light-dark(#475569, var(--muted)); }
     #content-main #persona_form .persona-card-config .form-row,
     #content-main #persona_form .persona-card-timestamps .form-row { padding: 12px 18px!important; }
     #content-main #persona_form .persona-card-config .flex-container { max-width:100%!important; }
@@ -207,8 +207,8 @@
     #content-main #persona_form .persona-card-config input { min-height:32px; font-size:12px; border-radius:6px; }
     #content #content-main #persona_form .persona-card-timestamps .form-multiline { display:flex!important;flex-wrap:wrap;gap:28px;max-width:100%!important; }
     #content-main #persona_form .persona-card-timestamps .fieldBox { display:flex!important;flex-direction:column;gap:5px;flex:1!important;min-width:240px!important; }
-    #content-main #persona_form .persona-card-timestamps label { font-size:11px;color:#778293; }
-    #content-main #persona_form .persona-card-timestamps .readonly { border:0;background:#f6f8fa;border-radius:7px;padding:9px 12px;font-size:12px; }
+    #content-main #persona_form .persona-card-timestamps label { font-size:11px;color:light-dark(#778293, var(--muted)); }
+    #content-main #persona_form .persona-card-timestamps .readonly { border:0;background:light-dark(#f6f8fa, var(--base));border-radius:7px;padding:9px 12px;font-size:12px; }
     @media (max-width: 800px) {
         .abx-persona-artifacts, .abx-persona-path-list { grid-template-columns: 1fr; }
     }

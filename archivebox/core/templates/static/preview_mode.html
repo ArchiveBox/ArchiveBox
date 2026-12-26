@@ -5,8 +5,8 @@
     flex: none;
     padding: 2px;
     gap: 2px;
-    background: #f3f5f8;
-    border: 1px solid #dfe4eb;
+    background: light-dark(#f3f5f8, #181818);
+    border: 1px solid light-dark(#dfe4eb, #313131);
     border-radius: 6px;
   }
   .preview-mode[hidden] { display: none; }
@@ -14,15 +14,15 @@
     font: 500 12px/20px var(--font-family-primary);
     padding: 0 8px;
     border-radius: 4px;
-    color: #586782;
+    color: light-dark(#586782, #bcb8b0);
     text-decoration: none;
   }
   .preview-mode a[aria-pressed=true] {
-    color: #1456b8;
-    background: white;
+    color: light-dark(#1456b8, #9fc6ee);
+    background: light-dark(white, #1e1e1e);
     box-shadow: 0 1px 3px #22365026;
   }
-  .preview-mode a:hover { color: #1456b8; }
+  .preview-mode a:hover { color: light-dark(#1456b8, #9fc6ee); }
   body[data-zip-view="repository-card"] .preview-mode { display: none; }
   iframe.document-preview { display: block; width: 100%; border: 0; background: white; }
   body:has(> iframe.document-preview) { display: flex; flex-direction: column; height: 100vh; }
@@ -127,7 +127,7 @@
     frame.srcdoc = `<!doctype html><meta charset="utf-8">
       <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
       <style>body{margin:16px;overflow-wrap:anywhere}img{max-width:100%;height:auto!important}pre{overflow:auto}</style>` +
-      (markdown ? '<style>body{font:15px/1.6 system-ui;color:#1f2328}pre{background:#f6f8fa;padding:12px}table{border-collapse:collapse}td,th{border:1px solid #dfe4eb;padding:5px 10px}</style>' : '') + body;
+      (markdown ? '<style>body{font:15px/1.6 system-ui;color:#1f2328}pre{background:#f6f8fa;padding:12px}table{border-collapse:collapse}td,th{border:1px solid light-dark(#dfe4eb, #313131);padding:5px 10px}</style>' : '') + body;
     if (!frame.isConnected) pre.after(frame);
   }
   {% if standalone %}

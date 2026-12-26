@@ -177,10 +177,10 @@ class ArchiveBoxSessionMiddleware(SessionMiddleware):
             super().process_request(request)
 
 
-def _admin_login_hint_cookie_domain(config) -> str | None:
-    """Resolve the parent domain to scope the cross-subdomain login hint.
+def shared_cookie_domain(config) -> str | None:
+    """Scope the login hint and theme preference across ArchiveBox subdomains.
 
-    NOTE: this cookie carries only the single bit "a superuser is logged in
+    NOTE: the login hint carries only the single bit "a superuser is logged in
     on admin somewhere"; it MUST NOT be confused with the session cookie,
     which stays admin-host-scoped (see core/settings.py
     SESSION_COOKIE_DOMAIN comment — admin/web is a security boundary).
@@ -629,7 +629,7 @@ def HostRoutingMiddleware(get_response):
                     target = f"{target}?{request.META['QUERY_STRING']}"
                 return redirect(target)
             response = get_response(request)
-            hint_cookie_domain = _admin_login_hint_cookie_domain(config)
+            hint_cookie_domain = shared_cookie_domain(config)
             if (
                 request.user.is_authenticated
                 and request.user.is_active

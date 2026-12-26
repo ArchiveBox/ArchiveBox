@@ -126,25 +126,27 @@ def render_archiveresults_list(archiveresults_qs, config=None, can_delete=False)
     )
 
     if not results:
-        return mark_safe('<div style="color: #64748b; font-style: italic; padding: 16px 0;">No Archive Results yet...</div>')
+        return mark_safe(
+            '<div style="color: light-dark(#64748b, var(--muted)); font-style: italic; padding: 16px 0;">No Archive Results yet...</div>'
+        )
 
     # Status colors
     status_colors = {
-        "succeeded": ("#166534", "#dcfce7"),  # green
-        "failed": ("#991b1b", "#fee2e2"),  # red
-        "queued": ("#6b7280", "#f3f4f6"),  # gray
-        "started": ("#92400e", "#fef3c7"),  # amber
-        "paused": ("#1d4ed8", "#dbeafe"),  # blue
-        "backoff": ("#92400e", "#fef3c7"),
-        "skipped": ("#475569", "#f1f5f9"),
-        "noresults": ("#475569", "#f1f5f9"),
+        "succeeded": ("light-dark(#166534, #81d7aa)", "light-dark(#dcfce7, #203e34)"),  # green
+        "failed": ("light-dark(#991b1b, #ff9996)", "light-dark(#fee2e2, #48282e)"),  # red
+        "queued": ("light-dark(#6b7280, var(--muted))", "light-dark(#f3f4f6, var(--base))"),  # gray
+        "started": ("light-dark(#92400e, #edd195)", "light-dark(#fef3c7, #403520)"),  # amber
+        "paused": ("light-dark(#1d4ed8, var(--blue))", "light-dark(#dbeafe, var(--selected))"),  # blue
+        "backoff": ("light-dark(#92400e, #edd195)", "light-dark(#fef3c7, #403520)"),
+        "skipped": ("light-dark(#475569, var(--muted))", "light-dark(#f1f5f9, var(--base))"),
+        "noresults": ("light-dark(#475569, var(--muted))", "light-dark(#f1f5f9, var(--base))"),
     }
 
     rows = []
     delete_url = html.escape(reverse("admin:core_archiveresult_changelist"), quote=True)
     for idx, result in enumerate(results):
         status = result.status or "queued"
-        color, bg = status_colors.get(status, ("#6b7280", "#f3f4f6"))
+        color, bg = status_colors.get(status, ("light-dark(#6b7280, var(--muted))", "light-dark(#f3f4f6, var(--base))"))
         output_files = result.output_files or {}
         if isinstance(output_files, (dict, list, tuple, set)):
             output_file_count = len(output_files)
@@ -178,7 +180,7 @@ def render_archiveresults_list(archiveresults_qs, config=None, can_delete=False)
             process_label = html.escape(get_process_link_label(process), quote=True)
             process_display = f'''
                 <a href="{process_url}"
-                   style="color: #2563eb; text-decoration: none; font-family: ui-monospace, monospace; font-size: 12px;"
+                   style="color: light-dark(#2563eb, var(--blue)); text-decoration: none; font-family: ui-monospace, monospace; font-size: 12px;"
                    title="View process">{process_label}</a>
             '''
 
@@ -188,7 +190,7 @@ def render_archiveresults_list(archiveresults_qs, config=None, can_delete=False)
             machine_label = html.escape(str(process.machine.hostname or ""), quote=True)
             machine_display = f'''
                 <a href="{machine_url}"
-                   style="color: #2563eb; text-decoration: none; font-size: 12px;"
+                   style="color: light-dark(#2563eb, var(--blue)); text-decoration: none; font-size: 12px;"
                    title="View machine">{machine_label}</a>
             '''
 
@@ -229,10 +231,10 @@ def render_archiveresults_list(archiveresults_qs, config=None, can_delete=False)
             '''
 
         rows.append(f'''
-            <tr data-output-size="{output_size}" style="border-bottom: 1px solid #f1f5f9; transition: background 0.15s;" onmouseover="this.style.background='#f8fafc'" onmouseout="this.style.background='transparent'">
+            <tr data-output-size="{output_size}" style="border-bottom: 1px solid light-dark(#f1f5f9, var(--line)); transition: background 0.15s;" onmouseover="this.style.background='light-dark(#f8fafc, var(--base))'" onmouseout="this.style.background='transparent'">
                 <td style="white-space: nowrap;">
                     <a href="{reverse("admin:core_archiveresult_change", args=[result.id])}"
-                       style="color: #2563eb; text-decoration: none; font-family: ui-monospace, monospace; font-size: 11px;"
+                       style="color: light-dark(#2563eb, var(--blue)); text-decoration: none; font-family: ui-monospace, monospace; font-size: 11px;"
                        title="View/edit archive result">
                         <code>{str(result.id)[-8:]}</code>
                     </a>
@@ -245,12 +247,12 @@ def render_archiveresults_list(archiveresults_qs, config=None, can_delete=False)
                 <td style="white-space: nowrap; font-size: 16px;" title="{plugin_text}">
                     {icon}
                 </td>
-                <td class="archive-results-plugin" style="font-weight: 500; color: #334155;">
+                <td class="archive-results-plugin" style="font-weight: 500; color: light-dark(#334155, var(--ink));">
                         <a href="{output_link_attr}" target="_blank"
-                           style="color: #334155; text-decoration: none;"
+                           style="color: light-dark(#334155, var(--ink)); text-decoration: none;"
                        title="View output fullscreen"
-                       onmouseover="this.style.color='#2563eb'; this.style.textDecoration='underline';"
-                       onmouseout="this.style.color='#334155'; this.style.textDecoration='none';">
+                       onmouseover="this.style.color='light-dark(#2563eb, var(--blue))'; this.style.textDecoration='underline';"
+                       onmouseout="this.style.color='light-dark(#334155, var(--ink))'; this.style.textDecoration='none';">
                         {plugin_text}
                     </a>
                 </td>
@@ -260,13 +262,13 @@ def render_archiveresults_list(archiveresults_qs, config=None, can_delete=False)
                         {output_display}
                     </button>
                 </td>
-                <td class="archive-results-files" style="color: #64748b; font-size: 12px; text-align: right;">
+                <td class="archive-results-files" style="color: light-dark(#64748b, var(--muted)); font-size: 12px; text-align: right;">
                     {output_file_count}
                 </td>
-                <td class="archive-results-size" style="color: #64748b; font-size: 12px; text-align: right; white-space: nowrap;">
+                <td class="archive-results-size" style="color: light-dark(#64748b, var(--muted)); font-size: 12px; text-align: right; white-space: nowrap;">
                     {output_size_display}
                 </td>
-                <td class="archive-results-completed" style="color: #64748b; font-size: 12px;">
+                <td class="archive-results-completed" style="color: light-dark(#64748b, var(--muted)); font-size: 12px;">
                     {end_time}
                 </td>
                 <td style="white-space: nowrap;">
@@ -275,7 +277,7 @@ def render_archiveresults_list(archiveresults_qs, config=None, can_delete=False)
                 <td style="white-space: nowrap;">
                     {machine_display}
                 </td>
-                <td style="white-space: nowrap; font-family: ui-monospace, monospace; font-size: 11px; color: #64748b;">
+                <td style="white-space: nowrap; font-family: ui-monospace, monospace; font-size: 11px; color: light-dark(#64748b, var(--muted));">
                     {version}
                 </td>
                 <td class="archive-results-actions-cell">
@@ -290,17 +292,17 @@ def render_archiveresults_list(archiveresults_qs, config=None, can_delete=False)
             </tr>
             <tr id="{row_id}" hidden>
                 <td colspan="12">
-                    <div style="padding: 10px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; max-height: 200px; overflow: auto;">
-                        <div style="font-size: 11px; color: #64748b; margin-bottom: 8px;">
+                    <div style="padding: 10px; background: light-dark(#f8fafc, var(--base)); border: 1px solid light-dark(#e2e8f0, var(--line)); border-radius: 6px; max-height: 200px; overflow: auto;">
+                        <div style="font-size: 11px; color: light-dark(#64748b, var(--muted)); margin-bottom: 8px;">
                             <span style="margin-right: 16px;"><b>ID:</b> <code>{result.id!s}</code></span>
                             <span style="margin-right: 16px;"><b>Version:</b> <code>{version}</code></span>
                             <span style="margin-right: 16px;"><b>PWD:</b> <code>{pwd_text}</code></span>
                         </div>
-                        <div style="font-size: 11px; color: #64748b; margin-bottom: 8px;">
+                        <div style="font-size: 11px; color: light-dark(#64748b, var(--muted)); margin-bottom: 8px;">
                             <b>Output:</b>
                         </div>
                         <pre style="margin: 0; padding: 8px; background: #1e293b; border-radius: 4px; color: #e2e8f0; font-size: 12px; white-space: pre-wrap; word-break: break-all; max-height: 120px; overflow: auto;">{full_output}</pre>
-                        <div style="font-size: 11px; color: #64748b; margin-top: 8px;">
+                        <div style="font-size: 11px; color: light-dark(#64748b, var(--muted)); margin-top: 8px;">
                             <b>Command:</b>
                         </div>
                         <div style="position: relative; margin: 0; padding: 8px 56px 8px 8px; background: #1e293b; border-radius: 4px;">
@@ -317,10 +319,10 @@ def render_archiveresults_list(archiveresults_qs, config=None, can_delete=False)
         ''')
 
     return mark_safe(f"""
-        <div style="border: 1px solid #e2e8f0; border-radius: 8px; overflow-x: auto; overflow-y: hidden; background: #fff; width: 100%;">
+        <div style="border: 1px solid light-dark(#e2e8f0, var(--line)); border-radius: 8px; overflow-x: auto; overflow-y: hidden; background: var(--paper); width: 100%;">
             <table class="archive-results-table" style="width: 100%; min-width: 1100px; border-collapse: collapse; font-size: 14px;">
                 <thead>
-                    <tr style="background: #f8fafc; border-bottom: 2px solid #e2e8f0;">
+                    <tr style="background: light-dark(#f8fafc, var(--base)); border-bottom: 2px solid light-dark(#e2e8f0, var(--line));">
                         <th>Details</th>
                         <th>Status</th>
                         <th style="width: 24px;"></th>
@@ -867,7 +869,7 @@ class ArchiveResultAdmin(ScopedAdminMixin, BaseModelAdmin):
     @admin.display(description="Zip")
     def zip_link(self, result):
         return format_html(
-            '<a href="{}" class="archivebox-zip-button" data-loading-mode="spinner-only" onclick="return window.archiveboxHandleZipClick(this, event);" style="display:inline-flex; align-items:center; justify-content:center; gap:4px; width:48px; min-width:48px; height:24px; padding:0; box-sizing:border-box; border-radius:999px; border:1px solid #bfdbfe; background:#eff6ff; color:#1d4ed8; font-size:11px; font-weight:600; line-height:1; text-decoration:none;"><span class="archivebox-zip-spinner" aria-hidden="true"></span><span class="archivebox-zip-label">⬇ ZIP</span></a>',
+            '<a href="{}" class="archivebox-zip-button" data-loading-mode="spinner-only" onclick="return window.archiveboxHandleZipClick(this, event);" style="display:inline-flex; align-items:center; justify-content:center; gap:4px; width:48px; min-width:48px; height:24px; padding:0; box-sizing:border-box; border-radius:999px; border:1px solid light-dark(#bfdbfe, var(--line)); background:light-dark(#eff6ff, var(--selected)); color:light-dark(#1d4ed8, var(--blue)); font-size:11px; font-weight:600; line-height:1; text-decoration:none;"><span class="archivebox-zip-spinner" aria-hidden="true"></span><span class="archivebox-zip-label">⬇ ZIP</span></a>',
             self.get_output_zip_url(result),
         )
 
@@ -876,22 +878,22 @@ class ArchiveResultAdmin(ScopedAdminMixin, BaseModelAdmin):
         return format_html(
             """
             <div style="display: flex; flex-wrap: wrap; gap: 12px; align-items: center;">
-                <a class="btn" style="display: inline-flex; align-items: center; gap: 6px; padding: 10px 16px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; color: #334155; text-decoration: none; font-size: 14px; font-weight: 500;"
+                <a class="btn" style="display: inline-flex; align-items: center; gap: 6px; padding: 10px 16px; background: light-dark(#f8fafc, var(--base)); border: 1px solid light-dark(#e2e8f0, var(--line)); border-radius: 8px; color: light-dark(#334155, var(--ink)); text-decoration: none; font-size: 14px; font-weight: 500;"
                    href="{}">
                     📄 View Output
                 </a>
-                <a class="btn" style="display: inline-flex; align-items: center; gap: 6px; padding: 10px 16px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; color: #334155; text-decoration: none; font-size: 14px; font-weight: 500;"
+                <a class="btn" style="display: inline-flex; align-items: center; gap: 6px; padding: 10px 16px; background: light-dark(#f8fafc, var(--base)); border: 1px solid light-dark(#e2e8f0, var(--line)); border-radius: 8px; color: light-dark(#334155, var(--ink)); text-decoration: none; font-size: 14px; font-weight: 500;"
                    href="{}">
                     📁 Output files
                 </a>
-                <a class="btn archivebox-zip-button" style="display: inline-flex; align-items: center; gap: 6px; padding: 10px 16px; background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 8px; color: #1d4ed8; text-decoration: none; font-size: 14px; font-weight: 500;"
+                <a class="btn archivebox-zip-button" style="display: inline-flex; align-items: center; gap: 6px; padding: 10px 16px; background: light-dark(#eff6ff, var(--selected)); border: 1px solid light-dark(#bfdbfe, var(--line)); border-radius: 8px; color: light-dark(#1d4ed8, var(--blue)); text-decoration: none; font-size: 14px; font-weight: 500;"
                    href="{}"
                    data-loading-label="Preparing..."
                    onclick="return window.archiveboxHandleZipClick(this, event);">
                     <span class="archivebox-zip-spinner" aria-hidden="true"></span>
                     <span class="archivebox-zip-label">⬇ Download Zip</span>
                 </a>
-                <a class="btn" style="display: inline-flex; align-items: center; gap: 6px; padding: 10px 16px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; color: #334155; text-decoration: none; font-size: 14px; font-weight: 500;"
+                <a class="btn" style="display: inline-flex; align-items: center; gap: 6px; padding: 10px 16px; background: light-dark(#f8fafc, var(--base)); border: 1px solid light-dark(#e2e8f0, var(--line)); border-radius: 8px; color: light-dark(#334155, var(--ink)); text-decoration: none; font-size: 14px; font-weight: 500;"
                    href="{}">
                     🗂 Snapshot
                 </a>
@@ -994,10 +996,10 @@ class ArchiveResultAdmin(ScopedAdminMixin, BaseModelAdmin):
             <div style="position: relative; width: 100%; max-width: 100%; overflow: hidden; box-sizing: border-box;">
                 <button type="button"
                         data-command-url="{}"
-                        style="position: absolute; top: 50%; transform: translateY(-50%); right: 6px; margin: 0; z-index: 1; padding: 2px 8px; border: 0; border-radius: 4px; background: #e2e8f0; color: #334155; font-size: 11px; cursor: pointer;">
+                        style="position: absolute; top: 50%; transform: translateY(-50%); right: 6px; margin: 0; z-index: 1; padding: 2px 8px; border: 0; border-radius: 4px; background: light-dark(#e2e8f0, var(--hint)); color: light-dark(#334155, var(--ink)); font-size: 11px; cursor: pointer;">
                     Copy
                 </button>
-                <code title="{}" style="display: block; width: 100%; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 8px 56px 8px 8px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; font-size: 11px; box-sizing: border-box;">
+                <code title="{}" style="display: block; width: 100%; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 8px 56px 8px 8px; background: light-dark(#f8fafc, var(--base)); border: 1px solid light-dark(#e2e8f0, var(--line)); border-radius: 6px; font-size: 11px; box-sizing: border-box;">
                     {}
                 </code>
             </div>

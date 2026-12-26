@@ -29,7 +29,7 @@
 .plugin-settings-sidebar { flex: 0 0 260px; background: var(--darkened-bg, #f8f9fb); border-right: 1px solid var(--hairline-color, #e4e7ec); padding: 22px 12px 14px; display: flex; flex-direction: column; min-width: 0; position: sticky; top: 16px; align-self: flex-start; height: calc(100dvh - 32px); max-height: 100%; }
 .plugin-settings-sidebar-heading { padding: 0 10px 14px; font-size: 21px; font-weight: 650; letter-spacing: -.5px; }
 .plugin-settings-search { display: flex; align-items: center; margin: 0 2px 18px; border: 1px solid var(--border-color, #d0d5dd); border-radius: 7px; background: var(--body-bg, #fff); padding: 0 8px; }
-.plugin-settings-search svg { width: 16px; height: 16px; fill: none; stroke: #7e8087; stroke-width: 1.6; flex: none; }
+.plugin-settings-search svg { width: 16px; height: 16px; fill: none; stroke: light-dark(#7e8087, var(--muted)); stroke-width: 1.6; flex: none; }
 #plugin-settings .plugin-settings-search input { width: 100%; min-width: 0; border: 0; background: transparent; box-shadow: none; padding: 10px 7px; font-size: 13px; color: var(--settings-text); margin: 0; }
 .plugin-settings-tabs { flex: 1; overflow-y: auto; min-height: 0; scrollbar-gutter: stable; scroll-padding-block: 6px; }
 /* An always-visible rail makes the independent scroller discoverable, including on macOS. */
@@ -41,7 +41,7 @@
 #plugin-settings .plugin-settings-tabs [role="tab"] { display: flex; align-items: center; justify-content: flex-start; gap: 9px; width: 100%; margin: 2px 0; padding: 8px 10px; background: transparent; border: 1px solid transparent; border-radius: 6px; text-align: left; color: var(--settings-text); font-size: 13px; cursor: pointer; }
 #plugin-settings .plugin-settings-tabs [role="tab"]:hover { background: var(--selected-row, #eef1f5); }
 #plugin-settings .plugin-settings-tabs [role="tab"][aria-selected="true"] { background: var(--body-bg, #fff); border-color: var(--border-color, #d0d5dd); color: var(--settings-text); }
-.plugin-choice-icon { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 25px; height: 25px; border-radius: 6px; background: var(--body-bg, #fff); box-shadow: 0 1px 3px #00000012; color: #535a65; }
+.plugin-choice-icon { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 25px; height: 25px; border-radius: 6px; background: var(--body-bg, #fff); box-shadow: 0 1px 3px #00000012; color: light-dark(#535a65, var(--muted)); }
 .config-section-heading { margin: 24px 0 10px; color: var(--settings-muted); font-size: 13px; font-weight: 600; }
 #plugin-settings .plugin-choice-icon :is(svg, img) { width: 17px; height: 17px; }
 .plugin-choice-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -54,7 +54,7 @@
 .plugin-card { max-width: 1290px; margin: 0 auto; }
 #plugin-settings .plugin-card-main { height: auto; font: inherit; color: inherit; margin-bottom: 24px; }
 .plugin-settings-breadcrumb { color: var(--settings-muted); font-size: 11px; margin-bottom: 18px; }
-.plugin-settings-breadcrumb span { margin: 0 7px; color: #b0b1b8; }
+.plugin-settings-breadcrumb span { margin: 0 7px; color: light-dark(#b0b1b8, var(--muted)); }
 #plugin-settings .plugin-card-label { display: flex; align-items: center; gap: 12px; font-size: 26px; font-weight: 650; letter-spacing: -.7px; margin: 0 0 12px; width: auto; color: var(--settings-text); }
 .plugin-card-label .plugin-choice-icon { width: 44px; height: 44px; border-radius: 11px; }
 #plugin-settings .plugin-card-label .plugin-choice-icon :is(svg, img) { width: 27px; height: 27px; }
@@ -68,14 +68,14 @@
 #plugin-settings .plugin-config-field > label { grid-column: 1; grid-row: 1; display: block; float: none; width: auto; margin: 0; padding: 0; color: var(--settings-text); font-size: 13px; font-weight: 550; }
 .plugin-config-control { grid-column: 2; grid-row: 1 / span 3; min-width: 0; align-self: center; }
 .plugin-config-help { grid-column: 1; margin-top: 5px; font-size: 11px; line-height: 1.5; color: var(--settings-muted); overflow-wrap: anywhere; }
-.plugin-config-meta { grid-column: 1; margin-top: 7px; color: #999ba3; font-size: 10px; }
-.plugin-config-meta summary { cursor: pointer; font-size: 10px; color: #898b93; }
+.plugin-config-meta { grid-column: 1; margin-top: 7px; color: light-dark(#999ba3, var(--muted)); font-size: 10px; }
+.plugin-config-meta summary { cursor: pointer; font-size: 10px; color: light-dark(#898b93, var(--muted)); }
 .plugin-config-default { margin-top: 6px; overflow-wrap: anywhere; }
 .plugin-config-default code { font-size: 10px; color: var(--settings-muted); background: transparent; padding: 0; }
 #plugin-settings .plugin-config-control input:not([type="checkbox"]):not([type="range"]), #plugin-settings .plugin-config-control select, #plugin-settings .plugin-config-control textarea { display: block; width: 100%; min-width: 0; max-width: 100%; min-height: 32px; margin: 0; padding: 6px 9px; border: 1px solid var(--border-color, #d0d5dd); border-radius: 6px; color: var(--settings-text); background: var(--body-bg, #fff); box-shadow: 0 1px 2px #00000005; font-size: 12px; }
 #plugin-settings .plugin-config-control textarea { height: auto !important; min-height: 70px; resize: vertical; font: 11px/1.5 ui-monospace, monospace; }
 :is(#plugin-settings, #archivebox-setup-wizard) .plugin-config-control .plugin-config-toggle { display: flex; justify-content: flex-end; float: none; width: auto; margin: 0; padding: 0; }
-:is(#plugin-settings, #archivebox-setup-wizard) input[type="checkbox"] { appearance: none; -webkit-appearance: none; position: relative; flex: none; width: 40px; height: 24px; min-height: 24px; margin: 0; padding: 0; border: 1px solid #ceced5; border-radius: 20px; background: #dedee3; cursor: pointer; transition: background .15s; }
+:is(#plugin-settings, #archivebox-setup-wizard) input[type="checkbox"] { appearance: none; -webkit-appearance: none; position: relative; flex: none; width: 40px; height: 24px; min-height: 24px; margin: 0; padding: 0; border: 1px solid light-dark(#ceced5, var(--line)); border-radius: 20px; background: light-dark(#dedee3, var(--hint)); cursor: pointer; transition: background .15s; }
 :is(#plugin-settings, #archivebox-setup-wizard) input[type="checkbox"]::before { content: ''; display: block; position: absolute; width: 20px; height: 20px; top: 1px; left: 1px; border-radius: 50%; background: var(--body-bg, #fff); box-shadow: 0 1px 3px #0003; transition: transform .15s; }
 :is(#plugin-settings, #archivebox-setup-wizard) input[type="checkbox"]:checked { background: var(--settings-blue); border-color: var(--settings-blue); }
 :is(#plugin-settings, #archivebox-setup-wizard) input[type="checkbox"]:checked::before { transform: translateX(16px); }
@@ -104,8 +104,8 @@
 #plugin-settings .plugin-config-control .config-range input[type="number"] { flex: 0 0 58px; width: 58px; text-align: right; }
 .config-range-ends { display: flex; justify-content: space-between; font-size: 10px; color: var(--settings-muted); margin-top: 8px; }
 .plugin-settings-empty { text-align: center; padding: 140px 20px; color: var(--settings-muted); }
-.plugin-settings-empty > span { display: block; font-size: 48px; color: #b3b6c0; }
-.plugin-settings-empty strong { display: block; font-size: 18px; color: #444; }
+.plugin-settings-empty > span { display: block; font-size: 48px; color: light-dark(#b3b6c0, var(--muted)); }
+.plugin-settings-empty strong { display: block; font-size: 18px; color: light-dark(#444, var(--ink)); }
 .plugin-settings-empty p { font: inherit; }
 @container plugin-fields (width <= 731px) {
     .plugin-config-field:has(.config-presets) > .plugin-config-control { grid-column: 1 / -1; grid-row: 4; margin-top: 12px; }
@@ -141,13 +141,13 @@
 #plugin-settings .config-editor-toolbar button { min-height: 32px; padding: 6px 10px; border: 1px solid var(--border-color, #d0d5dd); border-radius: 6px; background: var(--body-bg, #fff); font-size: 12px; color: var(--settings-muted); cursor: pointer; }
 #plugin-settings .plugin-config-control .config-editor textarea { border: 0; border-radius: 0; padding: 14px; background: transparent; min-height: 170px; font: 12px/1.7 ui-monospace, SFMono-Regular, Menlo, monospace; box-shadow: none; tab-size: 2; }
 #add-form #plugin-settings .config-editor textarea { min-height: 170px; }
-.config-editor-footer { padding: 5px 12px; border-top: 1px solid var(--hairline-color, #e4e7ec); text-align: right; color: #92959d; font-size: 10px; }
-.config-window { display: block; width: 46px; height: 32px; margin: 0 auto 7px; border: 1px solid #b5bac4; border-radius: 5px; position: relative; box-shadow: 0 2px 4px #0000000a; }
-.config-window::before { content: ''; position: absolute; top: 6px; left: 5px; right: 5px; height: 1px; background: #aeb4bf; }
+.config-editor-footer { padding: 5px 12px; border-top: 1px solid var(--hairline-color, #e4e7ec); text-align: right; color: light-dark(#92959d, var(--muted)); font-size: 10px; }
+.config-window { display: block; width: 46px; height: 32px; margin: 0 auto 7px; border: 1px solid light-dark(#b5bac4, var(--muted)); border-radius: 5px; position: relative; box-shadow: 0 2px 4px #0000000a; }
+.config-window::before { content: ''; position: absolute; top: 6px; left: 5px; right: 5px; height: 1px; background: light-dark(#aeb4bf, var(--hint)); }
 .config-window::after { content: ''; position: absolute; top: 12px; left: 6px; width: 10px; height: 13px; border-radius: 2px; background: #8da4c44d; }
 .config-window-light { background: var(--body-bg, #fff); }
 .config-window-dark { background: #2e313b; border-color: #4b505d; }
-.config-window-auto { background: linear-gradient(90deg, #fff 50%, #2e313b 50%); }
+.config-window-auto { background: linear-gradient(90deg, var(--paper) 50%, #2e313b 50%); }
 #plugin-settings .config-editor-toolbar button:hover { background: var(--darkened-bg, #f8f9fb); border-color: var(--body-quiet-color, #667085); }
 @media (max-width: 700px) {
     #plugin-settings .plugin-settings-tabs [role="tab"], #plugin-settings .config-editor-toolbar button, #plugin-settings .plugin-card-main a.button { min-height: 44px; }
@@ -161,24 +161,24 @@
 }
 .system-defaults .plugin-config-field:not(:focus-within):not(.settings-edited) .plugin-config-control { opacity: .55; }
 .system-defaults .plugin-config-control { transition: opacity .15s; }
-.system-default-note { color: #697386; font-size: 13px; }
+.system-default-note { color: light-dark(#697386, var(--muted)); font-size: 13px; }
 
 
 .plugin-advanced { margin-top: 18px; }
-.plugin-advanced > summary { cursor: pointer; color: #697386; font-size: 12px; padding: 10px 0; }
+.plugin-advanced > summary { cursor: pointer; color: light-dark(#697386, var(--muted)); font-size: 12px; padding: 10px 0; }
 .plugin-config-grid:empty { display: none; }
 
-.config-plugin-preview { display: inline-block; margin-top: 12px; border: 1px solid #dce0e7; border-radius: 8px; overflow: hidden; vertical-align: top; background: white; }
+.config-plugin-preview { display: inline-block; margin-top: 12px; border: 1px solid light-dark(#dce0e7, var(--line)); border-radius: 8px; overflow: hidden; vertical-align: top; background: var(--paper); }
 .config-plugin-preview[hidden] { display: none; }
 .config-plugin-preview img { display: block; width: 144px; height: 90px; object-fit: cover; object-position: top; }
 
 :is(.allauth-guides, .storage-guides) { display:flex; flex-wrap:wrap; gap:8px; margin:12px 0 16px; }
 :is(#plugin-settings, #archivebox-setup-wizard, .storage) :is(.allauth-guides, .storage-guides) a {
     display:inline-flex; align-items:center; justify-content:center; gap:7px; padding:8px 11px;
-    border:1px solid #d7dee6; border-radius:8px; background:white; color:#263548;
+    border:1px solid light-dark(#d7dee6, var(--line)); border-radius:8px; background:var(--paper); color:light-dark(#263548, var(--ink));
     font:600 13px/1.4 var(--font-family-primary); text-decoration:none;
 }
-:is(#plugin-settings, #archivebox-setup-wizard, .storage) :is(.allauth-guides, .storage-guides) a:hover { background:#f6f8fb; border-color:#9aaaba; }
+:is(#plugin-settings, #archivebox-setup-wizard, .storage) :is(.allauth-guides, .storage-guides) a:hover { background:light-dark(#f6f8fb, var(--base)); border-color:light-dark(#9aaaba, var(--muted)); }
 :is(.allauth-guides, .storage-guides) img { width:19px; height:19px; object-fit:contain; }
 @media (max-width:540px) { :is(.allauth-guides, .storage-guides) { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); } }
 

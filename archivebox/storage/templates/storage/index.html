@@ -24,7 +24,7 @@
 .storage .route img {width: 65px; height: 65px; object-fit: contain; filter: drop-shadow(0 5px 4px #0004)}
 .storage .route img + span {width: 58px; height: 2px; background: repeating-linear-gradient(to right, #b6cbe1 0 4px, transparent 4px 9px); margin: 0 12px; position: relative}
 .storage .route span::after {content: ""; position: absolute; right: 0; top: -4px; width: 8px; height: 8px; border: solid #b6cbe1; border-width: 2px 2px 0 0; transform: rotate(45deg)}
-.storage .route img:last-child:not(:first-child) {box-sizing: border-box; padding: 11px; background: linear-gradient(white,#edf1f7); border-radius: 15px; box-shadow: 0 3px 0 #a8b9cc}
+.storage .route img:last-child:not(:first-child) {box-sizing: border-box; padding: 11px; background: linear-gradient(var(--paper),light-dark(#edf1f7, var(--base))); border-radius: 15px; box-shadow: 0 3px 0 #a8b9cc}
 .storage .destination > div {min-width: 0}
 .storage .destination code {font-size: 13px; color: #deebfa; background: none; padding: 0; font-weight: 400}
 .storage .destination strong {overflow-wrap: anywhere; display: block; font-size: 21px; line-height: 1.24; letter-spacing: -.02em}
@@ -59,9 +59,9 @@
 #content .storage .providers :is(label:has(:focus-visible), a:focus-visible) {outline: 3px solid var(--link-fg); outline-offset: 2px}
 .storage .providers a::after {content: "↗"; position: absolute; top: 8px; right: 11px; color: var(--link-fg); font-size: 16px}
 .storage .providers small {font-size: .85em; font-weight: 400; color: var(--body-quiet-color)}
-.storage .providers input {position: absolute; top: 10px; right: 10px; margin: 0; appearance: none; width: 17px; height: 17px; border: 1px solid #afbdca; border-radius: 50%; cursor: pointer}
+.storage .providers input {position: absolute; top: 10px; right: 10px; margin: 0; appearance: none; width: 17px; height: 17px; border: 1px solid light-dark(#afbdca, var(--muted)); border-radius: 50%; cursor: pointer}
 .storage .providers input:checked {border-color: var(--accent); background: var(--accent)}
-.storage .providers input:checked::after {content: ""; position: absolute; inset: 19% 20% 39% 19%; border: solid white; border-width: 0 0 2px 2px; transform: rotate(-45deg)}
+.storage .providers input:checked::after {content: ""; position: absolute; inset: 19% 20% 39% 19%; border: solid light-dark(white, var(--line)); border-width: 0 0 2px 2px; transform: rotate(-45deg)}
 @media (forced-colors: active) {.storage .providers input {appearance: auto}}
 .storage .providers span {display: grid; align-items: center; min-height: 2.6em; font-size: 14px; text-wrap: balance; font-weight: 600; overflow-wrap: anywhere}
 .storage .providers img {border-radius: 7px; align-self: center; width: 41px; height: 41px; object-fit: contain; filter: drop-shadow(0 2px 1px #10213418)}
@@ -95,7 +95,7 @@
 #content .storage .preferences .upload {display: flex; gap: 12px; align-items: center; cursor: pointer}
 .storage .upload input {appearance: none; flex: none; width: 40px; height: 23px; border-radius: 20px; background: #8493a6; margin: 0; cursor: pointer; position: relative}
 .storage .upload input:checked {background: var(--accent)}
-.storage .upload input::after {content: ""; width: 17px; height: 17px; background: white; box-shadow: 0 1px 4px #0003; border-radius: 50%; position: absolute; top: 3px; left: 3px}
+.storage .upload input::after {content: ""; width: 17px; height: 17px; background: var(--paper); box-shadow: 0 1px 4px #0003; border-radius: 50%; position: absolute; top: 3px; left: 3px}
 .storage .upload input:checked::after {left: 20px}
 .storage .cache {display: flex; align-items: center; justify-content: space-between; gap: 12px}
 .storage .config-quantity {display: grid; grid-template-columns: minmax(0,1fr) 72px; flex: 0 1 160px}
@@ -106,12 +106,12 @@
 .storage .storage-actions {background: color-mix(in srgb, #8393ac 4%, var(--body-bg)); padding: 17px 24px; display: flex; flex-wrap: wrap; gap: 14px; align-items: center; justify-content: end; border-top: 1px solid var(--line)}
 .storage .hosting {margin-right: auto; font-size: 13px}
 .storage .hosting a {text-decoration: underline; text-underline-offset: 3px}
-.storage button {margin: 0; background: linear-gradient(#ffffff12,#00000010),var(--accent); color: white; padding: 10px 20px; border-radius: 8px; border: 1px solid #0002; font-weight: 600; cursor: pointer; box-shadow: inset 0 1px #ffffff38, 0 2px 3px #0002}
+.storage button {margin: 0; background: linear-gradient(#ffffff12,#00000010),#962049; color: white; padding: 10px 20px; border-radius: 8px; border: 1px solid #0002; font-weight: 600; cursor: pointer; box-shadow: inset 0 1px #ffffff38, 0 2px 3px #0002}
 .storage button:hover {filter: brightness(1.12)}
 #storage-check {display: flex; align-items: center; gap: 6px; margin-top: 18px; font-size: 13px; line-height: 20px; font-variant-numeric: tabular-nums}
 #storage-check:not([data-state]), #storage-check[data-state=""] {display: none}
 #storage-check[data-state=success] {background: #19ab7412; border: 1px solid #14916630; border-radius: 10px; padding: 14px; display: grid; grid-template-columns: 1.25fr repeat(3,1fr); gap: 8px}
-#storage-check b {color: #107656; font-size: 14px}
+#storage-check b {color: light-dark(#107656, #81d7aa); font-size: 14px}
 #storage-check span {border-left: 1px solid #14916635; padding-left: 14px; font-size: 13px; font-weight: 600}
 #storage-check small {display: block; font-size: 12px; font-weight: 400; color: var(--body-quiet-color)}
 @media (max-width: 600px) {

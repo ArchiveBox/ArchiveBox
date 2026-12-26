@@ -132,6 +132,10 @@ class ServerConfig(BaseConfigSet):
     CSRF_TRUSTED_ORIGINS: str = Field(default="")
     SERVER_SECURITY_MODE: str = Field(default="auto")
 
+    UI_THEME: Literal["light", "dark"] = Field(
+        default="light",
+        description="Default color theme for the web interface.",
+    )
     SNAPSHOTS_PER_PAGE: int = Field(
         default=50,
         ge=1,

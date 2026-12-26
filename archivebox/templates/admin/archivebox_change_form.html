@@ -71,8 +71,8 @@ Each action dict may set:
     gap: 8px !important;
     margin: 0 0 20px;
     padding: 10px 12px;
-    background: #ffffff;
-    border: 1px solid #e2e8f0;
+    background: var(--paper);
+    border: 1px solid light-dark(#e2e8f0, var(--line));
     border-radius: 10px;
     box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
   }
@@ -90,10 +90,10 @@ Each action dict may set:
     gap: 6px;
     height: 34px;
     padding: 0 14px;
-    border: 1px solid #cbd5e1;
+    border: 1px solid light-dark(#cbd5e1, var(--line));
     border-radius: 8px;
-    background: #f8fafc;
-    color: #1f2937;
+    background: light-dark(#f8fafc, var(--base));
+    color: light-dark(#1f2937, var(--ink));
     font: 600 13px/1 var(--font-family-primary);
     text-decoration: none;
     cursor: pointer;
@@ -101,18 +101,18 @@ Each action dict may set:
     white-space: nowrap;
     transition: background 0.12s, border-color 0.12s, color 0.12s;
   }
-  :is(.archivebox-toolbar, .ab-settings-save-footer) .ab-btn:hover { background: #eef2f7; border-color: #94a3b8; text-decoration: none; }
-  :is(.archivebox-toolbar, .ab-settings-save-footer) .ab-btn:focus { outline: 2px solid #2563eb; outline-offset: 2px; }
-  :is(.archivebox-toolbar, .ab-settings-save-footer) .ab-btn-primary { background: #1d4ed8; border-color: #1d4ed8; color: #f8fafc; }
+  :is(.archivebox-toolbar, .ab-settings-save-footer) .ab-btn:hover { background: light-dark(#eef2f7, var(--base)); border-color: light-dark(#94a3b8, var(--muted)); text-decoration: none; }
+  :is(.archivebox-toolbar, .ab-settings-save-footer) .ab-btn:focus { outline: 2px solid light-dark(#2563eb, var(--blue)); outline-offset: 2px; }
+  :is(.archivebox-toolbar, .ab-settings-save-footer) .ab-btn-primary { background: #1d4ed8; border-color: light-dark(#1d4ed8, var(--blue)); color: #f8fafc; }
   :is(.archivebox-toolbar, .ab-settings-save-footer) .ab-btn-primary:hover { background: #1e40af; border-color: #1e40af; color: #ffffff; }
-  .archivebox-toolbar .ab-btn-accent { background: #eff6ff; border-color: #bfdbfe; color: #1d4ed8; }
-  .archivebox-toolbar .ab-btn-accent:hover { background: #dbeafe; border-color: #93c5fd; }
-  .archivebox-toolbar .ab-btn-success { background: #ecfdf5; border-color: #a7f3d0; color: #065f46; }
-  .archivebox-toolbar .ab-btn-success:hover { background: #d1fae5; border-color: #6ee7b7; color: #065f46; }
-  .archivebox-toolbar .ab-btn-warning { background: #fffbeb; border-color: #fde68a; color: #92400e; }
-  .archivebox-toolbar .ab-btn-warning:hover { background: #fef3c7; border-color: #fcd34d; color: #78350f; }
-  .archivebox-toolbar .ab-btn-danger { background: #fef2f2; border-color: #fecaca; color: #b91c1c; }
-  .archivebox-toolbar .ab-btn-danger:hover { background: #fee2e2; border-color: #fca5a5; color: #991b1b; }
+  .archivebox-toolbar .ab-btn-accent { background: light-dark(#eff6ff, var(--selected)); border-color: light-dark(#bfdbfe, var(--line)); color: light-dark(#1d4ed8, var(--blue)); }
+  .archivebox-toolbar .ab-btn-accent:hover { background: light-dark(#dbeafe, var(--selected)); border-color: light-dark(#93c5fd, var(--line)); }
+  .archivebox-toolbar .ab-btn-success { background: light-dark(#ecfdf5, #203e34); border-color: light-dark(#a7f3d0, var(--line)); color: light-dark(#065f46, #81d7aa); }
+  .archivebox-toolbar .ab-btn-success:hover { background: light-dark(#d1fae5, #203e34); border-color: light-dark(#6ee7b7, #81d7aa); color: light-dark(#065f46, #81d7aa); }
+  .archivebox-toolbar .ab-btn-warning { background: light-dark(#fffbeb, #403520); border-color: light-dark(#fde68a, #edd195); color: light-dark(#92400e, #edd195); }
+  .archivebox-toolbar .ab-btn-warning:hover { background: light-dark(#fef3c7, #403520); border-color: light-dark(#fcd34d, #edd195); color: light-dark(#78350f, #edd195); }
+  .archivebox-toolbar .ab-btn-danger { background: light-dark(#fef2f2, #48282e); border-color: light-dark(#fecaca, var(--line)); color: light-dark(#b91c1c, #ff9996); }
+  .archivebox-toolbar .ab-btn-danger:hover { background: light-dark(#fee2e2, #48282e); border-color: light-dark(#fca5a5, var(--line)); color: light-dark(#991b1b, #ff9996); }
   .archivebox-toolbar .ab-dropdown { display: inline-flex; }
   .archivebox-toolbar .ab-caret { font-size: 10px; opacity: .75; }
   .archivebox-toolbar .ab-dropdown-menu:popover-open {
@@ -121,8 +121,8 @@ Each action dict may set:
     flex-direction: column;
     gap: 2px;
     padding: 6px;
-    background: #ffffff;
-    border: 1px solid #e2e8f0;
+    background: var(--paper);
+    border: 1px solid light-dark(#e2e8f0, var(--line));
     border-radius: 10px;
     box-shadow: 0 12px 28px rgba(15, 23, 42, 0.14);
   }
@@ -137,14 +137,14 @@ Each action dict may set:
     border: 0;
     border-radius: 6px;
     background: transparent;
-    color: #1f2937;
+    color: light-dark(#1f2937, var(--ink));
     font: 600 13px/1 var(--font-family-primary);
     text-align: left;
     white-space: nowrap;
     cursor: pointer;
     transition: background 0.12s;
   }
-  .archivebox-toolbar .ab-dropdown-item:hover { background: #f1f5f9; }
+  .archivebox-toolbar .ab-dropdown-item:hover { background: light-dark(#f1f5f9, var(--base)); }
   .archivebox-toolbar .ab-dropdown-item-icon { width: 18px; text-align: center; }
   .ab-settings-save-footer {
     display: flex;

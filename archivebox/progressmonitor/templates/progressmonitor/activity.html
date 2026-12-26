@@ -1,7 +1,8 @@
 {% load static core_tags %}
 <!DOCTYPE html>
-<html lang="en">
+<html {% ui_theme %} lang="en">
 <head>
+    {% include "core/typography.html" %}
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="robots" content="noindex,nofollow,noarchive">
@@ -11,7 +12,7 @@
     <script>window.ARCHIVEBOX_API_KEY = "{{ api_token|escapejs }}";</script>
     <link rel="stylesheet" href="{% static 'progress-monitor.css' %}">
     <style>
-        body { margin: 0; background: #f6f8fa; }
+        body { margin: 0; background: light-dark(#f6f8fa, var(--base)); }
         #progress-monitor {
             --font-family-primary: system-ui, sans-serif;
             min-height: 100vh;

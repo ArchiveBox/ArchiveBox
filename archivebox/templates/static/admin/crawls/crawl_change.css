@@ -20,9 +20,9 @@ body.model-crawl.change-form #content-main form fieldset.crawl-admin-config .key
 body.model-crawl.change-form #content-main form fieldset.crawl-admin-config .key-value-row {
     margin: 0 !important;
     padding: 12px;
-    border: 1px solid #e2e8f0;
+    border: 1px solid light-dark(#e2e8f0, var(--line));
     border-radius: 8px;
-    background: #fbfdff;
+    background: light-dark(#fbfdff, var(--base));
 }
 
 body.model-crawl.change-form #content-main form fieldset.crawl-admin-config .kv-inputs {
@@ -44,7 +44,7 @@ body.model-crawl.change-form #content-main form fieldset.crawl-admin-config .kv-
 
 body.model-crawl.change-form #content-main form fieldset.crawl-admin-config .kv-help {
     margin-top: 7px !important;
-    color: #526070 !important;
+    color: light-dark(#526070, var(--muted)) !important;
     font-size: 12px !important;
     line-height: 1.35;
 }
@@ -66,10 +66,10 @@ body.model-crawl.change-form #content-main form fieldset.crawl-admin-config .kv-
     align-items: center;
     gap: 5px;
     padding: 3px 8px;
-    border: 1px solid #cbd5e1;
+    border: 1px solid light-dark(#cbd5e1, var(--line));
     border-radius: 6px;
-    background: #f8fafc;
-    color: #334155;
+    background: light-dark(#f8fafc, var(--base));
+    color: light-dark(#334155, var(--ink));
     font-size: 12px;
     line-height: 1.25;
     white-space: nowrap;
@@ -77,7 +77,7 @@ body.model-crawl.change-form #content-main form fieldset.crawl-admin-config .kv-
 
 .crawl-stop-reason--empty,
 .crawl-resume-muted {
-    color: #94a3b8;
+    color: light-dark(#94a3b8, var(--muted));
 }
 
 .crawl-status-group {
@@ -94,7 +94,7 @@ body.model-crawl.change-form #content-main form fieldset.crawl-admin-config .kv-
     min-height: 20px;
     padding: 2px 7px;
     border-radius: 999px;
-    color: #334155;
+    color: light-dark(#334155, var(--ink));
     font-size: 12px;
     font-weight: 700;
     line-height: 1.2;
@@ -106,28 +106,28 @@ body.model-crawl.change-form #content-main form fieldset.crawl-admin-config .kv-
 }
 
 .crawl-status--queued {
-    background: #fef9c3;
-    color: #854d0e;
+    background: light-dark(#fef9c3, #403520);
+    color: light-dark(#854d0e, #edd195);
 }
 
 .crawl-status--started {
-    background: #dcfce7;
-    color: #166534;
+    background: light-dark(#dcfce7, #203e34);
+    color: light-dark(#166534, #81d7aa);
 }
 
 .crawl-status--paused {
-    background: #fee2e2;
-    color: #991b1b;
+    background: light-dark(#fee2e2, #48282e);
+    color: light-dark(#991b1b, #ff9996);
 }
 
 .crawl-status--sealed {
-    background: #dbeafe;
-    color: #1d4ed8;
+    background: light-dark(#dbeafe, var(--selected));
+    color: light-dark(#1d4ed8, var(--blue));
 }
 
 .crawl-status-reason {
-    background: #f1f5f9;
-    color: #475569;
+    background: light-dark(#f1f5f9, var(--base));
+    color: light-dark(#475569, var(--muted));
     min-height: 18px;
     padding: 1px 6px;
     font-size: 10px;
@@ -138,13 +138,13 @@ body.model-crawl.change-form #content-main form fieldset.crawl-admin-config .kv-
 .crawl-status-reason--crawl_max_urls,
 .crawl-status-reason--crawl_max_size,
 .crawl-status-reason--snapshot_max_size {
-    background: #fee2e2;
-    color: #991b1b;
+    background: light-dark(#fee2e2, #48282e);
+    color: light-dark(#991b1b, #ff9996);
 }
 
 .crawl-status-reason--crawl_timeout {
-    background: #ffedd5;
-    color: #9a3412;
+    background: light-dark(#ffedd5, #403520);
+    color: light-dark(#9a3412, #edd195);
 }
 
 .crawl-resume-row,

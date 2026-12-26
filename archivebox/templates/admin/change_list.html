@@ -14,25 +14,25 @@
       #changelist table thead th:first-child {width: inherit}
     {% endif %}
     #changelist:is(.search-mode-contents, .search-mode-deep) #result_list tbody tr.search-rank-0 {
-      background: #ffffff;
-      color: #111827;
+      background: var(--paper);
+      color: light-dark(#111827, var(--ink));
     }
     #changelist:is(.search-mode-contents, .search-mode-deep) #result_list tbody tr.search-rank-0 td a {
-      color: #111827;
+      color: light-dark(#111827, var(--ink));
     }
     #changelist:is(.search-mode-contents, .search-mode-deep) #result_list tbody tr.search-rank-1 {
-      background: #f7f8fa;
-      color: #4b5563;
+      background: light-dark(#f7f8fa, var(--base));
+      color: light-dark(#4b5563, var(--muted));
     }
     #changelist:is(.search-mode-contents, .search-mode-deep) #result_list tbody tr.search-rank-1 td a {
-      color: #374151;
+      color: light-dark(#374151, var(--ink));
     }
     #changelist.search-mode-deep #result_list tbody tr.search-rank-2 {
-      background: #f3f4f6;
-      color: #6b7280;
+      background: light-dark(#f3f4f6, var(--base));
+      color: light-dark(#6b7280, var(--muted));
     }
     #changelist.search-mode-deep #result_list tbody tr.search-rank-2 td a {
-      color: #4b5563;
+      color: light-dark(#4b5563, var(--muted));
     }
   </style>
 {% endblock %}

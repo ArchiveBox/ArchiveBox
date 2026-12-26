@@ -32,4 +32,8 @@ def tag_color_style(name: str) -> str:
     elif not topics and (namespace := re.match(r"^([a-z]{3,})[-_:][a-z]{2}", normalized)):
         # For names the dictionary does not know, keep label families together.
         hue = (_hash_hue(namespace[1]) + hue % 17 - 8) % 360
-    return f"--tag-bg: hsl({hue}, 70%, 92%); --tag-border: hsl({hue}, 60%, 82%); --tag-fg: hsl({hue}, 35%, 28%);"
+    return (
+        f"--tag-bg: light-dark(hsl({hue}, 70%, 92%), hsl({hue}, 36%, 20%)); "
+        f"--tag-border: light-dark(hsl({hue}, 60%, 82%), hsl({hue}, 34%, 36%)); "
+        f"--tag-fg: light-dark(hsl({hue}, 35%, 28%), hsl({hue}, 65%, 83%));"
+    )

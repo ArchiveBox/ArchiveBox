@@ -19,7 +19,7 @@ window.applyArchiveBoxTagColor = function (element, name) {
         const namespace = normalized.match(/^([a-z]{3,})[-_:][a-z]{2}/);
         if (namespace) hue = (archiveBoxTagHashHue(namespace[1]) + hue % 17 - 8 + 360) % 360;
     }
-    element.style.setProperty('--tag-bg', `hsl(${hue}, 70%, 92%)`);
-    element.style.setProperty('--tag-border', `hsl(${hue}, 60%, 82%)`);
-    element.style.setProperty('--tag-fg', `hsl(${hue}, 35%, 28%)`);
+    element.style.setProperty('--tag-bg', `light-dark(hsl(${hue}, 70%, 92%), hsl(${hue}, 36%, 20%))`);
+    element.style.setProperty('--tag-border', `light-dark(hsl(${hue}, 60%, 82%), hsl(${hue}, 34%, 36%))`);
+    element.style.setProperty('--tag-fg', `light-dark(hsl(${hue}, 35%, 28%), hsl(${hue}, 65%, 83%))`);
 };

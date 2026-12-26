@@ -3,10 +3,10 @@
 <section class="container py-4" style="max-width:32rem">
     <div class="card shadow-sm"><div class="card-body p-4">
     <style>
-        .card-body form input { width:100%; padding:.45rem .65rem; border:1px solid #ced4da; border-radius:.35rem; }
+        .card-body form input { width:100%; padding:.45rem .65rem; border:1px solid light-dark(#ced4da, var(--line)); border-radius:.35rem; }
         .card-body form label { display:block; margin-bottom:.3rem; font-weight:500; }
         .card-body form button.btn { background:#862447; border-color:#862447; width:100%; }
-        .card-body .errorlist { color:#ab223a; padding-left:1.2rem; }
+        .card-body .errorlist { color:light-dark(#ab223a, #ef91a6); padding-left:1.2rem; }
     </style>
     {% if share or validlink %}
         {% if share %}

@@ -42,6 +42,11 @@
                 </div>
                 <hr>
                 {% endif %}
+                <button type="button" class="navbar-theme" role="switch" aria-checked="false">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg>
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 14A9 9 0 0 1 10 3a9 9 0 1 0 11 11Z"/></svg>
+                    {% trans "Dark mode" %}
+                </button>
                 <form method="post" action="{% if user.is_staff %}{% url 'admin:logout' %}{% else %}/accounts/logout/{% endif %}">{% csrf_token %}<button type="submit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5m4-12 4 4-4 4m-6-4h10"/></svg>{% trans 'Log Out' %}</button></form>
             </div>
         </details>
@@ -56,6 +61,30 @@
 (() => {
     const nav = document.getElementById('user-tools');
     const menus = nav.querySelectorAll('.navbar-dropdown');
+    const themeSwitch = nav.querySelector('.navbar-theme');
+    if (themeSwitch) {
+        const root = document.documentElement;
+        const domain = '{{ theme_cookie_domain|default:""|escapejs }}';
+        const applyTheme = theme => {
+            root.dataset.theme = theme;
+            root.style.colorScheme = theme;
+            themeSwitch.setAttribute('aria-checked', String(theme === 'dark'));
+        };
+        applyTheme(root.dataset.theme);
+        themeSwitch.addEventListener('click', () => {
+            const theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
+            applyTheme(theme);
+            // Share the preference with file viewers on isolated snapshot hosts.
+            document.cookie = `archivebox_ui_theme=${theme}; Path=/; Max-Age=31536000; SameSite=Lax` +
+                (domain ? `; Domain=${domain}` : '');
+        });
+        // Back/Forward can restore a document painted before the switch.
+        window.addEventListener('pageshow', event => {
+            if (!event.persisted) return;
+            const saved = document.cookie.match(/(?:^|; *)archivebox_ui_theme=(light|dark)(?:;|$)/);
+            if (saved) applyTheme(saved[1]);
+        });
+    }
     nav.addEventListener('toggle', event => {
         if (event.target.open) menus.forEach(menu => { if (menu !== event.target) menu.open = false; });
     }, true);

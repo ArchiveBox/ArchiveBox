@@ -53,6 +53,21 @@ register.filter(can_manage_sharing)
 
 
 @register.simple_tag(takes_context=True)
+def ui_theme(context):
+    """Set the scheme before first paint, including file views rendered without context processors."""
+    from archivebox.config.common import get_request_config
+
+    request = context.get("request")
+    theme = "light"
+    if request is not None and not context.get("STATIC_EXPORT"):
+        # Replay subdomains can also set this preference. Accept only the two
+        # literal colors and never copy a cookie value into CSS unchecked.
+        preference = request.COOKIES.get("archivebox_ui_theme")
+        theme = preference if preference in ("light", "dark") else get_request_config(request).UI_THEME
+    return format_html('data-theme="{}" style="color-scheme: {}"', theme, theme)
+
+
+@register.simple_tag(takes_context=True)
 def change_form_share(context):
     from django.urls import reverse
     from archivebox.core.permissions import PERMISSIONS_CHOICES, PERMISSIONS_META, normalize_permissions

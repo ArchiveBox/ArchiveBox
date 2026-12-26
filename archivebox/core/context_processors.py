@@ -26,15 +26,18 @@ def get_static_cache_key() -> str:
 
 def archivebox_globals(request):
     from archivebox.config.common import get_request_config
+    from archivebox.core.middleware import shared_cookie_domain
     from archivebox.core.setup_wizard import is_setup_editor
 
+    user = getattr(request, "user", None)
     machine = None
     setup_editor = False
-    if getattr(getattr(request, "user", None), "is_superuser", False):
+    if getattr(user, "is_superuser", False):
         setup_editor = is_setup_editor(request, get_request_config(request))
         machine = request._archivebox_config_machine
     return {
         "VERSION": VERSION,
+        "theme_cookie_domain": shared_cookie_domain(get_request_config(request)) if getattr(user, "is_authenticated", False) else None,
         "STATIC_CACHE_KEY": get_static_cache_key(),
         "current_machine": machine,
         "setup_editor": setup_editor,

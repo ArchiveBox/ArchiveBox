@@ -382,13 +382,13 @@ document.querySelectorAll('.key-value-editor').forEach(editor => {
         if (state === 'valid') {
             input.style.borderColor = '#2da44e';
             input.style.boxShadow = '0 0 0 1px rgba(45, 164, 78, 0.18)';
-            input.style.backgroundColor = '#f6ffed';
+            input.style.backgroundColor = 'light-dark(#f6ffed, #203e34)';
         } else if (state === 'invalid') {
-            input.style.borderColor = '#cf222e';
+            input.style.borderColor = 'light-dark(#cf222e, #ff9996)';
             input.style.boxShadow = '0 0 0 1px rgba(207, 34, 46, 0.18)';
-            input.style.backgroundColor = '#fff8f8';
+            input.style.backgroundColor = 'light-dark(#fff8f8, var(--base))';
         } else {
-            input.style.borderColor = '#ccc';
+            input.style.borderColor = 'light-dark(#ccc, var(--line))';
             input.style.boxShadow = 'none';
             input.style.backgroundColor = '';
         }
@@ -469,14 +469,14 @@ document.querySelectorAll('.key-value-editor').forEach(editor => {
         newRow.style.cssText = 'margin-bottom: 6px;';
         newRow.innerHTML = '<div class="kv-inputs" style="display: flex; gap: 8px; align-items: center;">' +
             '<input type="text" class="kv-key" placeholder="KEY" list="' + widgetId + '_keys" ' +
-            'style="flex: 1; padding: 6px 8px; border: 1px solid #ccc; border-radius: 4px; font-family: monospace; font-size: 12px;">' +
+            'style="flex: 1; padding: 6px 8px; border: 1px solid light-dark(#ccc, var(--line)); border-radius: 4px; font-family: monospace; font-size: 12px;">' +
             '<input type="text" class="kv-value" placeholder="value" ' +
-            'style="flex: 2; padding: 6px 8px; border: 1px solid #ccc; border-radius: 4px; font-family: monospace; font-size: 12px;">' +
+            'style="flex: 2; padding: 6px 8px; border: 1px solid light-dark(#ccc, var(--line)); border-radius: 4px; font-family: monospace; font-size: 12px;">' +
             '<datalist class="kv-value-options"></datalist>' +
             '<button type="button" data-remove-config-row ' +
             'style="padding: 4px 10px; cursor: pointer; background: #ba2121; color: white; border: none; border-radius: 4px; font-weight: bold;">−</button>' +
             '</div>' +
-            '<div class="kv-help" style="margin-top: 4px; font-size: 11px; color: #666; font-style: italic;"></div>';
+            '<div class="kv-help" style="margin-top: 4px; font-size: 11px; color: light-dark(#666, var(--muted)); font-style: italic;"></div>';
         container.appendChild(newRow);
         ensureRowId(newRow);
         configureValueInput(newRow);
@@ -560,7 +560,7 @@ document.querySelectorAll('.key-value-editor').forEach(editor => {
         }
         match.scrollIntoView({ behavior: 'smooth', block: 'center' });
         var prevOutline = match.style.outline;
-        match.style.outline = '2px solid #f59e0b';
+        match.style.outline = '2px solid light-dark(#f59e0b, #edd195)';
         match.style.outlineOffset = '2px';
         match.style.transition = 'outline 1.2s ease-out';
         setTimeout(function() {

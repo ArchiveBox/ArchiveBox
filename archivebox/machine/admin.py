@@ -39,10 +39,10 @@ def _render_copy_block(text: str, *, multiline: bool = False):
                 <button type="button"
                         data-command="{}"
                         onclick="(function(btn){{var text=btn.dataset.command||''; if(navigator.clipboard&&navigator.clipboard.writeText){{navigator.clipboard.writeText(text);}} else {{var ta=document.createElement('textarea'); ta.value=text; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); document.body.removeChild(ta);}}}})(this); return false;"
-                        style="position: absolute; top: 6px; right: 6px; z-index: 1; padding: 2px 8px; border: 0; border-radius: 4px; background: #e2e8f0; color: #334155; font-size: 11px; cursor: pointer;">
+                        style="position: absolute; top: 6px; right: 6px; z-index: 1; padding: 2px 8px; border: 0; border-radius: 4px; background: light-dark(#e2e8f0, var(--hint)); color: light-dark(#334155, var(--ink)); font-size: 11px; cursor: pointer;">
                     Copy
                 </button>
-                <pre title="{}" style="display: block; width: 100%; max-width: 100%; overflow: auto; max-height: 300px; margin: 0; padding: 8px 56px 8px 8px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; font-size: 11px; line-height: 1.45; white-space: pre-wrap; word-break: break-word; box-sizing: border-box;">{}</pre>
+                <pre title="{}" style="display: block; width: 100%; max-width: 100%; overflow: auto; max-height: 300px; margin: 0; padding: 8px 56px 8px 8px; background: light-dark(#f8fafc, var(--base)); border: 1px solid light-dark(#e2e8f0, var(--line)); border-radius: 6px; font-size: 11px; line-height: 1.45; white-space: pre-wrap; word-break: break-word; box-sizing: border-box;">{}</pre>
             </div>
             """,
             text,
@@ -55,10 +55,10 @@ def _render_copy_block(text: str, *, multiline: bool = False):
             <button type="button"
                     data-command="{}"
                     onclick="(function(btn){{var text=btn.dataset.command||''; if(navigator.clipboard&&navigator.clipboard.writeText){{navigator.clipboard.writeText(text);}} else {{var ta=document.createElement('textarea'); ta.value=text; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); document.body.removeChild(ta);}}}})(this); return false;"
-                    style="position: absolute; top: 6px; right: 6px; z-index: 1; padding: 2px 8px; border: 0; border-radius: 4px; background: #e2e8f0; color: #334155; font-size: 11px; cursor: pointer;">
+                    style="position: absolute; top: 6px; right: 6px; z-index: 1; padding: 2px 8px; border: 0; border-radius: 4px; background: light-dark(#e2e8f0, var(--hint)); color: light-dark(#334155, var(--ink)); font-size: 11px; cursor: pointer;">
                 Copy
             </button>
-            <code title="{}" style="display: block; width: 100%; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 8px 56px 8px 8px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; font-size: 11px; box-sizing: border-box;">
+            <code title="{}" style="display: block; width: 100%; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 8px 56px 8px 8px; background: light-dark(#f8fafc, var(--base)); border: 1px solid light-dark(#e2e8f0, var(--line)); border-radius: 6px; font-size: 11px; box-sizing: border-box;">
                 {}
             </code>
         </div>
@@ -292,7 +292,7 @@ class MachineAdmin(ConfigEditorMixin, MachineModelAdmin):
     @admin.display(description="Health", ordering="health")
     def health_display(self, obj):
         h = obj.health
-        color = "green" if h >= 80 else "orange" if h >= 50 else "red"
+        color = "light-dark(green, #81d7aa)" if h >= 80 else "orange" if h >= 50 else "light-dark(red, #ff9996)"
         return format_html('<span style="color: {};">{}</span>', color, h)
 
     @admin.display(description="ID", ordering="id")
@@ -321,7 +321,7 @@ class MachineAdmin(ConfigEditorMixin, MachineModelAdmin):
                 short_id,
             )
         return format_html(
-            '<code style="color:#888;">{}</code>',
+            '<code style="color:light-dark(#888, var(--muted));">{}</code>',
             short_id,
         )
 
@@ -428,7 +428,7 @@ class NetworkInterfaceAdmin(SuperuserAdminMixin, BaseModelAdmin):
     @admin.display(description="Health", ordering="health")
     def health_display(self, obj):
         h = obj.health
-        color = "green" if h >= 80 else "orange" if h >= 50 else "red"
+        color = "light-dark(green, #81d7aa)" if h >= 80 else "orange" if h >= 50 else "light-dark(red, #ff9996)"
         return format_html('<span style="color: {};">{}</span>', color, h)
 
 
@@ -499,7 +499,7 @@ class BinaryAdmin(MachineModelAdmin):
     @admin.display(description="Health", ordering="health")
     def health_display(self, obj):
         h = obj.health
-        color = "green" if h >= 80 else "orange" if h >= 50 else "red"
+        color = "light-dark(green, #81d7aa)" if h >= 80 else "orange" if h >= 50 else "light-dark(red, #ff9996)"
         return format_html('<span style="color: {};">{}</span>', color, h)
 
 
@@ -847,14 +847,14 @@ class ProcessAdmin(MachineModelAdmin):
         label = (process.get_status_display() or status_value or "?").upper()
         exit_code = process.exit_code
         if status_value == Process.StatusChoices.RUNNING:
-            bg, fg = "#16a34a", "#fff"
+            bg, fg = "light-dark(#16a34a, #81d7aa)", "var(--paper)"
         elif status_value == Process.StatusChoices.EXITED:
             if exit_code in (0, 10):
-                bg, fg = "#6b7280", "#fff"
+                bg, fg = "light-dark(#6b7280, var(--muted))", "var(--paper)"
             else:
-                bg, fg = "#dc2626", "#fff"
+                bg, fg = "light-dark(#dc2626, #ff9996)", "var(--paper)"
         else:
-            bg, fg = "#f59e0b", "#fff"
+            bg, fg = "light-dark(#f59e0b, #edd195)", "var(--paper)"
         return format_html(
             '<span style="display:inline-block;background:{};color:{};'
             "padding:1px 6px;border-radius:3px;font-weight:800;font-size:11px;"

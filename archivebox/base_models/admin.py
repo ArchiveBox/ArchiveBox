@@ -203,14 +203,14 @@ class KeyValueWidget(forms.Widget):
             <div class="key-value-row" style="margin-bottom: 6px;"{original_attr}>
                 <div class="kv-inputs" style="display: flex; gap: 8px; align-items: center;">
                     <input type="text" class="kv-key" value="{self._escape(key)}" placeholder="KEY" list="{widget_id}_keys"
-                           style="flex: 1; padding: 6px 8px; border: 1px solid #ccc; border-radius: 4px; font-family: monospace; font-size: 12px;">
+                           style="flex: 1; padding: 6px 8px; border: 1px solid light-dark(#ccc, var(--line)); border-radius: 4px; font-family: monospace; font-size: 12px;">
                     <input type="{input_type}" class="kv-value" value="{rendered_value}" placeholder="{self._escape(placeholder)}"{extra_attrs}
-                           style="flex: 2; padding: 6px 8px; border: 1px solid #ccc; border-radius: 4px; font-family: monospace; font-size: 12px;">
+                           style="flex: 2; padding: 6px 8px; border: 1px solid light-dark(#ccc, var(--line)); border-radius: 4px; font-family: monospace; font-size: 12px;">
                     <datalist class="kv-value-options"></datalist>
                     <button type="button" data-remove-config-row
                             style="padding: 4px 10px; cursor: pointer; background: #ba2121; color: white; border: none; border-radius: 4px; font-weight: bold;">−</button>
                 </div>
-                <div class="kv-help" style="margin-top: 4px; font-size: 11px; color: #666; font-style: italic;"></div>
+                <div class="kv-help" style="margin-top: 4px; font-size: 11px; color: light-dark(#666, var(--muted)); font-style: italic;"></div>
             </div>
         '''
 

@@ -40,11 +40,11 @@ def render_code_block(text: str, *, highlighted: bool = False) -> str:
 
         def _wrap_token(match: re.Match[str]) -> str:
             styles = {
-                "key": "color: #0550ae;",
-                "string": "color: #0a7f45;",
-                "boolean": "color: #8250df; font-weight: 600;",
-                "null": "color: #6e7781; font-style: italic;",
-                "number": "color: #b35900;",
+                "key": "color: light-dark(#0550ae, var(--blue));",
+                "string": "color: light-dark(#0a7f45, #81d7aa);",
+                "boolean": "color: light-dark(#8250df, #c5b0ff); font-weight: 600;",
+                "null": "color: light-dark(#6e7781, var(--muted)); font-style: italic;",
+                "number": "color: light-dark(#b35900, #edd195);",
             }
             token_type = next(name for name, value in match.groupdict().items() if value is not None)
             return f'<span style="{styles[token_type]}">{match.group(0)}</span>'
@@ -52,8 +52,8 @@ def render_code_block(text: str, *, highlighted: bool = False) -> str:
         code = JSON_TOKEN_RE.sub(_wrap_token, code)
 
     return (
-        '<pre style="max-height: 600px; overflow: auto; background: #f6f8fa; '
-        'border: 1px solid #d0d7de; border-radius: 6px; padding: 12px; margin: 0;">'
+        '<pre style="max-height: 600px; overflow: auto; background: light-dark(#f6f8fa, var(--base)); '
+        'border: 1px solid light-dark(#d0d7de, var(--line)); border-radius: 6px; padding: 12px; margin: 0;">'
         '<code style="font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, '
         "'Liberation Mono', monospace; white-space: pre; line-height: 1.5;\">"
         f"{code}"
@@ -77,13 +77,13 @@ def get_machine_admin_url() -> str | None:
 
 def render_code_tag_list(values: list[str]) -> str:
     if not values:
-        return '<span style="color: #6e7781;">(none)</span>'
+        return '<span style="color: light-dark(#6e7781, var(--muted));">(none)</span>'
 
     tags = "".join(
         str(
             format_html(
                 '<code style="display: inline-block; margin: 0 6px 6px 0; padding: 2px 6px; '
-                'background: #f6f8fa; border: 1px solid #d0d7de; border-radius: 999px;">{}</code>',
+                'background: light-dark(#f6f8fa, var(--base)); border: 1px solid light-dark(#d0d7de, var(--line)); border-radius: 999px;">{}</code>',
                 value,
             ),
         )
@@ -94,7 +94,7 @@ def render_code_tag_list(values: list[str]) -> str:
 
 def render_link_tag_list(values: list[str], url_resolver: Callable[[str], str] | None = None) -> str:
     if not values:
-        return '<span style="color: #6e7781;">(none)</span>'
+        return '<span style="color: light-dark(#6e7781, var(--muted));">(none)</span>'
 
     tags = []
     for value in values:
@@ -103,7 +103,7 @@ def render_link_tag_list(values: list[str], url_resolver: Callable[[str], str] |
                 str(
                     format_html(
                         '<code style="display: inline-block; margin: 0 6px 6px 0; padding: 2px 6px; '
-                        'background: #f6f8fa; border: 1px solid #d0d7de; border-radius: 999px;">{}</code>',
+                        'background: light-dark(#f6f8fa, var(--base)); border: 1px solid light-dark(#d0d7de, var(--line)); border-radius: 999px;">{}</code>',
                         value,
                     ),
                 ),
@@ -114,7 +114,7 @@ def render_link_tag_list(values: list[str], url_resolver: Callable[[str], str] |
                     format_html(
                         '<a href="{}" style="text-decoration: none;">'
                         '<code style="display: inline-block; margin: 0 6px 6px 0; padding: 2px 6px; '
-                        'background: #f6f8fa; border: 1px solid #d0d7de; border-radius: 999px;">{}</code>'
+                        'background: light-dark(#f6f8fa, var(--base)); border: 1px solid light-dark(#d0d7de, var(--line)); border-radius: 999px;">{}</code>'
                         "</a>",
                         url_resolver(value),
                         value,
@@ -200,14 +200,14 @@ def render_config_properties_html(properties: dict[str, Any], machine_admin_url:
                 ),
             )
 
-        description_html = prop_desc or mark_safe('<span style="color: #6e7781;">(no description)</span>')
+        description_html = prop_desc or mark_safe('<span style="color: light-dark(#6e7781, var(--muted));">(no description)</span>')
         cards.append(
             str(
                 format_html(
-                    '<div style="margin: 0 0 14px 0; padding: 12px; background: #f6f8fa; border: 1px solid #d0d7de; border-radius: 6px;">'
+                    '<div style="margin: 0 0 14px 0; padding: 12px; background: light-dark(#f6f8fa, var(--base)); border: 1px solid light-dark(#d0d7de, var(--line)); border-radius: 6px;">'
                     '<div style="margin-bottom: 6px;">'
                     '<a href="{}" style="font-weight: 600;"><code>{}</code></a>'
-                    ' <span style="color: #6e7781;">({})</span>'
+                    ' <span style="color: light-dark(#6e7781, var(--muted));">({})</span>'
                     "</div>"
                     '<div style="margin-bottom: 6px;">{}</div>'
                     '<div style="font-size: 0.95em;">{}</div>'
@@ -228,7 +228,7 @@ def render_config_properties_html(properties: dict[str, Any], machine_admin_url:
 
 def render_hook_links_html(plugin_name: str, hooks: list[str], source: str) -> str:
     if not hooks:
-        return '<span style="color: #6e7781;">(none)</span>'
+        return '<span style="color: light-dark(#6e7781, var(--muted));">(none)</span>'
 
     items = []
     for hook_name in hooks:

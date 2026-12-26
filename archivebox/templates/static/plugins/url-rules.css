@@ -11,7 +11,7 @@
 .config-rule-preview { margin-top: 10px; }
 .config-rule-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 10px; }
 .config-rule-chips:empty { display: none; }
-.config-url-rules .config-rule-chips button { background: #fafafa; border: 1px solid #d5d6dc; border-radius: 14px; padding: 3px 8px; font-size: 12px; cursor: pointer; color: #40404a; }
+.config-url-rules .config-rule-chips button { background: light-dark(#fafafa, var(--base)); border: 1px solid light-dark(#d5d6dc, var(--line)); border-radius: 14px; padding: 3px 8px; font-size: 12px; cursor: pointer; color: light-dark(#40404a, var(--ink)); }
 .config-url-rules .config-rule-chips button:hover { border-color: currentColor; }
 .config-rule-editor [role="tablist"] { display: flex; gap: 4px; }
 .config-url-rules .config-rule-editor [role="tab"] {
@@ -24,49 +24,49 @@
   font-size: 13px;
 }
 .config-url-rules .config-rule-editor [role="tab"][aria-selected="true"] {
-  background: white;
+  background: var(--paper);
   color: var(--abx-accent, #1266ad);
   border-color: var(--abx-line, #d5d6dc);
-  border-bottom-color: white;
+  border-bottom-color: var(--paper);
   margin-bottom: -1px;
   z-index: 1;
   font-weight: 600;
 }
-.config-url-rules textarea { box-sizing: border-box; width: 100%; min-width: 0; padding: 6px 9px; border: 1px solid #d5d6dc; border-radius: 6px; background: #fff; color: #36383d; font: inherit; }
+.config-url-rules textarea { box-sizing: border-box; width: 100%; min-width: 0; padding: 6px 9px; border: 1px solid light-dark(#d5d6dc, var(--line)); border-radius: 6px; background: var(--paper); color: light-dark(#36383d, var(--ink)); font: inherit; }
 .config-url-rules textarea { height: auto !important; min-height: 0 !important; resize: vertical; }
-.config-rule-preview > button { border: 1px solid #d5d6dc; border-radius: 6px; padding: 6px 9px; background: #fff; color: #0066cc; cursor: pointer; white-space: nowrap; }
+.config-rule-preview > button { border: 1px solid light-dark(#d5d6dc, var(--line)); border-radius: 6px; padding: 6px 9px; background: var(--paper); color: light-dark(#0066cc, var(--blue)); cursor: pointer; white-space: nowrap; }
 .config-rule-preview > button:disabled { opacity: .6; cursor: wait; }
-.config-url-rules .config-rule-caption { display: block; float: none; width: auto; padding: 0; font-size: 11px; color: #6e7078; }
+.config-url-rules .config-rule-caption { display: block; float: none; width: auto; padding: 0; font-size: 11px; color: light-dark(#6e7078, var(--muted)); }
 .config-url-rules [data-rule-regex] { font: 11px/1.6 ui-monospace, monospace; }
 .config-url-rules .config-rule-preview > summary { background: transparent; border: 0; padding: 0; color: var(--abx-accent, #0066cc); cursor: pointer; font-size: 12px; }
 .config-rule-preview > textarea { margin-top: 8px !important; margin-bottom: 8px !important; }
 .config-rule-results { list-style: none; padding: 0 !important; margin: 9px 0 0 !important; font-size: 12px; }
 .config-rule-results li { list-style: none; overflow-wrap: anywhere; padding: 5px 0; }
-.config-rule-results strong { display: inline-block; min-width: 67px; color: #247449; }
-.config-rule-results [data-allowed="false"] strong, .config-rule-message { color: #ab3037; }
+.config-rule-results strong { display: inline-block; min-width: 67px; color: light-dark(#247449, #81d7aa); }
+.config-rule-results [data-allowed="false"] strong, .config-rule-message { color: light-dark(#ab3037, #ff9996); }
 .config-rule-message:empty { display: none; }
 .config-url-rules .config-rule-defaults { margin-top: 10px; font-size: 12px; line-height: 1.5; color: var(--abx-muted, #565964); }
 .config-url-rules .config-rule-defaults a { color: var(--abx-accent, #0665bc); text-decoration: underline; }
 .config-rule-presets {
-    --preset-accent: #15704b;
-    --preset-tint: #eef8f3;
+    --preset-accent: light-dark(#15704b, #81d7aa);
+    --preset-tint: light-dark(#eef8f3, var(--base));
     border: 1px solid var(--abx-line, #dedee5);
     border-radius: 8px;
-    background: white;
+    background: var(--paper);
     padding: 8px;
-    color: #36383d;
+    color: light-dark(#36383d, var(--ink));
     align-self: start;
     overflow: hidden;
 }
 .config-url-rules:has([data-config-key$="DENYLIST"]) .config-rule-presets {
-    --preset-accent: #a03030;
-    --preset-tint: #fff2f0;
+    --preset-accent: light-dark(#a03030, #ff9996);
+    --preset-tint: light-dark(#fff2f0, #48282e);
 }
 .config-rule-presets .config-preset-header { display: flex; align-items: center; justify-content: space-between; font-size: 13px; }
 .config-rule-presets .config-preset-header button { border: 0; padding: 3px 5px; background: none; color: var(--preset-accent); font-weight: 600; font-size: 12px; cursor: pointer; }
 .config-rule-presets input[type="search"] {
     width: 100%; box-sizing: border-box; min-width: 0; height: 30px; margin: 6px 0; padding: 4px 8px;
-    border-radius: 5px; border: 1px solid #d5d6dc; color: #36383d; background: #fff; font-size: 12px;
+    border-radius: 5px; border: 1px solid light-dark(#d5d6dc, var(--line)); color: light-dark(#36383d, var(--ink)); background: var(--paper); font-size: 12px;
 }
 .config-preset-list { max-height: 205px; overflow-y: auto; overscroll-behavior: contain; font-size: 12px; }
 .config-preset-list > div {
@@ -75,11 +75,11 @@
 }
 .config-preset-list button {
     padding: 0; border: 0; cursor: pointer; text-align: left; background: none;
-    color: #36383d; white-space: normal; letter-spacing: normal; font: inherit; font-weight: 600;
+    color: light-dark(#36383d, var(--ink)); white-space: normal; letter-spacing: normal; font: inherit; font-weight: 600;
 }
 .config-preset-list a {
     white-space: nowrap; text-overflow: ellipsis; overflow: hidden;
-    color: #686c75; font: 11px/1.35 ui-monospace, monospace;
+    color: light-dark(#686c75, var(--muted)); font: 11px/1.35 ui-monospace, monospace;
 }
 /* Django admin's default link underline uses ID selectors. */
 .config-preset-list a:not(:hover) { text-decoration: none !important; }

@@ -708,3 +708,43 @@ def test_concurrent_snapshot_admin_lists_keep_icons_and_page_sizes(live_server, 
     with ThreadPoolExecutor(max_workers=8) as pool:
         results = list(pool.map(lambda index: read(bool(index % 2), barrier), range(8)))
     assert all(result["rows"] == (60 if result["embedded"] else 50) and result["icons"] == 1 for result in results), results
+
+
+@pytest.mark.usefixtures("configured_single_domain_admin")
+def test_admin_theme_preference(live_server, admin_user, browser_runtime):
+    from playwright.sync_api import expect, sync_playwright
+
+    from archivebox.machine.models import Machine
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
+        page = browser.new_page(color_scheme="dark")
+        page.goto(f"{live_server.url}/admin/login/?next=/admin/")
+        expect(page.locator("html")).to_have_css("color-scheme", "light")
+        page.locator("#id_username").fill(admin_user.username)
+        page.locator("#id_password").fill("testpassword")
+        page.get_by_role("button", name="Log in", exact=True).click()
+        page.locator(".navbar-user-menu summary").click()
+        switch = page.get_by_role("switch", name="Dark mode")
+        switch.press("Space")
+        expect(switch).to_be_checked()
+        expect(page.locator(".navbar-user-menu .navbar-menu")).to_have_css("background-color", "rgb(30, 30, 30)")
+        page.goto(f"{live_server.url}/admin/core/snapshot/")
+        expect(page.locator(".folder-sidebar")).to_have_css("background-color", "rgb(30, 30, 30)")
+        page.set_viewport_size({"width": 360, "height": 760})
+        page.locator(".navbar-user-menu summary").click()
+        switch.click()
+        expect(switch).not_to_be_checked()
+        page.reload()
+        expect(page.locator("html")).to_have_css("color-scheme", "light")
+        browser.close()
+
+    machine = Machine.current()
+    machine.config = {**machine.config, "UI_THEME": "dark"}
+    machine.save(update_fields=["config"])
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
+        page = browser.new_page(color_scheme="light")
+        page.goto(f"{live_server.url}/admin/login/")
+        expect(page.locator("html")).to_have_css("color-scheme", "dark")
+        browser.close()

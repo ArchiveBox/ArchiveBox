@@ -1,25 +1,26 @@
-{% load static %}
+{% load static core_tags %}
 <!doctype html>
-<html lang="en">
+<html {% ui_theme %} lang="en">
 <head>
+    {% include "core/typography.html" %}
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Save page · ArchiveBox</title>
     {% if not auto_submit %}
     <link rel="icon" href="{% static 'favicon.ico' %}">
     <style>
-        body { margin: 0; min-height: 100svh; display: grid; place-items: center; background: #f6f8fa; color: #202a36; font: 16px/1.5 system-ui, sans-serif; }
-        form { box-sizing: border-box; width: min(34rem, 92vw); padding: clamp(1.25rem, 5vw, 2rem); background: white; border: 1px solid #dce2e8; border-radius: 14px; box-shadow: 0 4px 18px #14223509; }
+        body { margin: 0; min-height: 100svh; display: grid; place-items: center; background: light-dark(#f6f8fa, var(--base)); color: light-dark(#202a36, var(--ink)); font: 16px/1.5 system-ui, sans-serif; }
+        form { box-sizing: border-box; width: min(34rem, 92vw); padding: clamp(1.25rem, 5vw, 2rem); background: var(--paper); border: 1px solid light-dark(#dce2e8, var(--line)); border-radius: 14px; box-shadow: 0 4px 18px #14223509; }
         header { display: flex; align-items: center; gap: .65rem; font-weight: 600; }
         h1 { font-size: 1.45rem; margin: 1.3rem 0 .4rem; }
-        p { text-wrap: pretty; color: #475569; margin: 0 0 1rem; }
-        code { display: block; background: #f2f5f8; padding: .75rem; border-radius: 6px; font-size: .91rem; overflow-wrap: anywhere; margin-bottom: 1.5rem; }
-        button, a { font: inherit; font-size: .95rem; font-weight: 600; color: #812246; }
-        button { text-wrap: balance; display: block; width: 100%; margin: .85rem 0; padding: .7rem; border-radius: 7px; border: 1px solid #d8c4cd; background: white; cursor: pointer; overflow-wrap: anywhere; }
-        button:hover { background: #fff6fa; }
+        p { text-wrap: pretty; color: light-dark(#475569, var(--muted)); margin: 0 0 1rem; }
+        code { display: block; background: light-dark(#f2f5f8, var(--base)); padding: .75rem; border-radius: 6px; font-size: .91rem; overflow-wrap: anywhere; margin-bottom: 1.5rem; }
+        button, a { font: inherit; font-size: .95rem; font-weight: 600; color: light-dark(#812246, #ef91a6); }
+        button { text-wrap: balance; display: block; width: 100%; margin: .85rem 0; padding: .7rem; border-radius: 7px; border: 1px solid light-dark(#d8c4cd, var(--line)); background: var(--paper); cursor: pointer; overflow-wrap: anywhere; }
+        button:hover { background: light-dark(#fff6fa, var(--base)); }
         button[autofocus] { background: #842449; color: white; border-color: #842449; }
         button[autofocus]:hover { background: #6d193a; }
-        :focus-visible { outline: 2px solid #842449; outline-offset: 3px; }
+        :focus-visible { outline: 2px solid light-dark(#842449, #ef91a6); outline-offset: 3px; }
         kbd { font: 500 .78rem system-ui; padding: .05rem .28rem; margin-left: .4rem; border: 1px solid #ffffff80; border-radius: 4px; white-space: nowrap; }
         a { display: block; text-align: center; margin-top: 1.15rem; text-underline-offset: 3px; }
         @media (max-width: 32rem), (pointer: coarse) { kbd { display: none; } }

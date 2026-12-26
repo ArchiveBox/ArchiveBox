@@ -1,8 +1,17 @@
 @import url("fonts/open-sans/font.css");
 
-:root {
+/* Share the file browser palette with admin, snapshot and standalone views. */
+html[data-theme], :root {
+    --paper: light-dark(#fff, #1e1e1e);
+    --base: light-dark(#f6f8fa, #181818);
+    --line: light-dark(#dce2e9, #313131);
+    --ink: light-dark(#192539, #f4f0e6);
+    --muted: light-dark(#596a80, #bcb8b0);
+    --blue: light-dark(#245dc1, #9fc6ee);
+    --selected: light-dark(#edf4ff, #43232e);
+    --hint: light-dark(#e9eef5, #2a2a2a);
     --font-family-primary: "Open Sans", Arial, sans-serif;
-    --header-bg: #862447;
+    --header-bg: light-dark(#862447, #76213e);
     --header-link-color: #f7edf1;
 }
 html body, body input, body textarea, body select, body button { font-family: var(--font-family-primary); }

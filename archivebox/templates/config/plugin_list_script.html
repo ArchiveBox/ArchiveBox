@@ -2,13 +2,13 @@
 .config-plugin-list { display: grid; gap: 7px; min-width: 0; }
 .config-plugin-chips { display: flex; flex-wrap: wrap; gap: 5px; }
 .config-plugin-chips:empty { display: none; }
-.config-plugin-chip { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; padding: 4px 7px 4px 9px; border: 1px solid #d8e6fa; border-radius: 6px; background: #edf4ff; color: #185aa1; font-size: 12px; }
+.config-plugin-chip { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; padding: 4px 7px 4px 9px; border: 1px solid light-dark(#d8e6fa, var(--line)); border-radius: 6px; background: light-dark(#edf4ff, var(--selected)); color: light-dark(#185aa1, var(--blue)); font-size: 12px; }
 .config-plugin-chip > span { overflow: hidden; text-overflow: ellipsis; }
 .config-plugin-chip button { background: transparent; border: 0; color: inherit; padding: 0 2px; cursor: pointer; line-height: 1; font-size: 16px; }
 .config-plugin-entry { display: flex; gap: 6px; min-width: 0; }
 .config-plugin-entry input { flex: 1; min-width: 0; }
-.config-plugin-add { flex: none; border: 1px solid #d5d6dc; background: white; color: #0066cc; border-radius: 6px; padding: 5px 9px; cursor: pointer; font: inherit; }
-.config-plugin-list-status { font-size: 11px; color: #ab3037; }
+.config-plugin-add { flex: none; border: 1px solid light-dark(#d5d6dc, var(--line)); background: var(--paper); color: light-dark(#0066cc, var(--blue)); border-radius: 6px; padding: 5px 9px; cursor: pointer; font: inherit; }
+.config-plugin-list-status { font-size: 11px; color: light-dark(#ab3037, #ff9996); }
 .config-plugin-list-status:empty { display: none; }
 </style>
 <script>

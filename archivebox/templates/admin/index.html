@@ -28,20 +28,20 @@
     }
 
     .abx-admin-dashboard {
-        --abx-paper: #fbf9f4;
-        --abx-vellum: #fdfcf8;
-        --abx-paper-2: #f3f0e8;
-        --abx-paper-3: #e4dfd3;
-        --abx-rule-strong: #d4cdbd;
-        --abx-ink: #1c1814;
-        --abx-ink-2: #3a332a;
-        --abx-ink-3: #6b6253;
-        --abx-ink-4: #9a907c;
-        --abx-oxblood: #8b2a2a;
-        --abx-oxblood-wash: #f0dfdf;
-        --abx-moss: #5a6b3c;
-        --abx-slate: #3e4a55;
-        --abx-ochre: #b5832a;
+        --abx-paper: light-dark(#fbf9f4, var(--base));
+        --abx-vellum: light-dark(#fdfcf8, var(--paper));
+        --abx-paper-2: light-dark(#f3f0e8, var(--hint));
+        --abx-paper-3: light-dark(#e4dfd3, var(--line));
+        --abx-rule-strong: light-dark(#d4cdbd, var(--line));
+        --abx-ink: light-dark(#1c1814, var(--ink));
+        --abx-ink-2: light-dark(#3a332a, var(--ink));
+        --abx-ink-3: light-dark(#6b6253, var(--muted));
+        --abx-ink-4: light-dark(#9a907c, var(--muted));
+        --abx-oxblood: light-dark(#8b2a2a, #ef91a6);
+        --abx-oxblood-wash: light-dark(#f0dfdf, #48282e);
+        --abx-moss: light-dark(#5a6b3c, #81d7aa);
+        --abx-slate: light-dark(#3e4a55, #edd195);
+        --abx-ochre: light-dark(#b5832a, #edd195);
         --abx-font-serif: var(--font-family-primary);
         --abx-font-sans: var(--font-family-primary);
         --abx-font-mono: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
@@ -113,7 +113,7 @@
     }
 
     .abx-admin-section h2 {
-        color: var(--abx-ink-2);
+        color: light-dark(var(--abx-ink-2), #edd195);
         font-family: var(--abx-font-mono);
         font-size: 12px;
         font-weight: 700;
@@ -169,31 +169,31 @@
 
     .abx-admin-card--crawl,
     .abx-admin-card--crawlschedule {
-        background: #fff8f8;
-        border-color: #d8b7b7;
+        background: light-dark(#fff8f8, #281c20);
+        border-color: light-dark(#d8b7b7, var(--line));
         box-shadow: inset 3px 0 0 var(--abx-oxblood), 0 1px 0 rgba(28, 24, 20, .04), 0 1px 2px rgba(28, 24, 20, .06);
     }
 
     .abx-admin-card--crawl:hover,
     .abx-admin-card--crawlschedule:hover {
-        border-color: #c99696;
+        border-color: light-dark(#c99696, #ff9996);
         box-shadow: inset 3px 0 0 var(--abx-oxblood), 0 2px 4px rgba(28, 24, 20, .06), 0 8px 18px rgba(28, 24, 20, .07);
     }
 
     .abx-admin-card--snapshot {
-        background: #f4f8fb;
-        border-color: #b9cad6;
+        background: light-dark(#f4f8fb, #29251f);
+        border-color: light-dark(#b9cad6, var(--line));
         box-shadow: inset 3px 0 0 var(--abx-slate), 0 1px 0 rgba(28, 24, 20, .04), 0 1px 2px rgba(28, 24, 20, .06);
     }
 
     .abx-admin-card--snapshot:hover {
-        border-color: #9db4c2;
+        border-color: light-dark(#9db4c2, var(--muted));
         box-shadow: inset 3px 0 0 var(--abx-slate), 0 2px 4px rgba(28, 24, 20, .06), 0 8px 18px rgba(28, 24, 20, .07);
     }
 
     .abx-admin-card--archiveresult {
-        background: #f8faf9;
-        border-color: #c8d3d7;
+        background: light-dark(#f8faf9, var(--paper));
+        border-color: light-dark(#c8d3d7, var(--line));
         box-shadow: inset 3px 0 0 #7b8b92, 0 1px 0 rgba(28, 24, 20, .04), 0 1px 2px rgba(28, 24, 20, .06);
     }
 
@@ -235,28 +235,28 @@
     .abx-admin-card--binary .abx-admin-card__icon,
     .abx-admin-card--process .abx-admin-card__icon {
         color: var(--abx-slate);
-        background: #e5eaed;
+        background: light-dark(#e5eaed, var(--hint));
         border-color: rgba(62, 74, 85, .14);
     }
 
     .abx-admin-card--environment .abx-admin-card__icon {
         color: var(--abx-moss);
-        background: #e7ebdf;
+        background: light-dark(#e7ebdf, var(--hint));
         border-color: rgba(90, 107, 60, .16);
     }
 
     .abx-admin-card--crawl .abx-admin-card__icon,
     .abx-admin-card--crawlschedule .abx-admin-card__icon {
-        color: #7f1d1d;
-        background: #f2d7d7;
-        border-color: #d9a6a6;
+        color: light-dark(#7f1d1d, #ff9996);
+        background: light-dark(#f2d7d7, #48282e);
+        border-color: light-dark(#d9a6a6, #ff9996);
     }
 
     .abx-admin-card--snapshot .abx-admin-card__icon,
     .abx-admin-card--archiveresult .abx-admin-card__icon {
         color: var(--abx-slate);
-        background: #dfe8ee;
-        border-color: #b9cad6;
+        background: light-dark(#dfe8ee, #403520);
+        border-color: light-dark(#b9cad6, var(--line));
     }
 
     .abx-admin-card svg {
@@ -348,7 +348,7 @@
     #content .abx-admin-action--add:link,
     #content .abx-admin-action--add:visited {
         color: #fff !important;
-        background: var(--abx-oxblood) !important;
+        background: #8b2a2a !important;
         border-color: var(--abx-oxblood) !important;
     }
 

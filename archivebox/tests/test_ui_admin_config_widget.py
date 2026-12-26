@@ -368,17 +368,17 @@ def test_first_admin_setup_suppresses_unconfigured_warning():
 
 
 def test_setup_wizard_assets_enforce_selection_and_access_requirements():
-    assert "border-color:#15803d; background:#f0fdf4" in SETUP_WIZARD_CSS
-    assert "accent-color:#15803d" in SETUP_WIZARD_CSS
+    assert "border-color:#15803d; background:light-dark(#f0fdf4, #203e34)" in SETUP_WIZARD_CSS
+    assert "accent-color:light-dark(#15803d, #81d7aa)" in SETUP_WIZARD_CSS
     assert "#archivebox-setup-title code { font-size:inherit; line-height:inherit; }" in SETUP_WIZARD_CSS
     assert ".abx-question.is-collapsed .abx-question-options { display:none; }" in SETUP_WIZARD_CSS
     assert ".abx-question.is-collapsed { padding:8px 12px 10px; }" in SETUP_WIZARD_CSS
     assert ".abx-question.is-collapsed .abx-question-status { margin:0; padding:3px 6px 0; background:transparent; }" in SETUP_WIZARD_CSS
     assert ".abx-question legend { box-sizing:border-box; width:100%;" in SETUP_WIZARD_CSS
     assert "flex:0 0 22px" in SETUP_WIZARD_CSS
-    assert ".abx-question.is-valid legend { background:#f0fdf4; }" in SETUP_WIZARD_CSS
-    assert ".abx-question.is-valid { border-color:#15803d; background:#f0fdf4" in SETUP_WIZARD_CSS
-    assert ".abx-question.is-invalid { border-color:#dc2626;" in SETUP_WIZARD_CSS
+    assert ".abx-question.is-valid legend { background:light-dark(#f0fdf4, #203e34); }" in SETUP_WIZARD_CSS
+    assert ".abx-question.is-valid { border-color:#15803d; background:light-dark(#f0fdf4, #203e34)" in SETUP_WIZARD_CSS
+    assert ".abx-question.is-invalid { border-color:light-dark(#dc2626, #ff9996);" in SETUP_WIZARD_CSS
 
     assert "updateQuestionDefaults" not in SETUP_WIZARD_JS
     assert "function initializeQuestionSections()" in SETUP_WIZARD_JS

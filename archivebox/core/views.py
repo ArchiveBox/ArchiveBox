@@ -3031,8 +3031,16 @@ def live_config_list_view(request: HttpRequest, **kwargs) -> TableContext:
 
             # Show where the value comes from
             source = find_config_source(key, merged_config)
-            source_colors = {"Machine": "purple", "Environment": "blue", "File": "green", "Plugin Default": "teal", "Default": "gray"}
-            rows["Source"].append(format_html('<code style="color: {}">{}</code>', source_colors.get(source, "gray"), source))
+            source_colors = {
+                "Machine": "light-dark(purple, #c5b0ff)",
+                "Environment": "light-dark(blue, var(--blue))",
+                "File": "light-dark(green, #81d7aa)",
+                "Plugin Default": "light-dark(teal, #7edbd5)",
+                "Default": "light-dark(gray, var(--muted))",
+            }
+            rows["Source"].append(
+                format_html('<code style="color: {}">{}</code>', source_colors.get(source, "light-dark(gray, var(--muted))"), source)
+            )
 
             rows["Default"].append(
                 format_html(
@@ -3048,7 +3056,7 @@ def live_config_list_view(request: HttpRequest, **kwargs) -> TableContext:
         rows["Key"].append(ItemLink(key, key=key))
         rows["Type"].append(format_html("<code>{}</code>", type(CONSTANTS_CONFIG[key]).__name__))
         rows["Value"].append(format_html("<code>{}</code>", redact_sensitive_config(CONSTANTS_CONFIG).get(key)))
-        rows["Source"].append(mark_safe('<code style="color: gray">Constant</code>'))
+        rows["Source"].append(mark_safe('<code style="color: light-dark(gray, var(--muted))">Constant</code>'))
         rows["Default"].append(
             format_html(
                 '<a href="https://github.com/search?q=repo%3AArchiveBox%2FArchiveBox+path%3Aconfig+{}&type=code"><code style="text-decoration: underline">{}</code></a>',
@@ -3080,14 +3088,20 @@ def live_config_value_view(request: HttpRequest, key: str, **kwargs) -> ItemCont
     inputs = _config_source_inputs(machine, merged_config)
     for source, values in inputs:
         if key in values and (source == "Environment" or not runtime_only):
-            sources_info.append((source, redact_sensitive_config({key: values[key]})[key], "blue" if source == "Environment" else "purple"))
+            sources_info.append(
+                (
+                    source,
+                    redact_sensitive_config({key: values[key]})[key],
+                    "light-dark(blue, var(--blue))" if source == "Environment" else "light-dark(purple, #c5b0ff)",
+                )
+            )
 
     # Default value
     default_val = find_config_default(key)
     if key in _plugin_config_properties(PLUGIN_CONFIG_SCHEMAS):
-        sources_info.append(("Plugin Default", default_val, "gray"))
+        sources_info.append(("Plugin Default", default_val, "light-dark(gray, var(--muted))"))
     elif default_val:
-        sources_info.append(("Default", default_val, "gray"))
+        sources_info.append(("Default", default_val, "light-dark(gray, var(--muted))"))
 
     # Final computed value
     config_source = find_config_source(key, merged_config, source_inputs=inputs)
@@ -3123,7 +3137,7 @@ def live_config_value_view(request: HttpRequest, key: str, **kwargs) -> ItemCont
     definition_url, definition_label = get_config_definition_link(key)
     redacted_message = (
         mark_safe(
-            '<b style="color: red">Value is redacted for your security. (Passwords, secrets, API tokens, etc. cannot be viewed in the Web UI)</b><br/><br/>',
+            '<b style="color: light-dark(red, #ff9996)">Value is redacted for your security. (Passwords, secrets, API tokens, etc. cannot be viewed in the Web UI)</b><br/><br/>',
         )
         if is_redacted
         else ""
@@ -3202,13 +3216,13 @@ def live_config_value_view(request: HttpRequest, key: str, **kwargs) -> ItemCont
                 <br/><br/>
                 Priority order (highest to lowest):
                 <ol>
-                    <li><b style="color: blue">Environment</b> - process environment variables</li>
-                    <li><b style="color: purple">Machine</b> - saved settings
+                    <li><b style="color: light-dark(blue, var(--blue))">Environment</b> - process environment variables</li>
+                    <li><b style="color: light-dark(purple, #c5b0ff)">Machine</b> - saved settings
                         {}
-                        <br/><b style="color: green">File</b> - data/ArchiveBox.conf is used when no Machine is available
+                        <br/><b style="color: light-dark(green, #81d7aa)">File</b> - data/ArchiveBox.conf is used when no Machine is available
                     </li>
-                    <li><b style="color: gray">Plugin Default</b> - Default value from plugin config.json</li>
-                    <li><b style="color: gray">Default</b> - Default value from code</li>
+                    <li><b style="color: light-dark(gray, var(--muted))">Plugin Default</b> - Default value from plugin config.json</li>
+                    <li><b style="color: light-dark(gray, var(--muted))">Default</b> - Default value from code</li>
                 </ol>
                 {}
             """,

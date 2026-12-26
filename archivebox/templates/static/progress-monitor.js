@@ -910,7 +910,7 @@
         const isInterrupted = snapshot.worker_state === 'interrupted';
         const snapshotBadge = isInterrupted ? 'interrupted' : (snapshot.status || 'unknown');
         const snapshotMeta = isInterrupted
-            ? '<span style="color:#885108">Interrupted, waiting to be captured again from scratch</span>'
+            ? '<span style="color:light-dark(#885108, #edd195)">Interrupted, waiting to be captured again from scratch</span>'
             : (snapshot.total_plugins || 0) > 0
             ? processOnly
                 ? runningProcessCount > 0
@@ -919,14 +919,14 @@
                         ? `${failedProcessCount} setup hook${failedProcessCount === 1 ? '' : 's'} failed`
                         : `${snapshot.completed_plugins || 0}/${snapshot.total_plugins || 0} setup hooks`
                 : hasProcessEntries
-                    ? `${snapshot.completed_plugins || 0}/${snapshot.total_plugins || 0} tasks${(snapshot.failed_plugins || 0) > 0 ? ` <span style="color:#b4232a">(${snapshot.failed_plugins} failed)</span>` : ''}${runningProcessCount > 0 ? ` <span style="color:#885108">(${runningProcessCount} hooks running)</span>` : ''}`
-                    : `${snapshot.completed_plugins || 0}/${snapshot.total_plugins || 0} extractors${(snapshot.failed_plugins || 0) > 0 ? ` <span style="color:#b4232a">(${snapshot.failed_plugins} failed)</span>` : ''}`
+                    ? `${snapshot.completed_plugins || 0}/${snapshot.total_plugins || 0} tasks${(snapshot.failed_plugins || 0) > 0 ? ` <span style="color:light-dark(#b4232a, #ff9996)">(${snapshot.failed_plugins} failed)</span>` : ''}${runningProcessCount > 0 ? ` <span style="color:light-dark(#885108, #edd195)">(${runningProcessCount} hooks running)</span>` : ''}`
+                    : `${snapshot.completed_plugins || 0}/${snapshot.total_plugins || 0} extractors${(snapshot.failed_plugins || 0) > 0 ? ` <span style="color:light-dark(#b4232a, #ff9996)">(${snapshot.failed_plugins} failed)</span>` : ''}`
             : snapshot.worker_state === 'crashed'
-                ? '<span style="color:#b4232a">Worker stopped before extractors started</span>'
+                ? '<span style="color:light-dark(#b4232a, #ff9996)">Worker stopped before extractors started</span>'
                 : snapshot.worker_state === 'stalled'
-                    ? '<span style="color:#885108">Waiting for runner to resume</span>'
+                    ? '<span style="color:light-dark(#885108, #edd195)">Waiting for runner to resume</span>'
                     : snapshot.worker_state === 'cancelled'
-                        ? '<span style="color:#526171">Cancelled before completion</span>'
+                        ? '<span style="color:light-dark(#526171, var(--muted))">Cancelled before completion</span>'
                         : 'Waiting for extractors...';
 
         return `
@@ -1052,7 +1052,7 @@
             `;
         } else if (crawl.worker_state === 'cancelled') {
             warningHtml = `
-                <div style="padding: 8px 14px; background: rgba(139, 148, 158, 0.1); border-top: 1px solid #6e7681; color: #526171; font-size: 11px;">
+                <div style="padding: 8px 14px; background: rgba(139, 148, 158, 0.1); border-top: 1px solid light-dark(#6e7681, var(--muted)); color: light-dark(#526171, var(--muted)); font-size: 11px;">
                     Crawl was cancelled. ${crawl.cancelled_snapshots || 0} snapshot${(crawl.cancelled_snapshots || 0) === 1 ? '' : 's'} stopped before completion.
                 </div>
             `;
@@ -1550,7 +1550,7 @@
             // Build the URL for recent crawls (last 24 hours)
             var yesterday = new Date(Date.now() - 24*60*60*1000).toISOString().split('T')[0];
             var recentUrl = '/admin/crawls/crawl/?created_at__gte=' + yesterday + '&o=-1';
-            idleMessage.innerHTML = `No active crawls (${data.crawls_queued || 0} pending, ${data.crawls_active || 0} started, <a href="${recentUrl}" style="color: #175fa6;">${data.crawls_recent || 0} recent</a>)`;
+            idleMessage.innerHTML = `No active crawls (${data.crawls_queued || 0} pending, ${data.crawls_active || 0} started, <a href="${recentUrl}" style="color: light-dark(#175fa6, var(--blue));">${data.crawls_recent || 0} recent</a>)`;
             replaceCrawlTree('');
         }
 
@@ -1651,7 +1651,7 @@
                     console.error('Progress API error:', data.error, data.traceback);
                     setOrchestratorState('error', 'Backend not responding');
                     idleMessage.textContent = 'API Error: ' + data.error;
-                    idleMessage.style.color = '#b4232a';
+                    idleMessage.style.color = 'light-dark(#b4232a, #ff9996)';
                     return;
                 }
                 if (data.rows) {
@@ -1695,7 +1695,7 @@
                 metricBadge('web', httpStatus ? `Web HTTP ${httpStatus}` : 'Web unavailable', `Last progress request failed after ${Math.round(performance.now() - requestStarted)} ms. ${new Date().toLocaleTimeString()}.`, 'error');
                 setOrchestratorState('error', 'Backend not responding');
                 idleMessage.textContent = 'Fetch Error: ' + error.message;
-                idleMessage.style.color = '#b4232a';
+                idleMessage.style.color = 'light-dark(#b4232a, #ff9996)';
             })
             .finally(() => {
                 progressRequestInFlight = false;

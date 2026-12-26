@@ -1,16 +1,16 @@
 <style>
 /* Inline so portable exports retain the output browser. */
 .snapshot-stacks .header-bottom {
-    background: #f5f3f4;
+    background: light-dark(#f5f3f4, var(--base));
     padding: 6px 8px 7px;
     flex: 0 0 auto;
-    border-bottom: 1px solid #ded5da;
+    border-bottom: 1px solid light-dark(#ded5da, var(--line));
 }
 .snapshot-stacks [hidden] {
     display: none!important;
 }
 .stack-browser {
-    color: #352b30;
+    color: light-dark(#352b30, var(--ink));
     font-family: var(--font-family-primary);
 }
 .stack-shelf {
@@ -71,7 +71,7 @@
     display: inline-flex;
     align-items: center;
     line-height: 16px;
-    color: #8b8588;
+    color: light-dark(#8b8588, var(--muted));
     font-size: 10px;
     font-weight: 450;
     white-space: nowrap;
@@ -86,9 +86,9 @@
     min-width: 16px;
     height: 16px;
     padding: 0 4px;
-    background: #e8e1e4;
+    background: light-dark(#e8e1e4, var(--hint));
     border-radius: 10px;
-    color: #7d6671;
+    color: light-dark(#7d6671, var(--muted));
     font-size: 9px;
 }
 .stack-pile {
@@ -103,21 +103,21 @@
     flex-direction: column;
     position: absolute;
     inset: 0;
-    border: 1px solid #d9cdd3;
+    border: 1px solid light-dark(#d9cdd3, var(--line));
     border-radius: 7px;
     box-shadow: 0 2px 5px #35202d12;
-    background: #fff;
+    background: var(--paper);
     overflow: hidden;
     transition: transform .2s ease,box-shadow .2s ease;
     transform-origin: bottom center;
 }
 .stack-sheet-2 {
     transform: translate(5px,-5px) rotate(1.6deg);
-    background: #ece5e8;
+    background: light-dark(#ece5e8, var(--hint));
 }
 .stack-sheet-1 {
     transform: translate(2px,-3px) rotate(.8deg);
-    background: #f7f2f4;
+    background: light-dark(#f7f2f4, var(--base));
 }
 .stack-sheet-0 {
     z-index: 2;
@@ -134,7 +134,7 @@
     box-shadow: 0 0 0 2px #ae245922;
 }
 .output-stack[aria-expanded=true] .stack-heading {
-    color: #a51d52;
+    color: light-dark(#a51d52, #ef91a6);
 }
 .output-stack[aria-expanded=true] .stack-chevron {
     transform: rotate(225deg);
@@ -145,12 +145,12 @@
 }
 .stack-sheet-label {
     display: block;
-    background: #faf8f9;
+    background: light-dark(#faf8f9, var(--base));
     padding: 4px 6px;
-    border-bottom: 1px solid #eee7eb;
+    border-bottom: 1px solid light-dark(#eee7eb, var(--line));
     font-size: 10px;
     font-weight: 600;
-    color: #6c5862;
+    color: light-dark(#6c5862, var(--muted));
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -161,7 +161,7 @@
     width: 100%;
     overflow: hidden;
     pointer-events: none;
-    background: #fff;
+    background: var(--paper);
 }
 .stack-cover .thumb-card {
     height: 100%;
@@ -185,7 +185,7 @@
     transform: rotate(45deg);
     border-right: 1px solid #9c486a;
     border-bottom: 1px solid #9c486a;
-    color: #9c486a;
+    color: light-dark(#9c486a, #ef91a6);
     transition: transform .2s;
 }
 .stack-no-output {
@@ -193,21 +193,21 @@
     align-items: center;
     justify-content: center;
     height: 100%;
-    border: 1px dashed #d1c3ca;
-    color: #a28d97;
+    border: 1px dashed light-dark(#d1c3ca, var(--line));
+    color: light-dark(#a28d97, var(--muted));
     border-radius: 7px;
     font-size: 11px;
 }
 .stack-file-symbol {
     display: block;
     margin: auto;
-    color: #ad8b9a;
+    color: light-dark(#ad8b9a, #ef91a6);
     font-size: 30px;
 }
 .stack-tray {
     margin: 16px 0 0;
-    background: #eae3e6;
-    border: 1px solid #ded0d7;
+    background: light-dark(#eae3e6, var(--hint));
+    border: 1px solid light-dark(#ded0d7, var(--line));
     border-radius: 9px;
     padding: 6px;
     animation: stack-reveal .18s ease;
@@ -223,8 +223,8 @@
     min-height: 158px;
     max-height: 158px;
     height: 158px;
-    border: 1px solid #d5c9ce;
-    background: #fff;
+    border: 1px solid light-dark(#d5c9ce, var(--line));
+    background: var(--paper);
     border-radius: 7px;
     content-visibility: visible;
     grid-row: auto;
@@ -236,17 +236,17 @@
 }
 .stack-browser .thumb-card .thumb-body {
     padding: 3px 5px;
-    background: #fff;
+    background: var(--paper);
 }
 .stack-browser .stack-cover .thumb-body {
     min-height: 20px;
     padding: 3px 6px;
-    background: #faf8f9;
-    border-bottom: 1px solid #eee7eb;
+    background: light-dark(#faf8f9, var(--base));
+    border-bottom: 1px solid light-dark(#eee7eb, var(--line));
 }
 .stack-cover {
     --card-title-size: 10px;
-    --card-title-color: #6c5862;
+    --card-title-color: light-dark(#6c5862, var(--muted));
 }
 .stack-browser .thumb-card .thumb-body small {
     display: inline;
@@ -295,10 +295,10 @@ html.archivebox-windows-app .stack-browser [data-plugin-name="readability"] .thu
     padding: 18px;
     text-align: center;
     font-size: 13px;
-    color: #947482;
+    color: light-dark(#947482, #ef91a6);
 }
 .stack-browser button:focus-visible {
-    outline: 3px solid #b64574;
+    outline: 3px solid light-dark(#b64574, #ef91a6);
     outline-offset: 5px;
 }
 .stack-close {
@@ -307,7 +307,7 @@ html.archivebox-windows-app .stack-browser [data-plugin-name="readability"] .thu
     padding: 0 5px;
     font-size: 18px;
     line-height: 20px;
-    color: #795567;
+    color: light-dark(#795567, #ef91a6);
     cursor: pointer;
 }
 .stack-tray .thumb-actions {
@@ -327,7 +327,7 @@ html.archivebox-windows-app .stack-browser [data-plugin-name="readability"] .thu
     height: 14px;
     padding: 0;
     border-radius: 4px;
-    background: #eae3e6;
+    background: light-dark(#eae3e6, var(--hint));
     font-size: 15px;
     line-height: 14px;
 }

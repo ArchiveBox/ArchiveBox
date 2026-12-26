@@ -505,7 +505,7 @@ class TagAdmin(BaseModelAdmin):
         )
         if not snapshots:
             return mark_safe(
-                f'<p style="margin:0;color:#64748b;">No snapshots use this tag yet. '
+                f'<p style="margin:0;color:light-dark(#64748b, var(--muted));">No snapshots use this tag yet. '
                 f'<a href="/admin/core/snapshot/?tags__id__exact={tag.id}">Open filtered snapshot list</a>.</p>',
             )
 
@@ -515,11 +515,11 @@ class TagAdmin(BaseModelAdmin):
             cards.append(
                 format_html(
                     """
-                <a href="{}" style="display:flex;align-items:center;gap:10px;padding:10px 12px;border:1px solid #e2e8f0;border-radius:12px;background:#fff;text-decoration:none;color:#0f172a;">
+                <a href="{}" style="display:flex;align-items:center;gap:10px;padding:10px 12px;border:1px solid light-dark(#e2e8f0, var(--line));border-radius:12px;background:var(--paper);text-decoration:none;color:light-dark(#0f172a, var(--ink));">
                     <img src="{}" alt="" style="width:18px;height:18px;border-radius:4px;flex:0 0 auto;" onerror="this.style.display='none'">
                     <span style="min-width:0;">
                         <strong style="display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{}</strong>
-                        <code style="display:block;color:#64748b;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{}</code>
+                        <code style="display:block;color:light-dark(#64748b, var(--muted));white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{}</code>
                     </span>
                 </a>
                 """,

@@ -1,21 +1,20 @@
 .webhooks {
-  --accent: #a51c50;
-  --accent-soft: #f8edf2;
-  --ink: #263440;
-  --quiet: #6d7883;
-  --line: #e2e6ea;
-  --bg: #f7f9fb;
-  --link: #447e9b;
-  --green: #32735a;
+  --accent: light-dark(#a51c50, #ef91a6);
+  --accent-soft: light-dark(#f8edf2, var(--base));
+  --control-ink: light-dark(#263440, var(--ink));
+  --quiet: light-dark(#6d7883, var(--muted));
+  --control-line: light-dark(#e2e6ea, var(--line));
+  --bg: light-dark(#f7f9fb, var(--base));
+  --link: light-dark(#447e9b, var(--blue));
+  --green: light-dark(#32735a, #81d7aa);
   --font: var(--font-family-primary);
-  color-scheme: light;
 }
 .webhooks * {
   box-sizing: border-box;
 }
 .webhooks {
   margin: 0;
-  color: var(--ink);
+  color: var(--control-ink);
   background: var(--bg);
   font: 13px/1.45 var(--font);
 }
@@ -78,8 +77,8 @@
   align-items: center;
   gap: 12px;
   padding: 0 18px;
-  border-bottom: 1px solid var(--line);
-  background: white;
+  border-bottom: 1px solid var(--control-line);
+  background: var(--paper);
 }
 .webhooks .pagebar h1 {
   font-size: 18px;
@@ -95,8 +94,8 @@
   align-items: center;
   justify-content: center;
   gap: 6px;
-  border: 1px solid #cfd5dc;
-  background: #fff;
+  border: 1px solid light-dark(#cfd5dc, var(--line));
+  background: var(--paper);
   border-radius: 4px;
   padding: 6px 10px;
   min-height: 32px;
@@ -105,11 +104,11 @@
   white-space: nowrap;
 }
 .webhooks .btn:hover {
-  background: #f5f7f9;
+  background: light-dark(#f5f7f9, var(--base));
 }
 .webhooks .btn.primary {
   color: #fff;
-  background: var(--accent);
+  background: #a51c50;
   border-color: var(--accent);
 }
 .webhooks .btn.primary:hover {
@@ -129,12 +128,12 @@
   padding: 0;
 }
 .webhooks .icon-btn:hover {
-  background: #edf0f3;
-  color: var(--ink);
+  background: light-dark(#edf0f3, var(--base));
+  color: var(--control-ink);
 }
 .webhooks .danger:hover {
-  color: #ab2443;
-  background: #f9ebef;
+  color: light-dark(#ab2443, #ef91a6);
+  background: light-dark(#f9ebef, #42242e);
 }
 .webhooks .workspace {
   margin-right: 480px;
@@ -147,10 +146,10 @@
   display: flex;
   gap: 20px;
   align-items: center;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--control-line);
   padding: 0 18px;
   height: 40px;
-  background: #fff;
+  background: var(--paper);
 }
 .webhooks .tabs button {
   border: 0;
@@ -169,8 +168,8 @@
 .webhooks .count {
   font-size: 10px;
   font-variant-numeric: tabular-nums;
-  background: #eef1f4;
-  color: #65717c;
+  background: light-dark(#eef1f4, var(--base));
+  color: light-dark(#65717c, var(--muted));
   padding: 1px 5px;
   border-radius: 3px;
   margin-left: 4px;
@@ -189,7 +188,7 @@
   position: absolute;
   left: 9px;
   top: 8px;
-  color: #8a949c;
+  color: light-dark(#8a949c, var(--muted));
 }
 .webhooks .search input {
   width: 100%;
@@ -201,9 +200,9 @@
 .webhooks input,
 .webhooks select,
 .webhooks textarea {
-  border: 1px solid #ced5dc;
+  border: 1px solid light-dark(#ced5dc, var(--line));
   border-radius: 4px;
-  background: #fff;
+  background: var(--paper);
   padding: 6px 8px;
   min-height: 32px;
   min-width: 0;
@@ -227,18 +226,18 @@
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.45px;
-  color: #77838f;
-  background: #f0f3f6;
-  border-bottom: 1px solid var(--line);
+  color: light-dark(#77838f, var(--muted));
+  background: light-dark(#f0f3f6, var(--base));
+  border-bottom: 1px solid var(--control-line);
   height: 31px;
   padding: 6px 10px;
   white-space: nowrap;
 }
 .webhooks td {
   padding: 10px;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--control-line);
   vertical-align: middle;
-  background: #fff;
+  background: var(--paper);
 }
 .webhooks th:first-child,
 .webhooks td:first-child {
@@ -256,7 +255,7 @@
   cursor: pointer;
 }
 .webhooks .webhooks-table tr:hover td {
-  background: #faf5f7;
+  background: light-dark(#faf5f7, var(--base));
 }
 .webhooks .webhooks-table tr.selected td {
   background: var(--accent-soft);
@@ -267,7 +266,7 @@
 .webhooks .webhook-name {
   font-weight: 550;
   display: block;
-  color: #263440;
+  color: light-dark(#263440, var(--ink));
   white-space: nowrap;
 }
 .webhooks .scope-label {
@@ -317,7 +316,7 @@
 }
 .webhooks .delivery {
   white-space: nowrap;
-  color: #697582;
+  color: light-dark(#697582, var(--muted));
   font-size: 11px;
 }
 .webhooks .switch {
@@ -327,7 +326,7 @@
   height: 15px;
   border: 0;
   border-radius: 10px;
-  background: #bbc2c9;
+  background: light-dark(#bbc2c9, var(--hint));
   position: relative;
   padding: 0;
   vertical-align: middle;
@@ -341,12 +340,12 @@
   left: 3px;
   width: 9px;
   height: 9px;
-  background: #fff;
+  background: var(--paper);
   border-radius: 50%;
   transition: transform 0.15s;
 }
 .webhooks .switch[aria-checked="true"] {
-  background: var(--accent);
+  background: #a51c50;
 }
 .webhooks .switch[aria-checked="true"]:after {
   transform: translateX(11px);
@@ -380,8 +379,8 @@
   top: var(--webhook-top, 124px);
   bottom: var(--progress-monitor-height, 0px);
   width: 480px;
-  background: #fff;
-  border-left: 1px solid #d8dfe5;
+  background: var(--paper);
+  border-left: 1px solid light-dark(#d8dfe5, var(--line));
   display: flex;
   flex-direction: column;
   box-shadow: -4px 0 16px #152b3e04;
@@ -391,7 +390,7 @@
   height: 55px;
   flex: none;
   padding: 0 18px;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--control-line);
   display: flex;
   align-items: center;
   gap: 8px;
@@ -425,7 +424,7 @@
   display: block;
   font-size: 11px;
   font-weight: 550;
-  color: #56626e;
+  color: light-dark(#56626e, var(--muted));
   margin-bottom: 5px;
 }
 .webhooks .field input,
@@ -460,18 +459,18 @@
   width: 100%;
 }
 .webhooks .scope-open {
-  border: 1px solid #ced5dc;
+  border: 1px solid light-dark(#ced5dc, var(--line));
   width: 32px;
   height: 32px;
   color: var(--link);
 }
 .webhooks .divider {
   height: 1px;
-  background: var(--line);
+  background: var(--control-line);
   margin: 18px -18px;
 }
 .webhooks .action-row {
-  border: 1px solid var(--line);
+  border: 1px solid var(--control-line);
   border-radius: 5px;
   margin-bottom: 8px;
   padding: 9px 10px;
@@ -486,7 +485,7 @@
   font-variant-numeric: tabular-nums;
   font-size: 10px;
   width: 16px;
-  color: #87929c;
+  color: light-dark(#87929c, var(--muted));
 }
 .webhooks .action-type {
   border: 0;
@@ -518,9 +517,9 @@
 .webhooks .add-action {
   width: 100%;
   color: var(--link);
-  background: #f8fafb;
+  background: light-dark(#f8fafb, var(--base));
   border-style: dashed;
-  border-color: #c7d1db;
+  border-color: light-dark(#c7d1db, var(--line));
   font-size: 11px;
   height: 32px;
   padding: 5px 10px;
@@ -541,11 +540,11 @@
 }
 .webhooks .editor-footer {
   flex: none;
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--control-line);
   padding: 12px 18px;
   display: flex;
   gap: 8px;
-  background: #fff;
+  background: var(--paper);
   align-items: center;
 }
 .webhooks .editor-footer .primary {
@@ -568,15 +567,15 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  background: #edf5f0;
+  background: light-dark(#edf5f0, var(--base));
   color: var(--green);
   border-radius: 3px;
   padding: 2px 6px;
   font-size: 10px;
 }
 .webhooks .badge.idle {
-  background: #edf1f5;
-  color: #6b7885;
+  background: light-dark(#edf1f5, var(--base));
+  color: light-dark(#6b7885, var(--muted));
 }
 .webhooks .event-table td {
   padding-top: 8px;
@@ -594,9 +593,9 @@
     monospace;
 }
 .webhooks .preview {
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--control-line);
   margin: 18px -18px 0;
-  background: #f8fafb;
+  background: light-dark(#f8fafb, var(--base));
   padding: 12px 18px 18px;
 }
 .webhooks .preview-heading {
@@ -637,7 +636,7 @@
     SFMono-Regular,
     Menlo,
     monospace;
-  color: #52646e;
+  color: light-dark(#52646e, var(--muted));
 }
 .webhooks .toast {
   position: fixed;
@@ -771,7 +770,7 @@
 .webhooks .event-fieldset legend {
   font-size: 11px;
   font-weight: 550;
-  color: #56626e;
+  color: light-dark(#56626e, var(--muted));
   margin-bottom: 5px;
   padding: 0;
 }
@@ -786,7 +785,7 @@
   top: 15px;
   bottom: 15px;
   width: 1px;
-  background: #dfe5eb;
+  background: light-dark(#dfe5eb, var(--hint));
 }
 .webhooks .event-option {
   position: relative;
@@ -801,11 +800,11 @@
   border: 1px solid transparent;
 }
 .webhooks .event-option:hover {
-  background: #f6f8fa;
+  background: light-dark(#f6f8fa, var(--base));
 }
 .webhooks .event-option:has(input:checked) {
   background: var(--accent-soft);
-  border-color: #edd7e1;
+  border-color: light-dark(#edd7e1, var(--line));
   color: var(--accent);
   font-weight: 550;
 }
@@ -825,7 +824,7 @@
   justify-content: center;
   width: 20px;
   height: 20px;
-  background: white;
+  background: var(--paper);
   color: var(--event-color);
   border-radius: 4px;
   flex: none;
@@ -845,13 +844,13 @@
 }
 .webhooks .event-option.section-start {
   margin-top: 5px;
-  border-top-color: var(--line);
+  border-top-color: var(--control-line);
   border-radius: 0;
   padding-top: 7px;
 }
 .webhooks .event-option.section-start:has(input:checked) {
   border-radius: 4px;
-  border-color: #edd7e1;
+  border-color: light-dark(#edd7e1, var(--line));
 }
 .webhooks .event-arguments {
   display: grid;
@@ -973,7 +972,7 @@
   align-items: center;
   font-size: 10px;
   margin-bottom: 4px;
-  color: #56626e;
+  color: light-dark(#56626e, var(--muted));
 }
 .webhooks .api-field b {
   color: var(--accent);
@@ -982,7 +981,7 @@
 .webhooks .api-field small {
   margin-left: auto;
   font-size: 9px;
-  color: #89939c;
+  color: light-dark(#89939c, var(--muted));
 }
 .webhooks .api-field input,
 .webhooks .api-field select,
@@ -1008,16 +1007,16 @@
   display: flex;
   justify-content: space-between;
   font-size: 10px;
-  color: #77818c;
+  color: light-dark(#77818c, var(--muted));
   padding: 5px 1px;
 }
 .webhooks .code-editor {
   position: relative;
   height: 250px;
   overflow: hidden;
-  border: 1px solid #dbe1e7;
+  border: 1px solid light-dark(#dbe1e7, var(--line));
   border-radius: 4px;
-  background: #f8fafc;
+  background: light-dark(#f8fafc, var(--base));
 }
 .webhooks .code-editor:focus-within {
   border-color: var(--accent);
@@ -1047,7 +1046,7 @@
 }
 .webhooks .code-editor pre {
   pointer-events: none;
-  color: #304357;
+  color: light-dark(#304357, var(--ink));
   background: transparent;
   scrollbar-width: none;
 }
@@ -1056,7 +1055,7 @@
 }
 .webhooks .code-editor textarea {
   color: transparent;
-  caret-color: #263440;
+  caret-color: light-dark(#263440, var(--ink));
   -webkit-text-fill-color: transparent;
   background: transparent;
   outline: none;
@@ -1069,23 +1068,23 @@
   font: inherit;
 }
 .webhooks .syntax-comment {
-  color: #7b8894;
+  color: light-dark(#7b8894, var(--muted));
 }
 .webhooks .syntax-keyword {
-  color: #a51c50;
+  color: light-dark(#a51c50, #ef91a6);
   font-weight: 550;
 }
 .webhooks .syntax-string {
-  color: #397b59;
+  color: light-dark(#397b59, #81d7aa);
 }
 .webhooks .syntax-function {
-  color: #366c9b;
+  color: light-dark(#366c9b, var(--blue));
 }
 .webhooks .syntax-number {
-  color: #9a6330;
+  color: light-dark(#9a6330, #edd195);
 }
 .webhooks .syntax-variable {
-  color: #7d58a1;
+  color: light-dark(#7d58a1, #c5b0ff);
 }
 .webhooks .code-caption {
   gap: 10px;
@@ -1154,13 +1153,13 @@ body.webhook-page #content > h1 {
   cursor: pointer;
 }
 .webhooks #save-options option {
-  color: var(--ink);
-  background: white;
+  color: var(--control-ink);
+  background: var(--paper);
 }
 .webhooks .rule-run {
-  background: white;
+  background: var(--paper);
   padding: 12px 18px;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--control-line);
 }
 .webhooks .rule-run > div {
   flex: 1 1 250px;

@@ -191,7 +191,7 @@ class CustomUserAdmin(UserAdmin):
             (
                 '<a href="{}" title="View snapshots for {}" '
                 'style="display:inline-flex;align-items:center;padding:3px 8px;border-radius:4px;'
-                "background:#f7f8fa;border:1px solid #d0d7de;color:#24292f;font-weight:600;"
+                "background:light-dark(#f7f8fa, var(--base));border:1px solid light-dark(#d0d7de, var(--line));color:light-dark(#24292f, var(--ink));font-weight:600;"
                 'font-size:12px;line-height:1.2;text-decoration:none;white-space:nowrap;">'
                 "{} {}</a>"
             ),

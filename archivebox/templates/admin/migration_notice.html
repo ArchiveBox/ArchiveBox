@@ -52,7 +52,7 @@
     #archivebox-migrations b::before {content:"";display:inline-block;box-sizing:border-box;width:12px;margin-right:7px;text-align:center}
     #archivebox-migrations summary b::before {content:"▸"}
     #archivebox-migrations details[open] summary b::before {content:"▾"}
-    #archivebox-migrations .abx-db b::before {height:12px;border:1.5px solid #64748b;border-radius:50% / 25%;background:linear-gradient(transparent 40%,#64748b 40% 55%,transparent 55%);vertical-align:-1px}
+    #archivebox-migrations .abx-db b::before {height:12px;border:1.5px solid light-dark(#64748b, var(--muted));border-radius:50% / 25%;background:linear-gradient(transparent 40%,#64748b 40% 55%,transparent 55%);vertical-align:-1px}
     #archivebox-migrations .abx-fs b::before {height:10px;clip-path:polygon(0 0,40% 0,55% 20%,100% 20%,100% 100%,0 100%);background:#cb8a25;border-radius:2px}
     #archivebox-migrations div.abx-row b.running::before {clip-path:none;background:none;height:12px;border:2px solid #9babb766;border-top-color:#219888;border-radius:50%;vertical-align:-1px}
     @media (prefers-reduced-motion:no-preference) { #archivebox-migrations .running::before {animation:abx-rotate 1s linear infinite} }
@@ -60,13 +60,13 @@
     #archivebox-migrations :is(.abx-versions,.abx-server,.abx-others,.abx-info) {display:flex;align-items:center;gap:4px 8px;flex-wrap:wrap}
     #archivebox-migrations .abx-versions,#archivebox-migrations .abx-action {grid-column:2/-1}
     #archivebox-migrations .abx-chip {display:inline-flex;align-items:center;gap:6px;padding:1px 7px;border-radius:5px;background:color-mix(in srgb,var(--body-fg) 7%,transparent);color:var(--body-fg);font-size:11.5px}
-    #archivebox-migrations .serving {background:#e0eaff;color:#204f9d;font-weight:600}
-    #archivebox-migrations .target {background:#d6f3eb;color:#126554;font-weight:600}
+    #archivebox-migrations .serving {background:light-dark(#e0eaff, var(--selected));color:light-dark(#204f9d, var(--blue));font-weight:600}
+    #archivebox-migrations .target {background:light-dark(#d6f3eb, #203e34);color:light-dark(#126554, #7edbd5);font-weight:600}
     #archivebox-migrations .abx-state .target {margin-left:4px}
     #archivebox-migrations .abx-info {font-size:11.5px}
     #archivebox-migrations :is(strong,time) {white-space:nowrap}
     #archivebox-migrations .abx-meter {display:grid;grid-template-columns:minmax(72px,11vw) 3.4em;gap:6px;align-items:center}
-    #archivebox-migrations progress {width:100%;min-width:0;height:11px;accent-color:#168979}
+    #archivebox-migrations progress {width:100%;min-width:0;height:11px;accent-color:light-dark(#168979, #7edbd5)}
     #archivebox-migrations code {display:block;width:fit-content;white-space:normal;padding:2px 6px;user-select:all;background:var(--body-bg);border-radius:4px}
     #abx-peers {display:contents}
     @media (min-width:681px) {

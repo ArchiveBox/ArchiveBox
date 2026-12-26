@@ -1,7 +1,7 @@
 {% load i18n static core_tags %}
 {% get_current_language as language_code %}
 <!DOCTYPE html>
-<html lang="{{ language_code }}">
+<html {% ui_theme %} lang="{{ language_code }}">
   <head>
     {% include "core/typography.html" %}
     <meta charset="utf-8" />
@@ -9,17 +9,6 @@
     <title>{% if output_path or file_view %}{{ title }}{% else %}{% blocktranslate %}Index of {{ directory }}{% endblocktranslate %}{% endif %}</title>
     {% if not static_export and not output_path %}<script{% if request.archivebox_viewer_nonce %} nonce="{{ request.archivebox_viewer_nonce }}"{% endif %} src="{% static 'zip-download.js' %}" defer></script>{% endif %}
     <style>
-      :root {
-        color-scheme: light dark;
-        --paper: light-dark(#fff, #1b1e23);
-        --base: light-dark(#f6f8fa, #24272d);
-        --line: light-dark(#dce2e9, #393f49);
-        --ink: light-dark(#192539, #ebedf3);
-        --muted: light-dark(#596a80, #a8b6ca);
-        --blue: light-dark(#245dc1, #92b9ff);
-        --selected: light-dark(#edf4ff, #203756);
-        --hint: light-dark(#e9eef5, #333c47);
-      }
       * {
         box-sizing: border-box;
       }
@@ -288,7 +277,7 @@
         font: 12px/1.6 ui-monospace, monospace;
       }
       #content:has(iframe) { padding: 0; }
-      #content pre.plain, pre.entry-preview.plain { background: white; color: black; }
+      #content pre.plain, pre.entry-preview.plain { background: var(--paper); color: light-dark(black, var(--ink)); }
       #content iframe {
         width: 100%;
         height: 100%;
@@ -457,7 +446,7 @@
         background: none;
         color: var(--muted);
       }
-      #layouts button:hover { color: var(--blue); background: #ffffff80; }
+      #layouts button:hover { color: var(--blue); background: light-dark(#ffffff80, var(--hint)); }
       #layouts button[aria-pressed=true] { background: var(--paper); color: var(--blue); box-shadow: 0 1px 3px #22365030; }
       #layouts svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 1.5; stroke-linecap: round; }
 

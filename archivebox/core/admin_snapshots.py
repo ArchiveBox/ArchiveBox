@@ -1699,7 +1699,7 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
         return format_html(
             '<a href="{}" title="Open favicon" style="display:inline-flex; align-items:center; justify-content:center; width:32px; height:32px;">'
             '<img src="{}" alt="Favicon" decoding="async" loading="lazy" onerror="{}" data-fallbacks="{}" '
-            'style="display:block; width:24px; height:24px; border-radius:6px; border:1px solid #e2e8f0; background:#fff; object-fit:contain; padding:2px;">'
+            'style="display:block; width:24px; height:24px; border-radius:6px; border:1px solid light-dark(#e2e8f0, var(--line)); background:var(--paper); object-fit:contain; padding:2px;">'
             "</a>",
             favicon_url,
             favicon_url,
@@ -1911,13 +1911,13 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
 
         # Status badge colors
         status_colors = {
-            "queued": ("#f59e0b", "#fef3c7"),  # amber
-            "paused": ("#1d4ed8", "#dbeafe"),  # blue
-            "sealed": ("#10b981", "#d1fae5"),  # green
-            "succeeded": ("#10b981", "#d1fae5"),  # green
-            "failed": ("#ef4444", "#fee2e2"),  # red
-            "backoff": ("#f59e0b", "#fef3c7"),  # amber
-            "skipped": ("#6b7280", "#f3f4f6"),  # gray
+            "queued": ("light-dark(#f59e0b, #edd195)", "light-dark(#fef3c7, #403520)"),  # amber
+            "paused": ("light-dark(#1d4ed8, var(--blue))", "light-dark(#dbeafe, var(--selected))"),  # blue
+            "sealed": ("light-dark(#10b981, #81d7aa)", "light-dark(#d1fae5, #203e34)"),  # green
+            "succeeded": ("light-dark(#10b981, #81d7aa)", "light-dark(#d1fae5, #203e34)"),  # green
+            "failed": ("light-dark(#ef4444, #ff9996)", "light-dark(#fee2e2, #48282e)"),  # red
+            "backoff": ("light-dark(#f59e0b, #edd195)", "light-dark(#fef3c7, #403520)"),  # amber
+            "skipped": ("light-dark(#6b7280, var(--muted))", "light-dark(#f3f4f6, var(--base))"),  # gray
         }
         color_status = obj.status
         status_label = status_description = obj.status.upper()
@@ -1933,7 +1933,7 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
             )
             status_description = f"{status_description}: {message}"
             status_class += " snapshot-status-no-outputs"
-        fg_color, bg_color = status_colors.get(color_status, ("#6b7280", "#f3f4f6"))
+        fg_color, bg_color = status_colors.get(color_status, ("light-dark(#6b7280, var(--muted))", "light-dark(#f3f4f6, var(--base))"))
 
         return format_html(
             '<span class="{}" title="{}" style="display: inline-block; padding: 2px 8px; border-radius: 12px; '
@@ -2066,7 +2066,7 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
     @admin.display(description="Health", ordering="health")
     def health_display(self, obj):
         h = obj.health
-        color = "green" if h >= 80 else "orange" if h >= 50 else "red"
+        color = "light-dark(green, #81d7aa)" if h >= 80 else "orange" if h >= 50 else "light-dark(red, #ff9996)"
         return format_html('<span style="color: {};">{}</span>', color, h)
 
     def grid_view(self, request, extra_context=None):
