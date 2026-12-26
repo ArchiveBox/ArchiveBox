@@ -282,7 +282,8 @@ def check_native_result_detail(browser, origin, admin_user, result, mode):
     expect(page.locator(".archivebox-toolbar button[name='_continue']")).to_be_visible()
     page.locator(".result-fields > summary").click()
     expect(page.get_by_role("button", name="Copy replay command")).to_have_attribute(
-        "data-command-url", reverse("admin:core_archiveresult_replay_command", args=[result.pk])
+        "data-command-url",
+        reverse("admin:core_archiveresult_replay_command", args=[result.pk]),
     )
     expect(page.locator('textarea[name="output_str"]')).to_have_value("main.png")
     page.close()
