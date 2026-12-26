@@ -117,7 +117,7 @@
     {% else %}
     </div>
     {% endif %}
-    {% if model.object_name == "Crawl" %}
+    {% if model.object_name == "Crawl" and model.perms.add %}
         <div class="abx-admin-card__actions">
             <a class="abx-admin-action abx-admin-action--add" href="{% url 'add' %}">{% translate "Add" %}</a>
         </div>

@@ -41,6 +41,35 @@ def machine():
     return Machine.current()
 
 
+def test_environment_admin_is_superuser_only(client, admin_user):
+    from django.contrib.auth.models import Permission
+    from django.urls import reverse
+
+    staff = user_manager().create_user(username="library-staff", password="library-login", is_staff=True)
+    staff.user_permissions.add(Permission.objects.get(content_type__app_label="core", codename="view_snapshot"))
+    staff.user_permissions.add(Permission.objects.get(content_type__app_label="crawls", codename="view_crawl"))
+    assert client.login(username=staff.username, password="library-login")
+    root = reverse("admin:admin-data-index-view")
+    index = client.get("/admin/", HTTP_HOST=ADMIN_TEST_HOST)
+    assert index.status_code == 200
+    assert b"/admin/core/snapshot/" in index.content
+    assert b"/admin/crawls/crawl/" in index.content
+    add = f'abx-admin-action--add" href="{reverse("add")}"'.encode()
+    assert add not in index.content
+    assert root.encode() not in index.content
+    for section in ("environment", "machine", "advanced"):
+        assert f'id="abx-admin-{section}-title"'.encode() not in index.content
+    for route in ("", "config/", "config/PUBLIC_INDEX/", "binaries/", "plugins/", "workers/", "logs/"):
+        response = client.get(root + route, HTTP_HOST=ADMIN_TEST_HOST)
+        assert response.status_code == 403, route
+    staff.user_permissions.add(Permission.objects.get(content_type__app_label="crawls", codename="add_crawl"))
+    assert add in client.get("/admin/", HTTP_HOST=ADMIN_TEST_HOST).content
+    assert client.login(username=admin_user.username, password="testpassword")
+    assert root.encode() in client.get("/admin/", HTTP_HOST=ADMIN_TEST_HOST).content
+    assert client.get(root, HTTP_HOST=ADMIN_TEST_HOST).status_code == 200
+    assert client.get(root + "config/", HTTP_HOST=ADMIN_TEST_HOST).status_code == 200
+
+
 @pytest.mark.django_db(transaction=True)
 def test_get_db_binaries_by_name_collapses_youtube_dl_aliases(machine):
     install_real_binary(

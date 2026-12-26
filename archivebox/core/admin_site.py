@@ -1,5 +1,6 @@
 __package__ = "archivebox.core"
 
+from functools import wraps
 from django.contrib.auth.models import User
 from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import urlsplit
@@ -19,10 +20,11 @@ from django.contrib.auth import REDIRECT_FIELD_NAME, get_user_model, login as au
 from django.contrib.auth.decorators import login_not_required
 from django.contrib.auth.forms import UserCreationForm
 from django.contrib.auth.views import LoginView
+from django.core.exceptions import PermissionDenied
 from django.db import connection, transaction
 from django.http import HttpResponseRedirect
 from django.template.response import TemplateResponse
-from django.urls import reverse
+from django.urls import URLPattern, reverse
 from django.utils.decorators import method_decorator
 from django.utils.functional import SimpleLazyObject
 from django.utils.translation import gettext as _
@@ -38,7 +40,7 @@ if TYPE_CHECKING:
     from admin_data_views.typing import AppDict
     from django.http import HttpRequest, HttpResponse
     from django.template.response import TemplateResponse
-    from django.urls import URLPattern, URLResolver
+    from django.urls import URLResolver
 
 
 class FirstAdminForm(UserCreationForm):
@@ -119,6 +121,10 @@ class ArchiveBoxAdmin(admin.AdminSite):
             model["object_count_title"] = count_title
 
     def get_app_list(self, request: "HttpRequest", app_label: str | None = None) -> list["AppDict"]:
+        # admin-data-views adds Environment to every staff menu regardless of
+        # model permissions. Keep Django's normal model list for library staff.
+        if not cast(User, request.user).is_superuser:
+            return super().get_app_list(request, app_label)
         if app_label is None:
             return adv_get_app_list(self, request)
         return adv_get_app_list(self, request, app_label)
@@ -238,7 +244,22 @@ class ArchiveBoxAdmin(admin.AdminSite):
         return response
 
     def get_admin_data_urls(self) -> list["URLResolver | URLPattern"]:
-        return adv_get_admin_data_urls(self)
+        # Environment views show machine-wide state. Protect the whole group,
+        # including the index and downloads, before any view builds its data.
+        def superuser_view(view):
+            @wraps(view)
+            def checked(request, *args, **kwargs):
+                if self.has_permission(request) and not request.user.is_superuser:
+                    raise PermissionDenied
+                return view(request, *args, **kwargs)
+
+            return checked
+
+        urls = adv_get_admin_data_urls(self)
+        for pattern in urls:
+            if isinstance(pattern, URLPattern):
+                pattern.callback = superuser_view(pattern.callback)
+        return urls
 
     def get_urls(self) -> list["URLResolver | URLPattern"]:
         return self.get_admin_data_urls() + super().get_urls()
