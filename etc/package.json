@@ -1,6 +1,6 @@
 {
   "name": "archivebox",
-  "version": "0.9.80rc840",
+  "version": "0.9.80rc841",
   "repository": "github:ArchiveBox/ArchiveBox",
   "license": "MIT",
   "dependencies": {
