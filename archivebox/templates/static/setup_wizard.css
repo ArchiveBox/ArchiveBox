@@ -28,6 +28,7 @@ html:has(#archivebox-setup-wizard[open]) { overflow: hidden; }
   box-sizing:border-box; width:36px; height:36px; padding:7px; border-radius:10px; background:color-mix(in srgb,currentColor 10%,white);
   fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round;
 }
+img.abx-setup-icon { padding:5px; background:#eff3f8; }
 .abx-setup-status {
   justify-self:end; transform:translate(4px,13px); z-index:1; display:grid; place-items:center;
   width:16px; height:16px; border-radius:50%; box-shadow:0 0 0 2px white; background:#768599;
