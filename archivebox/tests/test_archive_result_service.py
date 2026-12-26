@@ -387,7 +387,10 @@ def test_adjacent_url_filters_share_one_insert_unless_subscribed(recursive_test_
         async_to_sync(runner.run)()
     rows = list(ArchiveResult.objects.filter(snapshot=snapshot, plugin__in=providers).order_by("start_ts", "pk"))
     assert [row.plugin for row in rows] == providers
-    assert all(row.status == "noresults" and row.output_str and row.start_ts == row.end_ts and not row.process_id for row in rows)
+    assert all(
+        row.status == ArchiveResult.StatusChoices.SKIPPED and row.output_str and row.start_ts == row.end_ts and not row.process_id
+        for row in rows
+    )
     if subscribed:
         assert rule is not None
         jobs = Process.objects.filter(worker_type="rule", env__ARCHIVEBOX_RULE_ID=str(rule.pk)).order_by("created_at")
@@ -398,7 +401,7 @@ def test_adjacent_url_filters_share_one_insert_unless_subscribed(recursive_test_
         # exact hooks in the statement independently of SQL quoting.
         writes = [q["sql"] for q in queries if 'INSERT INTO "core_archiveresult"' in q["sql"]]
         (batch,) = (sql for sql in writes if any(row.hook_name in sql for row in rows))
-        assert "noresults" in batch and all(row.hook_name in batch for row in rows)
+        assert "skipped" in batch and all(row.hook_name in batch for row in rows)
     _cleanup_machine_process_rows()
 
 
@@ -425,8 +428,8 @@ def test_url_filter_on_rerun_does_not_reuse_previous_process(recursive_test_site
     assert result.process_id
     previous = result.process_id
 
-    # Without that directory the next attempt reports the same noresults
-    # directly from the URL filter. The earlier process remains in history.
+    # Without that directory the URL filter skips the hook before launch.
+    # The earlier process remains in history.
     if root.exists():
         root.rmdir()
     snapshot.refresh_from_db()
@@ -436,7 +439,7 @@ def test_url_filter_on_rerun_does_not_reuse_previous_process(recursive_test_site
     before = result.start_ts
     result.refresh_from_db()
     assert result.start_ts > before
-    assert result.status == ArchiveResult.StatusChoices.NORESULTS
+    assert result.status == ArchiveResult.StatusChoices.SKIPPED
     assert result.start_ts == result.end_ts
     assert result.process_id is None
     assert Process.objects.filter(pk=previous).exists()

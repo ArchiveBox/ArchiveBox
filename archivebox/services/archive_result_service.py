@@ -230,7 +230,7 @@ def _save_archiveresult_event_to_db(
         }
         if process_id is not None:
             defaults["process_id"] = process_id
-        elif process_started is None and event.status == "noresults" and start_ts is not None and start_ts == end_ts:
+        elif process_started is None and event.status == "skipped" and start_ts is not None and start_ts == end_ts:
             # abx-dl reports a URL filter decision at one instant without a
             # subprocess. On takeover the same hook row can still point to a
             # real process from the prior node. Keep that Process in history,
@@ -437,7 +437,7 @@ class ArchiveResultService(BaseService):
     async def on_ArchiveResultEvent__save_to_db(self, event: ArchiveResultEvent) -> None:
         # Only abx-dl's declarative URL filter reports directly to SnapshotEvent.
         # A real hook returning noresults still owns a Process and live outputs.
-        if event.status == "noresults" and event.start_ts and event.start_ts == event.end_ts and event.event_parent_id:
+        if event.status == "skipped" and event.start_ts and event.start_ts == event.end_ts and event.event_parent_id:
             parent = self.bus.event_history.get(event.event_parent_id)
             if isinstance(parent, SnapshotEvent) and parent.snapshot_id == event.snapshot_id:
                 self._filtered.setdefault(event.event_parent_id, []).append(event)
