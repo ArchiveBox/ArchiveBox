@@ -220,7 +220,8 @@
         text-align: center;
     }
 
-    #table-bookmarks th.snapshot-preview-cell { opacity: 0; }
+    /* Hide only the label so the header background and border stay continuous. */
+    #table-bookmarks th.snapshot-preview-cell > span { opacity: 0; }
 
     .snapshot-mobile-saved {
         display: none;
@@ -710,7 +711,7 @@
                 <thead>
                     <tr>
                         <th scope="col" class="snapshot-time">Saved</th>
-                        <th scope="col" class="snapshot-preview-cell">Preview</th>
+                        <th scope="col" class="snapshot-preview-cell"><span>Preview</span></th>
                         <th scope="col">Snapshot{% if public_snapshot_count != None %} ({{ public_snapshot_count }}){% else %}<span data-public-snapshots></span>{% endif %}</th>
                         <th scope="col" class="snapshot-tags-cell">Tags</th>
                         <th scope="col" class="snapshot-status-cell">Status</th>
