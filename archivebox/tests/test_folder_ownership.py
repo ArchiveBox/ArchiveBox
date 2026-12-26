@@ -238,11 +238,10 @@ def test_share_review_matches_only_cookie_hosts_before_grouping(admin_client, ad
     assert folder.permissions == "public"
 
 
-def test_share_review_uses_saved_request_cookie_after_persona_clear(admin_client, admin_user, snapshot):
+def test_single_share_review_uses_current_persona_domains(admin_client, admin_user, snapshot):
     import json
 
     set_persona_cookies(snapshot.crawl, "example.com")
-    (snapshot.crawl.persona.path / "cookies.txt").write_text("")
     path = snapshot.output_dir / "headers" / "headers.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({"request_headers": {"cookie": "reader=private-value"}}))
@@ -250,5 +249,12 @@ def test_share_review_uses_saved_request_cookie_after_persona_clear(admin_client
     draft = {"share_action": "save", "permissions": "unlisted"}
     review = admin_client.post(url, draft, **HOST).json()["review"]
     assert "Dangerous to share" in review and "private-value" not in review
-    path.write_text(json.dumps({"request_headers": {}, "response_headers": {"Set-Cookie": "reader=private-value"}}))
+    snapshot.refresh_from_db()
+    assert snapshot.permissions != "unlisted"
+
+    # An unrelated cookie and a historical request must give the same
+    # decision as a bulk share after the matching cookie is removed.
+    set_persona_cookies(snapshot.crawl, "other.example.com")
     assert "review" not in admin_client.post(url, draft, **HOST).json()
+    snapshot.refresh_from_db()
+    assert snapshot.permissions == "unlisted"

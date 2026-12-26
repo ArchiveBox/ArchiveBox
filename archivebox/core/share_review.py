@@ -1,6 +1,5 @@
 """Review only the captures affected by a pending Share action."""
 
-import json
 import sqlite3
 from collections import Counter, defaultdict
 from functools import lru_cache
@@ -20,26 +19,11 @@ from archivebox.core.routes_util import domain_favicon_url
 from archivebox.misc.db import preview_query_budget, preview_timed_out
 from archivebox.personas.models import Persona
 from archivebox.personas.state_forms import cookie_domains
-from archivebox.storage.backends import archive_storage
 
 
 def crawl_snapshots(crawls):
     # Match Crawl.update_child_snapshot_permissions. Explicit overrides stay put.
     return Snapshot.objects.filter(crawl__in=crawls).filter(Q(permissions=F("crawl__permissions")) | Q(permissions__isnull=True))
-
-
-def sent_cookie(snapshot):
-    # A saved request can outlive the login. A response Set-Cookie alone
-    # says nothing about the credentials used to fetch this page.
-    storage = archive_storage()
-    path = snapshot.output_dir.relative_to(storage.location) / "headers/headers.json"
-    try:
-        with storage.open(str(path)) as stream:
-            record = json.loads(stream.read(1024 * 1024))
-    except (OSError, ValueError):
-        return False
-    headers = record.get("request_headers") if isinstance(record, dict) else None
-    return isinstance(headers, dict) and any(k.lower() == "cookie" and v for k, v in headers.items())
 
 
 def matches_cookie_domain(host, domains):
@@ -89,8 +73,8 @@ def review_share(request, snapshots, visibility, audience=()):
 
     if visibility == "private" and all(role == "Owner" for _, _, role in audience):
         return None
-    # Group once in SQL. Read each persona once, never one archive file
-    # per snapshot when sharing a crawl, folder or bulk selection.
+    # Use the same cookie domains for single and bulk shares so a selection
+    # never changes the decision or requires reading snapshot files from B2.
     groups = defaultdict(Counter)
     group = lru_cache(maxsize=8192)(group_domain_key)
     rows = snapshots.order_by().values("crawl__persona_id", "reversed_domain").annotate(total=Count("pk"))
@@ -122,8 +106,6 @@ def review_share(request, snapshots, visibility, audience=()):
         # Keep one row per persona. Group only matching hosts in the warning
         # so sibling hosts cannot give the same domain two different labels.
         affected = {key: n for key, n in hosts.items() if matches_cookie_domain(domain_key_parts(key)[0], cookies)} if cookies else {}
-        if total == 1 and exposed and not anonymous and not affected and sent_cookie(snapshots.get()):
-            affected = hosts
         domains = Counter()
         for key, count in (affected or hosts).items():
             domains[group(key)[0]] += count
