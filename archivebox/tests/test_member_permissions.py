@@ -800,6 +800,7 @@ def test_storage_records_follow_snapshot_grants(member, library, admin_user):
     check_grants(read=False, write=False)
 
 
+@pytest.mark.django_db(transaction=True)
 def test_private_remote_output_follows_live_folder_grants(member, library, admin_user, settings, tmp_path):
     from pathlib import Path
     from urllib.parse import urlsplit
@@ -848,6 +849,17 @@ def test_private_remote_output_follows_live_folder_grants(member, library, admin
     assert partial.status_code == 206
     assert isinstance(partial, StreamingHttpResponse)
     assert b"".join(partial) == image[12:34]
+    from io import BytesIO
+    from zipfile import ZipFile
+
+    download = "/screenshot/?files=1&download=zip"
+    archive = replay.get(download)
+    assert archive.status_code == 200 and isinstance(archive, StreamingHttpResponse)
+    with ZipFile(BytesIO(b"".join(archive))) as saved:
+        assert saved.namelist() == ["screenshot/screenshot.png"]
+        assert saved.read("screenshot/screenshot.png") == image
     folder.shared_with.remove(member)
+    # The ZIP warmed the local cache. Both routes must still check the grant.
+    assert replay.get(download).status_code == 302
     denied = replay.get(path, HTTP_RANGE="bytes=12-33")
     assert denied.status_code == 302 and "/admin/core/snapshot/replay-auth/" in denied["Location"]

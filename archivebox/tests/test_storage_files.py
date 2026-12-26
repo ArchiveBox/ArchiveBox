@@ -496,7 +496,7 @@ def test_backfill_preserves_files_and_is_restartable(snapshot, version):
         assert set(old_file.objects.values_list("id", flat=True)) == before
         if before:
             # The file kept growing after the old hook's stdout report.
-            # Migration alone must repair all cached fields from the catalog.
+            # Only explicit backfill should repair the stale cached fields.
             old_result = state.apps.get_model("core", "ArchiveResult")
             old_result.objects.filter(pk=result.pk).update(output_size=1, output_mimetypes="text/plain")
         # Run backfill against the installed schema after proving the old
@@ -506,9 +506,14 @@ def test_backfill_preserves_files_and_is_restartable(snapshot, version):
         assert set(File.objects.values_list("id", flat=True)) == before
         if before:
             result.refresh_from_db()
+            assert result.output_size == 1 and result.legacy_output_files
+            assert not result.file_links.exists()
+        update_storage(selected, "backfill", batch_size=1)
+        if before:
+            result.refresh_from_db()
+            assert not result.legacy_output_files
             assert result.output_size == sum(info["size"] for info in result.output_files.values())
             assert set(result.output_mimetypes.split(",")) == {info["mimetype"] for info in result.output_files.values()}
-        update_storage(selected, "backfill", batch_size=1)
         snapshot.refresh_from_db()
         assert not snapshot.fs_migration_needed and snapshot.output_dir.name == snapshot.pk.hex
         return {Path(row.path.path).relative_to(snapshot.output_dir).as_posix(): row for row in File.objects.filter(snapshot=snapshot)}
@@ -2249,3 +2254,34 @@ def test_restart_publishes_interrupted_snapshots_before_rechecking_completed_one
         index = snap.output_dir / "index.jsonl"
         assert (tmp_path / "bucket" / index.relative_to(CONSTANTS.ARCHIVE_DIR)).read_bytes() == index.read_bytes()
         assert File.objects.filter(snapshot=snap, path__endswith="/index.jsonl").count() == 1
+
+
+@pytest.mark.django_db(transaction=True)
+def test_storage_backfill_resumes_a_partial_result(snapshot):
+    from archivebox.search.interpreter import SnapshotSearch
+    from archivebox.storage.maintenance import update_storage
+
+    root = snapshot.output_dir / "wget"
+    root.mkdir(parents=True, exist_ok=True)
+    reports = {"a.html": {"size": 3, "mimetype": "text/html", "title": "Saved"}, "paper.pdf": {"size": 4, "mimetype": "application/pdf"}}
+    (root / "a.html").write_bytes(b"abc")
+    (root / "paper.pdf").write_bytes(b"%PDF")
+    result = ArchiveResult.objects.create(snapshot=snapshot, plugin="wget", status="succeeded", output_files=reports)
+    snapshot.write_index_jsonl()
+    assert snapshot.seal()
+    selected = type(snapshot).objects.filter(pk=snapshot.pk)
+    # Simulate a stopped backfill using the original column and one already
+    # committed link. The missing PDF must remain visible during the switch.
+    ArchiveResult.objects.filter(pk=result.pk).update(legacy_output_files=reports)
+    result.file_links.filter(path="paper.pdf").delete()
+    assert result.file_links.count() == 1
+    for attempt in range(3):
+        if attempt:
+            update_storage(selected, "backfill", batch_size=1)
+        result.refresh_from_db()
+        assert result.output_files == reports
+        assert list(SnapshotSearch(selected, "filetype:pdf").stream()) == [snapshot.pk]
+        if attempt:
+            assert result.legacy_output_files == {}
+            assert result.output_size == 7
+            assert result.file_links.count() == 2

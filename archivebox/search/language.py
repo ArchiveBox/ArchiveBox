@@ -3,6 +3,7 @@
 from typing import Any, cast
 import json
 import logging
+import sys
 import re
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -671,12 +672,23 @@ def article_results():
     # Article providers save the reader document and its plain text. A styled
     # HTML shell, embedded images or metadata can be large even for a login
     # prompt. Require 500 bytes of extracted text on the same successful row.
-    return ArchiveResult.objects.filter(
-        plugin__in=providers,
-        status=ArchiveResult.StatusChoices.SUCCEEDED,
+    results = ArchiveResult.objects.filter(plugin__in=providers, status=ArchiveResult.StatusChoices.SUCCEEDED)
+    linked = results.filter(
+        legacy_output_files={},
         file_links__path="content.html",
         file_links__file__size__gt=0,
     ).filter(file_links__path="content.txt", file_links__file__size__gte=500)
+    # SQL OR across two joins would multiply every file of a legacy result.
+    # Keep both predicates on one report and both branches indexable.
+    legacy = results.exclude(legacy_output_files={}).filter(
+        **{
+            "legacy_output_files__content.html__size__gt": 0,
+            "legacy_output_files__content.html__size__lte": sys.maxsize,
+            "legacy_output_files__content.txt__size__gte": 500,
+            "legacy_output_files__content.txt__size__lte": sys.maxsize,
+        },
+    )
+    return results.filter(Q(pk__in=linked.values("pk")) | Q(pk__in=legacy.values("pk")))
 
 
 COLLECTION_FILETYPES = {"music", "podcast", "paper"}
@@ -733,14 +745,37 @@ class MatchingOutputFiles(Func):
         self.filetype = filetype
         self.exists = exists
         expressions = [audio_source()] if filetype in ("music", "podcast") else []
-        super().__init__("pk", *expressions, output_field=BooleanField() if exists else JSONField())
+        super().__init__("pk", "legacy_output_files", *expressions, output_field=BooleanField() if exists else JSONField())
 
     def as_sql(self, compiler, connection, function=None, template=None, arg_joiner=None, **extra_context):
+        result, _ = compiler.compile(self.source_expressions[0])
+        legacy, _ = compiler.compile(self.source_expressions[1])
+        # Compile the same media predicate on both representations. CASE only
+        # expands JSON for reports that still need to be converted.
+        current, values = self._query(compiler, connection, result, None)
+        old, params = self._query(compiler, connection, result, legacy)
+        return f"CASE WHEN {legacy} = '{{}}' THEN {current} ELSE {old} END", (*values, *params)
+
+    def _query(self, compiler, connection, result, legacy):
         from archivebox.storage.models import FileMap
 
-        result, params = compiler.compile(self.source_expressions[0])
-        size, mime = "stored.size", "stored.mimetype"
-        match = "link.path ~* %s" if connection.vendor == "postgresql" else "link.path REGEXP %s"
+        params = ()
+        if legacy is None:
+            entries = "storage_archiveresultfile link JOIN storage_file stored ON stored.id = link.file_id"
+            scope = f"link.archiveresult_id = {result}"
+            path, size, mime = "link.path", "stored.size", "stored.mimetype"
+            aggregate = FileMap.aggregate(connection)
+        elif connection.vendor == "postgresql":
+            entries = f"jsonb_each(CASE WHEN jsonb_typeof({legacy}) = 'object' THEN {legacy} ELSE '{{}}'::jsonb END) f"
+            scope = "jsonb_typeof(f.value) = 'object'"
+            path, size, mime = "f.key", "f.value ->> 'size'", "f.value ->> 'mimetype'"
+            aggregate = "jsonb_object_agg(f.key, f.value)"
+        else:
+            entries = f"json_each({legacy}) f"
+            scope = "typeof(f.key) = 'text' AND f.type = 'object'"
+            path, size, mime = "f.key", "json_extract(f.value, '$.size')", "json_extract(f.value, '$.mimetype')"
+            aggregate = "json_group_object(f.key, json(f.value))"
+        match = f"{path} ~* %s" if connection.vendor == "postgresql" else f"{path} REGEXP %s"
         # MIME types cover extensionless responses. Older captures may have
         # only filenames. Keep absent sizes distinct from known empty files.
         kind = {"music": "audio", "podcast": "audio", "paper": "pdf"}.get(self.filetype, self.filetype)
@@ -749,47 +784,61 @@ class MatchingOutputFiles(Func):
         if connection.vendor == "postgresql":
             # Paths in response manifests can be very long. Only compare the
             # final extension, without running a regex over the whole path.
-            suffix = "(strpos(link.path, '.') > 0 AND lower(split_part(link.path, '.', -1)) = ANY(%s))"
+            suffix = f"(strpos({path}, '.') > 0 AND lower(split_part({path}, '.', -1)) = ANY(%s))"
             extensions_param: Any = sorted(ext[1:] for ext in extensions)
             params = (*params, mime_pattern, extensions_param)
         else:
             suffix = match
             pattern = "|".join(map(re.escape, sorted(extensions)))
             params = (*params, mime_pattern, rf"(?i)(?:{pattern})\Z")
-        conditions = [f"({size} IS NULL OR {size} > 0)", f"(lower({mime}) LIKE %s OR {suffix})"]
+        nonempty = f"COALESCE(CAST({size} AS TEXT), '1') <> '0'" if legacy else f"({size} IS NULL OR {size} > 0)"
+        conditions = [scope, nonempty, f"(lower({mime}) LIKE %s OR {suffix})"]
         if self.filetype in COLLECTION_FILETYPES:
             conditions.append(f"COALESCE(lower({mime}), '') NOT LIKE 'text/%%'")
         if self.filetype in ("music", "podcast"):
             # A single playlist can contain both songs and episodes. Apply
             # the same classification per entry in search and rendering.
-            source, source_params = compiler.compile(self.source_expressions[1])
+            source, source_params = compiler.compile(self.source_expressions[2])
             conditions.append(f"(CASE {source} WHEN 'podcast' THEN TRUE WHEN 'music' THEN FALSE ELSE {match} END) = %s")
             params += (*source_params, "(?i)" + PODCAST_TITLE, self.filetype == "podcast")
             if self.filetype == "music":
                 # Test the audio bytes alone. The snapshot can include a large video.
+                if legacy:
+                    # Historical manifests can contain unknown or invalid sizes.
+                    size = (
+                        f"CASE WHEN {size} ~ '^[0-9]{{1,18}}$' THEN ({size})::bigint END"
+                        if connection.vendor == "postgresql"
+                        else f"CAST({size} AS INTEGER)"
+                    )
                 conditions.append(f"{size} > %s")
                 params += (150_000,)
-        select = "1" if self.exists else FileMap.aggregate(connection)
-        sql = f"""(SELECT {select} FROM storage_archiveresultfile link
-            JOIN storage_file stored ON stored.id = link.file_id
-            WHERE link.archiveresult_id = {result} AND {" AND ".join(conditions)})"""
+        select = "1" if self.exists else aggregate
+        sql = f"""(SELECT {select} FROM {entries} WHERE {" AND ".join(conditions)})"""
         return ("EXISTS " + sql if self.exists else sql), params
 
 
 class OutputPathExists(Func):
     """Read only names for this result, stopping at the first match."""
 
-    def __init__(self, *expressions):
-        super().__init__(*expressions, output_field=BooleanField())
+    def __init__(self, result, predicate):
+        super().__init__(result, predicate, "legacy_output_files", output_field=BooleanField())
 
     sql_cost = (1, 0, 0)
 
     def as_sql(self, compiler, connection, function=None, template=None, arg_joiner=None, **extra_context):
         result, params = compiler.compile(self.source_expressions[0])
         predicate, values = compiler.compile(self.source_expressions[1])
-        return f"EXISTS (SELECT 1 FROM storage_archiveresultfile j WHERE j.archiveresult_id = {result} AND ({predicate}))", (
-            *params,
-            *values,
+        legacy, _ = compiler.compile(self.source_expressions[2])
+        if connection.vendor == "postgresql":
+            keys = f"jsonb_object_keys(CASE WHEN jsonb_typeof({legacy}) = 'object' THEN {legacy} ELSE '{{}}'::jsonb END)"
+            entries = f"{keys} AS j(path)"
+        else:
+            entries = f"(SELECT key AS path FROM json_each({legacy})) AS j"
+        return (
+            f"CASE WHEN {legacy} = '{{}}' THEN EXISTS (SELECT 1 FROM storage_archiveresultfile j "
+            f"WHERE j.archiveresult_id = {result} AND ({predicate})) "
+            f"ELSE EXISTS (SELECT 1 FROM {entries} WHERE {predicate}) END",
+            (*params, *values, *values),
         )
 
 

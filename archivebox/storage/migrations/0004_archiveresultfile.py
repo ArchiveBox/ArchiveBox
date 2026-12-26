@@ -5,6 +5,23 @@ from django.db import migrations, models
 from django.db.models.functions import Length
 
 
+class NullableFileField(migrations.AlterField):
+    def database_forwards(self, app_label, schema_editor, from_state, to_state):
+        # Django rebuilds the whole SQLite catalog for each nullability
+        # change. SQLite 3.53 added a metadata-only DROP NOT NULL.
+        db = schema_editor.connection
+        if db.vendor == "sqlite" and db.Database.sqlite_version_info >= (3, 53):
+            model = to_state.apps.get_model(app_label, self.model_name)
+            if self.allow_migrate_model(db.alias, model):
+                schema_editor.execute(f'ALTER TABLE "storage_file" ALTER COLUMN "{self.name}" DROP NOT NULL')
+        else:
+            super().database_forwards(app_label, schema_editor, from_state, to_state)
+
+    def database_backwards(self, app_label, schema_editor, from_state, to_state):
+        # Use the backend's normal rebuild to restore the original constraints.
+        migrations.AlterField.database_forwards(self, app_label, schema_editor, from_state, to_state)
+
+
 class Migration(migrations.Migration):
     dependencies = [
         ("core", "0073_share_invitation"),
@@ -17,17 +34,29 @@ class Migration(migrations.Migration):
             name="sha256",
             field=models.CharField(blank=True, editable=False, max_length=64, null=True),
         ),
-        migrations.AddField(
-            model_name="file",
-            name="is_registered",
-            field=models.BooleanField(db_default=True, default=True),
+        # Both backends support a constant default without rewriting existing
+        # rows. Django's SQLite AddField otherwise copies the entire table.
+        migrations.SeparateDatabaseAndState(
+            database_operations=[
+                migrations.RunSQL(
+                    "ALTER TABLE storage_file ADD COLUMN is_registered boolean DEFAULT TRUE NOT NULL",
+                    "ALTER TABLE storage_file DROP COLUMN is_registered",
+                ),
+            ],
+            state_operations=[
+                migrations.AddField(
+                    model_name="file",
+                    name="is_registered",
+                    field=models.BooleanField(db_default=True, default=True),
+                ),
+            ],
         ),
-        migrations.AlterField(
+        NullableFileField(
             model_name="file",
             name="size",
             field=models.PositiveBigIntegerField(default=0, null=True),
         ),
-        migrations.AlterField(
+        NullableFileField(
             model_name="file",
             name="mimetype",
             field=models.TextField(blank=True, default="", null=True),

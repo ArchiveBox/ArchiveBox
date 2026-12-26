@@ -79,7 +79,7 @@ class FileMap(models.Func):
     """Read a result's reported keys with current file metadata in one query."""
 
     def __init__(self, result):
-        super().__init__(result, output_field=models.JSONField())
+        super().__init__(result, "legacy_output_files", output_field=models.JSONField())
 
     @staticmethod
     def aggregate(connection):
@@ -94,12 +94,16 @@ class FileMap(models.Func):
 
     def as_sql(self, compiler, connection, function=None, template=None, arg_joiner=None, **extra_context):
         key, params = compiler.compile(self.source_expressions[0])
+        legacy, _ = compiler.compile(self.source_expressions[1])
+        # A report switches sources only after its final link is durable.
+        # CASE prevents both a duplicate read and a partial list during backfill.
         # Strip the SQLite JSON subtype when packing list rows. Otherwise
         # the outer JSON array would decode every nested file mapping.
         suffix = " || ''" if connection.vendor == "sqlite" else ""
         return (
-            f"""(SELECT COALESCE({self.aggregate(connection)}, '{{}}')
+            f"""CASE WHEN {legacy} <> '{{}}' THEN {legacy}
+            ELSE (SELECT COALESCE({self.aggregate(connection)}, '{{}}')
             FROM storage_archiveresultfile link JOIN storage_file stored ON stored.id = link.file_id
-            WHERE link.archiveresult_id = {key}){suffix}""",
+            WHERE link.archiveresult_id = {key}) END{suffix}""",
             params,
         )

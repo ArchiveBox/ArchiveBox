@@ -45,7 +45,7 @@ def model_fields():
 
     def visit(model, prefix="", multi=False, ancestors=()):
         for field in model._meta.get_fields():
-            if field.hidden or field.name.startswith("_") or field.name == "reversed_domain":
+            if field.hidden or field.name.startswith("_") or field.name in {"reversed_domain", "legacy_output_files"}:
                 continue
             path = prefix + field.name
             if field.is_relation:
