@@ -34,7 +34,7 @@ repos:
         entry: >-
           uv run --no-sync --no-sources python .github/lint_js.py
         language: system
-        files: \.[cm]?[jt]sx?$|\.html$|^\.oxlintrc\.json$|^\.github/lint_js\.py$
+        files: \.[cm]?[jt]sx?$|\.html$|^\.github/(?:oxlintrc\.json|lint_js\.py)$
         pass_filenames: false
       - id: ruff-format
         name: ruff-format

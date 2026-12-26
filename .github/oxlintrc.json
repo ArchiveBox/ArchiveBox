@@ -23,7 +23,7 @@
     },
     {
       "files": [
-        "archivebox/templates/static/tag-colors.js"
+        "**/archivebox/templates/static/tag-colors.js"
       ],
       "globals": {
         "archiveBoxTagColorHues": "readonly"

@@ -74,6 +74,8 @@ with TemporaryDirectory(dir=".") as tmp:
                 '--overrides={"pnpm":{"install_args":["oxlint@1.98.0"],"postinstall_scripts":true}}',
                 "run",
                 "oxlint",
+                "--config",
+                ".github/oxlintrc.json",
                 "--deny-warnings",
                 *scripts,
             ],

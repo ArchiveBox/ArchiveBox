@@ -23,7 +23,7 @@ venv/
 .venv/
 .docker-venv/
 node_modules/
-typings/
+/typings/
 
 # Ignore dev lockfiles (should always be built fresh)
 pdm.dev.lock
