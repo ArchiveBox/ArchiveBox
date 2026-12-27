@@ -1,0 +1,55 @@
+.github/workflows/deploy-publicsite.yml
+  s_557010352b5004::t_d34dfe94f58b2e 61
+.github/workflows/diagnose-canva.yml
+  s_557010352b5004::t_f707db096f256c 32
+.github/workflows/diagnose-protected-canva.yml
+  s_557010352b5004::t_1926d6f80213da 45
+.github/workflows/docs-build.yml
+  s_557010352b5004::t_ff464b2b077eab 31
+.github/workflows/docs-links.yml
+  s_557010352b5004::t_d58776f85458f2 25
+.github/workflows/docs.yml
+  s_557010352b5004::t_a66ec857dee0e2 67,144
+.github/workflows/lint.yml
+  s_557010352b5004::t_e94235d0eda9bb 39
+.github/workflows/pip.yml
+  s_557010352b5004::t_d3e18ed31b5ece 18
+.github/workflows/provider-replay.yml
+  s_557010352b5004::t_992ee61949ce09 97,259
+.github/workflows/release.yml
+  s_557010352b5004::t_16f19b58685e73 167,360
+.github/workflows/screenshots.yml
+  s_557010352b5004::t_317eca087387f1 152,362
+.github/workflows/test.yml
+  s_557010352b5004::t_71e86fabac1aaa 75
+etc/package.json
+  s_99b6746b6c0d5b::t_c91cfae56ae4c6 9
+pyproject.toml
+  s_99b6746b6c0d5b::t_101afb0b1f76a1 157
+uv.lock
+  s_99b6746b6c0d5b::t_d136429a2f5e2f 8-9,11-12,14-15,387,411,592,599,601,606,613,615,664-665,691-692,1133,1139,1141,2917,2919,2921
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "ff697ed081af2d4fc141f28fbefbd6c71ce858f9",
+  "prompts": {},
+  "sessions": {
+    "s_557010352b5004": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a272de-befb-7641-b94a-9064172da766",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    },
+    "s_99b6746b6c0d5b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a733-6650-7ac0-8504-4d09f6b9a2c9",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
