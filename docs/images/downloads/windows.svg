@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="95" height="40" viewBox="0 0 95 40">
+<title>Windows</title>
+<rect x=".5" y=".5" width="94" height="39" rx="8" fill="#f5f7fa" stroke="#dce2e9"/>
+<g transform="translate(9.125 11) scale(0.0351562)"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc. --><path fill="#0876cd" d="M0 93.7l183.6-25.3 0 177.4-183.6 0 0-152.1zM0 418.3l183.6 25.3 0-175.2-183.6 0 0 149.9zm203.8 28l244.2 33.7 0-211.6-244.2 0 0 177.9zm0-380.6l0 180.1 244.2 0 0-213.8-244.2 33.7z"/></g>
+<text x="29" y="20.5" dominant-baseline="central" font-family="system-ui, sans-serif" font-size="12.5" font-weight="600" fill="#1e293b">Windows</text>
+</svg>

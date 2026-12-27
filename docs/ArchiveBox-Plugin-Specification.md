@@ -1,44 +1,49 @@
 # ArchiveBox Plugin Specification
 
-ArchiveBox and `abx-dl` share the [Plugin Contract](https://github.com/ArchiveBox/abx-plugins#plugin-contract). Each plugin is a directory under [`abx_plugins/plugins/`](https://github.com/ArchiveBox/abx-plugins/tree/main/abx_plugins/plugins). Its directory name identifies the plugin in commands, dependencies and saved paths.
+ArchiveBox uses plugins to capture web pages, extract information from saved files and display the results. Several plugins can work on the same URL. One might save the page as HTML, another extract links from that HTML, and a third display the links as a graph.
+
+A **Crawl** is an archiving job with one or more URLs. Each capture of a URL is a **Snapshot**. A **hook** is an executable script that ArchiveBox runs at a particular point in the Crawl.
+
+- `on_CrawlSetup__…` runs during setup. Use it for work shared by the whole Crawl, such as starting a browser.
+- `on_Snapshot__…` runs for each matching Snapshot. Use it to save a file, extract metadata or discover more URLs.
+
+ArchiveBox and [`abx-dl`](https://github.com/ArchiveBox/abx-dl), the standalone downloader, use the same [hook names, arguments and output format](https://github.com/ArchiveBox/abx-plugins#plugin-contract).
 
 ## 🧩 Plugin files
 
-[Chrome](https://github.com/ArchiveBox/abx-plugins/tree/main/abx_plugins/plugins/chrome) has hooks for both events, an application module and custom settings. These are the files to look at first.
+Each plugin lives in its own directory. To add a capture hook to one collection, put an executable script in `custom_plugins/<name>/` inside the ArchiveBox data directory. Built-in plugins live in [`abx_plugins/plugins/`](https://github.com/ArchiveBox/abx-plugins/tree/main/abx_plugins/plugins). The directory name is the plugin ID.
+
+ArchiveBox discovers hooks by filename and checks that the script is executable. A single hook is enough. Add `config.json` to declare settings, dependencies and output formats. Add templates to control how ArchiveBox displays the results.
+
+For example, the [Title plugin](https://github.com/ArchiveBox/abx-plugins/tree/main/abx_plugins/plugins/title) reads a page’s title and saves it with the Snapshot. The hook and its templates share one directory.
 
 ```text
-abx_plugins/plugins/chrome/
+title/
 ├── config.json
-├── app.py
-├── services.py
-├── on_CrawlSetup__89_chrome_kill_zombies.js
-├── on_CrawlSetup__90_chrome_launch.daemon.bg.js
-├── on_CrawlSetup__91_chrome_wait.js
-├── on_Snapshot__00_chrome_launch.daemon.bg.js
-├── on_Snapshot__01_chrome_tab.daemon.bg.js
-├── on_Snapshot__30_chrome_navigate.js
-├── templates/
-│   ├── icon.html
-│   ├── card.html
-│   ├── full.html
-│   └── config/
-│       ├── CHROME_RESOLUTION.html
-│       └── CHROME_WAIT_FOR.html
-├── screenshot.json
-└── tests/
+├── on_Snapshot__54_title.js
+└── templates/
+    ├── icon.html
+    ├── card.html
+    └── full.html
 ```
 
-ArchiveBox discovers files by their location in the plugin directory. A plugin can supply just the files it uses. A viewer such as Vidgrid needs no capture hook. A standalone hook needs no Django module.
-
-Place a gallery recipe in `screenshot.json` beside `config.json`. The gallery reads the recipe directly. Use `url` for a capture, `app_page` for a collection view or `view` with `config: true` for a settings panel. Each visible plugin in the published catalog includes a recipe.
-
-Open a plugin in the [catalog](https://archivebox.io/plugins/) and click **config.json** to read its manifest. The [Title](https://archivebox.io/plugins/title/) hook saves `title.txt` and supplies the Snapshot title. [SocialList](https://github.com/ArchiveBox/abx-plugins/tree/main/abx_plugins/plugins/sociallist) uses templates and Python modules to display posts and replies from existing Snapshots.
+1. [`config.json`](https://github.com/ArchiveBox/abx-plugins/blob/main/abx_plugins/plugins/title/config.json) declares `"required_plugins": ["chrome"]`. The Chrome plugin opens the URL in a browser so Title can read the page after JavaScript runs.
+2. [`on_Snapshot__54_title.js`](https://github.com/ArchiveBox/abx-plugins/blob/main/abx_plugins/plugins/title/on_Snapshot__54_title.js) runs after the browser loads the page. `54` sets the hook’s order among the Snapshot hooks.
+3. The hook writes `title/title.txt` inside the Snapshot directory and prints an `ArchiveResult`, a JSON record with the hook’s status and output. `snapshot_title_source` tells ArchiveBox to use the returned text as a source for the Snapshot title.
 
 ![Title’s Chrome dependency, Snapshot hook, templates and output declarations](screenshots/reference/plugin-manifest.png)
 
+A plugin that displays existing Snapshots can provide just the relevant [viewer](#viewers) and templates. For example, [Discussions](https://github.com/ArchiveBox/abx-plugins/tree/main/abx_plugins/plugins/discussions) groups saved posts and replies into threads.
+
+The [plugin catalog](https://archivebox.io/plugins/) uses `screenshot.json` beside `config.json` to generate screenshots. For a published plugin, specify `url` for a capture, `app_page` for a collection view or `view` with `config: true` for a settings panel.
+
 ## ⚙️ Settings and dependencies
 
-The catalog supplies a Draft 7 object schema with `additionalProperties: false`. The `properties`, `required_plugins`, `required_binaries` and `output_mimetypes` fields are optional. Omit fields with no entries. A plugin with no settings of its own can still read settings inherited from Base and its dependencies. Each entry in `properties` defines a setting. For example, [yt-dlp](https://github.com/ArchiveBox/abx-plugins/blob/main/abx_plugins/plugins/ytdlp/config.json) declares its download timeout in seconds.
+`config.json` is the plugin’s manifest. Set `name` to the directory name. `title` and `description` identify the plugin in the catalog.
+
+The catalog supplies a JSON Schema Draft 7 object with `additionalProperties: false`. Declare settings in `properties`. Each key is a setting name. ArchiveBox passes the resolved values to hooks as environment variables. Omit empty sections.
+
+For example, [yt-dlp](https://github.com/ArchiveBox/abx-plugins/blob/main/abx_plugins/plugins/ytdlp/config.json) downloads audio and video. Its `properties` include a separate timeout so a large video can take longer than other parts of the same capture.
 
 ```json
 {
@@ -57,13 +62,13 @@ The catalog supplies a Draft 7 object schema with `additionalProperties: false`.
 - `x-fallback` uses an explicitly set [`TIMEOUT`](https://archivebox.io/docs/dev/Configuration.html#timeout) when both names are unset. With all three unset, the timeout is 120 seconds.
 - `enum`, `pattern`, `minimum` and `maximum` constrain values. [Chrome](https://github.com/ArchiveBox/abx-plugins/blob/main/abx_plugins/plugins/chrome/config.json) accepts `crawl` or `snapshot` for `CHROME_ISOLATION`. The default, `crawl`, shares one browser across the Crawl. With `snapshot`, each Snapshot gets its own browser.
 
-| Manifest field | Example |
+| Manifest field | Purpose |
 | --- | --- |
-| `required_plugins` | Title requires `chrome` to read the rendered page. |
-| `required_binaries` | yt-dlp declares `{YTDLP_BINARY}`, `{NODE_BINARY}` and `{FFMPEG_BINARY}`. Each placeholder resolves to a setting. |
-| `binproviders`, `overrides` | yt-dlp uses `env,uv`. The `uv` override specifies which package to install. |
+| `required_plugins` | Other plugins needed for this plugin to run. Title requires `chrome` to read the rendered page. |
+| `required_binaries` | External programs required by the plugin. yt-dlp declares `{YTDLP_BINARY}`, `{NODE_BINARY}` and `{FFMPEG_BINARY}`. Each placeholder resolves to a setting. |
+| `binproviders`, `overrides` | Where to look for a program and how to install it. `env,uv` checks the current environment before trying `uv`. |
 | `min_version`, `max_version` | Inclusive bounds for an installed program. Equal bounds require an exact version. |
-| `x-python-dependencies` | Sonic declares the `sonic-client` Python package separately from the Sonic server binary. |
+| `x-python-dependencies` | Python packages imported by the plugin. The Sonic search plugin uses `sonic-client` to talk to the Sonic server. |
 
 ### Installing dependencies with abxpkg
 
@@ -82,7 +87,7 @@ yt-dlp
 
 ### Match a hook to a URL
 
-[Bluesky](https://github.com/ArchiveBox/abx-plugins/blob/main/abx_plugins/plugins/bluesky/config.json) restricts capture to URLs on its own domain.
+Use `urls` in `config.json` when a plugin understands a particular site or URL pattern. For example, the [Bluesky plugin](https://github.com/ArchiveBox/abx-plugins/blob/main/abx_plugins/plugins/bluesky/config.json) saves posts and replies from `bsky.app`.
 
 ```json
 {"urls": ["https://*.bsky.app/*"]}
@@ -92,7 +97,9 @@ The wildcard `*.` includes the domain itself and subdomains. The runner consider
 
 ## 🪝 Hook lifecycle
 
-Hook filenames follow `on_<event>__<order>_<name>` followed by the script extension. The [runner](https://github.com/ArchiveBox/abx-dl/blob/main/abx_dl/models.py) sorts each event’s hooks by number, then by name. An omitted number sorts as `0`. Mark the script executable and set the interpreter in its first line. JavaScript and Python hooks share the same arguments, environment and stdout format.
+Hook filenames follow `on_<event>__<order>_<name>` followed by the script extension. The [runner](https://github.com/ArchiveBox/abx-dl/blob/main/abx_dl/models.py) runs hooks whose dependencies are ready, in order by number and then by name. An omitted number sorts as `0`. Mark the script executable and set the interpreter in its first line. JavaScript and Python hooks share the same arguments, environment and stdout format.
+
+Hooks from different plugins can work on the same Snapshot. For example, a Crawl with browser capture, media downloads and full-text indexing enabled can run the following hooks in sequence.
 
 1. [`on_CrawlSetup__90_chrome_launch.daemon.bg.js`](https://github.com/ArchiveBox/abx-plugins/blob/main/abx_plugins/plugins/chrome/on_CrawlSetup__90_chrome_launch.daemon.bg.js) starts the browser shared by the Crawl.
 2. [`on_Snapshot__30_chrome_navigate.js`](https://github.com/ArchiveBox/abx-plugins/blob/main/abx_plugins/plugins/chrome/on_Snapshot__30_chrome_navigate.js) opens the URL and writes `chrome/navigation.json`.
@@ -100,6 +107,8 @@ Hook filenames follow `on_<event>__<order>_<name>` followed by the script extens
 4. [`on_Snapshot__99_index_sonic.py`](https://github.com/ArchiveBox/abx-plugins/blob/main/abx_plugins/plugins/search_backend_sonic/on_Snapshot__99_index_sonic.py) indexes saved text and metadata by Snapshot ID.
 
 ### Foreground and background hooks
+
+A foreground hook finishes before the next hook starts. A background hook (`.bg.`) lets later hooks run while it continues working. Use a background hook for a long-running service or a download that can overlap with other work.
 
 ```text
 Crawl setup
@@ -117,7 +126,7 @@ Crawl setup
     └── Crawl cleanup → stop Chrome
 ```
 
-A foreground hook releases the next hook when it exits. A background hook flushes a JSON line to stdout when its dependents can start. Send diagnostics to stderr. For example, Chrome signals readiness after starting its browser session.
+To signal readiness, print the following JSON record on its own line and flush stdout. For example, the browser must be ready to accept connections before another hook can use it. Send diagnostics to stderr.
 
 ```json
 {"type":"Process","status":"ready"}
@@ -127,7 +136,7 @@ A foreground hook releases the next hook when it exits. A background hook flushe
 
 ### Hook dependencies
 
-The ID of `chrome/on_Snapshot__30_chrome_navigate.js` is `chrome/Snapshot/navigate`. The action is the description without the optional leading plugin name and underscore. A hook named only for its plugin uses that name as its action. Number, extension and background flags control execution independently of this ID.
+Use `after` when a hook needs a service started by another hook. Use `inputs` when it needs the files another hook writes. A hook ID has the form `<plugin>/<event>/<action>`. For example, the ID of `chrome/on_Snapshot__30_chrome_navigate.js` is `chrome/Snapshot/navigate`. The action is the description without the optional leading plugin name and underscore. A hook named only for its plugin uses that name as its action. Number, extension and background flags control execution independently of this ID.
 
 ```json
 {
@@ -230,7 +239,7 @@ The [hook JSONL interface](https://github.com/ArchiveBox/abx-plugins#hook-jsonl-
 
 ## 🖼️ Previewers, cards, the file browser and viewers
 
-Each component has a scope. Supply any combination of them. A capture hook can write files and emit records without any UI. A plugin can provide a previewer or a viewer without capturing anything.
+Choose the component based on what it needs to display. A video player needs one file. A playlist may need several files from one capture. A video library combines results from many Snapshots.
 
 | Component | Scope | Responsibility |
 | --- | --- | --- |
@@ -344,6 +353,8 @@ The view name can differ from the plugin name. [Graph](https://archivebox.io/plu
 
 ## 🛠️ Django apps, URLs and models
 
+ArchiveBox uses Django to serve web pages, handle requests and store records. A plugin can register its own URLs, add pages to the admin or install database tables. The following examples show how the Network Graph adds a page, Storage runs a worker, and 2Captcha installs default Rules.
+
 ```text
 abx_plugins/plugins/
 ├── networkgraph/
@@ -406,9 +417,11 @@ Give each installed app a unique `label`. For an app rooted in `app/`, define Dj
 
 ## 🔎 Commands and search providers
 
+A command is an executable that ArchiveBox can call by name. A search plugin can use commands to look up matching Snapshots and maintain a search index.
+
 [Word2Vec](https://github.com/ArchiveBox/abx-plugins/blob/main/abx_plugins/plugins/search_backend_word2vec/config.json) registers `similar:` in `search_operators` with an `icon` and `description`. Its `search_scope` command handles queries such as `similar:"radio astronomy"`.
 
-Put executable commands in `commands/`. The filename stem is the command name, so `commands/import.py` provides `import`. For aliases with fixed arguments, `commands` in `config.json` maps each name to a plugin-relative executable and its arguments. [Sonic](https://github.com/ArchiveBox/abx-plugins/blob/main/abx_plugins/plugins/search_backend_sonic/config.json) registers three commands.
+Put executable commands in `commands/`. The filename stem is the command name, so `commands/import.py` provides `import`. For aliases with fixed arguments, `commands` in `config.json` maps each name to a plugin-relative executable and its arguments. The [Sonic search plugin](https://github.com/ArchiveBox/abx-plugins/blob/main/abx_plugins/plugins/search_backend_sonic/config.json) registers three commands.
 
 ```json
 {

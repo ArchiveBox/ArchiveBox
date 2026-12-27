@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="56" height="40" viewBox="0 0 56 40">
+<title>iOS</title>
+<rect x=".5" y=".5" width="55" height="39" rx="8" fill="#f5f7fa" stroke="#dce2e9"/>
+<g transform="translate(10.25 11) scale(0.0351562)"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc. --><path fill="#344458" d="M16 64C16 28.7 44.7 0 80 0L304 0c35.3 0 64 28.7 64 64l0 384c0 35.3-28.7 64-64 64L80 512c-35.3 0-64-28.7-64-64L16 64zm64 0l0 304 224 0 0-304-224 0zM192 472c17.7 0 32-14.3 32-32s-14.3-32-32-32-32 14.3-32 32 14.3 32 32 32z"/></g>
+<text x="29" y="20.5" dominant-baseline="central" font-family="system-ui, sans-serif" font-size="12.5" font-weight="600" fill="#1e293b">iOS</text>
+</svg>

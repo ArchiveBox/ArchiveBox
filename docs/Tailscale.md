@@ -6,16 +6,9 @@ A collection hosted on one device can be used from all your other devices. You c
 
 A local network address like `192.168.1.42` usually only works on the network where you got it. [Tailscale](https://tailscale.com/docs/how-to/quickstart) gives the same machine a private address that works across networks, including over cellular data. Connections are encrypted and you can leave your router’s public ports closed.
 
-Install Tailscale on the device running ArchiveBox and the devices you want to connect from. Sign in with the same account on your own devices to join the same private network (your **tailnet**). The browser extension uses the computer’s VPN connection.
+Install Tailscale on the device running ArchiveBox and the devices you want to connect from. Sign in with the same account on your own devices to join the same private network (your **tailnet**).
 
-| Device | ArchiveBox | Install Tailscale |
-| --- | --- | --- |
-| Mac | [ArchiveBox for Mac and ArchiveBox Server](https://archivebox.io/apps/iOS/) | [macOS](https://tailscale.com/docs/install/mac) |
-| Windows PC | [ArchiveBox for Windows](https://archivebox.io/apps/Windows/) | [Windows](https://tailscale.com/docs/install/windows) |
-| Linux | [ArchiveBox Desktop](https://archivebox.io/apps/Electron/) · [Docker](https://archivebox.io/docs/dev/Docker.html) | [Linux](https://tailscale.com/docs/install/linux) |
-| iPhone or iPad | [ArchiveBox for iOS](https://archivebox.io/apps/iOS/) | [iOS and iPadOS](https://tailscale.com/docs/install/ios) |
-| Android | [ArchiveBox for Android](https://archivebox.io/apps/Android/) | [Android](https://tailscale.com/docs/install/android) |
-| Browser | [ArchiveBox browser extension](https://archivebox.io/apps/Extension/) | [Choose your computer’s operating system](https://tailscale.com/download) |
+[![Download Tailscale](images/downloads/tailscale.svg)](https://tailscale.com/download) [![Tailscale for macOS](images/downloads/mac.svg)](https://tailscale.com/download/mac) [![Tailscale for Windows](images/downloads/windows.svg)](https://tailscale.com/download/windows) [![Tailscale for Linux](images/downloads/linux.svg)](https://tailscale.com/download/linux) [![Tailscale for iPhone and iPad](images/downloads/ios.svg)](https://tailscale.com/download/ios) [![Tailscale for Android](images/downloads/android.svg)](https://tailscale.com/download/android)
 
 | [Devices on macOS](https://tailscale.com/blog/windowed-macos-ui-beta) | [Tailscale on Windows](https://tailscale.com/docs/install/windows) |
 | --- | --- |
@@ -33,15 +26,17 @@ Use the host’s Tailscale address as the **ArchiveBox Server URL**. For example
 
 If the server doesn’t appear automatically, try its Tailscale IP or [MagicDNS name](https://tailscale.com/docs/features/magicdns) from [Machines](https://login.tailscale.com/admin/machines). Keep the port number, e.g. `http://archivebox:5797`.
 
-Try that URL in a browser on the second device. Once the ArchiveBox index or login page loads, the same URL works in the apps and browser extension.
+Try that URL in a browser on the second device. Once the ArchiveBox index or login page loads, use the same URL in the ArchiveBox app, including [ArchiveBox for Windows](https://archivebox.io/apps/Windows/#get-started).
 
-| ArchiveBox for Mac | ArchiveBox for Android |
+| [ArchiveBox for Mac](https://archivebox.io/apps/iOS/#get-started) | [ArchiveBox for Android](https://archivebox.io/apps/Android/#get-started) |
 | --- | --- |
 | ![ArchiveBox server discovery on macOS](https://archivebox.io/apps/iOS/screenshots/images/macos/discovery.png) | ![ArchiveBox server discovery on Android](https://archivebox.io/apps/Android/screenshots/discovery.png) |
 
+The [browser extension](https://archivebox.io/apps/Extension/) uses the computer’s Tailscale connection.
+
 ![Browser extension connected to ArchiveBox at 100.64.0.1 with the server and API key verified](screenshots/tailscale/extension.png)
 
-| iPhone | ArchiveBox Desktop |
+| [iPhone and iPad](https://archivebox.io/apps/iOS/#get-started) | [ArchiveBox Desktop](https://archivebox.io/apps/Electron/#get-started) |
 | --- | --- |
 | ![Localhost and a second ArchiveBox server on iPhone](screenshots/tailscale/iphone-servers.png) | ![Saved servers in ArchiveBox Desktop](screenshots/tailscale/electron-servers.png) |
 
@@ -57,7 +52,7 @@ Send them the invite and the server URL. For a shared machine, use the full [Mag
 
 [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve) gives ArchiveBox a private HTTPS URL (e.g. `https://archivebox.tail1234.ts.net`). Tailscale manages the certificate and forwards requests to `127.0.0.1:5797` on the Docker host.
 
-With ArchiveBox running on its default port, run these commands on the Docker host.
+With [ArchiveBox in Docker](https://archivebox.io/guide/docker/) running on its default port, run these commands on the Docker host.
 
 ```bash
 sudo tailscale serve --bg http://127.0.0.1:5797
