@@ -7,7 +7,7 @@ function initializeOutputStacks() {
     for (const card of cards) {
         (groups.find(group => group.id === card.dataset.outputGroup) || groups.find(group => group.id === 'other')).cards.push(card);
     }
-    const name = card => card.dataset.pluginName || 'Files';
+    const name = card => card.dataset.displayName || 'Files';
     const formatStackSize = bytes => {
         if (!bytes || bytes <= 0) return '';
         const units = ['B', 'KB', 'MB', 'GB', 'TB'];

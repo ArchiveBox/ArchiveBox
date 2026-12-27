@@ -343,7 +343,7 @@ def plugins_list_view(request: HttpRequest, **kwargs) -> TableContext:
     plugins = get_filesystem_plugins()
 
     for plugin_id, plugin in plugins.items():
-        rows["Name"].append(ItemLink(plugin["name"], key=plugin_id))
+        rows["Name"].append(ItemLink((plugin.get("config") or {}).get("title") or plugin["name"], key=plugin_id))
         rows["Source"].append(plugin["source"])
         rows["Path"].append(format_html("<code>{}</code>", plugin["path"]))
         rows["Hooks"].append(", ".join(plugin["hooks"]) or "(none)")
@@ -435,7 +435,7 @@ def plugin_detail_view(request: HttpRequest, key: str, **kwargs) -> ItemContext:
 
     return ItemContext(
         slug=key,
-        title=plugin_name,
+        title=config.get("title") or plugin_name,
         data=[
             summary_section,
             hooks_section,

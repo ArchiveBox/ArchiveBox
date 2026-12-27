@@ -295,7 +295,7 @@ def test_dynamic_resource_alias_renders_in_full_replay(snapshot, live_server, br
             full.get_by_text("Captured chapter loaded from the archive", exact=True).wait_for()
             # Cards intentionally disable scripts; the saved static preview
             # remains readable without granting scripts access to the UI.
-            card = page.locator('iframe[title="wget card"]').first.content_frame.frame_locator("iframe")
+            card = page.locator('iframe[title="Wget card"]').first.content_frame.frame_locator("iframe")
             card.get_by_text("Saved article preview", exact=True).wait_for()
             assert card.locator("#content").inner_text() == "Saved article preview"
             # Avoid querying unrelated preview frames that haven't navigated yet.

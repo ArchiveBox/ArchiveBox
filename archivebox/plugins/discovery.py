@@ -46,7 +46,7 @@ def iter_plugin_dirs() -> list[Path]:
 def _validate_presentation_metadata(name: str, manifest: dict[str, Any]) -> None:
     # Validate the declarations once, before requests select different subsets.
     # Otherwise one invalid plugin can silently disappear from cards but fail exports.
-    string_fields = {"snapshot_output_group", "snapshot_display_name", "snapshot_live_preview_route"}
+    string_fields = {"snapshot_output_group", "snapshot_live_preview_route"}
     for key, value in manifest.items():
         if key in string_fields:
             if not isinstance(value, str):

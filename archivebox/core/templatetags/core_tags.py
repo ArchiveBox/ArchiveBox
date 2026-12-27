@@ -36,6 +36,7 @@ from archivebox.core.routes_util import (
     get_web_base_url,
 )
 from archivebox.core.setup_wizard import get_base_url_mismatch_context, get_setup_wizard_context
+from archivebox.plugins.output_groups import display_plugin_name
 from archivebox.plugins.discovery import (
     add_document_metadata,
     get_plugin_catalog,
@@ -1642,7 +1643,7 @@ def plugin_card(context, result, name=None) -> str:
     if card_url:
         sandbox = "allow-scripts" if context.get("opaque_plugin_card") else "allow-scripts allow-same-origin"
         card_html = (
-            f'<iframe src="{escape(_version_card_url(context, result, card_url))}" title="{escape(plugin)} card" '
+            f'<iframe src="{escape(_version_card_url(context, result, card_url))}" title="{escape(display_plugin_name(plugin))} card" '
             f'loading="lazy" fetchpriority="low" sandbox="{sandbox}" '
             'style="width:100% !important;height:100% !important;transform:none !important;border:0"></iframe>'
         )
@@ -2323,7 +2324,7 @@ def render_plugin_card_document(context, result, *, plugin=None) -> str:
                     # document in both stack positions, with relative saved-file
                     # URLs resolved against the exported index page.
                     return mark_safe(
-                        f'<iframe srcdoc="{escape(rendered)}" title="{escape(plugin)} card" '
+                        f'<iframe srcdoc="{escape(rendered)}" title="{escape(display_plugin_name(plugin))} card" '
                         'loading="lazy" sandbox="allow-scripts allow-same-origin" '
                         'style="width:100% !important;height:100% !important;max-width:100% !important;'
                         'transform:none !important;border:0"></iframe>',

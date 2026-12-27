@@ -2269,7 +2269,7 @@ def test_exported_hash_card_and_full_view_share_saved_data(real_hash_projection,
             # Follow the real index link. A text fallback would conceal a
             # missing viewer and resolving its URL from the wrong directory.
             page.goto((destination / "index.html").as_uri())
-            tile = page.locator('.snapshot-preview-cell iframe[title="hashes card"]')
+            tile = page.locator('.snapshot-preview-cell iframe[title="Hashes card"]')
             index_card = tile.get_attribute("src")
             expect(tile.content_frame.locator("iframe").content_frame.locator(".tree code").first).to_have_attribute("title", root_hash)
             page.locator(".snapshot-preview-cell a").click()

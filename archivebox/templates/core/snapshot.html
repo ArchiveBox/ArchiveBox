@@ -1204,7 +1204,7 @@
                isolated snap-* origin; on one-domain no-JS mode both URLs use
                the base host and raw replay scripts are blocked by CSP. Never
                move admin session/CSRF cookies to a snap-* domain.{% endcomment %}
-            <iframe id="main-frame" title="Archived content: {{ best_result.name|plugin_name }}"
+            <iframe id="main-frame" title="Archived content: {{ best_result.display_name }}"
                     allow="fullscreen"
                     sandbox="allow-same-origin allow-top-navigation-by-user-activation allow-scripts allow-forms allow-downloads allow-popups allow-popups-to-escape-sandbox"
                     class="full-page-iframe"
@@ -1449,7 +1449,7 @@
                     else link.removeAttribute('aria-current');
                 });
                 const frame = document.getElementById('main-frame');
-                if (frame) frame.title = 'Archived content: ' + (card?.dataset.pluginName || 'Saved output');
+                if (frame) frame.title = 'Archived content: ' + (card?.dataset.displayName || 'Saved output');
             }
             document.addEventListener('snapshot-preview-selected', event => updatePreviewAccessibility(event.detail.card));
 
@@ -1740,7 +1740,7 @@
                 replayPreloadCard = null
                 document.querySelectorAll('.selected-card').forEach(selected => selected.classList.remove('selected-card'))
                 card.classList.add('selected-card')
-                candidate.title = 'Archived content: ' + (card.dataset.pluginName || 'Saved output')
+                candidate.title = 'Archived content: ' + (card.dataset.displayName || 'Saved output')
                 document.dispatchEvent(new CustomEvent('snapshot-preview-selected', {detail: {card, revealStack: false}}))
             })
             window.addEventListener('pagehide', cancelReplayPreload)

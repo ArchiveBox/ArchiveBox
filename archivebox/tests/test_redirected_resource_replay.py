@@ -70,7 +70,7 @@ def test_redirected_image_replays_in_article_card_and_full_view(snapshot, live_s
         assert urlsplit(image_url).hostname.endswith(".archivebox.localhost")
         # Cards load the same saved article in their own frame. Redirect lookup
         # must work there too, without fetching the original site or changing bytes.
-        card = page.locator('iframe[title="defuddle card"]').first.content_frame
+        card = page.locator('iframe[title="Defuddle card"]').first.content_frame
         card_image = card.frame_locator("iframe").frame_locator("iframe").locator('img[alt="Baidu Inc."]')
         card_image.wait_for()
         assert card_image.evaluate("async img => {await img.decode(); return img.naturalWidth > 0;}")

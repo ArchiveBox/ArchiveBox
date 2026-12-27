@@ -252,7 +252,7 @@ def test_binary_detail_view_marks_unrecorded_binary(admin_request):
 def test_plugin_detail_view_renders_shipped_plugin_config_in_dedicated_sections(admin_request, machine):
     context = unwrap(plugin_views.plugin_detail_view)(admin_request("/admin/environment/plugins/builtin.wget/"), key="builtin.wget")
 
-    assert context["title"] == "wget"
+    assert context["title"] == "Wget"
     assert len(context["data"]) == 5
 
     summary_section, hooks_section, metadata_section, config_section, properties_section = context["data"]

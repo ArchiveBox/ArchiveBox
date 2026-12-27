@@ -142,7 +142,7 @@ def test_static_exports_use_filesystem_paths_not_live_django_routes(snapshot):
     # The portable index loads the screenshot through its saved plugin card.
     from lxml.html import fromstring
 
-    [card_url] = fromstring(html).xpath('//iframe[@title="screenshot card"]/@src')
+    [card_url] = fromstring(html).xpath('//iframe[@title="Screenshot card"]/@src')
     assert card_url.startswith(f"./{static_path}/_archivebox/") and card_url.endswith("-card.html")
     card = CONSTANTS.DATA_DIR / card_url
     [image] = fromstring(card.read_text()).xpath("//img/@src")

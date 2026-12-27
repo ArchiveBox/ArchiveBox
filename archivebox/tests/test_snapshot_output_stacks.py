@@ -14,6 +14,7 @@ from django.template import Context
 from django.test import RequestFactory
 
 from archivebox.core.models import ArchiveResult
+from archivebox.plugins.discovery import get_plugin_catalog
 from archivebox.core.context_processors import get_static_cache_key
 from archivebox.core.views import SnapshotView
 from archivebox.config.common import ServerConfig
@@ -350,6 +351,19 @@ def test_snapshot_groups_prefer_requested_plugins_and_keep_unclassified_outputs(
         return [output["name"] for output in outputs if output["output_group"] == group]
 
     assert names("html") == ["archivewebpage", "singlefile", "chrome_mhtml", "wget", "dom", "responses_html"]
+
+    catalog = get_plugin_catalog()
+    assert [output["display_name"] for output in outputs if output["output_group"] == "html"] == [
+        "ArchiveWeb.page",
+        "SingleFile",
+        "Chrome MHTML",
+        "Wget",
+        "Chrome DOM",
+        "Responses HTML",
+    ]
+    for output in outputs:
+        if output["name"] in catalog:
+            assert output["display_name"] == catalog[output["name"]].config.title
     assert names("images") == ["screenshot", "pdf", "liteparse"]
     assert names("article_text") == ["readability", "defuddle", "mercury", "trafilatura", "htmltotext", "opendataloader"]
     assert "liteparse" not in names("embedded_media")
@@ -516,10 +530,8 @@ def test_detail_folder_links_reuse_selected_output_path(snapshot, filename, root
 def test_stacks_render_live_and_static_without_losing_output_actions(snapshot, admin_user):
     from lxml.html import fromstring
 
-    from archivebox.plugins.discovery import get_plugin_catalog
-
     save_output(snapshot, "liteparse")
-    liteparse = get_plugin_catalog()["liteparse"].manifest.get("snapshot_display_name") or "liteparse"
+    liteparse = get_plugin_catalog()["liteparse"].config.title
     result = save_output(snapshot, "defuddle")
     request = RequestFactory().get(f"/{snapshot.url_path}/index.html", HTTP_HOST=ADMIN_TEST_HOST)
     request.user = admin_user
@@ -546,7 +558,11 @@ def test_stacks_render_live_and_static_without_losing_output_actions(snapshot, a
     for html in (live_html, exported):
         assert 'data-plugin-name="liteparse"' in html
         (label,) = fromstring(html).xpath('//*[@data-plugin-name="liteparse"]//h4/span[@class="card-title-label"]')
-        assert label.xpath('./span[@class="card-title-text"]/text()') == [liteparse]
+        assert label.xpath('./span[@class="card-title-text"]/text()') == [liteparse] == ["Liteparse OCR"]
+        for card in fromstring(html).xpath("//*[@data-plugin-name]"):
+            title = get_plugin_catalog()[card.get("data-plugin-name")].config.title
+            assert card.get("data-display-name") == title
+            assert card.xpath('.//span[@class="card-title-text"]/text()') == [title]
         assert label.xpath('./span[@class="card-title-icon"]/img[starts-with(@src, "data:image/svg+xml;base64,")]')
         assert not label.xpath(".//svg")
     assert 'title="Delete this output"' not in exported
@@ -652,11 +668,11 @@ def test_responses_html_thumbnail_is_passive_until_selected(snapshot, live_serve
         shell = f"http://web.archivebox.localhost:{port}{snapshot.get_absolute_url()}/index.html#responses/content.html"
         page.goto(shell)
         main = page.frame_locator("#main-frame")
-        card = page.locator('.output-stack-html iframe[title="responses_html card"]')
+        card = page.locator('.output-stack-html iframe[title="Responses HTML card"]')
         expect(card.content_frame.frame_locator("iframe").locator("h1")).to_have_text("Reading a tide table")
         expect(main.locator("pre.archivebox-text-preview")).to_have_text(captured_page().read_text())
         assert "tide-table-loaded" not in messages
-        page.get_by_role("link", name="Preview responses_html", exact=True).click(timeout=5000)
+        page.get_by_role("link", name="Preview Responses HTML", exact=True).click(timeout=5000)
         expect(page.locator("#main-frame").content_frame.locator("h1")).to_have_text("Reading a tide table")
         assert messages.count("tide-table-loaded") == 1
         # The gallery must retain its own address after a click and reload.
@@ -1188,7 +1204,7 @@ def test_archivewebpage_screenshot_fills_card_on_snapshot_origin(snapshot, live_
         page.goto(f"http://archivebox.localhost:{port}{snapshot.get_absolute_url()}/index.html#screenshot/screenshot.png")
         page.locator(".output-stack-html").click()
         for container in (".stack-cover", ".stack-tray"):
-            frame = page.locator(f'{container} iframe[title="archivewebpage card"]')
+            frame = page.locator(f'{container} iframe[title="ArchiveWeb.page card"]')
             image = frame.content_frame.locator("img.screenshot-thumbnail")
             image.evaluate("img => img.decode()")
             assert image.evaluate("img => getComputedStyle(img).objectFit") == "cover"
@@ -1931,7 +1947,7 @@ def test_refreshed_output_replaces_warm_replay_without_disabling_cache(snapshot,
             assert parse_qs(urlsplit(require(direct)).query)["_abx_rev"] == revision
             # The thumbnail and main viewer render the same saved bytes. Their
             # cache version must agree even when the snapshot row changed later.
-            card = page.locator('.stack-cover iframe[title="singlefile card"]')
+            card = page.locator('.stack-cover iframe[title="SingleFile card"]')
             asset = card.content_frame.locator("iframe")
             assert asset.content_frame.locator("h1").inner_text() == "Reading a tide table"
             card_src = asset.get_attribute("src")
@@ -1993,7 +2009,7 @@ def test_refreshed_card_replaces_warm_nested_output(snapshot, live_server, brows
         try:
             page = browser.new_page()
             page.goto(target, wait_until="domcontentloaded")
-            card = page.locator(f'iframe[title="{plugin} card"]').first
+            card = page.locator(f'iframe[title="{get_plugin_catalog()[plugin].config.title} card"]').first
             nested = card.content_frame.locator("iframe")
             leaf = nested.content_frame
             if plugin in {"readability", "mercury", "defuddle"}:
@@ -2083,7 +2099,7 @@ def test_refreshed_metadata_card_replaces_warm_saved_output(snapshot, live_serve
         try:
             page = browser.new_page()
             page.goto(target, wait_until="domcontentloaded")
-            card = page.locator(f'.stack-cover iframe[title="{plugin} card"]')
+            card = page.locator(f'.stack-cover iframe[title="{get_plugin_catalog()[plugin].config.title} card"]')
             leaf = card.content_frame.frame_locator("iframe")
             expect(leaf.locator("body")).to_contain_text("OriginalCapture")
             original_card = card.get_attribute("src")

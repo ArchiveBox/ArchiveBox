@@ -66,8 +66,11 @@ def plugin_card_is_hidden(plugin: str) -> bool:
 
 def display_plugin_name(plugin: str) -> str:
     item = get_plugin_catalog().get(get_plugin_name(plugin))
-    name = item.manifest.get("snapshot_display_name") if item else None
-    return name or plugin.replace("_", " ").replace("-", " ").title()
+    # Keep the configured spelling (including acronyms and punctuation).
+    # Old snapshots can still have outputs from plugins no longer installed.
+    if item and item.config.title:
+        return item.config.title
+    return plugin.replace("_", " ").replace("-", " ").title()
 
 
 def plugin_output_sizes(results) -> dict[str, int]:
@@ -219,9 +222,7 @@ def order_snapshot_outputs(outputs: list[dict[str, Any]], *, config=None) -> lis
 
     def sort_key(output):
         ordering = output_plugin_order(output["name"], group=output.get("output_group"), rank=output.get("output_order"))
-        # The card title can differ from the stable plugin name used by preview URLs.
-        item = get_plugin_catalog().get(ordering.plugin)
-        output["display_name"] = (item and item.manifest.get("snapshot_display_name")) or ordering.plugin
+        output["display_name"] = display_plugin_name(ordering.plugin)
         output["output_group"] = ordering.group
         return ordering.sort_key(output.get("size"))
 
