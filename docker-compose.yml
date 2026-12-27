@@ -21,7 +21,33 @@ services:
             - ./data:/data                                       # Required: main data directory must be on a fast local SSD
             # - /mnt/archivebox/data/archive:/data/archive       # Optional: store the bulky data/archive content on a separate disk
             - tmp:/tmp/archivebox                                # lets one-off `docker compose run` commands reuse main server's runners
+            # Optional Mesa Vulkan on Debian 13 amd64. Enable the Mesa device below too.
+            # MESA_ROOT can point to an extracted mesa-vulkan-drivers, libllvm19 and libz3-4 tree.
+            # - ${MESA_ROOT:-}/usr/lib/x86_64-linux-gnu/libvulkan_${MESA_DRIVER:-radeon}.so:/usr/lib/x86_64-linux-gnu/libvulkan_${MESA_DRIVER:-radeon}.so:ro
+            # - ${MESA_ROOT:-}/usr/lib/x86_64-linux-gnu/libLLVM.so.19.1:/usr/lib/x86_64-linux-gnu/libLLVM.so.19.1:ro
+            # - ${MESA_ROOT:-}/usr/lib/x86_64-linux-gnu/libz3.so.4:/usr/lib/x86_64-linux-gnu/libz3.so.4:ro
+            # - ${MESA_ROOT:-}/usr/share/vulkan/icd.d/${MESA_DRIVER:-radeon}_icd.json:/etc/vulkan/icd.d/${MESA_DRIVER:-radeon}_icd.json:ro
+            # Optional NVIDIA Vulkan. Enable the NVIDIA environment and device below too.
+            # curl -fsSLO https://raw.githubusercontent.com/ArchiveBox/docker-archivebox/main/nvidia_icd.json
+            # - type: bind
+            #   source: ${NVIDIA_ICD_PATH:-./nvidia_icd.json}
+            #   target: /etc/vulkan/icd.d/archivebox-nvidia.json
+            #   read_only: true
+            #   bind: {create_host_path: false}
+        # Mesa GPU for headless Chrome. Choose the render device and group in .env with stat -c '%n %g' /dev/dri/render*
+        # devices:
+        #     - "${RENDER_DEVICE:-/dev/dri/renderD128}:${RENDER_DEVICE:-/dev/dri/renderD128}:rw"
+        # group_add: ["${RENDER_GID:?Set RENDER_GID to the device group ID}"]
+        # NVIDIA GPU for headless Chrome with NVIDIA Container Toolkit. Set NVIDIA_GPU_ID in .env to select another card.
+        # deploy:
+        #     resources:
+        #         reservations:
+        #             devices:
+        #                 - driver: nvidia
+        #                   device_ids: ["${NVIDIA_GPU_ID:-0}"]
+        #                   capabilities: [gpu]
         environment:
+            # - NVIDIA_DRIVER_CAPABILITIES=graphics,utility,compute
             # - ADMIN_USERNAME=admin                             # optional admin user to create on first run, skips first-time setup admin creation UI
             # - ADMIN_PASSWORD=SomeSecretPassword
             - BASE_URL                                           # canonical URL users will access this server at, can be set up via first-run wizard in the UI as well
