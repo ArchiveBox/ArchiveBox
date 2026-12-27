@@ -1,0 +1,23 @@
+docs/ArchiveBox-Plugin-Specification.md
+  s_5ec7e1aa914d69::t_e541d91700ecdf 7-28,63-94,97,104-138,159-235,253-297,300-301,314
+docs/ArchiveBox-Query-Language.md
+  s_5ec7e1aa914d69::t_bc7cd58c42c3bf 32-45,62,70-100,117-130,136-144
+docs/Ingress-HTTPS-and-DNS.md
+  s_5ec7e1aa914d69::t_5016f1da2ecbae 11-28,39-51,74,78-114,127-135
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "03da7cffec95eca9793c4dd326f71dc5bd4610ca",
+  "prompts": {},
+  "sessions": {
+    "s_5ec7e1aa914d69": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a216fa-9135-7f82-9814-886f24937e1b",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
