@@ -117,7 +117,11 @@ Crawl setup
     └── Crawl cleanup → stop Chrome
 ```
 
-A foreground hook holds up the next hook until it exits. For `.bg.`, write and flush one line to stdout as soon as the next hook can start. Send startup logs to stderr. [yt-dlp](https://github.com/ArchiveBox/abx-plugins/blob/main/abx_plugins/plugins/ytdlp/on_Snapshot__31_ytdlp.finite.bg.py) prints `yt-dlp download started`. Chrome signals readiness when the browser session starts.
+A foreground hook releases the next hook when it exits. A background hook flushes a JSON line to stdout when its dependents can start. Send diagnostics to stderr. For example, Chrome signals readiness after starting its browser session.
+
+```json
+{"type":"Process","status":"ready"}
+```
 
 `.finite.` describes a job that finishes on its own. `.daemon.` describes a service. Both use the same `.bg.` readiness and cleanup rules. If a required `.daemon.bg` process fails after startup, [abx-dl stops the affected Snapshot](https://github.com/ArchiveBox/abx-dl/blob/main/abx_dl/services/snapshot_service.py).
 
@@ -388,7 +392,7 @@ Give each installed app a unique `label`. For an app rooted in `app/`, define Dj
 
 [Word2Vec](https://github.com/ArchiveBox/abx-plugins/blob/main/abx_plugins/plugins/search_backend_word2vec/config.json) registers `similar:` in `search_operators` with an `icon` and `description`. Its `search_scope` command handles queries such as `similar:"radio astronomy"`.
 
-`commands` maps each command name to a plugin-relative executable and arguments. [Sonic](https://github.com/ArchiveBox/abx-plugins/blob/main/abx_plugins/plugins/search_backend_sonic/config.json) registers three commands.
+Put executable commands in `commands/`. The filename stem is the command name, so `commands/import.py` provides `import`. For aliases with fixed arguments, `commands` in `config.json` maps each name to a plugin-relative executable and its arguments. [Sonic](https://github.com/ArchiveBox/abx-plugins/blob/main/abx_plugins/plugins/search_backend_sonic/config.json) registers three commands.
 
 ```json
 {
