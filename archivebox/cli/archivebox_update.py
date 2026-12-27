@@ -487,6 +487,14 @@ def drain_old_archive_dirs(resume_from: str | None = None, batch_size: int = 500
             try:
                 target_path = entry_path.resolve(strict=True)
                 points_into_current_layout = target_path.is_relative_to(CONSTANTS.USERS_DIR.resolve(strict=True))
+            except FileNotFoundError:
+                # A dangling projection is ours only if both the snapshot
+                # identifier and the timestamp name match an indexed capture.
+                target_path = entry_path.resolve(strict=False)
+                points_into_current_layout = False
+                if target_path.is_relative_to(CONSTANTS.USERS_DIR.resolve()):
+                    with suppress(ValueError):
+                        points_into_current_layout = Snapshot.objects.filter(pk=UUID(target_path.name), timestamp=entry.name).exists()
             except OSError:
                 points_into_current_layout = False
 
@@ -593,9 +601,19 @@ def drain_old_archive_dirs(resume_from: str | None = None, batch_size: int = 500
                 else:
                     stats["skipped"] += 1
                     print(f"    [{stats['processed']}] Skipped stale filesystem migration row: {entry_path.name}")
+            elif snapshot.status == Snapshot.StatusChoices.SEALED:
+                # Restoring a timestamp directory can happen after the indexed
+                # row was upgraded. Keep the same copy and verification rules.
+                for name in ("index.json", "index.jsonl"):
+                    metadata = entry_path / name
+                    if metadata.exists() or metadata.is_symlink():
+                        snapshot._validate_migration_metadata_identity(metadata)
+                snapshot.migrate_filesystem_to_current_version(source_dir=entry_path)
+                stats["migrated"] += 1
             else:
                 stats["skipped"] += 1
         except Exception as e:
+            stats["errors"] += 1
             stats["skipped"] += 1
             print(f"    [{stats['processed']}] Skipped (error: {e}): {entry_path.name}")
 
