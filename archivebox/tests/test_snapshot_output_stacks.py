@@ -1643,10 +1643,10 @@ def test_responsive_header_and_expanded_stack_scroll_with_page(
             link = bottom_card.locator('a[target="preview"]').first
             link.click()
             assert "selected-card" in require(bottom_card.get_attribute("class"))
-            selected_path = bottom_card.get_attribute("data-output-path")
+            selected_path = require(bottom_card.get_attribute("data-output-path"))
             # A card only lists its own output folder, even with several readers.
             selected_url = urlsplit(require(page.locator("#main-frame").get_attribute("src")))
-            folder, filename = require(selected_path).rsplit("/", 1)
+            folder, filename = selected_path.rsplit("/", 1)
             selection = parse_qs(selected_url.query)
             assert "card" not in selection
             if folder in get_snapshot_role_names("files"):

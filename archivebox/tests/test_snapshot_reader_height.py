@@ -47,7 +47,7 @@ def test_article_card_is_visible_on_a_single_origin(snapshot, live_server, brows
             # The reader must remain visible without relying on DOM measurement
             # across that boundary or relaxing the sandbox to make it work.
             assert reader.evaluate("e => e.contentDocument === null")
-            assert reader.bounding_box()["height"] >= 100
+            assert require(reader.bounding_box())["height"] >= 100
             assert output.read_bytes() == original
         finally:
             browser.close()

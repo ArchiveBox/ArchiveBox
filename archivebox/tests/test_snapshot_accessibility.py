@@ -96,7 +96,7 @@ def test_snapshot_social_metadata(client, snapshot):
 
 def test_social_metadata_reads_only_needed_artifacts(client, snapshot):
     from abx_plugins.plugins.base import filesystem
-    from abx_plugins.plugins.seo import presentation
+    from abx_plugins.plugins.seo import cards
 
     snapshot.config = {**snapshot.config, "PERMISSIONS": "public"}
     snapshot.save()
@@ -112,14 +112,14 @@ def test_social_metadata_reads_only_needed_artifacts(client, snapshot):
     save_output(snapshot, "screenshot", "screenshot.png", image, "image/png")
     root = Path(snapshot.output_dir)
     reads, root_resolutions, checked_files = [], [], []
-    containment_modules = {presentation.__name__, filesystem.__name__}
+    containment_modules = {cards.__name__, filesystem.__name__}
 
     def observe(frame, event, arg):
         module = frame.f_globals.get("__name__")
         # Title fallback also uses the contained reader. Count only calls made
         # for SEO metadata so that unrelated output reads stay outside this budget.
         caller = frame
-        while caller is not None and caller.f_globals.get("__name__") != presentation.__name__:
+        while caller is not None and caller.f_globals.get("__name__") != cards.__name__:
             caller = caller.f_back
         if caller is None:
             return
@@ -127,7 +127,7 @@ def test_social_metadata_reads_only_needed_artifacts(client, snapshot):
             checked_files.append(frame.f_locals["relative"])
         if event != "call":
             return
-        if module == presentation.__name__ and frame.f_code.co_name == "read":
+        if module == cards.__name__ and frame.f_code.co_name == "read":
             reads.append(frame.f_locals["path"])
         caller = frame.f_back
         if caller is None:

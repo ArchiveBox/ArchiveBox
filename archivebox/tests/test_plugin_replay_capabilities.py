@@ -129,6 +129,7 @@ def test_replay_root_symlink_cannot_escape_snapshot(client, saved_site, tmp_path
 
 @pytest.mark.parametrize("mode", ["safe-onedomain-nojsreplay", "safe-subdomains-fullreplay"])
 def test_file_browser_selection_and_previewer_urls(snapshot, client, mode):
+    from functools import partial
     from urllib.parse import parse_qs, urlsplit
 
     from archivebox.core.routes_util import build_snapshot_detail_url, build_snapshot_files_url
@@ -140,7 +141,9 @@ def test_file_browser_selection_and_previewer_urls(snapshot, client, mode):
     snapshot.save(update_fields=["config"])
     save_output(snapshot, "readability", extra_files=("content.txt",))
     save_output(snapshot, "defuddle")
-    params = dict(
+    files_url = partial(
+        build_snapshot_files_url,
+        str(snapshot.pk),
         browse_mode="split",
         browse_paths=("readability/content.html", "defuddle/"),
         browse_filter="content #1 & 2",
@@ -148,9 +151,9 @@ def test_file_browser_selection_and_previewer_urls(snapshot, client, mode):
         previewer="source",
         previewer_params={"highlight": "0", "lineno": "96"},
     )
-    direct = urlsplit(build_snapshot_files_url(str(snapshot.pk), **params))
+    direct = urlsplit(files_url())
     detail = build_snapshot_detail_url(snapshot) + "?header=collapsed"
-    embedded = urlsplit(build_snapshot_files_url(str(snapshot.pk), detail_url=detail, **params))
+    embedded = urlsplit(files_url(detail_url=detail))
     assert embedded.query == "header=collapsed"
     assert embedded.fragment == "?" + direct.query
     query = parse_qs(direct.query)

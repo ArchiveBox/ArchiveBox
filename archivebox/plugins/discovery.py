@@ -352,6 +352,8 @@ def get_file_previewers(path: str, mimetype: str = "", *, root=None, read_prefix
     def prefix():
         if read_prefix is not None:
             return read_prefix(4096)
+        # Only the file-serving path invokes the prefix reader. Directory listings have neither source.
+        assert root is not None
         from abx_plugins.plugins.base.filesystem import resolve_contained_file
 
         try:

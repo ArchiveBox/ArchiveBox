@@ -1592,7 +1592,7 @@ def _build_snapshot_replay_response(request: HttpRequest, snapshot: Snapshot, pa
     if archive_result and request.GET.get("preview") == "options":
         files = archive_result.output_file_map()
         info = files.get(rel_path) or files.get(rel_path.removeprefix(f"{archive_result.plugin}/")) or {}
-        request.archivebox_file_mimetype = info.get("mimetype")
+        setattr(request, "archivebox_file_mimetype", info.get("mimetype"))
 
     plugin_preview = _plugin_full_preview_response(request, snapshot, rel_path, archive_result) if plugin_preview_requested else None
     # All replay pages identify their source; only the primary representation is a Memento.
