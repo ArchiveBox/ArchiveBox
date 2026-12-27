@@ -4,6 +4,7 @@ from django.test import Client
 
 from archivebox.core.models import Snapshot
 from archivebox.crawls.models import Crawl
+from archivebox.tests import streaming_content
 from archivebox.tests.conftest import ADMIN_TEST_HOST, grant, set_machine_config
 
 pytestmark = pytest.mark.django_db
@@ -785,7 +786,7 @@ def test_shared_snapshot_graph_uses_only_its_replay_grant(member, library, admin
         assert response.status_code == 200
         assert b"pypi.org" not in response.content
     assert b"networkGraph(" in response.content
-    assert b"docs.python.org" in b"".join(replay.get("/parse_dom_outlinks/urls.jsonl").streaming_content)
+    assert b"docs.python.org" in b"".join(streaming_content(replay.get("/parse_dom_outlinks/urls.jsonl")))
     snapshot.shared_with.remove(member)
     for path in (route.path, card, preview):
         assert replay.get(path).status_code == 302
