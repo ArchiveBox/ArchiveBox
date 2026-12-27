@@ -446,6 +446,8 @@ def test_citation_previewer_search_and_permalinks(snapshot, live_server, browser
                 timeout=5000,
             )
         listing = frame.content_frame
+        # The file filter belongs to the listing, hidden in Preview.
+        listing.get_by_role("button", name="Split view", exact=True).click()
         listing.locator("#search").fill("works")
         search.fill("Arbic")
         page.wait_for_function("location.hash.includes('previewer_filter=Arbic') && location.hash.includes('browse_filter=works')")

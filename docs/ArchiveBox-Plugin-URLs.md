@@ -146,8 +146,9 @@ These links target the primary output of each full card. A full card can open th
 
 ## Additional cards
 
-- Graph thumbnail `{files}/_card/networkgraph?_abx_thumbnail=1`
-- Graph detail `/admin/graph/?snapshot={snapshot_id}`
+- Graph thumbnail `{files}/_card/{parse_dom_outlinks_result_id}?card=networkgraph&_abx_thumbnail=1`
+- Graph detail `{files}/parse_dom_outlinks/urls.jsonl?card=networkgraph&preview=1`
+- Responses HTML thumbnail `{files}/_card/{responses_result_id}?card=responses_html&_abx_thumbnail=1`
 - Responses HTML thumbnail destination `{detail}?header=collapsed#responses/content.html?card=responses_html`
 
 ## Custom thumbnail templates (108)
