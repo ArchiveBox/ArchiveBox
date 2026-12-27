@@ -1,126 +1,108 @@
 # ArchiveBox Architecture Diagrams
 
-This page is a map of the current execution and persistence paths. The implementation lives primarily in:
-
-- `archivebox/cli/` for CLI entry points
-- `archivebox/workers/runner.py` for crawl and snapshot execution
-- `archivebox/crawls/models.py` for the `Crawl` model and its atomic queue transitions
-- `archivebox/core/models.py` for `Snapshot`, `ArchiveResult`, and Snapshot queue transitions
-- `archivebox/services/` for bus event projectors
-- `abxpkg` and `abx-plugins` for binary resolution and plugin hooks
+ArchiveBox stores the work queue in the collection database. A `Crawl` groups URLs, a `Snapshot` represents one capture of a URL, and an `ArchiveResult` records the outcome of an individual plugin hook.
 
 ## High-Level Execution Flow
 
+The CLI, web UI, REST API and scheduled crawls all feed the same queue. [`CrawlRunner`](https://github.com/ArchiveBox/ArchiveBox/blob/dev/archivebox/workers/runner.py) creates or selects snapshots and starts them as resources become available. It runs [abx-dl](https://github.com/ArchiveBox/abx-dl) in the same process, sharing an [abxbus](https://github.com/ArchiveBox/abxbus) event bus with [ArchiveBox services](https://github.com/ArchiveBox/ArchiveBox/tree/dev/archivebox/services).
+
 ```mermaid
-flowchart TD
-    ENTRY["CLI, Web UI, REST API, or scheduler"] --> CRAWL["Create or resume a Crawl row"]
-    CRAWL --> RUNNER["run_crawl() / CrawlRunner"]
-    RUNNER --> DISCOVER["Create or select Snapshot rows"]
-    DISCOVER --> EVENTS["Emit crawl and snapshot lifecycle events"]
-    EVENTS --> PLUGINS["Run selected abx-plugin hooks"]
-    PLUGINS --> PROCESSES["Persist Process rows and hook output"]
-    PROCESSES --> RESULTS["Project ArchiveResult rows"]
-    RESULTS --> FILES["Write snapshot output files"]
-    RESULTS --> SNAPSTATE["Seal or requeue Snapshot"]
-    SNAPSTATE --> CRAWLSTATE["Seal, pause, or continue Crawl"]
-
-    EVENTS --> BINREQ["BinaryRequestEvent"]
-    BINREQ --> ABXPKG["abxpkg resolution"]
-    ABXPKG --> HOST["Compatible host binary"]
-    ABXPKG --> MANAGED["Managed install fallback"]
-    HOST --> ENV["Project resolved binary into LIB_DIR/env/bin"]
-    MANAGED --> ENV
-
-    CRAWL -.-> DB["SQLite database"]
-    PROCESSES -.-> DB
-    RESULTS -.-> DB
-    FILES -.-> STORAGE["archive/users/... snapshot storage"]
+sequenceDiagram
+    participant R as CrawlRunner
+    participant D as abx-dl
+    participant H as abx-plugins
+    participant S as ArchiveBox services
+    R->>D: InstallEvent
+    Note over D: Resolve binaries<br/>via abxpkg
+    R->>D: CrawlEvent
+    D->>H: Crawl setup hooks
+    D->>R: CrawlStartEvent
+    loop Each snapshot
+        R->>D: SnapshotEvent
+        D->>H: Snapshot hooks
+        H-->>D: JSONL records on stdout
+        D-->>S: ArchiveResultEvent
+        D-->>S: SnapshotCleanupEvent
+        D-->>S: SnapshotCompletedEvent
+    end
+    D->>H: Stop background hooks
+    D-->>S: CrawlCompletedEvent
 ```
 
-ArchiveBox has one normal crawl execution path. CLI commands and web/API actions create or select database rows, then call the same runner. The runner emits lifecycle events, abx-plugin hooks do the extraction work, and service projectors persist processes and results.
-
-Binary discovery and installation always goes through abxpkg. Compatible host binaries are preferred; managed providers are the fallback. Resolved binaries are projected into `LIB_DIR/env/bin` before programmatic use. `LIB_DIR/bin` is only a convenience directory for humans.
+[abxpkg](https://github.com/ArchiveBox/abxpkg) resolves or installs the binaries declared by [abx-plugins](https://github.com/ArchiveBox/abx-plugins). Hooks write files to their output directories and report records on stdout. ArchiveBox can queue URLs discovered in those outputs while the crawl is still running. Several snapshots can run concurrently within the same crawl.
 
 ## Persistent Data
 
 ```mermaid
-flowchart LR
-    DATA["ArchiveBox data directory"] --> DB["index.sqlite3"]
-    DATA --> ARCHIVE["archive/users/&lt;user&gt;/snapshots/&lt;date&gt;/&lt;domain&gt;/&lt;uuid&gt;/"]
-    DATA --> SOURCES["sources/"]
-    DATA --> LOGS["logs/"]
-    DATA --> LIB["lib/env/bin/ resolved binaries"]
-
-    ARCHIVE --> PLUGINOUT["Plugin-namespaced outputs"]
-    ARCHIVE --> META["Snapshot metadata and indexes"]
+flowchart TD
+    COLLECTION["ArchiveBox collection"] --> DB[("SQLite or PostgreSQL")]
+    COLLECTION --> LOCAL["archive/"]
+    DB --> ROWS["Crawl, Snapshot, Process,<br/>ArchiveResult and File rows"]
+    LOCAL --> SNAP["Snapshot directory"]
+    SNAP --> OUTPUT["Plugin output directories"]
+    SNAP --> INDEX["index.jsonl"]
+    SNAP -. "Optional background upload" .-> REMOTE["Remote storage"]
 ```
 
-The database is the source of truth for model state. Snapshot directories contain captured artifacts and rendered metadata. Older collections may also contain legacy timestamp-named snapshot directories.
+SQLite stores the queue and metadata in `index.sqlite3` by default. A [PostgreSQL deployment](https://github.com/ArchiveBox/ArchiveBox/wiki/Production-Setup) keeps the same models in PostgreSQL. The `File` table catalogs paths, sizes and MIME types.
+
+New snapshots use `archive/users/<username>/snapshots/YYYYMMDD/<domain>/<uuid>/`. Older collections may have timestamp-named directories. During cleanup, ArchiveBox writes the snapshot metadata and results to `index.jsonl` before sealing the database row.
+
+With [automatic uploads](https://github.com/ArchiveBox/ArchiveBox/wiki/Setting-Up-Storage) enabled, [storage workers](https://github.com/ArchiveBox/ArchiveBox/blob/dev/archivebox/storage/workers.py) copy completed captures to the configured destination. Replay reads local files first and can fetch missing files from remote storage.
 
 ## `Crawl` Queue Lifecycle
 
-Implemented directly by `Crawl` in `archivebox/crawls/models.py`. The database
-row is the durable state; the runner claims `retry_at` with a conditional update
-before it performs side effects, then calls the model's explicit lifecycle
-methods. There is deliberately no second in-memory state machine that can drift
-from the row owned by another process.
+[`Crawl`](https://github.com/ArchiveBox/ArchiveBox/blob/dev/archivebox/crawls/models.py) and `Snapshot` share [`ModelWithQueue`](https://github.com/ArchiveBox/ArchiveBox/blob/dev/archivebox/workers/models.py). The runner claims a due row by moving `retry_at` forward only if its previous value still matches. A [crawl lifecycle lock](https://github.com/ArchiveBox/ArchiveBox/blob/dev/archivebox/crawls/locks.py) keeps two runners from executing the same crawl concurrently.
 
 ```mermaid
 stateDiagram-v2
-    [*] --> QUEUED
-    QUEUED --> STARTED: runner claim and valid URLs
-    QUEUED --> QUEUED: claimed but not ready
-    QUEUED --> SEALED: all existing snapshots finished
-    STARTED --> SEALED: all snapshots finished
-    QUEUED --> PAUSED: pause requested
-    STARTED --> PAUSED: pause requested
-    PAUSED --> QUEUED: resume requested
-    PAUSED --> PAUSED: not runnable
-    QUEUED --> SEALED: explicit seal
-    STARTED --> SEALED: explicit seal
-    PAUSED --> SEALED: explicit seal
-    SEALED --> [*]
+    [*] --> queued
+    queued --> paused: Pause
+    paused --> queued: Resume
+    queued --> started: Begin crawl
+    started --> paused: Pause
+    started --> sealed: Done or cancelled
+    queued --> sealed: Empty or cancelled
+    paused --> sealed: Cancel
+    started --> started: Work remains
+    sealed --> [*]
 ```
 
-A crawl owns a set of snapshots. The runner creates or discovers those snapshots and projects crawl events while the row is `STARTED`; sealing waits for their normal lifecycle to finish. Pausing also schedules child snapshots to pause, and resuming returns the crawl to the runnable queue. Scheduled maintenance is dispatched directly by `CrawlSchedule`; it does not create a synthetic crawl or snapshot.
+On `CrawlCompletedEvent`, [`CrawlService`](https://github.com/ArchiveBox/ArchiveBox/blob/dev/archivebox/services/crawl_service.py) checks for open snapshots and pending plugin requests on sealed snapshots. If either remains, the crawl stays `started` and becomes due again.
+
+Pausing a crawl pauses its open snapshots. Resuming queues the crawl and its paused snapshots together. Cancelling seals the crawl from any open state and schedules its remaining snapshots for sealing. Scheduled maintenance runs directly through `CrawlSchedule`.
 
 ## `Snapshot` Queue Lifecycle
 
-Implemented directly by `Snapshot` in `archivebox/core/models.py`, using the
-same conditional `retry_at` claim protocol as `Crawl`.
+[`SnapshotService`](https://github.com/ArchiveBox/ArchiveBox/blob/dev/archivebox/services/snapshot_service.py) tracks the event and lease for each capture attempt. Only the current owner can seal the [`Snapshot`](https://github.com/ArchiveBox/ArchiveBox/blob/dev/archivebox/core/models.py) on completion.
 
 ```mermaid
 stateDiagram-v2
-    [*] --> QUEUED
-    QUEUED --> STARTED: runner claim and URL is ready
-    QUEUED --> QUEUED: claimed but not ready
-    QUEUED --> SEALED: all existing results finished
-    STARTED --> SEALED: all hook results finished
-    QUEUED --> PAUSED: pause requested
-    STARTED --> PAUSED: pause requested
-    PAUSED --> QUEUED: resume requested
-    PAUSED --> PAUSED: not runnable
-    QUEUED --> SEALED: explicit seal
-    STARTED --> SEALED: explicit seal
-    PAUSED --> SEALED: explicit seal
-    SEALED --> [*]
+    [*] --> queued
+    queued --> paused: Pause
+    paused --> queued: Resume
+    queued --> started: Begin capture
+    started --> paused: Pause
+    started --> sealed: SnapshotCompletedEvent
+    queued --> sealed: Cancel or hit limit
+    paused --> sealed: Cancel
+    sealed --> sealed: Run selected plugins
 ```
 
-The runner creates one queued `ArchiveResult` per selected hook, executes those hooks through the shared event bus, and seals the snapshot after every result reaches a final status. The narrow search-index maintenance operation on an already sealed snapshot is the intentional exception; it does not reopen or invent a second general lifecycle path.
+During `SnapshotCleanupEvent`, abx-dl stops background hooks before ArchiveBox processes discovered URLs and finalizes the files. `SnapshotCompletedEvent` ends the attempt even if a hook failed. Check each `ArchiveResult` to see what succeeded.
+
+Resuming a paused snapshot starts a fresh attempt. If a runner loses ownership, its replacement restarts the attempt once it can claim the work. An explicit plugin request on a sealed snapshot uses `RETRY_PLUGINS` and leaves the snapshot sealed.
 
 ## `ArchiveResult` Projection
 
-`ArchiveResult` is not driven by a separate in-memory state machine. The runner creates queued rows, and `ArchiveResultService` projects `ArchiveResultEvent` and `ProcessCompletedEvent` data into them.
+ArchiveBox stores one result per snapshot, plugin and hook name. [`ProcessService`](https://github.com/ArchiveBox/ArchiveBox/blob/dev/archivebox/services/process_service.py) records the subprocess and marks the hook as started. [`ArchiveResultService`](https://github.com/ArchiveBox/ArchiveBox/blob/dev/archivebox/services/archive_result_service.py) saves the outcome reported by abx-dl.
 
 ```mermaid
 flowchart LR
-    QUEUED["queued"] --> STARTED["started"]
-    STARTED --> SUCCEEDED["succeeded"]
-    STARTED --> FAILED["failed"]
-    STARTED --> SKIPPED["skipped"]
-    STARTED --> NORESULTS["noresults"]
-    STARTED -. recoverable wait .-> BACKOFF["backoff"]
-    BACKOFF -. resumed work .-> STARTED
+    START["ProcessStartedEvent"] --> PROC["Process · running"]
+    START --> ACTIVE["ArchiveResult · started"]
+    EXIT["ProcessCompletedEvent"] --> DONE["Process · exited"]
+    RESULT["ArchiveResultEvent"] --> FINAL["ArchiveResult<br/>succeeded, failed,<br/>skipped or noresults"]
 ```
 
-`succeeded`, `failed`, `skipped`, and `noresults` are final result statuses. Each row identifies the plugin and hook that produced it and stores structured output, file metadata, timing, and error details.
+The process exit code describes how the subprocess ended. The result tells you what the hook captured. A hook can fail during preparation, so an `ArchiveResultEvent` can create a result even if the process never started. A retry updates the same row with the new attempt's timing, process, structured output, file metadata and errors.

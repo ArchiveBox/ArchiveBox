@@ -3,9 +3,12 @@ name: Documentation build
 on:
   push:
     branches: [dev, main]
-    paths: ['docs/**', 'README.md', 'archivebox/**', 'bin/screenshot_gallery_helpers.py', '.github/workflows/docs-build.yml']
+    paths: ['docs/**', 'README.md', 'archivebox/**', 'bin/screenshot_gallery_helpers.py', '.github/workflows/docs-build.yml', '.github/sync-docs.sh']
   pull_request:
-    paths: ['docs/**', 'README.md', 'archivebox/**', 'bin/screenshot_gallery_helpers.py', '.github/workflows/docs-build.yml']
+    paths: ['docs/**', 'README.md', 'archivebox/**', 'bin/screenshot_gallery_helpers.py', '.github/workflows/docs-build.yml', '.github/sync-docs.sh']
+  # Also detect edits made directly in the wiki between dev pushes.
+  schedule:
+    - cron: '37 5 * * *'
   workflow_dispatch:
 
 permissions:
@@ -21,6 +24,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
         with:
           version: "0.13.5"
@@ -35,3 +40,8 @@ jobs:
           name: documentation-html
           path: ${{ runner.temp }}/docs-html
           retention-days: 7
+      - name: Publish the checked docs tree to ArchiveBox/docs and the GitHub wiki
+        if: github.repository == 'ArchiveBox/ArchiveBox' && github.ref == 'refs/heads/dev' && github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_GH_TOKEN }}
+        run: bash .github/sync-docs.sh

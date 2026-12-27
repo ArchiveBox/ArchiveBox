@@ -6,9 +6,9 @@ Automatically save new versions of pages when they change. Start with a running 
 
 Open **Admin → API Keys → Add API Key** in ArchiveBox. Choose a superuser under **Created by**, save, and copy the token. Keep it private.
 
-![ArchiveBox API Keys](https://raw.githubusercontent.com/ArchiveBox/docs/master/screenshots/change-detection/01-api-key.jpg)
+![ArchiveBox API Keys](screenshots/change-detection/01-api-key.jpg)
 
-![API key settings](https://raw.githubusercontent.com/ArchiveBox/docs/master/screenshots/change-detection/02-key-settings.jpg)
+![API key settings](screenshots/change-detection/02-key-settings.jpg)
 
 ## 2. Allow LAN connections
 
@@ -24,7 +24,7 @@ Add it through your container manager's environment settings and recreate the co
 
 In changedetection.io, open **Watch Groups**, create `archivebox`, then click **Edit**.
 
-![Watch Groups](https://raw.githubusercontent.com/ArchiveBox/docs/master/screenshots/change-detection/03-groups.jpg)
+![Watch Groups](screenshots/change-detection/03-groups.jpg)
 
 Under **Notifications**, turn notifications **On** and set **Notification URL List**:
 
@@ -49,13 +49,13 @@ Under **Customise notifications**, set **Title** to `ArchiveBox capture`, **form
 
 Click **Save**.
 
-![Group notification settings](https://raw.githubusercontent.com/ArchiveBox/docs/master/screenshots/change-detection/04-notifications.jpg)
+![Group notification settings](screenshots/change-detection/04-notifications.jpg)
 
 ## 4. Choose the pages to archive
 
 Edit a watch. Under **General → Group Tag**, add `archivebox`, keeping any existing tags.
 
-![Watch assigned to the archivebox group](https://raw.githubusercontent.com/ArchiveBox/docs/master/screenshots/change-detection/05-watch.jpg)
+![Watch assigned to the archivebox group](screenshots/change-detection/05-watch.jpg)
 
 Under the watch's **Notifications** tab:
 
@@ -64,13 +64,13 @@ Under the watch's **Notifications** tab:
 - Under **Customise notifications**, select **Plain Text**, not **System default**.
 - Click **Save**.
 
-![Watch notification settings](https://raw.githubusercontent.com/ArchiveBox/docs/master/screenshots/change-detection/06-watch-notifications.jpg)
+![Watch notification settings](screenshots/change-detection/06-watch-notifications.jpg)
 
 ## 5. Check your first capture
 
 In the **group's Notifications tab**, click **Send test notification**. This may select a watch outside the group. Find the capture in ArchiveBox under the `changedetection` tag and open its saved HTML or screenshot.
 
-![Saved versions tagged changedetection](https://raw.githubusercontent.com/ArchiveBox/docs/master/screenshots/change-detection/07-captures.jpg)
+![Saved versions tagged changedetection](screenshots/change-detection/07-captures.jpg)
 
 **Troubleshooting:** check changedetection.io's **Notification debug logs**. Captures stuck queued? Check ArchiveBox's background worker. A successful POST means the crawl was queued; inspect its completed outputs to confirm capture. Private pages need a separate [ArchiveBox login session](https://github.com/ArchiveBox/ArchiveBox/wiki/Chromium-Install#setting-up-a-chromium-user-profile).
 
@@ -101,7 +101,7 @@ If Changedetection and ArchiveBox share a trusted Docker network, use the intern
 
 For separate hosts, use the public HTTPS hostname and the following setup. These instructions assume a build with the JSON-envelope support described above.
 
-For our actual multi-hostname production layout, use the [redacted Cloudflare Tunnel example](Docker#cloudflare-tunnel-production-example), including certificate creation, DNS routing, and isolated JavaScript replay. The simpler single-hostname alternative follows below.
+For isolated JavaScript replay across snapshot hostnames, use the [ArchiveBox and cloudflared Compose example](Production-Setup#docker-compose). The single-hostname alternative follows below.
 
 ### 1. Connect the public hostname
 

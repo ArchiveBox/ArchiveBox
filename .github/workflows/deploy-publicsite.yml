@@ -10,7 +10,7 @@ on:
         description: Recover validated screenshot bundles from a completed dev run
         type: string
         required: false
-  # Pick up independent wiki, README and gallery updates without coupling
+  # Pick up independent README and gallery updates without coupling
   # their release workflows or giving other repositories deployment access.
   schedule:
     - cron: '17 */6 * * *'
@@ -243,7 +243,7 @@ jobs:
       # END REPOSITORY-SPECIFIC BUILD
 
       - name: Build archivebox.io
-        uses: ArchiveBox/monorepo/.github/pages@2485b86690a8b4a45b5117d4d433cf2842b17c3e
+        uses: ArchiveBox/monorepo/.github/pages@1c68566d5fe825665f7b6cb82ba44f35401bc798
         with:
           path: ${{ env.SITE_OUTPUT }}
           output: _combined

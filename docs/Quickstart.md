@@ -38,7 +38,6 @@ Follow the [README Instructions](https://github.com/ArchiveBox/ArchiveBox#quicks
 
 Follow the links here to find instructions for exporting a list of URLs from each service.
 
- - [Pocket](https://github.com/ArchiveBox/pocket-exporter)
  - [Pinboard](https://pinboard.in/export/)
  - [Instapaper](https://instapaper.zendesk.com/hc/en-us/articles/30080578815245-Import-export-content-from-into-Instapaper)
  - [Reddit Saved Posts](https://github.com/csu/export-saved-reddit)
@@ -81,12 +80,13 @@ Open `./archive` to view your archive data in the filesystem.
 You can also use the interactive Web UI to view/manage/add links to your archive:
 ```bash
 # with plain Docker:
-docker run -v $PWD:/data -it -p 5797:5797 archivebox/archivebox:dev
+docker run --ulimit nofile=8192:8192 -v $PWD:/data -it -p 5797:5797 archivebox/archivebox:dev
 
 # with Docker Compose:
 docker compose up -d
 
 # or without Docker:
+ulimit -Sn 8192  # Allow concurrent previews, SQLite connections, and capture hooks.
 archivebox server
 
 # Open /admin/ on the hostname or IP used to reach ArchiveBox.

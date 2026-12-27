@@ -172,6 +172,8 @@ archivebox shell                # access the Python API / Django management shel
 sqlite3 index.sqlite3           # access the SQLite3 SQL database shell
 ```
 
+If SQLite reports `no such function: archivebox_reversed_domain` during `VACUUM`, use `archivebox manage vacuum`. ArchiveBox registers the functions SQLite needs to rebuild generated columns. Stop the server and workers and back up the collection first. To keep the original and write a compact copy to a new file, run `archivebox manage vacuum --into compact.sqlite3`.
+
 Don't be scared by the volume of content here. Almost all of these issues linked below are duplicates or old resolved bugs, but they contain valuable context and troubleshooting steps if you're trying to figure out the cause of a problem with your setup.
 
 #### Filesystem doesn't support FSYNC (e.g. network mounts)
@@ -221,7 +223,7 @@ Migration or upgrade issues happen occasionally with some niche setups or when s
 Always backup your archive before upgrading, but know that migrations are deterministic and atomic using Django's migration system, so a failed migration does not mean your archive is unrecoverable, you just have to downgrade to the previous stable major version then continue upgrading.
 
 ```bash
-archivebox init  # this usually applies any necessary migrations (atomically and indempotently, safe to run multiple times)
+archivebox init  # this usually applies any necessary migrations (atomically and idempotently, safe to run multiple times)
 ```
 
 - [Bug: NOT NULL constraint failed: core_archiveresult.output when upgrading v0.4.24 archive to v0.6 #705](https://github.com/ArchiveBox/ArchiveBox/issues/705)

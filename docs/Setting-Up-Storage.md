@@ -57,6 +57,18 @@ For an existing collection, `archivebox update --storage backfill` registers loc
 > *ZFS is a good choice when you already operate OpenZFS and want checksumming, compression, snapshots, replication, and optional encryption or disk redundancy.*
 > On Ubuntu, follow the official [OpenZFS installation guide](https://openzfs.github.io/openzfs-docs/Getting%20Started/Ubuntu/index.html). macOS and BSD installation and property support differ, so use the guide for your OS.
 
+For NVMe scheduling on TrueNAS and faster repeat reads from SQLite on compressed ZFS, see [Production Setup](https://github.com/ArchiveBox/ArchiveBox/wiki/Production-Setup#zfs).
+
+These [ARC settings](https://openzfs.github.io/openzfs-docs/Performance%20and%20Tuning/Module%20Parameters.html) were tested on a 16 GiB Linux host running ArchiveBox and Chrome.
+
+```conf
+# /etc/modprobe.d/zfs.conf
+options zfs zfs_arc_max=4294967296 zfs_arc_min=134217728 zfs_arc_sys_free=1073741824
+```
+
+FreeBSD exposes ZFS tunables through `sysctl` and `/boot/loader.conf`. On macOS, see the [OpenZFS on OS X documentation](https://openzfsonosx.org/).
+
+- [OpenZFS fork](https://github.com/pirate/zfs) · [Write benchmarks](https://github.com/pirate/zfs/tree/benchmarks)
 - https://openzfs.github.io/openzfs-docs/
 - https://openzfs.github.io/openzfs-docs/man/v2.2/8/zpool-create.8.html
 - https://openzfs.github.io/openzfs-docs/man/v2.2/8/zfs-create.8.html
@@ -70,7 +82,7 @@ For an existing collection, `archivebox update --storage backfill` registers loc
 # Create a mirrored pool without forcing ZFS's safety checks.
 sudo zpool create \
     -O mountpoint=none \
-    -O compression=lz4 \
+    -O compression=zstd-3 \
     -O dnodesize=auto \
     -O atime=off \
     -O xattr=sa \
@@ -96,6 +108,8 @@ sudo zfs create \
     -o keylocation=prompt \
     archivebox/data
 ```
+
+For an existing ArchiveBox dataset, use its dataset name in `sudo zfs set compression=zstd-3 archivebox/data`. Verify the setting with `zfs get compression archivebox/data`. ZFS applies it as blocks are written or rewritten.
 
 <a name="ntfs"></a><a name="hfs"></a><a name="btrfs"></a>
 

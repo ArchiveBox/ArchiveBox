@@ -15,11 +15,11 @@ Public library | Setup | Add URLs
 --- | --- | ---
 [![Public library](screenshots/permissions/public-library-mobile.png)](screenshots/permissions/public-library-desktop.png) | [![Setup](screenshots/permissions/setup-mobile.png)](screenshots/permissions/setup-desktop.png) | [![Add URLs](screenshots/permissions/add-urls-mobile.png)](screenshots/permissions/add-urls-desktop.png)
 
-**Admin → Users** assigns View, Add, Change and Delete per model. Staff with Add Crawl can save URLs using a public Persona.
+[Sharing and Permissions](Sharing-and-Permissions) · **Admin → Admin Users** assigns View, Add, Edit and Delete per model. Staff with Add Crawl can save URLs using a public Persona.
 
 User permissions | Snapshot list | Snapshot detail
 --- | --- | ---
-[![User permissions](screenshots/permissions/user-permissions-mobile.png)](screenshots/permissions/user-permissions-desktop.png) | [![Snapshot list](screenshots/permissions/snapshot-list-mobile.png)](screenshots/permissions/snapshot-list-desktop.png) | [![Snapshot detail](screenshots/permissions/snapshot-detail-mobile.png)](screenshots/permissions/snapshot-detail-desktop.png)
+[![User permissions](screenshots/permissions/user-permissions.png)](screenshots/permissions/user-permissions.png) | [![Snapshot list](screenshots/permissions/snapshot-list-mobile.png)](screenshots/permissions/snapshot-list-desktop.png) | [![Snapshot detail](screenshots/permissions/snapshot-detail-mobile.png)](screenshots/permissions/snapshot-detail-desktop.png)
 
 **Registration** starts users as guests. Set `REGISTRATION_MODE` to `open` or `approval`. Approve a pending user by checking **Active**. [Set up authentication](https://github.com/ArchiveBox/ArchiveBox/wiki/Setting-up-Authentication).
 

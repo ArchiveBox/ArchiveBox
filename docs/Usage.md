@@ -66,6 +66,14 @@ If you're using Docker, also make sure to read the Configuration section on the 
 > You can run ArchiveBox commands from anywhere (without having to `cd` into a data directory first):  
 > `/usr/bin/env --chdir=/path/to/archivebox/data archivebox update`
 
+After [upgrading](https://github.com/ArchiveBox/ArchiveBox/wiki/Upgrading), stop the server and runners before running `archivebox update --migrate-only` to migrate snapshot files. Use `--limit` to process a smaller selection.
+
+![Migrating a selection of 500 snapshots with archivebox update --migrate-only](screenshots/upgrading/update-migrate-only.gif)
+
+Run `archivebox update --index-only` to [index saved content for search](https://github.com/ArchiveBox/ArchiveBox/wiki/Setting-up-Search). You can also use `archivebox search --reindex` or `archivebox list --reindex` with the usual snapshot filters. All three commands fill in missing indexes and show progress for each batch of snapshots.
+
+![Indexing saved snapshots with archivebox update --index-only](screenshots/upgrading/update-index-only.gif)
+
 ---
 
 ### Import a single URL
@@ -290,6 +298,8 @@ For more info about troubleshooting filesystem permissions, performance, or issu
 <br/>
 
 ## SQL Shell Usage
+
+To compact a SQLite collection, stop the server and workers, back up the collection, then run `archivebox manage vacuum` in the data directory. Use `archivebox manage vacuum --into compact.sqlite3` to write a separate copy. Both commands load ArchiveBox’s SQL functions for generated columns.
 
 Explore the SQLite3 DB a bit to see what's available using the SQLite3 shell:
 ```bash

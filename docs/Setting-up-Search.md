@@ -66,6 +66,8 @@ archivebox update --index-only
 archivebox search 'some text to search'
 ```
 
+![ArchiveBox indexing a batch of 12 snapshots with Sonic](screenshots/upgrading/update-index-only.gif)
+
 Run the same commands as `docker compose run --rm archivebox ...` when using Docker Compose.
 
 #### Check a missing content result

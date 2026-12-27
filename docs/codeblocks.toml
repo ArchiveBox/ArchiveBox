@@ -70,11 +70,11 @@ version = 2
 "c4c2fda49cac155f-1" = "illustration"
 
 # docs/ArchiveBox-Architecture-Diagrams.md
-"7442dd337fd0a1dd-1" = "illustration"
-"9d6f8ac3043ff691-1" = "illustration"
-"9529bb7bc396b6b0-1" = "illustration"
-"66018350af060c17-1" = "illustration"
-"7d1d068e1e754a75-1" = "illustration"
+"8f729a017d821000-1" = "illustration"
+"a25b7310e07e52b7-1" = "illustration"
+"caa3e89458426bed-1" = "illustration"
+"9820799d355f6529-1" = "illustration"
+"53330b5b2b8ef61a-1" = "illustration"
 
 # docs/Change-Detection.md
 "f14386b3e247f617-1" = "illustration"
@@ -128,21 +128,13 @@ version = 2
 "150ae2c7f6d012ab-1" = "illustration"
 "df686af2c6e3de91-1" = "run"
 "6bcb6c2e8770907a-1" = "illustration"
-"12817f2cfd0f6415-1" = "illustration"
-"f022b94b3d44d835-1" = "run"
-"57c0af83e335a841-1" = "illustration"
-"86031b5d2698d539-1" = "illustration"
-"f6270d341bb9edfe-1" = "illustration"
-"3023d21568deae68-1" = "illustration"
-"fdc602d90bb10e32-1" = "illustration"
-"36aebcb969cd4c42-1" = "illustration"
-"e88213765e516d2b-1" = "illustration"
+"af9015c63939ce61-1" = "illustration"
 "6353a7cf3014612e-1" = "illustration"
 "d66324df4c7f97c7-1" = "illustration"
 "17ed06e5b75aac1b-1" = "illustration"
 "b0b21bad724545d4-1" = "illustration"
-"148aae5565f0afd9-1" = "illustration"
-"99b2b6b2a03d5f25-1" = "illustration"
+"8be08ef6d7f336d8-1" = "illustration"
+"944997d2f2891810-1" = "illustration"
 "0ac2cef38147537b-1" = "illustration"
 "7494fb04398b9fd8-1" = "illustration"
 
@@ -179,6 +171,25 @@ version = 2
 "4ded95eaf40077c2-1" = "illustration"
 "3fc52955cef3344b-1" = "illustration"
 
+# docs/Production-Setup.md
+"f022b94b3d44d835-1" = "run"
+"161637dc5a853c46-1" = "illustration"
+"caaf3c85dcb53a52-1" = "illustration"
+"d7a2b56a113e3a90-1" = "illustration"
+"1b6825270de7ab6f-1" = "illustration"
+"d0856c04b5649724-1" = "illustration"
+"e20e772dd79d8198-1" = "illustration"
+"b5a25521fd27ff6a-1" = "illustration"
+"1640f62dd2408be9-1" = "illustration"
+"92ff13ec338ac17b-1" = "illustration"
+"38fb01ee60fe88ff-1" = "illustration"
+"71999f48e898fb3b-1" = "illustration"
+"d2a2e3ce9b93a0e3-1" = "illustration"
+"7949099818d0d8b1-1" = "illustration"
+"19f760eb6f45df11-1" = "illustration"
+"4a21b41e12eef6ac-1" = "illustration"
+"3cca4b451bfdfc4b-1" = "illustration"
+
 # docs/Publishing-Your-Archive.md
 "265fb56b42fec62d-1" = "illustration"
 "9cf635e7d35fd992-1" = "illustration"
@@ -187,7 +198,7 @@ version = 2
 
 # docs/Quickstart.md
 "d81b70ce03456db1-1" = "illustration"
-"292a69ca835394fa-1" = "illustration"
+"39d9092959410b18-1" = "illustration"
 "c84835e713d1c625-1" = "run"
 
 # docs/Release-Notes-v0.9.md
@@ -211,7 +222,8 @@ version = 2
 "ceec42c861a3d2de-1" = "illustration"
 
 # docs/Setting-Up-Storage.md
-"499d97044307896f-1" = "illustration"
+"3a3235cdf0106337-1" = "illustration"
+"c2d24ee1a3862e6e-1" = "illustration"
 "62b0ce987c89c1ef-1" = "illustration"
 "2945f0463a3da1ec-1" = "illustration"
 "2586f140447eb628-1" = "illustration"
@@ -250,13 +262,13 @@ version = 2
 "1192620577a0dc5a-1" = "illustration"
 "9612e7b40b348ab1-1" = "illustration"
 "2f491912a15ecd93-1" = "output"
-"e0cbb64ddf1d7135-1" = "run"
+"0544d23307570dc3-1" = "run"
 "0e66f4942ee1586a-1" = "output"
 "ca9f38c9c70b2d0b-1" = "output"
 "03803c44e54399c4-1" = "illustration"
 
 # docs/Upgrading.md
-"ec110536c878a3be-1" = "illustration"
+"cc8130d449a48cd4-1" = "illustration"
 "9282b1295b40bb26-1" = "illustration"
 "d80e6b2b64e301a5-1" = "illustration"
 "3075ca963b666b72-1" = "illustration"
@@ -275,7 +287,7 @@ version = 2
 "f0e895e5b375c198-1" = "illustration"
 "72a06916ecdabcca-1" = "transcript"
 "5036043d7f4b90f4-1" = "transcript"
-"85f531841ec3e169-1" = "run"
+"54ac31153db9d76d-1" = "run"
 
 [scenarios]
 "dbbcf99c3829e104-1" = "docker"
@@ -317,7 +329,6 @@ version = 2
 "0e9c1f41ef579e79-1" = "docker"
 "746a3e228d29f9d2-1" = "docker"
 "df686af2c6e3de91-1" = "docker"
-"f022b94b3d44d835-1" = "project"
 "c8df632a4f4e3100-1" = "system"
 "4968c843d1b49425-1" = "system"
 "07bf9c59494f0736-1" = "system"
@@ -331,6 +342,7 @@ version = 2
 "9bbf385bf2eb1160-1" = "collection"
 "afadd63b45da60fc-1" = "collection"
 "5c60b983299e4248-1" = "collection"
+"f022b94b3d44d835-1" = "project"
 "c84835e713d1c625-1" = "collection"
 "302de01a4a1490f0-1" = "docker"
 "2bec913ab03ee911-1" = "collection"
@@ -349,10 +361,10 @@ version = 2
 "201988374bff6d14-2" = "collection"
 "725a7a8c6f829ece-1" = "collection"
 "7658fabf90ed3c2e-1" = "collection"
-"e0cbb64ddf1d7135-1" = "collection"
+"0544d23307570dc3-1" = "collection"
 "865eeba3c03d1e2d-1" = "collection"
 "a336bc3a2b591f3b-1" = "collection"
-"85f531841ec3e169-1" = "collection"
+"54ac31153db9d76d-1" = "collection"
 
 [environments]
 "dbbcf99c3829e104-1" = "docker"
@@ -394,7 +406,6 @@ version = 2
 "0e9c1f41ef579e79-1" = "docker"
 "746a3e228d29f9d2-1" = "docker"
 "df686af2c6e3de91-1" = "docker"
-"f022b94b3d44d835-1" = "ubuntu"
 "c8df632a4f4e3100-1" = "macos"
 "4968c843d1b49425-1" = "macos"
 "07bf9c59494f0736-1" = "root"
@@ -408,6 +419,7 @@ version = 2
 "9bbf385bf2eb1160-1" = "ubuntu"
 "afadd63b45da60fc-1" = "ubuntu"
 "5c60b983299e4248-1" = "ubuntu"
+"f022b94b3d44d835-1" = "ubuntu"
 "c84835e713d1c625-1" = "ubuntu"
 "302de01a4a1490f0-1" = "docker"
 "2bec913ab03ee911-1" = "ubuntu"
@@ -426,7 +438,7 @@ version = 2
 "201988374bff6d14-2" = "ubuntu"
 "725a7a8c6f829ece-1" = "ubuntu"
 "7658fabf90ed3c2e-1" = "ubuntu"
-"e0cbb64ddf1d7135-1" = "ubuntu"
+"0544d23307570dc3-1" = "ubuntu"
 "865eeba3c03d1e2d-1" = "ubuntu"
 "a336bc3a2b591f3b-1" = "ubuntu"
-"85f531841ec3e169-1" = "ubuntu"
+"54ac31153db9d76d-1" = "ubuntu"

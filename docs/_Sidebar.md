@@ -23,23 +23,35 @@
  - 📦 [Dependencies](https://github.com/ArchiveBox/ArchiveBox#dependencies)
  - 💿 [Disk Layout](https://github.com/ArchiveBox/ArchiveBox#archive-layout)
  - 🔒 [[Security Overview]]
+ - 🔑 [[Sharing and Permissions]]
  - 📝 [Developer Documentation](https://github.com/ArchiveBox/ArchiveBox#archivebox-development)
 
 # Guides
 
- - [[Upgrading]]
- - [[Setting up Storage]] <small>(NFS/SMB/S3/etc)</small>
- - [[Setting up Authentication]] <small>(SSO/LDAP/etc)</small>
- - [[Setting up Search]] <small>(rg/sonic/etc)</small>
- - [[Scheduled Archiving]]
+### Initial Setup
+
+ - 💿 [[Setting up Storage]] <br/><small>(NFS/SMB/S3/Google Drive/etc)</small>
+ - 🔐 [[Setting up Authentication]] <br/><small>(Web Admin SSO/LDAP/etc)</small>
+ - 🔎 [[Setting up Search]] <br/><small>(rg/sonic/FTS5/etc)</small>
+ - 🌐 [[Publishing Your Archive]]
+ - 🌎 [[Chromium Install]]
+ - 🍪 [Cookies & Sessions Setup](https://github.com/ArchiveBox/ArchiveBox/wiki/Chromium-Install#setting-up-a-chromium-user-profile)
+
+### Features & Integrations
+
+ - 📅 [[Scheduled Archiving]]
  - ⚡ [Rules Engine](Rules-Engine)
- - [Archiving URLs from Google Sheets](https://github.com/ArchiveBox/ArchiveBox/wiki/Archiving-URLs-from-Google-Sheets)
- - 💬 [Chat Bots](Integrating-with-Slack)
- - [[Publishing Your Archive]]
- - [[Chromium Install]]
- - [Cookies & Sessions Setup](https://github.com/ArchiveBox/ArchiveBox/wiki/Chromium-Install#setting-up-a-chromium-user-profile)
+ - 👁️ [[Change Detection]]
+ - 🔎 [[OSINT Preservation]]
+ - 🧮 [[Archiving URLs from Google Sheets]]
+ - 💬 [Archiving URLs via Chat Bot](https://github.com/ArchiveBox/archivebox-chat-bot) <small>(Slack/WhatsApp/etc)</small>
+
+### Maintenance
+
+ - ↗️ [[Upgrading]]
  - [[Merging Collections]]
  - [[Troubleshooting]]
+ - [[Production Setup]]
 
 # More Info
 

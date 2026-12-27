@@ -21,8 +21,10 @@ Getting Started
     Quickstart.md
     Install.md
     Docker.md
+    Production-Setup.md
     Configuration.md
     Security-Overview.md
+    Sharing-and-Permissions.md
 
 .. toctree::
     :maxdepth: 2
@@ -43,7 +45,7 @@ Guides
     Rules-Engine.md
     Change-Detection.md
     OSINT-Preservation.md
-    Archiving URLs from Google Sheets <https://github.com/ArchiveBox/ArchiveBox/wiki/Archiving-URLs-from-Google-Sheets>
+    Archiving-URLs-from-Google-Sheets.md
     Chat Bots <Integrating-with-Slack.md>
     Chromium-Install.md
     Upgrading.md
@@ -88,3 +90,13 @@ Meta
     :maxdepth: 3
 
     Web-Archiving-Community.md
+
+.. toctree::
+    :hidden:
+
+    Browsertrix vs ArchiveBox <compare/Browsertrix-vs-ArchiveBox.md>
+    Karakeep vs ArchiveBox <compare/Karakeep-vs-ArchiveBox.md>
+    Linkwarden vs ArchiveBox <compare/Linkwarden-vs-ArchiveBox.md>
+    Mymind vs ArchiveBox <compare/Mymind-vs-ArchiveBox.md>
+    Raindrop vs ArchiveBox <compare/Raindrop-vs-ArchiveBox.md>
+    Readwise vs ArchiveBox <compare/Readwise-vs-ArchiveBox.md>
