@@ -812,9 +812,10 @@ def _build_archivebox_config_model(plugin_schemas: PluginSchemaDocuments) -> typ
 
 
 def _system_plugin_names(plugin_schemas: PluginSchemaDocuments) -> frozenset[str]:
-    from archivebox.plugins.discovery import get_plugin_catalog, plugin_module_path
+    from archivebox.plugins.discovery import get_plugin_catalog, get_search_backends, plugin_module_path
 
     catalog = get_plugin_catalog()
+    search_backends = {plugin.name for plugin in get_search_backends().values()}
     # App-only plugins configure the running server. Chrome and other mixed
     # plugins still expose their extraction settings to each persona.
     return frozenset({"opencode"}) | frozenset(
@@ -827,7 +828,7 @@ def _system_plugin_names(plugin_schemas: PluginSchemaDocuments) -> frozenset[str
         )
         # Search configuration belongs to the collection. A crawl selector
         # must not silently disable its index and authorize a filesystem scan.
-        or {"search", "flush"}.issubset(schema.get("commands", {}))
+        or name in search_backends
         or (schema.get("properties", {}).get(f"{name.upper()}_ENABLED") or {}).get("x-scope") == _SCOPE_SERVER
     )
 

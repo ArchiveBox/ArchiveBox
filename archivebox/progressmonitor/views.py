@@ -40,6 +40,7 @@ from archivebox.plugins.discovery import (
     get_plugin_default_output_path,
     get_plugin_icon,
     get_plugin_name,
+    get_search_backends,
     get_snapshot_role_names,
     get_snapshot_role_result,
 )
@@ -102,11 +103,7 @@ def progress_endpoint(scope: Literal["crawl", "snapshot"] | None = None, object_
 @lru_cache(maxsize=1)
 def _live_progress_plugin_names() -> tuple[frozenset[str], frozenset[str]]:
     plugin_configs = discover_plugin_configs()
-    indexing_plugin_names = frozenset(
-        plugin_name
-        for plugin_name, plugin_config in plugin_configs.items()
-        if {"search", "flush"}.issubset(plugin_config.get("commands", {}))
-    )
+    indexing_plugin_names = frozenset(plugin.name for plugin in get_search_backends().values())
     download_plugin_names = frozenset(
         plugin_name
         for plugin_name, plugin_config in plugin_configs.items()

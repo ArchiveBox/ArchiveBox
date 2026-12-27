@@ -30,7 +30,7 @@ def test_browser_importer_preserves_connection_ownership_on_cancel(initialized_a
 
     command = get_plugin_catalog().command("importers_browser", "import")
     assert command is not None
-    assert command.path.name == "importer.py"
+    assert command.path.parts[-2:] == ("commands", "import.py")
     assert get_plugin_catalog().command("importers_browser", "import_archivebox") is None
     with use_archivebox_db(initialized_archive):
         user = user_manager().create_user(username="importer-reader")
