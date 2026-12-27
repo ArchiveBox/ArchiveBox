@@ -201,7 +201,7 @@ def order_snapshot_outputs(outputs: list[dict[str, Any]], *, config=None) -> lis
     """Annotate and order available cards; unknown plugins stay visible in Other files."""
     # A card can reuse a successful result without owning its bytes or
     # delete action. Resolve one source per plugin in declared priority order.
-    by_name = {}
+    by_name: dict[str, dict[str, Any]] = {}
     for output in outputs:
         name = get_plugin_name(output["name"])
         if name not in by_name or (output.get("size") or 0) > (by_name[name].get("size") or 0):
