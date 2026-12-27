@@ -76,6 +76,31 @@ version = 2
 "9820799d355f6529-1" = "illustration"
 "53330b5b2b8ef61a-1" = "illustration"
 
+# docs/ArchiveBox-Plugin-Specification.md
+"0f41fd7f5fffc637-1" = "illustration"
+"3b561908e43e8efd-1" = "illustration"
+"6ca7690e21467303-1" = "illustration"
+"68ed0c2a9d40a417-1" = "illustration"
+"2ab4c206e1f38ccb-1" = "illustration"
+"d77b8155ee7dd7ac-1" = "illustration"
+"b65d716be6f78667-1" = "illustration"
+"314476f10cd55bdd-1" = "illustration"
+"de121dc65abdb6d2-1" = "illustration"
+"06deecae32404967-1" = "illustration"
+"93c8b98c50e9f5cd-1" = "illustration"
+"704f02cfde742138-1" = "illustration"
+"943ecb92740e6dec-1" = "illustration"
+"3a839ac7ff24b8a8-1" = "illustration"
+"1a6f74088e0d34a2-1" = "illustration"
+"01068968c6f253b7-1" = "illustration"
+"5090daa1775ef725-1" = "illustration"
+
+# docs/ArchiveBox-Query-Language.md
+"342601bc302817d8-1" = "illustration"
+"382cfe8fc3f3ba4e-1" = "illustration"
+"ead8b6fd4f784992-1" = "illustration"
+"90c155b651c4e2bb-1" = "illustration"
+
 # docs/Change-Detection.md
 "f14386b3e247f617-1" = "illustration"
 "32055432c5a2c42b-1" = "illustration"
@@ -103,7 +128,7 @@ version = 2
 
 # docs/Configuration.md
 "129eb9ca56f17500-1" = "illustration"
-"8a8e5b69d75185c3-1" = "illustration"
+"00a9aaffde0ec7a7-1" = "illustration"
 "798793d9d6b2e12e-1" = "run"
 "3fecc495abdc20ef-1" = "illustration"
 "ce0de8ed0d7cd552-1" = "run"
@@ -137,6 +162,11 @@ version = 2
 "944997d2f2891810-1" = "illustration"
 "0ac2cef38147537b-1" = "illustration"
 "7494fb04398b9fd8-1" = "illustration"
+
+# docs/Ingress-HTTPS-and-DNS.md
+"94d9df6e6fa62213-1" = "illustration"
+"3b64da867151e6b6-1" = "illustration"
+"21ad3731ea1430bc-1" = "illustration"
 
 # docs/Install.md
 "662be0691524555c-1" = "illustration"
@@ -250,6 +280,16 @@ version = 2
 "23b079b81c0eaf87-1" = "run"
 "276ad19decf92bba-1" = "transcript"
 "20b7130b3bf05a00-1" = "run"
+
+# docs/Tailscale.md
+"73acd5a6cec5499b-1" = "illustration"
+"631277ae7f9fce77-1" = "illustration"
+"e19ddade9d71fbb2-1" = "illustration"
+"280fd777347485e8-1" = "illustration"
+"28368181469cc586-1" = "illustration"
+"aa6d3ecda00b7ff2-1" = "illustration"
+"089cca895113744c-1" = "illustration"
+"6c6a14a5d30bb159-1" = "illustration"
 
 # docs/Troubleshooting.md
 "f51f94b1347085a0-1" = "illustration"
