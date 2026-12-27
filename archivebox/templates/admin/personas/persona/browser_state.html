@@ -1,3 +1,4 @@
+{% load core_tags %}
 <section id="persona-browser-state" class="persona-browser-state" data-state-url="{{ state_url }}" data-state-profile="{% if can_change and state.profile.exists %}true{% else %}false{% endif %}" data-state-editable="{% if can_change %}true{% else %}false{% endif %}">
     <header class="persona-state-heading">
         <strong><span data-state-total>{{ state.site_count }}</span> <span data-state-sites>site{{ state.site_count|pluralize }}</span></strong>
@@ -11,7 +12,7 @@
     </details>
     <div class="persona-profile-metadata">
         <div class="persona-profile-path"><span>Chrome profile</span><code>{{ state.profile.path }}</code></div>
-        <div><span>Size</span><strong data-profile-size>{{ state.profile.size|filesizeformat }}</strong></div>
+        <div><span>Size</span><strong data-profile-size>{{ state.profile.size|file_size }}</strong></div>
         <div><span>LastVersion</span><strong data-profile-version>{{ state.profile.version }}</strong></div>
         <div><span>Updated</span><strong data-profile-updated>{% if state.profile.updated %}{{ state.profile.updated|timesince }} ago{% else %}—{% endif %}</strong></div>
     </div>

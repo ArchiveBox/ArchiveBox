@@ -1341,7 +1341,8 @@
         }
         if (showSize) {
             const unit = Math.min(4, Math.floor(Math.log2(archiveBytes) / 10));
-            const size = `${shortNumber(archiveBytes / 1024 ** unit)} ${['B', 'KB', 'MB', 'GB', 'TB'][unit]}`;
+            const value = archiveBytes / 1024 ** unit;
+            const size = `${unit < 3 ? Math.round(value) : shortNumber(value)} ${['B', 'KB', 'MB', 'GB', 'TB'][unit]}`;
             metricBadge('size', size, `Estimated collection size from recorded snapshot sizes visible to your account. ${sampled(data.collection.sampled_at)}`, '', [data.collection.sampled_at]);
         } else {
             document.getElementById('metric-size').hidden = true;

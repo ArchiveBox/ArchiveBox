@@ -22,5 +22,5 @@
 {% endif %}
 {% include "importers/screenshots.html" %}
 {% if run.diagnostics.latest %}<p>{{ run.diagnostics.latest }}</p>{% endif %}
-{% if run.diagnostics.logs %}<details class="run-logs"><summary>Logs</summary><ul>{% for log in run.diagnostics.logs %}<li><a href="{% url 'importers:run-log' run.pk log.name %}" target="_blank" rel="noopener">{{ log.name }}</a> <span class="muted">{{ log.size|filesizeformat }}</span></li>{% endfor %}</ul></details>{% endif %}
+{% if run.diagnostics.logs %}<details class="run-logs"><summary>Logs</summary><ul>{% for log in run.diagnostics.logs %}<li><a href="{% url 'importers:run-log' run.pk log.name %}" target="_blank" rel="noopener">{{ log.name }}</a> <span class="muted">{{ log.size|file_size }}</span></li>{% endfor %}</ul></details>{% endif %}
 </section>

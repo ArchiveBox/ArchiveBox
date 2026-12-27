@@ -1,8 +1,8 @@
 const archiveFormats = new Set(['html_zip', 'wacz', 'html', 'replay']);
 const labels = {html_zip: 'ZIP', wacz: 'WACZ', html: 'HTML', replay: 'ReplayWeb.page'};
 const formatSize = bytes => {
-  const unit = Math.min(3, Math.floor(Math.log2(Math.max(1, bytes)) / 10));
-  return `${Number((bytes / (1024 ** unit)).toFixed(1))} ${['B', 'KB', 'MB', 'GB'][unit]}`;
+  const unit = Math.min(4, Math.floor(Math.log2(Math.max(1, bytes)) / 10));
+  return `${Number((bytes / (1024 ** unit)).toFixed(unit < 3 ? 0 : 1))} ${['B', 'KB', 'MB', 'GB', 'TB'][unit]}`;
 };
 const style = document.createElement('link');
 style.rel = 'stylesheet';
