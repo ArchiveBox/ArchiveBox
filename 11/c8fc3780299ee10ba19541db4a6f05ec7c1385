@@ -1,0 +1,19 @@
+.github/scripts/docs_search.py
+  s_fd8d2e6184ef9f::t_4690be1dffaf04 1,10,14-17,20-25,32-48,50-52,54-58,61
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "11c8fc3780299ee10ba19541db4a6f05ec7c1385",
+  "prompts": {},
+  "sessions": {
+    "s_fd8d2e6184ef9f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b09c-1ce2-7c93-a79f-895e8722db68",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
