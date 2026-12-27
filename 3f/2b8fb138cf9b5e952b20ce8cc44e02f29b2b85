@@ -1,0 +1,19 @@
+Rules-Engine.md
+  s_d23419ef57a14f::t_3ac9cfd3c98686 22,30-31,33,45-48,59,68
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "3f2b8fb138cf9b5e952b20ce8cc44e02f29b2b85",
+  "prompts": {},
+  "sessions": {
+    "s_d23419ef57a14f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29f44-3f42-7ae2-8727-b615b7cef8c3",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}

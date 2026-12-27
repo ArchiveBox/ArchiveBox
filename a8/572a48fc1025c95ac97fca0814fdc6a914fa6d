@@ -1,0 +1,49 @@
+compare/Mymind-vs-ArchiveBox.md
+  s_0a5527d2fcf50c::t_81f856c5943a09 17-20,26,55
+  s_0a5527d2fcf50c::t_5d5886b03d7e86 10,23,25,37-40,42-43,45-51,57-58,63-65,67-68
+  s_0a5527d2fcf50c::t_d6c9a5237d50b5 7-8,21,24
+  s_0a5527d2fcf50c::t_c3cefff923343e 11,13-14,16,22,27
+compare/Browsertrix-vs-ArchiveBox.md
+  s_0a5527d2fcf50c::t_29e0e3bf1f8be1 10-11,14,24-25,43
+  s_0a5527d2fcf50c::t_ec1ef1e381b3cb 17,26,60
+  s_0a5527d2fcf50c::t_265a0c6414cd95 8-9,18,20,22,27,29,32,42,44-52,54-56,66-69,71-72
+  s_0a5527d2fcf50c::t_6613c35a174cbd 15
+compare/Karakeep-vs-ArchiveBox.md
+  s_0a5527d2fcf50c::t_e337e9121b771b 8-10,13,25,28
+  s_0a5527d2fcf50c::t_67a0347c87637d 21-24,31,61
+  s_0a5527d2fcf50c::t_762288a49ef7d9 75
+  s_0a5527d2fcf50c::t_7cf8f6c9d43e61 7,11-12,17,26,32
+  s_0a5527d2fcf50c::t_65e5efe28028d3 14,16,19-20,30,42-57,62-64,69-72
+compare/Readwise-vs-ArchiveBox.md
+  s_0a5527d2fcf50c::t_698ff585b11e67 17-20,26,40
+  s_0a5527d2fcf50c::t_5cbea7f30063d7 10-11,21,24
+  s_0a5527d2fcf50c::t_091e5b20df01a7 7,12-15,22,27-28
+  s_0a5527d2fcf50c::t_e02865b9ae9ff7 8,23,37-39,41-59,62-64,68-70
+  s_0a5527d2fcf50c::t_a990f4f355af85 73
+compare/Linkwarden-vs-ArchiveBox.md
+  s_0a5527d2fcf50c::t_df66ea7720faf5 8-10,13,21,23,26
+  s_0a5527d2fcf50c::t_35a4f0c986bcf2 7,11-12,15-16,20,24,30-31
+  s_0a5527d2fcf50c::t_107e02ff2e1974 18-19,22,29,60
+  s_0a5527d2fcf50c::t_b3dbafcac72862 14,17,28,40-43,45-56,66-68
+compare/Raindrop-vs-ArchiveBox.md
+  s_0a5527d2fcf50c::t_2718bf6f0d8c74 7,9,20,23,38
+  s_0a5527d2fcf50c::t_5f0a7bd5402937 8,11-12,14-15,21,27
+  s_0a5527d2fcf50c::t_e9cc27cd6f7894 10,16,22,26,36-37,39-41,45-55,57,59-60,62,64-67,69
+  s_0a5527d2fcf50c::t_f0d40fd6f2d83d 17-19,25,44
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a8572a48fc1025c95ac97fca0814fdc6a914fa6d",
+  "prompts": {},
+  "sessions": {
+    "s_0a5527d2fcf50c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a299a3-84b0-7d41-8a9f-5423dd475249",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
