@@ -94,9 +94,9 @@ Meta
 .. toctree::
     :hidden:
 
-    Browsertrix vs ArchiveBox <compare/Browsertrix-vs-ArchiveBox.md>
-    Karakeep vs ArchiveBox <compare/Karakeep-vs-ArchiveBox.md>
-    Linkwarden vs ArchiveBox <compare/Linkwarden-vs-ArchiveBox.md>
-    Mymind vs ArchiveBox <compare/Mymind-vs-ArchiveBox.md>
-    Raindrop vs ArchiveBox <compare/Raindrop-vs-ArchiveBox.md>
-    Readwise vs ArchiveBox <compare/Readwise-vs-ArchiveBox.md>
+    compare/Browsertrix-vs-ArchiveBox.md
+    compare/Karakeep-vs-ArchiveBox.md
+    compare/Linkwarden-vs-ArchiveBox.md
+    compare/Mymind-vs-ArchiveBox.md
+    compare/Raindrop-vs-ArchiveBox.md
+    compare/Readwise-vs-ArchiveBox.md

@@ -37,7 +37,7 @@ Only the `tunnel` profile starts a public connector.
 sudo install -o 65532 -g 65532 -m 600 '<UUID>.json' ./etc/cloudflared/tunnel.json
 ```
 
-```dotenv
+```properties
 BASE_URL=https://example.org
 COMPOSE_PROFILES=tunnel
 TUNNEL_ID=<UUID>
@@ -343,7 +343,7 @@ random application password and secret key on all three. Set
 `COMPOSE_PROFILES=postgres,watchtower` on a private node. Use the same
 `BASE_URL` everywhere. For an existing deployment, preserve its secret key.
 
-```dotenv
+```properties
 COMPOSE_PROFILES=postgres,watchtower,tunnel
 ARCHIVEBOX_MACHINE_ID=node1
 NODE_IP=10.0.0.1
@@ -452,7 +452,7 @@ Keep the `./data:/data` volume. For **Backblaze B2**, add these settings to
 the application key ID for `ARCHIVEBOX_STORAGE_ACCESS_KEY` and the application key for `ARCHIVEBOX_STORAGE_SECRET_KEY`.
 Use the same bucket and folder on every host. Omit `ARCHIVEBOX_STORAGE_LOCATION` for the bucket root.
 
-```dotenv
+```properties
 ARCHIVEBOX_STORAGE_PROVIDER=s3
 ARCHIVEBOX_STORAGE_BUCKET_NAME=<bucket-name>
 ARCHIVEBOX_STORAGE_ENDPOINT_URL=https://s3.us-west-004.backblazeb2.com

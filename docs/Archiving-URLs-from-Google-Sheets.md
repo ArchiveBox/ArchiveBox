@@ -42,7 +42,7 @@ The Persona's Google account needs editing access. This is an agent task you req
 
 ### B. Manual setup: webhooks → n8n → Google Sheets
 
-<img src="screenshots/google-sheets/07-tagged-snapshots.jpg" alt="The three captured URLs with tags imported from the sheet" width="15%" align="right">
+![The three captured URLs with tags imported from the sheet](screenshots/google-sheets/07-tagged-snapshots.jpg)
 
 Import the [n8n workflow](https://raw.githubusercontent.com/ArchiveBox/docs/master/examples/google-sheets-n8n.json) to read URLs **and tags** from your sheet, then fill in the results automatically:
 
@@ -54,7 +54,9 @@ Import the [n8n workflow](https://raw.githubusercontent.com/ArchiveBox/docs/mast
 3. Give the Webhook node a Header Auth credential with header name `Authorization` and a secret value, such as `Bearer YOUR_RANDOM_SECRET`. In ArchiveBox's **Admin → API Outbound Webhooks**, choose **Snapshots**, signal **Update**, and enter n8n's production webhook URL. Set **Authentication token** to the same full header value; enable **Keep last response**. Save, then publish the n8n workflow.
 4. Choose **Import sheet URLs → Execute workflow**. Rows with an empty **Snapshot** cell are archived using the default plugins. Each `sealed` webhook fetches the final title and database `output_size` in bytes, then updates the row matching **URL**. **Screenshot** uses `IMAGE()` to display the actual saved PNG; missing screenshots stay blank.
 
-<p><img src="screenshots/google-sheets/04-n8n-workflow.jpg" alt="Working n8n flow importing URLs and tags and writing capture results back" width="33%"> <img src="screenshots/google-sheets/05-webhook.jpg" alt="ArchiveBox native webhook configured for snapshot updates" width="33%"> <img src="screenshots/google-sheets/06-sheet-results.jpg" alt="Google Sheet with real screenshots, titles, database output sizes, and snapshot links" width="33%"></p>
+n8n workflow | Webhook | Sheet results
+--- | --- | ---
+![Working n8n flow importing URLs and tags and writing capture results back](screenshots/google-sheets/04-n8n-workflow.jpg) | ![ArchiveBox native webhook configured for snapshot updates](screenshots/google-sheets/05-webhook.jpg) | ![Google Sheet with real screenshots, titles, database output sizes, and snapshot links](screenshots/google-sheets/06-sheet-results.jpg)
 
 Google must be able to fetch the screenshot URLs without logging in; click **Allow access** if Sheets prompts before loading images. For this local example, a temporary HTTPS endpoint serves only the test captures' PNGs. Use a reachable screenshot origin for your deployment; the **Snapshot** links can still lead to your private ArchiveBox. To use different column names, change the mappings in **Update matching URL row**.
 

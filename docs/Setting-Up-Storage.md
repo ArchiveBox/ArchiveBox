@@ -61,7 +61,7 @@ For NVMe scheduling on TrueNAS and faster repeat reads from SQLite on compressed
 
 These [ARC settings](https://openzfs.github.io/openzfs-docs/Performance%20and%20Tuning/Module%20Parameters.html) were tested on a 16 GiB Linux host running ArchiveBox and Chrome.
 
-```conf
+```text
 # /etc/modprobe.d/zfs.conf
 options zfs zfs_arc_max=4294967296 zfs_arc_min=134217728 zfs_arc_sys_free=1073741824
 ```
