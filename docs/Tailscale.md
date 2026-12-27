@@ -26,19 +26,21 @@ Use the host’s Tailscale address as the **ArchiveBox Server URL**. For example
 
 If the server doesn’t appear automatically, try its Tailscale IP or [MagicDNS name](https://tailscale.com/docs/features/magicdns) from [Machines](https://login.tailscale.com/admin/machines). Keep the port number, e.g. `http://archivebox:5797`.
 
-Try that URL in a browser on the second device. Once the ArchiveBox index or login page loads, use the same URL in the ArchiveBox app, including [ArchiveBox for Windows](https://archivebox.io/apps/Windows/#get-started).
+Open the URL in a browser on the second device. If you see the ArchiveBox index or login page, you can use the same URL in any of the apps below.
 
-| [ArchiveBox for Mac](https://archivebox.io/apps/iOS/#get-started) | [ArchiveBox for Android](https://archivebox.io/apps/Android/#get-started) |
+| [![](images/downloads/archivebox.svg) ArchiveBox for Mac](https://archivebox.io/apps/iOS/#get-started) | [![](images/downloads/archivebox.svg) ArchiveBox for Windows](https://archivebox.io/apps/Windows/#get-started) |
 | --- | --- |
-| ![ArchiveBox server discovery on macOS](https://archivebox.io/apps/iOS/screenshots/images/macos/discovery.png) | ![ArchiveBox server discovery on Android](https://archivebox.io/apps/Android/screenshots/discovery.png) |
+| ![ArchiveBox server discovery on macOS](https://archivebox.io/apps/iOS/screenshots/images/macos/discovery.png) | ![ArchiveBox for Windows with the Remote server option](https://archivebox.io/apps/Windows/screenshots/Welcome.png) |
 
-The [browser extension](https://archivebox.io/apps/Extension/) uses the computer’s Tailscale connection.
-
-![Browser extension connected to ArchiveBox at 100.64.0.1 with the server and API key verified](screenshots/tailscale/extension.png)
-
-| [iPhone and iPad](https://archivebox.io/apps/iOS/#get-started) | [ArchiveBox Desktop](https://archivebox.io/apps/Electron/#get-started) |
+| [![](images/downloads/archivebox.svg) ArchiveBox for iPhone and iPad](https://archivebox.io/apps/iOS/#get-started) | [![](images/downloads/archivebox.svg) ArchiveBox for Android](https://archivebox.io/apps/Android/#get-started) |
 | --- | --- |
-| ![Localhost and a second ArchiveBox server on iPhone](screenshots/tailscale/iphone-servers.png) | ![Saved servers in ArchiveBox Desktop](screenshots/tailscale/electron-servers.png) |
+| ![Localhost and a second ArchiveBox server on iPhone](screenshots/tailscale/iphone-servers.png) | ![ArchiveBox server discovery on Android](https://archivebox.io/apps/Android/screenshots/discovery.png) |
+
+ArchiveBox Desktop and the browser extension use the computer’s Tailscale connection.
+
+| [![](images/downloads/archivebox.svg) ArchiveBox Desktop](https://archivebox.io/apps/Electron/#get-started) | [![](images/downloads/archivebox.svg) ArchiveBox browser extension](https://archivebox.io/apps/Extension/#get-the-extension) |
+| --- | --- |
+| ![Saved servers in ArchiveBox Desktop](screenshots/tailscale/electron-servers.png) | ![Browser extension connected to ArchiveBox at 100.64.0.1 with the server and API key verified](screenshots/tailscale/extension.png) |
 
 ### 🔗 Share a machine with another Tailscale user
 

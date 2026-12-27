@@ -7,7 +7,7 @@ A **Crawl** is an archiving job with one or more URLs. Each capture of a URL is 
 - `on_CrawlSetup__…` runs during setup. Use it for work shared by the whole Crawl, such as starting a browser.
 - `on_Snapshot__…` runs for each matching Snapshot. Use it to save a file, extract metadata or discover more URLs.
 
-ArchiveBox and [`abx-dl`](https://github.com/ArchiveBox/abx-dl), the standalone downloader, use the same [hook names, arguments and output format](https://github.com/ArchiveBox/abx-plugins#plugin-contract).
+ArchiveBox and [`abx-dl`](https://github.com/ArchiveBox/abx-dl) use the same [hook names, arguments and output format](https://github.com/ArchiveBox/abx-plugins#plugin-contract).
 
 ## 🧩 Plugin files
 
