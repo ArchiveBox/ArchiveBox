@@ -65,11 +65,14 @@ def create_tags(names: Iterable[str]) -> int:
         return 1
 
     created_count = 0
+    failed_count = 0
     for name in name_list:
-        if not Tag.normalize_name(name):
+        try:
+            tag, created = Tag.get_or_create_by_name(name)
+        except ValueError as err:
+            rprint(f"[red]Could not create tag: {err}[/red]", file=sys.stderr)
+            failed_count += 1
             continue
-
-        tag, created = Tag.get_or_create_by_name(name)
 
         if not is_tty:
             write_record(tag.to_json())
@@ -81,7 +84,7 @@ def create_tags(names: Iterable[str]) -> int:
             rprint(f"[dim]Tag already exists: {tag.name}[/dim]", file=sys.stderr)
 
     rprint(f"[green]Created {created_count} new tags[/green]", file=sys.stderr)
-    return 0
+    return 1 if failed_count else 0
 
 
 # =============================================================================
@@ -170,7 +173,7 @@ def update_tags(name: str | None = None) -> int:
                 tag = Tag.objects.get(name=old_name)
 
             # Apply updates from CLI flags
-            if name:
+            if name is not None:
                 try:
                     rename_tag(tag, name)
                 except ValueError as err:

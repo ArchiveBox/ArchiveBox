@@ -35,6 +35,7 @@ def _tag_names(data_dir):
         ("news", 'Tag "news" already exists'),
         ("News", 'Tag "news" already exists'),
         ("   ", "Tag name is required"),
+        ("", "Tag name is required"),
     ],
 )
 def test_tag_update_reports_unusable_name(initialized_archive, new_name, message):
@@ -48,6 +49,19 @@ def test_tag_update_reports_unusable_name(initialized_archive, new_name, message
     assert "Traceback" not in result.stderr
     assert parse_jsonl_output(result.stdout) == []
     assert _tag_names(initialized_archive) == ["news", "tech"]
+
+
+def test_tag_update_continues_after_conflict(initialized_archive):
+    _run_tag(initialized_archive, "create", "news", "tech")
+    # "tech" conflicts with "news"; "news" itself may still change its case.
+    records = "".join(_run_tag(initialized_archive, "list", f"--name={name}").stdout for name in ("tech", "news"))
+
+    result = _run_tag(initialized_archive, "update", "--name=News", stdin=records)
+
+    assert result.returncode == 1
+    assert 'Could not rename tag tech: Tag "news" already exists' in result.stderr
+    assert [record["name"] for record in parse_jsonl_output(result.stdout)] == ["News"]
+    assert _tag_names(initialized_archive) == ["News", "tech"]
 
 
 def test_tag_update_renames_tag_and_allows_case_change(initialized_archive):
@@ -70,3 +84,12 @@ def test_tag_create_reuses_existing_tag(initialized_archive):
     existing = parse_jsonl_output(first.stdout)
     assert parse_jsonl_output(again.stdout) == existing * 2
     assert _tag_names(initialized_archive) == ["R&D"]
+
+
+def test_tag_create_reports_blank_name(initialized_archive):
+    result = _run_tag(initialized_archive, "create", "", "news")
+
+    assert result.returncode == 1
+    assert "Tag name is required" in result.stderr
+    assert [record["name"] for record in parse_jsonl_output(result.stdout)] == ["news"]
+    assert _tag_names(initialized_archive) == ["news"]
