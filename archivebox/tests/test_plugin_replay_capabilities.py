@@ -1,4 +1,4 @@
-"""Plugin replay declarations drive native replay and portable export selection."""
+"""The original URL and HTML export must select the same saved document."""
 
 from archivebox.tests import streaming_content
 import json
@@ -12,17 +12,41 @@ from archivebox.tests.test_original_domain_replay import DOMAIN_HOST, saved_site
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
-def test_html_page_roles_cover_saved_page_and_article_producers():
-    assert get_snapshot_role_names("html_page") == (
+def test_canonical_html_roles_cover_saved_page_and_article_producers():
+    assert get_snapshot_role_names("canonical_html") == (
         "singlefile",
         "chrome_extension_singlefile",
         "dom",
         "wget",
+        "responses",
         "readability",
         "defuddle",
         "mercury",
         "trafilatura",
     )
+
+
+def test_canonical_html_uses_the_declared_file_order(client, saved_site):
+    from archivebox.domains.exports import captured_pages
+    from archivebox.plugins.discovery import get_snapshot_canonical_html
+
+    snapshot, output, body = saved_site[0]
+    result = snapshot.archiveresult_set.get()
+    # The same capture contains other HTML. Neither lexical order nor file
+    # size identifies the main document. The producer knows its fallback.
+    other = saved_site[1][1]
+    selected = output.with_name("selected.html")
+    selected.write_bytes(other.read_bytes())
+    result.output_str = "dom/selected.html"
+    result.output_files = {p.name: {"size": p.stat().st_size, "mimetype": "text/html"} for p in (output, selected)}
+    result.save(update_fields=["output_str", "output_files"])
+    assert list(get_snapshot_canonical_html(snapshot, [result])) == ["dom/selected.html", "dom/output.html"]
+    assert captured_pages([snapshot])[0][3] == "dom/selected.html"
+    assert b"New Links" in client.get("/", HTTP_HOST=DOMAIN_HOST).content
+    selected.unlink()
+    assert captured_pages([snapshot])[0][3] == "dom/output.html"
+    assert client.get("/", HTTP_HOST=DOMAIN_HOST).status_code == 200
+    assert output.read_bytes() == body
 
 
 def test_article_html_opens_in_the_file_browser():

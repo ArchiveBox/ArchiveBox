@@ -327,7 +327,7 @@ def test_single_domain_saved_html_keeps_source_and_viewer_separate(snapshot, cli
     snapshot.save(update_fields=["permissions"])
     # Exercise new providers as they ship. The replay policy must also cover
     # arbitrary helper files and old collections without result manifests.
-    providers = set(get_snapshot_role_names("html_page"))
+    providers = set(get_snapshot_role_names("canonical_html"))
     providers.update(p.name for p in get_plugin_catalog().values() if "text/html" in p.manifest.get("output_mimetypes", ()))
     assert {"singlefile", "readability", "dom", "wget", "defuddle", "mercury", "trafilatura"} <= providers
     paths = []

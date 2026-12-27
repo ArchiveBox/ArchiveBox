@@ -123,7 +123,7 @@ from archivebox.plugins.discovery import (
     get_snapshot_role_names,
     plugin_has_custom_full_response,
     serve_plugin_static_asset,
-    get_snapshot_role_paths,
+    get_snapshot_canonical_html,
     plugin_modules,
     get_saved_page_roots,
 )
@@ -1786,12 +1786,11 @@ def _serve_original_domain_replay(request: HttpRequest, domain: str, path: str =
     exact = [item for item in snapshots if (urlsplit(item.url).path or "/") == f"/{path}" and urlsplit(item.url).query == query]
     for snapshot in exact:
         results = list(snapshot.archiveresult_set.filter(status=ArchiveResult.StatusChoices.SUCCEEDED))
-        for output_path in get_snapshot_role_paths(snapshot, results, "html_page"):
-            if Path(output_path).suffix.lower() in {".html", ".htm"}:
-                try:
-                    return _serve_snapshot_replay(request, snapshot, output_path)
-                except Http404:
-                    continue
+        for output_path in get_snapshot_canonical_html(snapshot, results):
+            try:
+                return _serve_snapshot_replay(request, snapshot, output_path)
+            except Http404:
+                continue
 
     # A response captured for /item?id=1 must never stand in for /item?id=2.
     # Snapshot URL selection above retains the original query verbatim.

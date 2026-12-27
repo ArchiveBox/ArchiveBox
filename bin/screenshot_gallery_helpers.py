@@ -359,7 +359,7 @@ def prepare_site_navigation(crawl_id, site_directory):
     """Fill missing capture roles for the disposable, app-owned local site."""
     from archivebox.core.models import ArchiveResult, Snapshot
     from archivebox.crawls.models import Crawl
-    from archivebox.plugins.discovery import get_snapshot_role_paths
+    from archivebox.plugins.discovery import get_snapshot_canonical_html
 
     directory = Path(site_directory)
     crawl = Crawl.objects.get(pk=crawl_id)
@@ -381,7 +381,7 @@ def prepare_site_navigation(crawl_id, site_directory):
         if snapshot.status != Snapshot.StatusChoices.SEALED:
             raise ValueError("Wait for the gallery crawl to finish before preparing replay fixtures.")
         results = list(snapshot.archiveresult_set.filter(status=ArchiveResult.StatusChoices.SUCCEEDED))
-        if not any((snapshot.output_dir / relative).is_file() for relative in get_snapshot_role_paths(snapshot, results, "html_page")):
+        if not any((snapshot.output_dir / relative).is_file() for relative in get_snapshot_canonical_html(snapshot, results)):
             relatives = {"dom/gallery-fixture/output.html": ("text/html", html)}
             relatives.update({f"dom/gallery-fixture/{name}": (mime, data) for name, mime, data in assets})
             for relative, (_, data) in relatives.items():
@@ -484,7 +484,7 @@ def news_urls():
 
 def select_gallery_snapshots(snapshots, urls, evidence):
     from archivebox.core.models import Snapshot
-    from archivebox.plugins.discovery import get_snapshot_role_paths
+    from archivebox.plugins.discovery import get_snapshot_canonical_html
 
     candidates = {snapshot.url: snapshot for snapshot in snapshots}
     eligible = []
@@ -499,7 +499,7 @@ def select_gallery_snapshots(snapshots, urls, evidence):
         status = navigation.get("status") if isinstance(navigation, dict) else None
         browser_ok = isinstance(status, int) and 200 <= status < 400 and navigation.get("url") == url and not navigation.get("error")
         paths = {
-            "html": next(get_snapshot_role_paths(snapshot, results, "html_page"), None),
+            "html": next(get_snapshot_canonical_html(snapshot, results), None),
             "screenshot": snapshot.plugin_output_path("screenshot", archive_results=results),
             "wacz": snapshot.plugin_output_path("archivewebpage", archive_results=results),
         }

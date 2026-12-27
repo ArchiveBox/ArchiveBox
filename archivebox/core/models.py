@@ -5133,22 +5133,10 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         )
         ordered_outputs = order_snapshot_outputs(list(outputs_by_name.values()), config=runtime_config)
         best_result = ordered_outputs[0] if ordered_outputs else {"path": "about:blank", "result": None}
-        # Start with a responsive saved document, not a screenshot covering a
-        # replay that may never work in an embedded browser. Card ordering stays
-        # unchanged; the browser can promote WACZ only after it actually loads.
+        # The first preview can be an image. Keep its preference independent
+        # of the HTML for the original URL and the order of the output cards.
         best_result = next(
-            (
-                outputs_by_name[name]
-                for name in (
-                    "singlefile",
-                    "chrome_extension_singlefile",
-                    "chrome_mhtml",
-                    "screenshot",
-                    "chrome_extension_screenshot",
-                    "chrome_extension_viewport",
-                )
-                if name in outputs_by_name
-            ),
+            (outputs_by_name[name] for name in get_snapshot_role_names("initial_preview") if name in outputs_by_name),
             best_result,
         )
 

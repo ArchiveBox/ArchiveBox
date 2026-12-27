@@ -19,7 +19,7 @@ from abx_plugins.plugins.base.html import Resources
 from archivebox.plugins.discovery import (
     get_file_previewer,
     get_full_card_asset_providers,
-    get_snapshot_role_paths,
+    get_snapshot_canonical_html,
     read_static_assets,
     rewrite_saved_document,
 )
@@ -38,7 +38,7 @@ class ExportLimitExceeded(ValueError):
 
 
 def captured_pages(snapshots):
-    """Use the same saved HTML preference as original-domain replay."""
+    """Use the same saved HTML as the original URL."""
     pages = []
     seen = set()
     for snapshot in snapshots:
@@ -47,9 +47,9 @@ def captured_pages(snapshots):
             continue
         results = list(snapshot.archiveresult_set.all())
         root = snapshot.output_dir.resolve()
-        for path in get_snapshot_role_paths(snapshot, results, "html_page"):
+        for path in get_snapshot_canonical_html(snapshot, results):
             source = (root / path).resolve()
-            if source.is_relative_to(root) and source.is_file() and source.suffix.lower() in {".html", ".htm"}:
+            if source.is_relative_to(root) and source.is_file():
                 pages.append((snapshot.pk, snapshot.url, root, source.relative_to(root).as_posix(), key))
                 seen.add(key)
                 break

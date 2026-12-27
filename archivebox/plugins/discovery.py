@@ -53,7 +53,17 @@ def _validate_presentation_metadata(name: str, manifest: dict[str, Any]) -> None
                 raise ValueError(f"{name}: {key} must be a string")
         elif key in {"icon_hidden", "card_hidden", "card_interactive", "snapshot_files"} and type(value) is not bool:
             raise ValueError(f"{name}: {key} must be boolean")
-        elif key in {"snapshot_output_order", "snapshot_stack_order", "snapshot_thumbnail_order"} and type(value) is not int:
+        elif (
+            key
+            in {
+                "snapshot_output_order",
+                "snapshot_stack_order",
+                "snapshot_thumbnail_order",
+                "snapshot_canonical_html_order",
+                "snapshot_initial_preview_order",
+            }
+            and type(value) is not int
+        ):
             raise ValueError(f"{name}: {key} must be an integer")
 
     aliases = manifest.get("archive_result_aliases", [])
@@ -264,10 +274,14 @@ def get_snapshot_role_names(role: str) -> tuple[str, ...]:
     providers = []
     for plugin in get_plugin_catalog().values():
         enabled = plugin.manifest.get(manifest_key)
+        # For ordered choices the presence of a rank is enough. Zero is
+        # the highest preference and must not be treated as a false flag.
+        if role in {"canonical_html", "initial_preview"}:
+            enabled = f"{manifest_key}_order" in plugin.manifest
         if role == "files" and enabled is None:
-            # Keep direct page replay and full cards in control of their own links.
+            # Saved HTML and full cards already have their own links.
             enabled = not (
-                plugin.manifest.get("snapshot_html_page")
+                "snapshot_canonical_html_order" in plugin.manifest
                 or get_plugin_template(plugin.name, "full", fallback=False)
                 or plugin_has_custom_full_response(plugin.name)
             )
@@ -298,6 +312,41 @@ def get_snapshot_role_result(results, role: str):
     """Select the first successful result declared for a presentation role."""
     results_by_name = {result.plugin: result for result in results if result.status == "succeeded"}
     return next((results_by_name[name] for name in get_snapshot_role_names(role) if name in results_by_name), None)
+
+
+def get_snapshot_canonical_html(snapshot, results):
+    """Yield saved paths for the original URL and HTML export, in plugin preference order."""
+    by_name = {}
+    for result in results:
+        if result.status == "succeeded":
+            by_name.setdefault(result.plugin, []).append(result)
+
+    seen = set()
+    for name in get_snapshot_role_names("canonical_html"):
+        for result in by_name.get(name, ()):
+            # A plugin may capture an entire site or frames from unrelated
+            # URLs. Only its chosen documents can stand for the snapshot URL.
+            files = result.output_file_map()
+            select = getattr(plugin_module(get_plugin_name(name), "documents"), "get_snapshot_canonical_html", None)
+            output = (result.output_str or "").strip()
+            if select:
+                paths = select(snapshot_root=snapshot.output_dir.resolve(), url=snapshot.url, output_str=output, output_files=files)
+            else:
+                paths = (output, get_plugin_default_output_path(name))
+            for path in paths:
+                if not isinstance(path, str) or not path.lower().endswith((".html", ".htm", ".xhtml")):
+                    continue
+                if files:
+                    path = result.output_file_path(path, files)
+                elif "/" not in path:
+                    # Older captures only stored a filename in output_str.
+                    path = f"{name}/{path}"
+                if not path or path in seen or "\\" in path or ".." in path.split("/") or PurePosixPath(path).is_absolute():
+                    continue
+                if not files and not path.startswith(f"{name}/"):
+                    continue
+                seen.add(path)
+                yield path
 
 
 def get_snapshot_role_paths(snapshot, results, role: str):
