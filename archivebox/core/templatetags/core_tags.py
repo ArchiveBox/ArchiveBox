@@ -432,7 +432,7 @@ def snapshot_related_files_tag(context, page, plugins):
     from archivebox.core.list_results_util import snapshot_articles, snapshot_related_files
 
     snapshots = list(page.result_list)
-    links = snapshot_related_files(snapshots, plugins.split(","), context, media=True)
+    links = snapshot_related_files(snapshots, plugins.strip().split(","), context, media=True)
     # Summary links follow the Articles grid's reader preference. Resolve
     # the whole page together without opening any saved documents.
     articles = snapshot_articles(snapshots)
@@ -450,7 +450,7 @@ def snapshot_files(context, page, *, filetype=None, order_by="path", per_snapsho
         raise ValueError("Order snapshot files by path or size")
     selected = []
     outputs = snapshot_output_files(page.result_list, filetype=filetype)
-    links = snapshot_related_files([obj for obj, files in outputs if files], related.split(","), context) if related else {}
+    links = snapshot_related_files([obj for obj, files in outputs if files], related.strip().split(","), context) if related else {}
     for snapshot, files in outputs:
         candidates = list(file_references(snapshot, files, context, largest_only=per_snapshot == 1 and order_by == "-size"))
         if len(candidates) > 1:
@@ -466,10 +466,7 @@ def snapshot_files(context, page, *, filetype=None, order_by="path", per_snapsho
             # avoid submitting multiple tag editors for the same snapshot.
             extras["date"] = page.model_admin.created_at_display(snapshot)
             extras["tags"] = page.model_admin.tags_badges(snapshot)
-            extras["works"] = files.get("citationgraph/works.json")
-            for item in candidates:
-                item["thumbnail"] = files.get(f"pdftoppm/{item['path']}.png")
-        elif related:
+        if related:
             # The native search stream discards script tags, including
             # json_script. Use an autoescaped data attribute on the snapshot.
             extras["related_files"] = json.dumps(files)

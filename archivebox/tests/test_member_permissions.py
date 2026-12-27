@@ -790,3 +790,58 @@ def test_shared_snapshot_graph_uses_only_its_replay_grant(member, library, admin
     snapshot.shared_with.remove(member)
     for path in (route.path, card, preview):
         assert replay.get(path).status_code == 302
+
+
+def test_shared_paper_uses_snapshot_scope_for_collection_and_pdf_metadata(member, library, admin_user):
+    import json
+
+    from django.urls import reverse
+
+    from archivebox.core.models import ArchiveResult
+
+    member.is_staff = True
+    member.save(update_fields=["is_staff"])
+    grant(member, "core.view_snapshot")
+    snapshot = capture(admin_user, "https://doi.org/10.1109/FOCS.2017.78")
+    output = snapshot.output_dir / "citationgraph/works.json"
+    output.parent.mkdir(parents=True, exist_ok=True)
+    title = "Approximating the Held-Karp Bound for Metric TSP in Nearly-Linear Time"
+    doi = "https://doi.org/10.1109/focs.2017.78"
+    reference = "https://doi.org/10.1287/moor.20.2.257"
+    titles = {reference: "Fast Approximation Algorithms for Fractional Packing and Covering Problems"}
+    output.write_text(json.dumps([{"title": title, "doi": doi, "references": [reference], "reference_titles": titles}]))
+    post = output.with_name("citationgraph.json")
+    article = {"@context": "https://schema.org", "@type": "ScholarlyArticle", "headline": title, "url": doi}
+    post.write_text(json.dumps(article))
+    ArchiveResult.objects.create(
+        snapshot=snapshot,
+        plugin="citationgraph",
+        status="succeeded",
+        output_str=output.name,
+        output_files={f.name: {"size": f.stat().st_size, "mimetype": "application/json"} for f in (output, post)},
+    )
+    path = reverse("citationgraph-paper", args=[snapshot.pk])
+    raw = reverse("admin:core_snapshot_preview", args=[snapshot.pk, "citationgraph", output.name], query={"metadata": 1})
+    metadata = reverse("admin:core_snapshot_preview", args=[snapshot.pk, "citationgraph", post.name], query={"metadata": 1})
+    # Both the viewer and on-demand data must lose access immediately on revocation.
+    for shared in (False, True, False):
+        if shared:
+            snapshot.shared_with.add(member)
+        else:
+            snapshot.shared_with.remove(member)
+        assert library.get(raw).status_code == 404
+        for url in (path, path + "?neighbors=1", metadata):
+            response = library.get(url)
+            assert response.status_code == (200 if shared else 404), url
+            if shared and url == path:
+                assert title.encode() in response.content
+            if shared and url == metadata:
+                assert response.json() == article
+        batch = library.get(path, {"titles": "references", "indices": "0"})
+        assert batch.status_code == (200 if shared else 404)
+        if shared:
+            assert batch.json() == {}
+            assert library.get(path, {"titles": "references", "indices": "1"}).status_code == 404
+            set_machine_config(CITATIONGRAPH_ENABLED=False)
+            assert library.get(path).status_code == 200
+            assert library.get(path, {"titles": "references", "indices": "0"}).status_code == 403

@@ -13,7 +13,7 @@
     if (window.name === 'file-preview') document.querySelector('.archivebox-text-preview-header')?.style.setProperty('display', 'none');
     if (parent === window || !['preview', 'file-preview'].includes(window.name)) return;
     {% if plugin_preview %}
-    // Keep margins (notably Citation Graph's first and last rows) inside the
+    // Keep the first and last rows' margins inside the
     // measured body. Viewport minimums would prevent shrinking after search.
     if (getComputedStyle(document.body).display === 'block') document.body.style.display = 'flow-root';
     document.documentElement.classList.add('embedded-output');
