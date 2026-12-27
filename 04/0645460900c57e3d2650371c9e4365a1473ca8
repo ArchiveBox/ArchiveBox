@@ -1,0 +1,21 @@
+archivebox/core/routes_util.py
+  s_557010352b5004::t_de3a9efa2988fe 340,347-351
+archivebox/tests/test_allowed_public_hosts.py
+  s_557010352b5004::t_240c111cad2797 41-46
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "040645460900c57e3d2650371c9e4365a1473ca8",
+  "prompts": {},
+  "sessions": {
+    "s_557010352b5004": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a272de-befb-7641-b94a-9064172da766",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
