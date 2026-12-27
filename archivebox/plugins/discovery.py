@@ -51,7 +51,10 @@ def _validate_presentation_metadata(name: str, manifest: dict[str, Any]) -> None
         if key in string_fields:
             if not isinstance(value, str):
                 raise ValueError(f"{name}: {key} must be a string")
-        elif key in {"icon_hidden", "card_hidden", "card_interactive", "snapshot_files"} and type(value) is not bool:
+        elif (
+            key in {"icon_hidden", "card_hidden", "card_interactive", "snapshot_files", "snapshot_primary_preview"}
+            and type(value) is not bool
+        ):
             raise ValueError(f"{name}: {key} must be boolean")
         elif (
             key

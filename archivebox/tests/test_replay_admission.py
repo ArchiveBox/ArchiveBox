@@ -1893,7 +1893,7 @@ def test_installed_static_asset_does_not_take_an_ordinary_slot_or_skip_snapshot_
     install_required_binary_from_config(Path(get_plugins_dir()) / "archivewebpage", "archivewebpage", env=env)
     prepare_installed_static_assets({"archivewebpage": get_plugin_catalog()["archivewebpage"]}, env)
     path = "/_static/sw-index.js"
-    cache = library / "cache/archivewebpage/replay"
+    cache = library / "cache/archivewebpage/_static"
     asset = json.loads((cache / "assets.json").read_text())["assets"][path.lstrip("/")]
     wire = (cache / asset["filename"]).read_bytes()
     assert gzip.decompress(wire)

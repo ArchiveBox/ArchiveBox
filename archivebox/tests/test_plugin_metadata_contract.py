@@ -14,6 +14,8 @@ pytestmark = pytest.mark.django_db(transaction=True)
         ("snapshot_output_order", True),
         ("inputs", "content.html"),
         ("snapshot_primary_preview", "true"),
+        ("snapshot_initial_preview_order", True),
+        ("snapshot_canonical_html_order", True),
         ("snapshot_thumbnail_cards", [{"archive_result_name": "title", "order": "0"}]),
         ("default_output_path", "../title.txt"),
         ("static_assets", {"wacz": ["../secret"]}),

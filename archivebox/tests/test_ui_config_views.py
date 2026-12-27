@@ -6,6 +6,7 @@ from django.test import RequestFactory
 
 from archivebox.config import views as config_views
 from archivebox.plugins import views as plugin_views
+from archivebox.plugins.discovery import get_plugin_catalog
 from archivebox.core import views as core_views
 from archivebox.config import CONSTANTS
 from archivebox.config.common import get_config_with_sources
@@ -252,7 +253,7 @@ def test_binary_detail_view_marks_unrecorded_binary(admin_request):
 def test_plugin_detail_view_renders_shipped_plugin_config_in_dedicated_sections(admin_request, machine):
     context = unwrap(plugin_views.plugin_detail_view)(admin_request("/admin/environment/plugins/builtin.wget/"), key="builtin.wget")
 
-    assert context["title"] == "Wget"
+    assert context["title"] == get_plugin_catalog()["wget"].config.title
     assert len(context["data"]) == 5
 
     summary_section, hooks_section, metadata_section, config_section, properties_section = context["data"]

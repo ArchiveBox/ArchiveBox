@@ -1525,9 +1525,9 @@ async function replayHarness(page, exportedWacz, directory, baseUrl, adminUrl, o
   // snapshot route. This harness is gallery infrastructure, not an export mode.
   const auth = await replayAuthUrl(page, snapshotsUrl, originalUrl);
   auth.searchParams.delete('original_domain');
-  auth.searchParams.set('next', '/replay/ui.js');
+  auth.searchParams.set('next', '/_static/ui.js');
   const first = await page.goto(auth.href, {waitUntil: 'domcontentloaded'});
-  if (!first || first.status() !== 200 || !new URL(first.url()).pathname.endsWith('/replay/ui.js')) throw new Error('Installed ReplayWeb.page assets are unavailable.');
+  if (!first || first.status() !== 200 || !new URL(first.url()).pathname.endsWith('/_static/ui.js')) throw new Error('Installed ReplayWeb.page assets are unavailable.');
   fs.writeFileSync(path.join(playerDirectory, 'replay/ui.js'), await first.buffer());
   for (const name of ['sw.js', 'sw-index.js', 'replay.html']) {
     const response = await page.goto(new URL(name, first.url()).href, {waitUntil: 'domcontentloaded'});

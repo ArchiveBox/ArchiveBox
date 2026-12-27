@@ -102,11 +102,15 @@ def test_html_export_matches_loose_recordings_during_copy(snapshot, browser_runt
     root = portable / snapshot.static_archive_path
     assert (root / "legacy/recordings/page.WARC.GZ").read_bytes() == recording
     assert (root / "_static/ui.js").read_bytes() == original_script.read_bytes()
-    player = root / "_archivebox/viewers/archivewebpage/replay"
+    (viewer,) = (root / "_archivebox").glob("*-full.html")
+    document = viewer.read_text()
+    assert "../legacy/recordings/page.WARC.GZ" in document
+    static_base = "viewers/archivewebpage/_static/"
+    assert f'<script src="{static_base}ui.js"></script>' in document
+    assert f'data-replaybase="{static_base}"' in document
+    player = viewer.parent / static_base
     assert (player / "ui.js").stat().st_size > 0
     assert (player / "sw.js").stat().st_size > 0
-    (viewer,) = (root / "_archivebox").glob("*-full.html")
-    assert "../legacy/recordings/page.WARC.GZ" in viewer.read_text()
     assert f"../../_archivebox/{viewer.name}" in (root / "legacy/recordings/index.html").read_text()
     details = html.fromstring((root / "index.html").read_bytes())
     (href,) = details.xpath('//div[@class="loose-items"]/a[contains(., "page.WARC.GZ")]/@href')

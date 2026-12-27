@@ -644,7 +644,7 @@
       {% if output_path or zip_url %}
         {% if output_path or static_export %}<a download href="{{ zip_url }}"
         {% elif admin_login_hint %}<a href="{{ zip_url }}"
-        {% else %}<button type="button" data-zip-path="{{ zip_url|url_without_query }}{% if card %}?card={{ card|urlencode }}{% endif %}"
+        {% else %}<button type="button" data-zip-path="{{ zip_url|url_without_query }}{% if selection %}?{{ selection }}{% endif %}"
         {% endif %}
           id="download-zip" class="action archivebox-zip-button"
           aria-label="{% if output_path %}Download ZIP{% else %}{% translate 'Download Zip' %}{% endif %}"
@@ -1003,6 +1003,8 @@
           const requested = viewParams.get("previewer");
           const preferred = choices.find(item => item.name === requested)
             || choices.find(item => item.plugin || item.name === "card")
+            // SVG also supports Source. Open the image unless another view was requested.
+            || choices.find(item => item.name === "image")
             || (choices.find(item => item.name === "{{ initial_view|default:'source'|escapejs }}"))
             || choices[0];
           if (preferred && (choices.length > 1 || requested || preferred.plugin)) viewParams.set("previewer", preferred.name);
@@ -1050,7 +1052,9 @@
           } else {
             choices = localPreviewers(file, file.preview && file.type?.startsWith("text/"));
           }
-          const mode = setPreviewers(file, choices);
+          // ZIP text modes are known only after reading the member. An empty
+          // first pass must not erase the article view requested on reload.
+          const mode = file.preview || choices.length ? setPreviewers(file, choices) : undefined;
           saveLayout(!readyAtSelection);
           return renderFilePreview(file, mode);
         }

@@ -2180,6 +2180,7 @@ class TestUrlRouting:
         self._run(
             """
             from archivebox.core.context_processors import get_static_cache_key
+            from archivebox.plugins.discovery import get_plugin_catalog
             from archivebox.tests.test_orm_helpers import public_replay_snapshot
 
             snapshot = public_replay_snapshot(get_snapshot())
@@ -2212,7 +2213,7 @@ class TestUrlRouting:
             snapshot_host = get_snapshot_host(str(snapshot.id))
             console_frames = [
                 frame for frame in frames.frames
-                if frame.get("title") == "consolelog card"
+                if frame.get("title") == f'{get_plugin_catalog()["consolelog"].config.title} card'
                 and frame.get("src") == f"http://{snapshot_host}/_card/{console_result.id}?_abx_rev={revision}"
             ]
             assert len(console_frames) == 1, frames.frames

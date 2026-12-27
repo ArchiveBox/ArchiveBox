@@ -1083,6 +1083,27 @@ def _plugin_full_preview_response(
         plugin = "ytdlp"
     elif result and request.GET.get("card"):
         plugin = _output_card_plugin(request, result, rel_path)
+    # Previewer selection can already inspect the saved file. Resolve and
+    # validate its root once under the same deadline as the preview itself.
+    with measure_replay_phase(request, "output_lookup"):
+        with measure_replay_io(request, "output_root_lookup") as operation:
+            from archivebox.core.replay_timing import REPLAY_PREHEADER_CANCELLED
+            from archivebox.misc.replay_open import REPLAY_SELECT_OUTPUT_ROOT, ReplayOpenCancelled, is_fuse_path
+
+            candidates = snapshot.storage_path_candidates()
+            select_root = getattr(request, "scope", {}).get(REPLAY_SELECT_OUTPUT_ROOT) if operation is not None else None
+            if select_root is not None and len(candidates) > 1 and any(is_fuse_path(path) for path in candidates):
+                if getattr(request, "scope")[REPLAY_PREHEADER_CANCELLED]():
+                    raise ReplayOpenCancelled
+                document_root = select_root(candidates, operation)
+            else:
+                document_root = snapshot.output_dir
+            if not candidates:
+                raise Http404
+            if document_root not in candidates:
+                _validate_archive_root(request, candidates[0], document_root)
+        _resolve_archive_path(document_root, rel_path, request=request)
+
     previewer = None
     if not media_preview:
         files = result.output_file_map() if result else {}
@@ -1090,7 +1111,7 @@ def _plugin_full_preview_response(
         previewer = get_file_previewer(
             rel_path,
             str(info.get("mimetype") or ""),
-            root=snapshot.output_dir,
+            root=document_root,
             view=request.GET.get("previewer"),
         )
         if previewer and not previewer[1]:
@@ -1114,28 +1135,6 @@ def _plugin_full_preview_response(
         cover = rel_path.removeprefix(f"{result.plugin}/") in get_screenshot_filenames(result.plugin)
         if not cover and Path(rel_path).with_suffix("") != Path(main_output).with_suffix(""):
             return None
-
-    # Preview templates can read saved artifacts before the static-file view.
-    # Apply the same boundary here so a rendered preview cannot bypass the
-    # containment check that protects raw and ranged file responses.
-    with measure_replay_phase(request, "output_lookup"):
-        with measure_replay_io(request, "output_root_lookup") as operation:
-            from archivebox.core.replay_timing import REPLAY_PREHEADER_CANCELLED
-            from archivebox.misc.replay_open import REPLAY_SELECT_OUTPUT_ROOT, ReplayOpenCancelled, is_fuse_path
-
-            candidates = snapshot.storage_path_candidates()
-            select_root = getattr(request, "scope", {}).get(REPLAY_SELECT_OUTPUT_ROOT) if operation is not None else None
-            if select_root is not None and len(candidates) > 1 and any(is_fuse_path(path) for path in candidates):
-                if getattr(request, "scope")[REPLAY_PREHEADER_CANCELLED]():
-                    raise ReplayOpenCancelled
-                document_root = select_root(candidates, operation)
-            else:
-                document_root = snapshot.output_dir
-            if not candidates:
-                raise Http404
-            if document_root not in candidates:
-                _validate_archive_root(request, candidates[0], document_root)
-        _resolve_archive_path(document_root, rel_path, request=request)
 
     raw_query = request.GET.copy()
     raw_query.pop("preview", None)
@@ -1784,6 +1783,7 @@ def _serve_original_domain_replay(request: HttpRequest, domain: str, path: str =
     if query == "raw=1":
         query = ""
     exact = [item for item in snapshots if (urlsplit(item.url).path or "/") == f"/{path}" and urlsplit(item.url).query == query]
+    match = None
     for snapshot in exact:
         results = list(snapshot.archiveresult_set.filter(status=ArchiveResult.StatusChoices.SUCCEEDED))
         for output_path in get_snapshot_canonical_html(snapshot, results):
@@ -1792,6 +1792,12 @@ def _serve_original_domain_replay(request: HttpRequest, domain: str, path: str =
             except Http404:
                 continue
 
+        # A newer capture can have the saved response on disk without an
+        # ArchiveResult. Check it before taking an older canonical document.
+        match = _latest_replay_match([snapshot], domain, rel_path)
+        if match:
+            break
+
     # A response captured for /item?id=1 must never stand in for /item?id=2.
     # Snapshot URL selection above retains the original query verbatim.
     if query:
@@ -1799,7 +1805,8 @@ def _serve_original_domain_replay(request: HttpRequest, domain: str, path: str =
             raise Http404
         snapshots = exact
 
-    match = _latest_replay_match(snapshots, domain, rel_path)
+    if not match:
+        match = _latest_replay_match(snapshots, domain, rel_path)
     if not match and "." not in Path(rel_path).name:
         index_path = f"{rel_path.rstrip('/')}/index.html"
         match = _latest_replay_match(snapshots, domain, index_path)

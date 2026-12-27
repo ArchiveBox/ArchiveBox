@@ -267,7 +267,7 @@ def test_video_view_streams_toolbar_before_manifest_query(client, admin_user, cr
 
     video = Snapshot.objects.create(crawl=crawl, url="https://archive.org/details/BigBuckBunny_328")
     ArchiveResult.objects.create(snapshot=video, plugin="staticfile", status="succeeded", output_files={"bunny.mp4": {"size": 742012}})
-    params = "view=vidgrid&q=filetype%3Avideo"
+    params = "viewer=vidgrid&q=filetype%3Avideo"
     if folder:
         videos = Folder.objects.create(name="Saved videos", rules={"viewer": "vidgrid"})
         params = f"folder={videos.pk}"

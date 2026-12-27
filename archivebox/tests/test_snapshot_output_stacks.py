@@ -354,12 +354,7 @@ def test_snapshot_groups_prefer_requested_plugins_and_keep_unclassified_outputs(
 
     catalog = get_plugin_catalog()
     assert [output["display_name"] for output in outputs if output["output_group"] == "html"] == [
-        "ArchiveWeb.page",
-        "SingleFile",
-        "Chrome MHTML",
-        "Wget",
-        "Chrome DOM",
-        "Responses HTML",
+        catalog[name].config.title for name in names("html")
     ]
     for output in outputs:
         if output["name"] in catalog:

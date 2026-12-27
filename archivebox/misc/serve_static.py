@@ -757,7 +757,10 @@ def _render_directory_index(
         query["download"] = "zip"
         zip_url = f"{quote(request.path, safe='/')}?{query.urlencode()}"
         if listing is not None:
-            listing.update(zip_url=zip_url, card=request.GET.get("browse_selection"), admin_login_hint=login_hint)
+            # Anonymous ZIP buttons add download=zip on click. Preserve the same
+            # selection as the listing so the button cannot export unrelated files.
+            selection = urlencode([(key, value) for key in ("browse_selection", "browse_path") for value in request.GET.getlist(key)])
+            listing.update(zip_url=zip_url, selection=selection, admin_login_hint=login_hint)
             return HttpResponse(template.render(listing))
 
     entries = []

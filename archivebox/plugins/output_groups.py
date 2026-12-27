@@ -206,11 +206,14 @@ def order_snapshot_outputs(outputs: list[dict[str, Any]], *, config=None) -> lis
     # delete action. Resolve one source per plugin in declared priority order.
     by_name: dict[str, dict[str, Any]] = {}
     for output in outputs:
-        name = get_plugin_name(output["name"])
+        # Extension uploads use the server plugin's display settings, but own
+        # separate files. Keep a card for each recorded ArchiveResult name.
+        name = output["name"]
         if name not in by_name or (output.get("size") or 0) > (by_name[name].get("size") or 0):
             by_name[name] = output
+    present = {get_plugin_name(name) for name in by_name}
     for name, patterns in get_card_inputs().items():
-        if name in by_name:
+        if name in present:
             continue
         matches = {
             pattern: output

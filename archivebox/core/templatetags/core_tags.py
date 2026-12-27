@@ -1505,16 +1505,19 @@ def snapshot_preview_url(context, snapshot, path: str = "", result=None, name=No
         and not context.get("STATIC_EXPORT")
     ):
         view = next(iter(get_file_previewers(path)), "")
-        url = build_snapshot_files_url(
-            str(snapshot_id),
-            folder,
-            request=context.get("request"),
-            config=config,
-            browse_mode="preview",
-            browse_focus=filename,
-            previewer=view,
-        )
-        return _version_card_url(context, result or snapshot, url)
+        # In single-domain no-JS mode the file browser cannot open an
+        # article with scripts. Link directly to its sandboxed reader.
+        if view != "article" or not (config and config.SHOULD_NEUTER_RISKY_REPLAY):
+            url = build_snapshot_files_url(
+                str(snapshot_id),
+                folder,
+                request=context.get("request"),
+                config=config,
+                browse_mode="preview",
+                browse_focus=filename,
+                previewer=view,
+            )
+            return _version_card_url(context, result or snapshot, url)
     url = _build_snapshot_preview_url(
         str(snapshot_id),
         path,
