@@ -24,10 +24,10 @@ def test_url_count_uses_all_matching_visible_snapshots_before_pagination(crawl):
     from archivebox.crawls.models import Crawl
 
     url = "https://news.ycombinator.com/newest"
-    first, second, third = [
+    first, second, third = (
         Snapshot.objects.create(url=url, title=title, crawl=Crawl.objects.create(urls=url, created_by=crawl.created_by))
         for title in ("News", "Latest", "Other")
-    ]
+    )
     other = Snapshot.objects.create(url=url + "?next=1", title="News", crawl=crawl)
     scope = Snapshot.objects.all()
     query = "(title:News OR title:Latest) url_count__gt:1 url_count__lte:2"

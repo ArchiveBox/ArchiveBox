@@ -490,7 +490,7 @@ class FolderAdmin(PermissionsAdminMixin):
             except ValidationError as error:
                 return JsonResponse({"error": " ".join(error.messages)}, status=400)
             siblings = list(
-                scoped_records(request.user, Folder.objects.all(), "change").filter(parent_id=folder.parent_id).exclude(pk=folder.pk)
+                scoped_records(request.user, Folder.objects.all(), "change").filter(parent_id=folder.parent_id).exclude(pk=folder.pk),
             )
             index = (
                 len(siblings)
