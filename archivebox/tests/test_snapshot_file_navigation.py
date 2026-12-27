@@ -428,6 +428,12 @@ def test_citation_previewer_search_and_permalinks(snapshot, live_server, browser
         viewer = viewer.frame_locator('iframe[name="file-preview"]')
         expect(viewer.locator("body > header")).to_be_hidden()
         expect(viewer.locator(".author")).to_have_count(len(authors))
+        # Metadata renders before graph initialization. Check the actual
+        # interactive paper as well so an empty renderer cannot pass.
+        paper = viewer.frame_locator("#map").locator(".primary")
+        expect(paper.locator(".paperTitle")).to_have_text(work["title"])
+        expect(paper.locator(".byline")).to_contain_text(authors[0])
+        expect(viewer.locator("h2")).to_have_text(work["title"])
         expect(frame).to_have_attribute("data-size-mode", "content")
         document = require(viewer.locator("html").element_handle())
         graph = require(document.owner_frame())

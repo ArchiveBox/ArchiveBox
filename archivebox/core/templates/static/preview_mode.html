@@ -135,9 +135,26 @@
     if (!frame.isConnected) pre.after(frame);
   }
   {% if standalone %}
-  document.addEventListener("DOMContentLoaded", () => {
+  document.addEventListener("DOMContentLoaded", async () => {
     const pre = document.querySelector("pre.archivebox-text-preview");
     if (!pre) return;
+    {% if fetch_source %}
+    // Keep the snapshot URL and revision. Never parse saved HTML in the
+    // viewer itself. showDocument isolates it in the normal sandbox below.
+    const source = new URL(location.href);
+    source.searchParams.delete("preview");
+    source.searchParams.delete("previewer");
+    source.searchParams.set("raw", "1");
+    try {
+      const response = await fetch(source, {redirect: "error"});
+      if (!response.ok) throw Error(response.status);
+      pre.textContent = await response.text();
+    } catch (error) {
+      console.error(error);
+      pre.textContent = "Unable to load the saved file.";
+      return;
+    }
+    {% endif %}
     {% if saved_images %}
     async function resolveImages(template) {
       const images = JSON.parse(document.getElementById("saved-images").textContent);

@@ -906,6 +906,9 @@ def _render_directory_index(
         "directory_plugin": path.strip("/").split("/")[0] if snapshot else "",
         "snapshot": snapshot,
         "entries": entries,
+        # Opening a captured page from its card should show the document.
+        # An explicit Source selection still wins in the file browser.
+        "initial_view": "article" if request and request.GET.get("browse_mode") == "preview" else "source",
         "zip_url": zip_url,
         "directory_query": directory_query,
         "parent_url": snapshot_page_url
@@ -985,6 +988,7 @@ def _render_text_preview_document(
     *,
     download_url: str = "?raw=1",
     passive_preview: bool = False,
+    fetch_source: bool = False,
     saved_images=None,
     original_url="",
     replay_html: str | None = None,
@@ -1004,6 +1008,7 @@ def _render_text_preview_document(
             "static/preview_mode.html",
             {
                 "standalone": True,
+                "fetch_source": fetch_source,
                 "previewers": [name for name, provider in options.items() if not provider],
                 "markdown": suffix in {".md", ".markdown"},
                 "saved_images": saved_images,
@@ -2027,9 +2032,18 @@ def _serve_static_response(
     # unknown files for extensionless text. Range requests always need bytes.
     unknown_source = content_type == "application/octet-stream" and request.GET.get("preview") and not thumbnail and not encoding
     if (preview_as_text_html or unknown_source) and not request.META.get("HTTP_RANGE"):
-        # An oversized HTML source must never fall through to executable HTML.
+        # SingleFile pages often contain many megabytes of inline images.
+        # Avoid building multiple escaped copies in the server. The browser
+        # can read the original into the same inert Source / Article viewer.
+        fetch_source = False
         if statobj.st_size > 10 * 1024 * 1024:
-            decoded = "File is too large to preview. Use Download."
+            fetch_source = (
+                statobj.st_size <= 64 * 1024 * 1024
+                and content_type.startswith("text/html")
+                and not (is_archive_replay and config.SHOULD_NEUTER_RISKY_REPLAY)
+                and "article" in get_file_previewers(rel_path, content_type, read_prefix=read_source)
+            )
+            decoded = "Loading…" if fetch_source else "File is too large to preview. Use Download."
         else:
             source = read_source()
             charset = "utf-16" if source.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8"
@@ -2071,6 +2085,7 @@ def _serve_static_response(
             saved_images=saved_images,
             original_url=original_url,
             replay_html=replay_html,
+            fetch_source=fetch_source,
             request=request,
             passive_preview=is_archive_replay and config.SHOULD_NEUTER_RISKY_REPLAY and request.GET.get("previewer") == "article",
         )
