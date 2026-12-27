@@ -761,26 +761,31 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
         except re.error:
             return False
 
-    def get_current_config(self, *, refresh: bool = False) -> dict[str, Any]:
+    def get_current_config(self, *, refresh: bool = False, snapshot=None) -> dict[str, Any]:
         if refresh and self.pk:
             config = type(self).objects.filter(pk=self.pk).values_list("config", flat=True).first()
             if config is not None:
                 self.config = config
-        return dict(self.config or {})
+        from archivebox.config.common import _environment_config
+        from archivebox.config.schema import ArchivingConfig
 
-    def get_url_allowlist(self, *, use_effective_config: bool = False, snapshot=None) -> list[str]:
-        if use_effective_config:
-            config = self.get_current_config(refresh=True)
-        else:
-            config = self.get_current_config()
+        config = dict(self.config or {})
         if snapshot is not None and snapshot.config:
             config.update(snapshot.config)
+        # URL admission also runs before a worker has built the full hook
+        # config. Apply the same environment here, without storing the host's
+        # settings in the shared rows or treating the string "false" as true.
+        env = _environment_config()
+        if env.keys() & ArchivingConfig.model_fields.keys():
+            config.update(ArchivingConfig.model_validate(env).model_dump(exclude_unset=True, mode="json"))
+        return config
+
+    def get_url_allowlist(self, *, use_effective_config: bool = False, snapshot=None) -> list[str]:
+        config = self.get_current_config(refresh=use_effective_config, snapshot=snapshot)
         return self.split_filter_patterns(config.get("URL_ALLOWLIST", ""))
 
     def get_url_denylist(self, *, use_effective_config: bool = False, snapshot=None) -> list[str]:
-        config = self.get_current_config(refresh=use_effective_config)
-        if snapshot is not None and snapshot.config:
-            config.update(snapshot.config)
+        config = self.get_current_config(refresh=use_effective_config, snapshot=snapshot)
         if use_effective_config:
             return self.effective_url_denylist(config)
         return self.split_filter_patterns(config.get("URL_DENYLIST", ""))
@@ -800,9 +805,7 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
         return patterns
 
     def url_passes_filters(self, url: str, *, depth: int = 0, snapshot=None, use_effective_config: bool = True) -> bool:
-        config = self.get_current_config(refresh=use_effective_config)
-        if snapshot is not None and snapshot.config:
-            config.update(snapshot.config)
+        config = self.get_current_config(refresh=use_effective_config, snapshot=snapshot)
         allowlist = self.split_filter_patterns(config.get("URL_ALLOWLIST", ""))
         denylist = self.effective_url_denylist(config, depth=depth)
         return self.url_passes_compiled_filters(url, depth=depth, allowlist=allowlist, denylist=denylist)
@@ -1396,10 +1399,8 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
         if depth > self.max_depth:
             return []
 
-        config = self.get_current_config(refresh=True)
+        config = self.get_current_config(refresh=True, snapshot=parent_snapshot)
         server_config = get_config()
-        if parent_snapshot is not None and parent_snapshot.config:
-            config.update(parent_snapshot.config)
         allowlist = self.split_filter_patterns(config.get("URL_ALLOWLIST", ""))
         denylist = self.effective_url_denylist(config, depth=depth)
         tag_pattern = self._config_value(config, "TAG_SEPARATOR_PATTERN", r"[,]")

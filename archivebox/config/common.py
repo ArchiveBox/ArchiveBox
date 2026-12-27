@@ -310,7 +310,6 @@ def build_crawl_config_snapshot(
     *,
     persona: Any = None,
     overrides: Mapping[str, Any] | None = None,
-    base_config: archivebox.config.common.ArchiveBoxBaseConfig | Mapping[str, object] | None = None,
 ) -> dict[str, Any]:
     """Build the frozen crawl config stored on Crawl.config at creation time."""
     from archivebox.misc.db import uses_crawl_claims
@@ -326,10 +325,10 @@ def build_crawl_config_snapshot(
     # intact so removing a Compose override restores them on the next run.
     # Visibility is persisted at creation. A crawl without a persona must
     # still inherit a private collection default from the submitting node.
-    if base_config is None and persona is None and "PERMISSIONS" not in crawl_overrides:
+    if persona is None and "PERMISSIONS" not in crawl_overrides:
         if permissions := _environment_config().get("PERMISSIONS"):
             crawl_overrides["PERMISSIONS"] = permissions
-    effective = get_config(persona=persona, base_config=base_config, overrides=crawl_overrides, include_env=False)
+    effective = get_config(persona=persona, overrides=crawl_overrides, include_env=False)
     frozen = effective.for_crawl_frozen()
 
     # The worker derives enable flags from PLUGINS. Fold explicit capture overrides
@@ -575,7 +574,7 @@ def _environment_config() -> dict[str, Any]:
     """Decode explicit Pydantic settings without applying defaults."""
     from pydantic_settings import BaseSettings, EnvSettingsSource
 
-    from .configset import _read_env_values
+    from .configset import _read_env_values, decode_config_inputs
     from .schema import ArchiveBoxConfig
 
     global _ENV_SOURCE_VALUES
@@ -585,24 +584,39 @@ def _environment_config() -> dict[str, Any]:
     env_source = EnvSettingsSource(source_model)
     env_values = _ENV_SOURCE_VALUES
     if env_values is None or env_values[0] != env_source.env_vars:
+        from .schema import PLUGIN_CONFIG_SCHEMAS
+
         values = _read_env_values(env_source)
+        # Legacy plugin names are still real environment settings. Canonicalize
+        # them even for bootstrap and requests that skip plugin resolution.
+        raw = _normalize_legacy_archivedotorg_config({key.upper(): value for key, value in os.environ.items()})
+        for key, prop in _plugin_config_properties(PLUGIN_CONFIG_SCHEMAS).items():
+            if key not in values:
+                for alias in (key, *prop.get("x-aliases", ())):
+                    if alias in raw:
+                        values[key] = raw[alias]
+                        break
         for key, field in ArchiveBoxConfig.model_fields.items():
             if field.alias and field.alias in values:
                 values[key] = values.pop(field.alias)
-        env_values = _ENV_SOURCE_VALUES = (env_source.env_vars, values)
+        # Plugin aliases bypass EnvSettingsSource's JSON decoding. Use the
+        # same typed input boundary as saved lists and maps before validation.
+        env_values = _ENV_SOURCE_VALUES = (env_source.env_vars, decode_config_inputs(ArchiveBoxConfig, values))
     return copy.deepcopy(env_values[1])
 
 
 def load_source_config(*, include_file: bool = True) -> archivebox.config.common.ArchiveBoxBaseConfig:
     """Bootstrap from the file and process before Machine is available."""
-    from pydantic._internal._utils import deep_update
     from pydantic_settings import BaseSettings
 
     from .configset import IniConfigSettingsSource
     from .schema import ArchiveBoxConfig
 
     file_values = IniConfigSettingsSource(cast(type[BaseSettings], ArchiveBoxConfig))() if include_file else {}
-    return _validate_source_config(deep_update(file_values, _environment_config()))
+    env = _environment_config()
+    config = _validate_source_config({**file_values, **env})
+    config._apply_environment_flags(env)
+    return config
 
 
 def _validate_source_config(values: dict[str, Any]) -> archivebox.config.common.ArchiveBoxBaseConfig:
@@ -928,7 +942,7 @@ def get_request_config(request: Any, *, resolve_plugins: bool = False) -> archiv
 def get_config(
     defaults: ConfigOverrides | None = None,
     overrides: ConfigOverrides | None = None,
-    base_config: archivebox.config.common.ArchiveBoxBaseConfig | Mapping[str, object] | None = None,
+    *,
     persona: Any = None,
     crawl: Any = None,
     snapshot: Any = None,
@@ -941,8 +955,9 @@ def get_config(
 ) -> archivebox.config.common.ArchiveBoxBaseConfig:
     """Use Machine or its file mirror, then Persona, Crawl, Snapshot and overrides.
 
-    Explicit environment settings win at execution time. When freezing a
-    crawl, omit this node's environment so it stays local to this process.
+    Explicit environment settings win at execution time. Crawl.config keeps
+    saved preferences so unsetting a variable restores the previous value.
+    Process.env records the settings the hook actually received.
     """
     from pydantic._internal._utils import deep_update
     from .configset import RUNTIME_REPORTING_CONFIG_KEYS, BaseConfigSet, decode_config_inputs
@@ -954,7 +969,6 @@ def get_config(
     if crawl is None and snapshot is not None:
         crawl = snapshot.crawl
 
-    crawl_config_base = crawl is not None and base_config is None
     frozen_config = normalize_runtime_config(
         crawl.config if crawl is not None else None,
         exclude_crawl_execution=True,
@@ -981,7 +995,6 @@ def get_config(
 
     config_data: ConfigPayload = dict(defaults or {})
     config_data["PERSONAS_DIR"] = str(CONSTANTS.PERSONAS_DIR)
-    base_config_payload: ConfigPayload = {}
     # Even an empty Machine row is authoritative. Its mirror can be stale
     # after a remote edit or an unsuccessful write to the local filesystem.
     persisted = {}
@@ -991,7 +1004,7 @@ def get_config(
             from archivebox.machine.models import _sanitize_machine_config
 
             persisted = _sanitize_machine_config(persisted)
-    elif include_file and base_config is None:
+    elif include_file:
         persisted = BaseConfigSet.load_from_file(CONSTANTS.CONFIG_FILE)
 
     if ("SAVE_ARCHIVE_DOT_ORG" in persisted or "SAVE_ARCHIVE_DOT_ORG" in os.environ) and "SAVE_ARCHIVE_DOT_ORG" not in _WARNED_CONFIG_TYPOS:
@@ -1004,13 +1017,11 @@ def get_config(
         exclude_keys=RUNTIME_REPORTING_CONFIG_KEYS,
         json_safe=False,
     )
-    # A supplied base replaces the process defaults for standalone callers
-    # such as the historical crawl migration.
-    env = _environment_config() if include_env and base_config is None else {}
+    # Environment variables are operator settings on the executing host.
+    # A saved job or explicit override can come from another
+    # machine. Only persistence (include_env=False) omits this process's values.
+    env = _environment_config() if include_env else {}
     masked = set(env)
-    # Saved permissions control access to the object on every server. A
-    # different node's public default must never publish a private capture.
-    masked.discard("PERMISSIONS")
     plugin_env: dict[str, str] = {}
     resolver = None
     if resolve_plugins:
@@ -1029,42 +1040,35 @@ def get_config(
         if field and field.alias:
             masked.add(field.alias)
     for key in masked:
+        config_data.pop(key, None)
         frozen_config.pop(key, None)
         persisted.pop(key, None)
-    if base_config is not None:
-        if isinstance(base_config, ArchiveBoxBaseConfig):
-            base_config_payload.update(base_config.model_dump(mode="json"))
-        else:
-            base_config_payload.update(dict(base_config))
-        config_data.update(normalize_runtime_config(base_config_payload, exclude_runtime_derived=True, json_safe=False))
-    else:
-        inputs = deep_update(decode_config_inputs(ArchiveBoxConfig, persisted), env)
-        legacy_permissions = permissions_from_legacy_public_flags(inputs)
-        if legacy_permissions:
-            inputs["PERMISSIONS"] = legacy_permissions
-        # An explicit empty BASE_URL selects first-run setup. Only legacy
-        # settings without that key can infer an origin from allowed hosts.
-        if "BASE_URL" not in inputs:
-            legacy_base_url = base_url_from_legacy_server_config({**inputs, **os.environ} if include_env else inputs)
-            if legacy_base_url:
-                inputs["BASE_URL"] = legacy_base_url
-        base_config_model = _validate_source_config(inputs)
-        config_data.update(
-            normalize_runtime_config(base_config_model.model_dump(mode="json"), exclude_runtime_derived=True, json_safe=False),
-        )
+    inputs = deep_update(decode_config_inputs(ArchiveBoxConfig, persisted), env)
+    legacy_permissions = permissions_from_legacy_public_flags(inputs)
+    if legacy_permissions:
+        inputs["PERMISSIONS"] = legacy_permissions
+    # An explicit empty BASE_URL selects first-run setup. Only legacy
+    # settings without that key can infer an origin from allowed hosts.
+    if "BASE_URL" not in inputs:
+        legacy_base_url = base_url_from_legacy_server_config({**inputs, **os.environ} if include_env else inputs)
+        if legacy_base_url:
+            inputs["BASE_URL"] = legacy_base_url
+    source_config = _validate_source_config(inputs)
+    config_data.update(
+        normalize_runtime_config(source_config.model_dump(mode="json"), exclude_runtime_derived=True, json_safe=False),
+    )
 
-    scope_overrides: ConfigPayload = dict(persisted) if base_config is not None else {}
-    if crawl_config_base:
-        config_data.update(frozen_config)
+    scope_overrides: ConfigPayload = {}
+    config_data.update(frozen_config)
 
     if persona is not None:
         persona_config = normalize_runtime_config(
             persona.get_derived_config(),
-            exclude_runtime_derived=not crawl_config_base,
+            exclude_runtime_derived=crawl is None,
             exclude_keys=host_config_keys(),
             json_safe=False,
         )
-        if crawl_config_base and crawl is not None:
+        if crawl is not None:
             scope_by_key = ArchiveBoxConfig._scope_by_key()
             crawl_keys = set(dict(crawl.config or {}))
             # A saved selector already incorporates the persona's enable
@@ -1085,9 +1089,6 @@ def get_config(
             if isinstance(base, dict) and isinstance(persona_config[key], dict):
                 persona_config[key] = deep_update(base, persona_config[key])
         scope_overrides.update(persona_config)
-
-    if crawl is not None and crawl.config and not crawl_config_base:
-        scope_overrides.update(frozen_config)
 
     if snapshot is not None and snapshot.config:
         scope_overrides.update(
@@ -1123,7 +1124,7 @@ def get_config(
         plugin_global_config = {key: str(value) if isinstance(value, Path) else value for key, value in config_data.items()}
         # A selector on a queued crawl replaces ambient Machine flags. A
         # container can still force a selector or disable individual hooks.
-        selector = env.get("PLUGINS", frozen_config.get("PLUGINS") if crawl_config_base else None)
+        selector = env.get("PLUGINS", frozen_config.get("PLUGINS"))
         selected = parse_plugin_selection(selector)
         explicit_plugin_enabled_keys.update(_explicit_plugin_enabled_keys(plugin_env))
         if selected is None:
@@ -1154,19 +1155,10 @@ def get_config(
         plugin_sections = copy.deepcopy(resolved[3])
         for plugin_config in plugin_sections.values():
             for key, value in plugin_config.items():
-                if key in ArchiveBoxBaseConfig.model_fields and key not in archivebox_scope_overrides and key not in base_config_payload:
+                if key in ArchiveBoxBaseConfig.model_fields and key not in archivebox_scope_overrides:
                     continue
                 config_data[key] = value
-        if base_config_payload:
-            config_data.update(
-                {
-                    key: value
-                    for key, value in normalize_runtime_config(base_config_payload, exclude_runtime_derived=True, json_safe=False).items()
-                    if key in _archivebox_config_input_names()
-                },
-            )
-        if crawl_config_base:
-            config_data.update(frozen_config)
+        config_data.update(frozen_config)
         config_data.update(archivebox_scope_overrides)
         if selected is not None:
             for enabled_key in _plugin_enabled_config_keys().values():
@@ -1189,6 +1181,18 @@ def get_config(
             setattr(config, key, _BOOL_ADAPTER.validate_python(config_data[key]))
     if parse_plugin_selection(config.PLUGINS) is not None:
         config._derive_plugin_enabled_config(respect_current_enabled=True)
+    config._apply_environment_flags(env)
+    if "PERMISSIONS" in env:
+        # PERMISSIONS sets the default audience. A public default must never
+        # grant access to an existing private Snapshot, Crawl or Persona.
+        from archivebox.core.permissions import normalize_permissions, permits_snapshot_link
+
+        for obj in (snapshot, crawl, persona):
+            if obj is not None and (obj.config or {}).get("PERMISSIONS"):
+                audience = normalize_permissions(obj.config["PERMISSIONS"])
+                if not permits_snapshot_link(config.PERMISSIONS, audience):
+                    config.PERMISSIONS = audience
+                break
     if redact_sensitive:
         for key in type(config).model_fields:
             value = config[key]

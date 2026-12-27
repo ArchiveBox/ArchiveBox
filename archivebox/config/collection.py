@@ -288,10 +288,14 @@ def sync_machine_and_file(machine: Any = None, *, startup: bool = True) -> None:
         from django.conf import settings
         from django.db import transaction
 
-        # Only bootstrap adopts the collection signing key. Opening the
-        # editor must never persist the web process's environment secret.
         if startup:
-            merged.update(SECRET_KEY=settings.SECRET_KEY, _SECRET_KEY_DB="True")
+            from archivebox.config.common import _environment_config
+
+            # With an environment override, only adopt a key already in the
+            # collection. Saving settings.SECRET_KEY would rotate a legacy key.
+            secret = merged.get("SECRET_KEY") if "SECRET_KEY" in _environment_config() else settings.SECRET_KEY
+            if secret:
+                merged.update(SECRET_KEY=secret, _SECRET_KEY_DB="True")
         if merged != machine_config:
             machine.config = _coerce_from_str_dict(merged)
             machine.save(update_fields=["config", "modified_at"])

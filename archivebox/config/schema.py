@@ -15,7 +15,7 @@ from urllib.parse import urlparse
 
 from abx_plugins.plugins.base.utils import build_config_model
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, TypeAdapter, create_model, field_validator, model_validator
-from pydantic_settings import SettingsConfigDict
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from archivebox.plugins.discovery import get_plugin_config_resolver, get_search_backends
 from archivebox.plugins.selection import parse_plugin_selection
@@ -26,6 +26,8 @@ from .common import (
     _SCOPE_CRAWL_FROZEN,
     _SCOPE_SERVER,
     PluginSchemaDocuments,
+    _environment_config,
+    _explicit_plugin_enabled_keys,
     _is_cookie_file_config_key,
     _plugin_config_properties,
     _plugin_enabled_config_keys,
@@ -700,8 +702,14 @@ class ArchiveBoxBaseConfig(
         if snapshot is not None:
             config["SNAP_DIR"] = str(snapshot_output_dir if snapshot_output_dir is not None else snapshot.output_dir)
 
+        # Staging a Persona supplies default auth paths, but a worker may
+        # explicitly point at a separate cookie jar or disable import with "".
+        env = _environment_config() if runtime_overrides else {}
         if runtime_overrides:
-            config.update(normalize_runtime_config(runtime_overrides, exclude_keys=host_config_keys(), json_safe=False))
+            # PERSONAS_DIR locates templates. Chrome must use the isolated
+            # copy staged for this run or it will mutate the original profile.
+            settings = env.keys() - type(self).runtime_derived_config_keys()
+            config.update(normalize_runtime_config(runtime_overrides, exclude_keys=host_config_keys().union(settings), json_safe=False))
 
         _resolve_cookie_file_paths(config)
         if persona is not None and runtime_overrides and runtime_overrides.get("COOKIES_FILE"):
@@ -710,7 +718,7 @@ class ArchiveBoxBaseConfig(
             # the template path. Preserve separately configured cookie jars.
             template = str(persona.path / "cookies.txt")
             for key, value in config.items():
-                if key.endswith("_COOKIES_FILE") and (not value or value == template):
+                if key not in env and key.endswith("_COOKIES_FILE") and (not value or value == template):
                     config[key] = config["COOKIES_FILE"]
 
         if extra_context:
@@ -744,7 +752,15 @@ class ArchiveBoxBaseConfig(
     @model_validator(mode="after")
     def derive_plugin_enabled_config(self):
         self._derive_plugin_enabled_config(respect_current_enabled=False)
+        if isinstance(self, BaseSettings):
+            self._apply_environment_flags(_environment_config())
         return self
+
+    def _apply_environment_flags(self, env: Mapping[str, Any]) -> None:
+        # Expanding PLUGINS derives defaults. It cannot re-enable a hook
+        # explicitly disabled on this machine, including via a SAVE_* alias.
+        for key in _explicit_plugin_enabled_keys(env):
+            setattr(self, key, _BOOL_ADAPTER.validate_python(env[key]))
 
     def _derive_plugin_enabled_config(self, *, respect_current_enabled: bool) -> None:
         plugin_names = parse_plugin_selection(self.PLUGINS)
@@ -787,8 +803,8 @@ def _plugin_config_model(plugin_schemas: PluginSchemaDocuments) -> type[BaseMode
     properties = {
         key: prop for key, prop in _plugin_config_properties(plugin_schemas).items() if key not in ArchiveBoxBaseConfig.model_fields
     }
-    # An image ENV would override the collection's explicit sandbox policy.
-    # Set only the default, before the model materializes the plugin fields.
+    # IN_DOCKER supplies a default when the image has no explicit setting.
+    # An environment variable always takes precedence over collection config.
     if IN_DOCKER and "CHROME_SANDBOX" in properties:
         properties["CHROME_SANDBOX"] = {**properties["CHROME_SANDBOX"], "default": False}
     return build_config_model("ArchiveBoxPluginConfig", properties)

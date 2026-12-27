@@ -53,6 +53,7 @@ from archivebox.config.common import (
     filter_crawl_env,
     normalize_runtime_config,
     parse_delete_after,
+    _environment_config,
     _is_cookie_file_config_key,
     _plugin_enabled_config_keys,
 )
@@ -223,8 +224,10 @@ def _set_plugin_cache(snapshot: Snapshot, config: dict[str, Any], *, create_outp
 
 
 def _enable_requested_plugins(config: dict[str, Any], plugins: PluginCatalog) -> None:
+    # An explicit retry must still respect a worker's disabled plugins.
+    env = _environment_config()
     for plugin in plugins.values():
-        if plugin.enabled_key in plugin.config.properties:
+        if plugin.enabled_key not in env and plugin.enabled_key in plugin.config.properties:
             config[plugin.enabled_key] = True
 
 
@@ -1308,7 +1311,7 @@ class CrawlRunner:
 
     def load_run_state(self, *, start_profile=None) -> list[str]:
         from django.conf import settings
-        from archivebox.config.common import _environment_config, get_config
+        from archivebox.config.common import get_config
         from archivebox.core.models import Snapshot
         from archivebox.plugins.discovery import get_enabled_plugins
         from archivebox.machine.models import Machine, NetworkInterface, Process
@@ -1337,10 +1340,12 @@ class CrawlRunner:
         # The merged user payload owns auth paths and binary selections. The
         # install phase publishes resolved binaries; stale machine paths must
         # not override explicit runtime settings before that phase runs.
+        env = _environment_config()
         self.derived_config = {
             key: value
             for key, value in (machine.config or {}).items()
-            if key not in RUNTIME_REPORTING_CONFIG_KEYS | {"SECRET_KEY", "_SECRET_KEY_DB"}
+            if key not in env
+            and key not in RUNTIME_REPORTING_CONFIG_KEYS | {"SECRET_KEY", "_SECRET_KEY_DB"}
             and not _is_cookie_file_config_key(key)
             and (not key.endswith("_BINARY") or value == self.base_config.get(key))
         }
@@ -1391,7 +1396,7 @@ class CrawlRunner:
             )
         # get_config resolves these above saved snapshot settings. In that
         # case the crawl defaults already contain the worker's selection.
-        overridden = "PLUGINS" in self.config_overrides or "PLUGINS" in _environment_config()
+        overridden = "PLUGINS" in self.config_overrides or "PLUGINS" in env
         for snapshot_id, retry_plugins, plugins in pending.values_list("id", "config__RETRY_PLUGINS", "config__PLUGINS").iterator():
             if not self.initial_snapshot_ids:
                 snapshot_ids.append(str(snapshot_id))
@@ -1450,14 +1455,18 @@ class CrawlRunner:
                     reason="crawl",
                 )
             self.persisted_process_service.record_crawl_config(machine, self.persona, self.crawl)
-            self.base_config.update(
-                self.runtime_persona.prepare_runtime_for_crawl(
-                    self.crawl,
-                    chrome_binary=self.base_config["CHROME_BINARY"],
-                    use_template=self.persona is not None,
-                    start_profile=self.algorithm.start_profile,
-                ),
+            runtime = self.runtime_persona.prepare_runtime_for_crawl(
+                self.crawl,
+                chrome_binary=self.base_config["CHROME_BINARY"],
+                use_template=self.persona is not None,
+                start_profile=self.algorithm.start_profile,
             )
+            # Persona staging happens after get_config. Do not restore saved
+            # credentials over an explicit path (or an empty opt-out).
+            # The Persona template directory and the staged Chrome profile
+            # have different lifetimes. Only the staged paths belong to hooks.
+            settings_keys = env.keys() - type(self.base_config).runtime_derived_config_keys()
+            self.base_config.update({key: value for key, value in runtime.items() if key not in settings_keys})
         return snapshot_ids
 
     def create_initial_snapshots(self) -> list:
@@ -2107,8 +2116,11 @@ class CrawlRunner:
             plugins = self.catalog.select(snapshot_selected_plugins) if snapshot_selected_plugins is not None else self.catalog
             if self.requested_plugins is not None or snapshot["retry_plugins"]:
                 _enable_requested_plugins(config, plugins)
-            config["PERMISSIONS"] = snapshot["permissions"]
-            if snapshot["permissions"] != "public":
+            # PERMISSIONS config is a default. The stored access decision is
+            # independent and can always veto disclosure to a public service.
+            if "PERMISSIONS" not in _environment_config():
+                config["PERMISSIONS"] = snapshot["permissions"]
+            if snapshot["permissions"] != "public" or config["PERMISSIONS"] != "public":
                 config["ARCHIVEDOTORG_ENABLED"] = False
             abx_snapshot = AbxSnapshot(
                 id=snapshot["id"],
@@ -2149,8 +2161,9 @@ class CrawlRunner:
                 config["ABX_RUNTIME"] = "archivebox"
                 if self.requested_plugins is not None or snapshot["retry_plugins"]:
                     _enable_requested_plugins(config, plugins)
-                config["PERMISSIONS"] = prepared["permissions"]
-                if prepared["permissions"] != "public":
+                if "PERMISSIONS" not in _environment_config():
+                    config["PERMISSIONS"] = prepared["permissions"]
+                if prepared["permissions"] != "public" or config["PERMISSIONS"] != "public":
                     config["ARCHIVEDOTORG_ENABLED"] = False
                 snapshot_service.config = RuntimeConfig(user=GlobalConfig(**config), derived=derived_config)
                 if publish_config:

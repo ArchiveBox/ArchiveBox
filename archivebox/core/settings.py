@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 from django.conf.locale.en import formats as en_formats  # type: ignore
 
 import archivebox
+from archivebox.config.common import _environment_config
 from archivebox.config.django import CONFIG
 from archivebox.storage.connection import storage_settings
 from archivebox.config.constants import CONSTANTS
@@ -436,6 +437,11 @@ CHANNEL_LAYERS = {"default": {"BACKEND": "channels.layers.InMemoryChannelLayer"}
 # Check the persisted stores explicitly: CONFIG.SECRET_KEY already contains
 # a random default when neither store has a key.
 SECRET_KEY = CONFIG.SECRET_KEY
+_secret_from_env = "SECRET_KEY" in _environment_config()
+if _secret_from_env and not SECRET_KEY.strip():
+    from django.core.exceptions import ImproperlyConfigured
+
+    raise ImproperlyConfigured("The SECRET_KEY setting must not be empty.")
 _machines = load_db_machine_configs(CONFIG, required=True)
 _secret_in_db = load_db_secret(CONFIG, configs=_machines)
 SECRET_KEY = CONFIG.SECRET_KEY = _secret_in_db or SECRET_KEY
@@ -466,7 +472,8 @@ try:
     _secret_persisted = bool((_persisted_keys.get("SECRET_KEY") or "").strip())
 except (OSError, RuntimeError, ValueError):
     _secret_persisted = True  # err on the side of NOT touching disk
-if not _secret_persisted and not _secret_in_db:
+# A process override is never the collection's generated signing key.
+if not _secret_persisted and not _secret_in_db and not _secret_from_env:
     try:
         from archivebox.config.collection import write_config_file
 

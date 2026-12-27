@@ -290,16 +290,19 @@ def test_search_backend_engine_derives_default_backend_enabled_without_entering_
     assert "DATABASE_NAME" not in runtime_config
 
 
-def test_plugin_selection_enabled_keys_are_derived_from_plugins_not_frozen_or_base_config_overridden(archivebox_db):
-    from archivebox.config.common import ArchiveBoxConfig, get_config
+def test_plugin_selection_enabled_keys_are_derived_from_plugins_instead_of_stale_machine_flags(archivebox_db):
+    from archivebox.config.common import get_config
+    from archivebox.machine.models import Machine
     from archivebox.crawls.models import Crawl
     from archivebox.plugins.discovery import get_plugin_special_config
 
-    process_defaults = ArchiveBoxConfig.model_validate({"ARCHIVEDOTORG_ENABLED": False})
+    machine = Machine.current()
+    machine.config = {"ARCHIVEDOTORG_ENABLED": False}
+    machine.save(update_fields=["config"])
     user = _user("frozen-config-enabled-admin")
     persona = _persona(user, name="Enabled Persona")
 
-    env_default_crawl = Crawl(
+    default_crawl = Crawl(
         urls="https://example.com/env-enabled",
         persona=persona,
         created_by=user,
@@ -307,9 +310,9 @@ def test_plugin_selection_enabled_keys_are_derived_from_plugins_not_frozen_or_ba
         status=Crawl.StatusChoices.QUEUED,
         retry_at=timezone.now(),
     )
-    env_default_crawl.save()
-    base_default_config = get_config(crawl=env_default_crawl, include_machine=False, base_config=process_defaults)
-    assert base_default_config["ARCHIVEDOTORG_ENABLED"] is False
+    default_crawl.save()
+    default_config = get_config(crawl=default_crawl)
+    assert default_config["ARCHIVEDOTORG_ENABLED"] is False
 
     crawl = Crawl(
         urls="https://example.com/enabled",
@@ -325,7 +328,7 @@ def test_plugin_selection_enabled_keys_are_derived_from_plugins_not_frozen_or_ba
     assert crawl.config["PLUGINS"] == "archivedotorg"
     assert "ARCHIVEDOTORG_ENABLED" not in crawl.config
     assert "DEFAULT_PERSONA" not in crawl.config
-    runtime_config = get_config(crawl=crawl, include_machine=False, base_config=process_defaults)
+    runtime_config = get_config(crawl=crawl)
     assert runtime_config["ARCHIVEDOTORG_ENABLED"] is True
     assert runtime_config["WGET_ENABLED"] is False
     assert get_plugin_special_config("archivedotorg", runtime_config)["enabled"] is True
@@ -341,7 +344,7 @@ def test_plugin_selection_enabled_keys_are_derived_from_plugins_not_frozen_or_ba
         },
     )
     crawl.refresh_from_db()
-    stale_runtime_config = get_config(crawl=crawl, include_machine=False, base_config=process_defaults)
+    stale_runtime_config = get_config(crawl=crawl)
     assert stale_runtime_config["ARCHIVEDOTORG_ENABLED"] is True
     assert stale_runtime_config["YTDLP_ENABLED"] is False
     assert stale_runtime_config["WGET_ENABLED"] is False
@@ -589,6 +592,9 @@ def test_crawl_config_backfill_migration_uses_frozen_config_helper(archivebox_db
 
     from archivebox.crawls.models import Crawl
 
+    import os
+    from archivebox.config.common import get_config
+
     migration = importlib.import_module("archivebox.crawls.migrations.0018_freeze_crawl_config_snapshots")
     user = _user("frozen-config-migration-admin")
     persona = _persona(user, name="Migration Persona", user_agent="Migration UA")
@@ -603,11 +609,15 @@ def test_crawl_config_backfill_migration_uses_frozen_config_helper(archivebox_db
     crawl.save()
 
     Crawl.objects.filter(id=crawl.id).update(config={"TIMEOUT": 44, "CHROME_BINARY": "migration-chrome"})
+    # A migration can run on a different host from the eventual worker.
+    # Persist the old job's preferences and apply this process's env only at run time.
+    os.environ["TIMEOUT"] = "91"
     migration.freeze_existing_crawl_configs(apps, SimpleNamespace(connection=connection))
 
     crawl.refresh_from_db()
     assert crawl.config is not None
     assert crawl.config["TIMEOUT"] == 44
+    assert get_config(crawl=crawl).TIMEOUT == 91
     assert "CHROME_BINARY" not in crawl.config
     assert crawl.config["USER_AGENT"] == "Migration UA"
     assert "TWOCAPTCHA_API_KEY" not in crawl.config
@@ -919,3 +929,41 @@ def test_crawl_filters_save_with_masked_stagehand_variables(client, admin_user):
     crawl.refresh_from_db()
     assert crawl.label == "Updated Crawl"
     assert crawl.config["STAGEHAND_VARIABLES"] == variables
+
+
+def test_worker_environment_wins_over_saved_config_and_runtime_paths(archivebox_db):
+    import os
+
+    from archivebox.config.common import get_config
+    from archivebox.core.models import Snapshot
+    from archivebox.crawls.models import Crawl
+    from archivebox.machine.models import Machine
+
+    user = _user()
+    persona = _persona(user)
+    machine = Machine.current()
+    saved = {"TIMEOUT": 31, "WGET_USER_AGENT": "saved", "WGET_ENABLED": True, "PERMISSIONS": "public"}
+    machine.config = {**(machine.config or {}), **saved}
+    machine.save(update_fields=["config"])
+    crawl = Crawl.objects.create(created_by=user, urls="https://www.kernel.org/", persona=persona, config=saved)
+    snapshot = Snapshot.objects.create(crawl=crawl, url=crawl.urls, config=saved)
+
+    # A different worker may pick up the same rows. Its environment must win
+    # even for false, empty and aliased values, without changing the saved job.
+    jar = str(archivebox_db / "explicit.txt")
+    os.environ.update(TIMEOUT="44", WGET_USER_AGENT="", SAVE_WGET="false", PERMISSIONS="private", COOKIES_FILE=jar)
+    for resolve_plugins in (True, False):
+        config = get_config(snapshot=snapshot, overrides=saved, resolve_plugins=resolve_plugins)
+        assert config.TIMEOUT == 44
+        assert config["WGET_ENABLED"] is False
+        assert config["WGET_USER_AGENT"] == ""
+        assert config.PERMISSIONS == "private"
+        runtime = config.for_crawl_runtime(
+            persona=persona,
+            runtime_overrides={"COOKIES_FILE": str(persona.path / "cookies.txt"), "TIMEOUT": 31},
+        )
+        assert runtime["COOKIES_FILE"] == jar
+        assert runtime["TIMEOUT"] == 44
+    snapshot.refresh_from_db()
+    assert snapshot.config["TIMEOUT"] == 31
+    assert snapshot.permissions == "public"

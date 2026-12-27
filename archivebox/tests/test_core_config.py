@@ -122,7 +122,11 @@ def test_runtime_config_validation_matches_source_model_validation():
     )
 
     normally_validated = ArchiveBoxSourceSettings.model_validate(payload)
-    resolved_validated = ArchiveBoxConfig.model_validate(payload)
+    # The pure model has no sources. Give it the same effective input, including
+    # the per-worker paths and service URLs supplied by the test environment.
+    from archivebox.config.common import _environment_config
+
+    resolved_validated = ArchiveBoxConfig.model_validate({**payload, **_environment_config()})
 
     assert resolved_validated.model_dump(mode="json") == normally_validated.model_dump(mode="json")
     assert resolved_validated.model_fields_set == normally_validated.model_fields_set
@@ -232,18 +236,22 @@ def test_unchanged_config_file_reuses_recent_read(tmp_path):
 
 
 def test_resolving_scoped_config_does_not_mutate_process_environment(tmp_path):
-    from archivebox.config.common import ArchiveBoxConfig, get_config
+    from archivebox.config.common import get_config
 
     active_lib_dir = tmp_path / "active-lib"
     stale_lib_dir = tmp_path / "stale-lib"
     previous_lib_dir = os.environ.get("ABXPKG_LIB_DIR")
     try:
         os.environ["ABXPKG_LIB_DIR"] = str(active_lib_dir)
-        stale_process_config = ArchiveBoxConfig(ABXPKG_LIB_DIR=stale_lib_dir)
+        saved = f"[GENERAL_CONFIG]\nABXPKG_LIB_DIR = {stale_lib_dir}\n"
+        CONSTANTS.CONFIG_FILE.write_text(saved)
 
-        resolved = get_config(base_config=stale_process_config, include_machine=False, resolve_plugins=False)
+        resolved = get_config(include_machine=False, resolve_plugins=False)
 
-        assert resolved.ABXPKG_LIB_DIR == stale_lib_dir
+        assert resolved.ABXPKG_LIB_DIR == active_lib_dir
+        frozen = get_config(include_machine=False, resolve_plugins=False, include_env=False)
+        assert frozen.ABXPKG_LIB_DIR == stale_lib_dir
+        assert CONSTANTS.CONFIG_FILE.read_text() == saved
         assert os.environ["ABXPKG_LIB_DIR"] == str(active_lib_dir)
     finally:
         if previous_lib_dir is None:
@@ -295,7 +303,6 @@ def test_plugin_config_reuses_results_when_only_core_inputs_are_mirrored():
     from archivebox.config.common import get_config
 
     base = get_config(include_machine=False)
-    get_config(base_config=base, include_machine=False)
     resolutions = []
 
     def profile(frame, event, _arg):
@@ -305,8 +312,8 @@ def test_plugin_config_reuses_results_when_only_core_inputs_are_mirrored():
     previous = sys.getprofile()
     try:
         sys.setprofile(profile)
-        mirrored = get_config(base_config=base, include_machine=False, overrides={"SECRET_KEY": base.SECRET_KEY})
-        repeated = get_config(base_config=base, include_machine=False)
+        mirrored = get_config(include_machine=False, overrides={"SECRET_KEY": base.SECRET_KEY})
+        repeated = get_config(include_machine=False)
     finally:
         sys.setprofile(previous)
     assert mirrored.model_dump(mode="json") == repeated.model_dump(mode="json")
@@ -383,3 +390,20 @@ assert assert_dir_can_contain_unix_sockets(Path.cwd())
                 with listener.accept()[0] as connection:
                     client.sendall(b"ok")
                     assert connection.recv(2) == b"ok"
+
+
+def test_environment_wins_over_constructor_file_and_aliases():
+    from archivebox.config.common import ArchiveBoxSourceSettings, get_config, load_source_config
+
+    CONSTANTS.CONFIG_FILE.write_text("[DATABASE_CONFIG]\nARCHIVEBOX_DATABASE_PORT = 5433\n")
+    os.environ["DATABASE_PORT"] = "5455"
+    os.environ["TIMEOUT"] = "42"
+    os.environ.update(SAVE_WGET="false", PLUGINS="wget")
+    assert ArchiveBoxSourceSettings(TIMEOUT=31).TIMEOUT == 42
+    assert ArchiveBoxSourceSettings(ARCHIVEBOX_DATABASE_PORT=5411).DATABASE_PORT == 5455
+    assert ArchiveBoxSourceSettings()["WGET_ENABLED"] is False
+    assert load_source_config()["WGET_ENABLED"] is False
+    assert ArchiveBoxSourceSettings().DATABASE_PORT == 5455
+    assert load_source_config().DATABASE_PORT == 5455
+    assert get_config(include_machine=False, overrides={"ARCHIVEBOX_DATABASE_PORT": 5444}).DATABASE_PORT == 5455
+    assert get_config(overrides={"ARCHIVEBOX_DATABASE_PORT": 5432, "TIMEOUT": 33}, include_machine=False).TIMEOUT == 42

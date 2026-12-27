@@ -114,10 +114,13 @@ class IniConfigSettingsSource(PydanticBaseSettingsSource):
         return field_value, field_name, value_is_complex
 
     def __call__(self) -> dict[str, Any]:
-        return decode_config_inputs(
-            self.settings_cls,
-            {key: value for key, value in self._load_config_file().items() if key not in RUNTIME_REPORTING_CONFIG_KEYS},
-        )
+        values = {key: value for key, value in self._load_config_file().items() if key not in RUNTIME_REPORTING_CONFIG_KEYS}
+        # Merge both spellings under one key before Pydantic applies source
+        # priority. Otherwise a file alias can shadow a canonical env name.
+        for key, field in self.settings_cls.model_fields.items():
+            if field.alias and field.alias in values:
+                values[key] = values.pop(field.alias)
+        return decode_config_inputs(self.settings_cls, values)
 
     def _load_config_file(self) -> dict[str, Any]:
         try:
@@ -212,9 +215,16 @@ class BaseConfigSet(BaseModel):
         """
         Define the order of settings sources (first = highest priority).
         """
+        from pydantic_settings import InitSettingsSource
+
+        from .common import _environment_config
+
+        # Use the same decoded environment as get_config. InitSettingsSource
+        # maps canonical names to the same aliases used by constructor kwargs,
+        # so Pydantic cannot prefer a saved alias over an explicit env value.
         return (
-            init_settings,  # 1. Passed to __init__
-            env_settings,  # 2. Environment variables
+            InitSettingsSource(settings_cls, init_kwargs=_environment_config()),
+            init_settings,
             IniConfigSettingsSource(settings_cls),  # 3. ArchiveBox.conf file
             # dotenv_settings,       # Skip .env files
             # file_secret_settings,  # Skip secrets files

@@ -43,9 +43,8 @@ def config(
     writable_config = {key: val for key, val in FLAT_CONFIG.items() if key not in runtime_derived_keys and key not in readonly_config}
     readable_config = {**writable_config, **readonly_config}
     CONFIGS = get_all_configs()
-    plugin_schemas = {
-        plugin_name: schema.get("properties", {}) for plugin_name, schema in discover_plugin_configs().items() if isinstance(schema, dict)
-    }
+    # resolve_alias reads x-aliases from each schema's properties.
+    plugin_schemas = discover_plugin_configs()
     core_config_aliases = {
         alias.upper(): field_name
         for field_name, field in ArchiveBoxConfig.model_fields.items()
@@ -70,7 +69,7 @@ def config(
                     matching_config[key] = readable_config[key]
 
             for schema in plugin_schemas.values():
-                for key, metadata in schema.items():
+                for key, metadata in schema.get("properties", {}).items():
                     if key in readable_config and any(term in key.lower() or term in str(metadata).lower() for term in search_terms):
                         matching_config[key] = readable_config[key]
 
@@ -113,7 +112,7 @@ def config(
 
         # Collect all plugin config keys
         for schema in plugin_schemas.values():
-            for key in schema.keys():
+            for key in schema.get("properties", {}):
                 if key in matching_config and key in writable_config:
                     plugin_keys[key] = matching_config[key]
 

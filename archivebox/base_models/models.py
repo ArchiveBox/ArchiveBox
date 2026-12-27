@@ -297,8 +297,16 @@ class ModelWithDeleteAfter(models.Model):
         if self.delete_at is not None:
             return False
 
-        from archivebox.config.common import parse_delete_after
+        from archivebox.config.common import _environment_config, parse_delete_after
 
+        # New rows and bulk inserts may receive a duration directly from saved
+        # JSON. Respect the worker's DELETE_AFTER, including zero. A later
+        # maintenance pass must not apply today's duration to historical rows.
+        env = _environment_config()
+        if "DELETE_AFTER" in env:
+            if not self._state.adding and config_value is None:
+                return False
+            config_value = env["DELETE_AFTER"]
         duration = parse_delete_after(self.get_delete_after_config_value() if config_value is None else config_value)
         if duration is None:
             return False

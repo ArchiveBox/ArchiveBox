@@ -842,7 +842,7 @@ Bases: {py:obj}`archivebox.base_models.models.ModelWithDeleteAfter.Meta`, {py:ob
 
 ````
 
-````{py:method} get_current_config(*, refresh: bool = False) -> dict[str, typing.Any]
+````{py:method} get_current_config(*, refresh: bool = False, snapshot=None) -> dict[str, typing.Any]
 :canonical: archivebox.crawls.models.Crawl.get_current_config
 
 ```{autodoc2-docstring} archivebox.crawls.models.Crawl.get_current_config

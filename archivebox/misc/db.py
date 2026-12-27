@@ -328,7 +328,9 @@ def load_db_machine_configs(config, *, required=False) -> list[dict]:
 def load_db_secret(config, *, configs=None) -> str | None:
     import logging
 
-    if os.environ.get("SECRET_KEY"):
+    from archivebox.config.common import _environment_config
+
+    if "SECRET_KEY" in _environment_config():
         return None  # Preserve explicit process overrides.
     if configs is None:
         configs = load_db_machine_configs(config)

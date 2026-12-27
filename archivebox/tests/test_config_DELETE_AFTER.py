@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from django.urls import reverse
 
-from archivebox.tests.conftest import run_archivebox_cmd, run_queued_crawls, cli_env
+from archivebox.tests.conftest import run_archivebox_cmd, run_python_cwd, run_queued_crawls, cli_env
 
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -40,6 +40,31 @@ def test_snapshot_retention_zero_overrides_parent_duration(crawl, override):
     else:
         assert snapshot.delete_at is None
         assert result.delete_at is None
+
+
+@pytest.mark.parametrize("value", ["0", "", "1h"])
+def test_current_process_keeps_environment_retention(initialized_archive, value):
+    run_archivebox_cmd(["config", "--set", "DELETE_AFTER=5d"], cwd=initialized_archive, check=True)
+    _, stderr, code = run_python_cwd(
+        f"""
+import os
+from datetime import timedelta
+os.environ["DELETE_AFTER"] = {value!r}
+import django
+django.setup()
+from archivebox.machine.models import Process
+process = Process.current()
+process.refresh_from_db()
+assert process.machine.config["DELETE_AFTER"] == "5d"
+assert process.get_process_env_value("DELETE_AFTER") == {value or "0"!r}
+if {value == "1h"!r}:
+    assert process.delete_at == process.created_at + timedelta(hours=1)
+else:
+    assert process.delete_at is None
+""",
+        cwd=initialized_archive,
+    )
+    assert code == 0, stderr
 
 
 def test_delete_after_real_cli_and_orchestrator_paths_cover_all_retained_models(tmp_path, recursive_test_site):
@@ -280,3 +305,20 @@ def test_delete_after_real_add_page_and_rest_create_paths(client, recursive_test
             assert result.status == ArchiveResult.StatusChoices.SUCCEEDED
             assert result.delete_at is not None
             assert result.output_size > 0
+
+
+def test_worker_can_disable_saved_retention(admin_user):
+    import os
+
+    from archivebox.core.models import Snapshot
+    from archivebox.crawls.models import Crawl
+
+    os.environ["DELETE_AFTER"] = "0"
+    crawl = Crawl.objects.create(urls="https://www.kernel.org/", created_by=admin_user, config={"DELETE_AFTER": "5d"})
+    snapshot = Snapshot.objects.create(url=crawl.urls, crawl=crawl, config={"DELETE_AFTER": "1h"})
+    crawl.refresh_from_db()
+    snapshot.refresh_from_db()
+    assert crawl.delete_at is None
+    assert snapshot.delete_at is None
+    assert crawl.config["DELETE_AFTER"] == "5d"
+    assert snapshot.config["DELETE_AFTER"] == "1h"

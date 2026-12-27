@@ -269,3 +269,19 @@ def test_url_filter_regex_lists_preserve_commas_and_split_on_newlines_only(admin
         "https://example.com/root",
         "https://other.test/page",
     ]
+
+
+def test_worker_url_filters_override_saved_crawl_and_snapshot(admin_user):
+    import os
+
+    from archivebox.core.models import Snapshot
+
+    url = "https://www.kernel.org/"
+    crawl = Crawl.objects.create(created_by=admin_user, urls=url, config={"URL_ALLOWLIST": "kernel.org", "ONLY_NEW": True})
+    snapshot = Snapshot.objects.create(crawl=crawl, url=url, config={"URL_DENYLIST": ""})
+    os.environ.update(URL_BLACKLIST="kernel.org", ONLY_NEW="false")
+    assert not crawl.url_passes_filters(url, snapshot=snapshot)
+    assert not crawl.url_passes_filters(url, snapshot=snapshot, use_effective_config=False)
+    assert crawl.get_current_config()["ONLY_NEW"] is False
+    assert snapshot.config["URL_DENYLIST"] == ""
+    assert crawl.config["ONLY_NEW"] is True

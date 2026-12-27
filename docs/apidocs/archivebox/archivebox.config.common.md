@@ -497,7 +497,7 @@
 ```
 ````
 
-````{py:function} build_crawl_config_snapshot(*, persona: typing.Any = None, overrides: collections.abc.Mapping[str, typing.Any] | None = None, base_config: ArchiveBoxBaseConfig | collections.abc.Mapping[str, object] | None = None) -> dict[str, typing.Any]
+````{py:function} build_crawl_config_snapshot(*, persona: typing.Any = None, overrides: collections.abc.Mapping[str, typing.Any] | None = None) -> dict[str, typing.Any]
 :canonical: archivebox.config.common.build_crawl_config_snapshot
 
 ```{autodoc2-docstring} archivebox.config.common.build_crawl_config_snapshot
@@ -1975,7 +1975,7 @@ Bases: {py:obj}`archivebox.config.common.ArchiveBoxConfig`, {py:obj}`pydantic_se
 ```
 ````
 
-````{py:function} get_config(defaults: archivebox.config.common.ConfigOverrides | None = None, overrides: archivebox.config.common.ConfigOverrides | None = None, base_config: archivebox.config.common.ArchiveBoxBaseConfig | collections.abc.Mapping[str, object] | None = None, persona: typing.Any = None, crawl: typing.Any = None, snapshot: typing.Any = None, machine: typing.Any = None, include_machine: bool = True, resolve_plugins: bool = True, redact_sensitive: bool = False, include_file: bool = True) -> archivebox.config.common.ArchiveBoxBaseConfig
+````{py:function} get_config(defaults: archivebox.config.common.ConfigOverrides | None = None, overrides: archivebox.config.common.ConfigOverrides | None = None, *, persona: typing.Any = None, crawl: typing.Any = None, snapshot: typing.Any = None, machine: typing.Any = None, include_machine: bool = True, resolve_plugins: bool = True, redact_sensitive: bool = False, include_file: bool = True, include_env: bool = True) -> archivebox.config.common.ArchiveBoxBaseConfig
 :canonical: archivebox.config.common.get_config
 
 ```{autodoc2-docstring} archivebox.config.common.get_config

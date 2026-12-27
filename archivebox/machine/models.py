@@ -30,7 +30,7 @@ from django.utils import timezone
 from django.utils.functional import cached_property
 
 from archivebox.config import CONSTANTS
-from archivebox.config.common import is_sensitive_config_key, rprint
+from archivebox.config.common import _environment_config, is_sensitive_config_key, rprint
 from archivebox.config.paths import get_native_machine_guid
 from archivebox.base_models.models import PagedQuerySet, ModelWithDeleteAfter, ModelWithHealthStats, normalize_config_json_values
 from archivebox.workers.models import ModelWithQueue
@@ -1702,12 +1702,18 @@ class Process(ModelWithDeleteAfter, models.Model):
         else:
             started_at = timezone.now()
 
+        # Record this process's override once. Later cleanup can run under a
+        # different environment, and an empty duration disables retention.
+        env = {PROCESS_PID_NAMESPACE_KEY: get_current_pid_namespace()}
+        if (delete_after := _environment_config().get("DELETE_AFTER")) is not None:
+            env["DELETE_AFTER"] = delete_after.strip() or "0"
+
         _CURRENT_PROCESS = cls.objects.create(
             machine=machine,
             parent=parent,
             process_type=process_type,
             cmd=cmd,
-            env={PROCESS_PID_NAMESPACE_KEY: get_current_pid_namespace()},
+            env=env,
             pwd=os.getcwd(),
             pid=current_pid,
             started_at=started_at,

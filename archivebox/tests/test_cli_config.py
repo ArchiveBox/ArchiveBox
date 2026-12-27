@@ -79,6 +79,64 @@ Machine.objects.filter(pk=machine.pk).update(config={**machine.config, "TIMEOUT"
 
 
 @pytest.mark.parametrize("legacy", [False, True])
+def test_init_keeps_environment_secret_out_of_collection(isolated_data_dir, legacy):
+    config_file = isolated_data_dir / "ArchiveBox.conf"
+    if legacy:
+        config_file.write_text("[SERVER_CONFIG]\nSECRET_KEY=existing-key\nTIMEOUT=137\n")
+    run_archivebox_cmd(["init", "--quick"], cwd=isolated_data_dir, env={"SECRET_KEY": "only-in-this-process"}, check=True)
+    assert "SECRET_KEY" not in config_file.read_text()
+    with sqlite3.connect(isolated_data_dir / "index.sqlite3") as db:
+        stored = [json.loads(row[0]) for row in db.execute("SELECT config FROM machine_machine")]
+    assert stored
+    if legacy:
+        assert read_ini_config(config_file)["TIMEOUT"] == "137"
+        assert all(config["_SECRET_KEY_DB"] and config["SECRET_KEY"] == "existing-key" and config["TIMEOUT"] == "137" for config in stored)
+    else:
+        assert all("SECRET_KEY" not in config and "_SECRET_KEY_DB" not in config for config in stored)
+
+
+def test_blank_environment_secret_does_not_fall_back_to_db(initialized_archive):
+    _, stderr, code = run_python_cwd(
+        """
+import os
+os.environ["SECRET_KEY"] = ""
+import django
+django.setup()
+""",
+        cwd=initialized_archive,
+    )
+    assert code != 0
+    assert "ImproperlyConfigured: The SECRET_KEY setting must not be empty." in stderr
+
+
+@pytest.mark.parametrize("name", ["SECRET_KEY", "secret_key"])
+def test_environment_secret_overrides_db_without_rewriting_settings(initialized_archive, name):
+    config_file = initialized_archive / "ArchiveBox.conf"
+    original = config_file.read_bytes()
+    with sqlite3.connect(initialized_archive / "index.sqlite3") as db:
+        stored = json.loads(db.execute("SELECT config FROM machine_machine").fetchone()[0])
+    assert stored["_SECRET_KEY_DB"]
+    _, stderr, code = run_python_cwd(
+        f"""
+import os
+os.environ[{name!r}] = "only-in-this-process"
+import django
+django.setup()
+from django.conf import settings
+from archivebox.machine.models import Machine
+from archivebox.config.common import get_config
+from archivebox.config import CONSTANTS
+assert settings.SECRET_KEY == get_config().SECRET_KEY == "only-in-this-process"
+assert "SECRET_KEY" not in CONSTANTS.CONFIG_FILE.read_text()
+assert Machine.current().config["SECRET_KEY"] == {stored["SECRET_KEY"]!r}
+""",
+        cwd=initialized_archive,
+    )
+    assert code == 0, stderr
+    assert config_file.read_bytes() == original
+
+
+@pytest.mark.parametrize("legacy", [False, True])
 def test_secret_key_moves_to_db_without_invalidating_login(initialized_archive, legacy):
     config_file = initialized_archive / "ArchiveBox.conf"
     with sqlite3.connect(initialized_archive / "index.sqlite3") as db:

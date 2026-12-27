@@ -32,7 +32,7 @@ def init(force: bool = False, quick: bool = False, install: bool = False) -> Non
     check_not_inside_source_dir()
 
     from archivebox.config import CONSTANTS, VERSION
-    from archivebox.config.common import get_config
+    from archivebox.config.common import _environment_config, get_config
     from archivebox.config.collection import write_config_file
     from archivebox.misc.db import apply_migrations, database_exists, ensure_database_ready, load_db_secret
     from archivebox.misc.checks import check_migrations, migration_notice
@@ -90,7 +90,7 @@ def init(force: bool = False, quick: bool = False, install: bool = False) -> Non
     # Rewriting an existing file makes it look newer than edits made on a
     # different server. Preserve its mtime until Machine.current() reconciles
     # the two after migrations, including on simultaneous container restarts.
-    if not load_db_secret(config):
+    if "SECRET_KEY" not in _environment_config() and not load_db_secret(config):
         write_config_file({"SECRET_KEY": config.SECRET_KEY}, current_config=config)
     elif not CONSTANTS.CONFIG_FILE.exists():
         write_config_file({}, current_config=config)
