@@ -27,11 +27,10 @@ def _snapshot(crawl, host_name, *, parent=None, permissions="public"):
 
 
 def test_plugin_owned_derived_card_is_not_a_saved_output(admin_user):
-    crawl = Crawl.objects.create(created_by=admin_user, urls="https://archivebox.io/")
-    snapshot = _snapshot(crawl, "archivebox.io")
-    child = _snapshot(crawl, "docs.archivebox.io", parent=snapshot)
+    crawl = Crawl.objects.create(created_by=admin_user, urls="https://1.1.1.1/")
+    snapshot = _snapshot(crawl, "1.1.1.1")
+    child = _snapshot(crawl, "1.0.0.1", parent=snapshot)
     client = Client()
-    client.force_login(admin_user)
     response = client.get(snapshot.get_absolute_url(), HTTP_HOST=WEB_TEST_HOST)
     assert response.status_code == 200
     card = fromstring(response.content).xpath('//div[@data-plugin-name="networkgraph"]')

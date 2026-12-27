@@ -38,7 +38,7 @@ Open a plugin in the [catalog](https://archivebox.io/plugins/) and click **confi
 
 ## ⚙️ Settings and dependencies
 
-The `properties`, `required_plugins`, `required_binaries` and `output_mimetypes` fields are optional. Omit fields with no entries. A plugin with no settings of its own can still read settings inherited from Base and its dependencies. Each entry in `properties` defines a setting. For example, [yt-dlp](https://github.com/ArchiveBox/abx-plugins/blob/main/abx_plugins/plugins/ytdlp/config.json) declares its download timeout in seconds.
+The catalog supplies a Draft 7 object schema with `additionalProperties: false`. The `properties`, `required_plugins`, `required_binaries` and `output_mimetypes` fields are optional. Omit fields with no entries. A plugin with no settings of its own can still read settings inherited from Base and its dependencies. Each entry in `properties` defines a setting. For example, [yt-dlp](https://github.com/ArchiveBox/abx-plugins/blob/main/abx_plugins/plugins/ytdlp/config.json) declares its download timeout in seconds.
 
 ```json
 {
