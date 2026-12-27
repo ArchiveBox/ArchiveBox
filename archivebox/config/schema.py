@@ -787,6 +787,10 @@ def _plugin_config_model(plugin_schemas: PluginSchemaDocuments) -> type[BaseMode
     properties = {
         key: prop for key, prop in _plugin_config_properties(plugin_schemas).items() if key not in ArchiveBoxBaseConfig.model_fields
     }
+    # An image ENV would override the collection's explicit sandbox policy.
+    # Set only the default, before the model materializes the plugin fields.
+    if IN_DOCKER and "CHROME_SANDBOX" in properties:
+        properties["CHROME_SANDBOX"] = {**properties["CHROME_SANDBOX"], "default": False}
     return build_config_model("ArchiveBoxPluginConfig", properties)
 
 

@@ -85,7 +85,6 @@ ENV CODE_DIR=/app \
     PLAYWRIGHT_BROWSERS_PATH=/opt/archivebox/lib/playwright/cache \
     PERSONAS_DIR=/data/personas \
     CHROME_HEADLESS=true \
-    CHROME_SANDBOX=false \
     CHROME_ISOLATION=crawl \
     CHROME_ARGS_EXTRA='["--disable-features=Translate,OptimizationGuideModelDownloading,MediaRouter"]'
 

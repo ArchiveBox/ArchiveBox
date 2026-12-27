@@ -5,11 +5,26 @@ Verify config reads/writes ArchiveBox.conf file correctly.
 """
 
 import json
+import os
 import sqlite3
 from configparser import BasicInterpolation
 from archivebox.tests.conftest import run_archivebox_cmd, run_python_cwd
 from archivebox.config.configset import CaseConfigParser, read_ini_config
 import pytest
+
+
+@pytest.mark.parametrize(
+    ("docker", "sandbox", "expected"),
+    [("true", None, "false"), ("false", None, "true"), ("true", "true", "true"), ("false", "false", "false")],
+)
+def test_chrome_sandbox_config(initialized_archive, docker, sandbox, expected):
+    env = {**os.environ, "IN_DOCKER": docker, "USE_COLOR": "False"}
+    env.pop("CHROME_SANDBOX", None)
+    if sandbox is not None:
+        env["CHROME_SANDBOX"] = sandbox
+    result = run_archivebox_cmd(["config", "--get", "CHROME_SANDBOX"], cwd=initialized_archive, env=env, replace_env=True)
+    assert result.returncode == 0, result.stderr
+    assert f"CHROME_SANDBOX = {expected}" in result.stdout
 
 
 def test_file_config_written_before_django_is_reconciled_at_startup(initialized_archive):
