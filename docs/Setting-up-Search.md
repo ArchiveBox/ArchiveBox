@@ -2,26 +2,7 @@
 
 ## How to Search in ArchiveBox
 
-The public index, Snapshot admin, mobile search, REST search, and `archivebox list` and `archivebox search` accept the same expression. For example, enter `tags:solar (title:"Solar Panel" OR site:solarcity.com) ~status:queued`. On the command line, wrap the complete expression in single quotes to preserve its double quotes and parentheses.
-
-![Search field showing an operator query and its matching snapshot](images/search/after.png)
-
-| Syntax | Matches |
-| --- | --- |
-| `panel`, `"solar panel"` | A search term, or a literal contiguous substring. Quotes preserve punctuation, including colons. |
-| `AND`, `OR`, `~`, `( … )` | Negation binds first, then AND, then OR. A space between operands also means AND. |
-| `domain:example`, `site:*.example.com` | A literal substring of the HTTP(S) hostname and its non-default port. Commas separate alternatives. A leading `*.` matches the complete domain and its subdomains. |
-| `tags:solar,research`, `plugins:pdf,reader` | Every listed substring must match a tag or a successful plugin name, respectively. Quote an item containing spaces or commas. |
-| `owner:alice`, `title:"field guide"`, `status:sealed`, `permissions:public` | The corresponding snapshot metadata contains the supplied value. |
-| `after:2026`, `before:2028`, `bookmarked:2026-12-31` | Bookmark time in UTC. After is inclusive, before is exclusive, and bookmarked matches a whole year, month, or day. |
-| `filetype:pdf,png` | The final extension of a saved output filename contains any listed substring. |
-| `meta:"solar panel"` | A substring in database metadata. Public searches use public metadata. |
-| `linksto:example.com`, `linkedfrom:example.com` | Match a literal substring anywhere in the outgoing or source HTTP(S) URL. For example, `linkedfrom:ycombinator.com` includes links from `news.ycombinator.com`. |
-| `output_size__gte:"1 MB"` | A Smart Folder field and comparison using the builder's types and relationship IDs. Administrative searches support the full builder schema. |
-
-In `linkedfrom:"https://example.com/page"`, the colon in `https:` is literal text inside the quoted value. Text operators match the entire substring, so this also finds links from `https://example.com/page/other`. Text operands containing an uppercase letter match case. Lowercase operands ignore case where supported. Each operand makes this decision independently. Hostnames use DNS casing rules. The field suggests values as you type. Arrow keys move into badges for editing, Escape closes suggestions, and Enter runs the query.
-
-Searching a folder, tag or domain further narrows the current view. Snapshot admin filters apply as well. Value suggestions come from the same selection. Clearing the query restores the filtered list.
+See [ArchiveBox Query Language](https://archivebox.io/docs/dev/ArchiveBox-Query-Language.html) for search operators, examples and advanced filters.
 
 ### Results, ranking and limits
 

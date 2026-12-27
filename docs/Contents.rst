@@ -25,6 +25,9 @@ Getting Started
     Configuration.md
     Security-Overview.md
     Sharing-and-Permissions.md
+    ArchiveBox-Query-Language.md
+    ArchiveBox-Plugin-Specification.md
+    Ingress-HTTPS-and-DNS.md
 
 .. toctree::
     :maxdepth: 2

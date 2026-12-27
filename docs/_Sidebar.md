@@ -24,6 +24,9 @@
  - 💿 [Disk Layout](https://github.com/ArchiveBox/ArchiveBox#archive-layout)
  - 🔒 [[Security Overview]]
  - 🔑 [[Sharing and Permissions]]
+ - 🔎 [[ArchiveBox Query Language]]
+ - 🧩 [[ArchiveBox Plugin Specification]]
+ - 🌐 [[Ingress, HTTPS and DNS|Ingress HTTPS and DNS]]
  - 📝 [Developer Documentation](https://github.com/ArchiveBox/ArchiveBox#archivebox-development)
 
 # Guides
