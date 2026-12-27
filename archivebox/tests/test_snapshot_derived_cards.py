@@ -56,7 +56,7 @@ def test_graph_card_uses_saved_result_and_normal_preview(admin_user):
     assert card.get("data-output-group") == "metadata"
     assert card.get("data-output-path") == source.get("data-output-path") == "parse_dom_outlinks/urls.jsonl"
     assert card.get("data-output-size") == "0"
-    assert "".join(card.xpath(".//h4/text()")).strip() == "Graph"
+    assert card.xpath('.//h4//span[@class="card-title-text"]/text()') == ["Graph"]
     assert card.xpath('.//a[@target="preview"]/@href') == [card.get("data-preview-url")] * 2
     (frame,) = card.xpath(".//iframe")
     assert frame.get("sandbox") == source.xpath(".//iframe/@sandbox")[0] == "allow-scripts allow-same-origin"
