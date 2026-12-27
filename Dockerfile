@@ -357,21 +357,44 @@ RUN echo "[+] Initializing image collection..." \
 RUN chmod +x "$CODE_DIR"/bin/*.sh \
     && chmod g+w "$TMP_DIR" "$ABXPKG_LIB_DIR" "$PLAYWRIGHT_BROWSERS_PATH"
 
-RUN for forbidden_bin in gcc g++ make; do ! abxpkg load --binproviders=env "$forbidden_bin" >/dev/null 2>&1 || (echo "Unexpected build tool in runtime: $forbidden_bin" >&2 && exit 1); done \
-    && test -f "$(/venv/bin/python -c 'import pydantic; print(pydantic.__cached__)')" \
-    && test -f "$(/venv/bin/python -c 'import rich_click; print(rich_click.__cached__)')" \
-    && test -f "$(/venv/bin/python -c 'import platformdirs; print(platformdirs.__cached__)')" \
-    && stat -c "%U:%G %a %n" "$CONFIG_DIR" "$ABXPKG_LIB_DIR" "$PLAYWRIGHT_BROWSERS_PATH" \
-    && setpriv --reuid="$ARCHIVEBOX_USER" --regid="$ARCHIVEBOX_USER" --init-groups test -w "$CONFIG_DIR" \
-    && setpriv --reuid="$ARCHIVEBOX_USER" --regid="$ARCHIVEBOX_USER" --init-groups test -w "$ABXPKG_LIB_DIR" \
-    && setpriv --reuid="$ARCHIVEBOX_USER" --regid="$ARCHIVEBOX_USER" --init-groups archivebox install \
-    # ArchiveBox's root catalog install adds build-user request projections
-    # after the inherited abx-dl image has cleaned its own. Keep the runtime
-    # user's warmed plans and binary provenance, not the root execution plans.
-    && setpriv --reuid="$ARCHIVEBOX_USER" --regid="$ARCHIVEBOX_USER" --init-groups \
-        /venv/bin/python3 -c 'import os; from pathlib import Path; from abxpkg.config import load_derived_cache, save_derived_cache; path = Path(os.environ["ABXPKG_LIB_DIR"]) / "env/derived.env"; records = load_derived_cache(path); [record.update(request_exec_projections={key: projection for key, projection in record["request_exec_projections"].items() if projection["validation"]["euid"] == os.geteuid()}) for record in records.values() if "request_exec_projections" in record]; save_derived_cache(path, records)' \
-    && setpriv --reuid="$ARCHIVEBOX_USER" --regid="$ARCHIVEBOX_USER" --init-groups archivebox version 2>&1 | tee -a /VERSION.txt \
-    && rm -rf /root/.cache /var/cache/apt/* /var/lib/apt/lists/*
+RUN <<'EOF'
+for forbidden_bin in gcc g++ make; do ! abxpkg load --binproviders=env "$forbidden_bin" >/dev/null 2>&1 || (echo "Unexpected build tool in runtime: $forbidden_bin" >&2 && exit 1); done
+test -f "$(/venv/bin/python -c 'import pydantic; print(pydantic.__cached__)')"
+test -f "$(/venv/bin/python -c 'import rich_click; print(rich_click.__cached__)')"
+test -f "$(/venv/bin/python -c 'import platformdirs; print(platformdirs.__cached__)')"
+stat -c "%U:%G %a %n" "$CONFIG_DIR" "$ABXPKG_LIB_DIR" "$PLAYWRIGHT_BROWSERS_PATH"
+setpriv --reuid="$ARCHIVEBOX_USER" --regid="$ARCHIVEBOX_USER" --init-groups test -w "$CONFIG_DIR"
+setpriv --reuid="$ARCHIVEBOX_USER" --regid="$ARCHIVEBOX_USER" --init-groups test -w "$ABXPKG_LIB_DIR"
+setpriv --reuid="$ARCHIVEBOX_USER" --regid="$ARCHIVEBOX_USER" --init-groups archivebox install
+setpriv --reuid="$ARCHIVEBOX_USER" --regid="$ARCHIVEBOX_USER" --init-groups /venv/bin/python3 - <<'PY'
+import os
+from pathlib import Path
+from abxpkg.config import load_derived_cache, save_derived_cache
+
+path = Path(os.environ["ABXPKG_LIB_DIR"]) / "env/derived.env"
+records = load_derived_cache(path)
+for record in records.values():
+    projections = record.get("request_exec_projections", {})
+    for key, projection in list(projections.items()):
+        plan = projection["validation"]
+        # Root's install plans cannot be used by the runtime user.
+        if plan["euid"] != os.geteuid():
+            del projections[key]
+            continue
+        # OCI export can truncate abx-dl's subsecond mtimes. Match only
+        # that exact truncation. Touching the inherited binaries would
+        # copy them into another layer. CI checks every field after export.
+        for fingerprint in plan["fingerprint"]:
+            saved = fingerprint["mtime_ns"]
+            if saved % 1_000_000_000:
+                actual = Path(fingerprint["path"]).stat().st_mtime_ns
+                if actual == saved - saved % 1_000_000_000:
+                    fingerprint["mtime_ns"] = actual
+save_derived_cache(path, records)
+PY
+setpriv --reuid="$ARCHIVEBOX_USER" --regid="$ARCHIVEBOX_USER" --init-groups archivebox version 2>&1 | tee -a /VERSION.txt
+rm -rf /root/.cache /var/cache/apt/* /var/lib/apt/lists/*
+EOF
 
 # Django can start without the LDAP backend when an import fails. Verify the
 # enabled backend offline as the runtime user after removing build dependencies.
