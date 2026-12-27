@@ -1,4 +1,4 @@
-"""Publish only the default manual in the Read the Docs sitemap."""
+"""Point Read the Docs mirrors at the corresponding pages on archivebox.io."""
 
 import json
 import os
@@ -7,37 +7,58 @@ from html import escape
 from pathlib import Path
 from urllib.parse import quote
 from urllib.request import urlopen
+from xml.etree import ElementTree
 
 
 def publish(directory, version):
-    # The default follows stable releases. "latest" builds main, which can be
-    # ahead of the published package. Branches, PRs and RCs never need an API call.
-    current = False
+    # The main site builds dev and the current stable release. Branch previews
+    # follow dev, while tagged manuals keep the stable version's URL structure.
+    target = "dev"
+    published = None
     if re.fullmatch(r"v\d+\.\d+\.\d+", version):
         with urlopen("https://app.readthedocs.org/api/v3/projects/archivebox/", timeout=15) as response:
-            current = version == json.load(response)["default_version"]
+            target = json.load(response)["default_version"]
+        if version != target:
+            # Older releases include modules that have since been removed.
+            # Check the published paths once instead of linking to missing pages.
+            with urlopen("https://archivebox.io/sitemap.xml", timeout=15) as response:
+                published = {loc.text for loc in ElementTree.parse(response).iterfind(".//{*}loc")}
 
     urls = []
     for path in sorted(directory.rglob("*.html")):
         relative = path.relative_to(directory).as_posix()
         if relative.startswith(("_static/", "_downloads/")):
             continue
-        # Keep version-specific instructions reachable by bookmark. Do not
-        # redirect a reader following an old release's installation instructions.
-        tag = '<meta name="robots" content="noindex">'
-        if current and relative not in {"README.html", "genindex.html", "search.html", "py-modindex.html"}:
-            if path.name == "index.html":
-                relative = relative.removesuffix("index.html")
-            url = f"https://docs.archivebox.io/{version}/{quote(relative)}"
+        if path.name == "index.html":
+            relative = relative.removesuffix("index.html")
+        if published is not None:
+            # Early manuals built from the repo root, one level above docs/.
+            relative = relative.removeprefix("docs/")
+        url = f"https://archivebox.io/docs/{target}/{quote(relative)}"
+        if published is not None and url not in published:
+            url = f"https://archivebox.io/docs/dev/{quote(relative)}"
+            if url not in published and relative.startswith("apidocs/"):
+                url = f"https://archivebox.io/docs/{target}/apidocs/"
+            if url not in published:
+                raise ValueError(f"No published manual page for {relative}")
+
+        tags = f'<link rel="canonical" href="{escape(url)}">'
+        if version != target or relative in {"README.html", "genindex.html", "search.html", "py-modindex.html"}:
+            tags += '\n<meta name="robots" content="noindex">'
+        else:
             urls.append(url)
-            tag = f'<link rel="canonical" href="{escape(url)}">'
-        html = path.read_text()
-        if "</head>" not in html:
+
+        head, end, body = path.read_text().partition("</head>")
+        if not end:
             raise ValueError(f"Missing HTML head in {path}")
-        path.write_text(html.replace("</head>", f"{tag}\n</head>", 1))
+        # A Sphinx theme or a repeated post-build may already supply a canonical.
+        # Only change head metadata, leaving examples in the manual untouched.
+        head = re.sub(r"""<link\b[^>]*\srel=["']canonical["'][^>]*>\n?""", "", head, flags=re.I)
+        head = head.replace('<meta name="robots" content="noindex">\n', "")
+        path.write_text(f"{head}{tags}\n{end}{body}")
 
     # Read the Docs serves the default version's file at /sitemap.xml.
-    if current:
+    if version == target and version != "dev":
         if not urls:
             raise ValueError("No published documentation found")
         entries = "".join(f"  <url><loc>{escape(url)}</loc></url>\n" for url in urls)
