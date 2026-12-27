@@ -160,6 +160,9 @@ jobs:
           workers=1
           if [[ "$CI_RUNNER_ENVIRONMENT" == github-hosted ]]; then
             workers="$(nproc)"
+          else
+            # The NAS workers run inside containers without user namespaces.
+            echo 'CHROME_SANDBOX=false' >> "$GITHUB_ENV"
           fi
           if (( CI_TEST_MAX_WORKERS > 0 && workers > CI_TEST_MAX_WORKERS )); then
             workers="$CI_TEST_MAX_WORKERS"
@@ -345,9 +348,13 @@ jobs:
             # Ubuntu. Read that binary sequentially, before its first launch,
             # to avoid random disk faults while the desktop bus is starting.
             dd if="$browser" of=/dev/null bs=4M
+            # Ubuntu restricts unprivileged user namespaces. The root-owned
+            # Chromium snapshot looks beside its executable for the helper.
+            browser=$(readlink -f "$browser")
+            sudo install -o root -g root -m 4755 "${browser%/*}/chrome_sandbox" "${browser%/*}/chrome-sandbox"
             profile=$(mktemp -d "$RUNNER_TEMP/chrome-install-XXXXXXXX")
             "$browser" --version
-            timeout 60 "${session[@]}" "$browser" --headless --no-sandbox --disable-background-networking \
+            timeout 60 "${session[@]}" "$browser" --headless --disable-background-networking \
               --user-data-dir="$profile" --dump-dom about:blank | grep '<html'
             rm -rf -- "$profile"
             if [[ "$TEST_PATHS" == archivebox/tests/test_opencode_browser_panel.py ]]; then
