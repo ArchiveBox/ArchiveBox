@@ -18,6 +18,43 @@ from archivebox.tests.conftest import captured_page, set_machine_config
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("plugin", ["readability", "defuddle", "mercury"])
+def test_article_card_is_visible_on_a_single_origin(snapshot, live_server, browser_runtime, plugin):
+    set_machine_config(BASE_URL=live_server.url)
+    snapshot.permissions = "public"
+    snapshot.save(update_fields=["permissions"])
+    root = Path(snapshot.output_dir) / plugin
+    root.mkdir(parents=True)
+    output = root / "content.html"
+    shutil.copyfile(Path(__file__).parent / "fixtures/crontab-resources/page.html", output)
+    original = output.read_bytes()
+    ArchiveResult.objects.create(
+        snapshot=snapshot,
+        plugin=plugin,
+        status=ArchiveResult.StatusChoices.SUCCEEDED,
+        output_str=output.name,
+        output_files={output.name: {"size": output.stat().st_size, "mimetype": "text/html"}},
+    )
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]))
+        try:
+            page = browser.new_page(viewport={"width": 390, "height": 844})
+            page.goto(f"{live_server.url}{snapshot.get_absolute_url()}/index.html", wait_until="domcontentloaded")
+            card = page.locator(".stack-cover").filter(has_text=plugin).first
+            viewer = card.locator("iframe").content_frame.locator("iframe").content_frame
+            reader = viewer.locator("#reader")
+            assert reader.content_frame.locator("body").inner_text()
+            # Single-origin hosting keeps saved content opaque to its parent.
+            # The reader must remain visible without relying on DOM measurement
+            # across that boundary or relaxing the sandbox to make it work.
+            assert reader.evaluate("e => e.contentDocument === null")
+            assert reader.bounding_box()["height"] >= 100
+            assert output.read_bytes() == original
+        finally:
+            browser.close()
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("plugin", ["readability", "defuddle", "mercury"])
 def test_article_viewer_height_grows_and_shrinks_without_nested_scrolling(snapshot, live_server, browser_runtime, plugin):
     port = urlsplit(live_server.url).port
     set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}", UI_THEME="dark")
