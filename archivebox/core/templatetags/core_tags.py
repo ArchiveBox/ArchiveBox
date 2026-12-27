@@ -759,7 +759,7 @@ def _build_snapshot_preview_url(
 
 def _render_text_preview(plugin: str, icon_html: str, snippet: str, *, plain: bool = False) -> str:
     plugin_attr = escape(plugin or "")
-    plugin_label = escape(plugin or "")
+    plugin_label = escape(display_plugin_name(plugin))
     escaped = escape(snippet)
     plain_class = " plain" if plain else ""
     return (
@@ -775,7 +775,7 @@ def _render_text_preview(plugin: str, icon_html: str, snippet: str, *, plain: bo
 
 def _render_fallback_card(plugin: str, icon_html: str, fallback_label: str) -> str:
     plugin_attr = escape(plugin or "")
-    plugin_label = escape(plugin or "")
+    plugin_label = escape(display_plugin_name(plugin))
     fallback_attr = escape(fallback_label)
     return (
         f'<div class="thumbnail-compact" data-plugin="{plugin_attr}">'
@@ -1823,6 +1823,7 @@ def render_plugin_full_document(
         return "?files=1"
 
     catalog = get_plugin_catalog()
+    display_name = display_plugin_name(plugin)
     # Keep plugin assets first, then resolve shared includes the same way
     # as other ArchiveBox templates in both live and exported previews.
     engine = template.Engine.get_default()
@@ -1838,7 +1839,7 @@ def render_plugin_full_document(
             template.Context(
                 {
                     **context,
-                    "reader_title": catalog[plugin].manifest.get("title", plugin) if plugin in catalog else plugin,
+                    "reader_title": display_name,
                     "record_urls": record_urls,
                     "directory_query": directory_query,
                     # Older templates request only README files. Keep that
@@ -1852,6 +1853,7 @@ def render_plugin_full_document(
                     "output_path_raw": rel_path,
                     "snapshot_details_url": snapshot_details_url,
                     "plugin": plugin,
+                    "display_name": display_name,
                     "plugin_icon": get_plugin_icon(plugin),
                     "preview_base": f"{output_url.rsplit('/', 1)[0]}/",
                 },
@@ -2291,6 +2293,7 @@ def render_plugin_card_document(context, result, *, plugin=None) -> str:
                     "output_path": output_url,
                     "output_path_raw": raw_output_path,
                     "plugin": plugin,
+                    "display_name": display_plugin_name(plugin),
                     "plugin_icon": icon_html,
                     "media_file_count": media_file_count,
                     "media_files": media_files,
