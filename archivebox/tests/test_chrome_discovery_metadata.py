@@ -1,6 +1,7 @@
 """Native browser keeps discovered Chrome output in its Metadata stack."""
 
 import re
+from archivebox.tests.conftest import set_machine_config
 from urllib.parse import urlsplit
 import pytest
 
@@ -11,12 +12,9 @@ import pytest
 def test_chrome_discovery_metadata(snapshot, live_server, browser_runtime, tmp_path, declared, status):
     from playwright.sync_api import sync_playwright, expect
     from archivebox.core.models import ArchiveResult
-    from archivebox.machine.models import Machine
 
     port = urlsplit(live_server.url).port
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}")
     snapshot.permissions = "public"
     snapshot.status = status
     snapshot.save(update_fields=["permissions", "status"])

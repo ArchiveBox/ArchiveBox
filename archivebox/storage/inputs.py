@@ -184,7 +184,7 @@ def sync_personas(previous=None, *, profiles=True):
                         stats.append((info.st_ino, info.st_ctime_ns, info.st_size))
                     except FileNotFoundError:
                         stats.append(None)
-                return persona.name, persona.config[PERSONA_KEY], stats
+                return persona.name, (persona.config or {}).get(PERSONA_KEY, {}), stats
 
             state = signature()
             if previous is not None and previous.get(persona.pk) == state:

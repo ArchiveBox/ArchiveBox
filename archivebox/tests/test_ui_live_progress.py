@@ -21,7 +21,7 @@ from django.test import override_settings
 from django.urls import reverse
 from django.utils import timezone
 
-from archivebox.tests.conftest import ADMIN_TEST_HOST
+from archivebox.tests.conftest import ADMIN_TEST_HOST, set_machine_config
 from archivebox.tests.conftest import cli_env, resolve_abxpkg_binary_env, resolve_abxpkg_chrome_env, run_archivebox_cmd
 from archivebox.tests.test_archive_result_service import _run_shipped_snapshot_hook
 from archivebox.tests.test_crawl_memory_admission import fresh_memory_history as fresh_memory_history
@@ -41,14 +41,11 @@ def test_live_progress_keeps_surviving_snapshot_cards_after_adjacent_rows_finish
 
     from archivebox.core.models import ArchiveResult, Snapshot
     from archivebox.crawls.models import Crawl
-    from archivebox.machine.models import Machine
     from archivebox.progressmonitor.collection import crawl_summary
 
     port = urlsplit(live_server.url).port
     origin = f"http://admin.archivebox.localhost:{port}"
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}")
     now = timezone.now()
     Crawl.objects.filter(pk=crawl.pk).update(
         status=Crawl.StatusChoices.STARTED,
@@ -280,7 +277,6 @@ def test_live_progress_reports_finished_browser_while_snapshot_processing_contin
 
     from archivebox.core.models import ArchiveResult, Snapshot
     from archivebox.crawls.models import Crawl
-    from archivebox.machine.models import Machine
     from archivebox.plugins.discovery import get_enabled_plugins, get_plugin_catalog
 
     # An empty PLUGINS setting selects the enabled defaults. The one
@@ -289,9 +285,7 @@ def test_live_progress_reports_finished_browser_while_snapshot_processing_contin
     assert planned > 1
     port = urlsplit(live_server.url).port
     origin = f"http://admin.archivebox.localhost:{port}"
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}")
 
     now = timezone.now()
     Crawl.objects.filter(pk=crawl.pk).update(status=Crawl.StatusChoices.STARTED, modified_at=now)
@@ -665,7 +659,6 @@ print(local)
 
         from playwright.sync_api import expect, sync_playwright
 
-        from archivebox.machine.models import Machine
         from archivebox.personas.models import Persona
         from archivebox.tests.conftest import run_test_hook
 
@@ -687,9 +680,7 @@ print(local)
 
         port = urlsplit(live_server.url).port
         origin = f"http://admin.archivebox.localhost:{port}"
-        machine = Machine.current()
-        machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
-        machine.save(update_fields=["config"])
+        set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}")
         crawl.persona = Persona.objects.create(name="Daily browsing", created_by=admin_user)
         crawl.tags_str = "hacker-news,daily"
         crawl.save()
@@ -784,13 +775,10 @@ print(local)
         from playwright.sync_api import expect, sync_playwright
 
         from archivebox.core.models import Snapshot
-        from archivebox.machine.models import Machine
         from archivebox.workers.models import ACTIVE_STATE_LEASE_SECONDS
 
         port = urlsplit(live_server.url).port
-        machine = Machine.current()
-        machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
-        machine.save(update_fields=["config"])
+        set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}")
         # Keep a real capture with its completed hashes hook visible between
         # hooks, alongside an ordinary queued capture.
         Snapshot.objects.filter(pk=snapshot.pk).update(
@@ -1445,7 +1433,7 @@ print(local)
         import time
 
         from archivebox.config.common import get_config
-        from archivebox.machine.models import Machine, Process
+        from archivebox.machine.models import Process
         from archivebox.core.models import Snapshot
         from archivebox.crawls.models import Crawl
         from archivebox.workers.runner import run_due_snapshot
@@ -1453,9 +1441,7 @@ print(local)
         # Provision the real browser before timing navigation; a cold Chromium
         # download is dependency setup, not part of the screencast assertion.
         resolve_abxpkg_chrome_env(cached_abxpkg_lib_dir)
-        machine = Machine.current()
-        machine.config = {**machine.config, "TMP_DIR": str(tmp_path / "local-runtime")}
-        machine.save(update_fields=["config"])
+        set_machine_config(TMP_DIR=str(tmp_path / "local-runtime"))
 
         now = timezone.now()
         Crawl.objects.filter(pk=crawl.pk).update(
@@ -1596,7 +1582,11 @@ print(local)
         resolve_abxpkg_chrome_env(cached_abxpkg_lib_dir)
         machine = Machine.current()
         port = urlsplit(live_server.url).port
-        machine.config = {**machine.config, "TMP_DIR": str(tmp_path / "local-runtime"), "BASE_URL": f"http://archivebox.localhost:{port}"}
+        machine.config = {
+            **(machine.config or {}),
+            "TMP_DIR": str(tmp_path / "local-runtime"),
+            "BASE_URL": f"http://archivebox.localhost:{port}",
+        }
         machine.save(update_fields=["config"])
         config = {
             "PLUGINS": "chrome,chrome_screencast",
@@ -2407,13 +2397,11 @@ print(local)
 
         import archivebox.machine.models as machine_models
         from archivebox.core.models import ArchiveResult
-        from archivebox.machine.models import Machine, Process
+        from archivebox.machine.models import Process
 
         machine_models._CURRENT_MACHINE = None
         port = urlsplit(live_server.url).port
-        machine = Machine.current()
-        machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
-        machine.save(update_fields=["config"])
+        set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}")
         started_at = timezone.now() - timedelta(seconds=10)
         from archivebox.workers.models import ACTIVE_STATE_LEASE_SECONDS
 
@@ -2759,12 +2747,9 @@ class TestLiveProgressDisplayWindow:
         from archivebox.api.snapshot_rules import new_crawl
         from archivebox.core.models import ArchiveResult, Snapshot
         from archivebox.crawls.models import Crawl
-        from archivebox.machine.models import Machine
 
         port = urlsplit(live_server.url).port
-        machine = Machine.current()
-        machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
-        machine.save(update_fields=["config"])
+        set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}")
         source = Crawl.objects.create(urls="https://www.andreykurenkov.com/", created_by=admin_user, status="sealed")
         page = Snapshot.objects.create(crawl=source, url=source.urls, status="sealed", retry_at=None)
         ArchiveResult.objects.create(

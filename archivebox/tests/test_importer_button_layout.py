@@ -1,3 +1,4 @@
+from archivebox.tests.conftest import set_machine_config
 from urllib.parse import urlsplit
 
 import pytest
@@ -5,15 +6,12 @@ from django.urls import reverse
 from playwright.sync_api import expect, sync_playwright
 
 from archivebox.importers.models import ImporterSource
-from archivebox.machine.models import Machine
 
 
 @pytest.mark.django_db(transaction=True)
 def test_create_edit_cancel_matches_save(live_server, admin_user, browser_runtime):
     port = urlsplit(live_server.url).port
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}")
     source = ImporterSource.objects.create(
         name="Local style fixture",
         created_by=admin_user,

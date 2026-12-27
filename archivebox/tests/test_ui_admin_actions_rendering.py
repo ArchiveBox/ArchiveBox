@@ -5,7 +5,7 @@ import pytest
 from django.urls import reverse
 from lxml.html import fromstring
 
-from archivebox.tests.conftest import ADMIN_TEST_HOST
+from archivebox.tests.conftest import ADMIN_TEST_HOST, set_machine_config
 
 
 @pytest.mark.django_db
@@ -32,11 +32,8 @@ def test_snapshot_action_toolbar_in_browser(live_server, browser_runtime, admin_
     from archivebox.core.models import Folder, Snapshot, Tag
 
     from urllib.parse import urlsplit
-    from archivebox.machine.models import Machine
 
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{urlsplit(live_server.url).port}"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{urlsplit(live_server.url).port}")
     admin_url = live_server.url.replace("localhost", "admin.archivebox.localhost")
     tags = [Tag.objects.create(name=name) for name in ("research", "software-engineering", "read-later", "long-term-reference")]
     snapshot = None
@@ -174,11 +171,8 @@ def test_streamed_search_rows_drag_checked_snapshots(live_server, browser_runtim
     from playwright.sync_api import expect, sync_playwright
 
     from archivebox.core.models import ArchiveResult, Folder, Snapshot
-    from archivebox.machine.models import Machine
 
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{urlsplit(live_server.url).port}"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{urlsplit(live_server.url).port}")
     folder = Folder.objects.create(name="Dragged results")
     snapshots = []
     png = (Path(__file__).parents[1] / "templates/static/archive.png").read_bytes()
@@ -269,6 +263,7 @@ def test_crawl_actions_prefill_selected_snapshots(live_server, browser_runtime, 
     from archivebox.machine.models import Machine
 
     machine = Machine.current()
+    assert machine.config is not None
     machine.config.update(BASE_URL=live_server.url, SERVER_SECURITY_MODE="safe-onedomain-nojsreplay")
     machine.save(update_fields=["config"])
     urls = [

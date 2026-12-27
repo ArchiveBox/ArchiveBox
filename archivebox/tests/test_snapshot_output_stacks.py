@@ -17,7 +17,7 @@ from archivebox.core.models import ArchiveResult
 from archivebox.core.context_processors import get_static_cache_key
 from archivebox.core.views import SnapshotView
 from archivebox.config.common import ServerConfig
-from archivebox.tests.conftest import ADMIN_TEST_HOST, captured_page, localhost_session
+from archivebox.tests.conftest import ADMIN_TEST_HOST, captured_page, localhost_session, set_machine_config
 
 pytestmark = pytest.mark.django_db
 IPHONE_USER_AGENT = "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) ArchiveBoxNative/iOS"
@@ -118,12 +118,9 @@ def test_public_icon_pile_popover_is_created_on_hover(snapshot, live_server, bro
     from urllib.parse import urlsplit
 
     from playwright.sync_api import expect, sync_playwright
-    from archivebox.machine.models import Machine
 
     port = urlsplit(live_server.url).port
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}", "PUBLIC_INDEX": True}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}", PUBLIC_INDEX=True)
     settings.PUBLIC_INDEX = True
     snapshot.permissions = "public"
     snapshot.status = snapshot.StatusChoices.SEALED
@@ -183,17 +180,13 @@ def test_snapshot_detail_link_stays_on_web_origin(snapshot, security_mode, expec
 def test_snapshot_owner_matching_control_route_stays_on_web(snapshot, admin_user, client, username):
     from urllib.parse import urlsplit
 
-    from archivebox.machine.models import Machine
     from archivebox.tests.conftest import WEB_TEST_HOST
 
-    machine = Machine.current()
-    machine.config = {
-        **machine.config,
-        "BASE_URL": "http://archivebox.localhost:5797",
-        "SERVER_SECURITY_MODE": "safe-subdomains-fullreplay",
-        "PUBLIC_ADD_VIEW": False,
-    }
-    machine.save(update_fields=["config"])
+    set_machine_config(
+        BASE_URL="http://archivebox.localhost:5797",
+        SERVER_SECURITY_MODE="safe-subdomains-fullreplay",
+        PUBLIC_ADD_VIEW=False,
+    )
     admin_user.username = username
     admin_user.save(update_fields=["username"])
     snapshot.config = {**snapshot.config, "PERMISSIONS": "public"}
@@ -633,12 +626,9 @@ def test_responses_html_card_requires_saved_html_and_keeps_gallery(snapshot):
 def test_responses_html_thumbnail_is_passive_until_selected(snapshot, live_server, browser_runtime):
     from urllib.parse import urlsplit
     from playwright.sync_api import expect, sync_playwright
-    from archivebox.machine.models import Machine
 
     port = urlsplit(live_server.url).port
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}")
     snapshot.permissions = "public"
     snapshot.save(update_fields=["permissions"])
     save_output(snapshot, "responses")
@@ -738,12 +728,9 @@ def test_snapshot_header_tags_overflow_without_hiding_url(snapshot, live_server,
     from urllib.parse import urlsplit
     from playwright.sync_api import sync_playwright
     from archivebox.core.models import Tag
-    from archivebox.machine.models import Machine
 
     port = urlsplit(live_server.url).port
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}")
     snapshot.permissions = "public"
     snapshot.title = "An inexpensive computer running Linux and BusyBox with a very long descriptive title " * 3
     if long_url:
@@ -814,12 +801,8 @@ def test_snapshot_header_url_uses_space_left_by_short_metadata(snapshot, live_se
 
     from playwright.sync_api import sync_playwright
 
-    from archivebox.machine.models import Machine
-
     port = urlsplit(live_server.url).port
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}")
     snapshot.permissions = "public"
     snapshot.title = "Spacecraft - NASA Science"
     snapshot.url = "https://science.nasa.gov/mission/voyager/spacecraft/"
@@ -859,12 +842,9 @@ def test_mobile_snapshot_header_fits_short_title_tags_and_keeps_output_toggle_se
     from urllib.parse import urlsplit
     from playwright.sync_api import expect, sync_playwright
     from archivebox.core.models import Tag
-    from archivebox.machine.models import Machine
 
     port = urlsplit(live_server.url).port
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}")
     snapshot.permissions = "public"
     snapshot.title = "Download"
     snapshot.url = "https://example.com/OpenWebTextCorpus"
@@ -953,16 +933,9 @@ def test_responses_card_paints_only_largest_nine_tiles_in_three_by_three_grid(sn
     from playwright.sync_api import sync_playwright
 
     from archivebox.core.routes_util import get_snapshot_host
-    from archivebox.machine.models import Machine
 
     port = urlsplit(live_server.url).port
-    machine = Machine.current()
-    machine.config = {
-        **machine.config,
-        "BASE_URL": f"http://archivebox.localhost:{port}",
-        "SERVER_SECURITY_MODE": "safe-subdomains-fullreplay",
-    }
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}", SERVER_SECURITY_MODE="safe-subdomains-fullreplay")
     snapshot.permissions = "public"
     snapshot.save(update_fields=["permissions"])
     host = get_snapshot_host(str(snapshot.id)).split(":")[0]
@@ -1116,12 +1089,8 @@ def test_empty_snapshot_keeps_live_progress_until_files_are_opened(snapshot, liv
 
     from playwright.sync_api import sync_playwright
 
-    from archivebox.machine.models import Machine
-
     port = urlsplit(live_server.url).port
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}")
     snapshot.permissions = "public"
     snapshot.status = status
     snapshot.save(update_fields=["permissions", "status"])
@@ -1150,12 +1119,8 @@ def test_opening_files_from_queued_snapshot_stops_detached_progress_monitor(snap
 
     from playwright.sync_api import sync_playwright
 
-    from archivebox.machine.models import Machine
-
     port = urlsplit(live_server.url).port
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}")
     snapshot.permissions = "public"
     snapshot.status = "queued"
     snapshot.save(update_fields=["permissions", "status"])
@@ -1188,16 +1153,9 @@ def test_opening_files_from_queued_snapshot_stops_detached_progress_monitor(snap
 def test_archivewebpage_screenshot_fills_card_on_snapshot_origin(snapshot, live_server, browser_runtime):
     from urllib.parse import urlsplit
     from playwright.sync_api import sync_playwright
-    from archivebox.machine.models import Machine
 
     port = urlsplit(live_server.url).port
-    machine = Machine.current()
-    machine.config = {
-        **machine.config,
-        "BASE_URL": f"http://archivebox.localhost:{port}",
-        "SERVER_SECURITY_MODE": "safe-onedomain-nojsreplay",
-    }
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}", SERVER_SECURITY_MODE="safe-onedomain-nojsreplay")
     snapshot.permissions = "public"
     snapshot.status = snapshot.StatusChoices.SEALED
     snapshot.save(update_fields=["permissions", "status"])
@@ -1237,12 +1195,9 @@ def test_archivewebpage_screenshot_fills_card_on_snapshot_origin(snapshot, live_
 def test_stack_cover_and_expanded_card_load_same_document(snapshot, live_server, browser_runtime, width):
     from urllib.parse import urlsplit
     from playwright.sync_api import sync_playwright
-    from archivebox.machine.models import Machine
 
     port = urlsplit(live_server.url).port
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}")
     snapshot.permissions = "public"
     snapshot.save(update_fields=["permissions"])
     for plugin in ("singlefile", "dom", "wget", "defuddle", "mercury", "trafilatura"):
@@ -1292,16 +1247,9 @@ def test_extension_mhtml_uses_html_stack_and_mhtml_viewer(snapshot, live_server,
     from urllib.parse import urlsplit
     from playwright.sync_api import sync_playwright
     from archivebox.core.routes_util import get_snapshot_host
-    from archivebox.machine.models import Machine
 
     port = urlsplit(live_server.url).port
-    machine = Machine.current()
-    machine.config = {
-        **machine.config,
-        "BASE_URL": f"http://archivebox.localhost:{port}",
-        "SERVER_SECURITY_MODE": "safe-subdomains-fullreplay",
-    }
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}", SERVER_SECURITY_MODE="safe-subdomains-fullreplay")
     snapshot.permissions = "public"
     snapshot.save(update_fields=["permissions"])
     host = get_snapshot_host(str(snapshot.id)).split(":")[0]
@@ -1356,16 +1304,9 @@ def test_forumdl_card_and_full_view_render_saved_thread(snapshot, live_server, b
     from urllib.parse import urlsplit
     from playwright.sync_api import sync_playwright
     from archivebox.core.routes_util import get_snapshot_host
-    from archivebox.machine.models import Machine
 
     port = urlsplit(live_server.url).port
-    machine = Machine.current()
-    machine.config = {
-        **machine.config,
-        "BASE_URL": f"http://archivebox.localhost:{port}",
-        "SERVER_SECURITY_MODE": "safe-subdomains-fullreplay",
-    }
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}", SERVER_SECURITY_MODE="safe-subdomains-fullreplay")
     snapshot.permissions = "public"
     snapshot.save(update_fields=["permissions"])
     output = Path(snapshot.output_dir) / "forumdl/forum.jsonl"
@@ -1420,16 +1361,9 @@ def test_pdf_card_shows_pdf_fallback_without_any_preview_image(snapshot, live_se
     from urllib.parse import urlsplit
     from playwright.sync_api import sync_playwright
     from archivebox.core.routes_util import get_snapshot_host
-    from archivebox.machine.models import Machine
 
     port = urlsplit(live_server.url).port
-    machine = Machine.current()
-    machine.config = {
-        **machine.config,
-        "BASE_URL": f"http://archivebox.localhost:{port}",
-        "SERVER_SECURITY_MODE": "safe-subdomains-fullreplay",
-    }
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}", SERVER_SECURITY_MODE="safe-subdomains-fullreplay")
     snapshot.permissions = "public"
     snapshot.save(update_fields=["permissions"])
     output = Path(snapshot.output_dir) / "pdf/output.pdf"
@@ -1471,12 +1405,9 @@ def test_responsive_header_and_expanded_stack_scroll_with_page(
     import zipfile
     from urllib.parse import parse_qs, urlsplit
     from playwright.sync_api import sync_playwright
-    from archivebox.machine.models import Machine
 
     port = urlsplit(live_server.url).port
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}")
     snapshot.permissions = "public"
     snapshot.status = snapshot_status
     snapshot.save(update_fields=["permissions", "status"])
@@ -1864,12 +1795,9 @@ def test_capture_badge_lists_all_dates_and_marks_selected_capture(snapshot, live
     from playwright.sync_api import sync_playwright
     from archivebox.core.models import Snapshot
     from archivebox.crawls.models import Crawl
-    from archivebox.machine.models import Machine
 
     port = urlsplit(live_server.url).port
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}")
     snapshot.bookmarked_at = datetime(2026, 9, 23, 12, tzinfo=timezone.utc)
     snapshot.permissions = "public"
     snapshot.save(update_fields=["bookmarked_at", "permissions"])
@@ -1937,12 +1865,8 @@ def test_refreshed_output_replaces_warm_replay_without_disabling_cache(snapshot,
 
     from playwright.sync_api import sync_playwright
 
-    from archivebox.machine.models import Machine
-
     port = urlsplit(live_server.url).port
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}")
     snapshot.permissions = "public"
     snapshot.save()
     result = save_output(snapshot, "singlefile")
@@ -2025,12 +1949,8 @@ def test_refreshed_card_replaces_warm_nested_output(snapshot, live_server, brows
 
     from playwright.sync_api import sync_playwright
 
-    from archivebox.machine.models import Machine
-
     port = urlsplit(live_server.url).port
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}")
     snapshot.permissions = "public"
     snapshot.save()
     result = save_output(snapshot, plugin)
@@ -2083,13 +2003,10 @@ def test_refreshed_metadata_card_replaces_warm_saved_output(snapshot, live_serve
     import json
     from urllib.parse import urlsplit
     from playwright.sync_api import expect, sync_playwright
-    from archivebox.machine.models import Machine
     from archivebox.plugins.discovery import get_snapshot_role_names
 
     port = urlsplit(live_server.url).port
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}")
     snapshot.permissions = "public"
     snapshot.save()
     filename = {
@@ -2345,12 +2262,9 @@ def test_mobile_snapshot_long_title_uses_space_before_tags(snapshot, live_server
     from playwright.sync_api import expect, sync_playwright
 
     from archivebox.core.models import Snapshot
-    from archivebox.machine.models import Machine
 
     port = urlsplit(live_server.url).port
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}")
     snapshot.permissions = "public"
     snapshot.title = "Buy Wholesale LA Solar 720W Bifacial Modules for Large Residential Installations"
     snapshot.save(update_fields=["permissions", "title"])

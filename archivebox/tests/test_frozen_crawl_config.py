@@ -1,3 +1,4 @@
+from archivebox.tests.conftest import set_machine_config
 from archivebox.tests import user_manager
 from typing import Any
 import time
@@ -65,12 +66,9 @@ def test_crawl_algorithm_is_independent_of_depth(archivebox_db):
 def test_default_url_denylist_is_inherited_and_crawl_rules_extend_it(archivebox_db):
     from archivebox.config.common import get_config
     from archivebox.crawls.models import Crawl
-    from archivebox.machine.models import Machine
 
     user = _user()
-    machine = Machine.current()
-    machine.config = {**machine.config, "DEFAULT_URL_DENYLIST": r"/machine$"}
-    machine.save(update_fields=["config"])
+    set_machine_config(DEFAULT_URL_DENYLIST=r"/machine$")
     root = "https://archivebox.io/"
     crawl = Crawl.objects.create(urls=root, created_by=user, config={"URL_DENYLIST": r"/extra$"})
     assert not crawl.url_passes_filters(root + "machine")
@@ -200,7 +198,7 @@ def test_server_config_stays_available_without_entering_crawl_or_snapshot_runtim
     }
     retained = {"BASE_URL": "https://archive.example", "SONIC_DIR": "/tmp/sonic", "OPENCODE_STATE_DIR": "/tmp/opencode"}
     machine = Machine.current()
-    machine.config = {**machine.config, **server_config, **retained}
+    machine.config = {**(machine.config or {}), **server_config, **retained}
     machine.save(update_fields=["config"])
     persona = _persona(user)
     crawl = Crawl.objects.create(urls="https://example.com", persona=persona, created_by=user, config={"TIMEOUT": 11})
@@ -218,12 +216,12 @@ def test_server_config_stays_available_without_entering_crawl_or_snapshot_runtim
     # Self-archive protection follows the current server, not old crawl metadata.
     from django.core.exceptions import ValidationError
 
-    machine.config = {**machine.config, "BIND_ADDR": "127.0.0.1:9393"}
+    machine.config = {**(machine.config or {}), "BIND_ADDR": "127.0.0.1:9393"}
     machine.save(update_fields=["config"])
     with pytest.raises(ValidationError, match="cannot archive its own"):
         Snapshot.objects.create(url="http://127.0.0.1:9393/admin/", crawl=crawl)
     assert crawl.create_discovered_snapshots(None, [{"url": "http://127.0.0.1:9393/admin/"}], depth=0) == []
-    machine.config.update(server_config)
+    machine.config = {**(machine.config or {}), **server_config}
     machine.save(update_fields=["config"])
 
     # Legacy rows and explicit overrides must pass through the same projection.
@@ -323,6 +321,7 @@ def test_plugin_selection_enabled_keys_are_derived_from_plugins_not_frozen_or_ba
     )
     crawl.save()
 
+    assert crawl.config is not None
     assert crawl.config["PLUGINS"] == "archivedotorg"
     assert "ARCHIVEDOTORG_ENABLED" not in crawl.config
     assert "DEFAULT_PERSONA" not in crawl.config
@@ -332,6 +331,7 @@ def test_plugin_selection_enabled_keys_are_derived_from_plugins_not_frozen_or_ba
     assert get_plugin_special_config("archivedotorg", runtime_config)["enabled"] is True
     assert get_plugin_special_config("wget", runtime_config)["enabled"] is False
 
+    assert crawl.config is not None
     Crawl.objects.filter(id=crawl.id).update(
         config={
             **crawl.config,
@@ -456,6 +456,7 @@ def test_scheduled_media_download_history(archivebox_db):
     first = schedule.enqueue()
     config = payload(first, feed)
     assert config["GALLERYDL_CACHE_TTL"] == config["YTDLP_CACHE_TTL"] == 7776000
+    assert schedule.config is not None
     schedule.config.update(GALLERYDL_CACHE_TTL=0, YTDLP_CACHE_TTL=-1)
     override = payload(schedule.enqueue(), feed)
     assert override["GALLERYDL_ARGS_EXTRA"] == []
@@ -470,6 +471,7 @@ def test_scheduled_media_download_history(archivebox_db):
     assert manual["PLUGIN_CACHE_DIR"] == config["PLUGIN_CACHE_DIR"] == str(plugins)
     assert not plugins.exists()
     assert payload(schedule.enqueue(), feed)["YTDLP_ARGS_EXTRA"] == video
+    assert schedule.config is not None
     schedule.config["DELETE_AFTER"] = "7d"
     expiring = payload(schedule.enqueue(), feed)
     assert expiring["GALLERYDL_ARGS_EXTRA"] == expiring["YTDLP_ARGS_EXTRA"] == []
@@ -506,6 +508,7 @@ def test_scheduled_media_download_history(archivebox_db):
     start = history.with_suffix(".start")
     os.utime(start, (1, 1))
     for ttl in (-1, 7776000):
+        assert schedule.config is not None
         schedule.config["GALLERYDL_CACHE_TTL"] = ttl
         revisit = Snapshot.objects.create(crawl=schedule.enqueue(), url=feed)
         runner = CrawlRunner(revisit.crawl)
@@ -518,6 +521,7 @@ def test_scheduled_media_download_history(archivebox_db):
         else:
             assert not history.exists()
             assert start.stat().st_mtime > 1
+    assert schedule.config is not None
     del schedule.config["GALLERYDL_CACHE_TTL"]
     assert args(first, bookmarks) != initial
     child = payload(first, "https://x.com/ArchiveBox/status/1352359281709924352", depth=1)
@@ -526,6 +530,7 @@ def test_scheduled_media_download_history(archivebox_db):
     template.persona = _persona(user)
     template.save(update_fields=["persona"])
     assert args(schedule.enqueue(), feed) == []  # Persona expires captures after two hours.
+    assert schedule.config is not None
     schedule.config.update(DELETE_AFTER="0", PERMISSIONS=first.permissions)
     isolated = args(schedule.enqueue(), feed)
     assert "--download-archive" in isolated and isolated != initial
@@ -557,6 +562,7 @@ def test_schedule_enqueue_refreezes_using_current_template_persona_defaults(arch
         config={"TIMEOUT": 55, "SECRET_KEY": "schedule-secret-must-not-freeze", "PUBLIC_ADD_VIEW": True},
     )
 
+    assert schedule.config is not None
     assert schedule.config["TIMEOUT"] == 55
     assert "SECRET_KEY" in schedule.config
 
@@ -565,6 +571,7 @@ def test_schedule_enqueue_refreezes_using_current_template_persona_defaults(arch
     persona.save(update_fields=["config"])
 
     child = schedule.enqueue()
+    assert child.config is not None
     assert child.config["TIMEOUT"] == 55
     assert child.config["USER_AGENT"] == "Current schedule UA"
     assert "TWOCAPTCHA_API_KEY" not in child.config
@@ -599,6 +606,7 @@ def test_crawl_config_backfill_migration_uses_frozen_config_helper(archivebox_db
     migration.freeze_existing_crawl_configs(apps, SimpleNamespace(connection=connection))
 
     crawl.refresh_from_db()
+    assert crawl.config is not None
     assert crawl.config["TIMEOUT"] == 44
     assert "CHROME_BINARY" not in crawl.config
     assert crawl.config["USER_AGENT"] == "Migration UA"
@@ -635,7 +643,7 @@ def test_host_config_does_not_follow_persona_crawl_or_snapshot(archivebox_db):
         "IN_QEMU": True,
         "ANSI": {"reset": "legacy"},
     }
-    machine.config = {**machine.config, **machine_keys, **{k: stale_values[k] for k in ("IS_TTY", "ANSI")}}
+    machine.config = {**(machine.config or {}), **machine_keys, **{k: stale_values[k] for k in ("IS_TTY", "ANSI")}}
     machine.save(update_fields=["config"])
     persona = _persona(admin)
     persona.config.update(stale_values)
@@ -733,7 +741,7 @@ def test_open_code_and_search_are_system_settings_without_removing_base_capture_
         "SEARCH_BACKEND_SONIC_ENABLED": False,
         "SEARCH_BACKEND_SONIC_HOST_NAME": "127.0.0.2",
     }
-    machine.config = {**machine.config, **settings}
+    machine.config = {**(machine.config or {}), **settings}
     machine.save(update_fields=["config"])
     persona = _persona(admin, name="Service scope persona")
     legacy = {
@@ -800,7 +808,7 @@ def test_app_and_host_toolchain_settings_only_render_and_resolve_on_machine(arch
         "NODE_PATH": "/tmp/machine-node-path",
         "NODE_V8_COVERAGE": "/tmp/machine-coverage",
     }
-    machine.config = {**machine.config, **overrides, "BASE_URL": "https://machine.example"}
+    machine.config = {**(machine.config or {}), **overrides, "BASE_URL": "https://machine.example"}
     machine.save(update_fields=["config"])
     persona = _persona(admin, name="App settings Persona")
     forged = {

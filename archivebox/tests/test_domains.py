@@ -182,6 +182,7 @@ def test_recurring_clone_preserves_exact_scope_in_native_scheduler(admin_client,
     original = Crawl.objects.get()
     schedule = CrawlSchedule.objects.get(template=original)
     assert schedule.schedule == "0 0 * * *" and schedule.is_enabled
+    assert schedule.config is not None
     assert schedule.config["CRAWL_MAX_URLS"] == 5
     assert schedule.config["CRAWL_TIMEOUT"] == 1800
     assert schedule.config["CRAWL_MAX_CONCURRENT_SNAPSHOTS"] == 2
@@ -195,6 +196,7 @@ def test_recurring_clone_preserves_exact_scope_in_native_scheduler(admin_client,
     assert recurring.urls == original.urls and recurring.persona_id == original.persona_id
     assert get_config(crawl=recurring).PLUGINS == "wget,title"
     assert recurring.tags_str == "news,site-clone" and recurring.created_by == admin_user
+    assert recurring.config is not None
     assert recurring.config["CRAWL_MAX_URLS"] == 5
     assert recurring.url_passes_filters("https://news.ycombinator.com/newest")
     assert not recurring.url_passes_filters("https://news.ycombinator.com/login")

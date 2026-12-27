@@ -2,6 +2,7 @@
 
 import os
 import shutil
+from archivebox.tests.conftest import set_machine_config
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -14,17 +15,10 @@ def test_replay_storage_survives_removed_proto_accessor(snapshot, live_server, b
     from abx_plugins import get_plugins_dir
     from abx_plugins.plugins.base.testing import install_required_binary_from_config
     from archivebox.core.routes_util import get_snapshot_host
-    from archivebox.machine.models import Machine
 
     install_required_binary_from_config(Path(get_plugins_dir()) / "archivewebpage", "archivewebpage", env=dict(os.environ))
     port = urlsplit(live_server.url).port
-    machine = Machine.current()
-    machine.config = {
-        **machine.config,
-        "BASE_URL": f"http://archivebox.localhost:{port}",
-        "SERVER_SECURITY_MODE": "safe-subdomains-fullreplay",
-    }
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}", SERVER_SECURITY_MODE="safe-subdomains-fullreplay")
     snapshot.permissions = "public"
     snapshot.save(update_fields=["permissions"])
     output = snapshot.output_dir / "archivewebpage/google-drive.wacz"

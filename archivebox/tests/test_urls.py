@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from types import SimpleNamespace
 
-from archivebox.tests.conftest import capture_replay_page, run_archivebox_cmd
+from archivebox.tests.conftest import capture_replay_page, run_archivebox_cmd, set_machine_config
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -71,13 +71,9 @@ def test_snapshot_api_advertises_canonical_replay_url(client, snapshot, api_head
 
     from django.test import Client
 
-    from archivebox.machine.models import Machine
-
     host = "archive-shelf.test:8443"
     mode = "safe-subdomains-fullreplay" if subdomains else "safe-onedomain-nojsreplay"
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"https://{host}", "SERVER_SECURITY_MODE": mode}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"https://{host}", SERVER_SECURITY_MODE=mode)
     snapshot.config = {**snapshot.config, "PERMISSIONS": "private"}
     snapshot.save(update_fields=["config"])
     snapshot_id = snapshot.pk.hex

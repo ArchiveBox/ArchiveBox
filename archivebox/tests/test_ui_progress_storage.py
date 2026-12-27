@@ -18,7 +18,7 @@ def test_progress_storage_uses_capture_size_units(live_server, browser_runtime, 
     cache.clear()
     machine = Machine.current()
     port = urlsplit(live_server.url).port
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
+    machine.config = {**(machine.config or {}), "BASE_URL": f"http://archivebox.localhost:{port}"}
     machine.save(update_fields=["config"])
     snapshot = Snapshot.objects.create(url="https://example.com/storage", title="Stored capture", crawl=crawl, status="sealed")
     output = Path(snapshot.output_dir) / "title/title.txt"

@@ -1,5 +1,6 @@
 """File browsing keeps the snapshot URL and browser history in sync."""
 
+from archivebox.tests.conftest import set_machine_config
 from archivebox.tests import require
 import zipfile
 from urllib.parse import quote, urlsplit
@@ -13,14 +14,12 @@ from playwright.sync_api import expect, sync_playwright
 @pytest.mark.parametrize("viewport", [(1280, 720), (390, 844), (844, 390)])
 def test_snapshot_file_navigation(snapshot, live_server, browser_runtime, surface, viewport, tmp_path):
     from archivebox.core.routes_util import get_snapshot_host
-    from archivebox.machine.models import Machine
 
     port = urlsplit(live_server.url).port
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
+    config = {"BASE_URL": f"http://archivebox.localhost:{port}"}
     if surface == "same-origin":
-        machine.config["SERVER_SECURITY_MODE"] = "unsafe-onedomain-noadmin"
-    machine.save(update_fields=["config"])
+        config["SERVER_SECURITY_MODE"] = "unsafe-onedomain-noadmin"
+    set_machine_config(**config)
     snapshot.permissions = "public"
     snapshot.save(update_fields=["permissions"])
     root = snapshot.output_dir / "ytdlp"
@@ -207,12 +206,8 @@ def test_snapshot_file_sort_survives_grid_and_history(snapshot, live_server, bro
     import shutil
     from pathlib import Path
 
-    from archivebox.machine.models import Machine
-
     port = urlsplit(live_server.url).port
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}")
     snapshot.permissions = "public"
     snapshot.save(update_fields=["permissions"])
     folder = snapshot.output_dir / "responses/all"
@@ -262,12 +257,9 @@ def test_scoped_file_browser_keeps_originals_and_only_previews_saved_images(snap
 
     from archivebox.core.models import ArchiveResult
     from archivebox.core.routes_util import get_snapshot_host
-    from archivebox.machine.models import Machine
 
     port = urlsplit(live_server.url).port
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}")
     snapshot.permissions = "public"
     snapshot.save(update_fields=["permissions"])
     host = get_snapshot_host(str(snapshot.id)).split(":")[0]
@@ -386,13 +378,10 @@ def test_citation_graph_full_preview_follows_search_height(snapshot, live_server
     import json
 
     from archivebox.core.models import ArchiveResult
-    from archivebox.machine.models import Machine
     from archivebox.plugins.discovery import get_snapshot_role_names
 
     port = urlsplit(live_server.url).port
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}")
     snapshot.permissions = "public"
     snapshot.save(update_fields=["permissions"])
 
@@ -461,11 +450,8 @@ def test_document_preview_uses_saved_response_images(snapshot, live_server, brow
     from pathlib import Path
 
     from archivebox.core.routes_util import build_snapshot_url
-    from archivebox.machine.models import Machine
 
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{urlsplit(live_server.url).port}"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{urlsplit(live_server.url).port}")
     snapshot.permissions = "public"
     snapshot.save(update_fields=["permissions"])
     url = "https://archivebox.io/assets/icon.png?resize=192,192"

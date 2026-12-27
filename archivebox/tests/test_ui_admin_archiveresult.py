@@ -287,11 +287,8 @@ class TestArchiveResultAdminListView:
     def test_plugin_icons_and_names_stay_on_one_line(self, live_server, admin_user, snapshot, browser_runtime, tmp_path):
         from playwright.sync_api import sync_playwright
         from archivebox.core.models import ArchiveResult
-        from archivebox.machine.models import Machine
 
-        machine = Machine.current()
-        machine.config = {**machine.config, "BASE_URL": live_server.url, "SERVER_SECURITY_MODE": "safe-onedomain-nojsreplay"}
-        machine.save(update_fields=["config"])
+        set_machine_config(BASE_URL=live_server.url, SERVER_SECURITY_MODE="safe-onedomain-nojsreplay")
         plugins = ("playwright", "archivewebpage", "screenshot", "parse_txt_urls")
         for plugin in plugins:
             ArchiveResult.objects.create(snapshot=snapshot, plugin=plugin, hook_name=f"on_Snapshot__{plugin}", status="queued")

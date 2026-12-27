@@ -15,7 +15,7 @@ from django.test import Client
 
 from archivebox.core.models import ArchiveResult, Folder, Snapshot
 from archivebox.crawls.models import Crawl
-from archivebox.tests.conftest import ADMIN_TEST_HOST, API_TEST_HOST, browser_loopback_get, run_archivebox_cmd
+from archivebox.tests.conftest import ADMIN_TEST_HOST, API_TEST_HOST, browser_loopback_get, run_archivebox_cmd, set_machine_config
 from archivebox.tests.test_orm_helpers import use_archivebox_db
 from archivebox.tests.export_helpers import export_action_urls
 
@@ -214,13 +214,10 @@ def test_streamed_search_updates_live_export_links(live_server, admin_user, brow
     import re
     from urllib.parse import parse_qs, quote_plus, urlsplit
     from playwright.sync_api import sync_playwright, expect
-    from archivebox.machine.models import Machine
 
     base_url = f"http://archivebox.localhost:{urlsplit(live_server.url).port}"
     settings.CONFIG = settings.CONFIG.model_copy(update={"BASE_URL": base_url, "PUBLIC_INDEX": True})
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": base_url, "PUBLIC_INDEX": True}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=base_url, PUBLIC_INDEX=True)
     parent = Folder.objects.create(name="Research", created_by=admin_user)
     child = Folder.objects.create(name="Articles", parent=parent, created_by=admin_user)
     crawl = Crawl.objects.create(urls="https://news.ycombinator.com/", created_by=admin_user)
@@ -317,13 +314,9 @@ def test_sidebar_exports_follow_live_search_filters_and_order(live_server, admin
     from urllib.parse import parse_qs, urlsplit
     from playwright.sync_api import sync_playwright, expect
 
-    from archivebox.machine.models import Machine
-
     base_url = f"http://archivebox.localhost:{urlsplit(live_server.url).port}"
     settings.CONFIG = settings.CONFIG.model_copy(update={"BASE_URL": base_url})
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": base_url}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=base_url)
     folder = Folder.objects.create(name="Export Research", created_by=admin_user)
     crawl = Crawl.objects.create(urls="https://export.example/", created_by=admin_user)
     for path, title, status, tagged in (
@@ -602,12 +595,9 @@ def test_folder_export_defaults_to_configured_content_search(admin_client, admin
 def test_feed_links_keep_the_dropdown_and_use_request_permissions(live_server, admin_user, browser_runtime, settings):
     from urllib.parse import parse_qs, urlsplit
     from playwright.sync_api import sync_playwright
-    from archivebox.machine.models import Machine
 
     base_url = f"http://archivebox.localhost:{urlsplit(live_server.url).port}"
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": base_url, "PUBLIC_INDEX": True}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=base_url, PUBLIC_INDEX=True)
     settings.CONFIG = settings.CONFIG.model_copy(update={"BASE_URL": base_url, "PUBLIC_INDEX": True})
     admin_url = base_url.replace("//archivebox", "//admin.archivebox")
     crawl = Crawl.objects.create(urls="https://news.ycombinator.com/", created_by=admin_user)
@@ -704,15 +694,12 @@ def test_private_feed_links_do_not_use_stored_keys(admin_client, admin_user, sur
 def test_public_folder_export_links_keep_query_and_configured_content_search(admin_user, cached_abxpkg_lib_dir, settings):
     from django.test import Client
     from urllib.parse import parse_qs, urlsplit
-    from archivebox.machine.models import Machine
     from archivebox.tests.conftest import WEB_TEST_HOST
     from archivebox.tests.test_search import configure_sqlite_search_backend, consume_streaming_response, index_text
 
     configure_sqlite_search_backend()
     settings.CONFIG = settings.CONFIG.model_copy(update={"PUBLIC_INDEX": True})
-    machine = Machine.current()
-    machine.config = {**machine.config, "PUBLIC_INDEX": True}
-    machine.save(update_fields=["config"])
+    set_machine_config(PUBLIC_INDEX=True)
     folder = Folder.objects.create(name="Public content", created_by=admin_user)
     crawl = Crawl.objects.create(urls="https://example.com/", created_by=admin_user)
     snapshots = []

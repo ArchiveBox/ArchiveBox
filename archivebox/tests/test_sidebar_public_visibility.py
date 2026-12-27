@@ -91,6 +91,7 @@ def test_anonymous_sidebar_shows_public_container_with_no_visible_selected_snaps
     ]:
         Snapshot.objects.create(url=url, title=title, crawl=crawl, folder=child, config={"PERMISSIONS": visibility})
     parent.refresh_from_db()
+    assert parent.rules is not None
     parent.rules = {**parent.rules, "limit": 1, "sort": "title"}
     parent.save(update_fields=["rules"])
     assert not public_snapshots_queryset(Folder.select_snapshots(Snapshot.objects.all(), parent.pk)).exists()

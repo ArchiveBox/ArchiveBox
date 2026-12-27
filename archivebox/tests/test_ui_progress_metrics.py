@@ -13,7 +13,7 @@ from django.core.cache import cache
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
-from archivebox.tests.conftest import ADMIN_TEST_HOST
+from archivebox.tests.conftest import ADMIN_TEST_HOST, set_machine_config
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -342,7 +342,7 @@ def test_browser_reuses_telemetry_between_real_samples(admin_user, crawl, live_s
     Snapshot.objects.create(crawl=crawl, url="https://example.com/metrics-cadence", status="sealed", downloaded_at=timezone.now())
     port = urlsplit(live_server.url).port
     machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
+    machine.config = {**(machine.config or {}), "BASE_URL": f"http://archivebox.localhost:{port}"}
     machine.save(update_fields=["config"])
     peer = _create_machine()
     stats = {
@@ -640,9 +640,7 @@ def test_queue_eta_from_real_completion_rate(admin_user, crawl, live_server, bro
     successful = max(0, completed - 2)
     assert throughput["successful"] == successful
     port = urlsplit(live_server.url).port
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}")
     origin = f"http://admin.archivebox.localhost:{port}"
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(

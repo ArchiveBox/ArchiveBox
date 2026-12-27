@@ -107,6 +107,7 @@ def test_merged_capture_can_rebuild_destination_search_index(initialized_archive
         destination_persona = Persona.find_named(source_metadata["persona_name"])
         assert destination_persona is not None
         destination_persona_id = str(destination_persona.pk)
+        assert destination_persona.config is not None
         destination_persona_config = dict(destination_persona.config)
     expected_metadata = {**source_metadata, "persona_id": destination_persona_id}
     # Repeat discovery before indexing, to ensure a retry cannot reinstate the

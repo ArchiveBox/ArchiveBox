@@ -15,6 +15,7 @@ from urllib.parse import urlparse, urlsplit
 
 from django.conf import settings
 from django.contrib import admin
+from django.contrib.auth import get_user_model
 from django.core.cache import caches
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.db import IntegrityError, connections, models, transaction
@@ -37,7 +38,7 @@ from archivebox.base_models.models import (
     ModelWithHealthStats,
     ModelWithNotes,
     ModelWithOutputDir,
-    ModelWithUUID,
+    ModelWithURLs,
     get_or_create_system_user_pk,
 )
 from archivebox.config import CONSTANTS
@@ -217,11 +218,11 @@ class Folder(models.Model):
     emoji: str = "📁"
 
     id = CompactUUIDField(primary_key=True, default=uuid7, editable=False, unique=True)
-    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="folder_set")
+    created_by = models.ForeignKey(get_user_model(), null=True, blank=True, on_delete=models.SET_NULL, related_name="folder_set")
     permissions = models.CharField(max_length=16, choices=[("public", "Public"), ("private", "Private")], default="public")
     name = models.CharField(max_length=100)
     # Transfers preserve the original creator and archived files.
-    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name="+", editable=False)
+    owner = models.ForeignKey(get_user_model(), on_delete=models.PROTECT, null=True, blank=True, related_name="+", editable=False)
     shared_with = models.ManyToManyField(settings.AUTH_USER_MODEL, blank=True, related_name="+", editable=False)
     editors = models.ManyToManyField(settings.AUTH_USER_MODEL, blank=True, related_name="+", editable=False)
     parent = models.ForeignKey("self", null=True, blank=True, on_delete=models.SET_NULL, related_name="children")
@@ -296,7 +297,7 @@ class Folder(models.Model):
 
     @property
     def is_default(self) -> bool:
-        if not self.is_smart or self.created_by_id:
+        if self.rules is None or self.created_by_id:
             return False
         if not self.parent_id:
             return self.name.removesuffix(" (smart)") in {"📥 Inbox", "⭐️ Favorites", "🗂️ Media Types", "Sizes", "Years"}
@@ -520,7 +521,7 @@ class Folder(models.Model):
             "parent_id": str(parent_id) if parent_id else None,
             "parent_name": self.parent.name if parent_id else None,
             "created_by_id": self.created_by_id,
-            "created_by_username": self.created_by.username if self.created_by_id else None,
+            "created_by_username": self.created_by.get_username() if self.created_by is not None else None,
             "position": self.position,
             "rules": self.rules,
             "is_smart": self.is_smart,
@@ -532,6 +533,9 @@ class Folder(models.Model):
         if conflicts.exists():
             raise ValidationError("Rename or move child folders that already have a name at the top level.")
         for folder in type(self).objects.exclude(pk=self.pk).filter(rules__isnull=False):
+            # JSON null can pass the SQL IS NOT NULL filter.
+            if folder.rules is None:
+                continue
             pending = [folder.rules]
             while pending:
                 rule = pending.pop()
@@ -580,7 +584,8 @@ class TagQuerySet(PagedQuerySet):
             return super().update(**kwargs)
 
 
-class Tag(ModelWithUUID):
+class Tag(ModelWithURLs):
+    created_by_id: int | None
     num_snapshots: int
     emoji: str = "🏷️"
     objects = TagQuerySet.as_manager()
@@ -588,7 +593,7 @@ class Tag(ModelWithUUID):
     # Don't use UUIDField here - requires complex FK transformation
     id = models.AutoField(primary_key=True, serialize=False, verbose_name="ID")
     created_by = models.ForeignKey(
-        settings.AUTH_USER_MODEL,
+        get_user_model(),
         on_delete=models.CASCADE,
         default=get_or_create_system_user_pk,
         null=True,
@@ -628,7 +633,7 @@ class Tag(ModelWithUUID):
 
     snapshot_set: "RelatedManager[Snapshot]"
 
-    class Meta(ModelWithUUID.Meta):
+    class Meta(ModelWithURLs.Meta):
         app_label = "core"
         verbose_name = "Tag"
         verbose_name_plural = "Tags"
@@ -1577,7 +1582,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
     # output_dir is computed via @cached_property from fs_version and get_storage_path_for_version()
 
     # Transfers preserve the original creator and archived files.
-    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name="+", editable=False)
+    owner = models.ForeignKey(get_user_model(), on_delete=models.PROTECT, null=True, blank=True, related_name="+", editable=False)
     shared_with = models.ManyToManyField(settings.AUTH_USER_MODEL, blank=True, related_name="+", editable=False)
     editors = models.ManyToManyField(settings.AUTH_USER_MODEL, blank=True, related_name="+", editable=False)
     folder = models.ForeignKey(Folder, null=True, blank=True, on_delete=models.SET_NULL, related_name="snapshots")

@@ -1,3 +1,4 @@
+from archivebox.tests.conftest import set_machine_config
 from archivebox.tests import require
 import pytest
 import uuid
@@ -192,15 +193,8 @@ def test_legacy_archive_incomplete_ids_use_discovery_permissions(client, crawl, 
 @pytest.mark.parametrize("host", ["admin.archivebox.localhost:5797", "web.archivebox.localhost:5797"])
 @pytest.mark.parametrize("public_count", [0, 1, 2])
 def test_legacy_archive_ambiguous_ids_only_list_discoverable_snapshots(client, crawl, django_user_model, viewer, public_count, host):
-    from archivebox.machine.models import Machine
 
-    machine = Machine.current()
-    machine.config = {
-        **machine.config,
-        "BASE_URL": "http://archivebox.localhost:5797",
-        "SERVER_SECURITY_MODE": "safe-subdomains-fullreplay",
-    }
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL="http://archivebox.localhost:5797", SERVER_SECURITY_MODE="safe-subdomains-fullreplay")
     snapshots = [
         Snapshot.objects.create(
             id=uuid.UUID(f"12345678abcd7abc8abc{index:012x}"),

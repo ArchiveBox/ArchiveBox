@@ -64,6 +64,7 @@ def test_login_key_lifetime_and_existing_keys(client, api_admin_user, remaining_
         assert APIToken.objects.filter(created_by=api_admin_user).count() == (2 if existing else 1)
         if existing is not None:
             assert issued.pk != existing.pk
+    assert issued.expires is not None
     assert payload["expires"] == issued.expires.isoformat()
     if existing is not None:
         assert APIToken.objects.filter(pk=existing.pk).values().get() == before

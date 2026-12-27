@@ -11,7 +11,7 @@ import pytest
 from lxml.html import fromstring
 
 from archivebox.core.models import ArchiveResult
-from archivebox.tests.conftest import ADMIN_TEST_HOST, WEB_TEST_HOST
+from archivebox.tests.conftest import ADMIN_TEST_HOST, WEB_TEST_HOST, set_machine_config
 
 pytestmark = pytest.mark.django_db
 
@@ -233,13 +233,10 @@ def test_main_form_accessible_names(admin_client):
 def test_browser_accessibility_tree_and_keyboard(snapshot, admin_user, live_server, browser_runtime, tmp_path):
     from playwright.sync_api import expect, sync_playwright
     from archivebox.plugins.discovery import get_plugin_catalog
-    from archivebox.machine.models import Machine
 
     port = urlsplit(live_server.url).port
     base = f"http://archivebox.localhost:{port}"
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": base, "PUBLIC_INDEX": True}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=base, PUBLIC_INDEX=True)
     snapshot.config = {**snapshot.config, "PERMISSIONS": "public"}
     snapshot.title = "Accessibility test article"
     snapshot.save()

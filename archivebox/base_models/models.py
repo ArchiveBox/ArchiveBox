@@ -179,7 +179,25 @@ class AutoDateTimeField(models.DateTimeField):
         return super().pre_save(model_instance, add)
 
 
-class ModelWithUUID(models.Model):
+class ModelWithURLs(models.Model):
+    # Tags share these routes but keep their original integer primary keys.
+    class Meta(TypedModelMeta):
+        abstract = True
+
+    @property
+    def admin_change_url(self) -> str:
+        return f"/admin/{self._meta.app_label}/{self._meta.model_name}/{self.pk}/change/"
+
+    @property
+    def api_url(self) -> str:
+        return str(reverse_lazy("api-1:get_any", args=[self.pk]))
+
+    @property
+    def api_docs_url(self) -> str:
+        return f"/api/v1/docs#/{self._meta.app_label.title()}%20Models/api_v1_{self._meta.app_label}_get_{self._meta.db_table}"
+
+
+class ModelWithUUID(ModelWithURLs):
     created_by_id: int
     id = CompactUUIDField(primary_key=True, default=uuid7, editable=False, unique=True)
     created_at = models.DateTimeField(default=timezone.now, db_index=True)
@@ -192,23 +210,11 @@ class ModelWithUUID(models.Model):
         db_index=True,
     )
 
-    class Meta(TypedModelMeta):
+    class Meta(ModelWithURLs.Meta):
         abstract = True
 
     def __str__(self) -> str:
         return f"[{self.id}] {self.__class__.__name__}"
-
-    @property
-    def admin_change_url(self) -> str:
-        return f"/admin/{self._meta.app_label}/{self._meta.model_name}/{self.pk}/change/"
-
-    @property
-    def api_url(self) -> str:
-        return str(reverse_lazy("api-1:get_any", args=[self.id]))
-
-    @property
-    def api_docs_url(self) -> str:
-        return f"/api/v1/docs#/{self._meta.app_label.title()}%20Models/api_v1_{self._meta.app_label}_get_{self._meta.db_table}"
 
 
 class ModelWithNotes(models.Model):

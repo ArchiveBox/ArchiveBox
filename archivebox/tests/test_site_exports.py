@@ -100,7 +100,7 @@ def test_replay_setting_uses_machine_config(admin_client, saved_site):
     crawl.tags_str = "site-clone"
     crawl.save(update_fields=["tags_str"])
     endpoint = f"/admin/domains/{crawl.pk}/replay-settings/"
-    before = dict(Machine.current().config)
+    before = dict(require(Machine.current().config))
     for enabled in (True, False):
         response = admin_client.post(endpoint, {"rewrite_archived_links": "on"} if enabled else {}, HTTP_HOST=ADMIN_TEST_HOST)
         assert response.status_code == 302

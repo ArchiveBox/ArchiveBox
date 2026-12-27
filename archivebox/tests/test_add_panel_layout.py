@@ -1,12 +1,12 @@
 """The URL editor and filter panel share a CSS grid row."""
 
+from archivebox.tests.conftest import set_machine_config
 from archivebox.tests import require
 from urllib.parse import urlsplit
 
 import pytest
 from playwright.sync_api import expect, sync_playwright
 
-from archivebox.machine.models import Machine
 from archivebox.personas.models import Persona
 
 
@@ -16,9 +16,7 @@ def test_add_filter_panel_tracks_native_textarea_resize(live_server, browser_run
     Persona.get_or_create_default()
     Persona.objects.create(name="Reading", config={"URL_DENYLIST": rules}, created_by=admin_user)
     port = urlsplit(live_server.url).port
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}")
     origin = f"http://admin.archivebox.localhost:{port}"
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])

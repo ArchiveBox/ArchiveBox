@@ -3,6 +3,7 @@
 # them together can starve the server while the browser waits for progress.
 """Exercise the actual mobile editor, including remounts after a streamed search."""
 
+from archivebox.tests.conftest import set_machine_config
 from archivebox.tests import user_manager, require
 import re
 from urllib.parse import urlsplit
@@ -15,12 +16,9 @@ def test_operator_editor_on_phone(live_server, admin_user, crawl, browser_runtim
     from playwright.sync_api import expect, sync_playwright
 
     from archivebox.core.models import Folder, Snapshot, Tag
-    from archivebox.machine.models import Machine
 
     port = urlsplit(live_server.url).port
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}", "SEARCH_BACKEND_WORD2VEC_ENABLED": True}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}", SEARCH_BACKEND_WORD2VEC_ENABLED=True)
     tagged = Snapshot.objects.create(url="https://example.org/one", title="Tagged page", crawl=crawl)
     tagged.tags.add(Tag.objects.create(name="ABC:DEF", created_by=admin_user))
     research = Folder.objects.create(name="Research")
@@ -235,6 +233,7 @@ def test_standalone_mobile_search_submits_from_keyboard(live_server, crawl, brow
 
     port = urlsplit(live_server.url).port
     machine = Machine.current()
+    assert machine.config is not None
     machine.config.update(BASE_URL=f"http://archivebox.localhost:{port}", PUBLIC_INDEX=True)
     machine.save(update_fields=["config"])
     Snapshot.objects.create(crawl=crawl, url="https://example.org", title="Mobile keyboard", config={"PERMISSIONS": "public"})
@@ -292,12 +291,9 @@ def test_sort_search_results_by_column(live_server, admin_user, crawl, browser_r
     from playwright.sync_api import expect, sync_playwright
 
     from archivebox.core.models import Snapshot
-    from archivebox.machine.models import Machine
 
     port = urlsplit(live_server.url).port
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}")
     for title, year in (("Sortable Zebra", 2027), ("Sortable Alpha", 2026), ("Sortable Earlier", 2025)):
         snapshot = Snapshot.objects.create(crawl=crawl, url=f"https://example.org/{year}", title=title)
         Snapshot.objects.filter(pk=snapshot.pk).update(bookmarked_at=datetime(year, 6, 1, tzinfo=timezone.utc))
@@ -337,6 +333,7 @@ def test_search_toolbar_aligns_with_sidebar(live_server, admin_user, browser_run
 
     port = urlsplit(live_server.url).port
     machine = Machine.current()
+    assert machine.config is not None
     machine.config.update(BASE_URL=f"http://archivebox.localhost:{port}", PUBLIC_INDEX=True)
     machine.save(update_fields=["config"])
     with sync_playwright() as pw:
@@ -392,6 +389,7 @@ def test_editor_searches_only_within_active_view(live_server, admin_user, crawl,
 
     port = urlsplit(live_server.url).port
     machine = Machine.current()
+    assert machine.config is not None
     machine.config.update(BASE_URL=f"http://archivebox.localhost:{port}", PUBLIC_INDEX=True)
     machine.save(update_fields=["config"])
     folder = Folder.objects.create(name="Field notes", created_by=admin_user)

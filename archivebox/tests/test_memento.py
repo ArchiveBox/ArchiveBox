@@ -69,7 +69,7 @@ def test_card_config_is_request_local_and_follows_committed_edits(client, captur
     snapshot = captures[0]
     url = build_snapshot_url(str(snapshot.id), f"_card/{snapshot.archiveresult_set.get(plugin='singlefile').pk}")
     machine = Machine.current()
-    Machine.objects.filter(pk=machine.pk).update(config={**machine.config, "FOOTER_INFO": "first"})
+    Machine.objects.filter(pk=machine.pk).update(config={**(machine.config or {}), "FOOTER_INFO": "first"})
     first = fetch(client, url)
     assert first.status_code == 200
     assert first.wsgi_request.archivebox_config.FOOTER_INFO == "first"
@@ -82,7 +82,7 @@ def test_card_config_is_request_local_and_follows_committed_edits(client, captur
     unchanged = fetch(client, url).wsgi_request.archivebox_config
     assert "--request-local" not in unchanged.CHROME_ARGS
     assert "local" not in unchanged.SOCIALACCOUNT_PROVIDERS
-    Machine.objects.filter(pk=machine.pk).update(config={**machine.config, "FOOTER_INFO": "second"})
+    Machine.objects.filter(pk=machine.pk).update(config={**(machine.config or {}), "FOOTER_INFO": "second"})
     third = fetch(client, url)
     assert third.status_code == 200
     assert third.wsgi_request.archivebox_config.FOOTER_INFO == "second"
@@ -628,7 +628,9 @@ def test_timegate_bounded_projection_preserves_ties_and_permissions(admin_user, 
             headers={key.removeprefix("HTTP_").replace("_", "-"): value for key, value in headers.items()},
         )
         request.user = user
-        expected = visible[-1] if seconds is None else min(visible, key=lambda x: abs((x.downloaded_at - dt).total_seconds() - seconds))
+        expected = (
+            visible[-1] if seconds is None else min(visible, key=lambda x: abs((require(x.downloaded_at) - dt).total_seconds() - seconds))
+        )
         with CaptureQueriesContext(connection) as queries:
             response = timegate_response(request, url)
         assert response.status_code == 302

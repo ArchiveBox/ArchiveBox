@@ -67,6 +67,7 @@ def test_provider_settings_have_one_masked_home_per_scope(admin_client, admin_us
         response = admin_client.post(reverse(f"admin:{name}_change", args=[obj.pk]), data, HTTP_HOST=ADMIN_TEST_HOST)
         assert response.status_code == 302
         obj.refresh_from_db()
+        assert obj.config is not None
         assert obj.config["OPENAI_API_KEY"] == "synthetic-new-marker"
         assert obj.config["ANTHROPIC_API_KEY"] == ("synthetic-persona-marker" if name == "personas_persona" else "synthetic-machine-marker")
 
@@ -149,7 +150,7 @@ def test_open_provider_keys_from_browser_harness_in_both_settings_forms(live_ser
 
     port = urlsplit(live_server.url).port
     machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}", "OPENCODE_ENABLED": True}
+    machine.config = {**(machine.config or {}), "BASE_URL": f"http://archivebox.localhost:{port}", "OPENCODE_ENABLED": True}
     machine.save(update_fields=["config"])
     persona = Persona.objects.create(name="Scoped keys browser fixture", created_by=admin_user)
     origin = f"http://admin.archivebox.localhost:{port}"

@@ -11,7 +11,7 @@ from django.urls import reverse
 from django.utils import timezone
 from playwright.sync_api import expect, sync_playwright
 
-from archivebox.tests.conftest import ADMIN_TEST_HOST
+from archivebox.tests.conftest import ADMIN_TEST_HOST, set_machine_config
 from archivebox.tests.test_archive_storage_isolation import forbid_archive_access
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -163,11 +163,7 @@ def test_archive_result_detail_caps_utf8_and_keeps_legacy_raw_data(client, admin
 def test_archive_result_detail_never_embeds_private_single_host_output(admin_client, snapshot):
     from lxml.html import fromstring
 
-    from archivebox.machine.models import Machine
-
-    machine = Machine.current()
-    machine.config = {**machine.config, "SERVER_SECURITY_MODE": "safe-onedomain-nojsreplay", "BASE_URL": "http://localhost:8000"}
-    machine.save(update_fields=["config"])
+    set_machine_config(SERVER_SECURITY_MODE="safe-onedomain-nojsreplay", BASE_URL="http://localhost:8000")
     result = make_detail_result(snapshot, permissions="private")
     response = admin_client.get(result_detail_url(result), HTTP_HOST="localhost:8000")
     assert response.status_code == 200
@@ -200,20 +196,16 @@ def test_archive_result_detail_does_not_present_a_sample_as_total(client, admin_
 
 
 def configure_detail_browser(live_server, mode):
-    from archivebox.machine.models import Machine
 
     port = urlsplit(live_server.url).port
     isolated = mode != "single"
     origin = f"http://{'archivebox.localhost' if isolated else 'localhost'}:{port}"
-    machine = Machine.current()
-    machine.config = {
-        **machine.config,
-        "BASE_URL": origin,
-        "SERVER_SECURITY_MODE": "safe-subdomains-fullreplay" if isolated else "safe-onedomain-nojsreplay",
-        "PUBLIC_INDEX": True,
-        "PUBLIC_SNAPSHOTS": True,
-    }
-    machine.save(update_fields=["config"])
+    set_machine_config(
+        BASE_URL=origin,
+        SERVER_SECURITY_MODE="safe-subdomains-fullreplay" if isolated else "safe-onedomain-nojsreplay",
+        PUBLIC_INDEX=True,
+        PUBLIC_SNAPSHOTS=True,
+    )
     return f"http://admin.archivebox.localhost:{port}" if isolated else origin
 
 

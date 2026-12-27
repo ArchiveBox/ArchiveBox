@@ -4,6 +4,7 @@ import gzip
 import hashlib
 import json
 import shutil
+from archivebox.tests.conftest import set_machine_config
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -16,14 +17,11 @@ from .conftest import localhost_session
 @pytest.mark.django_db(transaction=True)
 def test_redirected_image_replays_in_article_card_and_full_view(snapshot, live_server, browser_runtime, tmp_path):
     from archivebox.core.models import ArchiveResult
-    from archivebox.machine.models import Machine
 
     fixture = Path(__file__).parent / "fixtures/redirected-image"
     record = json.loads((fixture / "response.json").read_text())
     port = urlsplit(live_server.url).port
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}")
     snapshot.url = "https://github.com/baidu/Unlimited-OCR"
     snapshot.permissions = "public"
     snapshot.save(update_fields=["url", "permissions"])

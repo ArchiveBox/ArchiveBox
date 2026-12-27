@@ -170,7 +170,7 @@ def test_add_stream_builds_plugin_choices_only_after_the_url_field(client, admin
     from archivebox.core.forms import AddLinkForm
 
     persona = Persona.get_or_create_default()
-    persona.config = {**persona.config, "WGET_ENABLED": False, "SINGLEFILE_ENABLED": True}
+    persona.config = {**(persona.config or {}), "WGET_ENABLED": False, "SINGLEFILE_ENABLED": True}
     persona.save(update_fields=["config"])
     client.force_login(admin_user)
     buffered = client.get("/add/", HTTP_HOST=ADMIN_TEST_HOST)

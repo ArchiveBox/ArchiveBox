@@ -11,7 +11,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 from django.test import Client
 
-from archivebox.tests.conftest import ADMIN_TEST_HOST
+from archivebox.tests.conftest import ADMIN_TEST_HOST, set_machine_config
 
 pytestmark = pytest.mark.django_db(transaction=True)
 DOMAIN_HOST = "news.ycombinator.com.archivebox.localhost:5797"
@@ -20,15 +20,8 @@ DOMAIN_HOST = "news.ycombinator.com.archivebox.localhost:5797"
 @pytest.fixture
 def saved_site(crawl):
     from archivebox.core.models import ArchiveResult, Snapshot
-    from archivebox.machine.models import Machine
 
-    machine = Machine.current()
-    machine.config = {
-        **machine.config,
-        "BASE_URL": "http://archivebox.localhost:5797",
-        "SERVER_SECURITY_MODE": "safe-subdomains-fullreplay",
-    }
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL="http://archivebox.localhost:5797", SERVER_SECURITY_MODE="safe-subdomains-fullreplay")
 
     fixture = Path(__file__).parent / "fixtures/original-domain-replay"
     snapshots = []
@@ -93,11 +86,8 @@ def test_original_domain_links_select_saved_pages_and_preserve_capture_bytes(cli
 )
 def test_domains_name_browses_saved_site_and_count_lists_snapshots(admin_client, saved_site, permissions, mode, isolated):
     from archivebox.core.routes_util import build_snapshot_detail_url
-    from archivebox.machine.models import Machine
 
-    machine = Machine.current()
-    machine.config = {**machine.config, "SERVER_SECURITY_MODE": mode}
-    machine.save(update_fields=["config"])
+    set_machine_config(SERVER_SECURITY_MODE=mode)
     root = saved_site[0][0]
     root.config = {**root.config, "PERMISSIONS": permissions}
     root.save(update_fields=["config"])
@@ -165,7 +155,6 @@ def test_private_domain_replay_grant_is_host_scoped_and_revoked_by_logout(admin_
 
 @pytest.mark.parametrize("rewrite_all", [False, True])
 def test_original_domain_replay_browser_navigation(saved_site, live_server, browser_runtime, tmp_path, rewrite_all):
-    from archivebox.machine.models import Machine
     from playwright.sync_api import sync_playwright
 
     # The saved HTML still contains relative styles/scripts/images. Capture their
@@ -179,9 +168,7 @@ def test_original_domain_replay_browser_navigation(saved_site, live_server, brow
             output.with_name(name).write_bytes(body)
 
     port = urlsplit(live_server.url).port
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}", "REWRITE_ARCHIVED_LINKS": rewrite_all}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}", REWRITE_ARCHIVED_LINKS=rewrite_all)
     from archivebox.core.routes_util import build_snapshot_url
 
     origin = f"http://news.ycombinator.com.archivebox.localhost:{port}"
@@ -222,7 +209,6 @@ def test_original_domain_replay_browser_navigation(saved_site, live_server, brow
 
 def test_snapshot_replay_link_setting_hides_nondiscoverable_targets(client, saved_site):
     from archivebox.core.routes_util import build_snapshot_url
-    from archivebox.machine.models import Machine
 
     snapshot, output, body = saved_site[0]
     replay = urlsplit(build_snapshot_url(str(snapshot.id), "dom/output.html"))
@@ -230,9 +216,7 @@ def test_snapshot_replay_link_setting_hides_nondiscoverable_targets(client, save
     assert before.status_code == 200
     before_body = b"".join(before.streaming_content) if before.streaming else before.content
     assert b"data-archivebox-original-replay" not in before_body
-    machine = Machine.current()
-    machine.config = {**machine.config, "REWRITE_ARCHIVED_LINKS": True}
-    machine.save(update_fields=["config"])
+    set_machine_config(REWRITE_ARCHIVED_LINKS=True)
     enabled = client.get(replay.path, HTTP_HOST=replay.netloc)
     assert enabled.status_code == 200
     assert f'href="http://{DOMAIN_HOST}/newest"'.encode() in enabled.content
@@ -286,7 +270,6 @@ def test_public_navigation_map_only_queries_page_destinations(client, saved_site
     from django.test.utils import CaptureQueriesContext
     from archivebox.core.models import Snapshot
     from archivebox.core.routes_util import build_snapshot_url
-    from archivebox.machine.models import Machine
 
     snapshot = saved_site[0][0]
     for number in range(25):
@@ -296,9 +279,7 @@ def test_public_navigation_map_only_queries_page_destinations(client, saved_site
             config={"PERMISSIONS": "public"},
             output_size=100,
         )
-    machine = Machine.current()
-    machine.config = {**machine.config, "REWRITE_ARCHIVED_LINKS": True}
-    machine.save(update_fields=["config"])
+    set_machine_config(REWRITE_ARCHIVED_LINKS=True)
     url = urlsplit(build_snapshot_url(str(snapshot.id), "dom/output.html"))
     with CaptureQueriesContext(connection) as queries:
         response = client.get(url.path, HTTP_HOST=url.netloc)

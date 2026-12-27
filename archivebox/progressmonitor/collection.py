@@ -432,8 +432,13 @@ def collection_summary(user, *, public=False, refresh=True):
                             done = totals["snapshots"] - remaining
                             previous = (summary or {}).get("migration")
                             now = time()
-                            sample = dict(done=done, total=totals["snapshots"], at=now, started=now)
-                            sample["layouts"] = "–".join(dict.fromkeys((oldest, layouts.last() or oldest)))
+                            sample = dict(
+                                done=done,
+                                total=totals["snapshots"],
+                                at=now,
+                                started=now,
+                                layouts="–".join(dict.fromkeys((oldest, layouts.last() or oldest))),
+                            )
                             # Old rows can disappear through deletion while new
                             # captures arrive. Only when the backlog shrinks, use
                             # the created_at index to exclude those new captures.

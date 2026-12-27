@@ -1314,7 +1314,11 @@ def _original_domain_replay_user(request: HttpRequest, domain: str) -> User | No
 
 
 def _visible_replay_snapshots_for_domain(
-    request: HttpRequest, domain: str, *, snapshot_id: UUID | None = None, raw: bool = False
+    request: HttpRequest,
+    domain: str,
+    *,
+    snapshot_id: UUID | None = None,
+    raw: bool = False,
 ) -> list[Snapshot]:
     if not domain:
         return []
@@ -2876,7 +2880,7 @@ class AddView(UserPassesTestMixin, FormView):
         rough_url_count = len([url for url in urls.splitlines() if url.strip()])
 
         schedule_msg = ""
-        if schedule and crawl.schedule_id:
+        if schedule and crawl.schedule is not None:
             schedule_msg = format_html(" and <a href='{}'>scheduled to repeat {}</a>", crawl.schedule.admin_change_url, schedule)
 
         messages.success(

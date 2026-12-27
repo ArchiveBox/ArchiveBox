@@ -8,7 +8,7 @@ from archivebox.core.models import ArchiveResult, Folder, Snapshot, Tag
 from archivebox.crawls.models import Crawl
 from archivebox.machine.models import Machine
 from archivebox.personas.models import Persona
-from archivebox.tests.conftest import ADMIN_TEST_HOST, API_TEST_HOST, WEB_TEST_HOST, browser_loopback_get
+from archivebox.tests.conftest import ADMIN_TEST_HOST, API_TEST_HOST, WEB_TEST_HOST, browser_loopback_get, set_machine_config
 
 
 @pytest.fixture
@@ -179,14 +179,7 @@ def test_sidebar_modes_in_browser(live_server, admin_user, browser_runtime, tmp_
 
     from playwright.sync_api import expect, sync_playwright
 
-    machine = Machine.current()
-    machine.config = {
-        **machine.config,
-        "BASE_URL": f"http://archivebox.localhost:{urlsplit(live_server.url).port}",
-        "PUBLIC_INDEX": True,
-        "SNAPSHOTS_PER_PAGE": 50,
-    }
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{urlsplit(live_server.url).port}", PUBLIC_INDEX=True, SNAPSHOTS_PER_PAGE=50)
     Folder.objects.get_or_create(name="📥 Inbox")
     initial_roots = Folder.objects.filter(parent=None).count()
     research = Folder.objects.create(name="Research")

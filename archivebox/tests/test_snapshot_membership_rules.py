@@ -10,7 +10,7 @@ from django.urls import reverse
 from archivebox.api.models import Rule
 from archivebox.core.models import ArchiveResult, Folder, Snapshot, Tag
 from archivebox.crawls.models import Crawl
-from archivebox.tests.conftest import ADMIN_TEST_HOST, api_client_request
+from archivebox.tests.conftest import ADMIN_TEST_HOST, api_client_request, set_machine_config
 from archivebox.tests.test_webhook_views import post, webhook_input
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -136,10 +136,10 @@ def test_tag_replacement_clear_reverse_edits_and_rollback(client, api_admin_user
 
 def test_url_count_changes_membership_of_the_other_capture(admin_user, membership_rules):
     url = "https://news.ycombinator.com/"
-    first, second = [
+    first, second = (
         Snapshot.objects.create(url=url, title=title, crawl=Crawl.objects.create(urls=url, created_by=admin_user))
         for title in ("News", "Other")
-    ]
+    )
     smart = Folder.objects.create(name="Redundant Captures", rules={"query": "title:News url_count__gt:1"})
     entered = membership_rules("FOLDER_ENTERED", folder_id=str(smart.pk))
     left = membership_rules("FOLDER_LEFT", folder_id=str(smart.pk))
@@ -303,11 +303,8 @@ def test_membership_rule_pickers_in_browser(live_server, browser_runtime, admin_
     from urllib.parse import urlsplit
 
     from playwright.sync_api import expect, sync_playwright
-    from archivebox.machine.models import Machine
 
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{urlsplit(live_server.url).port}"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{urlsplit(live_server.url).port}")
 
     tag = Tag.objects.create(name="Architecture research")
     url = "https://github.com/ArchiveBox/ArchiveBox/wiki/ArchiveBox-Architecture-Diagrams"

@@ -453,7 +453,7 @@ def live_progress_view(request, *, authorized_snapshot=None):
             # Rendered URLs depend on the origin. Different owners, expanded
             # buckets, and scoped snapshot states must never share a tree.
             key_parts = (
-                audience,
+                header_key,
                 request.scheme,
                 request.get_host(),
                 *scope.values(),

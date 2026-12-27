@@ -112,6 +112,7 @@ def test_progress_archive_size_browser(live_server, admin_user, snapshot, browse
     from archivebox.machine.models import Machine
 
     machine = Machine.current()
+    assert machine.config is not None
     machine.config.update(BASE_URL=live_server.url, SERVER_SECURITY_MODE="safe-onedomain-nojsreplay")
     machine.save(update_fields=["config"])
     cache.clear()

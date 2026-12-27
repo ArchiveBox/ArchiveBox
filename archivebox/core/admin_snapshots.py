@@ -32,7 +32,7 @@ from django.template.loader import render_to_string
 from django.contrib.admin.helpers import ActionForm, ACTION_CHECKBOX_NAME
 from django.contrib.admin.options import ActionLocation
 
-from archivebox.core.permissions import personal_snapshots, scoped_records
+from archivebox.core.permissions import personal_snapshots, is_superuser, scoped_records
 from archivebox.config.common import get_config
 from archivebox.misc.util import htmldecode, urldecode
 from archivebox.misc.paginators import (
@@ -843,7 +843,7 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
         if obj is not None and (not editable or "permissions" in self.get_readonly_fields(request, obj)):
             folder = ("folder", "permissions")
         overview = ("status", "retry_at", "crawl")
-        if obj and not request.user.is_superuser:
+        if obj and not is_superuser(request):
             # A direct share can expose just one page. Django's read-only
             # foreign keys would still print the hidden parent's name.
             if obj.folder_id and not scoped_records(request.user, Folder.objects.filter(pk=obj.folder_id)).exists():
@@ -864,7 +864,7 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
         if obj and self.admin_site.get_model_admin(ArchiveResult).has_view_or_change_permission(request):
             sections.append(("Archive Results", {"fields": ("archiveresults_list",), "classes": ("wide",)}))
         sections.append(("Config", {"fields": ("config",), "classes": ("wide", "collapse")}))
-        if obj and request.user.is_superuser:
+        if obj and is_superuser(request):
             sections.append(("Output directory", {"fields": ("output_dir",), "classes": ("wide", "collapse")}))
         return self.config_fieldsets(request, tuple(sections))
 
@@ -1585,7 +1585,9 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
             # The inline table includes machine paths and process commands.
             # Delegated users have the same results via their scoped list.
             return format_html(
-                '<a href="{}?snapshot__id__exact={}">Archive Results</a>', reverse("admin:core_archiveresult_changelist"), obj.pk
+                '<a href="{}?snapshot__id__exact={}">Archive Results</a>',
+                reverse("admin:core_archiveresult_changelist"),
+                obj.pk,
             )
         return render_archiveresults_list(
             obj.archiveresult_set.all(),

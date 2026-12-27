@@ -15,6 +15,7 @@ from copy import deepcopy
 from io import BytesIO
 
 from asgiref.sync import sync_to_async
+from asgiref.typing import Scope
 from django.core import signals
 from django.core.exceptions import RequestAborted
 from django.core.handlers.asgi import ASGIHandler, ASGIRequest, get_script_prefix
@@ -90,7 +91,7 @@ class ArchiveBoxASGIHandler(ASGIHandler):
                 else:
                     signals.request_finished.send(sender=type(self))
 
-    async def handle(self, scope, receive, send):
+    async def handle(self, scope: Scope, receive, send):
         close: Callable[[], Awaitable[None]] | None = None
 
         def own(closer):
@@ -103,7 +104,9 @@ class ArchiveBoxASGIHandler(ASGIHandler):
         # response. Django may drop a view response before (or during) send;
         # the outer HTTP lifetime is the only reliable final cleanup owner.
         try:
-            await super().handle({**scope, "archivebox.own_response_stream": own}, receive, send)
+            # ASGI permits middleware-specific keys in addition to the standard scope.
+            request_scope = cast(Scope, {**scope, "archivebox.own_response_stream": own})
+            await super().handle(request_scope, receive, send)
         finally:
             if closer := cast(Callable[[], Awaitable[None]] | None, close):
                 await closer()

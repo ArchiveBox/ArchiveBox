@@ -1,5 +1,6 @@
 """Shared Chrome lifecycle outputs retain their own viewer and raw bytes."""
 
+from archivebox.tests.conftest import set_machine_config
 from urllib.parse import urlsplit
 import pytest
 
@@ -9,13 +10,10 @@ def test_chrome_lifecycle_preview(snapshot, live_server, browser_runtime):
     import json
     from playwright.sync_api import sync_playwright, expect
     from archivebox.core.models import ArchiveResult
-    from archivebox.machine.models import Machine
     from archivebox.core.routes_util import get_snapshot_host
 
     port = urlsplit(live_server.url).port
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}")
     snapshot.permissions = "public"
     snapshot.status = "sealed"
     snapshot.save(update_fields=["permissions", "status"])

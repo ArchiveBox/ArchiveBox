@@ -1,3 +1,4 @@
+from archivebox.tests.conftest import set_machine_config
 from typing import cast
 from django.db.models import Field
 from archivebox.tests import require
@@ -285,11 +286,8 @@ def test_seeded_smart_folder_uses_normal_rules_ordering_and_destinations(admin_u
 def test_browser_rename_preserves_negated_smart_folder_rules(live_server, admin_user, browser_runtime, field, lookup, value):
     from playwright.sync_api import sync_playwright, expect
     from urllib.parse import urlsplit
-    from archivebox.machine.models import Machine
 
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{urlsplit(live_server.url).port}"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{urlsplit(live_server.url).port}")
     rules = group("NOT", leaf(field, lookup, value))
     folder = Folder.objects.create(name="Unread", rules=rules)
     with sync_playwright() as playwright:
@@ -479,12 +477,14 @@ def test_optional_sort_limit_defaults_validation_and_container_options(admin_use
     parent = Folder.objects.create(name="Limited container")
     Folder.objects.create(name="First", parent=parent)
     parent.refresh_from_db()
+    assert parent.rules is not None
     parent.rules = {**parent.rules, "limit": 1, "sort": "title", "viewer": "grid"}
     parent.save()
     Folder.objects.create(name="Second", parent=parent)
     parent.refresh_from_db()
-    assert parent.is_container and parent.rules["limit"] == 1 and parent.rules["sort"] == "title"
-    assert parent.rules["viewer"] == "grid"
+    rules = require(parent.rules)
+    assert parent.is_container and rules["limit"] == 1 and rules["sort"] == "title"
+    assert rules["viewer"] == "grid"
 
 
 def test_public_smart_folder_preserves_limit_order_and_visibility(client, admin_user):
@@ -518,11 +518,8 @@ def test_browser_append_to_full_root_preserves_existing_expression(live_server, 
     import json
     from urllib.parse import urlsplit
     from playwright.sync_api import sync_playwright, expect
-    from archivebox.machine.models import Machine
 
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{urlsplit(live_server.url).port}"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{urlsplit(live_server.url).port}")
     admin_url = live_server.url.replace("localhost", "admin.archivebox.localhost")
     original = group("NOT", group("OR", leaf("title", "exact", "A"), leaf("title", "exact", "B")))
     folder = Folder.objects.create(name="Full root", rules=original)
@@ -647,11 +644,8 @@ def test_browser_smart_folder_preview_updates_without_saving(live_server, admin_
     from pathlib import Path
     from urllib.parse import urlsplit
     from playwright.sync_api import sync_playwright, expect
-    from archivebox.machine.models import Machine
 
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{urlsplit(live_server.url).port}"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{urlsplit(live_server.url).port}")
     admin_url = live_server.url.replace("localhost", "admin.archivebox.localhost")
     crawl = Crawl.objects.create(urls="https://example.org/", created_by=admin_user)
     tag = Tag.objects.create(name="reading")
@@ -749,9 +743,11 @@ def test_search_rule_uses_snapshot_query_and_preserves_advanced_conditions(crawl
     other.tags.add(tag)
     other.title = "Western atlas"
     other.save(update_fields=["title"])
+    assert folder.rules is not None
     folder.rules["sort"] = "title"
     folder.save()
     assert list(Snapshot.objects.in_folder(folder.pk)) == [second]
+    assert folder.rules is not None
     folder.rules["sort"] = "-title"
     folder.save()
     assert list(Snapshot.objects.in_folder(folder.pk)) == [other]
@@ -798,11 +794,8 @@ def test_new_smart_folder_starts_with_search_and_saves_advanced_rules(browser_ru
     from playwright.sync_api import expect, sync_playwright
 
     from archivebox.core.smart_folders import CHILDREN_RULES
-    from archivebox.machine.models import Machine
 
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{urlsplit(live_server.url).port}"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{urlsplit(live_server.url).port}")
     panel = Snapshot.objects.create(crawl=crawl, url="https://energy.example.org/panels", title="Solar Panel Field Guide")
     atlas = Snapshot.objects.create(crawl=crawl, url="https://energy.example.org/atlas", title="Community Solar Atlas")
     tag = Tag.objects.create(name="solar-research")

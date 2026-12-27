@@ -12,8 +12,7 @@ from django.test import Client
 
 from archivebox.config.common import get_config
 from archivebox.core.routes_util import build_snapshot_url, get_admin_host
-from archivebox.machine.models import Machine
-from archivebox.tests.conftest import resolve_abxpkg_binary_env
+from archivebox.tests.conftest import resolve_abxpkg_binary_env, set_machine_config
 
 
 @pytest.fixture
@@ -24,9 +23,7 @@ def replay_extension(browser_runtime, hermetic_lib_dir):
     # another test's shared browser installation.
     target = hermetic_lib_dir / "chromewebstore/extensions" / source.name
     shutil.copytree(source, target)
-    machine = Machine.current()
-    machine.config = {**machine.config, "ABXPKG_LIB_DIR": str(hermetic_lib_dir), "BASE_URL": "http://archivebox.localhost:5797"}
-    machine.save(update_fields=["config"])
+    set_machine_config(ABXPKG_LIB_DIR=str(hermetic_lib_dir), BASE_URL="http://archivebox.localhost:5797")
     return target
 
 
@@ -37,9 +34,7 @@ def replay_extension(browser_runtime, hermetic_lib_dir):
 def test_replay_assets_revalidate_final_bytes_after_authorization(snapshot, admin_user, replay_extension, mode, permissions, asset):
     from abx_plugins.plugins.archivewebpage.presentation import serve_replay_asset
 
-    machine = Machine.current()
-    machine.config = {**machine.config, "SERVER_SECURITY_MODE": mode}
-    machine.save(update_fields=["config"])
+    set_machine_config(SERVER_SECURITY_MODE=mode)
     snapshot.config = {**snapshot.config, "PERMISSIONS": permissions}
     snapshot.save(update_fields=["config"])
     route = urlsplit(build_snapshot_url(str(snapshot.pk), f"replay/{asset}"))

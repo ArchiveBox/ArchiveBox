@@ -1,5 +1,6 @@
 """Saved HTML must not recursively expand a viewport-dependent layout."""
 
+from archivebox.tests.conftest import set_machine_config
 from archivebox.tests import require
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -8,16 +9,13 @@ import pytest
 from playwright.sync_api import sync_playwright
 
 from archivebox.core.models import ArchiveResult
-from archivebox.machine.models import Machine
 
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("sizing", ["min-height:100vh", "height:calc(100dvh - 64px)", "min-height:100%"])
 def test_saved_html_viewport_sizing_cannot_feed_back_into_frame_height(snapshot, live_server, browser_runtime, sizing):
     port = urlsplit(live_server.url).port
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}")
     # The active capture panel can resize the preview independently of the saved page.
     snapshot.permissions = "public"
     snapshot.status = snapshot.StatusChoices.SEALED

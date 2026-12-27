@@ -29,6 +29,7 @@ def test_browser_session_authenticates_admin_and_expires_with_key(client, api_ad
     data = response.json()
     session = Session.objects.get(session_key=data["cookie"]["value"])
     assert session.get_decoded()["_auth_user_id"] == str(api_admin_user.pk)
+    assert token.expires is not None
     assert timezone.now() < session.expire_date <= token.expires
     assert data["cookie"]["expires"] == session.expire_date.timestamp()
     client.cookies.clear()

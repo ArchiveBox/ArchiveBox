@@ -1,3 +1,4 @@
+from archivebox.tests.conftest import set_machine_config
 from archivebox.tests import require
 import asyncio
 from urllib.parse import urlsplit
@@ -9,11 +10,8 @@ from playwright.sync_api import expect, sync_playwright
 
 @pytest.mark.django_db(transaction=True)
 def test_native_add_header_and_tip_dismissal(admin_user, live_server, browser_runtime, tmp_path):
-    from archivebox.machine.models import Machine
 
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{urlsplit(live_server.url).port}"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{urlsplit(live_server.url).port}")
     base = live_server.url.replace("localhost", "admin.archivebox.localhost")
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
@@ -77,12 +75,9 @@ def test_native_add_header_and_tip_dismissal(admin_user, live_server, browser_ru
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("platform", ["ios", "android", "browser", "desktop", "windows", "macos", "electron"])
 def test_server_owns_native_header_and_progress(platform, admin_user, snapshot, live_server, browser_runtime, tmp_path):
-    from archivebox.machine.models import Machine
 
     port = urlsplit(live_server.url).port
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}")
     snapshot.permissions = "public"
     snapshot.status = snapshot.StatusChoices.STARTED
     snapshot.save(update_fields=["permissions", "status"])

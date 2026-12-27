@@ -2,6 +2,7 @@
 # ci-workers: 1
 # The upload round trips each run a server, worker and browser. Competing
 # collections on the shared disk can stall navigation between imports.
+from archivebox.tests.conftest import set_machine_config
 from typing import Any
 import pytest
 
@@ -99,13 +100,10 @@ def test_large_csv_upload_preserves_full_input(live_server, admin_user, browser_
 
     from archivebox.core.exports import write_snapshot_metadata
     from archivebox.core.models import Snapshot
-    from archivebox.machine.models import Machine
 
     base = f"http://archivebox.localhost:{urlsplit(live_server.url).port}"
     settings.CONFIG = settings.CONFIG.model_copy(update={"BASE_URL": base})
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": base}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=base)
     crawl = Crawl.objects.create(created_by=admin_user, urls="https://example.com/")
     Snapshot.objects.bulk_create(
         [

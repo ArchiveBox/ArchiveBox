@@ -1,3 +1,4 @@
+from archivebox.tests.conftest import set_machine_config
 from archivebox.tests import require
 from urllib.parse import urlsplit
 
@@ -5,7 +6,6 @@ import pytest
 
 from archivebox.core.models import Folder, Snapshot, Tag
 from archivebox.crawls.models import Crawl
-from archivebox.machine.models import Machine
 
 
 @pytest.mark.django_db(transaction=True)
@@ -13,9 +13,7 @@ def test_mobile_sidebar_scroll_and_paginate(live_server, admin_user, browser_run
     from playwright.sync_api import expect, sync_playwright
 
     base = f"http://archivebox.localhost:{urlsplit(live_server.url).port}"
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": base, "PUBLIC_INDEX": True}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=base, PUBLIC_INDEX=True)
     Folder.objects.get_or_create(name="📥 Inbox")
     folders = Folder.objects.bulk_create([Folder(name=f"Demo folder {i:03}", position=i) for i in range(106)])
     tags = Tag.objects.bulk_create([Tag(name=f"Demo tag {i:03}") for i in range(106)])

@@ -1,5 +1,6 @@
 """Plugin templates select only their needed stored result manifests."""
 
+from archivebox.tests.conftest import set_machine_config
 from archivebox.tests import profile_stats, require
 import pytest
 from django.db import connection
@@ -174,11 +175,8 @@ def test_full_repository_preview_normalizes_manifest_once_per_render(snapshot, c
 
     from abx_dl.output_files import OutputManifest
     from archivebox.core.routes_util import get_snapshot_host
-    from archivebox.machine.models import Machine
 
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": "http://archivebox.localhost"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL="http://archivebox.localhost")
     snapshot.permissions = "public"
     snapshot.save(update_fields=["permissions"])
     repo = snapshot.output_dir / "git"

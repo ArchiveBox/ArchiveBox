@@ -1,5 +1,6 @@
 """Proof viewers use installed templates and actual saved cryptographic evidence."""
 
+from archivebox.tests.conftest import set_machine_config
 from archivebox.tests import require
 import json
 import os
@@ -52,16 +53,9 @@ def test_tlsnotary_preview_verifies_saved_evidence_without_remote_requests(
 ):
     from archivebox.core.models import ArchiveResult
     from archivebox.core.routes_util import get_snapshot_host
-    from archivebox.machine.models import Machine
 
     port = urlsplit(live_server.url).port
-    machine = Machine.current()
-    machine.config = {
-        **machine.config,
-        "BASE_URL": f"http://archivebox.localhost:{port}",
-        "TLSNOTARY_TRUSTED_KEY": tlsnotary_verifier_key,
-    }
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}", TLSNOTARY_TRUSTED_KEY=tlsnotary_verifier_key)
     evidence = snapshot.output_dir / "tlsnotary"
     fixture = PROOF_FIXTURE
     evidence.mkdir(parents=True)
@@ -159,12 +153,9 @@ def test_opentimestamps_preview_reads_raw_proof_generation(snapshot, client, liv
 
     from archivebox.core.models import ArchiveResult
     from archivebox.core.routes_util import get_snapshot_host
-    from archivebox.machine.models import Machine
 
     port = urlsplit(live_server.url).port
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}")
     plugins = Path(get_plugins_dir())
     shutil.copytree(PROOF_FIXTURE, snapshot.output_dir / "tlsnotary")
     code, record, stderr = run_plugin("hashes", snapshot.output_dir, HASHES_ENABLED="true")
@@ -254,18 +245,14 @@ def test_legacy_proof_cards_and_viewers_on_canonical_snapshot_origin(
 ):
     from archivebox.core.models import ArchiveResult, Snapshot
     from archivebox.core.routes_util import get_snapshot_host
-    from archivebox.machine.models import Machine
     from django.utils import timezone
 
     port = urlsplit(live_server.url).port
-    machine = Machine.current()
-    machine.config = {
-        **machine.config,
-        "BASE_URL": f"http://archivebox.localhost:{port}",
-        "SERVER_SECURITY_MODE": mode,
-        "TLSNOTARY_TRUSTED_KEY": tlsnotary_verifier_key,
-    }
-    machine.save(update_fields=["config"])
+    set_machine_config(
+        BASE_URL=f"http://archivebox.localhost:{port}",
+        SERVER_SECURITY_MODE=mode,
+        TLSNOTARY_TRUSTED_KEY=tlsnotary_verifier_key,
+    )
     snapshot.permissions = "public"
     snapshot.save(update_fields=["permissions"])
     for plugin in ("tlsnotary", "opentimestamps"):

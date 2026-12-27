@@ -1,3 +1,4 @@
+from archivebox.tests.conftest import set_machine_config
 from archivebox.tests import require
 from pathlib import Path
 
@@ -188,11 +189,8 @@ def test_setup_wizard_shows_effective_wayback_setting(enabled):
 
 @pytest.mark.django_db
 def test_setup_wizard_uses_persisted_wayback_setting_for_admin(admin_user):
-    from archivebox.machine.models import Machine
 
-    machine = Machine.current()
-    machine.config = {**machine.config, "ARCHIVEDOTORG_ENABLED": False}
-    machine.save(update_fields=["config"])
+    set_machine_config(ARCHIVEDOTORG_ENABLED=False)
     request = RequestFactory().get("/admin/", HTTP_HOST="archivebox.example.test")
     request.user = admin_user
     context = get_setup_wizard_context(request, get_config(include_machine=False, include_file=False))
@@ -225,6 +223,7 @@ def test_machine_review_saves_wayback_opt_out(admin_client):
     response = admin_client.post(url, data, HTTP_HOST=ADMIN_TEST_HOST)
     assert response.status_code == 302, response.context["adminform"].form.errors
     machine.refresh_from_db()
+    assert machine.config is not None
     assert machine.config["ARCHIVEDOTORG_ENABLED"] is False
     assert get_config(machine=machine)["ARCHIVEDOTORG_ENABLED"] is False
 
@@ -246,11 +245,12 @@ def test_machine_setup_can_save_and_open_storage(admin_client):
     review = admin_client.get(url, access, HTTP_HOST=ADMIN_TEST_HOST)
     assert b'name="_storage"' in review.content
     data = MachineAdminForm(instance=machine).initial
-    data.update(config=json.dumps({**machine.config, **access}), stats=json.dumps(machine.stats), _storage="1")
+    data.update(config=json.dumps({**(machine.config or {}), **access}), stats=json.dumps(machine.stats), _storage="1")
     response = admin_client.post(url, data, HTTP_HOST=ADMIN_TEST_HOST)
     assert response.status_code == 302, response.context["adminform"].form.errors
     assert response.url == reverse("storage:index")
     machine.refresh_from_db()
+    assert machine.config is not None
     assert machine.config["BASE_URL"] == access["BASE_URL"]
 
 
@@ -588,8 +588,6 @@ def test_config_widget_preserves_untouched_json_values_on_save(admin_user, crawl
     from django.urls import reverse
     from playwright.sync_api import expect, sync_playwright
 
-    from archivebox.machine.models import Machine
-
     original = {
         "DELETE_AFTER": "0",
         "CHROME_DELAY_AFTER_LOAD": 0.0,
@@ -607,9 +605,7 @@ def test_config_widget_preserves_untouched_json_values_on_save(admin_user, crawl
     crawl.refresh_from_db()
     original = dict(crawl.config)
     port = urlsplit(live_server.url).port
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}")
     origin = f"http://admin.archivebox.localhost:{port}"
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(
@@ -652,6 +648,7 @@ def test_setup_preserves_environment_settings(admin_client):
     from archivebox.tests.conftest import ADMIN_TEST_HOST
 
     machine = Machine.current()
+    assert machine.config is not None
     before = machine.config.copy()
     url = reverse("admin:machine_machine_change", args=[machine.pk]) + "?setup=1"
     env = {"PUBLIC_ADD_VIEW": "False", "EMAIL_HOST_PASSWORD": "never-render-this", "SAVE_ARCHIVEDOTORG": "False"}
@@ -687,8 +684,10 @@ def test_setup_preserves_environment_settings(admin_client):
         data[port] = "2525"
         assert admin_client.post(url, data, HTTP_HOST=ADMIN_TEST_HOST).status_code == 302
         machine.refresh_from_db()
+        assert machine.config is not None
         assert machine.config["EMAIL_PORT"] == 2525
         for key in fields:
+            assert machine.config is not None
             assert machine.config.get(key) == before.get(key)
     finally:
         for key, value in previous.items():

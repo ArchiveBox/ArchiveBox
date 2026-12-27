@@ -10,6 +10,7 @@ from archivebox.machine.models import Machine
 @pytest.mark.django_db(transaction=True)
 def test_schedule_shortcuts_overwrite_without_submitting(live_server, admin_user, browser_runtime):
     machine = Machine.current()
+    assert machine.config is not None
     machine.config.update(BASE_URL=live_server.url, SERVER_SECURITY_MODE="safe-onedomain-nojsreplay")
     machine.save(update_fields=["config"])
     url = f"{live_server.url}/admin/importers/new/importer_rss/feed/"

@@ -1,5 +1,6 @@
 import json
 
+from archivebox.tests.conftest import set_machine_config
 import pytest
 from django.contrib.auth.models import Permission, User
 from django.urls import reverse
@@ -69,14 +70,10 @@ def test_smart_folder_selects_m2m_and_fk_values_by_name(browser_runtime, live_se
 
     from playwright.sync_api import expect, sync_playwright
 
-    from archivebox.machine.models import Machine
-
     port = urlsplit(live_server.url).port
     base = f"http://archivebox.localhost:{port}"
     admin = f"http://admin.archivebox.localhost:{port}"
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": base}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=base)
     tag = Tag.objects.create(name="⭐")
     research = Tag.objects.create(name="Research")
     persona = Persona.objects.create(name="Work browser")

@@ -10,15 +10,12 @@ from lxml.html import fromstring
 
 from archivebox.core.models import ArchiveResult
 from archivebox.core.routes_util import get_snapshot_host
-from archivebox.machine.models import Machine
-from archivebox.tests.conftest import WEB_TEST_HOST
+from archivebox.tests.conftest import WEB_TEST_HOST, set_machine_config
 
 
 @pytest.mark.django_db(transaction=True)
 def test_replay_documents_share_original_and_search_metadata(snapshot, client):
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": "http://archivebox.localhost", "SERVER_SECURITY_MODE": "safe-subdomains-fullreplay"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL="http://archivebox.localhost", SERVER_SECURITY_MODE="safe-subdomains-fullreplay")
     snapshot.url = "https://example.com/article?a=1&b=%22yes%22"
     snapshot.permissions = "public"
     snapshot.save(update_fields=["url", "permissions"])

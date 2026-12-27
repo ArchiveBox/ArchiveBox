@@ -170,6 +170,8 @@ def test_site_filters_preserve_selected_persona_defaults(admin_client):
     assert response.status_code == 302
     crawl = Crawl.objects.get()
     assert crawl.persona_id == persona.pk
+    assert persona.config is not None
+    assert crawl.config is not None
     assert crawl.config["URL_ALLOWLIST"] == persona.config["URL_ALLOWLIST"]
     assert crawl.url_passes_filters("https://example.com/docs")
     assert crawl.url_passes_filters("https://guide.example.com/docs/chapter")

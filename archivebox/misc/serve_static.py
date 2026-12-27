@@ -25,6 +25,7 @@ from django.conf import settings
 from django.contrib.staticfiles import finders
 from django.http import Http404, HttpResponse, HttpResponseNotModified, StreamingHttpResponse
 from django.template import TemplateDoesNotExist, loader
+from django.template.backends.django import Template as DjangoTemplate
 from django.utils._os import safe_join
 from django.utils.cache import get_conditional_response, patch_vary_headers
 from django.utils.http import content_disposition_header, http_date
@@ -743,6 +744,8 @@ def _render_directory_index(
         return static.directory_index(path, fullpath)
     login_hint = False
     if request is not None and static_previews is None:
+        if not isinstance(template, DjangoTemplate):
+            raise TypeError("Directory previews require a Django template")
         authorize_viewer_scripts(request, template.template.source)
         # Snapshot hosts only receive the one-bit hint. It controls whether
         # ZIP links are crawlable and must never require a Django session.

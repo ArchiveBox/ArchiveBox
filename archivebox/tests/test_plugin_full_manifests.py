@@ -1,5 +1,6 @@
 """Full plugin viewers load only the sibling manifests they render."""
 
+from archivebox.tests.conftest import set_machine_config
 import pytest
 from django.db import connection
 from django.template import Context
@@ -77,12 +78,9 @@ def test_full_viewers_render_saved_sibling_files(snapshot, live_server, browser_
     from playwright.sync_api import expect, sync_playwright
 
     from archivebox.core.routes_util import build_snapshot_url
-    from archivebox.machine.models import Machine
 
     port = urlsplit(live_server.url).port
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}", "SERVER_SECURITY_MODE": mode, "UI_THEME": "dark"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}", SERVER_SECURITY_MODE=mode, UI_THEME="dark")
     snapshot.permissions = "public"
     snapshot.save(update_fields=["permissions"])
     image = (Path(__file__).parents[2] / "publicsite/assets/social-card.png").read_bytes()
@@ -212,11 +210,8 @@ def test_ytdlp_viewer_pairs_trimmed_media_with_metadata(snapshot, live_server, b
     from playwright.sync_api import expect, sync_playwright
 
     from archivebox.core.routes_util import get_snapshot_host
-    from archivebox.machine.models import Machine
 
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{urlsplit(live_server.url).port}"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{urlsplit(live_server.url).port}")
     snapshot.permissions = "public"
     snapshot.save(update_fields=["permissions"])
     output_dir = snapshot.output_dir / "ytdlp"
@@ -328,11 +323,8 @@ def test_files_streams_media_with_byte_ranges(snapshot, live_server, browser_run
 
     from archivebox.core.routes_util import get_snapshot_host
     from archivebox.core.templatetags.core_tags import _list_media_files
-    from archivebox.machine.models import Machine
 
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{urlsplit(live_server.url).port}"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{urlsplit(live_server.url).port}")
     snapshot.permissions = "public"
     snapshot.save(update_fields=["permissions"])
     # This fast-start MP4 keeps its playback index before the frames, so its
@@ -398,13 +390,10 @@ def test_raw_package_download_preserves_compressed_bytes(snapshot, live_server):
     from urllib.parse import urlsplit
 
     from archivebox.core.routes_util import get_snapshot_host
-    from archivebox.machine.models import Machine
     from archivebox.tests.conftest import localhost_session
 
     port = urlsplit(live_server.url).port
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}")
     snapshot.permissions = "public"
     snapshot.save(update_fields=["permissions"])
     folder = snapshot.output_dir / "packageregistry"

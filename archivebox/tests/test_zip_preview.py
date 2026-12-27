@@ -7,19 +7,16 @@ from urllib.parse import urlsplit
 import pytest
 from playwright.sync_api import expect, sync_playwright
 
-from archivebox.tests.conftest import localhost_session
+from archivebox.tests.conftest import localhost_session, set_machine_config
 
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("mode", ["safe-onedomain-nojsreplay", "safe-subdomains-fullreplay"])
 def test_zip64_browser_seeks_saved_output_from_any_plugin(snapshot, live_server, browser_runtime, mode):
     from archivebox.core.routes_util import build_snapshot_url
-    from archivebox.machine.models import Machine
 
     port = urlsplit(live_server.url).port
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}", "SERVER_SECURITY_MODE": mode}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}", SERVER_SECURITY_MODE=mode)
     snapshot.permissions = "public"
     snapshot.save(update_fields=["permissions"])
     output = snapshot.output_dir / "staticfile" / "nested" / "contents.zip"
@@ -100,12 +97,9 @@ def test_folder_and_zip_share_source_previews(snapshot, live_server, browser_run
     from pathlib import Path
 
     from archivebox.core.routes_util import get_snapshot_host
-    from archivebox.machine.models import Machine
 
     port = urlsplit(live_server.url).port
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}")
     snapshot.permissions = "public"
     snapshot.save(update_fields=["permissions"])
     root = snapshot.output_dir / "staticfile"
@@ -187,12 +181,9 @@ def test_folder_and_zip_share_source_previews(snapshot, live_server, browser_run
 @pytest.mark.django_db(transaction=True)
 def test_directory_filter_and_row_downloads(snapshot, live_server, browser_runtime):
     from archivebox.core.routes_util import get_snapshot_host
-    from archivebox.machine.models import Machine
 
     port = urlsplit(live_server.url).port
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}")
     snapshot.permissions = "public"
     snapshot.save(update_fields=["permissions"])
     root = snapshot.output_dir / "dropbox" / "files"
@@ -293,12 +284,9 @@ def test_git_repository_fits_listing_and_readme(snapshot, live_server, browser_r
     from django.core.management import call_command
     from archivebox.core.models import ArchiveResult
     from archivebox.core.routes_util import get_snapshot_host
-    from archivebox.machine.models import Machine
 
     port = urlsplit(live_server.url).port
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}")
     snapshot.permissions = "public"
     snapshot.save(update_fields=["permissions"])
     repo = snapshot.output_dir / "git"
@@ -459,12 +447,9 @@ def test_document_modes_share_urls_and_keep_text_plain(snapshot, live_server, br
     from pathlib import Path
 
     from archivebox.core.routes_util import get_snapshot_host
-    from archivebox.machine.models import Machine
 
     port = urlsplit(live_server.url).port
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}", "UI_THEME": theme}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}", UI_THEME=theme)
     snapshot.permissions = "public"
     snapshot.save(update_fields=["permissions"])
     folder = snapshot.output_dir / "staticfile"

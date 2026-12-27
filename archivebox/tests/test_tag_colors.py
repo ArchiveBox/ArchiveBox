@@ -36,6 +36,7 @@ def test_related_tag_colors_and_unknown_fallback():
 @pytest.mark.django_db(transaction=True)
 def test_browser_keeps_the_rendered_tag_colors(live_server, admin_user, browser_runtime, crawl):
     machine = Machine.current()
+    assert machine.config is not None
     machine.config.update(BASE_URL=live_server.url, SERVER_SECURITY_MODE="safe-onedomain-nojsreplay")
     machine.save(update_fields=["config"])
     snapshot = Snapshot.objects.create(url="https://www.example.com/features", title="Saved tag colors", crawl=crawl, status="sealed")

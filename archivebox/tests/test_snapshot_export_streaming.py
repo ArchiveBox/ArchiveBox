@@ -12,7 +12,7 @@ import pytest
 
 from archivebox.core.models import Snapshot
 from archivebox.misc.serve_static import RangedFileReader
-from archivebox.tests.conftest import ADMIN_TEST_HOST, API_TEST_HOST
+from archivebox.tests.conftest import ADMIN_TEST_HOST, API_TEST_HOST, set_machine_config
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -132,11 +132,8 @@ def test_metadata_export_actual_asgi_stream_closes_spool(initialized_archive, la
 def test_public_rss_spool_matches_django_bytes_and_channel_date(client, crawl, date_source, security_mode):
     from archivebox.api.v1_core import _snapshots_rss_response
     from archivebox.core.routes_util import build_snapshot_detail_url, build_web_url
-    from archivebox.machine.models import Machine
 
-    machine = Machine.current()
-    machine.config = {**machine.config, "SERVER_SECURITY_MODE": security_mode}
-    machine.save(update_fields=["config"])
+    set_machine_config(SERVER_SECURITY_MODE=security_mode)
 
     earliest = datetime(2026, 1, 1, tzinfo=UTC)
     latest = earliest + timedelta(days=4)

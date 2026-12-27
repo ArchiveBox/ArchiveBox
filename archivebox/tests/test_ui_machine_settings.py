@@ -17,6 +17,7 @@ from archivebox.personas.models import Persona
 @pytest.mark.django_db(transaction=True)
 def test_machine_admin_uses_shared_settings_and_preserves_custom_config(live_server, admin_user, browser_runtime, tmp_path):
     machine = Machine.current()
+    assert machine.config is not None
     machine.config.update(
         BASE_URL=live_server.url,
         SERVER_SECURITY_MODE="safe-onedomain-nojsreplay",
@@ -24,6 +25,7 @@ def test_machine_admin_uses_shared_settings_and_preserves_custom_config(live_ser
         OPENAI_API_KEY="machine-settings-secret",
     )
     machine.save(update_fields=["config"])
+    assert machine.config is not None
     original = dict(machine.config)
     change_url = reverse("admin:machine_machine_change", args=[machine.pk])
 
@@ -98,7 +100,7 @@ def test_machine_admin_uses_shared_settings_and_preserves_custom_config(live_ser
 @pytest.mark.django_db(transaction=True)
 def test_machine_and_persona_save_at_both_right_edges(live_server, admin_user, browser_runtime):
     machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": live_server.url}
+    machine.config = {**(machine.config or {}), "BASE_URL": live_server.url}
     machine.save(update_fields=["config"])
     persona = Persona.objects.create(name="Settings save controls")
 

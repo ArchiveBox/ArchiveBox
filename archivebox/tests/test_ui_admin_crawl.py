@@ -8,7 +8,7 @@ from django.urls import reverse
 from archivebox.core.models import Snapshot
 from archivebox.crawls.admin import CrawlAdminForm
 from archivebox.crawls.models import Crawl
-from archivebox.tests.conftest import ADMIN_TEST_HOST
+from archivebox.tests.conftest import ADMIN_TEST_HOST, set_machine_config
 
 pytestmark = pytest.mark.django_db
 
@@ -20,13 +20,10 @@ def test_crawl_config_links_and_save(admin_user, crawl, live_server, browser_run
     from playwright.sync_api import expect, sync_playwright
 
     from archivebox.config.common import build_crawl_config_snapshot
-    from archivebox.machine.models import Machine
 
     port = urlsplit(live_server.url).port
     origin = f"http://admin.archivebox.localhost:{port}"
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}")
     # A real crawl includes multiline URL rules and masked, typed plugin values.
     crawl.config = build_crawl_config_snapshot(overrides={"CRAWL_MAX_URLS": 120, "SNAPSHOT_MAX_SIZE": 50000000})
     crawl.save()
@@ -754,14 +751,10 @@ def test_crawl_admin_resume_toolbar_browser(admin_user, crawl, live_server, brow
 
     from playwright.sync_api import expect, sync_playwright
 
-    from archivebox.machine.models import Machine
-
     snapshots = crawl.create_snapshots_from_urls()
     assert crawl.pause()
     port = urlsplit(live_server.url).port
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}")
     origin = f"http://admin.archivebox.localhost:{port}"
     change_url = origin + reverse("admin:crawls_crawl_change", args=[crawl.pk])
     timings = {}
@@ -824,12 +817,9 @@ def test_visibility_menu_keeps_shared_icons_after_saving(
     from playwright.sync_api import expect, sync_playwright
     from archivebox.config.common import get_config
     from archivebox.core.permissions import render_permission_icon
-    from archivebox.machine.models import Machine
 
     settings.CONFIG = get_config(overrides={"BASE_URL": live_server.url, "SERVER_SECURITY_MODE": "safe-onedomain-nojsreplay"})
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": live_server.url, "SERVER_SECURITY_MODE": "safe-onedomain-nojsreplay"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=live_server.url, SERVER_SECURITY_MODE="safe-onedomain-nojsreplay")
     iris = folder = None
     # The system account may already exist in the test collection.
     if alone:
@@ -1201,7 +1191,7 @@ def test_share_persona_review(live_server, browser_runtime, admin_user, settings
     config = {"BASE_URL": live_server.url, "SERVER_SECURITY_MODE": "safe-onedomain-nojsreplay"}
     settings.CONFIG = get_config(overrides=config)
     machine = Machine.current()
-    machine.config = {**machine.config, **config}
+    machine.config = {**(machine.config or {}), **config}
     machine.save(update_fields=["config"])
     admin_user.username = "librarian"
     admin_user.save(update_fields=["username"])

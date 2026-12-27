@@ -19,7 +19,7 @@ from abx_plugins.plugins.opencode.archivebox.host_cases import (
 )
 
 
-from archivebox.tests.conftest import cli_env, run_archivebox_cmd
+from archivebox.tests.conftest import cli_env, run_archivebox_cmd, set_machine_config
 from archivebox.tests.conftest import install_real_binary
 
 
@@ -731,8 +731,6 @@ def test_concurrent_snapshot_admin_lists_keep_icons_and_page_sizes(live_server, 
 def test_admin_theme_preference(live_server, admin_user, browser_runtime):
     from playwright.sync_api import expect, sync_playwright
 
-    from archivebox.machine.models import Machine
-
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
         page = browser.new_page(color_scheme="dark")
@@ -756,9 +754,7 @@ def test_admin_theme_preference(live_server, admin_user, browser_runtime):
         expect(page.locator("html")).to_have_css("color-scheme", "light")
         browser.close()
 
-    machine = Machine.current()
-    machine.config = {**machine.config, "UI_THEME": "dark"}
-    machine.save(update_fields=["config"])
+    set_machine_config(UI_THEME="dark")
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
         page = browser.new_page(color_scheme="light")

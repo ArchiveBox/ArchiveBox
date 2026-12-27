@@ -1,5 +1,6 @@
 """Configured public aliases work without admitting unrelated public hosts."""
 
+from archivebox.tests.conftest import set_machine_config
 from archivebox.tests import require
 import pytest
 
@@ -14,15 +15,7 @@ def configure_hosts(
     allowed="demo.archivebox.localhost,archive.example.test",
     base_url="http://archivebox.localhost:5797",
 ):
-    machine = Machine.current()
-    machine.config = {
-        **machine.config,
-        "BASE_URL": base_url,
-        "SERVER_SECURITY_MODE": mode,
-        "ALLOWED_HOSTS": allowed,
-        "PUBLIC_INDEX": True,
-    }
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=base_url, SERVER_SECURITY_MODE=mode, ALLOWED_HOSTS=allowed, PUBLIC_INDEX=True)
 
 
 @pytest.mark.parametrize("host", ["demo.archivebox.localhost", "archive.example.test", "web.archivebox.localhost"])
@@ -57,7 +50,7 @@ def test_authenticated_homepage_still_redirects_to_admin(client, admin_user):
 def test_homepage_without_public_index_or_base_url_keeps_login_redirect(client, config):
     configure_hosts(mode="safe-onedomain-nojsreplay", allowed="archivebox.localhost")
     machine = Machine.current()
-    machine.config = {**machine.config, **config}
+    machine.config = {**(machine.config or {}), **config}
     machine.save(update_fields=["config"])
     response = client.get("/", HTTP_HOST="archivebox.localhost:5797")
     assert response.status_code == 302
@@ -66,9 +59,7 @@ def test_homepage_without_public_index_or_base_url_keeps_login_redirect(client, 
 
 def test_disabled_public_homepage_without_control_plane_remains_forbidden(client):
     configure_hosts(mode="unsafe-onedomain-noadmin")
-    machine = Machine.current()
-    machine.config = {**machine.config, "PUBLIC_INDEX": False}
-    machine.save(update_fields=["config"])
+    set_machine_config(PUBLIC_INDEX=False)
     response = client.get("/", HTTP_HOST="archivebox.localhost:5797")
     assert response.status_code == 403
     assert "Location" not in response
@@ -578,9 +569,7 @@ def test_single_domain_article_uses_reader_with_multiple_outputs(snapshot, live_
 
 def test_missing_base_url_never_derives_allowed_roles_from_untrusted_host(client):
     configure_hosts(allowed="archive.example.test")
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": ""}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL="")
     for host in ("admin.attacker.test", "api.attacker.test", "snap-123456789abc.attacker.test"):
         assert client.get("/public/", HTTP_HOST=host).status_code == 400
 

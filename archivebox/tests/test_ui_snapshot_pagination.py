@@ -10,7 +10,7 @@ from django.db import connection, transaction
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
-from archivebox.tests.conftest import ADMIN_TEST_HOST
+from archivebox.tests.conftest import ADMIN_TEST_HOST, set_machine_config
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -106,7 +106,7 @@ def test_old_layout_without_upgrade_activity_stays_hidden(admin_client, paginate
         assert "abx-db" not in html and "core." not in html
         assert "archivebox update" not in html and "Stop servers" not in html
         poll = admin_client.get(reverse("live_progress"), {"metrics": "1", "poll": "1"}, HTTP_HOST=ADMIN_TEST_HOST)
-        name = machine.stats.get("node") or machine.hostname
+        name = (machine.stats or {}).get("node") or machine.hostname
         assert poll.json()["collection"]["nodes"] == {name: CONSTANTS.VERSION, "idle": "0.9.5"}
         sample = poll.json()["collection"]["migration"]
         assert (sample["done"], sample["total"]) == (122, 123)
@@ -342,12 +342,9 @@ def test_viewer_waits_for_scroll_between_pages(live_server, browser_runtime, adm
     from playwright.sync_api import expect, sync_playwright
 
     from archivebox.core.models import Folder, Snapshot
-    from archivebox.machine.models import Machine
 
     port = urlsplit(live_server.url).port
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}", "SNAPSHOTS_PER_PAGE": 2}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}", SNAPSHOTS_PER_PAGE=2)
     folder = Folder.objects.create(name="Discussions", rules={"viewer": "sociallist"})
     for item in (1, 2, 3, 4, 5, 6):
         Snapshot.objects.create(crawl=crawl, url=f"https://news.ycombinator.com/item?id={item}", title=f"Discussion {item}")
@@ -385,7 +382,6 @@ def test_viewer_waits_for_scroll_between_pages(live_server, browser_runtime, adm
 def test_snapshot_page_links_navigate_real_rows(live_server, browser_runtime, admin_user, crawl, paginated_snapshots, scope):
     from playwright.sync_api import expect, sync_playwright
     from archivebox.core.models import Folder, Snapshot, SnapshotTag, Tag
-    from archivebox.machine.models import Machine
     from archivebox.progressmonitor.collection import collection_summary
 
     params = {}
@@ -400,9 +396,7 @@ def test_snapshot_page_links_navigate_real_rows(live_server, browser_runtime, ad
     if scope:
         Snapshot.objects.create(url="https://example.org/not-selected", timestamp="1900900000", crawl=crawl, status="sealed")
     port = urlsplit(live_server.url).port
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}")
     # Run the same real background aggregate as progress polling. Pagination
     # should reuse that completed sample on its first page load.
     collection_summary(admin_user)
@@ -444,6 +438,7 @@ def test_snapshot_pagination_fits_the_table(live_server, browser_runtime, admin_
     # This browser uses one localhost origin, so finish that installation's
     # hosting configuration before testing clicks behind the setup wizard.
     machine = Machine.current()
+    assert machine.config is not None
     machine.config.update(BASE_URL=live_server.url, SERVER_SECURITY_MODE="safe-onedomain-nojsreplay")
     machine.save(update_fields=["config"])
     Snapshot.objects.bulk_create(
@@ -563,12 +558,9 @@ def test_switching_folders_reuses_toolbar_token_in_one_query(admin_client):
 def test_live_smart_folder_totals_in_list_grid_and_public(live_server, browser_runtime, admin_user, crawl, paginated_snapshots):
     from playwright.sync_api import expect, sync_playwright
     from archivebox.core.models import Folder, Snapshot
-    from archivebox.machine.models import Machine
 
     port = urlsplit(live_server.url).port
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}", "PUBLIC_INDEX": True}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}", PUBLIC_INDEX=True)
     Snapshot.objects.update(config={"PERMISSIONS": "public"})
     Snapshot.objects.create(url="https://lobste.rs/", title="Private Capture", crawl=crawl, config={"PERMISSIONS": "private"})
     folder = Folder.objects.create(name="Saved", rules={"field": "title", "lookup": "icontains", "value": "capture"})

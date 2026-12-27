@@ -13,9 +13,8 @@ from archivebox.core.models import Snapshot
 from archivebox.crawls.models import Crawl, CrawlSchedule
 from archivebox.importers.catalog import get_importer_providers, get_importers
 from archivebox.importers.models import ImporterRun, ImporterSource
-from archivebox.machine.models import Machine
 from archivebox.personas.models import Persona
-from archivebox.tests.conftest import browser_loopback_get
+from archivebox.tests.conftest import browser_loopback_get, set_machine_config
 from archivebox.tests.test_snapshot_exports import exported_body_ids
 
 
@@ -26,13 +25,7 @@ def test_snapshot_object_sidebar_modes_in_browser(live_server, admin_user, brows
     from archivebox.core.sidebar import INITIAL_FOLDER_PAGE_SIZE
     from archivebox.core.sidebar_importers import CUSTOM_AI_FAMILY
 
-    machine = Machine.current()
-    machine.config = {
-        **machine.config,
-        "BASE_URL": f"http://archivebox.localhost:{urlsplit(live_server.url).port}",
-        "PUBLIC_INDEX": True,
-    }
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{urlsplit(live_server.url).port}", PUBLIC_INDEX=True)
 
     def new_crawl(**kwargs):
         return Crawl.objects.create(created_by=admin_user, urls="https://example.test/", **kwargs)

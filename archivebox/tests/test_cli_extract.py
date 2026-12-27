@@ -167,7 +167,7 @@ def test_wget_literal_percent_output_url_serves_captured_file(initialized_archiv
     machine = Machine.current()
     port = urlsplit(live_server.url).port
     machine.config = {
-        **machine.config,
+        **(machine.config or {}),
         "BASE_URL": f"http://archivebox.localhost:{port}",
         "SERVER_SECURITY_MODE": "safe-subdomains-fullreplay",
     }

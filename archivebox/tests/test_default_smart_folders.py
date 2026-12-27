@@ -1,4 +1,5 @@
 import json
+from archivebox.tests import require
 from datetime import UTC, datetime
 
 import pytest
@@ -7,6 +8,7 @@ from django.utils import timezone
 
 from archivebox.core.models import ArchiveResult, Folder, Snapshot, Tag
 from archivebox.crawls.models import Crawl
+from archivebox.misc.db import migration_lock
 from archivebox.tests.conftest import ADMIN_TEST_HOST, run_archivebox_cmd
 
 
@@ -188,6 +190,7 @@ def test_social_media_folder(admin_client, crawl):
     from archivebox.plugins.discovery import get_snapshot_list_views
 
     folder = Folder.objects.get(name="💬 Social Media")
+    assert folder.rules is not None
     assert folder.rules["viewer"] == "sociallist"
     snapshot = Snapshot.objects.create(
         crawl=crawl,
@@ -198,6 +201,7 @@ def test_social_media_folder(admin_client, crawl):
     page = admin_client.get(reverse("admin:core_snapshot_changelist"), {"folder": folder.pk}, HTTP_HOST=ADMIN_TEST_HOST)
     assert page.status_code == 200
     installed = "sociallist" in get_snapshot_list_views()
+    assert folder.rules is not None
     assert ("query" in folder.rules) == (not installed)
     assert page.context["cl"].snapshot_view == ("sociallist" if installed else "list")
     assert page.context["cl"].query == ""
@@ -213,7 +217,8 @@ def test_defaults_upgrade_populated_collection(initialized_archive):
     from archivebox.personas.models import Persona
     from archivebox.tests.test_orm_helpers import use_archivebox_db
 
-    with use_archivebox_db(initialized_archive):
+    # The write guard only permits the migration owner to write historical schemas.
+    with use_archivebox_db(initialized_archive), migration_lock():
         # Exercise the actual upgrade path with data present before the first
         # fixture migration, including a folder that owns an existing snapshot.
         expected_rules = set(Rule.objects.values_list("name", flat=True))
@@ -239,10 +244,10 @@ def test_defaults_upgrade_populated_collection(initialized_archive):
         assert not saved.children.exists()
         assert Folder.objects.filter(parent__name="Sizes (smart)").count() == 5
         assert Folder.objects.filter(parent__name="Years").count() == 5
-        assert Folder.objects.get(name="⭐️ Favorites").rules["value"] == "⭐"
+        assert require(Folder.objects.get(name="⭐️ Favorites").rules)["value"] == "⭐"
         assert set(Rule.objects.filter(enabled=True).values_list("name", flat=True)) == expected_rules
         assert Tag.objects.get(name="depth=1")
-        assert Persona.objects.get(name="Anonymous").config["URL_DENYLIST"].startswith("preset:login\n")
+        assert require(Persona.objects.get(name="Anonymous").config)["URL_DENYLIST"].startswith("preset:login\n")
 
 
 @pytest.mark.django_db(transaction=True)
@@ -252,7 +257,8 @@ def test_upgrade_after_original_smart_folder_migration(initialized_archive):
 
     from archivebox.tests.test_orm_helpers import use_archivebox_db
 
-    with use_archivebox_db(initialized_archive):
+    # The write guard only permits the migration owner to write historical schemas.
+    with use_archivebox_db(initialized_archive), migration_lock():
         # Compare the same historical fields on both sides of the upgrade.
         state = MigrationExecutor(connection).migrate([("core", "0069_default_smart_folders")])
         Folder = state.apps.get_model("core", "Folder")

@@ -6,16 +6,19 @@ This module extends django-auth-ldap to support the LDAP_CREATE_SUPERUSER flag.
 
 __package__ = "archivebox.ldap"
 
-import importlib
+from django.utils.module_loading import import_string
 
+# The LDAP extra is optional. Keep this module importable without the
+# backend, in which case authenticate_ldap_user always declines the login.
 try:
-    BaseLDAPBackend = importlib.import_module("django_auth_ldap.backend").LDAPBackend
+    BaseLDAPBackend = import_string("django_auth_ldap.backend.LDAPBackend")
 except ImportError:
 
     class BaseLDAPBackend:
-        """Dummy LDAP backend when django-auth-ldap is not installed."""
+        """Decline LDAP authentication when the optional backend is unavailable."""
 
-        pass
+        def authenticate_ldap_user(self, ldap_user, password):
+            return None
 
 
 class ArchiveBoxLDAPBackend(BaseLDAPBackend):
@@ -34,11 +37,7 @@ class ArchiveBoxLDAPBackend(BaseLDAPBackend):
         """
         from archivebox.config.common import get_config
 
-        base_authenticate = getattr(super(), "authenticate_ldap_user", None)
-        if base_authenticate is None:
-            return None
-
-        user = base_authenticate(ldap_user, password)
+        user = super().authenticate_ldap_user(ldap_user, password)
 
         if user and get_config().LDAP_CREATE_SUPERUSER:
             # Grant superuser privileges to all LDAP-authenticated users

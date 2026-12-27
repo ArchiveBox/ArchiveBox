@@ -4,6 +4,7 @@ import asyncio
 import socket
 
 import pytest
+from asgiref.typing import HTTPScope
 from django.http import StreamingHttpResponse
 from django.test import override_settings
 from django.urls import path
@@ -47,9 +48,24 @@ def test_asgi_closes_owned_stream_before_body(initialized_archive, ending):
             events.append("headers")
             raise OSError("fixture client closed before headers")
 
+        scope: HTTPScope = {
+            "type": "http",
+            "asgi": {"version": "3.0", "spec_version": "2.4"},
+            "http_version": "1.1",
+            "method": "GET",
+            "scheme": "http",
+            "path": "/upstream/",
+            "raw_path": b"/upstream/",
+            "root_path": "",
+            "query_string": b"",
+            "headers": [],
+            "server": None,
+            "client": None,
+            "extensions": None,
+        }
         with override_settings(ROOT_URLCONF=(path("upstream/", view),), MIDDLEWARE=[]):
             handler = ArchiveBoxASGIHandler()(
-                {"type": "http", "path": "/upstream/", "method": "GET", "headers": []},
+                scope,
                 messages.get,
                 broken_send,
             )

@@ -8,7 +8,7 @@ import pytest
 from django.test import RequestFactory
 
 from archivebox.misc.serve_static import serve_static_with_byterange_support
-from archivebox.tests.conftest import captured_page, localhost_session
+from archivebox.tests.conftest import captured_page, localhost_session, set_machine_config
 
 
 @pytest.mark.django_db
@@ -150,16 +150,9 @@ def test_replay_rechecks_replaced_filesystem_components(snapshot, live_server, t
     import requests
 
     from archivebox.core.routes_util import build_snapshot_url
-    from archivebox.machine.models import Machine
 
     port = urlsplit(live_server.url).port
-    machine = Machine.current()
-    machine.config = {
-        **machine.config,
-        "BASE_URL": f"http://archivebox.localhost:{port}",
-        "SERVER_SECURITY_MODE": "safe-subdomains-fullreplay",
-    }
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}", SERVER_SECURITY_MODE="safe-subdomains-fullreplay")
     snapshot.permissions = "public"
     snapshot.save(update_fields=["permissions"])
     output = snapshot.output_dir / "archivewebpage/archivewebpage.wacz"
@@ -216,11 +209,8 @@ def test_original_resource_alias_preserves_snapshot_containment(snapshot, tmp_pa
     from django.test import Client
 
     from archivebox.core.routes_util import build_snapshot_url
-    from archivebox.machine.models import Machine
 
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": "http://archivebox.localhost:5797", "SERVER_SECURITY_MODE": mode}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL="http://archivebox.localhost:5797", SERVER_SECURITY_MODE=mode)
     snapshot.url = "https://example.com/article"
     snapshot.permissions = "public"
     snapshot.save(update_fields=["url", "permissions"])
@@ -259,16 +249,9 @@ def test_dynamic_resource_alias_renders_in_full_replay(snapshot, live_server, br
     from playwright.sync_api import sync_playwright
 
     from archivebox.core.models import ArchiveResult
-    from archivebox.machine.models import Machine
 
     port = urlsplit(live_server.url).port
-    machine = Machine.current()
-    machine.config = {
-        **machine.config,
-        "BASE_URL": f"http://archivebox.localhost:{port}",
-        "SERVER_SECURITY_MODE": "safe-subdomains-fullreplay",
-    }
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}", SERVER_SECURITY_MODE="safe-subdomains-fullreplay")
     snapshot.url = "https://example.com/article"
     snapshot.permissions = "public"
     snapshot.save(update_fields=["url", "permissions"])
@@ -351,11 +334,8 @@ def test_public_replay_rejects_escaping_symlinks(snapshot, tmp_path, mode, query
     from django.test import Client
 
     from archivebox.core.routes_util import build_snapshot_url
-    from archivebox.machine.models import Machine
 
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": "http://archivebox.localhost:5797", "SERVER_SECURITY_MODE": mode}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL="http://archivebox.localhost:5797", SERVER_SECURITY_MODE=mode)
     snapshot.config = {**snapshot.config, "PERMISSIONS": "public"}
     snapshot.save(update_fields=["config"])
     secret = tmp_path / "secret.txt"
@@ -630,11 +610,8 @@ def test_favicon_cache_policy_survives_replay_and_middleware(snapshot, admin_use
     from django.test import Client
 
     from archivebox.core.routes_util import build_snapshot_url, get_admin_host
-    from archivebox.machine.models import Machine
 
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": "http://archivebox.localhost:5797", "SERVER_SECURITY_MODE": mode}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL="http://archivebox.localhost:5797", SERVER_SECURITY_MODE=mode)
     snapshot.config = {**snapshot.config, "PERMISSIONS": permissions}
     snapshot.save(update_fields=["config"])
     output = snapshot.output_dir / "favicon" / "favicon.ico"
@@ -1513,11 +1490,8 @@ def test_directory_zip_head_keeps_headers_without_generating_zip(tmp_path, use_a
 def test_document_mode_keeps_replay_policy(snapshot, client, mode):
     from urllib.parse import urlsplit
     from archivebox.core.routes_util import build_snapshot_url
-    from archivebox.machine.models import Machine
 
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": "http://archivebox.localhost:5797", "SERVER_SECURITY_MODE": mode}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL="http://archivebox.localhost:5797", SERVER_SECURITY_MODE=mode)
     snapshot.permissions = "public"
     snapshot.save(update_fields=["permissions"])
     folder = snapshot.output_dir / "staticfile"

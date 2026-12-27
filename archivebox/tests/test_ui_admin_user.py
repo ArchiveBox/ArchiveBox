@@ -6,7 +6,7 @@ from urllib.parse import parse_qs, urlsplit
 from archivebox.tests.export_helpers import export_action_urls
 from django.urls import reverse
 
-from archivebox.tests.conftest import ADMIN_TEST_HOST
+from archivebox.tests.conftest import ADMIN_TEST_HOST, set_machine_config
 
 pytestmark = pytest.mark.django_db
 
@@ -51,13 +51,9 @@ class TestUserAdmin:
 def test_staff_model_permissions(admin_user, live_server, browser_runtime):
     from playwright.sync_api import expect, sync_playwright
 
-    from archivebox.machine.models import Machine
-
     port = urlsplit(live_server.url).port
     origin = f"http://admin.archivebox.localhost:{port}"
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}")
     staff = user_manager().create_user(username="researcher", is_staff=True)
     url = origin + reverse("admin:auth_user_change", args=[staff.pk])
     with sync_playwright() as playwright:

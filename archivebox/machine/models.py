@@ -371,8 +371,7 @@ class Machine(ModelWithHealthStats):
         config_patch = _sanitize_machine_config(record.get("config"))
         if config_patch:
             machine = Machine.current()
-            machine.config = _sanitize_machine_config(machine.config)
-            machine.config.update(config_patch)
+            machine.config = {**_sanitize_machine_config(machine.config), **config_patch}
             machine.save(update_fields=["config"])
             return machine
         return None

@@ -1,5 +1,6 @@
 """Git cards summarize real manifests without embedding their file browser."""
 
+from archivebox.tests.conftest import set_machine_config
 from archivebox.tests import streaming_content
 import html
 import subprocess
@@ -13,15 +14,12 @@ from django.utils.html import escapejs
 
 from archivebox.core.models import ArchiveResult
 from archivebox.core.routes_util import get_snapshot_host
-from archivebox.machine.models import Machine
 
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("prefetched", [False, True])
 def test_manifest_count_preserves_valid_paths_exclusions_and_deduplication(snapshot, prefetched):
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": "http://archivebox.localhost"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL="http://archivebox.localhost")
     snapshot.url = "https://github.com/ArchiveBox/card-fixture"
     snapshot.permissions = "public"
     snapshot.status = "sealed"

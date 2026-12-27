@@ -198,6 +198,7 @@ class TestMachineModel:
         with CaptureQueriesContext(connection) as queries:
             current = Machine.current()
         assert current is cached
+        assert current.config is not None
         assert current.config["USER_AGENT"] == "read-only-machine-test"
         assert list(queries) == []
 
@@ -216,14 +217,20 @@ class TestMachineModel:
 
         # Another process commits the edit, then rewrites ArchiveBox.conf.
         Machine.objects.filter(pk=registered.pk).update(config={**(registered.config or {}), "USER_AGENT": "edited-elsewhere"})
-        assert require(Machine.current_readonly()).config["USER_AGENT"] == "edited-elsewhere"
+        current = require(Machine.current_readonly())
+        assert current.config is not None
+        assert current.config["USER_AGENT"] == "edited-elsewhere"
         CONSTANTS.CONFIG_FILE.write_text("[GENERAL_CONFIG]\nUSER_AGENT = edited-elsewhere\n", encoding="utf-8")
-        assert require(Machine.current_readonly()).config["USER_AGENT"] == "edited-elsewhere"
+        current = require(Machine.current_readonly())
+        assert current.config is not None
+        assert current.config["USER_AGENT"] == "edited-elsewhere"
 
         edited = Machine.objects.get(pk=registered.pk)
         edited.config = {**edited.config, "USER_AGENT": "edited-here"}
         edited.save(update_fields=["config"])
-        assert require(Machine.current_readonly()).config["USER_AGENT"] == "edited-here"
+        current = require(Machine.current_readonly())
+        assert current.config is not None
+        assert current.config["USER_AGENT"] == "edited-here"
 
     def test_add_requests_see_machine_config_committed_by_another_process(self, client):
         from django.db import connection
@@ -281,7 +288,7 @@ class TestMachineModel:
         assert second.status_code == 200
         assert second.context["FOOTER_INFO"] == footer
         newer_footer = "Machine config committed after the request resolved"
-        Machine.objects.filter(pk=machine.pk).update(config={**machine.config, "FOOTER_INFO": newer_footer})
+        Machine.objects.filter(pk=machine.pk).update(config={**(machine.config or {}), "FOOTER_INFO": newer_footer})
         # Template/context consumers still reuse this request's resolved config.
         with CaptureQueriesContext(connection) as queries:
             assert get_request_config(second.wsgi_request).FOOTER_INFO == footer
@@ -362,6 +369,7 @@ class TestMachineModel:
         result = Machine.from_json(record)
 
         assert result is not None
+        assert result.config is not None
         assert result.config.get("WGET_BINARY") == str(wget_path)
 
     def test_machine_from_jsonl_drops_invalid_binary_paths_keeps_mirror(self, hermetic_lib_dir):
@@ -387,6 +395,7 @@ class TestMachineModel:
         result = Machine.from_json(record)
 
         assert result is not None
+        assert result.config is not None
         assert result.config.get("WGET_BINARY") == str(wget_path)
         assert result.config.get("CHROMIUM_VERSION") == "123.4.5"
         assert "YTDLP_BINARY" not in result.config
@@ -429,6 +438,7 @@ class TestMachineModel:
         refreshed = Machine.current()
 
         # Valid binary paths inside ABXPKG_LIB_DIR survive.
+        assert refreshed.config is not None
         assert refreshed.config.get("CHROME_BINARY") == str(chrome_path)
         assert refreshed.config.get("NODE_BINARY") == str(node_path)
         # Non-binary mirror keys survive — they belong to ArchiveBox.conf.
@@ -438,6 +448,7 @@ class TestMachineModel:
         assert refreshed.config.get("CHROMIUM_VERSION") == "123.4.5"
         # Existing external paths remain valid overrides; missing paths are stale.
         assert refreshed.config["YTDLP_BINARY"] == str(external_path)
+        assert refreshed.config is not None
         assert "WGET_BINARY" not in refreshed.config
 
     def test_get_config_auto_applies_current_machine_config(self, hermetic_lib_dir):
@@ -703,7 +714,7 @@ class TestProcessModel:
         process.save()
         prior, _ = process.prepare_hook_start(plugin_name="python", hook_path=script)
         assert prior == process.pk
-        process.started_at += timedelta(seconds=1)
+        process.started_at = require(process.started_at) + timedelta(seconds=1)
         prior, _ = process.prepare_hook_start(plugin_name="python", hook_path=script)
         assert prior is None
 

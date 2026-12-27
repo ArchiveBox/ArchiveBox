@@ -17,14 +17,13 @@ from playwright.sync_api import expect, sync_playwright
 )
 def test_expanded_header_and_preview_share_outer_scroll(snapshot, live_server, browser_runtime, same_origin, viewport):
     from archivebox.core.models import ArchiveResult
-    from archivebox.machine.models import Machine
+    from archivebox.tests.conftest import set_machine_config
 
     port = urlsplit(live_server.url).port
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
+    config = {"BASE_URL": f"http://archivebox.localhost:{port}"}
     if same_origin:
-        machine.config["SERVER_SECURITY_MODE"] = "unsafe-onedomain-noadmin"
-    machine.save(update_fields=["config"])
+        config["SERVER_SECURITY_MODE"] = "unsafe-onedomain-noadmin"
+    set_machine_config(**config)
     snapshot.permissions = "public"
     snapshot.save(update_fields=["permissions"])
     output = snapshot.output_dir / "singlefile" / "singlefile.html"

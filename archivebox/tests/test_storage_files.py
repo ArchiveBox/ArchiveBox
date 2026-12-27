@@ -1777,6 +1777,7 @@ def test_remote_directory_zip_aborts_response_without_completing_partial_archive
 
     from django.core.files.storage import FileSystemStorage
 
+    from asgiref.typing import HTTPRequestEvent, HTTPScope
     from django.core.handlers.asgi import ASGIHandler
     from archivebox.core.routes_util import get_snapshot_host
     from archivebox.misc.serve_static import _StreamingQueueWriter
@@ -1834,7 +1835,7 @@ def test_remote_directory_zip_aborts_response_without_completing_partial_archive
     async def run():
         received = False
 
-        async def receive():
+        async def receive() -> HTTPRequestEvent:
             nonlocal received
             if not received:
                 received = True
@@ -1846,13 +1847,18 @@ def test_remote_directory_zip_aborts_response_without_completing_partial_archive
             if message["type"] == "http.response.body" and message.get("body"):
                 first_body_sent.set()
 
-        scope = {
+        scope: HTTPScope = {
             "type": "http",
             "asgi": {"version": "3.0", "spec_version": "2.4"},
             "http_version": "1.1",
             "method": "GET",
             "scheme": "http",
             "path": "/output/",
+            "raw_path": b"/output/",
+            "root_path": "",
+            "server": None,
+            "client": None,
+            "extensions": None,
             "query_string": b"files=1&download=zip",
             "headers": [(b"host", host.encode())],
         }

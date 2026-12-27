@@ -1,5 +1,6 @@
 """Public snapshot rows request replay media only as it enters the viewport."""
 
+from archivebox.tests.conftest import set_machine_config
 from playwright.sync_api import ViewportSize
 import shutil
 from pathlib import Path
@@ -13,14 +14,11 @@ def test_public_index_loads_media_on_scroll_and_streamed_search(crawl, live_serv
     from playwright.sync_api import expect, sync_playwright
 
     from archivebox.core.models import ArchiveResult, Snapshot
-    from archivebox.machine.models import Machine
 
     port = urlsplit(live_server.url).port
     base_url = f"http://archivebox.localhost:{port}"
     origin = f"http://web.archivebox.localhost:{port}"
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": base_url, "PUBLIC_INDEX": True}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=base_url, PUBLIC_INDEX=True)
     assets = Path(__file__).parents[2] / "publicsite/assets"
     for index in range(51):
         saved = Snapshot.objects.create(

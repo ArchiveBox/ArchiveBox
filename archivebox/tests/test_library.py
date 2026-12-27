@@ -4,7 +4,7 @@ from archivebox.tests import response_body
 from datetime import timedelta
 import pytest
 
-from archivebox.tests.conftest import ADMIN_TEST_HOST
+from archivebox.tests.conftest import ADMIN_TEST_HOST, set_machine_config
 
 pytestmark = pytest.mark.django_db
 
@@ -580,13 +580,10 @@ def test_public_folder_browser_keeps_navigation_readonly(live_server, admin_user
     from playwright.sync_api import sync_playwright, expect
     from archivebox.core.models import Folder, Snapshot
     from archivebox.crawls.models import Crawl
-    from archivebox.machine.models import Machine
     from urllib.parse import urlsplit
 
     port = urlsplit(live_server.url).port
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}", "PUBLIC_INDEX": True}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}", PUBLIC_INDEX=True)
     folder = Folder.objects.create(name="Published research")
     other = Folder.objects.create(name="Other reading")
     crawl = Crawl.objects.create(urls="https://example.com", created_by=admin_user)
@@ -629,12 +626,9 @@ def test_browser_drag_single_and_checked_snapshots(live_server, admin_user, brow
     from playwright.sync_api import sync_playwright, expect
     from archivebox.core.models import Folder, Snapshot
     from archivebox.crawls.models import Crawl
-    from archivebox.machine.models import Machine
     from urllib.parse import urlsplit
 
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{urlsplit(live_server.url).port}"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{urlsplit(live_server.url).port}")
     parent = Folder.objects.create(name="Research")
     child = Folder.objects.create(name="Papers", parent=parent)
     crawl = Crawl.objects.create(urls="https://example.com", created_by=admin_user)
@@ -801,12 +795,9 @@ def test_browser_folder_reordering_and_nesting(live_server, admin_user, browser_
 
     from playwright.sync_api import sync_playwright, expect
     from archivebox.core.models import Folder
-    from archivebox.machine.models import Machine
     from urllib.parse import urlsplit
 
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{urlsplit(live_server.url).port}"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{urlsplit(live_server.url).port}")
     # Exercise precise adjacent drag positions with only Inbox preceding the test rows.
     Folder.objects.exclude(name="📥 Inbox").delete()
     first = Folder.objects.create(name="First", position=1)
@@ -944,11 +935,8 @@ def test_browser_snapshot_drop_on_smart_folder_clears_assignment(live_server, ad
     from urllib.parse import urlsplit
     from archivebox.core.models import Folder, Snapshot
     from archivebox.crawls.models import Crawl
-    from archivebox.machine.models import Machine
 
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{urlsplit(live_server.url).port}"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{urlsplit(live_server.url).port}")
     source = Folder.objects.create(name="Saved")
     target = Folder.objects.create(name="News", rules={"field": "title", "lookup": "icontains", "value": "news"})
     unassigned, _ = Folder.objects.get_or_create(
@@ -1006,11 +994,8 @@ def test_browser_drag_checked_preview_after_streamed_search(live_server, admin_u
     from playwright.sync_api import sync_playwright, expect
     from archivebox.core.models import ArchiveResult, Folder, Snapshot
     from archivebox.crawls.models import Crawl
-    from archivebox.machine.models import Machine
 
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{urlsplit(live_server.url).port}"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{urlsplit(live_server.url).port}")
     destination = Folder.objects.create(name="Drag destination")
     crawl = Crawl.objects.create(urls="https://example.com", created_by=admin_user)
     snapshots = [

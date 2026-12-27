@@ -1,6 +1,6 @@
 """Regression coverage for the 0.9 OSINT deployment and notification workflow."""
 
-from archivebox.tests import user_manager
+from archivebox.tests import require, user_manager
 import json
 import re
 import subprocess
@@ -176,7 +176,7 @@ def test_privacy_legacy_alias_in_machine_and_persona_config(initialized_archive)
         machine.config = {"SAVE_ARCHIVE_DOT_ORG": False}
         machine.save(update_fields=["config"])
         assert get_config(machine=machine)["ARCHIVEDOTORG_ENABLED"] is False
-        machine.config["ARCHIVEDOTORG_ENABLED"] = True
+        require(machine.config)["ARCHIVEDOTORG_ENABLED"] = True
         machine.save(update_fields=["config"])
         assert get_config(machine=machine)["ARCHIVEDOTORG_ENABLED"] is True
         persona = Persona.objects.create(
@@ -185,6 +185,7 @@ def test_privacy_legacy_alias_in_machine_and_persona_config(initialized_archive)
             config={"PERMISSIONS": "private", "SAVE_ARCHIVE_DOT_ORG": False},
         )
         assert get_config(persona=persona, include_machine=False)["ARCHIVEDOTORG_ENABLED"] is False
+        assert persona.config is not None
         persona.config["ARCHIVEDOTORG_ENABLED"] = True
         persona.save(update_fields=["config"])
         assert get_config(persona=persona, include_machine=False)["ARCHIVEDOTORG_ENABLED"] is True

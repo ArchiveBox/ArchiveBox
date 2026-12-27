@@ -4,7 +4,7 @@ from django.urls import reverse
 from django.test import Client
 
 from archivebox.core.models import Folder
-from archivebox.tests.conftest import ADMIN_TEST_HOST
+from archivebox.tests.conftest import ADMIN_TEST_HOST, set_machine_config
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -59,11 +59,7 @@ def test_folder_picker_moves_snapshot_at_mobile_width(live_server, browser_runti
 
     from playwright.sync_api import expect, sync_playwright
 
-    from archivebox.machine.models import Machine
-
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{urlsplit(live_server.url).port}"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{urlsplit(live_server.url).port}")
     parent = Folder.objects.create(name="👩🏽‍💻 Research")
     destination = Folder.objects.create(name="📚 Reading", parent=parent)
     smart = Folder.objects.create(name="Reading smart", rules={"field": "url", "lookup": "icontains", "value": "example"})
@@ -105,12 +101,9 @@ def test_folder_picker_on_admin_forms_and_add(live_server, browser_runtime, admi
 
     from playwright.sync_api import expect, sync_playwright
 
-    from archivebox.machine.models import Machine
     from archivebox.personas.models import Persona
 
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{urlsplit(live_server.url).port}"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{urlsplit(live_server.url).port}")
     root = Folder.objects.create(name="Nested")
     regular = Folder.objects.create(name="Shared shelf", parent=root)
     Folder.objects.create(name="Shared shelf", parent=Folder.objects.create(name="Research"))
@@ -261,9 +254,7 @@ def test_folder_picker_large_hierarchy_in_browser(live_server, browser_runtime, 
     assert len(public_paths) == 20
     assert all(path.endswith(" / Leaf 01") for path in public_paths)
     record_property("public_folder_suggestions_ms", round(1000 * (perf_counter() - started)))
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{urlsplit(live_server.url).port}"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{urlsplit(live_server.url).port}")
     admin = live_server.url.replace("localhost", "admin.archivebox.localhost")
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])

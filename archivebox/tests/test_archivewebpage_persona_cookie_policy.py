@@ -27,6 +27,7 @@ def test_persona_cookie_policy_admin_to_hook_environment(admin_client, admin_use
     assert get_config()[key] is True
     # Exercise both explicit persona values against the opposite global value.
     machine = Machine.current()
+    assert machine.config is not None
     machine.config[key] = not strip_cookies
     machine.save(update_fields=["config"])
     assert get_config()[key] is not strip_cookies
@@ -51,6 +52,7 @@ def test_persona_cookie_policy_admin_to_hook_environment(admin_client, admin_use
     )
     assert response.status_code == 302
     persona = Persona.objects.get(name=f"CookiePolicy{strip_cookies}")
+    assert persona.config is not None
     assert persona.config[key] is strip_cookies
     assert get_config(persona=persona)[key] is strip_cookies
     crawl = Crawl.objects.create(urls="https://example.com/cookie-policy", persona=persona, created_by=admin_user)
@@ -66,6 +68,7 @@ def test_persona_cookie_policy_admin_to_hook_environment(admin_client, admin_use
         created_by=admin_user,
         config={key: strip_cookies},
     )
+    assert persona.config is not None
     persona.config[key] = not strip_cookies
     persona.save(update_fields=["config"])
     assert get_config(persona=persona)[key] is not strip_cookies

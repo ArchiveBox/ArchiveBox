@@ -19,8 +19,9 @@ from archivebox.plugins.selection import parse_plugin_selection
 def test_add_preset_updates_plugin_settings_and_saves_once(live_server, browser_runtime, admin_user, preset):
     port = urlsplit(live_server.url).port
     machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
+    machine.config = {**(machine.config or {}), "BASE_URL": f"http://archivebox.localhost:{port}"}
     if preset == "clear-all":
+        assert machine.config is not None
         machine.config.update(ARCHIVEWEBPAGE_ENABLED=True, RESPONSES_ENABLED=False)
     machine.save(update_fields=["config"])
     origin = f"http://admin.archivebox.localhost:{port}"

@@ -466,6 +466,7 @@ def test_machine_edit_reserves_sqlite_writer_before_reading(admin_client, admin_
 
     assert response.status_code == 302
     machine.refresh_from_db()
+    assert machine.config is not None
     assert machine.config["KAGI_SEARCH_API_KEY"] == credential
     assert machine.config["USER_AGENT"] == "Machine writer test"
 

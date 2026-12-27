@@ -20,8 +20,7 @@ from django.core.handlers.wsgi import WSGIHandler
 from archivebox.core.models import ArchiveResult
 from archivebox.core.context_processors import get_static_cache_key
 from archivebox.core.routes_util import build_snapshot_url
-from archivebox.machine.models import Machine
-from archivebox.tests.conftest import resolve_abxpkg_binary_env
+from archivebox.tests.conftest import resolve_abxpkg_binary_env, set_machine_config
 
 
 @pytest.mark.django_db
@@ -118,13 +117,7 @@ def test_replay_cache_policy_uses_hash_result_without_manifest_reads(snapshot, c
 def test_repeat_replay_reuses_archived_payloads(snapshot, admin_user, live_server, browser_runtime, hash_state, monkeypatch):
     resolve_abxpkg_binary_env(browser_runtime["lib_dir"], deps_from=Path(get_plugins_dir()) / "archivewebpage/config.json")
     port = urlsplit(live_server.url).port
-    machine = Machine.current()
-    machine.config = {
-        **machine.config,
-        "BASE_URL": f"http://archivebox.localhost:{port}",
-        "SERVER_SECURITY_MODE": "safe-subdomains-fullreplay",
-    }
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}", SERVER_SECURITY_MODE="safe-subdomains-fullreplay")
     snapshot.url = "http://localhost:20000/"
     snapshot.permissions = "private"
     snapshot.status = "sealed"

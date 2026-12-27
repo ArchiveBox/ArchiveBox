@@ -21,7 +21,7 @@ from django.test import Client, RequestFactory
 from django.urls import reverse
 
 from archivebox.core.middleware import ADMIN_LOGIN_HINT_COOKIE
-from archivebox.tests.conftest import ADMIN_TEST_HOST, set_persona_cookies
+from archivebox.tests.conftest import ADMIN_TEST_HOST, set_persona_cookies, set_machine_config
 from archivebox.tests.test_archive_result_service import _run_shipped_snapshot_hook
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -139,20 +139,13 @@ def test_isolated_snapshot_delete_button_hands_off_to_admin_without_sharing_admi
 
     from archivebox.core.models import ArchiveResult
     from archivebox.core.routes_util import get_snapshot_host
-    from archivebox.machine.models import Machine
 
     _process, result = real_hash_projection
     assert result.status == ArchiveResult.StatusChoices.SUCCEEDED
     output_paths = [Path(snapshot.output_dir) / "hashes" / path for path in result.output_file_paths()]
     assert output_paths and all(path.is_file() for path in output_paths)
     port = urlsplit(live_server.url).port
-    machine = Machine.current()
-    machine.config = {
-        **machine.config,
-        "BASE_URL": f"http://archivebox.localhost:{port}",
-        "SERVER_SECURITY_MODE": "safe-subdomains-fullreplay",
-    }
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}", SERVER_SECURITY_MODE="safe-subdomains-fullreplay")
     snapshot.permissions = "public"
     snapshot.save(update_fields=["permissions"])
 
@@ -2414,6 +2407,7 @@ def configured_snapshot_admin(live_server):
     from archivebox.machine.models import Machine
 
     machine = Machine.current()
+    assert machine.config is not None
     machine.config.update(BASE_URL=live_server.url, SERVER_SECURITY_MODE="safe-onedomain-nojsreplay")
     machine.save(update_fields=["config"])
     return live_server
@@ -2792,7 +2786,6 @@ def test_compact_snapshot_grid_and_svg_permissions(live_server, browser_runtime,
     from playwright.sync_api import sync_playwright, expect
     from archivebox.core.models import Snapshot, Tag
     from archivebox.config.common import get_config
-    from archivebox.machine.models import Machine
 
     title = "A long snapshot title that remains readable without pushing the URL and tags out of alignment"
     today = Snapshot.objects.create(
@@ -2831,9 +2824,7 @@ def test_compact_snapshot_grid_and_svg_permissions(live_server, browser_runtime,
     Snapshot.objects.filter(pk=older.pk).update(created_at=old_date)
     admin_url = live_server.url
     settings.CONFIG = get_config(overrides={"BASE_URL": admin_url, "SERVER_SECURITY_MODE": "safe-onedomain-nojsreplay"})
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": admin_url, "SERVER_SECURITY_MODE": "safe-onedomain-nojsreplay"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=admin_url, SERVER_SECURITY_MODE="safe-onedomain-nojsreplay")
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
         page = browser.new_page(has_touch=True)
@@ -3392,6 +3383,7 @@ def test_change_form_sharing(configured_snapshot_admin, browser_runtime, admin_u
         record.refresh_from_db()
         assert record.permissions == "private"
     persona.refresh_from_db()
+    assert persona.config is not None
     assert persona.config["PERMISSIONS"] == "unlisted"
 
 

@@ -1,3 +1,4 @@
+from archivebox.tests.conftest import set_machine_config
 from urllib.parse import urlsplit
 
 import pytest
@@ -24,13 +25,10 @@ def test_activity_requires_admin_session(client, django_user_model, admin_user):
 @pytest.mark.django_db(transaction=True)
 def test_activity_expands_without_changing_desktop_preference(admin_user, live_server, browser_runtime):
     from archivebox.crawls.models import Crawl
-    from archivebox.machine.models import Machine
 
     port = urlsplit(live_server.url).port
     origin = f"http://admin.archivebox.localhost:{port}"
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}")
 
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
@@ -113,13 +111,10 @@ def test_activity_expands_without_changing_desktop_preference(admin_user, live_s
 def test_parallel_crawls_start_compact_and_keep_selection(admin_user, live_server, browser_runtime):
     from archivebox.core.models import Snapshot
     from archivebox.crawls.models import Crawl
-    from archivebox.machine.models import Machine
 
     port = urlsplit(live_server.url).port
     origin = f"http://admin.archivebox.localhost:{port}"
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}")
     for url in ["https://news.ycombinator.com/", "https://archive.org/", "https://www.python.org/", "https://www.djangoproject.com/"]:
         crawl = Crawl.objects.create(urls=url, created_by=admin_user, status=Crawl.StatusChoices.STARTED)
         Snapshot.objects.create(crawl=crawl, url=url)

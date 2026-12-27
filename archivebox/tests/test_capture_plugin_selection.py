@@ -36,7 +36,12 @@ def test_empty_capture_selection_inherits_configured_defaults(
     source,
 ):
     machine = Machine.current()
-    machine.config = {**machine.config, "PLUGINS": defaults, f"{enabled.upper()}_ENABLED": True, f"{disabled.upper()}_ENABLED": False}
+    machine.config = {
+        **(machine.config or {}),
+        "PLUGINS": defaults,
+        f"{enabled.upper()}_ENABLED": True,
+        f"{disabled.upper()}_ENABLED": False,
+    }
     machine.save(update_fields=["config"])
     Persona.get_or_create_default()
 

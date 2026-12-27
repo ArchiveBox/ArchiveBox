@@ -1,5 +1,6 @@
 """Real browser polling against Django under slow and disconnected transport."""
 
+from archivebox.tests.conftest import set_machine_config
 from archivebox.tests import require
 import re
 import time
@@ -22,12 +23,9 @@ def isolate_progress_samples():
 
 @pytest.mark.django_db(transaction=True)
 def test_offscreen_progress_backs_off_and_resumes(admin_user, live_server, browser_runtime):
-    from archivebox.machine.models import Machine
 
     port = urlsplit(live_server.url).port
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}")
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
         page = browser.new_page(viewport={"width": 1200, "height": 600})
@@ -131,7 +129,7 @@ def test_compact_progress_header_reveals_overflow_on_expand(admin_user, snapshot
 
     port = urlsplit(live_server.url).port
     machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
+    machine.config = {**(machine.config or {}), "BASE_URL": f"http://archivebox.localhost:{port}"}
     machine.save(update_fields=["config"])
     # Include a healthy cluster so the compact strip has optional badges
     # to overflow even on an otherwise idle server.
@@ -205,12 +203,9 @@ def test_compact_progress_header_reveals_overflow_on_expand(admin_user, snapshot
 
 @pytest.mark.django_db(transaction=True)
 def test_empty_snapshot_preserves_progress_details_preference(snapshot, live_server, browser_runtime, tmp_path):
-    from archivebox.machine.models import Machine
 
     port = urlsplit(live_server.url).port
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}")
     snapshot.status = "queued"
     snapshot.permissions = "public"
     snapshot.save(update_fields=["status", "permissions"])
@@ -255,12 +250,9 @@ def test_empty_snapshot_preserves_progress_details_preference(snapshot, live_ser
 
 @pytest.mark.django_db(transaction=True)
 def test_progress_poll_serializes_slow_requests_and_recovers_after_disconnect(admin_user, snapshot, live_server, browser_runtime, tmp_path):
-    from archivebox.machine.models import Machine
 
     port = urlsplit(live_server.url).port
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}")
     snapshot.status = "queued"
     snapshot.save(update_fields=["status"])
     origin = f"http://admin.archivebox.localhost:{port}"
@@ -360,13 +352,10 @@ def test_empty_snapshot_loads_finished_results_from_scoped_poll(
     from urllib.parse import parse_qs
     from django.db import connections
     from archivebox.core.models import Snapshot
-    from archivebox.machine.models import Machine
     from archivebox.tests.test_snapshot_output_stacks import save_output
 
     port = urlsplit(live_server.url).port
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}")
     snapshot.status = "queued"
     snapshot.permissions = "public"
     snapshot.save(update_fields=["status", "permissions"])
@@ -445,13 +434,10 @@ def test_empty_snapshot_loads_finished_results_from_scoped_poll(
 def test_sealing_snapshot_preserves_open_output_or_files(snapshot, live_server, browser_runtime, open_files):
     from concurrent.futures import ThreadPoolExecutor
     from django.db import connections
-    from archivebox.machine.models import Machine
     from archivebox.tests.test_snapshot_output_stacks import save_output
 
     port = urlsplit(live_server.url).port
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}")
     snapshot.status = "started"
     snapshot.permissions = "public"
     snapshot.save(update_fields=["status", "permissions"])

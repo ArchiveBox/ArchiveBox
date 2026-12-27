@@ -2,6 +2,7 @@
 
 import io
 import zipfile
+from archivebox.tests.conftest import set_machine_config
 from collections.abc import Iterable
 from email.message import Message
 from urllib.parse import quote, urlsplit
@@ -81,15 +82,8 @@ def test_transformed_file_disposition_encodes_filename(tmp_path, stem):
 def test_plugin_full_preview_encodes_filename(snapshot, stem):
     from archivebox.core.models import ArchiveResult
     from archivebox.core.routes_util import build_snapshot_url
-    from archivebox.machine.models import Machine
 
-    machine = Machine.current()
-    machine.config = {
-        **machine.config,
-        "BASE_URL": "http://archivebox.localhost:5797",
-        "SERVER_SECURITY_MODE": "safe-subdomains-fullreplay",
-    }
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL="http://archivebox.localhost:5797", SERVER_SECURITY_MODE="safe-subdomains-fullreplay")
     snapshot.config = {**snapshot.config, "PERMISSIONS": "public"}
     snapshot.save(update_fields=["config"])
     filename = stem + ".pdf"

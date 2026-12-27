@@ -4,6 +4,7 @@ import json
 import shutil
 import threading
 import zipfile
+from archivebox.tests.conftest import set_machine_config
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -22,13 +23,10 @@ def test_model_directory_preview_orbit_download_and_saved_sidecars(snapshot, liv
     from django.core.management import call_command
     from archivebox.core.models import ArchiveResult
     from archivebox.core.routes_util import get_snapshot_host
-    from archivebox.machine.models import Machine
     from archivebox.tests.conftest import resolve_abxpkg_binary_env
 
     port = urlsplit(live_server.url).port
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}")
     snapshot.permissions = "public"
     snapshot.save(update_fields=["permissions"])
     root = snapshot.output_dir / "staticfile" / "models"

@@ -27,7 +27,7 @@ from django.utils.text import smart_split
 from archivebox.core.admin_permissions import ScopedAdminMixin
 from archivebox.base_models.admin import BaseModelAdmin
 from archivebox.core.models import ArchiveResult, Snapshot
-from archivebox.core.permissions import PERMISSIONS_PRIVATE, get_snapshot_permissions, require_superuser, scoped_records
+from archivebox.core.permissions import PERMISSIONS_PRIVATE, get_snapshot_permissions, is_superuser, require_superuser, scoped_records
 from archivebox.core.routes_util import (
     build_snapshot_detail_url,
     build_snapshot_files_url,
@@ -568,19 +568,22 @@ class ArchiveResultAdmin(ScopedAdminMixin, BaseModelAdmin):
         fields = super().get_list_display(request)
         return (
             fields
-            if request.user.is_superuser
+            if is_superuser(request)
             else tuple(field for field in fields if field not in {"process_link", "machine_link", "cmd_str"})
         )
 
     def get_fieldsets(self, request, obj=None):
         sections = super().get_fieldsets(request, obj)
-        if request.user.is_superuser:
+        if is_superuser(request):
             return sections
-        return tuple(
-            (title, {**options, "fields": tuple(field for field in options["fields"] if field != "process_link")})
-            for title, options in sections
-            if title != "Command"
-        )
+        visible = []
+        for title, options in sections:
+            if title == "Command":
+                continue
+            fields = options.copy()
+            fields["fields"] = tuple(field for field in options["fields"] if field != "process_link")
+            visible.append((title, fields))
+        return tuple(visible)
 
     def replay_command(self, request, object_id):
         # Replaying includes the machine's recorded environment. A grant
@@ -845,7 +848,7 @@ class ArchiveResultAdmin(ScopedAdminMixin, BaseModelAdmin):
                 | Q(hook_name__icontains=bit)
                 | Q(output_str__icontains=bit)
                 | Q(output_json_text__icontains=bit)
-                | (Q(cmd_text__icontains=bit) if request.user.is_superuser else Q()),
+                | (Q(cmd_text__icontains=bit) if is_superuser(request) else Q()),
             )
 
         return queryset.filter(reduce(and_, filters)).distinct(), True

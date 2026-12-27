@@ -20,6 +20,7 @@ from django.utils.html import format_html
 from archivebox.core.models import Folder, ShareInvitation, Snapshot
 from archivebox.core.routes_util import build_admin_url, build_snapshot_detail_url, build_web_url
 from archivebox.core.permissions import (
+    is_superuser,
     PERMISSIONS_CHOICES,
     PERMISSIONS_META,
     can_manage_sharing,
@@ -46,19 +47,19 @@ class SuperuserAdminMixin(admin.ModelAdmin):
         return urls
 
     def has_module_permission(self, request):
-        return request.user.is_superuser
+        return is_superuser(request)
 
     def has_view_permission(self, request, obj=None):
-        return request.user.is_superuser
+        return is_superuser(request)
 
     def has_add_permission(self, request):
-        return request.user.is_superuser
+        return is_superuser(request)
 
     def has_change_permission(self, request, obj=None):
-        return request.user.is_superuser
+        return is_superuser(request)
 
     def has_delete_permission(self, request, obj=None):
-        return request.user.is_superuser
+        return is_superuser(request)
 
 
 class ScopedAdminMixin(admin.ModelAdmin):

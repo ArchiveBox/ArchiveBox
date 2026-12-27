@@ -79,11 +79,8 @@ def test_folder_expansion_survives_refresh_and_rename(live_server, admin_user, b
     from playwright.sync_api import expect, sync_playwright
 
     from archivebox.core.models import Folder
-    from archivebox.machine.models import Machine
 
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{urlsplit(live_server.url).port}"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{urlsplit(live_server.url).port}")
     rules = {"field": "url", "lookup": "icontains", "value": "example"} if smart else None
     root = Folder.objects.create(name="Research", rules=rules)
     branch = Folder.objects.create(name="Archives", parent=root, rules=rules)
@@ -188,11 +185,8 @@ def test_sidebar_search_replaces_lazy_pages(live_server, admin_user, browser_run
     from playwright.sync_api import expect, sync_playwright
 
     from archivebox.core.models import Folder
-    from archivebox.machine.models import Machine
 
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{urlsplit(live_server.url).port}"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{urlsplit(live_server.url).port}")
     folders = Folder.objects.bulk_create([Folder(name=f"Field notes {i:03}") for i in range(105)])
     Folder.objects.create(name="Coastal survey", parent=folders[-1])
     Folder.objects.create(name="Field notes continuation", parent=folders[0], position=1)
@@ -367,11 +361,8 @@ def test_mobile_folder_search_keeps_tree_and_reveals_nested_results(live_server,
     from playwright.sync_api import expect, sync_playwright
 
     from archivebox.core.models import Folder
-    from archivebox.machine.models import Machine
 
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{urlsplit(live_server.url).port}"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{urlsplit(live_server.url).port}")
     root = Folder.objects.create(name="OneTab")
     year = Folder.objects.create(name="2025", parent=root)
     Folder.objects.create(name="March", parent=year)

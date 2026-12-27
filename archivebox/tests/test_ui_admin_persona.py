@@ -239,6 +239,7 @@ def test_persona_admin_unset_cookie_paths_stay_unset(admin_client, admin_user):
     )
     assert response.status_code == 302
     config = Persona.objects.get(name="UnsetCookiePaths").config
+    assert config is not None
     assert "COOKIES_FILE" not in config
     assert "AUTH_STORAGE_FILE" not in config
 
@@ -279,6 +280,7 @@ def test_persona_admin_saves_typed_plugin_config(admin_client, admin_user):
 
     assert response.status_code == 302
     persona = Persona.objects.get(name="PluginConfigPersona")
+    assert persona.config is not None
     assert persona.config["WGET_TIMEOUT"] == 77
     assert "PLUGINS" not in persona.config
     reopened = admin_client.get(reverse("admin:personas_persona_change", args=[persona.pk]), HTTP_HOST=ADMIN_TEST_HOST)
@@ -302,6 +304,7 @@ def test_persona_admin_saves_typed_plugin_config(admin_client, admin_user):
     )
     assert updated.status_code == 302
     persona.refresh_from_db()
+    assert persona.config is not None
     assert persona.config["PLUGINS"] == "wget"
     assert persona.config["PERMISSIONS"] == "unlisted"
     assert persona.config["WGET_TIMEOUT"] == 77
@@ -320,6 +323,7 @@ def test_persona_config_save_heals_json_encoded_string_values(admin_user):
 
     persona.refresh_from_db()
 
+    assert persona.config is not None
     assert persona.config["EXTRA_CONTEXT"] == 'prefix "inner" suffix'
     assert persona.config["USER_AGENT"] == 'ArchiveBox "Quoted" Agent'
 
@@ -406,6 +410,7 @@ def test_persona_edit_reserves_sqlite_writer_before_reading(admin_client, admin_
 
     assert response.status_code == 302
     persona.refresh_from_db()
+    assert persona.config is not None
     assert persona.config["KAGI_SEARCH_API_KEY"] == credential
     assert persona.config["USER_AGENT"] == "Persona writer test"
 

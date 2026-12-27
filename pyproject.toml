@@ -74,7 +74,7 @@ dependencies = [
     "pydantic-settings>=2.5.2", # for: archivebox.config
     "base32-crockford>=0.3.0", # for: encoding UUIDs in base32
     ### Static Typing
-    "django-stubs>=5.0.4",   # for: vscode type hints on models and common django APIs
+    "django-stubs>=6.1.3",   # for: vscode type hints on models and common django APIs
     ### API clients
     "requests>=2.32.3",      # for: fetching title, static files, headers (TODO: replace with httpx?)
     "sonic-client>=1.0.0",

@@ -178,6 +178,7 @@ def test_extension_sync_reuses_persona_case(client, api_headers):
     assert response.json()["persona"]["id"] == str(original.pk)
     assert Persona.objects.count() == 1
     original.refresh_from_db()
+    assert original.config is not None
     assert original.config["TIMEOUT"] == 37
 
 

@@ -1,5 +1,6 @@
 """Browser checks for native domain capture filter controls."""
 
+from archivebox.tests.conftest import set_machine_config
 from archivebox.tests import require
 import re
 from urllib.parse import parse_qs, urlsplit
@@ -8,16 +9,13 @@ import pytest
 from playwright.sync_api import expect, sync_playwright
 
 from archivebox.crawls.models import Crawl
-from archivebox.machine.models import Machine
 from archivebox.core.models import Snapshot
 
 
 @pytest.mark.django_db(transaction=True)
 def test_domain_counts_match_before_and_after_pagination(live_server, browser_runtime, admin_user):
     port = urlsplit(live_server.url).port
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}")
     crawl = Crawl.objects.create(urls="https://claude.ai/", created_by=admin_user)
     Snapshot.objects.bulk_create(
         [Snapshot(crawl=crawl, url=f"https://claude.ai/{index}", timestamp=str(1921000000 + index)) for index in range(79)],
@@ -77,9 +75,7 @@ def test_domain_counts_match_before_and_after_pagination(live_server, browser_ru
 @pytest.mark.django_db(transaction=True)
 def test_domain_scope_controls_and_blank_allowlist(live_server, browser_runtime, admin_user):
     port = urlsplit(live_server.url).port
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}")
     crawl = Crawl.objects.create(urls="https://news.ycombinator.com/newest", created_by=admin_user)
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(

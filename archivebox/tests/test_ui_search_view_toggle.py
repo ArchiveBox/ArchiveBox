@@ -1,5 +1,6 @@
 """Changing snapshot layout must retain the search just submitted."""
 
+from archivebox.tests.conftest import set_machine_config
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -11,11 +12,8 @@ def test_view_toggle_preserves_search_while_response_is_in_flight(live_server, b
     from playwright.sync_api import expect, sync_playwright
 
     from archivebox.core.models import Snapshot
-    from archivebox.machine.models import Machine
 
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{urlsplit(live_server.url).port}"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{urlsplit(live_server.url).port}")
     for title, url in (("Capture Optimizer", "https://www.sqlite.org/optoverview.html"), ("Capture Python", "https://docs.python.org/")):
         Snapshot.objects.create(url=url, title=title, crawl=crawl, status="sealed", config={"PERMISSIONS": "public"})
 

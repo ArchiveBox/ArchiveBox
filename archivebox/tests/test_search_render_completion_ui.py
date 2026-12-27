@@ -1,5 +1,6 @@
 """Real search must remain busy until the table finishes rendering."""
 
+from archivebox.tests.conftest import set_machine_config
 from archivebox.tests import require
 from urllib.parse import urlsplit
 
@@ -11,14 +12,8 @@ import pytest
 def test_search_waits_for_final_table(live_server, admin_user, crawl, browser_runtime, width):
     from playwright.sync_api import expect, sync_playwright
     from archivebox.core.models import Snapshot
-    from archivebox.machine.models import Machine
 
-    machine = Machine.current()
-    machine.config = {
-        **machine.config,
-        "BASE_URL": f"http://archivebox.localhost:{urlsplit(live_server.url).port}",
-    }
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{urlsplit(live_server.url).port}")
     Snapshot.objects.create(
         url="https://www.rfc-editor.org/rfc/rfc8536.html",
         title="Zoneinfo format",

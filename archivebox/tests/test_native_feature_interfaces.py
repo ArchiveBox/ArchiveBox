@@ -1,5 +1,6 @@
 """Native folder/importer interfaces use the same persisted selection and lifecycle."""
 
+from archivebox.tests.conftest import set_machine_config
 from archivebox.tests import require
 import csv
 import io
@@ -261,13 +262,10 @@ def test_folder_and_importer_ui_downloads(live_server, admin_user, browser_runti
 
     folder = Folder.objects.create(name="UI exports", created_by=admin_user)
     origin = f"http://admin.archivebox.localhost:{urlsplit(live_server.url).port}"
-    from archivebox.machine.models import Machine
 
     base_url = origin.replace("//admin.archivebox", "//archivebox")
     settings.CONFIG = settings.CONFIG.model_copy(update={"BASE_URL": base_url})
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": base_url}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=base_url)
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
         page = browser.new_page()

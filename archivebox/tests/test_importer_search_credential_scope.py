@@ -17,7 +17,7 @@ def test_search_keys_reach_plugin_without_copying_into_crawl_config():
     # The shared default belongs on Machine. An environment override
     # would force the same value on every persona on this worker.
     machine = Machine.current()
-    machine.config = {**machine.config, key: server_key}
+    machine.config = {**(machine.config or {}), key: server_key}
     machine.save(update_fields=["config"])
     persona = Persona.objects.create(name="Separate credentials", config={key: persona_key})
 

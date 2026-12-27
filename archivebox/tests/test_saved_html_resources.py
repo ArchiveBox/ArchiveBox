@@ -16,7 +16,7 @@ from django.test import RequestFactory
 from playwright.sync_api import expect, sync_playwright
 
 from archivebox.misc.serve_static import serve_static_with_byterange_support
-from archivebox.tests.conftest import localhost_session
+from archivebox.tests.conftest import localhost_session, set_machine_config
 
 FIXTURE = Path(__file__).parent / "fixtures/crontab-resources"
 NEWLINE_METADATA = gzip.decompress((Path(__file__).parent / "fixtures/saved-html-newlines/metadata.html.gz").read_bytes())
@@ -198,15 +198,8 @@ def test_passive_thumbnail_enforces_existing_html_size_limit(tmp_path, extra_byt
 def test_large_thumbnail_reuses_its_snapshots_declared_image(snapshot, client, plugins, selected):
     from archivebox.core.models import ArchiveResult
     from archivebox.core.routes_util import build_snapshot_url
-    from archivebox.machine.models import Machine
 
-    machine = Machine.current()
-    machine.config = {
-        **machine.config,
-        "BASE_URL": "http://archivebox.localhost:5797",
-        "SERVER_SECURITY_MODE": "safe-subdomains-fullreplay",
-    }
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL="http://archivebox.localhost:5797", SERVER_SECURITY_MODE="safe-subdomains-fullreplay")
     snapshot.permissions = "public"
     snapshot.save(update_fields=["permissions"])
     output = snapshot.output_dir / "singlefile/output.html"
@@ -293,17 +286,10 @@ def test_saved_lazy_image_uses_captured_body_without_script(tmp_path, attribute,
 def test_captured_lazy_image_renders_without_javascript(snapshot, live_server, browser_runtime, card, tmp_path):
     from archivebox.core.routes_util import get_snapshot_host
     from archivebox.core.models import ArchiveResult
-    from archivebox.machine.models import Machine
     from django.utils import timezone
 
     port = urlsplit(live_server.url).port
-    machine = Machine.current()
-    machine.config = {
-        **machine.config,
-        "BASE_URL": f"http://archivebox.localhost:{port}",
-        "SERVER_SECURITY_MODE": "safe-subdomains-fullreplay",
-    }
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}", SERVER_SECURITY_MODE="safe-subdomains-fullreplay")
     snapshot.url = "https://bablosoft.com/shop/BrowserAutomationStudio"
     snapshot.permissions = "public"
     snapshot.save(update_fields=["url", "permissions"])
@@ -417,16 +403,9 @@ def test_recorded_crontab_styles_and_script_render_on_snapshot_origin(
     redirected,
 ):
     from archivebox.core.routes_util import get_snapshot_host
-    from archivebox.machine.models import Machine
 
     port = urlsplit(live_server.url).port
-    machine = Machine.current()
-    machine.config = {
-        **machine.config,
-        "BASE_URL": f"http://archivebox.localhost:{port}",
-        "SERVER_SECURITY_MODE": "safe-subdomains-fullreplay",
-    }
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}", SERVER_SECURITY_MODE="safe-subdomains-fullreplay")
     snapshot.url = "https://crontab.guru/" if card and not redirected else "https://archivebox.io/tests/"
     snapshot.permissions = "public"
     snapshot.save(update_fields=["url", "permissions"])

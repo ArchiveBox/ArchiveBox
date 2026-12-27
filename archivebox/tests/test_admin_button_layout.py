@@ -1,5 +1,6 @@
 """Shared admin controls remain usable in narrow screens and plugin settings."""
 
+from archivebox.tests.conftest import set_machine_config
 from archivebox.tests import require
 import os
 from concurrent.futures import ThreadPoolExecutor
@@ -17,7 +18,7 @@ from archivebox.machine.models import Machine
 @pytest.mark.django_db(transaction=True)
 def test_admin_controls_and_plugin_presets_on_mobile(live_server, browser_runtime, admin_user, crawl, tmp_path):
     machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{urlsplit(live_server.url).port}"}
+    machine.config = {**(machine.config or {}), "BASE_URL": f"http://archivebox.localhost:{urlsplit(live_server.url).port}"}
     machine.save(update_fields=["config"])
     Snapshot.objects.create(url="https://example.com/controls", title="Button layout capture", crawl=crawl)
     base = live_server.url.replace("localhost", "admin.archivebox.localhost")
@@ -173,9 +174,7 @@ def test_admin_controls_and_plugin_presets_on_mobile(live_server, browser_runtim
 def test_folder_action_menu_reopens_and_moves_real_selection(live_server, browser_runtime, admin_user, crawl, streamed):
     from archivebox.core.models import Folder
 
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{urlsplit(live_server.url).port}"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{urlsplit(live_server.url).port}")
     snapshot = Snapshot.objects.create(url="https://example.com/folder-menu", crawl=crawl)
     Snapshot.objects.create(url="https://example.com/also-in-search", crawl=crawl)
     parent = Folder.objects.create(name="2026")
@@ -232,9 +231,7 @@ def test_folder_action_menu_reopens_and_moves_real_selection(live_server, browse
 
 @pytest.mark.django_db(transaction=True)
 def test_add_crawl_tip_dismisses_after_three_background_clicks(live_server, browser_runtime, admin_user):
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{urlsplit(live_server.url).port}"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{urlsplit(live_server.url).port}")
     base = live_server.url.replace("localhost", "admin.archivebox.localhost")
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])

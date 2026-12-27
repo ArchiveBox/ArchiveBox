@@ -10,7 +10,7 @@ import pytest
 
 from archivebox.core.models import ArchiveResult
 from archivebox.core.routes_util import get_snapshot_host
-from archivebox.tests.conftest import localhost_session
+from archivebox.tests.conftest import localhost_session, set_machine_config
 
 
 @pytest.mark.django_db(transaction=True)
@@ -20,7 +20,6 @@ def test_wacz_preview_uses_served_mount_and_portable_replay_base(snapshot, clien
     from lxml import html
     from django.core.management import call_command
     from archivebox.core.routes_util import build_snapshot_url
-    from archivebox.machine.models import Machine
 
     from abx_plugins import get_plugins_dir
     from archivebox.tests.conftest import resolve_abxpkg_binary_env
@@ -29,9 +28,7 @@ def test_wacz_preview_uses_served_mount_and_portable_replay_base(snapshot, clien
         browser_runtime["lib_dir"],
         deps_from=Path(get_plugins_dir()) / "archivewebpage" / "config.json",
     )
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": "http://archivebox.localhost:8000", "SERVER_SECURITY_MODE": mode}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL="http://archivebox.localhost:8000", SERVER_SECURITY_MODE=mode)
     snapshot.permissions = "public"
     # Public previews need a public URL. Use the original page recorded
     # in the saved WACZ instead of publishing a loopback capture.
@@ -126,12 +123,10 @@ def test_chrome_full_preview_loads_plugin_ui_tags(snapshot, client, live_server,
     from django.urls import reverse
     from playwright.sync_api import sync_playwright
     from archivebox.core.routes_util import build_admin_url, build_snapshot_url
-    from archivebox.machine.models import Machine, Process
+    from archivebox.machine.models import Process
 
     port = urlsplit(live_server.url).port
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}", "SERVER_SECURITY_MODE": mode}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}", SERVER_SECURITY_MODE=mode)
     snapshot.permissions = "public"
     snapshot.save(update_fields=["permissions"])
     captured = Path(__file__).parent / "fixtures/tlsnotary/hacker-news/navigation.json"
@@ -194,16 +189,8 @@ def test_opendataloader_full_preview_preserves_requested_format(snapshot, live_s
 
     from playwright.sync_api import expect, sync_playwright
 
-    from archivebox.machine.models import Machine
-
     port = urlsplit(live_server.url).port
-    machine = Machine.current()
-    machine.config = {
-        **machine.config,
-        "BASE_URL": f"http://archivebox.localhost:{port}",
-        "SERVER_SECURITY_MODE": "safe-subdomains-fullreplay",
-    }
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}", SERVER_SECURITY_MODE="safe-subdomains-fullreplay")
     snapshot.permissions = "public"
     snapshot.save(update_fields=["permissions"])
     host = get_snapshot_host(str(snapshot.id)).split(":")[0]

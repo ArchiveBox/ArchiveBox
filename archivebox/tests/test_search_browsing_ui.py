@@ -1,5 +1,6 @@
 """Real completed Meta search preserves native pagination and ordering."""
 
+from archivebox.tests.conftest import set_machine_config
 from urllib.parse import urlsplit
 import pytest
 
@@ -9,11 +10,8 @@ import pytest
 def test_completed_search_browsing(live_server, admin_user, crawl, browser_runtime, mode):
     from playwright.sync_api import expect, sync_playwright
     from archivebox.core.models import Snapshot
-    from archivebox.machine.models import Machine
 
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{urlsplit(live_server.url).port}"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{urlsplit(live_server.url).port}")
     rows = Snapshot.objects.bulk_create(
         [
             Snapshot(url=f"https://www.amazon.com/item/{i}", title=f"Product {i:03}", timestamp=str(1900000000 + i), crawl=crawl)

@@ -35,6 +35,7 @@ def test_duplicate_persona_settings_preserves_config_without_browser_identity(ad
     (source.path / "cookies.txt").write_text("private cookies")
     (source.path / "auth.json").write_text('{"cookies": []}')
     (source.path / "chrome_profile" / "Preferences").write_text("private profile")
+    assert source.config is not None
     original_config = source.config.copy()
     url = reverse("admin:personas_persona_duplicate_settings", args=[source.pk])
 

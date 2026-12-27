@@ -82,9 +82,14 @@ def is_admin_user(request: HttpRequest) -> bool:
     return bool(user.is_authenticated and user.is_active and cast("User", user).is_staff)
 
 
+def is_superuser(request: HttpRequest) -> bool:
+    # Anonymous users and custom auth backends may lack the permissions mixin.
+    return bool(getattr(request.user, "is_superuser", False))
+
+
 def require_superuser(request):
     """Collection-wide settings, machine telemetry and raw storage require full access."""
-    if not is_admin_user(request) or not request.user.is_superuser:
+    if not is_admin_user(request) or not is_superuser(request):
         raise PermissionDenied
 
 

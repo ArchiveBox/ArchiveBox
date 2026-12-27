@@ -777,6 +777,7 @@ def test_storage_setup(admin_client, settings):
     assert data["secret_key"].encode() not in saved.content
     machine = Machine.current()
     machine.refresh_from_db()
+    assert machine.config is not None
     assert TOKEN in machine.config
     assert data["secret_key"] not in str(machine.config)
     assert TOKEN not in CONSTANTS.CONFIG_FILE.read_text()

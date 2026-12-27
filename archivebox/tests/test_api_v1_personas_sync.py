@@ -108,6 +108,7 @@ def test_sync_persona_settings_reach_runtime_and_explicit_clearing(client, api_h
     response = api_client_request(client, "post", "/api/v1/personas/sync", payload=payload, headers=api_headers)
     assert response.status_code == 200, response.content
     persona.refresh_from_db()
+    assert persona.config is not None
     assert {key: persona.config.get(key) for key in expected} == expected
     payload["settings"] = {
         "language": "",
@@ -162,6 +163,7 @@ def test_sync_preserves_color_scheme_and_clears_explicitly_removed_cookies(clien
     response = api_client_request(client, "post", "/api/v1/personas/sync", payload=payload, headers=api_headers)
     assert response.status_code == 200, response.content
     persona = Persona.objects.get(pk=response.json()["persona"]["id"])
+    assert persona.config is not None
     assert persona.config["BROWSER_COLOR_SCHEME"] == "dark"
     assert "test-session" in (persona.path / "cookies.txt").read_text()
     assert json.loads((persona.path / "auth.json").read_text()) == payload["auth_json"]
@@ -171,6 +173,7 @@ def test_sync_preserves_color_scheme_and_clears_explicitly_removed_cookies(clien
     response = api_client_request(client, "post", "/api/v1/personas/sync", payload=payload, headers=api_headers)
     assert response.status_code == 200, response.content
     persona.refresh_from_db()
+    assert persona.config is not None
     assert persona.config["BROWSER_COLOR_SCHEME"] == "light"
     assert response.json()["created"] is False
     assert (persona.path / "cookies.txt").read_text() == ""
@@ -230,11 +233,13 @@ def test_sync_explicit_default_color_scheme_resets_override(client, api_headers)
     response = api_client_request(client, "post", "/api/v1/personas/sync", payload=payload, headers=api_headers)
     assert response.status_code == 200, response.content
     persona.refresh_from_db()
+    assert persona.config is not None
     assert persona.config["BROWSER_COLOR_SCHEME"] == "dark"
     payload["settings"] = {"color_scheme": ""}
     response = api_client_request(client, "post", "/api/v1/personas/sync", payload=payload, headers=api_headers)
     assert response.status_code == 200, response.content
     persona.refresh_from_db()
+    assert persona.config is not None
     assert persona.config["BROWSER_COLOR_SCHEME"] == ""
 
 
@@ -356,6 +361,7 @@ def test_sync_light_and_indexeddb_updates_preserve_omitted_state_and_explicit_cl
     assert json.loads(auth_path.read_text()) == {**saved, "origins": [{**light_origin, "indexedDB": [replacement]}]}
     assert (persona.path / "cookies.txt").read_text() == cookies_txt
     persona.refresh_from_db()
+    assert persona.config is not None
     assert persona.config["CHROME_USER_AGENT"] == "PersonaBrowser/1.0"
     assert persona.config["BROWSER_COLOR_SCHEME"] == "dark"
 
@@ -403,6 +409,7 @@ def test_sync_rejects_malformed_origins_before_any_artifact_changes(client, api_
     )
     assert created.status_code == 200
     persona = Persona.objects.get(pk=created.json()["persona"]["id"])
+    assert persona.config is not None
     config = persona.config.copy()
     response = api_client_request(
         client,
@@ -441,6 +448,7 @@ def test_sync_preserves_corrupt_saved_artifact_until_explicit_clear(client, api_
     )
     assert created.status_code == 200
     persona = Persona.objects.get(pk=created.json()["persona"]["id"])
+    assert persona.config is not None
     config = persona.config.copy()
     (persona.path / "auth.json").write_text(contents)
     response = api_client_request(

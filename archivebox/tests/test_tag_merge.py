@@ -59,7 +59,7 @@ def test_merge_deduplicates_reuses_target_within_selection(admin_client, merge_r
 
 @pytest.mark.django_db
 def test_merge_requires_confirmation_and_django_tag_permissions(client, django_user_model, merge_records):
-    first, second, target, _other, _snapshots = merge_records
+    first, second, target, _other, snapshots = merge_records
     user = django_user_model.objects.create_user("fixture-merger", is_staff=True)
     user.user_permissions.add(*Permission.objects.filter(content_type__app_label="core", codename__in=["view_tag", "change_tag"]))
     client.force_login(user)
@@ -73,6 +73,11 @@ def test_merge_requires_confirmation_and_django_tag_permissions(client, django_u
     assert b"Confirm which tags" in post_merge(client, [first, second], target.name, confirmed=False).content
     assert b"do not have permission to create" in post_merge(client, [first, second], "Fixture new").content
     assert Tag.objects.filter(pk__in=[first.pk, second.pk]).count() == 2
+    # Model permission alone cannot change assignments on another user's pages.
+    assert b"outside your permissions" in post_merge(client, [first, second], target.name).content
+    assert Tag.objects.filter(pk__in=[first.pk, second.pk]).count() == 2
+    for snapshot in snapshots:
+        snapshot.editors.add(user)
     assert b"Merged into" in post_merge(client, [first, second], target.name).content
     assert SnapshotTag.objects.filter(tag=target).count() == 3
 
@@ -144,6 +149,7 @@ def test_inline_merge_cancel_and_confirm_from_real_tags_table(live_server, brows
 
     first, second, target, _other, _snapshots = merge_records
     machine = Machine.current()
+    assert machine.config is not None
     machine.config.update(BASE_URL=live_server.url, SERVER_SECURITY_MODE="safe-onedomain-nojsreplay")
     machine.save(update_fields=["config"])
     with sync_playwright() as playwright:

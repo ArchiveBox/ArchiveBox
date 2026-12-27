@@ -111,6 +111,7 @@ def test_tag_list_inline_create_and_native_actions_in_browser(live_server, admin
     from archivebox.machine.models import Machine
 
     machine = Machine.current()
+    assert machine.config is not None
     machine.config.update(BASE_URL=live_server.url, SERVER_SECURITY_MODE="safe-onedomain-nojsreplay")
     machine.save(update_fields=["config"])
     Tag.objects.create(name="fixture existing")
@@ -332,6 +333,7 @@ def test_sidebar_list_and_detail_delete_tags_without_confirmation(live_server, a
     from archivebox.machine.models import Machine
 
     machine = Machine.current()
+    assert machine.config is not None
     machine.config.update(BASE_URL=live_server.url, SERVER_SECURITY_MODE="safe-onedomain-nojsreplay")
     machine.save(update_fields=["config"])
     sidebar_tag = Tag.objects.create(name="Sidebar tag")

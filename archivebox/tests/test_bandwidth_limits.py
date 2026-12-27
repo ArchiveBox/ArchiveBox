@@ -1,6 +1,7 @@
 import asyncio
 import time
 
+from archivebox.tests import require
 import pytest
 
 MINUTE = "min:iface__ip_public"
@@ -129,13 +130,13 @@ def test_domain_rate_limits_editor(admin_client):
         "day:iface__ip_public": ["6000", "0"],
     }
     assert admin_client.post(url, data, HTTP_HOST=ADMIN_TEST_HOST).status_code == 302
-    assert Machine.current().config["DOMAIN_RATE_LIMITS"] == {
+    assert require(Machine.current().config)["DOMAIN_RATE_LIMITS"] == {
         "*": {MINUTE: 2000, "min:global": 3000, "day:iface__ip_public": 6000, DAY: 12000},
         "sqlite.org": {MINUTE: 120, DAY: 5000, "day:iface__ip_public": 0},
     }
     data[MINUTE][1] = "-1"
     assert admin_client.post(url, data, HTTP_HOST=ADMIN_TEST_HOST).status_code == 400
-    assert Machine.current().config["DOMAIN_RATE_LIMITS"]["sqlite.org"][MINUTE] == 120
+    assert require(Machine.current().config)["DOMAIN_RATE_LIMITS"]["sqlite.org"][MINUTE] == 120
 
 
 @pytest.mark.django_db(transaction=True)

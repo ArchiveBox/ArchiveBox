@@ -9,7 +9,7 @@ from django.urls import reverse
 from archivebox.core.models import Folder
 from archivebox.importers.models import ImporterRun, ImporterSource
 from archivebox.misc.jsonl import write_record_table
-from archivebox.tests.conftest import ADMIN_TEST_HOST, browser_loopback_get
+from archivebox.tests.conftest import ADMIN_TEST_HOST, browser_loopback_get, set_machine_config
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -53,7 +53,6 @@ def test_api_model_export_empty_json_remains_downloadable(client, api_headers):
 
 def test_admin_model_export_links_work_without_javascript(live_server, admin_user, browser_runtime, settings):
     from playwright.sync_api import sync_playwright
-    from archivebox.machine.models import Machine
 
     folder = Folder.objects.create(name="Export selection", created_by=admin_user)
     source = ImporterSource.objects.create(name="Export feed", plugin="feeds", feed="rss", created_by=admin_user, folder=folder)
@@ -61,9 +60,7 @@ def test_admin_model_export_links_work_without_javascript(live_server, admin_use
     origin = live_server.url.replace("localhost", "admin.archivebox.localhost")
     base_url = live_server.url.replace("localhost", "archivebox.localhost")
     settings.CONFIG = settings.CONFIG.model_copy(update={"BASE_URL": base_url})
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": base_url}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=base_url)
     pages = (
         (
             reverse("admin:core_folder_changelist") + "?q=selection",

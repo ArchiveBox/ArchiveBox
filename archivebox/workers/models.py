@@ -3,8 +3,8 @@ __package__ = "archivebox.workers"
 import inspect
 import logging
 
-from collections.abc import Iterable
-from datetime import UTC, datetime, timedelta
+from collections.abc import Callable, Iterable
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, cast
 
@@ -12,6 +12,7 @@ from django.db import models
 from django.utils import timezone
 
 if TYPE_CHECKING:
+    from django.utils.functional import Promise
     from django_stubs_ext.db.models import TypedModelMeta
 else:
     # Match django-stubs' runtime base without importing its typing support.
@@ -25,15 +26,6 @@ class DefaultStatusChoices(models.TextChoices):
     SEALED = "sealed", "Sealed"
 
 
-default_status_field: models.CharField = models.CharField(
-    choices=DefaultStatusChoices.choices,
-    max_length=15,
-    default=DefaultStatusChoices.QUEUED,
-    null=False,
-    blank=False,
-    db_index=True,
-)
-default_retry_at_field: models.DateTimeField = models.DateTimeField(default=timezone.now, null=True, blank=True, db_index=True)
 RETRY_AT_MAX = datetime(9999, 1, 1, tzinfo=UTC)
 ACTIVE_STATE_LEASE_SECONDS = 60
 logger = logging.getLogger(__name__)
@@ -55,8 +47,26 @@ class ModelWithQueue(models.Model):
     FINAL_STATES: ClassVar[tuple[str, ...]] = (DefaultStatusChoices.SEALED,)
     warn_on_save_outside_runner: ClassVar[bool] = True
 
-    status: models.CharField = models.CharField(**default_status_field.deconstruct()[3])
-    retry_at: models.DateTimeField = models.DateTimeField(**default_retry_at_field.deconstruct()[3])
+    # Construct each field directly so its nullability survives on subclasses.
+    @staticmethod
+    def StatusField(
+        *,
+        choices: "type[models.TextChoices] | Iterable[tuple[str, str | Promise]]" = DefaultStatusChoices.choices,
+        default: str = DefaultStatusChoices.QUEUED,
+        max_length: int = 15,
+    ) -> models.CharField:
+        return models.CharField(choices=choices, max_length=max_length, default=default, null=False, blank=False, db_index=True)
+
+    @staticmethod
+    def RetryAtField(
+        *,
+        default: Callable[[], datetime] = timezone.now,
+        help_text: str = "",
+    ) -> "models.DateTimeField[str | date | None, datetime | None]":
+        return models.DateTimeField(default=default, null=True, blank=True, db_index=True, help_text=help_text)
+
+    status = StatusField()
+    retry_at = RetryAtField()
 
     class Meta(TypedModelMeta):
         app_label = "workers"
@@ -229,11 +239,3 @@ class ModelWithQueue(models.Model):
             return choices
 
         return wrapper
-
-    @classmethod
-    def StatusField(cls, **kwargs: Any) -> models.CharField:
-        return models.CharField(**{**default_status_field.deconstruct()[3], **kwargs})
-
-    @classmethod
-    def RetryAtField(cls, **kwargs: Any) -> models.DateTimeField:
-        return models.DateTimeField(**{**default_retry_at_field.deconstruct()[3], **kwargs})

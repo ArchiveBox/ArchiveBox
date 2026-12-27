@@ -12,21 +12,14 @@ from playwright.sync_api import sync_playwright
 
 from archivebox.core.models import ArchiveResult
 from archivebox.core.routes_util import build_snapshot_url, get_admin_host
-from archivebox.machine.models import Machine
-from archivebox.tests.conftest import resolve_abxpkg_binary_env
+from archivebox.tests.conftest import resolve_abxpkg_binary_env, set_machine_config
 
 
 @pytest.mark.django_db(transaction=True)
 def test_replay_ranges_share_reads_preserve_bytes_and_recover(snapshot, admin_client, live_server, browser_runtime):
     resolve_abxpkg_binary_env(browser_runtime["lib_dir"], deps_from=Path(get_plugins_dir()) / "archivewebpage/config.json")
     port = urlsplit(live_server.url).port
-    machine = Machine.current()
-    machine.config = {
-        **machine.config,
-        "BASE_URL": f"http://archivebox.localhost:{port}",
-        "SERVER_SECURITY_MODE": "safe-subdomains-fullreplay",
-    }
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}", SERVER_SECURITY_MODE="safe-subdomains-fullreplay")
     snapshot.url = "http://localhost:20000/"
     snapshot.permissions = "public"
     snapshot.status = "sealed"

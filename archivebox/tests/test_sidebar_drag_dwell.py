@@ -1,3 +1,4 @@
+from archivebox.tests.conftest import set_machine_config
 from archivebox.tests import require
 import re
 from urllib.parse import urlsplit
@@ -6,14 +7,11 @@ import pytest
 from playwright.sync_api import expect, sync_playwright
 
 from archivebox.core.models import Folder
-from archivebox.machine.models import Machine
 
 
 @pytest.mark.django_db(transaction=True)
 def test_snapshot_drag_dwell_reopens_hidden_folder_sidebar(live_server, admin_user, snapshot, browser_runtime):
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{urlsplit(live_server.url).port}"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{urlsplit(live_server.url).port}")
     parent = Folder.objects.create(name="Research")
     child = Folder.objects.create(name="Papers", parent=parent)
     original_folder = snapshot.folder_id

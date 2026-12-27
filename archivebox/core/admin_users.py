@@ -22,7 +22,7 @@ from django.template.loader import render_to_string
 from django.urls import reverse
 
 from archivebox.core.models import Snapshot
-from archivebox.core.permissions import can_view_snapshots, scoped_records
+from archivebox.core.permissions import can_view_snapshots, is_superuser, scoped_records
 from archivebox.core.routes_util import build_snapshot_export_urls
 from archivebox.misc.db import preview_query_budget, preview_timed_out
 from archivebox.workers.archive_jobs import enqueue_archive_user_delete
@@ -136,7 +136,7 @@ class CustomUserAdmin(UserAdmin):
     def get_fieldsets(self, request, obj=None):
         fields = super().get_fieldsets(request, obj)
         # The raw related-record previews include keys and machine rules.
-        return fields if request.user.is_superuser else tuple(section for section in fields if section[0] != "Data")
+        return fields if is_superuser(request) else tuple(section for section in fields if section[0] != "Data")
 
     def get_queryset(self, request):
         # Only ordering by this column needs all users' counts. Keep the

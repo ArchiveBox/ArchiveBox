@@ -8,7 +8,7 @@ from django.test import Client
 from django.urls import reverse
 
 from archivebox.core.models import Tag
-from archivebox.tests.conftest import ADMIN_TEST_HOST
+from archivebox.tests.conftest import ADMIN_TEST_HOST, set_machine_config
 
 pytestmark = pytest.mark.django_db
 
@@ -70,14 +70,10 @@ def test_tag_pencil_renames_in_place_without_submitting_bulk_form(admin_user, li
 
     from playwright.sync_api import expect, sync_playwright
 
-    from archivebox.machine.models import Machine
-
     tag = Tag.objects.create(name="Release candidate", created_by=admin_user)
     Tag.objects.create(name="Published", created_by=admin_user)
     port = urlsplit(live_server.url).port
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}")
     origin = f"http://admin.archivebox.localhost:{port}"
     current = origin + reverse("admin:core_tag_changelist") + "?q=Release"
     change_path = reverse("admin:core_tag_change", args=[tag.pk])

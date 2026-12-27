@@ -13,17 +13,14 @@ from django.db import connections
 from playwright.sync_api import expect, sync_playwright
 
 from archivebox.core.models import ArchiveResult
-from archivebox.machine.models import Machine
-from archivebox.tests.conftest import captured_page
+from archivebox.tests.conftest import captured_page, set_machine_config
 
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("plugin", ["readability", "defuddle", "mercury"])
 def test_article_viewer_height_grows_and_shrinks_without_nested_scrolling(snapshot, live_server, browser_runtime, plugin):
     port = urlsplit(live_server.url).port
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}", "UI_THEME": "dark"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}", UI_THEME="dark")
     snapshot.permissions = "public"
     snapshot.save(update_fields=["permissions"])
     root = Path(snapshot.output_dir) / plugin

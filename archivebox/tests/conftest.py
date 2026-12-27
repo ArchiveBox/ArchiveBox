@@ -517,6 +517,7 @@ def configured_single_domain_admin(live_server):
     from archivebox.machine.models import Machine
 
     machine = Machine.current()
+    assert machine.config is not None
     machine.config.update(BASE_URL=live_server.url, SERVER_SECURITY_MODE="safe-onedomain-nojsreplay")
     machine.save(update_fields=["config"])
 
@@ -1557,7 +1558,7 @@ def set_machine_config(**values) -> None:
     from archivebox.machine.models import Machine
 
     machine = Machine.current()
-    machine.config = {**machine.config, **values}
+    machine.config = {**(machine.config or {}), **values}
     machine.save(update_fields=["config"])
 
 

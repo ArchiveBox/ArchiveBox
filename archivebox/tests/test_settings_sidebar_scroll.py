@@ -14,7 +14,7 @@ from archivebox.personas.models import Persona
 def test_settings_sidebar_scrollbar_and_last_tab(live_server, admin_user, browser_runtime):
     machine = Machine.current()
     port = urlsplit(live_server.url).port
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
+    machine.config = {**(machine.config or {}), "BASE_URL": f"http://archivebox.localhost:{port}"}
     machine.save(update_fields=["config"])
     persona = Persona.objects.create(name="Sidebar wheel test")
     base = f"http://admin.archivebox.localhost:{port}"

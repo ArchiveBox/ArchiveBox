@@ -1,5 +1,6 @@
 """Crawler hints cover generated replay views without disabling downloads."""
 
+from archivebox.tests.conftest import set_machine_config
 from archivebox.tests import profile_stats
 import io
 import zipfile
@@ -10,7 +11,6 @@ import requests
 
 from archivebox.core.models import ArchiveResult
 from archivebox.core.routes_util import build_snapshot_detail_url, get_snapshot_host
-from archivebox.machine.models import Machine
 
 
 ASSISTANT_AGENTS = [
@@ -30,13 +30,7 @@ ASSISTANT_AGENTS = [
 
 @pytest.mark.django_db(transaction=True)
 def test_real_replay_crawler_hints_preserve_raw_outputs_and_zip_downloads(snapshot, live_server):
-    machine = Machine.current()
-    machine.config = {
-        **machine.config,
-        "BASE_URL": "http://archivebox.localhost",
-        "SERVER_SECURITY_MODE": "safe-subdomains-fullreplay",
-    }
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL="http://archivebox.localhost", SERVER_SECURITY_MODE="safe-subdomains-fullreplay")
     snapshot.config = {**snapshot.config, "PERMISSIONS": "public"}
     snapshot.save(update_fields=["config"])
     output = snapshot.output_dir / "wget"
@@ -261,9 +255,7 @@ def test_crawler_html_is_exact_saved_bytes_without_manifest_or_rewrite_work(
     from django.db import connection
     from django.test.utils import CaptureQueriesContext
 
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": "http://archivebox.localhost", "SERVER_SECURITY_MODE": "safe-subdomains-fullreplay"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL="http://archivebox.localhost", SERVER_SECURITY_MODE="safe-subdomains-fullreplay")
     snapshot.config = {**snapshot.config, "PERMISSIONS": "public"}
     snapshot.save(update_fields=["config"])
     output = snapshot.output_dir / plugin / filename

@@ -1,20 +1,17 @@
 """Graph touch gestures through the real admin page and browser input pipeline."""
 
+from archivebox.tests.conftest import set_machine_config
 from archivebox.tests import require
 from urllib.parse import urlsplit
 
 import pytest
 from playwright.sync_api import expect, sync_playwright
 
-from archivebox.machine.models import Machine
-
 
 @pytest.mark.django_db(transaction=True)
 def test_graph_pinch_continues_with_one_finger(admin_user, snapshot, live_server, browser_runtime, tmp_path):
     port = urlsplit(live_server.url).port
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}")
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
         try:
@@ -118,9 +115,7 @@ def test_graph_viewer_switch_and_edit_rules(admin_user, crawl, live_server, brow
     from archivebox.core.models import Folder, Snapshot
 
     admin = live_server.url.replace("localhost", "admin.archivebox.localhost")
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{urlsplit(admin).port}", "SNAPSHOTS_PER_PAGE": 1}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{urlsplit(admin).port}", SNAPSHOTS_PER_PAGE=1)
     root = Snapshot.objects.create(crawl=crawl, url="https://www.djangoproject.com/", title="Django")
     python_site = Snapshot.objects.create(crawl=crawl, url="https://www.python.org/", title="Python", parent_snapshot=root)
     Snapshot.objects.create(crawl=crawl, url="https://github.com/django/django", title="Repository", parent_snapshot=root)
@@ -236,4 +231,5 @@ def test_graph_viewer_switch_and_edit_rules(admin_user, crawl, live_server, brow
         assert errors == []
         browser.close()
     folder.refresh_from_db()
+    assert folder.rules is not None
     assert folder.rules["viewer"] == "graph"

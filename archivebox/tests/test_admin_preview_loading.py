@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 from django.template import Context
-from archivebox.tests.conftest import ADMIN_TEST_HOST
+from archivebox.tests.conftest import ADMIN_TEST_HOST, set_machine_config
 from archivebox.tests.test_snapshot_output_stacks import save_output
 
 pytestmark = pytest.mark.django_db
@@ -54,12 +54,9 @@ def test_thumbnail_card_covers_the_initial_only_when_it_has_content(snapshot, ad
     from urllib.parse import urlsplit
     from playwright.sync_api import expect, sync_playwright
     from archivebox.core.models import ArchiveResult, Snapshot
-    from archivebox.machine.models import Machine
 
     port = urlsplit(live_server.url).port
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}", "PUBLIC_INDEX": True}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}", PUBLIC_INDEX=True)
     responses_snapshot = Snapshot.objects.create(
         url="https://rust-lang.org/",
         title="Captured responses",
@@ -130,12 +127,9 @@ def test_admin_previews_load_without_scrolling_and_after_panel_navigation(snapsh
     from urllib.parse import urlsplit
     from playwright.sync_api import sync_playwright, expect
     from archivebox.core.models import Folder, Snapshot
-    from archivebox.machine.models import Machine
 
     port = urlsplit(live_server.url).port
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}")
     Folder.objects.create(name="Reading")
     for index in range(50):
         row = Snapshot.objects.create(url=f"https://example.com/preview/{index}", crawl=snapshot.crawl)

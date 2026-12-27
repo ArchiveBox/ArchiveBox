@@ -9,8 +9,7 @@ import pytest
 from django.test.utils import override_script_prefix
 
 from archivebox.config import VERSION
-from archivebox.machine.models import Machine
-from archivebox.tests.conftest import install_real_binary, resolve_abxpkg_binary_env
+from archivebox.tests.conftest import install_real_binary, resolve_abxpkg_binary_env, set_machine_config
 
 
 @pytest.mark.django_db(transaction=True)
@@ -18,9 +17,7 @@ from archivebox.tests.conftest import install_real_binary, resolve_abxpkg_binary
 def test_repeated_discovery_reuses_schema_without_binary_filesystem_probes(client, hermetic_lib_dir, script_name):
     install_real_binary("node", binproviders="env,apt,brew")
     resolve_abxpkg_binary_env(hermetic_lib_dir, "node")
-    machine = Machine.current()
-    machine.config = {**machine.config, "NODE_BINARY": str(hermetic_lib_dir / "env" / "bin" / "node")}
-    machine.save(update_fields=["config"])
+    set_machine_config(NODE_BINARY=str(hermetic_lib_dir / "env" / "bin" / "node"))
     request = {"HTTP_HOST": "api.archivebox.localhost:5797", "SCRIPT_NAME": script_name}
     with override_script_prefix(script_name):
         first = client.get("/api/v1/openapi.json", **request)

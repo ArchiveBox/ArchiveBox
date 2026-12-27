@@ -880,7 +880,9 @@ class CrawlAdmin(PermissionsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
         if not crawl_ids:
             return
         counts = Snapshot.crawl_total_and_status_counts(
-            crawl_ids, status=Snapshot.StatusChoices.SEALED, queryset=scoped_records(self.request.user, Snapshot.objects.all())
+            crawl_ids,
+            status=Snapshot.StatusChoices.SEALED,
+            queryset=scoped_records(self.request.user, Snapshot.objects.all()),
         )
         for crawl in crawl_list:
             row = counts.get(str(crawl.pk), {})
@@ -903,7 +905,7 @@ class CrawlAdmin(PermissionsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
         extra_context = {
             **(extra_context or {}),
             "crawl_stop_reason": self.stop_reason_for_crawl(crawl) if crawl else "",
-            "snapshot_export_urls": build_snapshot_export_urls({"crawl_id": crawl.pk}) if show_snapshots else {},
+            "snapshot_export_urls": build_snapshot_export_urls({"crawl_id": crawl.pk}) if show_snapshots and crawl is not None else {},
             "crawl_snapshots_changelist": self.snapshots_changelist(crawl) if show_snapshots else "",
         }
         if crawl and crawl.status in {

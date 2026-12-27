@@ -1,3 +1,4 @@
+from archivebox.tests.conftest import set_machine_config
 from archivebox.tests import require
 from urllib.parse import urlsplit
 
@@ -9,13 +10,10 @@ def test_same_color_for_web_tag_badges(browser_runtime, live_server, admin_user,
     from playwright.sync_api import expect, sync_playwright
 
     from archivebox.core.models import Tag
-    from archivebox.machine.models import Machine
 
     port = urlsplit(live_server.url).port
     origin = f"http://archivebox.localhost:{port}"
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": origin, "SERVER_SECURITY_MODE": "safe-onedomain-nojsreplay"}
-    machine.save(update_fields=["config"])
+    set_machine_config(BASE_URL=origin, SERVER_SECURITY_MODE="safe-onedomain-nojsreplay")
     snapshot.permissions = "public"
     snapshot.save(update_fields=["permissions"])
     name = "Édition😺"

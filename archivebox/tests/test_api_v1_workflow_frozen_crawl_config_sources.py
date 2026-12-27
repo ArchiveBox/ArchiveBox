@@ -61,6 +61,7 @@ def test_api_create_and_cli_add_store_full_frozen_config(archivebox_db):
         created_by_id=user.pk,
         config={"TWOCAPTCHA_API_KEY": SENSITIVE_SECRET, "TIMEOUT": 44},
     )
+    assert cli_crawl.config is not None
     assert "CHECK_SSL_VALIDITY" in cli_crawl.config
     assert cli_crawl.config["TIMEOUT"] == 44
     assert cli_crawl.config["TWOCAPTCHA_API_KEY"] == SENSITIVE_SECRET

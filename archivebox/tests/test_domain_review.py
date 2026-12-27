@@ -167,7 +167,7 @@ def test_replay_toggle_preserves_config_changed_after_machine_cache(admin_client
 
     cached = Machine.current()
     cached.save(update_fields=["config"])
-    updated = {**cached.config, "TIMEOUT": 127}
+    updated = {**(cached.config or {}), "TIMEOUT": 127}
     Machine.objects.filter(pk=cached.pk).update(config=updated)
     response = admin_client.post(
         "/admin/domains/site/replay-settings/",
