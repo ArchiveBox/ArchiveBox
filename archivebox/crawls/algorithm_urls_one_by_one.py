@@ -12,7 +12,7 @@ class AlgorithmURLsOneByOne(BaseAlgorithm):
         # Copy the profile and finish shared setup before starting any hooks on a URL.
         self.start_profile = None
         self.setup = None
-        self.snapshot_service = SnapshotService
+        self.snapshot_service = snapshot_service.SnapshotService
         # Refill on snapshot completion. Individual hooks never request another URL.
         self.parallel = False
         self.refill = None
@@ -44,11 +44,3 @@ class AlgorithmURLsOneByOne(BaseAlgorithm):
         # and stops the shared processes at CrawlCleanup after the last one.
         await finish_setup(install_plugins)
         return crawl_service.CrawlService
-
-
-class SnapshotService(snapshot_service.SnapshotService):
-    def on_SnapshotEvent__for_hook(self, plugin, hook, patterns, stop):
-        # Use abx-dl's default hook order. Foreground hooks finish in turn.
-        # Background hooks can overlap until a consumer needs their output
-        # groups or requests cleanup before reading the final files.
-        return super().on_SnapshotEvent__for_hook(plugin, hook, patterns, stop)

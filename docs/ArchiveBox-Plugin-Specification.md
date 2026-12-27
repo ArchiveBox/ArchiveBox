@@ -139,8 +139,22 @@ The ID of `chrome/on_Snapshot__30_chrome_navigate.js` is `chrome/Snapshot/naviga
 
 - `after` lists hook IDs in the same event. Selected predecessors must finish or signal readiness before the hook starts. The runner chooses the lowest numbered ready hook and rejects cycles.
 - `inputs` identifies saved files. A consumer waits for earlier background writers in those plugin directories to finish. It can use existing files even when no writer ran.
+- `run: "each"` invokes a foreground hook for each distinct matching nonempty path published by a successful result. The hook receives `--source` (absolute path) and `--source-index` (zero-based). Calls to the same consumer run serially. Input parsers marked `x-accepts-internal-input` can also parse a direct input at their numbered position if no file has matched.
 - `run: "all"` flushes and stops earlier background hooks before reading their final outputs. Hashes and the search indexes use this mode.
 - `concurrency` gives a positive per-plugin snapshot limit. A dynamic limit can be computed by `get_max_concurrent_snapshots` in `app.py`. The crawl algorithm handles admission and host limits.
+
+For example, the HTML parser reads each producer’s primary HTML document. It streams discovered Snapshot records and merges links and embedded resources into `urls.jsonl`. A path list such as `["wget/*.html"]` selects files by snapshot-relative path instead.
+
+```json
+{
+  "hooks": {
+    "parse_html_urls": {
+      "inputs": {"mimetype": ["text/html", "application/xhtml+xml"], "primary": true},
+      "run": "each"
+    }
+  }
+}
+```
 
 `archivebox pluginmap` lists the selected hooks in execution order with their IDs, input paths, dependencies, URL patterns and configured limits.
 

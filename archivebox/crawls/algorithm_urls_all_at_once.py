@@ -2,25 +2,20 @@
 
 from __future__ import annotations
 
-from threading import Event
-from typing import cast
 import asyncio
-import os
-from contextlib import closing
 from functools import partial
+from pathlib import Path
 from urllib.parse import urlsplit
 from weakref import WeakValueDictionary
 
 from asgiref.sync import sync_to_async
 from abx_dl import events
-from abx_dl.execution import iter_plugin_command
 from abx_dl.models import Hook, Plugin
 from abx_dl.services import crawl_service, snapshot_service
 
 from archivebox.crawls.base_algorithm import BaseAlgorithm
 from archivebox.plugins.discovery import get_plugin_app, get_plugin_catalog
 from archivebox.plugins.url_outputs import parse_url_output
-from archivebox.services.snapshot_preview import primary_html
 
 
 class AlgorithmURLsAllAtOnce(BaseAlgorithm):
@@ -230,7 +225,6 @@ class SnapshotService(snapshot_service.SnapshotService):
                 self.unfinished.setdefault(plugin.name, set()).add(hook.name)
         self.host = (urlsplit(self.url).hostname or "").rstrip(".")
         self.locks: dict[str, asyncio.Lock] = {}
-        self.early_tasks: list[asyncio.Task[None]] = []
         self.launches: dict[str, asyncio.Task[None]] = {}
 
     async def wait_for_turn(self, event: events.SnapshotEvent, pending) -> bool:
@@ -264,11 +258,6 @@ class SnapshotService(snapshot_service.SnapshotService):
             for name in self.held | self.locks.keys():
                 self.release(name)
             self.queues.finishing.discard(self.snapshot.id)
-            # Cancelling to_thread only cancels the waiter. Signal the
-            # command iterator and join it before detaching this attempt.
-            if self.early_tasks:
-                self._abort_signal.set()
-                await asyncio.gather(*self.early_tasks, return_exceptions=True)
 
     def release(self, name: str) -> None:
         if lock := self.locks.pop(name, None):
@@ -282,6 +271,8 @@ class SnapshotService(snapshot_service.SnapshotService):
                 self.refill.set()
 
     async def on_ProcessStdoutEvent(self, event):
+        if Path(event.output_dir).parent != self.output_dir:
+            return
         if event.line.startswith("{") and '"Snapshot"' in event.line:
             record = parse_url_output(event.line, event.plugin_name)
             if record and record["type"] == "Snapshot":
@@ -303,39 +294,14 @@ class SnapshotService(snapshot_service.SnapshotService):
         if not self.queues.full and not self._abort_signal.is_set() and self.snapshot.depth < self.queues.depth and await project():
             self.refill.set()
 
-    async def parse(self, command, path: str) -> None:
-        # Commands consume one saved input, stream records and never replace
-        # the eventual hook's full manifest. Keep plugin provenance on the host.
-        loop = asyncio.get_running_loop()
-
-        def read():
-            args = {"url": self.url, "source": self.output_dir / path, "depth": self.snapshot.depth}
-            env = {**os.environ, "SNAP_DIR": str(self.output_dir)}
-            with closing(
-                iter_plugin_command(command, arguments=args, env=env, cwd=self.output_dir, stop_event=cast(Event, self._abort_signal)),
-            ) as lines:
-                for line in lines:
-                    if self.queues.full:
-                        break
-                    record = parse_url_output(line, command.plugin_name)
-                    if record and record["type"] == "Snapshot":
-                        # Keep at most one pending insert per parser. Closing
-                        # the iterator also reaps the process at the crawl limit.
-                        asyncio.run_coroutine_threadsafe(self.discover([record]), loop).result()
-
-        await asyncio.to_thread(read)
-
     async def on_ArchiveResultEvent(self, event: events.ArchiveResultEvent) -> None:
         await super().on_ArchiveResultEvent(event)
         useful = event.status == "succeeded" and any(output.size for output in event.output_files)
-        path = primary_html(event)
-        if useful and path:
-            if not self.queues.full and self.snapshot.depth < self.queues.depth:
-                for name, (plugin, hook) in {p.name: (p, h) for p, h in self.hooks}.items():
-                    command = self.catalog.command(name, "parse_urls")
-                    if command and await self._should_create_output_dir(plugin, hook):
-                        self.early_tasks.append(asyncio.create_task(self.parse(command, path)))
-        if event.plugin in self.queues.slots or path or event.plugin in self.useful:
+        if (
+            event.plugin in self.queues.slots
+            or event.plugin in self.useful
+            or any(output.size and output.mimetype in {"text/html", "application/xhtml+xml"} for output in event.output_files)
+        ):
             # A failed exit may correct an earlier successful result.
             (self.useful.add if useful else self.useful.discard)(event.plugin)
 
@@ -384,9 +350,6 @@ class SnapshotService(snapshot_service.SnapshotService):
         # stays with on_SnapshotEvent until saved-file hooks finish too.
         for name in tuple(self.held):
             self.release(name)
-        # Keep the actual worker awaitable if cleanup itself is cancelled.
-        await asyncio.gather(*(asyncio.shield(task) for task in self.early_tasks))
-        self.early_tasks.clear()
         # If a launch already failed, cancellation above cannot undo it.
         # Report the failure after the other processes have been drained.
         for outcome in outcomes:
@@ -401,7 +364,7 @@ class SnapshotService(snapshot_service.SnapshotService):
         waits = cfg.required_plugins or cfg.hooks or plugin.urls_for(hook)
         return hook.is_background and len(plugin.filter_hooks("Snapshot")) == 1 and not waits and not plugin.filter_hooks("CrawlSetup")
 
-    def on_SnapshotEvent__for_hook(self, plugin, hook, patterns, stop):
+    def on_SnapshotEvent__for_hook(self, plugin, hook, patterns, stop, **input_args):
         handler = super().on_SnapshotEvent__for_hook
 
         def start_downloads(event: events.SnapshotEvent, *, producers: bool) -> None:
@@ -419,7 +382,7 @@ class SnapshotService(snapshot_service.SnapshotService):
                     return
                 if command is self.hooks[0][1] and name in self.queues.shared:
                     start_downloads(event, producers=False)
-            await handler(owner, command, patterns, stop)(event)
+            await handler(owner, command, patterns, stop, **(input_args if command is hook else {}))(event)
 
         async def run(event: events.SnapshotEvent) -> None:
             if hook is self.hooks[0][1]:
