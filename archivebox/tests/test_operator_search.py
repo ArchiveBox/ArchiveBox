@@ -292,8 +292,8 @@ def test_filetype_article_requires_html_and_substantial_text_from_one_successful
         snapshot=wiki,
         plugin="mediawiki",
         status="succeeded",
-        output_str="mediawiki/mediawiki.json",
-        output_files={"mediawiki.json": {"size": 2200}, "content.html": {"size": 2010}, "content.txt": {"size": 1500}},
+        output_str="mediawiki/article.jsonld",
+        output_files={"article.jsonld": {"size": 2200}, "content.html": {"size": 2010}, "content.txt": {"size": 1500}},
     )
     for snapshot, plugin, status, html, text in (
         (both, "defuddle", "succeeded", 9000, 5200),
@@ -319,7 +319,7 @@ def test_filetype_article_requires_html_and_substantial_text_from_one_successful
     readers = {both.pk: "readability/content.html", fallback.pk: "defuddle/content.html"}
     rejected = {other.pk, failed.pk}
     if "mediawiki" in get_plugin_catalog():
-        readers[wiki.pk] = "mediawiki/mediawiki.json"
+        readers[wiki.pk] = "mediawiki/article.jsonld"
     else:
         rejected.add(wiki.pk)
     for query, expected in (("filetype:article", set(readers)), ("~filetype:article", rejected)):

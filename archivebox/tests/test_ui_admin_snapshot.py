@@ -491,7 +491,7 @@ def test_snapshot_card_metadata_only_serves_declared_json(admin_client, snapshot
     directory.mkdir(parents=True, exist_ok=True)
     metadata = {"author": "Peter Zhu", "article:published_time": "2026-12-19"}
     (directory / "seo.json").write_text(json.dumps(metadata))
-    (directory / "jsonld.json").write_text(json.dumps(metadata))
+    (directory / "post.jsonld").write_text(json.dumps(metadata))
     (directory / "other.json").write_text(json.dumps(metadata))
     result.plugin = "seo"
     result.status = "succeeded"
@@ -507,7 +507,7 @@ def test_snapshot_card_metadata_only_serves_declared_json(admin_client, snapshot
     assert response["X-Content-Type-Options"] == "nosniff"
     assert "private" in response["Cache-Control"]
     assert Client().get(url("seo.json"), HTTP_HOST=ADMIN_TEST_HOST).status_code == 302
-    for name in ("other.json", "jsonld.json"):
+    for name in ("other.json", "post.jsonld"):
         assert admin_client.get(url(name), HTTP_HOST=ADMIN_TEST_HOST).status_code == 404
     (directory / "seo.json").write_text("<html></html>")
     assert admin_client.get(url("seo.json"), HTTP_HOST=ADMIN_TEST_HOST).status_code == 404

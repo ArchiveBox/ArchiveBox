@@ -810,7 +810,7 @@ def test_shared_paper_uses_snapshot_scope_for_collection_and_pdf_metadata(member
     reference = "https://doi.org/10.1287/moor.20.2.257"
     titles = {reference: "Fast Approximation Algorithms for Fractional Packing and Covering Problems"}
     output.write_text(json.dumps([{"title": title, "doi": doi, "references": [reference], "reference_titles": titles}]))
-    post = output.with_name("citationgraph.json")
+    post = output.with_name("papers.jsonld")
     article = {"@context": "https://schema.org", "@type": "ScholarlyArticle", "headline": title, "url": doi}
     post.write_text(json.dumps(article))
     ArchiveResult.objects.create(

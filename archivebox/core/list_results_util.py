@@ -257,11 +257,7 @@ def preview_metadata_reader(plugin, name):
 def is_preview_metadata(plugin, name):
     # Only these producers supply JSON for cards. Keep arbitrary captured
     # responses off the authenticated admin origin.
-    return (
-        (plugin in ("ytdlp", "podcast_archiver") and name.endswith(".info.json"))
-        or (plugin == "seo" and name in ("seo.json", "jsonld.json"))
-        or preview_metadata_reader(plugin, name) is not None
-    )
+    return (plugin in ("ytdlp", "podcast_archiver") and name.endswith(".info.json")) or preview_metadata_reader(plugin, name) is not None
 
 
 def snapshot_preview_metadata_response(request, snapshot, plugin, filename):

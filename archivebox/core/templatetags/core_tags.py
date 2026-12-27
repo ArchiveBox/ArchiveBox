@@ -42,6 +42,7 @@ from archivebox.plugins.discovery import (
     get_plugin_catalog,
     get_file_previewer,
     get_file_previewers,
+    get_plugin_default_output_path,
     get_plugin_icon,
     get_plugin_icon_asset,
     get_plugin_icon_sprite,
@@ -743,14 +744,25 @@ def _build_snapshot_preview_url(
             url = f"{url}?{query}"
     path_parts = Path(path).parts
     plugin = get_plugin_name(plugin) if plugin else (path_parts[0] if len(path_parts) > 1 else "")
-    has_plugin_preview = get_file_previewer(path_part) or (plugin and get_plugin_template(plugin, "full", fallback=False))
+    file_view = get_file_previewer(path_part)
+    has_plugin_preview = file_view or (plugin and get_plugin_template(plugin, "full", fallback=False))
     if not (_is_text_preview_path(path) or _is_image_preview_path(path) or has_plugin_preview):
         return url
     separator = "&" if "?" in url else "?"
     # A card can reference a file saved by another plugin. In that case
     # preview the file itself, leaving the owning card's gallery distinct.
-    if plugin and len(path_parts) > 1 and get_plugin_name(path_parts[0]) != plugin and not get_file_previewer(path_part):
+    if plugin and len(path_parts) > 1 and get_plugin_name(path_parts[0]) != plugin and not file_view:
         return f"{url}{separator}preview=1&raw=1"
+    # Preserve an extractor's own primary card when another plugin also
+    # offers a format viewer. The file browser selects the latter directly.
+    if (
+        file_view
+        and file_view[0] != plugin
+        and plugin
+        and path_part == get_plugin_default_output_path(plugin)
+        and get_plugin_template(plugin, "full", fallback=False)
+    ):
+        return f"{url}{separator}preview=1&previewer=card"
     return f"{url}{separator}preview=1"
 
 
@@ -853,7 +865,7 @@ def compact_count(value: int | str | None) -> str:
 
 
 @register.inclusion_tag("admin/snapshots_grid.html", takes_context=True, name="snapshots_grid")
-def result_list(context, cl, *, filetype=None):
+def result_list(context, cl, *, filetype=None, related=""):
     """Render the first grid cards from the same hydrated page as the rest."""
     from django.template.loader import render_to_string
 
@@ -863,7 +875,7 @@ def result_list(context, cl, *, filetype=None):
     config = request.__dict__.get("archivebox_config") if request is not None else context.get("CONFIG")
     results = cl.result_list
     outputs = {}
-    seo = {}
+    related_files = {}
     if filetype == "article":
         from archivebox.core.list_results_util import snapshot_articles, snapshot_related_files
 
@@ -871,12 +883,8 @@ def result_list(context, cl, *, filetype=None):
         results = [obj for obj in results if obj.pk in outputs]
         # The list only needs declared preview URLs. Read saved metadata on
         # demand in the browser so offscreen cards never touch archive storage.
-        for pk, files in snapshot_related_files(results, ("seo",), context).items():
-            seo[pk] = {
-                "metadata": files.get("seo/seo.json"),
-                "jsonld": files.get("seo/jsonld.json"),
-                "image": next((url for path, url in files.items() if path.startswith("seo/featured-image.")), None),
-            }
+        if related:
+            related_files = snapshot_related_files(results, related.split(","), context)
         # Plugin views normally skip the standard grid's favicon and progress batch.
         cl.attach_archiveresult_summaries(results, grid=True)
     if config is not None:
@@ -888,7 +896,7 @@ def result_list(context, cl, *, filetype=None):
             {
                 "snapshot": obj,
                 "output": outputs.get(obj.pk),
-                "seo": seo.get(obj.pk),
+                "related_files": related_files.get(obj.pk),
                 "date": cl.model_admin.created_at_display(obj),
                 "tags": cl.model_admin.tags_inline(obj),
                 "status": cl.model_admin.status_with_progress(obj) if obj.status != "sealed" else "",

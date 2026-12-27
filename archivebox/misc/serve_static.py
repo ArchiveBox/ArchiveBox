@@ -933,6 +933,7 @@ mimetypes.add_type("text/css", ".css")
 mimetypes.add_type("application/javascript", ".js")
 mimetypes.add_type("application/json", ".json")
 mimetypes.add_type("application/x-ndjson", ".jsonl")
+mimetypes.add_type("application/ld+json", ".jsonld")
 mimetypes.add_type("text/markdown", ".md")
 mimetypes.add_type("text/yaml", ".yml")
 mimetypes.add_type("text/yaml", ".yaml")
@@ -1747,7 +1748,18 @@ def _serve_static_response(
             getattr(request, "archivebox_file_mimetype", None) or content_type or "",
             read_prefix=read_source,
         )
-        options = [{"name": name, "label": name.replace("_", " ").title(), "plugin": bool(provider)} for name, provider in matches.items()]
+        from archivebox.plugins.output_groups import display_plugin_name
+
+        # A plugin's own viewer uses its declared spelling. Other formats
+        # offered by the same plugin keep their individual labels.
+        options = [
+            {
+                "name": name,
+                "label": display_plugin_name(name) if provider and provider[0] == name else name.replace("_", " ").title(),
+                "plugin": bool(provider),
+            }
+            for name, provider in matches.items()
+        ]
         return JsonResponse(options, safe=False, headers={"Cache-Control": "private, no-store"})
     if (
         is_archive_replay

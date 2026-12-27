@@ -40,28 +40,35 @@ def test_snapshot_thread_metadata(client, snapshot):
     snapshot.save()
     assert snapshot.permissions == "public"
     thread = {"url": snapshot.url, "comment": [{"text": "Saved reply"}]}
-    capture = save_output(snapshot, "github", "github.json", json.dumps(thread), "application/ld+json")
+    capture = save_output(snapshot, "github", "thread.jsonld", json.dumps(thread), "application/ld+json")
     url = snapshot.get_absolute_url() + "/index.html"
 
     def metadata(path):
         return client.get(url, {"preview_metadata": path}, HTTP_HOST=WEB_TEST_HOST)
 
-    response = metadata("github/github.json")
+    response = metadata("github/thread.jsonld")
     assert response.status_code == 200
     assert response.json() == thread
     assert response["X-Content-Type-Options"] == "nosniff"
     assert metadata("github/absent.json").status_code == 404
     save_output(snapshot, "wget", "data.json", json.dumps(thread), "application/json")
     assert metadata("wget/data.json").status_code == 404
+    # A provider's thread remains browsable even without a page graph.
+    selection = urlsplit(detail(client, snapshot).xpath('//a[contains(@href,"browse_selection=jsonld")]/@href')[0])
+    listing = client.get(selection.path + "?" + selection.query, HTTP_HOST=selection.netloc)
+    assert listing.status_code == 200
+    assert b"github/thread.jsonld" in listing.content and b"wget/data.json" not in listing.content
+    options = client.get(selection.path + "github/thread.jsonld?preview=options", HTTP_HOST=selection.netloc)
+    assert options.json()[0] == {"name": "jsonld", "label": "JSON-LD", "plugin": True}
     capture.status = "failed"
     capture.save(update_fields=["status"])
-    assert metadata("github/github.json").status_code == 404
+    assert metadata("github/thread.jsonld").status_code == 404
     capture.status = "succeeded"
     capture.save(update_fields=["status"])
     snapshot.config = {**snapshot.config, "PERMISSIONS": "private"}
     snapshot.save()
     assert snapshot.permissions == "private"
-    assert metadata("github/github.json").status_code != 200
+    assert metadata("github/thread.jsonld").status_code != 200
 
 
 def test_snapshot_social_metadata(client, snapshot):

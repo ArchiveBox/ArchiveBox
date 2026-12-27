@@ -16,7 +16,7 @@ These examples open the first page of a filtered queryset. Replace the folder an
 - Social Media `/admin/core/snapshot/?viewer=sociallist&folder={folder}&tag={tag}&domain=news.ycombinator.com&q=domain%3Anews.ycombinator.com&o=-1&p=1`
 - Video Grid `/admin/core/snapshot/?viewer=vidgrid&folder={folder}&tag={tag}&domain=archivebox.io&q=filetype%3Avideo&o=-1&p=1`
 
-## Previewers (8)
+## Previewers (9)
 
 The file browser opens at the root of the snapshot. Repeat `browse_path` for additional files. The filter affects the visible list. The renderer receives only its own `previewer_*` options.
 
@@ -24,6 +24,7 @@ The file browser opens at the root of the snapshot. Repeat `browse_path` for add
 - Audio `{detail}?header=collapsed#?files=1&browse_mode=split&browse_path=ytdlp%2F{track}.ogg&browse_filter=ogg&browse_sort=-size,name&browse_focus=ytdlp%2F{track}.ogg&previewer=audio`
 - Citations `{detail}?header=collapsed#?files=1&browse_mode=split&browse_path=citationgraph%2Fworks.json&browse_filter=json&browse_sort=-size,name&browse_focus=citationgraph%2Fworks.json&previewer=citations&previewer_paper=0&previewer_filter=Daher`
 - Image `{detail}?header=collapsed#?files=1&browse_mode=split&browse_path=screenshot%2Fscreenshot.png&browse_filter=png&browse_sort=-size,name&browse_focus=screenshot%2Fscreenshot.png&previewer=image`
+- JSON-LD `{detail}?header=collapsed#?files=1&browse_selection=jsonld&browse_mode=split&browse_focus=jsonld%2Fpage.jsonld&previewer=jsonld`
 - CAD model `{detail}?header=collapsed#?files=1&browse_mode=split&browse_path=caddl%2Ffiles%2FNeilArmstrong.glb&browse_filter=glb&browse_sort=-size,name&browse_focus=caddl%2Ffiles%2FNeilArmstrong.glb&previewer=model`
 - PDF `{detail}?header=collapsed#?files=1&browse_mode=split&browse_path=pdf%2Foutput.pdf&browse_filter=pdf&browse_sort=-size,name&browse_focus=pdf%2Foutput.pdf&previewer=pdf`
 - Source `{detail}?header=collapsed#?files=1&browse_mode=split&browse_path=readability%2Fcontent.html&browse_path=defuddle%2F&browse_filter=html&browse_sort=-size,name&browse_focus=readability%2Fcontent.html&previewer=source&previewer_highlight=0&previewer_lineno=96`
@@ -31,19 +32,20 @@ The file browser opens at the root of the snapshot. Repeat `browse_path` for add
 
 ## File browser
 
+- JSON-LD files `{files}/?files=1&browse_selection=jsonld`
 - Named selection and grid grouping `{detail}?header=collapsed#?files=1&browse_mode=grid&browse_selection=gallery&browse_path=screenshot%2F&browse_filter=screenshot&browse_sort=-size,name&browse_type=Images&browse_focus=screenshot%2Fscreenshot.png`
 - Standalone directory `{files}/readability/?files=1&browse_mode=preview&browse_filter=content&browse_sort=name&browse_focus=content.html&previewer=source&previewer_highlight=0&previewer_lineno=96`
 - ZIP repository `{files}/git/repository.zip?preview=1&raw=1&browse_zip=repository-tree&browse_mode=split&browse_filter=README&browse_sort=name&browse_focus=README.md&previewer=article`
 
-## Full cards (98)
+## Full cards (99)
 
 These links target the primary output of each full card. A full card can open the file browser itself. Use the saved path from the result when its primary filename varies. Use `titlebar=1` for the full header. A selected media track can also start at `card_time` seconds.
 
 - accessibility `{detail}?header=collapsed#accessibility/accessibility.json?preview=1&titlebar=1`
 - archiveimport `{detail}?header=collapsed#archiveimport/metadata.json?preview=1&titlebar=1`
 - archivewebpage `{detail}?header=collapsed#archivewebpage/archivewebpage.wacz?preview=1&titlebar=1`
-- bilibili `{detail}?header=collapsed#bilibili/bilibili.json?preview=1&titlebar=1`
-- bluesky `{detail}?header=collapsed#bluesky/bluesky.json?preview=1&titlebar=1`
+- bilibili `{detail}?header=collapsed#bilibili/thread.jsonld?preview=1&previewer=card&titlebar=1`
+- bluesky `{detail}?header=collapsed#bluesky/thread.jsonld?preview=1&previewer=card&titlebar=1`
 - box `{detail}?header=collapsed#box/downloads.json?preview=1&titlebar=1`
 - caddl `{detail}?header=collapsed#caddl/downloads.json?preview=1&titlebar=1`
 - calendar `{detail}?header=collapsed#calendar/downloads.json?preview=1&titlebar=1`
@@ -54,39 +56,40 @@ These links target the primary output of each full card. A full card can open th
 - claudecode `{detail}?header=collapsed#claudecode/{output}?preview=1&titlebar=1`
 - claudecodecleanup `{detail}?header=collapsed#claudecodecleanup/cleanup_report.txt?preview=1&titlebar=1`
 - claudecodeextract `{detail}?header=collapsed#claudecodeextract/response.txt?preview=1&titlebar=1`
-- comments `{detail}?header=collapsed#comments/comments.json?preview=1&titlebar=1`
+- comments `{detail}?header=collapsed#comments/thread.jsonld?preview=1&previewer=card&titlebar=1`
 - consolelog `{detail}?header=collapsed#consolelog/console.jsonl?preview=1&titlebar=1`
-- discord `{detail}?header=collapsed#discord/discord.json?preview=1&titlebar=1`
+- discord `{detail}?header=collapsed#discord/thread.jsonld?preview=1&previewer=card&titlebar=1`
 - dns `{detail}?header=collapsed#dns/dns.jsonl?preview=1&titlebar=1`
 - drawio `{detail}?header=collapsed#drawio/downloads.json?preview=1&titlebar=1`
 - dropbox `{detail}?header=collapsed#dropbox/downloads.json?preview=1&titlebar=1`
 - email `{detail}?header=collapsed#email/email.json?preview=1&titlebar=1`
 - excalidraw `{detail}?header=collapsed#excalidraw/downloads.json?preview=1&titlebar=1`
-- facebook `{detail}?header=collapsed#facebook/facebook.json?preview=1&titlebar=1`
+- facebook `{detail}?header=collapsed#facebook/thread.jsonld?preview=1&previewer=card&titlebar=1`
 - figma `{detail}?header=collapsed#figma/downloads.json?preview=1&titlebar=1`
 - forumdl `{detail}?header=collapsed#forumdl/forum.jsonl?preview=1&titlebar=1`
 - gallerydl `{detail}?header=collapsed#gallerydl/info.json?preview=1&titlebar=1`
 - git `{detail}?header=collapsed#git/repository.zip?preview=1&titlebar=1`
-- gitea `{detail}?header=collapsed#gitea/gitea.json?preview=1&titlebar=1`
-- github `{detail}?header=collapsed#github/github.json?preview=1&titlebar=1`
-- gitlab `{detail}?header=collapsed#gitlab/gitlab.json?preview=1&titlebar=1`
+- gitea `{detail}?header=collapsed#gitea/thread.jsonld?preview=1&previewer=card&titlebar=1`
+- github `{detail}?header=collapsed#github/thread.jsonld?preview=1&previewer=card&titlebar=1`
+- gitlab `{detail}?header=collapsed#gitlab/thread.jsonld?preview=1&previewer=card&titlebar=1`
 - googledocs `{detail}?header=collapsed#googledocs/exports.json?preview=1&titlebar=1`
 - googledrive `{detail}?header=collapsed#googledrive/downloads.json?preview=1&titlebar=1`
 - hashes `{detail}?header=collapsed#hashes/hashes.json?preview=1&titlebar=1`
 - headers `{detail}?header=collapsed#headers/headers.json?preview=1&titlebar=1`
 - htmltotext `{detail}?header=collapsed#htmltotext/htmltotext.txt?preview=1&titlebar=1`
-- huggingface `{detail}?header=collapsed#huggingface/huggingface.json?preview=1&titlebar=1`
+- huggingface `{detail}?header=collapsed#huggingface/model.jsonld?preview=1&previewer=card&titlebar=1`
 - iclouddrive `{detail}?header=collapsed#iclouddrive/downloads.json?preview=1&titlebar=1`
-- imdb `{detail}?header=collapsed#imdb/imdb.json?preview=1&titlebar=1`
-- instagram `{detail}?header=collapsed#instagram/instagram.json?preview=1&titlebar=1`
+- imdb `{detail}?header=collapsed#imdb/movie.jsonld?preview=1&previewer=card&titlebar=1`
+- instagram `{detail}?header=collapsed#instagram/thread.jsonld?preview=1&previewer=card&titlebar=1`
 - iwork `{detail}?header=collapsed#iwork/downloads.json?preview=1&titlebar=1`
-- kuaishou `{detail}?header=collapsed#kuaishou/kuaishou.json?preview=1&titlebar=1`
-- line `{detail}?header=collapsed#line/line.json?preview=1&titlebar=1`
-- linkedin `{detail}?header=collapsed#linkedin/linkedin.json?preview=1&titlebar=1`
+- jsonld `{detail}?header=collapsed#jsonld/page.jsonld?preview=1&titlebar=1`
+- kuaishou `{detail}?header=collapsed#kuaishou/thread.jsonld?preview=1&previewer=card&titlebar=1`
+- line `{detail}?header=collapsed#line/thread.jsonld?preview=1&previewer=card&titlebar=1`
+- linkedin `{detail}?header=collapsed#linkedin/thread.jsonld?preview=1&previewer=card&titlebar=1`
 - liteparse `{detail}?header=collapsed#liteparse/content.txt?preview=1&titlebar=1`
-- mastodon `{detail}?header=collapsed#mastodon/mastodon.json?preview=1&titlebar=1`
-- max `{detail}?header=collapsed#max/max.json?preview=1&titlebar=1`
-- mediawiki `{detail}?header=collapsed#mediawiki/mediawiki.json?preview=1&titlebar=1`
+- mastodon `{detail}?header=collapsed#mastodon/thread.jsonld?preview=1&previewer=card&titlebar=1`
+- max `{detail}?header=collapsed#max/thread.jsonld?preview=1&previewer=card&titlebar=1`
+- mediawiki `{detail}?header=collapsed#mediawiki/article.jsonld?preview=1&previewer=card&titlebar=1`
 - mega `{detail}?header=collapsed#mega/downloads.json?preview=1&titlebar=1`
 - microsoft365 `{detail}?header=collapsed#microsoft365/downloads.json?preview=1&titlebar=1`
 - miro `{detail}?header=collapsed#miro/downloads.json?preview=1&titlebar=1`
@@ -105,37 +108,37 @@ These links target the primary output of each full card. A full card can open th
 - parse_social_urls `{detail}?header=collapsed#parse_social_urls/urls.jsonl?preview=1&titlebar=1`
 - parse_txt_urls `{detail}?header=collapsed#parse_txt_urls/urls.jsonl?preview=1&titlebar=1`
 - pdf `{detail}?header=collapsed#pdf/output.pdf?preview=1&titlebar=1`
-- pinterest `{detail}?header=collapsed#pinterest/pinterest.json?preview=1&titlebar=1`
+- pinterest `{detail}?header=collapsed#pinterest/thread.jsonld?preview=1&previewer=card&titlebar=1`
 - podcast_archiver `{detail}?header=collapsed#podcast_archiver/{episode}.mp3?preview=1&titlebar=1`
 - protondocs `{detail}?header=collapsed#protondocs/downloads.json?preview=1&titlebar=1`
 - protondrive `{detail}?header=collapsed#protondrive/downloads.json?preview=1&titlebar=1`
-- qq `{detail}?header=collapsed#qq/qq.json?preview=1&titlebar=1`
+- qq `{detail}?header=collapsed#qq/thread.jsonld?preview=1&previewer=card&titlebar=1`
 - recipes `{detail}?header=collapsed#recipes/recipes.json?preview=1&titlebar=1`
-- reddit `{detail}?header=collapsed#reddit/reddit.json?preview=1&titlebar=1`
+- reddit `{detail}?header=collapsed#reddit/thread.jsonld?preview=1&previewer=card&titlebar=1`
 - redirects `{detail}?header=collapsed#redirects/redirects.jsonl?preview=1&titlebar=1`
 - responses `{detail}?header=collapsed#responses/index.jsonl?preview=1&titlebar=1`
 - screenshot `{detail}?header=collapsed#screenshot/screenshot.png?preview=1&titlebar=1`
 - seo `{detail}?header=collapsed#seo/seo.json?preview=1&titlebar=1`
-- sharechat `{detail}?header=collapsed#sharechat/sharechat.json?preview=1&titlebar=1`
-- snapchat `{detail}?header=collapsed#snapchat/snapchat.json?preview=1&titlebar=1`
+- sharechat `{detail}?header=collapsed#sharechat/thread.jsonld?preview=1&previewer=card&titlebar=1`
+- snapchat `{detail}?header=collapsed#snapchat/thread.jsonld?preview=1&previewer=card&titlebar=1`
 - sourcemaps `{detail}?header=collapsed#sourcemaps/index.json?preview=1&titlebar=1`
 - sslcerts `{detail}?header=collapsed#sslcerts/sslcerts.jsonl?preview=1&titlebar=1`
-- stackexchange `{detail}?header=collapsed#stackexchange/stackexchange.json?preview=1&titlebar=1`
-- telegram `{detail}?header=collapsed#telegram/telegram.json?preview=1&titlebar=1`
-- threads `{detail}?header=collapsed#threads/threads.json?preview=1&titlebar=1`
-- tiktok `{detail}?header=collapsed#tiktok/tiktok.json?preview=1&titlebar=1`
+- stackexchange `{detail}?header=collapsed#stackexchange/thread.jsonld?preview=1&previewer=card&titlebar=1`
+- telegram `{detail}?header=collapsed#telegram/thread.jsonld?preview=1&previewer=card&titlebar=1`
+- threads `{detail}?header=collapsed#threads/thread.jsonld?preview=1&previewer=card&titlebar=1`
+- tiktok `{detail}?header=collapsed#tiktok/thread.jsonld?preview=1&previewer=card&titlebar=1`
 - title `{detail}?header=collapsed#title/title.txt?preview=1&titlebar=1`
 - tldraw `{detail}?header=collapsed#tldraw/downloads.json?preview=1&titlebar=1`
 - tlsnotary `{detail}?header=collapsed#tlsnotary/receipt.json?preview=1&titlebar=1`
 - trafilatura `{detail}?header=collapsed#trafilatura/content.txt?preview=1&titlebar=1`
-- twitter `{detail}?header=collapsed#twitter/twitter.json?preview=1&titlebar=1`
-- vk `{detail}?header=collapsed#vk/vk.json?preview=1&titlebar=1`
-- wechat `{detail}?header=collapsed#wechat/wechat.json?preview=1&titlebar=1`
-- weibo `{detail}?header=collapsed#weibo/weibo.json?preview=1&titlebar=1`
+- twitter `{detail}?header=collapsed#twitter/thread.jsonld?preview=1&previewer=card&titlebar=1`
+- vk `{detail}?header=collapsed#vk/thread.jsonld?preview=1&previewer=card&titlebar=1`
+- wechat `{detail}?header=collapsed#wechat/thread.jsonld?preview=1&previewer=card&titlebar=1`
+- weibo `{detail}?header=collapsed#weibo/thread.jsonld?preview=1&previewer=card&titlebar=1`
 - wetransfer `{detail}?header=collapsed#wetransfer/downloads.json?preview=1&titlebar=1`
-- whatsapp `{detail}?header=collapsed#whatsapp/whatsapp.json?preview=1&titlebar=1`
-- xiaohongshu `{detail}?header=collapsed#xiaohongshu/xiaohongshu.json?preview=1&titlebar=1`
-- youtube `{detail}?header=collapsed#youtube/youtube.json?preview=1&titlebar=1`
+- whatsapp `{detail}?header=collapsed#whatsapp/thread.jsonld?preview=1&previewer=card&titlebar=1`
+- xiaohongshu `{detail}?header=collapsed#xiaohongshu/thread.jsonld?preview=1&previewer=card&titlebar=1`
+- youtube `{detail}?header=collapsed#youtube/thread.jsonld?preview=1&previewer=card&titlebar=1`
 - ytdlp `{detail}?header=collapsed#ytdlp/{track}.webm?preview=1&card=ytdlp&card_time=45&titlebar=1`
 
 ## Additional destinations
@@ -151,7 +154,7 @@ These links target the primary output of each full card. A full card can open th
 - Responses HTML thumbnail `{files}/_card/{responses_result_id}?card=responses_html&_abx_thumbnail=1`
 - Responses HTML thumbnail destination `{detail}?header=collapsed#responses/content.html?card=responses_html`
 
-## Custom thumbnail templates (108)
+## Custom thumbnail templates (109)
 
 Use the ArchiveResult ID for the named output. The card frame uses the snapshot’s own origin. On the detail page, the fragment `#<plugin>` selects the corresponding card’s default destination.
 
@@ -201,6 +204,7 @@ Use the ArchiveResult ID for the named output. The card frame uses the snapshot�
 - imdb `{files}/_card/{imdb_result_id}?_abx_thumbnail=1`
 - instagram `{files}/_card/{instagram_result_id}?_abx_thumbnail=1`
 - iwork `{files}/_card/{iwork_result_id}?_abx_thumbnail=1`
+- jsonld `{files}/_card/{jsonld_result_id}?_abx_thumbnail=1`
 - kuaishou `{files}/_card/{kuaishou_result_id}?_abx_thumbnail=1`
 - line `{files}/_card/{line_result_id}?_abx_thumbnail=1`
 - linkedin `{files}/_card/{linkedin_result_id}?_abx_thumbnail=1`
