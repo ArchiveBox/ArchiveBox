@@ -3,16 +3,16 @@ revision = 5
 requires-python = ">=3.13"
 resolution-markers = [
     "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform == 'darwin'",
-    "python_full_version == '3.14.*' and platform_python_implementation != 'PyPy' and sys_platform == 'darwin'",
-    "python_full_version < '3.14' and platform_python_implementation != 'PyPy' and sys_platform == 'darwin'",
     "python_full_version >= '3.15' and platform_python_implementation == 'PyPy' and sys_platform == 'darwin'",
-    "python_full_version == '3.14.*' and platform_python_implementation == 'PyPy' and sys_platform == 'darwin'",
-    "python_full_version < '3.14' and platform_python_implementation == 'PyPy' and sys_platform == 'darwin'",
     "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform == 'linux'",
-    "python_full_version == '3.14.*' and platform_python_implementation != 'PyPy' and sys_platform == 'linux'",
-    "python_full_version < '3.14' and platform_python_implementation != 'PyPy' and sys_platform == 'linux'",
     "python_full_version >= '3.15' and platform_python_implementation == 'PyPy' and sys_platform == 'linux'",
+    "python_full_version == '3.14.*' and platform_python_implementation != 'PyPy' and sys_platform == 'darwin'",
+    "python_full_version == '3.14.*' and platform_python_implementation == 'PyPy' and sys_platform == 'darwin'",
+    "python_full_version == '3.14.*' and platform_python_implementation != 'PyPy' and sys_platform == 'linux'",
     "python_full_version == '3.14.*' and platform_python_implementation == 'PyPy' and sys_platform == 'linux'",
+    "python_full_version < '3.14' and platform_python_implementation != 'PyPy' and sys_platform == 'darwin'",
+    "python_full_version < '3.14' and platform_python_implementation == 'PyPy' and sys_platform == 'darwin'",
+    "python_full_version < '3.14' and platform_python_implementation != 'PyPy' and sys_platform == 'linux'",
     "python_full_version < '3.14' and platform_python_implementation == 'PyPy' and sys_platform == 'linux'",
 ]
 supported-markers = [
@@ -32,7 +32,7 @@ abxpkg = "2100-01-01T00:00:00Z"
 
 [[package]]
 name = "abx-dl"
-version = "1.14.179"
+version = "1.14.196"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "abx-plugins" },
@@ -46,14 +46,14 @@ dependencies = [
     { name = "rich" },
     { name = "rich-click" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/0c/98/bedb1d6eb446dd87ecf2e1fa0df3a839f1d9940805bf87ffbe125444e3dd/abx_dl-1.14.179.tar.gz", hash = "sha256:6e23ee2ad1e583ac7fbc6dc7f4712e28f118b6a72ba5caf56651f0d504dfe749", size = 133161, upload-time = "2026-12-27T20:25:30.303Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/80/6c/aa51422bc5aea02e5b414218d79de92cfb04df88495f5bb66f26d6fdb1f1/abx_dl-1.14.196.tar.gz", hash = "sha256:e0bb6e11f4f08b9be4601dd0b09d9c1ad0f3984233ab26b5bb50c76e47163b14", size = 135943, upload-time = "2026-12-27T23:07:36.071Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/5a/55/0cc45bc5cf329de8d647e9d7fac9169a1cde1fd462fe8b8be3285449bcee/abx_dl-1.14.179-py3-none-any.whl", hash = "sha256:a68b5090d80bd5b5782206ff9801837f15a51043b093ad205540bf6b4c9a151c", size = 137408, upload-time = "2026-12-27T20:25:28.133Z" },
+    { url = "https://files.pythonhosted.org/packages/8f/92/f494abca4683796584edafac64568b2124dbd8dc44d0f4222fa9a8896b55/abx_dl-1.14.196-py3-none-any.whl", hash = "sha256:cb43dd780879b0c80b471603f417fc06468d4dbd9e18364ba6941561c7008225", size = 140167, upload-time = "2026-12-27T23:07:33.766Z" },
 ]
 
 [[package]]
 name = "abx-plugins"
-version = "1.14.445"
+version = "1.14.472"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "abxbus" },
@@ -65,9 +65,9 @@ dependencies = [
     { name = "uv" },
     { name = "warcio" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/d8/48/d2e0e33e91e2fadf4439cecd1b86c97e2de05fb147104f9f10a28dae26ce/abx_plugins-1.14.445.tar.gz", hash = "sha256:673574fce4460da1b05cbc951ded5cde4ea0afb3a8372c8c299c0479f764680f", size = 24420867, upload-time = "2026-12-27T20:11:26.923Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/f4/12/b606bfca888bf01eb6921bce300f58075b8be467b1c64dbedceb2565d1ea/abx_plugins-1.14.472.tar.gz", hash = "sha256:40a32180a2b935a73254caf7ebdcf0040a26b8920eb04c89616fe3ec6fd63c3f", size = 24427005, upload-time = "2026-12-27T22:24:03.51Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/ef/47/6cbe4dc7d0acdf618f680ae929dc9bdd9f30bf9fa9e5d06e49741895f944/abx_plugins-1.14.445-py3-none-any.whl", hash = "sha256:f4755ed219e2e341ebc46c49047da9aa289860511f495c2eb54236854e6eedef", size = 24935873, upload-time = "2026-12-27T20:11:23.102Z" },
+    { url = "https://files.pythonhosted.org/packages/4b/3a/24e64e8be07d6a6ed9efaa87316c4a1dcb8175cdb809a59e42324e9488e2/abx_plugins-1.14.472-py3-none-any.whl", hash = "sha256:8f6fb62fd1fac88ccc384270e91f6d6cbddb137ca1fccb11edd7810fe00f792d", size = 24932786, upload-time = "2026-12-27T22:23:58.685Z" },
 ]
 
 [package.optional-dependencies]
@@ -79,21 +79,21 @@ opencode = [
 
 [[package]]
 name = "abxbus"
-version = "2.5.110"
+version = "2.5.112"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "pydantic" },
     { name = "typing-extensions" },
     { name = "uuid7" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/f7/fd/ec0bd87a9c49fd0895ad02e526ec191c3c11435b5922242e3765587e2035/abxbus-2.5.110.tar.gz", hash = "sha256:90a6fd7d270d6265aff94eb2ae6943a19b1a6a7e2c97022d2d2307951ba80cf7", size = 143510, upload-time = "2026-12-26T01:11:09.562Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/e6/bd/5e26408536f602a4acfa82d43b2d77672bd12ec4ac14b249c51d14656d16/abxbus-2.5.112.tar.gz", hash = "sha256:309c5132a142994623a09d683faf5dda3abce3f112f11a8904c61ea018ebaeb5", size = 144039, upload-time = "2026-12-27T21:17:15.054Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/38/2d/efe06c3d0fc8791515aabc10adc1370e2b2a0f3f3365dcae51db1659d15e/abxbus-2.5.110-py3-none-any.whl", hash = "sha256:9b57f171ff904db4c8d13833974d94c35882f079aeb987df54511c82d26b8261", size = 134187, upload-time = "2026-12-26T01:11:07.952Z" },
+    { url = "https://files.pythonhosted.org/packages/06/3b/c4206838402aa10d960758860ad13ecaad389bdb496ec55abd01cd43ee21/abxbus-2.5.112-py3-none-any.whl", hash = "sha256:831b573515ed4cc749f222bd35bb5b6181d19fa2798a43cf9a9d29765e0a8c87", size = 134711, upload-time = "2026-12-27T21:17:13.923Z" },
 ]
 
 [[package]]
 name = "abxpkg"
-version = "1.13.242"
+version = "1.13.247"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "click" },
@@ -103,9 +103,9 @@ dependencies = [
     { name = "rich-click" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/a1/c2/16e7b9b2b35ac35f0b5f18ad98a445bfd0bb9b8dae8252c830c8f4694690/abxpkg-1.13.242.tar.gz", hash = "sha256:a1e3f537b269fdc5571dae4001380a7374d7aa5cfdaaf75cfabab0e72863777e", size = 285816, upload-time = "2026-12-27T00:09:03.056Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/10/56/502fea7d8031dae4ddb7e0f964ae20576738dd50746cb22a00f8a1e14fcf/abxpkg-1.13.247.tar.gz", hash = "sha256:26badcf5057f4e85822581e0728210fb23c9f557f1c4e44d80708ab35c261034", size = 286522, upload-time = "2026-12-27T21:31:38.748Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/ea/fa/67958afcb522c3876776ca692f66251a3fb89946a61ae077af7534a24c42/abxpkg-1.13.242-py3-none-any.whl", hash = "sha256:f3978d45002a22f0ed97d0a9d6e6eb8e99fc2521c17a53840d45d7ef40f60201", size = 300067, upload-time = "2026-12-27T00:09:01.54Z" },
+    { url = "https://files.pythonhosted.org/packages/83/3e/4c934aad84210a903ac17a30ec437558418ce7497b0091f0c9a16e15476e/abxpkg-1.13.247-py3-none-any.whl", hash = "sha256:340afd717797ffbfd838ee5e397c287c06e1bf14955eeaecbf7fbd9601e645ba", size = 300659, upload-time = "2026-12-27T21:31:36.939Z" },
 ]
 
 [[package]]
@@ -289,10 +289,10 @@ test = [
 
 [package.metadata]
 requires-dist = [
-    { name = "abx-dl", specifier = "==1.14.179" },
-    { name = "abx-plugins", extras = ["opencode"], specifier = "==1.14.445" },
-    { name = "abxbus", specifier = "==2.5.110" },
-    { name = "abxpkg", specifier = "==1.13.242" },
+    { name = "abx-dl", specifier = "==1.14.196" },
+    { name = "abx-plugins", extras = ["opencode"], specifier = "==1.14.472" },
+    { name = "abxbus", specifier = "==2.5.112" },
+    { name = "abxpkg", specifier = "==1.13.247" },
     { name = "archivebox", extras = ["allauth"], marker = "extra == 'saml'" },
     { name = "archivebox", extras = ["sonic", "ldap", "debug", "allauth", "saml", "storage"], marker = "extra == 'all'" },
     { name = "atomicwrites", specifier = "==1.4.1" },
@@ -659,10 +659,10 @@ version = "5.9.0"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
     "python_full_version >= '3.15' and platform_python_implementation == 'PyPy' and sys_platform == 'darwin'",
-    "python_full_version == '3.14.*' and platform_python_implementation == 'PyPy' and sys_platform == 'darwin'",
-    "python_full_version < '3.14' and platform_python_implementation == 'PyPy' and sys_platform == 'darwin'",
     "python_full_version >= '3.15' and platform_python_implementation == 'PyPy' and sys_platform == 'linux'",
+    "python_full_version == '3.14.*' and platform_python_implementation == 'PyPy' and sys_platform == 'darwin'",
     "python_full_version == '3.14.*' and platform_python_implementation == 'PyPy' and sys_platform == 'linux'",
+    "python_full_version < '3.14' and platform_python_implementation == 'PyPy' and sys_platform == 'darwin'",
     "python_full_version < '3.14' and platform_python_implementation == 'PyPy' and sys_platform == 'linux'",
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/bd/cb/09939728be094d155b5d4ac262e39877875f5f7e36eea66beb359f647bd0/cbor2-5.9.0.tar.gz", hash = "sha256:85c7a46279ac8f226e1059275221e6b3d0e370d2bb6bd0500f9780781615bcea", size = 111231, upload-time = "2026-03-22T15:56:50.638Z" }
@@ -686,10 +686,10 @@ version = "6.3.0"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
     "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform == 'darwin'",
-    "python_full_version == '3.14.*' and platform_python_implementation != 'PyPy' and sys_platform == 'darwin'",
-    "python_full_version < '3.14' and platform_python_implementation != 'PyPy' and sys_platform == 'darwin'",
     "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform == 'linux'",
+    "python_full_version == '3.14.*' and platform_python_implementation != 'PyPy' and sys_platform == 'darwin'",
     "python_full_version == '3.14.*' and platform_python_implementation != 'PyPy' and sys_platform == 'linux'",
+    "python_full_version < '3.14' and platform_python_implementation != 'PyPy' and sys_platform == 'darwin'",
     "python_full_version < '3.14' and platform_python_implementation != 'PyPy' and sys_platform == 'linux'",
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/df/61/be007e3421969a4a318b486e4eaf4205872bbc1baf063ea7e679f74015cf/cbor2-6.3.0.tar.gz", hash = "sha256:fd4d6b3533e966eec3fb33ce0f17e925fc09b512500ab7770867ebec7d7d5dc1", size = 105625, upload-time = "2026-11-13T22:58:56.425Z" }
