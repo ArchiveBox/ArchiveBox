@@ -15,7 +15,7 @@ from rich import print
 
 from archivebox.config import CONSTANTS
 from archivebox.config.common import SENSITIVE_CONFIG_VALUE_REDACTED
-from archivebox.core.models import ArchiveResult, Snapshot
+from archivebox.core.models import ArchiveResult, Snapshot, SnapshotMigrationError
 from archivebox.crawls.models import Crawl
 from archivebox.misc.util import parse_date
 from archivebox.misc.progress import current_progress, track
@@ -97,7 +97,8 @@ def _rescan_outputs(directory: Path) -> None:
             result.update_output_metadata_from_filesystem(snapshot_dir=directory, full_scan=True)
 
 
-def _reconcile_directory(directory: Path) -> str:
+def _reconcile_directory(directory: Path, parents=None) -> str:
+    loose = directory.parent == CONSTANTS.ARCHIVE_DIR
     snapshot_id = uuid.UUID(directory.name)
     snapshot = Snapshot.objects.select_related("crawl__created_by").filter(pk=snapshot_id).first()
     if (
@@ -109,7 +110,7 @@ def _reconcile_directory(directory: Path) -> str:
         # legacy source. Finish the verified migration before requiring its
         # new index or comparing it with the still-legacy DB storage path.
         snapshot.migrate_filesystem_to_current_version()
-    if snapshot is not None and snapshot.status != "sealed" and Path(snapshot.output_dir) == directory:
+    if snapshot is not None and snapshot.status != "sealed":
         # Known unfinished captures are valid collection members. Never import
         # an export over them, hydrate partial outputs, or call them corrupt.
         return "Skipped"
@@ -125,8 +126,14 @@ def _reconcile_directory(directory: Path) -> str:
         return "Repaired"
 
     # JSONL records are delimited by LF, not Unicode separators inside strings.
+    records = []
     with index.open(encoding="utf-8") as source:
-        records = [json.loads(line) for line in source if line.strip()]
+        for number, line in enumerate(source, 1):
+            if line.strip():
+                try:
+                    records.append(json.loads(line))
+                except json.JSONDecodeError as exc:
+                    raise ValueError(f"Malformed snapshot JSONL in {index} at line {number}, column {exc.colno}") from exc
     if any(not isinstance(record, dict) for record in records):
         raise ValueError("metadata records must be JSON objects")
     snapshots = [record for record in records if record.get("type") == "Snapshot"]
@@ -147,10 +154,12 @@ def _reconcile_directory(directory: Path) -> str:
 
     observe_layout("Disk", version)
     crawl_id = uuid.UUID(record["crawl_id"])
-    owner = directory.parents[3].name
     crawl_records = [item for item in records if item.get("type") == "Crawl" and uuid.UUID(item["id"]) == crawl_id]
     crawl_record = crawl_records[0] if crawl_records else {}
-    if crawl_record.get("created_by", owner) != owner:
+    owner = (record.get("created_by_username") or crawl_record.get("created_by")) if loose else directory.parents[3].name
+    if not isinstance(owner, str) or not owner or owner in (".", "..") or "/" in owner or "\\" in owner:
+        raise ValueError("invalid snapshot owner")
+    if record.get("created_by_username", owner) != owner or crawl_record.get("created_by", owner) != owner:
         raise ValueError("crawl owner conflicts with directory path")
     crawl = Crawl.objects.select_related("created_by").filter(pk=crawl_id).first()
     imported_crawl = crawl is None
@@ -158,7 +167,12 @@ def _reconcile_directory(directory: Path) -> str:
         raise ValueError("existing crawl ID belongs to a different owner")
     if snapshot and (snapshot.url != record["url"] or snapshot.crawl_id != crawl_id or snapshot.timestamp != record["timestamp"]):
         raise ValueError("existing snapshot ID has conflicting identity; refusing to overwrite")
-    if snapshot and Path(snapshot.output_dir) != directory:
+    parent_id = uuid.UUID(str(record["parent_snapshot_id"])) if record.get("parent_snapshot_id") else None
+    downloaded_at = parse_date(record["downloaded_at"]) if record.get("downloaded_at") else None
+    # A copied UUID can be stored at archive/<uuid> or use the historical
+    # hyphenated spelling. Validate its original identity before moving it.
+    canonical = directory.with_name(snapshot_id.hex)
+    if snapshot and not loose and Path(snapshot.output_dir) != canonical:
         raise ValueError("existing snapshot has a different storage path")
 
     # Validate identities before inserting anything. Never turn an ID collision
@@ -235,10 +249,25 @@ def _reconcile_directory(directory: Path) -> str:
         if snapshot is None:
             raise ValueError("invalid snapshot metadata")
         snapshot.config = _fields(record, "config").get("config", {"PERMISSIONS": "private"})
-        if Path(snapshot.get_storage_path_for_version(Snapshot._fs_current_version())) != directory:
+        if not loose and Path(snapshot.get_storage_path_for_version(Snapshot._fs_current_version())) != canonical:
             raise ValueError("metadata does not match its owner/date/domain directory")
         snapshot.save(force_insert=True)
         _restore_dates(snapshot, record)
+
+    moved = loose or directory != canonical
+    if moved:
+        destination = snapshot.get_storage_path_for_version(Snapshot._fs_current_version())
+        if destination.is_symlink() or any(p.is_symlink() for p in destination.parents if p.is_relative_to(CONSTANTS.ARCHIVE_DIR)):
+            raise ValueError("snapshot destination traverses a symlink")
+        snapshot.migrate_filesystem_to_current_version(source_dir=directory)
+        directory = destination
+    # A restored copy can fill gaps but must never overwrite newer local edits.
+    restored_date = False
+    if downloaded_at and not snapshot.downloaded_at:
+        restored_date = bool(Snapshot.objects.filter(pk=snapshot.pk, downloaded_at__isnull=True).update(downloaded_at=downloaded_at))
+        snapshot.refresh_from_db(fields=["downloaded_at"])
+    if parents is not None and parent_id and parent_id != snapshot.pk and not snapshot.parent_snapshot_id:
+        parents[snapshot.pk] = (snapshot.crawl_id, parent_id)
 
     # Each insert is durable. Snapshot.save imports tags with the new row in
     # one DB transaction; subsequent passes only restore missing result IDs.
@@ -278,7 +307,13 @@ def _reconcile_directory(directory: Path) -> str:
         _restore_dates(crawl, crawl_record)
     # Unchanged imports retain source metadata, including process/binary records
     # that are historical evidence rather than runnable destination process state.
-    return "Imported" if imported else "Repaired" if pending or tags_changed or not links_ok or size_changed else "Unchanged"
+    return (
+        "Imported"
+        if imported
+        else "Repaired"
+        if pending or tags_changed or not links_ok or size_changed or restored_date or moved
+        else "Unchanged"
+    )
 
 
 def reconcile_known_snapshots(snapshots, wait_for_turn=None):
@@ -323,35 +358,59 @@ def rescan_snapshots(wait_for_turn=None, reverse=False, scan_legacy=None):
     # Two streaming passes avoid enumerating the entire archive before the
     # first import. Rows imported before interruption move to the second pass
     # next time; only one day's directory names are held in memory at a time.
+    parents = {}
+    # Only explicit rescans discover top-level copies. Never treat an arbitrary
+    # directory (or a link into a user's collection) as a copied snapshot.
+    relocated = set()
+    for directory in _directories(CONSTANTS.ARCHIVE_DIR):
+        if not re.fullmatch(r"[0-9a-fA-F]{32}|[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}", directory.name):
+            continue
+        if wait_for_turn:
+            wait_for_turn()
+        try:
+            outcome = _reconcile_directory(directory, parents)
+            stats[outcome] += 1
+            if outcome != "Skipped":
+                # The copy now lives in the normal tree. Count it once, but
+                # still inspect any other folder claiming the same UUID.
+                relocated.add(Path(Snapshot.objects.get(pk=uuid.UUID(directory.name)).output_dir))
+        except (OSError, ValueError, KeyError, TypeError, ValidationError, IntegrityError, SnapshotMigrationError) as err:
+            stats["Errors"] += 1
+            print(f"[yellow]    Unresolved: {directory}: {err}[/yellow]")
     for existing in (False, True):
         if existing and scan_legacy:
             try:
                 legacy_stats = scan_legacy()
                 stats["Imported"] += legacy_stats.get("migrated", 0)
                 stats["Errors"] += legacy_stats.get("errors", 0)
-            except (OSError, ValueError, KeyError, TypeError, ValidationError, IntegrityError) as err:
+            except (OSError, ValueError, KeyError, TypeError, ValidationError, IntegrityError, SnapshotMigrationError) as err:
                 stats["Errors"] += 1
                 print(f"[yellow]    Unresolved legacy snapshot: {err}[/yellow]")
         # Count directories as they stream past, without walking storage again.
         label = "Checking" if existing else "Finding orphans in"
         for directory in track(capture_directories(CONSTANTS.SNAPSHOTS_DIR_NAME, reverse=reverse), label, unit="folders"):
-            if (directory.name.replace("-", "") in known) != existing:
+            if directory in relocated or (directory.name.replace("-", "") in known) != existing:
                 continue
             if wait_for_turn:
                 wait_for_turn()
             try:
-                outcome = _reconcile_directory(directory)
-                if outcome != "Skipped" and directory.name.replace("-", "") in known:
+                outcome = _reconcile_directory(directory, parents)
+                if outcome != "Skipped" and directory.exists() and directory.name.replace("-", "") in known:
                     _rescan_outputs(directory)
                 stats[outcome] += 1
                 if outcome not in {"Unchanged", "Skipped"} and not current_progress.get():
                     print(f"    {outcome}: {directory}")
-            except (OSError, ValueError, KeyError, TypeError, ValidationError, IntegrityError) as err:
+            except (OSError, ValueError, KeyError, TypeError, ValidationError, IntegrityError, SnapshotMigrationError) as err:
                 stats["Errors"] += 1
                 print(f"[yellow]    Unresolved: {directory}: {err}[/yellow]")
             if sum(stats.values()) % 100 == 0 and not current_progress.get():
                 print("    " + ", ".join(f"{key}: {value}" for key, value in stats.items()))
     print("    " + ", ".join(f"{key}: {value}" for key, value in stats.items()))
+    # Discovery order is independent of link order. Only link within the
+    # original crawl and leave the export intact when a parent is absent.
+    for child_id, (crawl_id, parent_id) in parents.items():
+        if Snapshot.objects.filter(pk=parent_id, crawl_id=crawl_id).exists():
+            Snapshot.objects.filter(pk=child_id, crawl_id=crawl_id, parent_snapshot__isnull=True).update(parent_snapshot_id=parent_id)
     if stats["Errors"]:
         raise SystemExit(1)
     return stats

@@ -2538,6 +2538,14 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             if os.path.lexists(destination_path):
                 if not destination_path.is_symlink() and destination_path.is_file() and filecmp.cmp(source, destination, shallow=False):
                     return destination
+                source_path = Path(source)
+                if (
+                    source_path.parent == old_dir
+                    and source_path.name in ("index.json", "index.jsonl")
+                    and destination_path.is_file()
+                    and not destination_path.is_symlink()
+                ):
+                    return str(self._preserve_migration_metadata(source_path, destination_path))
                 raise SnapshotMigrationError(f"Migration would overwrite a different output: {destination_path}")
             # Publishing a partially copied file makes an interrupted migration
             # indistinguishable from a genuine destination conflict on retry.
@@ -2587,6 +2595,9 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
                 copied = destination.is_dir() and not destination.is_symlink()
             elif source.is_file():
                 copied = destination.is_file() and not destination.is_symlink() and filecmp.cmp(source, destination, shallow=False)
+                if not copied and source.parent == old_dir and source.name in ("index.json", "index.jsonl"):
+                    preserved = self._migration_metadata_path(source, new_dir)
+                    copied = preserved.is_file() and not preserved.is_symlink() and filecmp.cmp(source, preserved, shallow=False)
             else:
                 raise SnapshotMigrationError(f"Migration cannot safely copy special output: {source}")
             if not copied:
@@ -2598,8 +2609,72 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         return (old_dir, new_dir)
 
     @staticmethod
+    def _migration_metadata_path(source: Path, new_dir: Path) -> Path:
+        import hashlib
+
+        with source.open("rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        return new_dir / ".migration-metadata" / f"{digest}-{source.name}"
+
+    def _validate_migration_metadata_identity(self, path: Path) -> None:
+        """Check identity before reconciliation can replace the metadata fields."""
+        try:
+            if path.is_symlink():
+                raise ValueError("Refusing symlinked snapshot metadata")
+            if path.name == "index.jsonl":
+                with path.open(encoding="utf-8") as source:
+                    records = [json.loads(line) for line in source if line.strip()]
+                snapshots = [record for record in records if isinstance(record, dict) and record.get("type") == "Snapshot"]
+                if len(snapshots) != 1:
+                    raise ValueError("Expected exactly one Snapshot record")
+                record = snapshots[0]
+            else:
+                record = json.loads(path.read_text())
+                if isinstance(record.get("link"), dict):
+                    record = record["link"]
+            same_identity = record.get("url") == self.url and str(record.get("timestamp")) == self.timestamp
+            if record.get("id") is not None:
+                same_identity = same_identity and str(record["id"]).replace("-", "") == str(self.pk).replace("-", "")
+            if not same_identity:
+                raise ValueError("Snapshot identity differs from the indexed capture")
+        except (OSError, UnicodeError, ValueError, TypeError, AttributeError) as error:
+            raise SnapshotMigrationError(f"Cannot merge snapshot metadata at {path}: {error}") from error
+
+    def _preserve_migration_metadata(self, source: Path, destination: Path) -> Path:
+        """Retain differing indexes only when both describe this exact capture."""
+        import filecmp
+        import shutil
+        import tempfile
+
+        for path in (source, destination):
+            self._validate_migration_metadata_identity(path)
+
+        source_history = self._migration_metadata_path(source, destination.parent)
+        for original in (source, destination):
+            preserved = self._migration_metadata_path(original, destination.parent)
+            if preserved.parent.is_symlink() or preserved.is_symlink():
+                raise SnapshotMigrationError(f"Refusing symlinked migration metadata history: {preserved}")
+            preserved.parent.mkdir(exist_ok=True)
+            if preserved.exists():
+                if not preserved.is_file() or not filecmp.cmp(original, preserved, shallow=False):
+                    raise SnapshotMigrationError(f"Conflicting migration metadata history: {preserved}")
+                continue
+            # Publish only a complete copy. A stopped writer must not leave a
+            # partial file under the name used by cleanup verification.
+            with tempfile.NamedTemporaryFile(prefix=".index-", suffix=".tmp", dir=preserved.parent, delete=False) as stream:
+                temporary = Path(stream.name)
+            try:
+                shutil.copy2(original, temporary)
+                if not filecmp.cmp(original, temporary, shallow=False):
+                    raise SnapshotMigrationError(f"Incomplete migration metadata copy: {original}")
+                os.link(temporary, preserved)
+            finally:
+                temporary.unlink(missing_ok=True)
+        return source_history
+
+    @staticmethod
     def _migration_trees_match(old_dir: Path, new_dir: Path) -> bool:
-        """Verify every legacy entry exists unchanged at the destination."""
+        """Verify every legacy entry at its destination or exact metadata-history copy."""
         import filecmp
 
         if old_dir.is_symlink():
@@ -2620,6 +2695,9 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
                 copied = destination.is_dir() and not destination.is_symlink()
             elif source.is_file():
                 copied = destination.is_file() and not destination.is_symlink() and filecmp.cmp(source, destination, shallow=False)
+                if not copied and source.parent == old_dir and source.name in ("index.json", "index.jsonl"):
+                    preserved = Snapshot._migration_metadata_path(source, new_dir)
+                    copied = preserved.is_file() and not preserved.is_symlink() and filecmp.cmp(source, preserved, shallow=False)
             else:
                 copied = False
             if not copied:
@@ -2893,6 +2971,13 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             folder_name=snapshot_dir.name,
         )
 
+        # Modern snapshot timestamps can be numeric identifiers outside the
+        # epoch range. Only a dated, identity-preserving import can use one.
+        if not timestamp and preserve_identity and data.get("bookmarked_at"):
+            raw = str(data.get("timestamp", ""))
+            field = cast(models.CharField, cls._meta.get_field("timestamp"))
+            if re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", raw) and field.max_length and len(raw) <= field.max_length:
+                timestamp = raw
         if not timestamp:
             return None
 
@@ -3320,6 +3405,9 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         # Sealing publishes its intended terminal record before committing that
         # status to the DB. The DB lease remains authoritative until that commit.
         records = [snapshot_record if snapshot_record is not None else self.to_json(), self.crawl.to_json()]
+        # Preserve the relationship in the portable index even when the
+        # parent folder will be copied to the destination in a later batch.
+        records[0]["parent_snapshot_id"] = str(self.parent_snapshot_id) if self.parent_snapshot_id else None
         for ar in archive_results:
             process = ar.process_record
             if process and process.binary and process.binary_id not in binaries_seen:
