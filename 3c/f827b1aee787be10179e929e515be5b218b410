@@ -1,0 +1,31 @@
+.github/workflows/deploy-publicsite.yml
+  s_5ec7e1aa914d69::t_b3233746ca0497 246
+docs/ArchiveBox-Plugin-Specification.md
+  s_5ec7e1aa914d69::t_874f0615a44790 1-111
+docs/ArchiveBox-Query-Language.md
+  s_5ec7e1aa914d69::t_7730a540d58372 1-78
+docs/Contents.rst
+  s_5ec7e1aa914d69::t_0730be5cc8454e 28-30
+docs/Ingress-HTTPS-and-DNS.md
+  s_5ec7e1aa914d69::t_1aad68dfabf15e 1-59
+docs/Setting-up-Search.md
+  s_5ec7e1aa914d69::t_b64b6ef79f7ae3 5
+docs/_Sidebar.md
+  s_5ec7e1aa914d69::t_35c41d20766f7b 27-29
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "3cf827b1aee787be10179e929e515be5b218b410",
+  "prompts": {},
+  "sessions": {
+    "s_5ec7e1aa914d69": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a216fa-9135-7f82-9814-886f24937e1b",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
