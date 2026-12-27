@@ -157,8 +157,8 @@ jobs:
       - name: Available platforms
         run: echo ${{ steps.buildx.outputs.platforms }}
 
-      - name: Resolve immutable downloader source contexts
-        id: downloader_sources
+      - name: Resolve immutable abx-dl source contexts
+        id: abx_dl_sources
         shell: bash
         env:
           PUSH_DIGESTS: ${{ inputs.push_digests }}
@@ -209,35 +209,35 @@ jobs:
                   print(f"{key}_sha={sha}", file=output)
           PY
 
-      # Build the downloader itself with its existing named source contexts.
-      # Do not replace downloader packages in an already-built host image.
-      - name: Build candidate downloader base
-        id: candidate_downloader
-        if: steps.downloader_sources.outputs.plugin_sha != ''
+      # Build abx-dl with its existing named source contexts.
+      # Do not replace abx-dl packages in an already-built host image.
+      - name: Build candidate abx-dl base
+        id: candidate_abx_dl
+        if: steps.abx_dl_sources.outputs.plugin_sha != ''
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
-          context: ${{ steps.downloader_sources.outputs.abx_dl_context }}
+          context: ${{ steps.abx_dl_sources.outputs.abx_dl_context }}
           file: Dockerfile
           builder: ${{ steps.buildx.outputs.name }}
           platforms: ${{ matrix.platform }}
           build-contexts: |
-            abxbus=${{ steps.downloader_sources.outputs.abxbus_context }}
-            abxpkg=${{ steps.downloader_sources.outputs.abxpkg_context }}
-            abx-plugins=${{ steps.downloader_sources.outputs.abx_plugins_context }}
+            abxbus=${{ steps.abx_dl_sources.outputs.abxbus_context }}
+            abxpkg=${{ steps.abx_dl_sources.outputs.abxpkg_context }}
+            abx-plugins=${{ steps.abx_dl_sources.outputs.abx_plugins_context }}
           build-args: |
-            ABXBUS_VERSION=${{ steps.downloader_sources.outputs.abxbus_version }}
-            DIST_ABXPKG_VERSION=${{ steps.downloader_sources.outputs.abxpkg_version }}
-            ABX_PLUGINS_VERSION=${{ steps.downloader_sources.outputs.abx_plugins_version }}
-            ABX_DL_VERSION=${{ steps.downloader_sources.outputs.abx_dl_version }}
-            ABX_DL_COMMIT_HASH=${{ steps.downloader_sources.outputs.abx_dl_sha }}
+            ABXBUS_VERSION=${{ steps.abx_dl_sources.outputs.abxbus_version }}
+            DIST_ABXPKG_VERSION=${{ steps.abx_dl_sources.outputs.abxpkg_version }}
+            ABX_PLUGINS_VERSION=${{ steps.abx_dl_sources.outputs.abx_plugins_version }}
+            ABX_DL_VERSION=${{ steps.abx_dl_sources.outputs.abx_dl_version }}
+            ABX_DL_COMMIT_HASH=${{ steps.abx_dl_sources.outputs.abx_dl_sha }}
           cache-from: type=registry,ref=archivebox/abx-dl:main
-          outputs: type=oci,dest=${{ runner.temp }}/downloader-layout,tar=false,compression=zstd,compression-level=10,force-compression=true
+          outputs: type=oci,dest=${{ runner.temp }}/abx-dl-layout,tar=false,compression=zstd,compression-level=10,force-compression=true
 
       - name: Record expected candidate plugin files
-        if: steps.downloader_sources.outputs.plugin_sha != ''
+        if: steps.abx_dl_sources.outputs.plugin_sha != ''
         shell: bash
         env:
-          PLUGIN_SPEC: ${{ steps.downloader_sources.outputs.plugin_spec }}
+          PLUGIN_SPEC: ${{ steps.abx_dl_sources.outputs.plugin_spec }}
         run: |
           set -Eeuo pipefail
           "$UV_BINARY" run --no-cache --no-project --with "$PLUGIN_SPEC" python - <<'PY'
@@ -261,7 +261,7 @@ jobs:
 
       - name: Verify published abx-dl image
         id: published_abx_dl_image
-        if: steps.downloader_sources.outputs.plugin_sha == ''
+        if: steps.abx_dl_sources.outputs.plugin_sha == ''
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -294,23 +294,23 @@ jobs:
           ABX_DL_IMAGE="${ABX_DL_REFERENCE%%@*}@${ABX_DL_DIGEST}"
           echo "image=${ABX_DL_IMAGE}" >> "$GITHUB_OUTPUT"
 
-      - name: Select verified downloader base
+      - name: Select verified abx-dl base
         id: abx_dl_image
         shell: bash
         env:
-          CANDIDATE_DIGEST: ${{ steps.candidate_downloader.outputs.digest }}
+          CANDIDATE_DIGEST: ${{ steps.candidate_abx_dl.outputs.digest }}
           PUBLISHED_IMAGE: ${{ steps.published_abx_dl_image.outputs.image }}
         run: |
           set -Eeuo pipefail
           if [[ -n "$CANDIDATE_DIGEST" ]]; then
             [[ "$CANDIDATE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
-            test -f "$RUNNER_TEMP/downloader-layout/oci-layout"
+            test -f "$RUNNER_TEMP/abx-dl-layout/oci-layout"
             {
-              echo 'image=archivebox-downloader'
+              echo 'image=abx-dl'
               echo "reference=oci:$CANDIDATE_DIGEST"
               # The OCI reference parser requires a tag before @digest. The
               # digest still selects the exact verified image, not the tag.
-              echo "context=archivebox-downloader=oci-layout://$RUNNER_TEMP/downloader-layout:latest@$CANDIDATE_DIGEST"
+              echo "context=abx-dl=oci-layout://$RUNNER_TEMP/abx-dl-layout:latest@$CANDIDATE_DIGEST"
             } >> "$GITHUB_OUTPUT"
           else
             test -n "$PUBLISHED_IMAGE"
@@ -359,7 +359,7 @@ jobs:
             echo "org.opencontainers.image.revision=${SOURCE_REF}"
             echo 'org.opencontainers.image.source=https://github.com/ArchiveBox/ArchiveBox'
             echo "io.archivebox.abx-dl.image=${{ steps.abx_dl_image.outputs.reference }}"
-            echo "io.archivebox.abx-plugins.commit=${{ steps.downloader_sources.outputs.plugin_sha }}"
+            echo "io.archivebox.abx-plugins.commit=${{ steps.abx_dl_sources.outputs.plugin_sha }}"
             echo 'EOF'
             echo "version=${VERSION}"
           } >> "$GITHUB_OUTPUT"
@@ -419,7 +419,7 @@ jobs:
             type=oci,dest=${{ runner.temp }}/archivebox-image.tar,compression=zstd,compression-level=10,force-compression=true
 
       - name: Verify exact candidate plugin bytes in the finished image
-        if: steps.downloader_sources.outputs.plugin_sha != ''
+        if: steps.abx_dl_sources.outputs.plugin_sha != ''
         shell: bash
         env:
           IMAGE: ${{ matrix.local_tag }}

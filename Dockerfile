@@ -2,13 +2,13 @@
 
 # Multistage ArchiveBox Dockerfile that consumes the abx-dl runtime image.
 # WHY: abx-dl owns Python, Node, Chromium, and extraction dependencies so the
-# standalone downloader stays independent of ArchiveBox's server features.
+# standalone CLI stays independent of ArchiveBox's server features.
 # ArchiveBox-only dependencies (server plugins, supervisor, Django) belong in
 # the layers added by this Dockerfile, never in the shared abx-dl base image.
 # REQUIRED INSTALLATION CONTRACT — do not work around failures:
 # 1. IMAGE CONSTRUCTION: preinstall ALL plugins supported by runtime="archivebox"
 #    and ALL their required_binaries, regardless of default enabled state.
-#    Inherit the complete downloader dependencies from the tested abx-dl image;
+#    Inherit all abx-dl dependencies from the tested abx-dl image;
 #    install every remaining ArchiveBox-only dependency in this image's layers,
 #    including optional server plugins. Never put server dependencies in abx-dl.
 #    Use the normal plugin dependency pipeline: install command -> config.json
@@ -19,7 +19,7 @@
 #    must discover everything already present and be NO-OPS offline as UID 911.
 #    No downloads, package installs, sudo, or root repair may be needed to enable
 #    ANY plugin or start a new crawl. Never run verification as root or manually
-#    preinstall packages before it. If the inherited image lacks a downloader
+#    preinstall packages before it. If the inherited image lacks an abx-dl
 #    dependency, fix/release abx-dl and consume that tested image; do not patch
 #    over the missing base dependency here or repair deployed containers by SSH.
 # 3. NON-CONTAINER CI: exercise real runtime auto-installation through the same
