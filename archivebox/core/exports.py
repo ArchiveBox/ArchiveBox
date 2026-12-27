@@ -38,6 +38,7 @@ EXPORT_FIELDS = (
     "schema_version",
     "id",
     "crawl_id",
+    "parent_snapshot_id",
     "folder_id",
     "folder_name",
     "created_by_id",

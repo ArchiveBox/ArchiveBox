@@ -3405,9 +3405,6 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         # Sealing publishes its intended terminal record before committing that
         # status to the DB. The DB lease remains authoritative until that commit.
         records = [snapshot_record if snapshot_record is not None else self.to_json(), self.crawl.to_json()]
-        # Preserve the relationship in the portable index even when the
-        # parent folder will be copied to the destination in a later batch.
-        records[0]["parent_snapshot_id"] = str(self.parent_snapshot_id) if self.parent_snapshot_id else None
         for ar in archive_results:
             process = ar.process_record
             if process and process.binary and process.binary_id not in binaries_seen:
@@ -4397,6 +4394,9 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
     SERIALIZED_FIELDS: ClassVar[dict[str, str]] = {
         "id": "id",
         "crawl_id": "crawl_id",
+        # A copied child may arrive before its parent. Keep the original ID
+        # in the shared record so sealing and batch exports agree on the link.
+        "parent_snapshot_id": "parent_snapshot_id",
         "folder_id": "folder_id",
         "folder_name": "folder__name",
         "created_by_id": "crawl__created_by_id",
@@ -4437,7 +4437,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             return value
 
         record = {name: value_at(path) for name, path in cls.SERIALIZED_FIELDS.items()}
-        for key in ("id", "crawl_id", "folder_id", "persona_id"):
+        for key in ("id", "crawl_id", "parent_snapshot_id", "folder_id", "persona_id"):
             record[key] = str(record[key]) if record[key] is not None else None
         for key in ("bookmarked_at", "created_at", "modified_at", "downloaded_at"):
             record[key] = record[key].isoformat() if record[key] else None

@@ -18,6 +18,18 @@ from archivebox.plugins.discovery import get_plugin_app, get_plugin_catalog
 from archivebox.plugins.url_outputs import parse_url_output
 
 
+HTML_MIMETYPES = {"text/html", "application/xhtml+xml"}
+
+
+def _input_plugins(plugins) -> set[str]:
+    # A saved HTML document can feed consumers selected by MIME type even
+    # without a named input glob. Resolve the same producers before installing
+    # the browser and when launching each snapshot, so neither waits for Chrome.
+    inputs = {name for plugin in plugins.values() for name in plugin.input_plugins}
+    inputs.update(name for name, plugin in plugins.items() if HTML_MIMETYPES.intersection(plugin.config.output_mimetypes))
+    return inputs
+
+
 class AlgorithmURLsAllAtOnce(BaseAlgorithm):
     def __init__(self, plugins, depth: int, window: int, config, start_profile=None):
         # A snapshot can override PLUGINS. Reserve capacity by installed
@@ -35,6 +47,7 @@ class AlgorithmURLsAllAtOnce(BaseAlgorithm):
         # The same dependency graph determines which resources must remain
         # available to other plugins during background cleanup.
         self.shared = limits.keys() & {name for plugin in catalog.values() for name in plugin.config.required_plugins}
+        self.inputs = _input_plugins(plugins)
         selected = plugins.keys() & limits.keys()
         self.initial = max(1, sum(max((limits[n] for n in names), default=0) for names in (selected - self.shared, selected & self.shared)))
         self.slots = limits
@@ -105,8 +118,7 @@ class AlgorithmURLsAllAtOnce(BaseAlgorithm):
     async def crawl_service(self, install_plugins, setup_hooks, install, finish_setup):
         # Resolve the independent producers first. Leave every other
         # binary ahead of CrawlSetup, in the same order as before.
-        inputs = {name for plugin in install_plugins for name in plugin.input_plugins}
-        early = [p for p in install_plugins if p.name in self.slots and p.name in inputs and not p.filter_hooks("CrawlSetup")]
+        early = [p for p in install_plugins if p.name in self.slots and p.name in self.inputs and not p.filter_hooks("CrawlSetup")]
         if early and setup_hooks:
             await install(early)
             remaining = [p for p in install_plugins if p not in early]
@@ -218,7 +230,7 @@ class SnapshotService(snapshot_service.SnapshotService):
         self.promote_at = asyncio.get_running_loop().time() + self.snapshot_phase_timeout / 2
         self.useful: set[str] = set()
         self.held: set[str] = set()
-        self.inputs = {name for plugin in self.catalog.values() for name in plugin.input_plugins}
+        self.inputs = _input_plugins(self.catalog)
         self.unfinished: dict[str, set[str]] = {}
         for plugin, hook in self.hooks:
             if plugin.name in queues.slots:
@@ -300,7 +312,7 @@ class SnapshotService(snapshot_service.SnapshotService):
         if (
             event.plugin in self.queues.slots
             or event.plugin in self.useful
-            or any(output.size and output.mimetype in {"text/html", "application/xhtml+xml"} for output in event.output_files)
+            or any(output.size and output.mimetype in HTML_MIMETYPES for output in event.output_files)
         ):
             # A failed exit may correct an earlier successful result.
             (self.useful.add if useful else self.useful.discard)(event.plugin)
