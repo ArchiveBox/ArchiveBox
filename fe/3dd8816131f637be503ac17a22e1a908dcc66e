@@ -1,0 +1,715 @@
+.github/lint_js.py
+  s_fad57410e2a73c::t_1416f9882d53ea 1-81
+.github/test-durations.json
+  s_fad57410e2a73c::t_a723b7a79c689b 9-10,347
+.github/workflows/ci.yml
+  s_94d480755c68bc::t_8fd92c2c6f7e50 16-18,20,25-27,34-36,47-49,61-63,90-92,104-108,115,127-130,143-145,177-196
+.github/workflows/deploy-publicsite.yml
+  s_5ec7e1aa914d69::t_57d295f61b6337 8-16,27,64-103,110-147,149-153,245-250,263
+.github/workflows/lint.yml
+  s_23acbe2bbd9768::t_e0e7d08e88830e 50-53
+.github/workflows/prepare-release.yml
+  s_94d480755c68bc::t_243c00ec417807 9-11,24-27
+.github/workflows/provider-replay.yml
+  s_fad57410e2a73c::t_760f5e5cf5ad41 69-70,111,131,150,203
+.github/workflows/screenshots.yml
+  s_fad57410e2a73c::t_a11e88ac4786dc 78-80,109,196-199,219,224-228,237-247,263-280,296-298,315,437,454,667
+archivebox/api/v1_auth.py
+  s_fad57410e2a73c::t_3c713c8a33b75c 76-77,89-90,92,94-95
+archivebox/api/v1_core.py
+  s_5322c8a721b9a7::t_485312d4e6ba5d 39,41,303,332,788,1003,1536-1538,1543-1547,1549-1557
+archivebox/api/v1_folders.py
+  s_99b6746b6c0d5b::t_661e792eb3b70d 88,98
+archivebox/api/v1_personas.py
+  s_fad57410e2a73c::t_32eee793d61874 4,96
+archivebox/base_models/admin.py
+  s_fad57410e2a73c::t_f6aa5ecdd9c79d 206,208,213,254-260,310-320,322-326,335-336,368,409-411
+archivebox/cli/archivebox_persona.py
+  s_fad57410e2a73c::t_7016444d438a07 132
+archivebox/cli/archivebox_pluginmap.py
+  s_fad57410e2a73c::t_ad5b3d837efc92 6-7,75,151
+archivebox/cli/archivebox_run.py
+  s_dd342cc13f6238::t_a4e705e75bff57 364,366-368
+archivebox/cli/archivebox_status.py
+  s_3edee46b0f31d6::t_47c9af228a779d 28,94-96
+archivebox/cli/archivebox_tag.py
+  s_fad57410e2a73c::t_eacf7b03ecf6ab 61
+archivebox/cli/archivebox_update.py
+  s_fad57410e2a73c::t_fde073dbfe504f 547
+archivebox/config/common.py
+  s_fad57410e2a73c::t_3ed3a42a86f29c 40
+archivebox/config/configset.py
+  s_fad57410e2a73c::t_0c97c0e93dd433 38-42,71
+archivebox/config/permissions.py
+  s_5ec7e1aa914d69::t_0d7675828fb645 76
+archivebox/config/schema.py
+  s_94d480755c68bc::t_9a1ebdd28cf053 135-138
+archivebox/config/views.py
+  s_99b6746b6c0d5b::t_e21d86ab89326c 10-11,206-208,210-219,221,228-230,232-240,242,494-511,513,569-580,582
+archivebox/core/admin_archiveresults.py
+  s_557010352b5004::t_be8d184f1228bc 11,106,131-133,137-144,151,185,195,236,239,252,254,256-257,267,270,273,282,297-298,303,307,324,327,461-475,477,547,652-654,665,793,889,898,902,906,913,1016,1019
+archivebox/core/admin_folders.py
+  s_557010352b5004::t_d38e81e7040f1d 10,115,119-139,292,362-364,381,514-518,546-550,567-571
+archivebox/core/admin_permissions.py
+  s_557010352b5004::t_b0e541b900be04 9,26,55-65,120-121,170-171,175-200,271,274-275,295-303,305,333,338-346,349,352-353,373-450,467-468,470-473,487-504
+archivebox/core/admin_snapshots.py
+  s_557010352b5004::t_5752b0165e7351 163,176-178,210,729-730,740-742,751-753,765-767,842-844,846,861,1320-1321,1394,1445,1703,1915-1921,1937,2070
+archivebox/core/admin_tags.py
+  s_99b6746b6c0d5b::t_0c8799dc637b09 95-97,285,374-377,463,511,521,525
+archivebox/core/admin_users.py
+  s_557010352b5004::t_21da19f3110470 194
+archivebox/core/card_cache.py
+  s_fad57410e2a73c::t_5c8e55ab317b27 32-33,35-39,48
+archivebox/core/context_processors.py
+  s_23acbe2bbd9768::t_1778eddff89940 29,32,35,40
+archivebox/core/exports.py
+  s_5322c8a721b9a7::t_bf1e411735b5e0 3,288,525,528,535-539,541-542,598-619,626,628
+archivebox/core/forms.py
+  s_5ec7e1aa914d69::t_36f25703c40703 3,352,388
+archivebox/core/list_results_util.py
+  s_557010352b5004::t_a99c4f8f9513c6 7,14,59,77,79-86,88-105,119,121,134,136-145,147-153,163,225-226,320,340-341,517,535,545-546,590,596-599,607
+archivebox/core/middleware.py
+  s_fad57410e2a73c::t_f0895d0151fa43 9-10,105,124-130,187-208,657
+archivebox/core/models.py
+  s_557010352b5004::t_ad869cce1d440a 76-85,113-119,122,128-131,133-139,155-156,163,166,168,170-171,211-216,442,445-448,500,504,518,520,524,529-530,1084-1087,1442,1453,1460,1484,1543,1615-1618,1742-1744,2008-2011,2213,2490,3118,3229-3231,3295,3321-3322,3617-3626,3628-3631,3633-3634,3716-3723,4801,4846,5047,5058,5217,5264-5265,5288-5290,5304-5305,5327-5332,5336,5390,5415-5419,5424-5437,5446-5455,5460-5464,5645-5697,5766,5891-5907,5909-5912,5941,5950-5951,6054-6058,6060,6063-6065,6068-6070,6072-6080,6082,6228
+archivebox/core/permissions.py
+  s_557010352b5004::t_bb59fc32e9ee1d 4-6,39-56,97-102,114,118,123-147,166,174-176,187-195,198-203,221-224,241-256
+archivebox/core/rescan.py
+  s_557010352b5004::t_fa92a32f7b5b98 91
+archivebox/core/settings.py
+  s_fad57410e2a73c::t_47936010b6908a 26-33,337,452,687-691,693-696
+archivebox/core/settings_stream.py
+  s_fad57410e2a73c::t_aca075450d8376 133-135
+archivebox/core/setup_wizard.py
+  s_5ec7e1aa914d69::t_06576f0c06d702 30,60,83,85-96
+archivebox/core/share_review.py
+  s_5ec7e1aa914d69::t_297358c74f6449 1-139
+archivebox/core/shutdown_util.py
+  s_fad57410e2a73c::t_529dca6e810cd5 33,42,178,246
+archivebox/core/sidebar.py
+  s_99b6746b6c0d5b::t_19c06a26a50e59 104,118-119
+archivebox/core/sidebar_crawls.py
+  s_fad57410e2a73c::t_5677dfb50cb33f 77-78
+archivebox/core/smart_folders.py
+  s_5322c8a721b9a7::t_994f7594aba536 48,65-67,79,487-494
+archivebox/core/sqlite_backend/base.py
+  s_3edee46b0f31d6::t_2f3c5e9a9d6308 6,56-66,68,315-316
+archivebox/core/staticfiles.py
+  s_fad57410e2a73c::t_06aa7fa42319ad 266-269
+archivebox/core/tag_colors.py
+  s_23acbe2bbd9768::t_9154e593be4ab8 35-39
+archivebox/core/tag_util.py
+  s_dd342cc13f6238::t_9e81c8641a1859 149-151
+archivebox/core/templates/static/directory_grid.js.html
+  s_94d480755c68bc::t_db7ef3afcf56ed 5,214,240,246-247,252-255,275-276,278,281-282,306
+archivebox/core/templates/static/directory_index.html
+  s_23acbe2bbd9768::t_cfe10dd4a82ddf 4,9,49,70-79,87-92,94,148,152,156,158,160,183-184,237,240,242-248,275,298-301,304,307,311,314,317-323,388,417-432,458,468,472,475,478-480,487,490-491,493,585-608,611,627-653,681,693,704,711,751,758-771,776-780,789-791,795-805,809-817,821,823-827,829,831,877,885-895,897-900,906-909,933,936,944,956-959,968,973-975,977-978,989,1007-1009,1052,1091-1095,1100-1106
+archivebox/core/templates/static/file_preview.js.html
+  s_4888f48186a43a::t_afe9b98b6faeb9 1-193
+archivebox/core/templates/static/highlight.html
+  s_23acbe2bbd9768::t_521e1cb33078ec 2-8
+archivebox/core/templates/static/preview_files.html
+  s_5446a011afc18e::t_0cfafc7d716bc8 1-32
+archivebox/core/templates/static/preview_mode.html
+  s_23acbe2bbd9768::t_2f6743f3bd0e9a 8-9,17,21-22,25,37,41,111-112,130,142-146,150-157,169
+archivebox/core/templates/static/zip_reader.js.html
+  s_94d480755c68bc::t_17eacaa7cbd9db 1,185,202,220-302,309,315,325-331
+archivebox/core/templatetags/core_tags.py
+  s_23acbe2bbd9768::t_2d59aeff51f0db 1,55-158,297-305,1035,1141-1145,1253-1263,1286-1292,1463,1468-1484,1537-1551,1571-1574,1588,1608,1710-1713,1745-1752,1770-1775,1819-1820,1823-1824,1836-1837,1839-1848,1856,1859-1866,1871-1872,1885-1887,1895-1896,1959,1979-1991,1998-1999,2001-2009,2013-2056,2071-2072,2078,2088-2090,2095-2108,2116,2129,2140-2142,2185-2193,2225
+archivebox/core/views.py
+  s_557010352b5004::t_115e0f39b079bf 522-524,982,984-986,1144,1146-1162,1164-1165,1224,1244,1276,1532-1537,1550-1551,1554,1755,2784-2785,3052-3061,3077,3109-3115,3120,3122,3158,3237-3238,3240,3242-3243
+archivebox/core/widgets.py
+  s_4888f48186a43a::t_df69141bbb2d18 71-74
+archivebox/crawls/admin.py
+  s_557010352b5004::t_9da8396dddf149 32,212,216-217,223,225,233,235,241-245,251,266,268,270,272,294,303,312,329,334,339,345,349,359-362,367,371-373,376-380,382-384,464,478,551-554,561-565,720-722,821,919,988-997,1007-1008,1109,1334,1339
+archivebox/crawls/locks.py
+  s_fad57410e2a73c::t_9a4874c974a4b7 14,61,185,458,545
+archivebox/crawls/models.py
+  s_390892739c0f55::t_8a9a20ac66e82a 1033,1062
+archivebox/crawls/owner_transfer.py
+  s_3edee46b0f31d6::t_e06220cb82d92d 119,167-169,174-175,177-234,279-280,330-348,350-356
+archivebox/domains/exports.py
+  s_dd342cc13f6238::t_021a47bc2ac2ff 18,128-131,262-266,390-394
+archivebox/domains/templates/domains/base.html
+  s_23acbe2bbd9768::t_55778d0bbd1e7a 18,56
+archivebox/domains/views.py
+  s_5ec7e1aa914d69::t_8a8bebb7b0f64f 1,217,219,227-230
+archivebox/importers/forms.py
+  s_fad57410e2a73c::t_aca19f8b8055cc 4,63,73-74,80,84
+archivebox/importers/models.py
+  s_fad57410e2a73c::t_af753c926de623 115-116
+archivebox/importers/templates/importers/style.html
+  s_23acbe2bbd9768::t_f08d9730de26f4 2-7,9-11,19,21,28,45
+archivebox/machine/admin.py
+  s_4fee15f1dc263b::t_8d3e81eec83847 15,41,44,57,60,294,323,430,501,668-672,678-679,763-765,769,859,862,864,866,880,882-883,885,887-888
+archivebox/machine/detect.py
+  s_fad57410e2a73c::t_6629e98e0e5e5b 22,360-365
+archivebox/machine/models.py
+  s_557010352b5004::t_4ddb4b6d0e3b42 243-247
+archivebox/memento/views.py
+  s_a229c5e6d7a13b::t_3018f4e7d71ec9 12,62-72,144
+archivebox/misc/jsonl.py
+  s_fad57410e2a73c::t_17c3aa0fc3ffc7 129-136
+archivebox/misc/serve_static.py
+  s_557010352b5004::t_5adb5818e25f22 382,461-471,486-487,520,550,729-731,733-734,744,747-757,801-809,820-821,847-856,865-866,877,889-898,902,910-915,918,939,989,1000-1006,1014,1449-1452,1668-1693,1699,1702,1733-1767,2011,2013,2017-2018,2020-2026,2044,2226-2237,2326
+archivebox/personas/admin.py
+  s_4888f48186a43a::t_f8617dd5462d0b 166-172,219-220
+archivebox/personas/forms.py
+  s_dd342cc13f6238::t_39a04e3373074c 51
+archivebox/personas/state_forms.py
+  s_dd342cc13f6238::t_230962f0ce180c 248-283,318-320
+archivebox/plugins/cards.py
+  s_fad57410e2a73c::t_06eae9f0cf202b 55-57,59-73,76-81,83-124
+archivebox/plugins/discovery.py
+  s_4fee15f1dc263b::t_cfd0928f02a7a6 268-272
+archivebox/plugins/forms.py
+  s_fad57410e2a73c::t_a45f23f032e642 251,413,426
+archivebox/plugins/host.py
+  s_99b6746b6c0d5b::t_b157f262fbd529 143,176-180,248-260,444,453-472
+archivebox/plugins/views.py
+  s_99b6746b6c0d5b::t_b16e1831dcbab3 7,10-11,43-47,55-56,80,86,97,106,117,203,207,210,231,385-397,399-435
+archivebox/progressmonitor/templates/progressmonitor/activity.html
+  s_dd342cc13f6238::t_c47e82b1b2a8c1 3,5,15
+archivebox/progressmonitor/templates/progressmonitor/browser.html
+  s_23acbe2bbd9768::t_d0cf2e41ad9a1e 1-58
+archivebox/progressmonitor/templates/progressmonitor/progress_monitor.html
+  s_23acbe2bbd9768::t_2d22f3e9daa3b5 42
+archivebox/progressmonitor/views.py
+  s_557010352b5004::t_b894a15117efeb 1076,1743-1744,1811-1812
+archivebox/search/admin.py
+  s_3edee46b0f31d6::t_810b5a048a54f1 110-112
+archivebox/search/fields.py
+  s_dd342cc13f6238::t_ac089ac8ec406b 48-50,82-83
+archivebox/search/language.py
+  s_99b6746b6c0d5b::t_7a2e026d69853b 7,391-410,675-686,688-691,694,751,753-774,777-779,781,790-792,797-798,804,809-816,819,824,826-827,829,832,834,836-837,839-873,877-883,896,899,939,1070,1080
+archivebox/services/archive_result_service.py
+  s_fad57410e2a73c::t_8b26eafbf80201 109,111,126-130,238,261,263,283-287,450
+archivebox/services/snapshot_service.py
+  s_3edee46b0f31d6::t_19255e073b8491 322-323,325-328
+archivebox/storage/cleanup.py
+  s_e2d50333f2035e::t_afa0fe511cb804 171-174,177-178,183-188,191-192,194-196,224,266-269,271,273-281,283-291
+archivebox/storage/connection.py
+  s_dd342cc13f6238::t_0bfe71fb489b0c 54-79
+archivebox/storage/inventory.py
+  s_557010352b5004::t_760d245c476b29 6,8,10,12,20,72-74,78-88,100-108,110-120,139-141,194-201,205,209,211,273-285,288-290,295,298-299,301-310,398,407,519,521,523-524,527-539,542,573,586-587,592-600,602,604-611,614,627-629,642-650,652,657-658,663,681-688,691-694,703,724,734,736-741,766,771,779,784-807,809-812,817-824,826-868,905-1076
+archivebox/storage/maintenance.py
+  s_a229c5e6d7a13b::t_9564e72536a7b4 147-149,204,208,257-261,344,348-352,358,361-362
+archivebox/storage/models.py
+  s_a229c5e6d7a13b::t_d6a5c6bac83ef0 5,12-18,20-22,25-28,51-53,56,58-112
+archivebox/storage/move.py
+  s_3edee46b0f31d6::t_85fac19b0e8935 17,69-75,129-130,160-166,184-210
+archivebox/storage/templates/storage/index.html
+  s_23acbe2bbd9768::t_15a469a3f20da7 5,22,27-30,37-45,47,62,64,75-79,98,109,114,155-163,174-175,184-187,191,200,203,206-208,211-223
+archivebox/storage/templates/storage/location.html
+  s_3edee46b0f31d6::t_489b6e68292e29 1
+archivebox/storage/views.py
+  s_99b6746b6c0d5b::t_5a97ca09a9139a 15,19-35,40,47-49,77-78,80
+archivebox/storage/workers.py
+  s_dd342cc13f6238::t_581f7e8681f5e8 65,121-124,176,494-495,558,570-573,581-582,588-589,594-596,598-616,618-621,629,633-642,774-792,884-895,935,1088,1101-1116,1142,1158-1169,1239,1338,1343
+archivebox/templates/admin/action_icon.html
+  s_dd342cc13f6238::t_88a77e3fb3fa24 4
+archivebox/templates/admin/add_input_handoff.html
+  s_dd342cc13f6238::t_d1c441e1e7b71d 1,3
+archivebox/templates/admin/archivebox_change_form.html
+  s_23acbe2bbd9768::t_519bbf4d0c3cbd 2,74-75,93,95-96,104-106,108-115,124-125,140,147,191,207,313-314
+archivebox/templates/admin/base.html
+  s_99b6746b6c0d5b::t_f1d0af48b8f57f 6,75,124
+archivebox/templates/admin/change_diagram.html
+  s_23acbe2bbd9768::t_0575c4fec84861 1,129-135
+archivebox/templates/admin/change_list.html
+  s_dd342cc13f6238::t_9db6e30755965e 17-18,21,24-25,28,31-32,35
+archivebox/templates/admin/change_list_panel.html
+  s_dd342cc13f6238::t_8ea8a97cc3a675 16,19
+archivebox/templates/admin/core/archiveresult/change_form.html
+  s_99b6746b6c0d5b::t_eb2bce3cc7eea4 18-19,28,30,35-36,39-43,70,116-117,143
+archivebox/templates/admin/core/snapshot/change_list.html
+  s_dd342cc13f6238::t_78522ca4e708e6 126
+archivebox/templates/admin/core/tag/change_form.html
+  s_dd342cc13f6238::t_6e2ea80aca9fef 11,17,31-32,34,44,61-62,64,77-79
+archivebox/templates/admin/core/tag/change_list.html
+  s_fad57410e2a73c::t_acdd933ea983dd 26-27,46,75-76,78,83,85,128,132,138,153,164-166,173,175,190,200,233,246-247,254-255,270-272,277-279,313-314,337-338,342-343,349-350,352
+archivebox/templates/admin/crawls/crawl/change_form.html
+  s_dd342cc13f6238::t_2a847b0584a453 15,17-18,23
+archivebox/templates/admin/crawls/crawl/transfer_owner.html
+  s_dd342cc13f6238::t_6895e52eefc5c9 5,13
+archivebox/templates/admin/index.html
+  s_23acbe2bbd9768::t_59f0b5a64d8796 31-44,116,172-173,179,184-185,190,195-196,238,244,250-252,258-259,351
+archivebox/templates/admin/migration_notice.html
+  s_dd342cc13f6238::t_079c1985ac342e 55,63-64,69
+archivebox/templates/admin/personas/persona/browser_state.html
+  s_dd342cc13f6238::t_0d5e033209dfc5 1,18,31
+archivebox/templates/admin/personas/persona/browser_state_assets.html
+  s_23acbe2bbd9768::t_90a86150827ac8 2-3,5-10
+archivebox/templates/admin/personas/persona/change_form.html
+  s_e2d50333f2035e::t_775f5e41091a6e 36,47,52,59-60,101-102,111,129,135,145-147,164-165,188-189,193-194,202,210-211,286,292
+archivebox/templates/admin/share.html
+  s_dd342cc13f6238::t_b3dda2d9f0586c 2,6,9,14,27,33-37,44-56,70,72,77,82,86,90-146
+archivebox/templates/admin/share_button.html
+  s_5ec7e1aa914d69::t_0be1fef26249fe 1-11
+archivebox/templates/admin/snapshot_action_buttons.html
+  s_dd342cc13f6238::t_160657281620a4 20
+archivebox/templates/config/concurrency_script.html
+  s_dd342cc13f6238::t_b366b1897d5aff 6,8
+archivebox/templates/config/plugin_list_script.html
+  s_23acbe2bbd9768::t_fc52bb6d269543 5,10-11
+archivebox/templates/core/add.html
+  s_dd342cc13f6238::t_7cc7956dbb7d90 23,206,208-209
+archivebox/templates/core/native_embed.html
+  s_dd342cc13f6238::t_e07d6592455e83 3-18
+archivebox/templates/core/navigation.html
+  s_99b6746b6c0d5b::t_e0abaf75302750 30,33,45-49,64-87
+archivebox/templates/core/public_index.html
+  s_fad57410e2a73c::t_d2bd5b15c7b6ce 48,50,71,73,87-88,114,124-125,132,159,167,169,181-183,192,197,212,218,223-224,263,265,319,334,351,355,360,382,384-385,405-406,415-416,420-421,426-427,431-432,453,455-457,459,475,493,495-496,508-517,526,534,545,547,555-556,563,657,672,714
+archivebox/templates/core/savepagenow.html
+  s_23acbe2bbd9768::t_7b3f8ce2cf7ebc 1,3,5,12-13,16-20,23
+archivebox/templates/core/setup_wizard.html
+  s_23acbe2bbd9768::t_32e9ab5774edc7 15,112,143,162-163,169,174,176,184
+archivebox/templates/core/snapshot.html
+  s_fad57410e2a73c::t_0156f4a3da2a56 2-7,10,25,30,52-56,185,214,217-218,309,441,465,476,490-491,518,553,556,559,588-589,604,610,626-627,629,636-638,644,649,659,675,683,710,790,822-823,846,854,860,878,1004,1019,1036,1046,1111,1126,1163,1171-1172,1185,1229,1244-1251,1281,1342,1348,1361,1418,1456,1467,1479-1481,1556-1557,1646,1683,1777,1836-1837,1840-1842,2075-2079,2094,2119
+archivebox/templates/core/snapshot_output_cards.html
+  s_94d480755c68bc::t_0551c23ea3a146 13
+archivebox/templates/core/snapshot_stacks.css.html
+  s_23acbe2bbd9768::t_c2fdbf7c02ce48 4,7,13,74,89,91,106,109,116,120,137,148,150,153,164,188,196-197,204,209-210,226-227,239,244-245,249,298,301,310,330
+archivebox/templates/core/snapshot_thumbnail.html
+  s_23acbe2bbd9768::t_d07448aeb9eb97 2
+archivebox/templates/core/static_index.html
+  s_fad57410e2a73c::t_107912d1f4df1a 31-35,102,106
+archivebox/templates/includes/output_delete_controls.html
+  s_4fee15f1dc263b::t_0372820597b693 2,4,68,80-81,100
+archivebox/templates/includes/preview_height.html
+  s_5ec7e1aa914d69::t_be04a79b36bb36 1-9,14-20,22-23,26-30,33,51-64
+archivebox/templates/registration/invitation.html
+  s_23acbe2bbd9768::t_7e4748cef00385 6,9
+archivebox/templates/search/standalone.html
+  s_dd342cc13f6238::t_7657a0bfb7a157 1-2
+archivebox/templates/static/add.css
+  s_23acbe2bbd9768::t_a2a033ebcd1e8f 3-7,72,119,138,227,257-259,337,352,363,392,405,419,429,431,440,446,453,460,465,469,475,479,559-561,580,587,592,598,603,625-626,628,660,687,704,721,733,742,745,779,835,845-846,863,885,901,950,973,988-989
+archivebox/templates/static/add.js
+  s_fad57410e2a73c::t_1f633feac85107 461,463-465,477,1184
+archivebox/templates/static/admin-base.css
+  s_23acbe2bbd9768::t_6560cfe01349f3 5-6,29-30,34,57-62,105,127-128,149,173,216,255,270,277-278,303,308-309,317,322-323,330,340,350,358,437-439,446-447,454,456,552,557-558,564,571,579,582,616,618,624,626,629,636,642,646,648,658,668-669,675-676,689,691,696,702,722,724-725,729,731-732,736,738-739,747,751,755,767,774,784,786,799-800,804,812,817,821,829,834,838,842,847,852,866,868,870,874,882,888-889,929,935,942-943,950,954,958,966-968,978-979,991,1010,1018-1019,1023-1024,1035,1082,1087,1090,1106,1118,1128-1129,1136,1145,1152-1154,1166-1167,1174-1175,1179,1195-1196,1203,1221-1222,1229,1292,1296,1355-1356,1364,1369-1371,1376,1468,1470,1505
+archivebox/templates/static/admin-changelist.js
+  s_557010352b5004::t_efcc0a8119db1a 24-26,29,50,324
+archivebox/templates/static/admin.css
+  s_557010352b5004::t_2c19155257a9df 3-54,84,92-94,97-98,120-121,132,140-141,144-145,327,706-719,748,751,761-762,769-770,777,782,807,817-818,821-822,828-829,832,937,970,975,984,1014,1086,1113,1187,1226,1229,1244,1385-1386,1402,1449,1451,1458,1469,1471,1488-1490,1500-1501,1568-1570,1598-1600,1620-1629,1650,1667,1674,1726-1727,1769,2022-2029,2076,2078,2093-2094,2119,2227,2279,2291,2293,2318,2336,2369,2390,2411,2479,2521,2545-2546,2552,2561,2582,2589,2597,2613,2622-2623,2645,2662,2678,2698,2710,2775,2958,3040,3042,3081,3173,3175,3181,3192,3195,3218,3220,3252,3258,3321-3322,3332,3334,3347,3351,3362-3364,3384,3402,3411,3417,3514,3516,3536,3538,3552,3608,3620-3621,3657-3658,3815,3817,3839,3841,3877-3878,3907,3977,4019-4020,4024-4025,4029-4030,4034-4035,4039-4040,4051-4052,4056-4057,4455,4706,4737,4749,4753,4775,4790,4796,4799,4801,4806,4810-4811,4813-4815,4876,4880,4883-4884,4891-4892,4902-4903,4929,4934,4937,4939,4949,4951,4954-4955,4957,4961,4965,4967-4969,4972,4975,4982,4984,4986,4994,4996,4999,5001,5005,5008-5089,5099,5108,5117,5121,5140,5142-5143,5147-5148,5150
+archivebox/templates/static/admin/change_form.css
+  s_23acbe2bbd9768::t_a9b11a96337422 4-6,20,45,52,65,82,87-88,107,109-110,133,144-146,149-151,153,168-169,219,223,250,252-253,260-261,263,289,329,369,379,389,395,397-399,411,416-417,421,427,432-433,446,470,476-477,482,506,534-535,538,540-541,560,562-563,576-577,585,587,594,603,638,652,659,669,680,682,684-685,688,710,712,732,734,780,789,810,812,821,827,829
+archivebox/templates/static/admin/core/archiveresult/change_form.css
+  s_23acbe2bbd9768::t_49434de3f77adc 9,13-14,16,19,25,27,31-32,36,43-45,48,64,66-68,70-76,78-83,122,132-133,136-141,147,152,159-160,179,182
+archivebox/templates/static/admin/crawls/crawl_change.css
+  s_23acbe2bbd9768::t_a973aa07604258 23,25,47,69,71-72,80,97,109-110,114-115,119-120,124-125,129-130,141-142,146-147
+archivebox/templates/static/api/webhooks.css
+  s_23acbe2bbd9768::t_311c78e66ca8cd 2-9,17,80-81,97-98,107,111,131-132,135-136,149,152,171-172,191,203,205,229-231,238,240,258,269,319,329,343,348,382-383,393,427,462,469,473,488,520,522,543,547,570,577-578,596,598,639,773,788,803,807,827,847,853,975,984,1010,1017,1019,1049,1058,1071,1074,1078,1081,1084,1087,1156-1157,1160,1162
+archivebox/templates/static/exports.css
+  s_23acbe2bbd9768::t_125843d27bef88 5,13-14,24
+archivebox/templates/static/key-value-editor.js
+  s_fad57410e2a73c::t_5124d39bffdb87 158,385,387,389,391,472,474,479,563
+archivebox/templates/static/library/folders.css
+  s_23acbe2bbd9768::t_4aea25b1887d5d 1,296,311-315,330,342,359,568,814,826,868,870-871,889,898,905,909,914,919,938,942-945,952,954-955,989,999,1015-1016
+archivebox/templates/static/plugins/config-quantity.css
+  s_23acbe2bbd9768::t_4f6440f9db5aa6 2-4,6,9
+archivebox/templates/static/plugins/config.css
+  s_dd342cc13f6238::t_d7cd3e5f5a1017 32,44,57,71-72,78,107-108,144-146,150,164,168,171,175-176,178,181-183
+archivebox/templates/static/plugins/url-rules.css
+  s_23acbe2bbd9768::t_2f1ae6777925c0 14,27,30,35,37,39,45-46,51-52,55,57,62-63,69,78,82
+archivebox/templates/static/progress-monitor.css
+  s_23acbe2bbd9768::t_425e6934b9629d 25,29,31,34,61,118,122-125,151,155-156,176,178,180,194,196-197,199,201-203,208-210,219,222-223,244-245,260-261,267,272,282-283,289,292,296,299-300,336,338,342-344,349,359,368,380,384-387,395-397,401-402,409-416,427,430,439-442,446-447,449,451,455,464-465,468-469,478-481,486-487,496,501,505,512,516,523,526,529,534,537,542-543,547,555-556,570,573,576,587,603,609,635-636,643,648,653-654,659-660,667-668,672,679-681,684,690,698,703,708-709,736,761,774,780,787-788,842,860,878,892,899,904-906,928,931,966,986-988,1034,1037-1038,1041,1047,1050,1061,1066,1077,1084,1121-1122,1132,1136,1153,1164-1165,1183-1184,1195-1196,1259,1265,1271,1275,1281,1285,1289,1294,1306,1316-1317,1320,1323
+archivebox/templates/static/progress-monitor.js
+  s_23acbe2bbd9768::t_4a9f999e64a4ec 528-529,900,909-910,912,914,916,1042,1068,1540,1641,1685,1788-1790
+archivebox/templates/static/search/field.css
+  s_23acbe2bbd9768::t_f67263d4466e35 6-10,36,102
+archivebox/templates/static/setup_wizard.css
+  s_23acbe2bbd9768::t_f66a259f649c64 3-4,12,14,16-17,20-23,25-46,48-49,52-53,55-57,59,66,68-69,71-74,76-84,87,89-91,93,96-97,100,102,104-108,110
+archivebox/templates/static/setup_wizard.js
+  s_dd342cc13f6238::t_255af56e89017d 128-134,136-148,151-153,445,461,567,618
+archivebox/templates/static/share.js
+  s_5ec7e1aa914d69::t_f033d22c10116f 1-575
+archivebox/templates/static/storage/backblaze.svg
+  s_e2d50333f2035e::t_3096342cc08d75 1
+archivebox/templates/static/storage/cloudflare.svg
+  s_e2d50333f2035e::t_2da24fbc33ca62 1-8
+archivebox/templates/static/storage/digital-ocean.svg
+  s_e2d50333f2035e::t_bcade61f994b22 1-7
+archivebox/templates/static/storage/icloud.svg
+  s_3edee46b0f31d6::t_6a8d4b8f71e4b7 1
+archivebox/templates/static/storage/onedrive.svg
+  s_3edee46b0f31d6::t_5087435d4da697 1-10
+archivebox/templates/static/storage/oracle.svg
+  s_e2d50333f2035e::t_aa194f48c34930 1
+archivebox/templates/static/storage/scaleway.svg
+  s_e2d50333f2035e::t_2a8f1eb151cae9 1
+archivebox/templates/static/tag-color-hues.js
+  s_fad57410e2a73c::t_b96d3fd51fa455 17
+archivebox/templates/static/tag-colors.js
+  s_fad57410e2a73c::t_8aa98ff6981f51 9,22-24
+archivebox/templates/static/typography.css
+  s_23acbe2bbd9768::t_9e6804f468b767 3-12,14
+archivebox/tests/conftest.py
+  s_557010352b5004::t_4f5d1c2f892fbf 27-28,231-233,1543-1554,1962-1963,1980-1981,1990
+archivebox/tests/test_admin_button_layout.py
+  s_557010352b5004::t_8bc8481bdec705 52,73,88-91
+archivebox/tests/test_admin_timing.py
+  s_dd342cc13f6238::t_aad27a6bb5332c 136
+archivebox/tests/test_admin_upload.py
+  s_557010352b5004::t_c202ff3a749161 5,30,345
+archivebox/tests/test_allauth_password_reset.py
+  s_fad57410e2a73c::t_239d020659596f 98,141-147,314-323,334,368,384-387,433-435,464-465,469,513
+archivebox/tests/test_allowed_public_hosts.py
+  s_557010352b5004::t_588e32c27a1fc6 449-487
+archivebox/tests/test_api_v1_auth_browser_session.py
+  s_557010352b5004::t_3970e078c78b5d 33
+archivebox/tests/test_api_v1_cli_add.py
+  s_fad57410e2a73c::t_69092893ac62bb 8,425,427,429
+archivebox/tests/test_api_v1_core_archiveresults.py
+  s_a229c5e6d7a13b::t_56d0c77623ba2e 145-154,402
+archivebox/tests/test_api_v1_core_snapshot_snapshot_id.py
+  s_3edee46b0f31d6::t_fa2d4b9d3118da 8,46-47
+archivebox/tests/test_api_v1_crawls_crawl_crawl_id_files_folder_filename.py
+  s_dd342cc13f6238::t_2c5b8c3f6faa40 126-129,138,153-163
+archivebox/tests/test_archive_result_detail.py
+  s_557010352b5004::t_c048bfae42bf93 81,85-86,102-103,126-139,242,286-289
+archivebox/tests/test_archive_result_service.py
+  s_fad57410e2a73c::t_8cccd323d1f981 390-393,404,431-432,442
+archivebox/tests/test_archive_storage_isolation.py
+  s_5ec7e1aa914d69::t_6dd0344bafbc14 25,101,135
+archivebox/tests/test_authenticated_provider_replay.py
+  s_fad57410e2a73c::t_0b89bf32815126 9,11,13,16,18-19,28-87
+archivebox/tests/test_cli_add_1.py
+  s_fad57410e2a73c::t_3612c1cdad1f4a 18,35-42,265-267
+archivebox/tests/test_cli_add_2.py
+  s_fad57410e2a73c::t_18c28bdd0ce58d 159,161,163,471-472
+archivebox/tests/test_cli_add_4.py
+  s_3edee46b0f31d6::t_8137418c4facf9 491-492
+archivebox/tests/test_cli_config.py
+  s_5322c8a721b9a7::t_04291e172ca9e1 9,11,385-428
+archivebox/tests/test_cli_extract.py
+  s_557010352b5004::t_fcdc9a36c4b112 70-72,271-272,308-310
+archivebox/tests/test_cli_extract_input.py
+  s_a229c5e6d7a13b::t_49a189cd3927ef 218-220,270-272,320-322,371-373,428-430,484-486,541
+archivebox/tests/test_cli_list.py
+  s_fad57410e2a73c::t_f5e98a4b107813 142-150
+archivebox/tests/test_cli_server.py
+  s_fad57410e2a73c::t_2c2a69e6fd082b 235-236
+archivebox/tests/test_config_MAX_limits.py
+  s_23acbe2bbd9768::t_0dd04928b67398 11,196
+archivebox/tests/test_crawl_owner_transfer.py
+  s_7914a6170e56a3::t_4dc2faf0283dd3 191-243
+archivebox/tests/test_crawl_runner.py
+  s_557010352b5004::t_18acf5f75a8ef0 100-101
+archivebox/tests/test_crawl_runner_2.py
+  s_dd342cc13f6238::t_8e1e9ad5eadf90 644-687
+archivebox/tests/test_crawl_service.py
+  s_3edee46b0f31d6::t_8db8c448c827a6 5,27-28
+archivebox/tests/test_export_permissions.py
+  s_00dd9fb7da5c2b::t_540ccbf6a184e7 66,98,107-109,119-126
+archivebox/tests/test_folder_ownership.py
+  s_5ec7e1aa914d69::t_ccf143ccb71190 7,118-260
+archivebox/tests/test_frozen_crawl_config.py
+  s_557010352b5004::t_b460bb1efda5ee 2,364
+archivebox/tests/test_gallery_recipe_availability.py
+  s_4fee15f1dc263b::t_f68483cb6206b3 287-315
+archivebox/tests/test_http_backpressure.py
+  s_fad57410e2a73c::t_4784d85598b23c 58
+archivebox/tests/test_machine_models.py
+  s_557010352b5004::t_5864329725873b 582
+archivebox/tests/test_manifest_path_resolution.py
+  s_3edee46b0f31d6::t_253de7c4998ae2 104
+archivebox/tests/test_member_permissions.py
+  s_dd342cc13f6238::t_871ca3414e95a1 87-118,136,138-142,187-246,252-254,267,274,507-509,571-573,575-576,581,622-865
+archivebox/tests/test_memento.py
+  s_557010352b5004::t_ccafbc49e664bc 412,574
+archivebox/tests/test_migrations_08_to_09.py
+  s_a229c5e6d7a13b::t_08680ee3d9d240 960,965-967
+archivebox/tests/test_model_preview.py
+  s_557010352b5004::t_76ad797040edb1 77-86
+archivebox/tests/test_native_embedded_pages.py
+  s_557010352b5004::t_844a1e7f6b7cfb 105,111-112,117-121
+archivebox/tests/test_opencode_agent_3.py
+  s_fad57410e2a73c::t_ad1e6f629ce036 1-5
+archivebox/tests/test_operator_field_ui.py
+  s_557010352b5004::t_7d494e6414348c 265-268
+archivebox/tests/test_operator_search.py
+  s_557010352b5004::t_705536e295150c 59-96,160-166
+archivebox/tests/test_orm_helpers.py
+  s_fad57410e2a73c::t_61930dda0b6839 1,53,98-100,110
+archivebox/tests/test_plugin_full_manifests.py
+  s_557010352b5004::t_431c87998f2125 54-56,171,174
+archivebox/tests/test_plugin_replay_capabilities.py
+  s_dd342cc13f6238::t_67a2ae988bf339 28-33
+archivebox/tests/test_plugin_template_results.py
+  s_557010352b5004::t_e7039513440505 6,73,88,109,147-149
+archivebox/tests/test_postgres_backend.py
+  s_5322c8a721b9a7::t_0ba678e0044126 50-58,160-202,206-210,247-253,1275-1289,1300,1342,1375
+archivebox/tests/test_provider_plugin_replay.py
+  s_fad57410e2a73c::t_89245efc14600e 11,52-92,161,213-227,282,354,363-367,384,393,403-406,416
+archivebox/tests/test_provider_workflow_isolation.py
+  s_fad57410e2a73c::t_e51e97a2b46f80 30-31,46
+archivebox/tests/test_public_search_browsing.py
+  s_fad57410e2a73c::t_d7571dcac8882c 67-79
+archivebox/tests/test_recursive_crawl_3.py
+  s_557010352b5004::t_76686a1dd3f628 273-275,280
+archivebox/tests/test_redirected_resource_replay.py
+  s_557010352b5004::t_e1ab1f9ffc0f60 11,57-64
+archivebox/tests/test_release_workflow.py
+  s_94d480755c68bc::t_3a9d85394ab009 187-190,198-199,297-363
+archivebox/tests/test_request_output_manifests.py
+  s_3edee46b0f31d6::t_36a10ff4b0cc71 20,34
+archivebox/tests/test_resource_admission.py
+  s_fad57410e2a73c::t_9d5f7de94828a2 2,529-542,715
+archivebox/tests/test_search_browsing_ui.py
+  s_557010352b5004::t_81ed443975fabc 59-62
+archivebox/tests/test_search_providers.py
+  s_3edee46b0f31d6::t_c24a462c04a99a 229-232,264-265,563-564,570
+archivebox/tests/test_sentry_plugin.py
+  s_fad57410e2a73c::t_8057d8b7657dc7 8,511-515,517,520-522,538,621,946
+archivebox/tests/test_server_automatic_url.py
+  s_fd8d2e6184ef9f::t_a4e5a07398895d 53,78
+archivebox/tests/test_server_security_browser.py
+  s_dd342cc13f6238::t_95e2fdd664683e 229-246
+archivebox/tests/test_settings_signal_webhooks.py
+  s_fad57410e2a73c::t_55793289c6b050 74-76
+archivebox/tests/test_settings_stream.py
+  s_557010352b5004::t_21b9f15252374b 281
+archivebox/tests/test_setup_script.py
+  s_fad57410e2a73c::t_918038d68eff19 47-58
+archivebox/tests/test_snapshot_accessibility.py
+  s_557010352b5004::t_7b267ff05fb3be 234-235,326-334,336-343,386-387
+archivebox/tests/test_snapshot_exports.py
+  s_557010352b5004::t_73a3df6f525daa 380,540-541,547
+archivebox/tests/test_snapshot_file_navigation.py
+  s_557010352b5004::t_35ea4de56f0918 58-59,62-66,74-87,92-93,97,101,104-105,190-253,313,329-341,343-350,361-362,368-369,371-378,382-511
+archivebox/tests/test_snapshot_file_size.py
+  s_e2d50333f2035e::t_56f9f220e7fb76 45-47
+archivebox/tests/test_snapshot_output_stacks.py
+  s_557010352b5004::t_77da5748b564ab 4,231-233,1694-1695,1716-1731,2087,2157-2169,2171-2173,2183-2187
+archivebox/tests/test_snapshot_service.py
+  s_390892739c0f55::t_2007b57f249396 8,45-46,353-354,366-368
+archivebox/tests/test_static_asset_cache.py
+  s_fad57410e2a73c::t_27b1132cbab798 107,121,130-134
+archivebox/tests/test_storage_files.py
+  s_557010352b5004::t_d4803c8e1492f3 19-20,25,32-74,100-101,109,117-118,121,129-171,192-202,214-216,226,494-501,505,507-510,512-516,606-615,617-618,629-635,649,1145-1146,1162-1168,1185,1208-1210,1548,2189,2257-2287
+archivebox/tests/test_storage_update.py
+  s_557010352b5004::t_ce7acc4aab1def 436-437,459-460,462-465,474-475,481,547-548,552-553,561,736-738,740-743,747-762,774-776,1283,1286,1298,1319,1735-1736,1740,1742-1744,1756,1767-1792,1841-1848
+archivebox/tests/test_ui_add_view.py
+  s_dd342cc13f6238::t_0dd65158808d11 898-899,915
+archivebox/tests/test_ui_add_view_runtime.py
+  s_fad57410e2a73c::t_d548fe612534ac 10,444-446,554,556,558,756
+archivebox/tests/test_ui_admin_actions_rendering.py
+  s_557010352b5004::t_c1934aecddd5b4 23,104-107,333
+archivebox/tests/test_ui_admin_config_widget.py
+  s_557010352b5004::t_5ee6506eb997a6 11,282,372-373,380-382,496,630
+archivebox/tests/test_ui_admin_crawl.py
+  s_557010352b5004::t_3a12c951db46c5 58-70,76,897-900,913-916,1189-1314
+archivebox/tests/test_ui_admin_links.py
+  s_557010352b5004::t_b709619b0ab51a 553-554,558,572-587,728-767
+archivebox/tests/test_ui_admin_snapshot.py
+  s_557010352b5004::t_64a958ff33dfc5 24,182-183,185-195,917-923,1510,1516,1519-1532,2248-2301,2425,2459-2477,2953,3286-3457
+archivebox/tests/test_ui_admin_tag.py
+  s_557010352b5004::t_7d31308d576782 44,312-315
+archivebox/tests/test_ui_config_views.py
+  s_dd342cc13f6238::t_b8b52cd4319ea5 283
+archivebox/tests/test_ui_list_results.py
+  s_557010352b5004::t_6d1de83267866f 65,67-68,76-81,264-265,303-305,420
+archivebox/tests/test_ui_live_progress.py
+  s_557010352b5004::t_7f0ce7e4d57e39 1697-1706,2775
+archivebox/tests/test_ui_networkgraph.py
+  s_557010352b5004::t_b1480066197b01 37-44,96-97,156,163-164,170,211-218,227,231-234
+archivebox/tests/test_ui_persona_browser_state.py
+  s_fad57410e2a73c::t_9fdec97ff0e2ae 163,166-172,191,276-281,305-310
+archivebox/tests/test_ui_progress_metrics.py
+  s_557010352b5004::t_63800a361f7bf9 248,257,283
+archivebox/tests/test_ui_progress_polling.py
+  s_557010352b5004::t_0a6b00a3480c5d 323
+archivebox/tests/test_ui_public_snapshot.py
+  s_fad57410e2a73c::t_85a2205cd6c028 624,1176
+archivebox/tests/test_urls.py
+  s_557010352b5004::t_7bb5650c66b6e9 2318-2325,2336-2339,2341-2345
+archivebox/tests/test_webhook_events.py
+  s_fad57410e2a73c::t_1027886353e4a6 166
+archivebox/tests/test_workflow_persona_merge.py
+  s_fad57410e2a73c::t_cb9d065e6873d7 14,61-67,100,113,120,139-142
+archivebox/tests/test_zip_preview.py
+  s_557010352b5004::t_c6f6244cbd889e 78,80-84,248-251,277-283,384-387,395,434-440
+archivebox/workers/http_server.py
+  s_5ec7e1aa914d69::t_8122f21319bfb7 17-29,91-95
+archivebox/workers/request_activity.py
+  s_fad57410e2a73c::t_ccf12bac0d7de9 245
+archivebox/workers/resource_admission.py
+  s_fad57410e2a73c::t_b01b96e204406b 9,158-160,404,423-450,587-597
+archivebox/workers/runner.py
+  s_fad57410e2a73c::t_6812f540669559 15,210-211,242,246-249,358,481,798-802,861-864,2046,2251,2263,2293
+archivebox/workers/supervisord_util.py
+  s_99b6746b6c0d5b::t_2ff55fe2bb0001 1782
+bin/benchmark_db_backends.py
+  s_dd342cc13f6238::t_d768a35017f9e4 117,140-142,194
+bin/collect_ui_screenshots.sh
+  s_fd8d2e6184ef9f::t_63ac3c5b061e0e 114,403-410,412-441,538-544,554-559,611-613,617-626,660,668,757-761,899-900,904,909-910,916,918-922,1097,1100,1103,1114-1116
+bin/docker_entrypoint.sh
+  s_5322c8a721b9a7::t_677a9b9056d2ff 100-107,115,442,456
+bin/screenshot_gallery_helpers.js
+  s_fad57410e2a73c::t_7c3e5422a75e4e 1170-1174
+bin/screenshot_gallery_helpers.py
+  s_4fee15f1dc263b::t_4636f180c65a2b 704-724,771-783,811-812,1269,1278,1351-1358,1362,1764-1765,1843,1946,1951,1953-1959,2394-2398,2436-2441
+bin/setup.sh
+  s_fad57410e2a73c::t_e1c0479b4d646d 2-7,525
+docs/Usage.md
+  s_5322c8a721b9a7::t_896e6acaaee58f 373
+etc/package.json
+  s_5322c8a721b9a7::t_805e78f0b7bd6f 3
+pyproject.toml
+  s_5322c8a721b9a7::t_5cb05510df4116 3,92-95,257,354,376
+uv.lock
+  s_5322c8a721b9a7::t_a3cff19f427f74 36,50,52,57,69,71,83,90,92,97,107,109,145,293-296
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "fe3dd8816131f637be503ac17a22e1a908dcc66e",
+  "prompts": {},
+  "sessions": {
+    "s_00dd9fb7da5c2b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b0f9-14c8-7e51-bbf2-9441be3c43fc",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    },
+    "s_23acbe2bbd9768": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b0da-653f-7ba0-a214-ca0bf3b72b6e",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    },
+    "s_390892739c0f55": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a74d-3648-7cb3-8eb2-2297e783d9ac",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    },
+    "s_3edee46b0f31d6": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28380-f9c0-78b0-892c-7fe6b1158a07",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    },
+    "s_4888f48186a43a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b099-043b-7353-8580-0610cd0cba87",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    },
+    "s_4fee15f1dc263b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b1e3-8ba2-7663-a76c-9bb19e0721b8",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    },
+    "s_5322c8a721b9a7": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b4b2-f7a1-7e02-b74c-0356f28aa81f",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    },
+    "s_5446a011afc18e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2abfe-bb6f-72f1-b42a-583ecb273c90",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    },
+    "s_557010352b5004": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a272de-befb-7641-b94a-9064172da766",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    },
+    "s_5ec7e1aa914d69": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a216fa-9135-7f82-9814-886f24937e1b",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    },
+    "s_7914a6170e56a3": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28ff6-b61d-7b93-8fee-2dd9e6820e9a",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    },
+    "s_94d480755c68bc": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b1e8-90ba-7c01-8369-866796f19f46",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    },
+    "s_99b6746b6c0d5b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a733-6650-7ac0-8504-4d09f6b9a2c9",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    },
+    "s_a229c5e6d7a13b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29cdc-5454-74c3-a8b2-c7640adaf946",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    },
+    "s_dd342cc13f6238": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b0a9-c60a-7540-97bb-32a14fc67d2f",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    },
+    "s_e2d50333f2035e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2aa5f-a825-7901-ab03-c0c6e23a2677",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    },
+    "s_fad57410e2a73c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b48f-789b-7aa0-821c-d0e948d6f36f",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    },
+    "s_fd8d2e6184ef9f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b09c-1ce2-7c93-a79f-895e8722db68",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
