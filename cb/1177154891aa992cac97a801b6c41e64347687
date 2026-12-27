@@ -1,0 +1,53 @@
+archivebox/misc/serve_static.py
+  s_215d1aaff33cb0::t_ebbf4feaebee2f 1751-1762
+  s_215d1aaff33cb0::t_e1302a404fbbbd 936
+archivebox/tests/test_snapshot_accessibility.py
+  s_215d1aaff33cb0::t_86276de2758b90 43,49,56-62,65,71
+archivebox/core/templatetags/core_tags.py
+  s_215d1aaff33cb0::t_ebbf4feaebee2f 45,747-748,754,756-759
+  s_215d1aaff33cb0::t_cb6c9e8b70e599 760-765,868,878,886-887,899
+archivebox/core/list_results_util.py
+  s_5322c8a721b9a7::t_e157084a8e2384 260
+archivebox/templates/admin/snapshots_grid.html
+  s_99b6746b6c0d5b::t_5f80ec54ccd61a 15,27
+archivebox/tests/test_member_permissions.py
+  s_99b6746b6c0d5b::t_de1e1e0f127470 813
+archivebox/tests/test_operator_search.py
+  s_215d1aaff33cb0::t_f14e86a256e51d 295-296,322
+archivebox/tests/test_ui_admin_snapshot.py
+  s_99b6746b6c0d5b::t_9bdceaad56f099 494,510
+docs/ArchiveBox-Plugin-URLs.md
+  s_215d1aaff33cb0::t_4b582650339405 19,27,35,40,47-48,59,61,67,72-74,80,82-83,85-88,90-92,111,115,117,122-123,126-129,134-137,139-141,157,207
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "cb1177154891aa992cac97a801b6c41e64347687",
+  "prompts": {},
+  "sessions": {
+    "s_215d1aaff33cb0": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b9c1-9ea5-7132-a7ce-e96d397bc4c2",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    },
+    "s_5322c8a721b9a7": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b4b2-f7a1-7e02-b74c-0356f28aa81f",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    },
+    "s_99b6746b6c0d5b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a733-6650-7ac0-8504-4d09f6b9a2c9",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
