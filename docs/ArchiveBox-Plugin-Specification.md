@@ -4,13 +4,28 @@ ArchiveBox and `abx-dl` share the [Plugin Contract](https://github.com/ArchiveBo
 
 ## 🧩 Plugin files
 
-| File | Purpose |
-| --- | --- |
-| `config.json` | JSON Schema for settings, dependencies and outputs |
-| `on_CrawlSetup__*` | Executable hooks that prepare shared resources for a Crawl |
-| `on_Snapshot__*` | Executable hooks that run for each Snapshot |
-| `templates/icon.html`, `card.html`, `full.html` | [Icon, preview and full viewer](https://archivebox.io/plugins/resources/templates/) |
-| `app.py`, `presentation.py` | Optional [application and presentation modules](https://archivebox.io/plugins/resources/django-models/) |
+[Chrome](https://github.com/ArchiveBox/abx-plugins/tree/main/abx_plugins/plugins/chrome) has hooks for both events, an application module and custom settings. These are the files to look at first.
+
+```text
+abx_plugins/plugins/chrome/
+├── config.json
+├── app.py
+├── on_CrawlSetup__89_chrome_kill_zombies.js
+├── on_CrawlSetup__90_chrome_launch.daemon.bg.js
+├── on_CrawlSetup__91_chrome_wait.js
+├── on_Snapshot__00_chrome_launch.daemon.bg.js
+├── on_Snapshot__01_chrome_tab.daemon.bg.js
+├── on_Snapshot__30_chrome_navigate.js
+├── templates/
+│   ├── icon.html
+│   ├── card.html
+│   ├── full.html
+│   └── config/
+│       ├── CHROME_RESOLUTION.html
+│       └── CHROME_WAIT_FOR.html
+├── screenshot.json
+└── tests/
+```
 
 Open a plugin in the [catalog](https://archivebox.io/plugins/) and click **config.json** to read its manifest. The [Title](https://archivebox.io/plugins/title/) hook saves `title.txt` and supplies the Snapshot title. [SocialList](https://github.com/ArchiveBox/abx-plugins/tree/main/abx_plugins/plugins/sociallist) uses templates and Python modules to display posts and replies from existing Snapshots.
 
@@ -45,16 +60,82 @@ Each entry in `config.json` → `properties` defines a setting. For example, [yt
 | `min_version`, `max_version` | Inclusive bounds for an installed program. Equal bounds require an exact version. |
 | `x-python-dependencies` | Sonic declares the `sonic-client` Python package separately from the Sonic server binary. |
 
+### Installing dependencies with abxpkg
+
+For each entry in `required_binaries`, [abxpkg](https://github.com/ArchiveBox/abxpkg) tries the listed providers in order. `overrides` supplies provider-specific installation arguments.
+
+```text
+yt-dlp
+├── {YTDLP_BINARY}   env → uv
+├── {NODE_BINARY}    env → node → apt → brew
+└── {FFMPEG_BINARY}  env → apt → brew
+```
+
+[2Captcha](https://github.com/ArchiveBox/abx-plugins/blob/main/abx_plugins/plugins/twocaptcha/config.json) uses the same mechanism for a browser extension. It requires the `chrome` plugin and declares `twocaptcha` with `binproviders: "env,chromewebstore"`. Its `chromewebstore` override supplies the extension ID and `--name=twocaptcha`.
+
+### Match a hook to a URL
+
+[Bluesky](https://github.com/ArchiveBox/abx-plugins/blob/main/abx_plugins/plugins/bluesky/config.json) uses `input_url_patterns` to select when to run its Snapshot hook. The key is the hook filename without its script extension.
+
+```json
+{
+  "input_url_patterns": {
+    "on_Snapshot__55_bluesky": {
+      "scheme": "https",
+      "domain": ["bsky.app"],
+      "noresults": "No matching bluesky URL",
+      "navigation_file": "chrome/navigation.json"
+    }
+  }
+}
+```
+
+When the navigation data rules out a match, the runner records `skipped` with the reason from `noresults`. A hook that runs and finds nothing to save returns `noresults`. To filter the URLs a Crawl accepts, use [`URL_ALLOWLIST` and `URL_DENYLIST`](https://archivebox.io/docs/dev/Configuration.html#url-allowlist).
+
 ## 🪝 Hook lifecycle
 
-Hook filenames follow `on_<event>__<order>_<name>` followed by the script extension. The number sets the start order within that event.
+Hook filenames follow `on_<event>__<order>_<name>` followed by the script extension. The [runner](https://github.com/ArchiveBox/abx-dl/blob/main/abx_dl/models.py) sorts each event’s hooks by number, then by name. An omitted number sorts as `0`. Mark the script executable and set the interpreter in its first line. JavaScript and Python hooks share the same arguments, environment and stdout format.
 
 1. [`on_CrawlSetup__90_chrome_launch.daemon.bg.js`](https://github.com/ArchiveBox/abx-plugins/blob/main/abx_plugins/plugins/chrome/on_CrawlSetup__90_chrome_launch.daemon.bg.js) starts the browser shared by the Crawl.
 2. [`on_Snapshot__30_chrome_navigate.js`](https://github.com/ArchiveBox/abx-plugins/blob/main/abx_plugins/plugins/chrome/on_Snapshot__30_chrome_navigate.js) opens the URL and writes `chrome/navigation.json`.
 3. [`on_Snapshot__31_ytdlp.finite.bg.py`](https://github.com/ArchiveBox/abx-plugins/blob/main/abx_plugins/plugins/ytdlp/on_Snapshot__31_ytdlp.finite.bg.py) downloads media and sidecar files while later hooks run.
 4. [`on_Snapshot__99_index_sonic.py`](https://github.com/ArchiveBox/abx-plugins/blob/main/abx_plugins/plugins/search_backend_sonic/on_Snapshot__99_index_sonic.py) indexes saved text and metadata by Snapshot ID.
 
-The runner waits for a foreground hook to exit. A `.bg.` hook signals readiness with its first line on stdout. `.finite.` marks a job that finishes on its own. `.daemon.` marks a service that runs until cleanup. Sonic sets `wait_for_background_cleanup: true` so it reads completed files.
+### Foreground and background hooks
+
+```text
+Crawl setup
+├── 90  Launch Chrome → ready
+└── 91  Wait for Chrome → exit
+    │
+    ├── For each Snapshot
+    │   ├── 30  Navigate → exit
+    │   ├── 31  yt-dlp → ready → download in background
+    │   ├── 54  Title → exit
+    │   ├──     Stop background hooks and finish writes
+    │   ├── 93  Hashes → exit
+    │   └── 99  Sonic → exit
+    │
+    └── Crawl cleanup → stop Chrome
+```
+
+A foreground hook holds up the next hook until it exits. For `.bg.`, write and flush one line to stdout as soon as the next hook can start. Send startup logs to stderr. [yt-dlp](https://github.com/ArchiveBox/abx-plugins/blob/main/abx_plugins/plugins/ytdlp/on_Snapshot__31_ytdlp.finite.bg.py) prints `yt-dlp download started`. Chrome signals readiness when the browser session starts.
+
+`.finite.` describes a job that finishes on its own. `.daemon.` describes a service. Both use the same `.bg.` readiness and cleanup rules. If a required `.daemon.bg` process fails after startup, [abx-dl stops the affected Snapshot](https://github.com/ArchiveBox/abx-dl/blob/main/abx_dl/services/snapshot_service.py).
+
+To wait for a particular set of files, set `hook_wait_for_output_groups`. [Parse Text URLs](https://github.com/ArchiveBox/abx-plugins/blob/main/abx_plugins/plugins/parse_txt_urls/config.json) maps `on_Snapshot__71_parse_txt_urls` to `["saved-documents"]` so it can read files saved by other plugins.
+
+### Cleanup and signals
+
+| When | What the hook receives |
+| --- | --- |
+| Snapshot cleanup | `SIGTERM` for running Snapshot hooks. Dependents stop before their dependencies, so a recorder can finish writing while Chrome is still running. |
+| Crawl cleanup | `SIGTERM` for the remaining Crawl setup hooks after the Snapshots finish. |
+| Grace period expires | `SIGKILL` for processes still running. Normal cleanup allows the hook’s timeout. During an abort the runner caps the grace period at 15 seconds. |
+
+Handle `SIGTERM` by flushing output, emitting the final result and exiting. yt-dlp blocks `SIGTERM` during downloads so FFmpeg can finish merging files within the grace period. [Hashes](https://github.com/ArchiveBox/abx-plugins/blob/main/abx_plugins/plugins/hashes/config.json) and Sonic set `wait_for_background_cleanup: true` to read the finished files.
+
+ArchiveBox handles [`SIGHUP`](https://github.com/ArchiveBox/ArchiveBox/blob/dev/archivebox/core/shutdown_util.py) in the parent process. The hook shutdown sequence starts with `SIGTERM`.
 
 ## 📥 Inputs and outputs
 
@@ -75,6 +156,83 @@ Crawl setup hooks communicate through files and running services. Snapshot hooks
 
 `output_str` can carry a relative path, text or a status message. Title sets `output_str_type: "text"` and `default_output_path: "title.txt"`. yt-dlp declares the formats it saves in `output_mimetypes` and groups its previews under **Embedded media** with `snapshot_output_group: "embedded_media"`.
 
+### JSONL records
+
+| `type` | What to emit | What ArchiveBox saves |
+| --- | --- | --- |
+| `Snapshot` | `url`, optionally `title`, `tags` and `bookmarked_at` | A discovered URL. Crawl depth and URL filters determine which links ArchiveBox follows. |
+| `Tag` | `name` and the current `snapshot_id` | A Tag and its assignment to that Snapshot |
+| `ArchiveResult` | `status` and `output_str`, optionally `output_json` and `output_files` | The hook’s status, output, structured metadata and file inventory |
+
+Use the [Python](https://github.com/ArchiveBox/abx-plugins/blob/main/abx_plugins/plugins/base/utils.py) or [JavaScript](https://github.com/ArchiveBox/abx-plugins/blob/main/abx_plugins/plugins/base/utils.js) helpers to include `snapshot_id`, `plugin` and `hook_name` from `EXTRA_CONTEXT`. [AutoTag](https://github.com/ArchiveBox/abx-plugins/blob/main/abx_plugins/plugins/autotag/on_Snapshot__85_autotag.py) calls `emit_tag_record(**record)` for each tag. [Title](https://github.com/ArchiveBox/abx-plugins/blob/main/abx_plugins/plugins/title/on_Snapshot__54_title.js) calls `emitArchiveResultRecord(status, extractedTitle || output || error || "")`.
+
+[Parse Text URLs](https://github.com/ArchiveBox/abx-plugins/blob/main/abx_plugins/plugins/parse_txt_urls/on_Snapshot__71_parse_txt_urls.py) writes discovered links to `urls.jsonl` for link search and emits a `Snapshot` for each URL to follow. The runner assigns each child its parent’s depth plus one.
+
+```python
+record = {
+    "type": "Snapshot",
+    "url": found_url,
+    "plugin": PLUGIN_NAME,
+    "depth": depth + 1,
+}
+emit_snapshot_record(record)
+```
+
+Save files relative to the hook’s working directory. For a file result, put the primary path in `output_str` and any additional paths in `output_files`. ArchiveBox reads their sizes from disk and collects remaining files during cleanup.
+
+### Record versions
+
+The [hook JSONL interface](https://github.com/ArchiveBox/abx-plugins#hook-jsonl-interface) dispatches each line by `type`. The [record definitions](https://github.com/ArchiveBox/abx-dl/blob/main/abx_dl/models.py) ship with `abx-dl`. ArchiveBox sets `schema_version` to its own release version when serializing model records.
+
+| `type` | Key fields in ArchiveBox JSONL |
+| --- | --- |
+| [Crawl](https://github.com/ArchiveBox/ArchiveBox/blob/dev/archivebox/crawls/models.py) | `id`, `urls`, `max_depth`, `status`, `persona_id`, `folder_id` |
+| [Snapshot](https://github.com/ArchiveBox/ArchiveBox/blob/dev/archivebox/core/models.py) | `id`, `crawl_id`, `url`, `title`, `bookmarked_at`, comma-separated `tags` |
+| Tag | `id`, `name` |
+| ArchiveResult | `id`, `snapshot_id`, `plugin`, `hook_name`, `status`, `output_str`, `start_ts`, `end_ts` |
+| [Machine](https://github.com/ArchiveBox/ArchiveBox/blob/dev/archivebox/machine/models.py) | `id` identifies the host running processes. |
+| BinaryRequest | `name`, `machine_id`, `binproviders`, `overrides` |
+| Binary | `id`, `machine_id`, `binprovider`, `abspath`, `version`, `sha256` |
+| Process | `id`, `machine_id`, `parent_id`, `cmd`, `pwd`, `status`, `exit_code` |
+
+## 🖼️ Templates and files
+
+```text
+abx_plugins/plugins/
+├── responses/templates/directory_grid.html
+├── seo/templates/snapshot_head.html
+├── seo/templates/snapshot_header.html
+├── sociallist/templates/snapshot_footer.html
+├── caddl/
+│   ├── presentation.py
+│   ├── templates/caddl/model_viewer.html
+│   └── static/model-viewer/viewer.js
+└── vidgrid/
+    ├── static/vidgrid/vidgrid.css
+    ├── static/vidgrid/vidgrid.js
+    └── templates/snapshot_list/vidgrid/
+        ├── index.html
+        ├── title.txt
+        ├── icon.svg
+        └── query.txt
+```
+
+| What to customize | Where to put it |
+| --- | --- |
+| Snapshot output | `templates/icon.html`, `card.html` and `full.html` supply the icon, preview card and full viewer. |
+| Snapshot page | SEO adds metadata in `snapshot_head.html` and `snapshot_header.html`. SocialList adds `snapshot_footer.html`. |
+| Settings | `templates/config/CHROME_RESOLUTION.html` renders the `CHROME_RESOLUTION` field. |
+| Directory listing | [Responses](https://github.com/ArchiveBox/abx-plugins/blob/main/abx_plugins/plugins/responses/templates/directory_grid.html) uses `directory_grid.html` to show the files Chrome loaded. |
+| Styles and scripts | Put files in `static/<plugin>/` and load them with Django’s `{% static "vidgrid/vidgrid.js" %}` tag. |
+
+![Captured responses with previews of images, scripts and text](https://archivebox.io/screenshots/snapshot-view-responses-desktop.png)
+
+### File browser and previews
+
+Add a view to the [file browser](https://github.com/ArchiveBox/ArchiveBox/tree/dev/archivebox/templates/snapshot_files) with `templates/snapshot_files/<name>/filetypes.txt`. Enter one MIME type (`application/pdf`), top-level type (`image`) or path glob (`*.glb`) per line. `title.txt` sets the label. `layout.txt` selects `list`, `grid` or `preview`.
+
+To open a saved file from any extractor, register its extensions in `file_preview_extensions`. [CAD/3D Downloader](https://github.com/ArchiveBox/abx-plugins/blob/main/abx_plugins/plugins/caddl/config.json) lists `.glb`, `.obj` and `.stl` among its formats. Its [presentation module](https://github.com/ArchiveBox/abx-plugins/blob/main/abx_plugins/plugins/caddl/presentation.py) renders the viewer with `render_file_preview` and serves the scripts listed in `replay_assets` → `file-preview` through `serve_replay_asset_response`.
+
 ## 🎞️ Snapshot list viewers
 
 A plugin registers a view in the **Snapshot view** menu with `templates/snapshot_list/<name>/index.html`. The directory name sets the URL parameter (`?view=vidgrid`). `title.txt` supplies the menu label, `icon.svg` the icon and `query.txt` the default [search query](https://archivebox.io/docs/dev/ArchiveBox-Query-Language.html).
@@ -92,7 +250,54 @@ Viewer plugins can share templates, styles and saved outputs. For example, [Podc
 
 The view name can differ from the plugin name. [Graph](https://archivebox.io/plugins/networkgraph/) uses `?view=graph` and declares `NETWORKGRAPH_BATCH_SIZE` in `networkgraph/config.json` to control how many Snapshots it reads per request.
 
+## 🛠️ Django apps, URLs and models
+
+```text
+abx_plugins/plugins/
+├── networkgraph/
+│   ├── app.py
+│   ├── views.py
+│   ├── static/graph.mjs
+│   ├── templates/networkgraph/index.html
+│   └── templates/admin_archive_results_cards.html
+├── storage/
+│   ├── app.py
+│   ├── worker.py
+│   ├── templates/index.html
+│   └── templates/admin_environment_cards.html
+└── twocaptcha/
+    ├── config.json
+    └── app/
+        ├── __init__.py
+        ├── fixtures.py
+        └── migrations/0001_default_rules.py
+```
+
+Set `app_module` in `config.json` to the dotted Python path. ArchiveBox calls `get_urlpatterns(host)` to collect Django URL patterns. [OpenCode](https://github.com/ArchiveBox/abx-plugins/blob/main/abx_plugins/plugins/opencode/app.py) delegates these to `archivebox/urls.py` inside its plugin directory and exposes CLI commands through `get_cli_commands(host)`.
+
+Use `host.authenticate(request)` and check access in the view before returning the page, data or assets.
+
+| Admin page | Routes | Access |
+| --- | --- | --- |
+| [Graph](https://github.com/ArchiveBox/abx-plugins/blob/main/abx_plugins/plugins/networkgraph/app.py) | `/admin/graph/`, `data/`, `assets/` | Users with permission to view Snapshots |
+| [Storage](https://github.com/ArchiveBox/abx-plugins/blob/main/abx_plugins/plugins/storage/app.py) | `/admin/storage/`, `data/`, `assets/` | Superusers |
+| [Bandwidth](https://github.com/ArchiveBox/abx-plugins/blob/main/abx_plugins/plugins/bandwidth/app.py) | `/admin/bandwidth/`, `data/`, `assets/` | Superusers |
+
+![Bandwidth by machine, plugin, network interface and site](https://archivebox.io/screenshots/bandwidth-desktop.png)
+
+### Models and default Rules
+
+When the module exports `AppConfig`, ArchiveBox adds it to `INSTALLED_APPS`. Give the app a unique `label`. Define Django models in `app/models.py` and include their [migrations](https://docs.djangoproject.com/en/6.0/topics/migrations/) in `app/migrations/`. Call `register_webhooks(model)` from `AppConfig.ready()` to register [Webhooks](https://archivebox.io/reference/webhooks/) for model changes.
+
+[2Captcha](https://github.com/ArchiveBox/abx-plugins/tree/main/abx_plugins/plugins/twocaptcha/app) uses `app_module: "abx_plugins.plugins.twocaptcha.app"` and the label `abx_twocaptcha`. It installs three [Rules](https://archivebox.io/docs/dev/Rules-Engine.html) on `CAPTURE_COMPLETED`.
+
+1. `fixtures.py` defines `TAG_RULES` with stable IDs from `rule_id()`. Each Rule searches the capture output and adds `captcha`, `captcha-solved` or `captcha-failed`.
+2. `0001_default_rules.py` depends on `api.0009_default_url_rules`. Its `RunPython` operation gets the historical model with `apps.get_model("api", "Rule")` and creates each missing Rule once. An existing ID or name takes precedence.
+3. For later revisions, [`update_rule()`](https://github.com/ArchiveBox/abx-plugins/blob/main/abx_plugins/plugins/base/django.py) matches the original fields so local edits and deletions survive. Rolling back the initial migration removes only unused, unchanged defaults.
+
 ## 🔎 Commands and search providers
+
+[Word2Vec](https://github.com/ArchiveBox/abx-plugins/blob/main/abx_plugins/plugins/search_backend_word2vec/config.json) registers `similar:` in `search_operators` with an `icon` and `description`. Its `search_scope` command handles queries such as `similar:"radio astronomy"`.
 
 `commands` maps each command name to a plugin-relative executable and arguments. [Sonic](https://github.com/ArchiveBox/abx-plugins/blob/main/abx_plugins/plugins/search_backend_sonic/config.json) registers three commands.
 
@@ -106,6 +311,6 @@ The view name can differ from the plugin name. [Graph](https://archivebox.io/plu
 
 `search` looks up indexed text. `flush` removes indexed entries. [`search_candidates`](https://github.com/ArchiveBox/abx-plugins#candidate-scoped-search) reads one JSON request containing Snapshot IDs and search terms from stdin. It returns matches by ID on stdout. An omitted ID means the result is unknown.
 
-Sonic declares `x-runtimes: ["archivebox"]` and `x-auto-run: false`. ArchiveBox schedules indexing explicitly. `app_module` registers its search functions and background service. `hidden: true` keeps Sonic out of the [plugin catalog](https://archivebox.io/plugins/).
+Sonic declares `x-runtimes: ["archivebox"]` and `x-auto-run: false`. ArchiveBox schedules indexing explicitly. Its [application module](https://github.com/ArchiveBox/abx-plugins/blob/main/abx_plugins/plugins/search_backend_sonic/app.py) provides search functions, registers `worker_sonic` through `get_services(host, config)` and supplies indexing jobs through `get_update_jobs(host)`. `hidden: true` keeps Sonic out of the [plugin catalog](https://archivebox.io/plugins/).
 
 [Plugin layouts](https://archivebox.io/plugins/resources/specification/) · [Runtime configuration](https://archivebox.io/plugins/resources/runtime-configuration/) · [Lifecycle and hooks](https://archivebox.io/plugins/resources/lifecycle-and-hooks/) · [Setting up Search](https://archivebox.io/docs/dev/Setting-up-Search.html)

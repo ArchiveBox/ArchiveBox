@@ -29,6 +29,20 @@ Find public Snapshots with “astronomy” or “telescope” in the title and e
 
 Use uppercase `AND` and `OR`. ArchiveBox evaluates `~` first, then `AND`, then `OR`. Parentheses change the order.
 
+Compare the effect of moving the parentheses.
+
+```text
+site:*.nasa.gov (title:Webb OR title:Hubble)
+├── NASA pages with Webb in the title
+└── NASA pages with Hubble in the title
+
+site:*.nasa.gov title:Webb OR title:Hubble
+├── NASA pages with Webb in the title
+└── Pages from any site with Hubble in the title
+```
+
+To exclude both titles, use `site:*.nasa.gov ~(title:Webb OR title:Hubble)`. To find the literal phrase “Webb OR Hubble”, use `title:"Webb OR Hubble"`.
+
 ## Search operators
 
 | Example | What it finds |
@@ -45,13 +59,44 @@ Use uppercase `AND` and `OR`. ArchiveBox evaluates `~` first, then `AND`, then `
 | `after:2026-01-01 before:2026-04-01` | Bookmarks from January through March, inclusive (UTC) |
 | `bookmarked:2026-03` | A whole year, month or day (UTC) |
 | [`plugins:screenshot,singlefile`](https://archivebox.io/docs/dev/ArchiveBox-Plugin-Specification.html) | Both plugins succeeded |
-| `filetype:pdf,png` | Either saved file extension. Try `filetype:video` or `filetype:article` for a group of formats. |
+| `filetype:pdf,png` | Either saved file extension |
 | `linksto:arxiv.org` | Pages linking to a URL containing `arxiv.org` |
 | `linkedfrom:news.ycombinator.com` | Pages linked from a matching URL |
 
 `site:`, `tag:`, `plugin:` and `linkedto:` are aliases for `domain:`, `tags:`, `plugins:` and `linksto:`. Tag and plugin names match substrings. Quote values containing spaces or commas. `after:` includes the start date and `before:` excludes the end date.
 
 `deep:` runs a plain text search. With the Word2Vec search plugin enabled, `similar:"radio astronomy"` finds related pages by meaning.
+
+## 📎 Find saved files
+
+To compare a page’s appearance with its saved HTML, search for `domain:nasa.gov plugins:screenshot,singlefile permissions:public`. Open a result and switch between **Screenshot** and **SingleFile**.
+
+![NASA Science, SpaceX Crew Dragon and the NASA Technical Reports Server with both outputs](screenshots/reference/search-plugins.png)
+
+A comma between plugin names requires both to succeed. A comma between file types matches either format. For a Snapshot with both formats, use `filetype:pdf filetype:png`.
+
+| Search | Matching files |
+| --- | --- |
+| `filetype:pdf` | Any PDF, including a page printed to PDF |
+| `filetype:paper` | A downloaded PDF from a successful capture, excluding generated printouts |
+| `filetype:article` | Extracted HTML with at least 500 bytes of article text |
+| `filetype:video` | Video by MIME type or filename extension |
+| `filetype:audio` | Audio by MIME type or filename extension |
+| `filetype:podcast` | An episode identified by the downloader, source URL, title or filename |
+| `filetype:music` | Music saved by yt-dlp, over 150,000 bytes per audio file |
+
+**Snapshot view → Video Grid** starts with `filetype:video`. Add `permissions:public` to see [public videos in Video Grid](https://archivebox.io/docs/dev/ArchiveBox-Plugin-Specification.html#snapshot-list-viewers). The **PDFs** view starts with `filetype:paper`.
+
+## 🔗 Follow links
+
+```text
+news.ycombinator.com  ──────→  arxiv.org
+page containing the link       linked page
+```
+
+- `domain:news.ycombinator.com linksto:arxiv.org` finds saved Hacker News pages that link to arXiv.
+- `domain:arxiv.org linkedfrom:news.ycombinator.com` finds the saved arXiv pages at the other end.
+- `linksto:arxiv.org ~domain:arxiv.org` finds references from other sites.
 
 ## 📁 Advanced filters
 
@@ -69,10 +114,32 @@ In Snapshot admin, type a field followed by `__` to see its comparisons. Use `fi
 - **Lists and metadata** — `in`, `not_in`, `isnull`, `present`, `has_key`
 - **Folders** — `in_folder`, `not_in_folder`, `in_children`
 
-Use the same query in the public index, Snapshot admin, REST API, `archivebox list` and `archivebox search`. Reuse metadata filters in Smart Folders and [Rules](https://archivebox.io/docs/dev/Rules-Engine.html). In the CLI, quote the full query to preserve spaces and parentheses.
+In the public index, use advanced filters on `title`, `url`, `bookmarked_at`, `created_at`, `status`, `permissions`, `tags__name`, `domain` and `output_size`.
+
+## 📂 Save a Smart Folder
+
+1. Select **New smart folder** in the sidebar. Enter a name and a location under **Move to**.
+2. Under **Search**, enter `site:*.nasa.gov (title:Webb OR title:Hubble)`.
+3. Under **Advanced rules**, add `created_at__past_days:30`. **Matching snapshots** shows pages that match both the search and the rule.
+4. Click **Save folder**. The folder follows the last 30 days automatically.
+
+Use metadata filters for Smart Folders and [Rules](https://archivebox.io/docs/dev/Rules-Engine.html). Search within a folder to narrow the results by page text, saved files or links.
+
+## ⌨️ CLI and REST API
+
+Quote the full query in `archivebox list` or `archivebox search` to preserve spaces and parentheses.
 
 ```bash
 archivebox list 'site:*.nasa.gov (title:Webb OR title:Hubble)'
+```
+
+For the [REST API](https://archivebox.io/reference/rest-api/), set `search_mode=query` and send the expression as `search`. `--data-urlencode` preserves the spaces, parentheses and wildcard.
+
+```bash
+curl --get 'http://api.archivebox.localhost:5797/api/v1/core/snapshots' \
+    -H "X-ArchiveBox-API-Key: $ARCHIVEBOX_API_KEY" \
+    --data-urlencode 'search_mode=query' \
+    --data-urlencode 'search=site:*.nasa.gov (title:Webb OR title:Hubble)'
 ```
 
 [Setting up Search](https://archivebox.io/docs/dev/Setting-up-Search.html) · [Search configuration](https://archivebox.io/docs/dev/Configuration.html#search-backend-engine)
