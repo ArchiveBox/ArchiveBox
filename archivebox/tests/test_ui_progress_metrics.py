@@ -13,7 +13,7 @@ from django.core.cache import cache
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
-from archivebox.tests.conftest import ADMIN_TEST_HOST, set_machine_config
+from archivebox.tests.conftest import ADMIN_TEST_HOST, grant, set_machine_config
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -92,6 +92,8 @@ def test_metrics_scope_finished_attempts_and_cached_read_only_access(admin_user,
             modified_at=now,
             downloaded_at=now - timedelta(minutes=minutes) if index < 2 else None,
         )
+    # Public captures are visible to staff regardless of ownership.
+    Snapshot.objects.filter(crawl=crawl).update(config={"PERMISSIONS": "private"})
     other = user_manager().create_user(username="other-metrics-owner", is_staff=True)
     other_crawl = Crawl.objects.create(created_by=other, urls="https://example.org/other-metrics")
     other_snapshot = Snapshot.objects.create(crawl=other_crawl, url="https://example.org/other-metrics", status="sealed", downloaded_at=now)
@@ -681,6 +683,7 @@ def test_monitor_poll_shares_tree_and_keeps_background_queries_cheap(client, adm
     from archivebox.core.models import Snapshot
 
     cache.clear()
+    Snapshot.objects.filter(pk=snapshot.pk).update(config={**snapshot.config, "PERMISSIONS": "private"})
     client.force_login(admin_user)
     with CaptureQueriesContext(connection) as cold:
         heartbeat = client.get("/progress.json", {"poll": 1, "background": 1}, HTTP_HOST=ADMIN_TEST_HOST).json()
@@ -713,7 +716,10 @@ def test_monitor_poll_shares_tree_and_keeps_background_queries_cheap(client, adm
     assert "active_crawls" not in compact
     assert all("core_archiveresult" not in q["sql"] and "COUNT(" not in q["sql"].upper() for q in warm)
     staff = Client()
-    staff.force_login(user_manager().create_user(username="other-progress-viewer", is_staff=True))
+    viewer = user_manager().create_user(username="other-progress-viewer", is_staff=True)
+    staff.force_login(viewer)
+    assert staff.get("/progress.json", {"poll": 1}, HTTP_HOST=ADMIN_TEST_HOST).status_code == 403
+    grant(viewer, "core.view_snapshot", "crawls.view_crawl")
     scoped = staff.get("/progress.json", {"poll": 1}, HTTP_HOST=ADMIN_TEST_HOST).json()
     assert scoped["active_crawls"] == [] and scoped["snapshots_queued"] == 0
     # The same URL must recheck current snapshot permissions even on a cache hit.

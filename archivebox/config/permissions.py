@@ -289,7 +289,13 @@ def handoff_root_owned_data_dir() -> None:
             # Only transfer root's files or files from the same unmapped UID
             # as a copied collection. Preserve shared groups and other owners.
             owner = path.lstat()
-            if stat.S_ISLNK(owner.st_mode) or owner.st_uid == ARCHIVEBOX_USER:
+            if stat.S_ISLNK(owner.st_mode):
+                continue
+            if owner.st_uid == ARCHIVEBOX_USER:
+                # A root-created collection can already have the selected UID
+                # but still carry root's group. Repair only the directory itself.
+                if path == DATA_DIR and owner.st_gid == 0 and ARCHIVEBOX_GROUP != 0:
+                    os.chown(path, -1, ARCHIVEBOX_GROUP, follow_symlinks=False)
                 continue
             if owner.st_uid == 0 or (not DATA_DIR_OWNER_EXISTS and owner.st_uid == DATA_DIR_UID):
                 os.chown(path, ARCHIVEBOX_USER, ARCHIVEBOX_GROUP, follow_symlinks=False)

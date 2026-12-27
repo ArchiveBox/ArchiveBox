@@ -21,7 +21,7 @@ from django.test import override_settings
 from django.urls import reverse
 from django.utils import timezone
 
-from archivebox.tests.conftest import ADMIN_TEST_HOST, set_machine_config
+from archivebox.tests.conftest import ADMIN_TEST_HOST, grant, set_machine_config
 from archivebox.tests.conftest import cli_env, resolve_abxpkg_binary_env, resolve_abxpkg_chrome_env, run_archivebox_cmd
 from archivebox.tests.test_archive_result_service import _run_shipped_snapshot_hook
 from archivebox.tests.test_crawl_memory_admission import fresh_memory_history as fresh_memory_history
@@ -1241,10 +1241,11 @@ print(local)
         admin_user.is_superuser = False
         admin_user.save(update_fields=["is_superuser"])
 
+        grant(admin_user, "core.view_snapshot")
         # Give the snapshot another owner; staff must not learn its size/count.
         snapshot.crawl.created_by = user_manager().create_user(username="other-summary-owner")
         snapshot.crawl.save(update_fields=["created_by"])
-        Snapshot.objects.filter(pk=snapshot.pk).update(output_size=12345)
+        Snapshot.objects.filter(pk=snapshot.pk).update(output_size=12345, config={"PERMISSIONS": "private"})
         cache.delete_many([f"progress-collection:{admin_user.pk}", f"progress-collection:{admin_user.pk}:refresh"])
         client.force_login(admin_user)
         deadline = time.monotonic() + 5
@@ -2894,6 +2895,7 @@ class TestLiveProgressDisplayWindow:
 
         admin_user.is_superuser = False
         admin_user.save(update_fields=["is_superuser"])
+        grant(admin_user, "core.view_snapshot", "crawls.view_crawl")
         other_user = user_manager().create_user(username="other-hidden-owner")
         own = []
         for i in range(5):
@@ -2915,9 +2917,15 @@ class TestLiveProgressDisplayWindow:
             {
                 "status": "started",
                 "count": 2,
-                "url": f"/admin/crawls/crawl/?status__exact=started&created_by__id__exact={admin_user.pk}",
+                "url": "/admin/crawls/crawl/?status__exact=started",
             },
         ]
+
+        # The changelist also includes delegated crawls. Check the actual
+        # rows reached through the link, including exclusion of other owners.
+        listing = client.get(payload["hidden_crawls"][0]["url"], HTTP_HOST=ADMIN_TEST_HOST)
+        assert listing.status_code == 200
+        assert {str(row.pk) for row in listing.context["cl"].result_list} == set(own)
 
     def test_live_progress_shares_twenty_snapshot_budget_started_first(self, client, admin_user):
         from datetime import timedelta

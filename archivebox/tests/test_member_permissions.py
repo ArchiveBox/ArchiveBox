@@ -4,7 +4,7 @@ from django.test import Client
 
 from archivebox.core.models import Snapshot
 from archivebox.crawls.models import Crawl
-from archivebox.tests.conftest import ADMIN_TEST_HOST, set_machine_config
+from archivebox.tests.conftest import ADMIN_TEST_HOST, grant, set_machine_config
 
 pytestmark = pytest.mark.django_db
 
@@ -21,12 +21,6 @@ def library(member):
     assert response.status_code == 302 and response["Location"] == "/public/"
     assert client.get("/admin/").status_code == 302
     return client
-
-
-def grant(member, *names):
-    for name in names:
-        app, code = name.split(".")
-        member.user_permissions.add(Permission.objects.get(content_type__app_label=app, codename=code))
 
 
 def capture(owner, url, visibility="private"):

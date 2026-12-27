@@ -1173,6 +1173,8 @@ def test_live_server_signal_exit_and_resume_uses_existing_supervisor_state(initi
             assert worker_log.count("worker_memory_stopped") == 2, worker_log
             supervisor_log = (initialized_archive / "logs" / "supervisord.log").read_text()
             assert "killing 'worker_uvicorn' with SIGKILL" not in supervisor_log, supervisor_log
+            from archivebox.machine.models import PROCESS_PID_NAMESPACE_KEY, get_current_pid_namespace
+
             # Read the completed command before another CLI can reap local
             # stale rows; a new Compose container cannot validate this PID.
             connection = sqlite3.connect(f"file:{initialized_archive / 'index.sqlite3'}?mode=ro", uri=True)
@@ -1181,6 +1183,11 @@ def test_live_server_signal_exit_and_resume_uses_existing_supervisor_state(initi
                     "SELECT status, exit_code, ended_at, retry_at FROM machine_process WHERE pid = ? AND process_type = 'server'",
                     (server.pid,),
                 ).fetchone()
+                supervisor = connection.execute(
+                    "SELECT env FROM machine_process WHERE process_type = 'supervisord' ORDER BY started_at DESC LIMIT 1",
+                ).fetchone()
+                assert supervisor is not None
+                assert json.loads(supervisor[0])[PROCESS_PID_NAMESPACE_KEY] == get_current_pid_namespace()
             finally:
                 connection.close()
             assert command is not None

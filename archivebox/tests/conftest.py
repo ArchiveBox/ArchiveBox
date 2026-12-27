@@ -1541,6 +1541,14 @@ def admin_user(request):
     )
 
 
+def grant(member, *names):
+    from django.contrib.auth.models import Permission
+
+    for name in names:
+        app, code = name.split(".")
+        member.user_permissions.add(Permission.objects.get(content_type__app_label=app, codename=code))
+
+
 def set_persona_cookies(crawl, *hosts):
     from archivebox.personas.models import Persona
 

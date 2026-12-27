@@ -1,9 +1,8 @@
 import pytest
-from django.contrib.auth.models import Permission
 from django.urls import reverse
 from lxml.html import fromstring
 
-from archivebox.tests.conftest import ADMIN_TEST_HOST
+from archivebox.tests.conftest import ADMIN_TEST_HOST, grant
 
 
 @pytest.mark.django_db
@@ -22,8 +21,10 @@ def test_shared_tools_menu_labels_and_personas_access(admin_client, django_user_
     assert ("Personas", reverse("admin:personas_persona_changelist")) in admin_links
 
     staff = django_user_model.objects.create_user(username="staff-tools", is_staff=True)
-    staff.user_permissions.add(Permission.objects.get(content_type__app_label="core", codename="view_snapshot"))
+    grant(staff, "core.view_snapshot")
     admin_client.force_login(staff)
+    assert not {"Crawl Jobs", "Scheduled Crawls"}.intersection(label for label, _ in links())
+    grant(staff, "crawls.view_crawl", "crawls.view_crawlschedule")
     staff_labels = [label for label, _ in links()]
     assert "Crawl Jobs" in staff_labels and "Scheduled Crawls" in staff_labels
     assert "Personas" not in staff_labels and "System Settings" not in staff_labels

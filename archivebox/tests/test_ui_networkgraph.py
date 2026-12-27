@@ -163,7 +163,7 @@ def test_graph_viewer_switch_and_edit_rules(admin_user, crawl, live_server, brow
         node.dblclick()
         expect(frame.locator("#story")).to_have_text("Repository")
         expect(frame.locator('#detail .pageNode[title^="www.djangoproject.com/"]')).to_contain_text("Django")
-        expect(frame.locator(".laneTitle").first).to_contain_text("incoming")
+        expect(frame.locator(".laneTitle").first).to_have_text("1 inlink to this URL found via crawl")
         frame.get_by_role("button", name="Back", exact=True).click()
         expect(frame.locator(".pageNode").first).to_be_visible()
         expect(frame.locator("#metrics")).to_contain_text("3 snapshots")
@@ -202,7 +202,7 @@ def test_graph_viewer_switch_and_edit_rules(admin_user, crawl, live_server, brow
         page.screenshot(path=tmp_path / "graph-mobile.png")
         page.goto(admin + f"/admin/graph/?snapshot={root.pk.hex}")
         expect(frame.locator("#story")).to_have_text("Django")
-        expect(frame.locator(".laneTitle").last).to_contain_text("2 outgoing")
+        expect(frame.locator(".laneTitle").last).to_have_text("2 outlinks found via crawl")
         # The canvas draws one arrow per connection. Check the direction and
         # exact URL of each edge on the rendered buttons, independent of layout.
         connections = frame.get_by_role("img", name="Connections", exact=True)
@@ -220,8 +220,9 @@ def test_graph_viewer_switch_and_edit_rules(admin_user, crawl, live_server, brow
         page.set_viewport_size({"width": 1400, "height": 900})
         page.reload()
         expect(frame.locator("#story")).to_have_text("Django")
-        expect(frame.locator(".laneTitle").first).to_contain_text("1 indexed incoming")
-        expect(frame.locator(".laneTitle").last).to_contain_text("1 outgoing")
+        expect(frame.locator(".laneTitle").first).to_have_text("1 inlink to this URL found")
+        expect(frame.locator(".laneTitle").first).to_have_attribute("title", "Incoming · 0 archived · 0 index only")
+        expect(frame.locator(".laneTitle").last).to_have_text("1 outlink found")
         expect(frame.locator(".redirectCount")).to_have_text("1 via redirect")
         # The saved link back to the final URL belongs to the original Django capture.
         expect(connections).to_be_visible()

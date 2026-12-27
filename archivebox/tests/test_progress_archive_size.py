@@ -13,7 +13,7 @@ from django.core.cache import caches
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
-from .conftest import ADMIN_TEST_HOST
+from .conftest import ADMIN_TEST_HOST, grant
 
 
 @pytest.fixture
@@ -72,7 +72,8 @@ def test_archive_size_only_counts_staff_owners_snapshots(client, admin_user, sna
     Snapshot.objects.filter(pk=snapshot.pk).update(output_size=123)
     other_user = user_manager().create_user(username="other-archive-size-owner")
     other_crawl = Crawl.objects.create(created_by=other_user, urls="https://private.example/")
-    Snapshot.objects.create(crawl=other_crawl, url="https://private.example/", output_size=1024**4)
+    Snapshot.objects.create(crawl=other_crawl, url="https://private.example/", config={"PERMISSIONS": "private"}, output_size=1024**4)
+    grant(admin_user, "core.view_snapshot")
     admin_user.is_superuser = False
     admin_user.save(update_fields=["is_superuser"])
     client.force_login(admin_user)

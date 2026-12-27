@@ -18,8 +18,8 @@ from archivebox.tests.conftest import captured_page, set_machine_config
 def test_text_and_image_preview_heights_follow_content(snapshot, live_server, browser_runtime):
     port = urlsplit(live_server.url).port
     set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}")
-    snapshot.permissions = "public"
-    snapshot.save(update_fields=["permissions"])
+    snapshot.config = {**snapshot.config, "PERMISSIONS": "public"}
+    snapshot.save(update_fields=["config"])
     root = Path(snapshot.output_dir) / "title"
     root.mkdir(parents=True)
     fixtures = Path(__file__).parent / "fixtures"
@@ -90,9 +90,11 @@ def test_file_browser_embeds_the_same_wacz_and_source_as_direct_file_links(snaps
     # extension. A fresh browser installation alone has neither asset.
     install_required_binary_from_config(Path(get_plugins_dir()) / "archivewebpage", "archivewebpage", env=dict(os.environ))
     port = urlsplit(live_server.url).port
-    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}")
-    snapshot.permissions = "public"
-    snapshot.save(update_fields=["permissions"])
+    # ReplayWeb.page reports readiness through JavaScript. Use the same
+    # isolated full-replay mode as the range and browser-cache tests.
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}", SERVER_SECURITY_MODE="safe-subdomains-fullreplay")
+    snapshot.config = {**snapshot.config, "PERMISSIONS": "public"}
+    snapshot.save(update_fields=["config"])
     fixtures = Path(__file__).parent / "fixtures"
     root = snapshot.output_dir
     (root / "archivewebpage").mkdir(parents=True)

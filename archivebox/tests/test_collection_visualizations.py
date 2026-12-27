@@ -190,7 +190,7 @@ def test_public_domain_favicon_is_shared_and_cached(client, crawl, django_assert
     favicon = host.public_domain_favicon("news.ycombinator.com")
     assert favicon is not None
     assert favicon[0] == icon.read_bytes()
-    Snapshot.objects.filter(pk=captured.pk).update(permissions="private")
+    Snapshot.objects.filter(pk=captured.pk).update(config={**captured.config, "PERMISSIONS": "private"})
     assert host.public_domain_favicon("news.ycombinator.com") is None
     if revalidates:
         assert client.get(url, HTTP_HOST=WEB_TEST_HOST).status_code == 204

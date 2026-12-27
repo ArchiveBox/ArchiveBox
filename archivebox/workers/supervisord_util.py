@@ -226,7 +226,7 @@ def _record_supervisord_process(proc: subprocess.Popen) -> None:
 
         from django.utils import timezone
 
-        from archivebox.machine.models import Machine, Process
+        from archivebox.machine.models import PROCESS_PID_NAMESPACE_KEY, Machine, Process, get_current_pid_namespace
 
         try:
             started_at = datetime.fromtimestamp(psutil.Process(proc.pid).create_time(), tz=timezone.get_current_timezone())
@@ -240,6 +240,9 @@ def _record_supervisord_process(proc: subprocess.Popen) -> None:
             worker_type="supervisord",
             pwd=str(CONSTANTS.DATA_DIR),
             cmd=proc.args,
+            # A replacement container reuses the collection and can assign
+            # this same PID to an unrelated process seconds after startup.
+            env={PROCESS_PID_NAMESPACE_KEY: get_current_pid_namespace()},
             pid=proc.pid,
             started_at=started_at,
             status=Process.StatusChoices.RUNNING,
