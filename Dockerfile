@@ -199,6 +199,10 @@ import py_compile
 import sysconfig
 
 for source in Path(sysconfig.get_path("purelib")).rglob("*.py"):
+    # Third-party test suites aren't part of hook startup. Keep their source
+    # available to Python without shipping a second copy as cached bytecode.
+    if "tests" in source.parts or "test" in source.parts:
+        continue
     cache = Path(importlib.util.cache_from_source(str(source)))
     if not cache.is_file():
         py_compile.compile(str(source), doraise=True, invalidation_mode=py_compile.PycInvalidationMode.CHECKED_HASH)
