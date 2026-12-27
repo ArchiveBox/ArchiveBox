@@ -85,7 +85,7 @@ A comma between plugin names requires both to succeed. A comma between file type
 | `filetype:podcast` | An episode identified by the `podcast_archiver` plugin, source URL, title or filename |
 | `filetype:music` | Music saved by yt-dlp, over 150,000 bytes per audio file |
 
-**Snapshot view → Video Grid** starts with `filetype:video`. Add `permissions:public` to see [public videos in Video Grid](https://archivebox.io/docs/dev/ArchiveBox-Plugin-Specification.html#snapshot-list-viewers). The **PDFs** view starts with `filetype:paper`.
+**Snapshot view → Video Grid** starts with `filetype:video`. Add `permissions:public` to see [public videos in Video Grid](https://archivebox.io/docs/dev/ArchiveBox-Plugin-Specification.html#viewers). The **PDFs** view starts with `filetype:paper`.
 
 ## 🔗 Follow links
 
