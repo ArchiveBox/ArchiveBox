@@ -434,8 +434,8 @@ class FolderAdmin(PermissionsAdminMixin):
                 # original boundary. Otherwise the top six matches suffice.
                 if not RuleQuery.viewer_query(rules):
                     folder.rules = {key: value for key, value in rules.items() if key != "limit"}
-                compiler = RuleQuery(folders.values())
                 base = scoped_records(request.user, Snapshot.objects.using(using))
+                compiler = RuleQuery(folders.values(), scope=base)
                 matches = RuleQuery.filter_viewer(base.filter(compiler.folder(folder.pk)), rules)
             ids, window = _preview_page(base, matches, ordering, size, window, shown)
             rows = base.only("id", "title", "url", "created_at").in_bulk(ids)

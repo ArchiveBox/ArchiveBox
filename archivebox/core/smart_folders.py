@@ -195,7 +195,9 @@ class RuleQuery:
         filtered = sql_snapshot_search(queryset, query)
         return filtered if filtered is not None else queryset.none()
 
-    def __init__(self, folders=None, *, validate=False, freeze_limits=False):
+    def __init__(self, folders=None, *, validate=False, freeze_limits=False, scope=None):
+        self.scope = scope
+        self.uses_url_count = False
         self._folders = folders
         self.validate = validate
         self.freeze_limits = freeze_limits
@@ -384,7 +386,14 @@ class RuleQuery:
                 try:
                     if not isinstance(node["query"], str) or not node["query"].strip():
                         raise ValueError("Enter a search expression.")
-                    plan = SnapshotSearch(Snapshot.objects.all(), node["query"], rules=self, stack=stack)
+                    # Stored builder conditions intersect the search, so matching
+                    # peers must also satisfy those conditions before grouping.
+                    scope = self.scope if self.scope is not None else Snapshot.objects.all()
+                    advanced = None
+                    if "field" in node or "op" in node:
+                        advanced = build({key: value for key, value in node.items() if key != "query"}, depth)
+                        scope = scope.filter(advanced)
+                    plan = SnapshotSearch(scope, node["query"], rules=self, stack=stack)
                 except (ValueError, OverflowError, RecursionError) as error:
                     raise ValidationError(str(error)) from error
                 if len(plan.sql) != len(plan.terms):
@@ -398,9 +407,8 @@ class RuleQuery:
                 query = plan.complete_sql_predicate
                 # Historical rule trees stay in their typed, lossless representation.
                 # Adding search intersects the entire tree, including a negated root.
-                if "field" in node or "op" in node:
-                    advanced = {key: value for key, value in node.items() if key != "query"}
-                    query &= build(advanced, depth)
+                if advanced is not None:
+                    query &= advanced
                 return query
             if "op" in node:
                 op, children = node.get("op"), node.get("rules")

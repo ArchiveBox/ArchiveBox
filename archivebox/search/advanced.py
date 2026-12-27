@@ -19,6 +19,7 @@ from archivebox.plugins.discovery import get_plugin_catalog
 from archivebox.search.language import PUBLIC_ADVANCED_FIELDS, _CandidateRowPredicate
 
 REGEX_LOOKUPS = {"regex": "matches regular expression", "iregex": "matches regular expression ignoring case"}
+URL_COUNT_LOOKUPS = ("exact", "gt", "gte", "lt", "lte")
 
 
 @lru_cache(maxsize=1)
@@ -40,6 +41,7 @@ def search_lookups(admin):
         if admin or spec["name"] in PUBLIC_ADVANCED_FIELDS:
             fields[spec["name"]] = tuple(spec["operators"])
     choices = {}
+    fields["url_count"] = URL_COUNT_LOOKUPS
     if admin:
         for name in regex_fields():
             fields[name] = (*fields.get(name, ()), *REGEX_LOOKUPS)

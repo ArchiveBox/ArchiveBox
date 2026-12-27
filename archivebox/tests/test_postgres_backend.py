@@ -504,6 +504,12 @@ for page, offset in ((1, 0), (2, 2)):
     assert response.status_code == 200, response.status_code
     rows = [row.pk for row in response.context_data["cl"].result_list]
     assert rows == expected_order[offset : offset + 2], rows
+peer = Snapshot.objects.create(url=exact.url, crawl=Crawl.objects.create(urls=base, created_by=admin))
+peer.save_tags(["research"])
+duplicates = Folder.objects.create(name="Redundant Captures", rules={"query": "tags:research url_count__gt:1", "sort": "url"})
+response = client.get("/admin/core/snapshot/", {"folder": duplicates.pk}, HTTP_HOST="admin.archivebox.localhost:8000")
+assert response.status_code == 200 and {row.pk for row in response.context_data["cl"].result_list} == {exact.pk, peer.pk}
+assert not scope.in_folder(duplicates.pk).exists()
 print("TAG_FILTERS_VERIFIED")
 """
     result = run_archivebox_cmd(["manage", "shell", "-c", script], cwd=tmp_path, env=env, timeout=120)

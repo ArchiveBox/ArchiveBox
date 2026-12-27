@@ -61,6 +61,14 @@ def test_operator_editor_on_phone(live_server, admin_user, crawl, browser_runtim
         expect(field.locator(".filter-badge")).to_have_text("failed_plugins__gt:5")
         expect_icon_painted(field.locator(".badge-icon use"))
 
+        field.fill("url")
+        expect(options.locator(".suggestion-name")).to_have_text(["url:", "url_count__gt:1"])
+        options.last.tap()
+        expect(hidden).to_have_value("url_count__gt:1 ")
+        expect(field.locator(".filter-badge")).to_have_text("url_count__gt:1")
+        field.fill("url_count__")
+        expect(options.locator(".suggestion-name")).to_have_text([f"url_count__{op}:" for op in ("exact", "gt", "gte", "lt", "lte")])
+
         field.fill("output_size__")
         lookups = ["exact", "not_exact", "gt", "gte", "lt", "lte", "in", "not_in", "isnull", "present"]
         expect(options.locator(".suggestion-name")).to_have_text([f"output_size__{op}:" for op in lookups])

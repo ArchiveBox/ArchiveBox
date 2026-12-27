@@ -737,7 +737,7 @@ class SnapshotQuerySet(PagedQuerySet):
     def in_folder(self, folder_id, *, folders=None):
         from archivebox.core.smart_folders import RuleQuery
 
-        compiler = RuleQuery(folders)
+        compiler = RuleQuery(folders, scope=self)
         folder_id = compact_uuid(folder_id)
         queryset = self.filter(compiler.folder(folder_id))
         folder = compiler.folders.get(str(folder_id))

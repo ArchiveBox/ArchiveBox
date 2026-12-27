@@ -19,6 +19,35 @@ from archivebox.tests.test_search import consume_streaming_response
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
+def test_url_count_uses_all_matching_visible_snapshots_before_pagination(crawl):
+    from archivebox.core.models import Folder
+    from archivebox.crawls.models import Crawl
+
+    url = "https://news.ycombinator.com/newest"
+    first, second, third = [
+        Snapshot.objects.create(url=url, title=title, crawl=Crawl.objects.create(urls=url, created_by=crawl.created_by))
+        for title in ("News", "Latest", "Other")
+    ]
+    other = Snapshot.objects.create(url=url + "?next=1", title="News", crawl=crawl)
+    scope = Snapshot.objects.all()
+    query = "(title:News OR title:Latest) url_count__gt:1 url_count__lte:2"
+    search = SnapshotSearch(scope, query)
+    assert set(search.stream()) == {first.pk, second.pk}
+    assert search.queryset().filter(pk=first.pk).exists()
+    assert set(SnapshotSearch(scope, "url_count__gte:3").queryset()) == {first, second, third}
+    assert list(SnapshotSearch(scope, "url_count__lt:2").queryset()) == [other]
+    folder = Folder.objects.create(name="Redundant Captures", rules={"query": query, "sort": "url"})
+    assert set(scope.in_folder(folder.pk)) == {first, second}
+    visible = scope.exclude(pk=second.pk)
+    assert not visible.in_folder(folder.pk).exists()
+    assert not SnapshotSearch(visible, query).queryset().exists()
+    assert set(SnapshotSearch(visible, "url_count__exact:2").queryset()) == {first, third}
+    assert list(SnapshotSearch(scope, "~url_count__gt:1").queryset()) == [other]
+    for invalid in ("url_count__gt:-1", "url_count__gte:abc", "url_count__in:1,2", "title:News OR url_count__gt:1"):
+        with pytest.raises(ValueError, match="url_count"):
+            SnapshotSearch(scope, invalid)
+
+
 def test_operator_membership(crawl):
     stamp = datetime(2026, 12, 31, 16, 30, tzinfo=UTC)
     row = Snapshot.objects.create(

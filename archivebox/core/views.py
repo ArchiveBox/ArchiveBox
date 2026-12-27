@@ -2206,7 +2206,7 @@ class PublicIndexView(ListView):
         if self.selected_folder:
             from archivebox.core.smart_folders import RuleQuery
 
-            self._folder_rules = RuleQuery()
+            self._folder_rules = RuleQuery(scope=discoverable_snapshots_queryset(self.request, Snapshot.objects.all()))
             by_id = {str(folder.pk): folder for folder in self.folder_tree}
             selected = by_id.get(self.selected_folder)
             if selected is None:

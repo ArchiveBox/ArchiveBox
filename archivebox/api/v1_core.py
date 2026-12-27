@@ -35,7 +35,7 @@ from ninja.errors import HttpError
 from ninja.security import django_auth_is_staff
 from pydantic import field_serializer, model_validator
 
-from archivebox.core.models import Folder, Snapshot, ArchiveResult, Tag
+from archivebox.core.models import Folder, Snapshot, SnapshotQuerySet, ArchiveResult, Tag
 from archivebox.core.permissions import discoverable_snapshots_queryset, is_admin_user, personal_snapshots, public_snapshots_queryset
 from archivebox.api.auth import API_AUTH_METHODS, authenticated_user_from_request, snapshot_token_auth
 from archivebox.config.common import get_request_config
@@ -1005,7 +1005,8 @@ def get_snapshots(request: HttpRequest, response: HttpResponse, filters: Query[S
                 raise HttpError(404, "Folder not found")
         else:
             get_object_or_404(Folder, pk=filters.folder_id)
-        queryset = queryset.filter(pk__in=Snapshot.objects.in_folder(filters.folder_id, folders=folders).values("pk"))
+        matches = cast(SnapshotQuerySet, queryset).in_folder(filters.folder_id, folders=folders)
+        queryset = queryset.filter(pk__in=matches.values("pk"))
     # Prefetch only the paginated snapshots. Without this, serialization reads
     # tags and result counts once per item on every client metadata poll.
     queryset = queryset.prefetch_related("tags")

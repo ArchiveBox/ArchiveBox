@@ -22,7 +22,7 @@ from subprocess import SubprocessError
 
 from django.db import DatabaseError, connections
 from django.core.exceptions import EmptyResultSet, FieldDoesNotExist, ValidationError
-from django.db.models import Case, Exists, OuterRef, Q, QuerySet, Value, When
+from django.db.models import Case, Count, Exists, OuterRef, Q, QuerySet, Value, When
 from django.db.models.lookups import In
 from django.db.models.sql import Query
 from django.db.models.sql.where import WhereNode
@@ -442,8 +442,41 @@ class SnapshotSearch:
         if rules is None and any(t.field == "folder" or "__" in t.field for t in self.terms):
             from archivebox.core.smart_folders import RuleQuery
 
-            rules = RuleQuery()
-        self.sql = {t: q for t in self.terms if (q := sql_leaf(t, scope.db, rules=rules, stack=stack, public=public)) is not None}
+            rules = RuleQuery(scope=scope)
+        counts = {t for t in self.terms if t.field.startswith("url_count__")}
+        self.sql = {
+            t: q
+            for t in self.terms
+            if t not in counts and (q := sql_leaf(t, scope.db, rules=rules, stack=stack, public=public)) is not None
+        }
+        if counts:
+            from archivebox.search.advanced import URL_COUNT_LOOKUPS
+
+            # Count the entire visible SQL result, never a page or an incomplete
+            # full-text stream. OR between a row and its aggregate has no single
+            # input set. Keep alternatives together before AND url_count__gt:1.
+            def grouped(node):
+                if isinstance(node, Term):
+                    return False
+                if node.op == "and":
+                    return any(grouped(child) for child in node.args)
+                return bool(counts.intersection(leaves(node))) and (node.op != "not" or isinstance(node.args[0], Expr))
+
+            if grouped(self.tree):
+                raise ValueError("Combine url_count with other filters using AND.")
+            if len(self.sql) + len(counts) != len(self.terms):
+                raise ValueError("Use database search fields with url_count.")
+            predicate = sql_bounds(self.tree, self.sql, db=scope.db)[1]
+            rows = scope if predicate is True else scope.filter(predicate)
+            # A grouped subquery keeps later PK probes outside the count.
+            # A joined filter can match the same snapshot through multiple tags.
+            urls = rows.order_by().values("url").annotate(url_count=Count("pk", distinct=True))
+            for term in counts:
+                if term.field.removeprefix("url_count__") not in URL_COUNT_LOOKUPS or not term.value.isdecimal():
+                    raise ValueError("Compare url_count with a nonnegative integer.")
+                self.sql[term] = Q(url__in=urls.filter(**{term.field: int(term.value)}).values("url"))
+            if rules is not None:
+                rules.uses_url_count = True
         self.evidence = {
             t: text_metadata(t, public=public) | recorded_path_contains(t.value) for t in self.terms if t.field in {"word", "literal"}
         }

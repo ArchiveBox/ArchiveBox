@@ -39,7 +39,7 @@ def folder_preview(request, folder):
                 ids = folder_descendants({folder.pk}) if folder.is_container else [folder.pk]
                 visible |= Q(folder_id__in=ids)
             if folder.is_smart:
-                snapshots = snapshots.in_folder(folder.pk)
+                snapshots = snapshots.filter(visible).in_folder(folder.pk)
             else:
                 snapshots = snapshots.filter(folder=folder).order_by("-bookmarked_at", "-created_at", "id")
             # Storage paths need the creator, never the crawl's full list of seed URLs.

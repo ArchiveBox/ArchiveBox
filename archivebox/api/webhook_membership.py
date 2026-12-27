@@ -47,6 +47,11 @@ class MembershipChange:
         if self.any_folder:
             self.folder_ids = list(self.compiler.folders)
         self.queries = {folder_id: self.compiler.folder(folder_id) for folder_id in self.folder_ids}
+        # A new capture or a URL edit can change an untouched peer's membership
+        # in either group. Read both sets before and after only for subscriptions
+        # that depend on a URL count, including through a parent folder.
+        if self.compiler.uses_url_count:
+            self.ids = None
         candidates = self.ids
         for folder_id, query in self.queries.items():
             matches = Snapshot.objects.filter(query)

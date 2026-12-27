@@ -337,10 +337,15 @@
         if (!token.key && (prefix.includes('__') || (prefix.length >= 3 && 'archiveresult__'.startsWith(prefix)))) {
           return djangoCompletions(prefix, token.neg, wholeToken.value || '');
         }
-        return operators.filter(op => [op.key,...(op.aliases || [])].some(k => k.startsWith(prefix))).map(op => {
+        const choices = operators.filter(op => [op.key,...(op.aliases || [])].some(k => k.startsWith(prefix))).map(op => {
           const key = op.aliases?.find(a => prefix && a.startsWith(prefix)) || op.key;
           return {label:key+':',detail:op.description,icon:op.icon,replacement:(token.raw.startsWith('~')?'~':'')+key+':',operator:true};
         });
+        if (prefix.length >= 3 && 'url_count_'.startsWith(prefix) && lookups.has('url_count')) {
+          const label = 'url_count__gt:1';
+          choices.push({label, detail:'Multiple matching snapshots per URL', icon:'database', replacement:token.neg+label});
+        }
+        return choices;
       }
       const op = lookup[token.key];
       const {prior, operand, typed} = parts;

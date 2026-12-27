@@ -134,6 +134,21 @@ def test_tag_replacement_clear_reverse_edits_and_rollback(client, api_admin_user
     assert deliveries(legacy_clear, "relationship") == [("M2M_CLEAR", sid, "tags")]
 
 
+def test_url_count_changes_membership_of_the_other_capture(admin_user, membership_rules):
+    url = "https://news.ycombinator.com/"
+    first, second = [
+        Snapshot.objects.create(url=url, title=title, crawl=Crawl.objects.create(urls=url, created_by=admin_user))
+        for title in ("News", "Other")
+    ]
+    smart = Folder.objects.create(name="Redundant Captures", rules={"query": "title:News url_count__gt:1"})
+    entered = membership_rules("FOLDER_ENTERED", folder_id=str(smart.pk))
+    left = membership_rules("FOLDER_LEFT", folder_id=str(smart.pk))
+    Snapshot.objects.filter(pk=second.pk).update(title="News")
+    Snapshot.objects.filter(pk=second.pk).update(title="Other")
+    for path, signal in ((entered, "FOLDER_ENTERED"), (left, "FOLDER_LEFT")):
+        assert sorted(deliveries(path, "folder_id")) == sorted((signal, str(row.pk), str(smart.pk)) for row in (first, second))
+
+
 def test_bulk_admin_edits_trigger_tag_and_smart_folder_rules_once(admin_client, admin_user, membership_rules):
     tag = Tag.objects.create(name="Research")
     smart = Folder.objects.create(name="Smart research", rules={"field": "tags__name", "lookup": "exact", "value": tag.name})
