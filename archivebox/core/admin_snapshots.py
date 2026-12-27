@@ -185,7 +185,7 @@ class SnapshotFolderListFilter(admin.SimpleListFilter):
         try:
             folders = getattr(request, "_archivebox_folders_by_id", None)
             folder = getattr(request, "_archivebox_viewer_folder", None)
-            viewer = request.GET.get("view")
+            viewer = request.GET.get("viewer")
             if folder and viewer and RuleQuery.viewer_only(folder.rules) and RuleQuery.viewer_query(folder.rules, viewer):
                 # The viewer is the entire predicate. Substitute its rule for
                 # this request instead of intersecting two different file types.
@@ -302,7 +302,7 @@ class SnapshotResultHealthListFilter(admin.SimpleListFilter):
 class SnapshotChangeList(SearchResultsChangeList):
     def get_filters_params(self, params=None):
         lookup_params = super().get_filters_params(params)
-        lookup_params.pop("view", None)
+        lookup_params.pop("viewer", None)
         lookup_params.pop("sidebar", None)
         lookup_params.pop("sidebar_sort", None)
         lookup_params.pop("site_scope", None)
@@ -320,7 +320,7 @@ class SnapshotChangeList(SearchResultsChangeList):
         viewer = folder.rules.get("viewer") if folder and folder.rules else None
         self.folder_viewer = viewer if isinstance(viewer, str) and viewer in self.snapshot_views else None
         request._archivebox_viewer_folder = folder if self.folder_viewer else None
-        mode = request.GET.get("view", self.folder_viewer)
+        mode = request.GET.get("viewer", self.folder_viewer)
         self.snapshot_view_plugin = mode if self.snapshot_views.get(mode, {}).get("plugin") else None
         # Django loads the result page inside ChangeList.__init__. Choose the
         # grid projection before it fetches the table's file-icon metadata.
@@ -563,7 +563,7 @@ class SnapshotChangeList(SearchResultsChangeList):
                 and set(request.GET) <= {"folder", "folder_label", "p", "o"}
             )
         else:
-            unedited = self.query == viewer_query and set(request.GET) <= {"view", "q", "p", "o"}
+            unedited = self.query == viewer_query and set(request.GET) <= {"viewer", "q", "p", "o"}
         preset = (
             request.method == "GET"
             and self.snapshot_view_plugin
@@ -1028,7 +1028,7 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
         saved_list_per_page = self.list_per_page
         embedded_changelist = request.GET.get("_embedded") == "crawl"
         if not embedded_changelist and request.method == "GET" and "q" not in request.GET:
-            view = get_snapshot_list_views().get(request.GET.get("view", ""), {})
+            view = get_snapshot_list_views().get(request.GET.get("viewer", ""), {})
             if (default_query := view.get("query")) and not (
                 (folder := SnapshotFolderListFilter.selected_folder(request)) and (folder.rules or {}).get("viewer")
             ):

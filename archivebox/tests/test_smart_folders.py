@@ -448,10 +448,10 @@ def test_smart_folder_viewer_is_a_default_only(admin_client, crawl):
         assert page.context["cl"].query == ""
         assert page.context["cl"].result_list == [snapshot]
         assert b"Awake.flac" in page.content
-        papers = admin_client.get(path, {"folder": folder.pk, "view": "pdfgrid"}, HTTP_HOST=ADMIN_TEST_HOST)
+        papers = admin_client.get(path, {"folder": folder.pk, "viewer": "pdfgrid"}, HTTP_HOST=ADMIN_TEST_HOST)
         assert papers.context["cl"].result_list == [other]
         for view in ("list", "grid"):
-            page = admin_client.get(path, {"folder": folder.pk, "view": view}, HTTP_HOST=ADMIN_TEST_HOST)
+            page = admin_client.get(path, {"folder": folder.pk, "viewer": view}, HTTP_HOST=ADMIN_TEST_HOST)
             assert page.context["cl"].snapshot_view == view
             assert set(page.context["cl"].result_list) == {snapshot, other}
     # A removed plugin must not make a saved folder inaccessible.
@@ -461,7 +461,7 @@ def test_smart_folder_viewer_is_a_default_only(admin_client, crawl):
     # With no editable predicate, switching plugins replaces the only filter.
     only = Folder.objects.create(name="Albums", rules={"viewer": "musiclist"})
     assert list(Snapshot.objects.in_folder(only.pk)) == [snapshot]
-    papers = admin_client.get(url, {"folder": only.pk, "view": "pdfgrid"}, HTTP_HOST=ADMIN_TEST_HOST)
+    papers = admin_client.get(url, {"folder": only.pk, "viewer": "pdfgrid"}, HTTP_HOST=ADMIN_TEST_HOST)
     assert papers.context["cl"].result_list == [other]
 
 

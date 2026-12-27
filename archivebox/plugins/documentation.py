@@ -30,16 +30,14 @@ def get_plugin_documentation(plugin_name: str) -> dict[str, str]:
     links["docs_url"] = get_plugin_docs_url(plugin_name)
     schema = plugin.manifest
     recipe = {}
-    recipe_name = schema.get("screenshot")
-    if isinstance(recipe_name, str) and recipe_name:
-        recipe_path = (plugin.path / recipe_name).resolve()
-        if recipe_path.is_relative_to(plugin.path.resolve()):
-            try:
-                value = json.loads(recipe_path.read_text())
-                if isinstance(value, dict):
-                    recipe = value
-            except (OSError, ValueError):
-                pass
+    recipe_path = (plugin.path / "screenshot.json").resolve()
+    if recipe_path.is_relative_to(plugin.path.resolve()) and recipe_path.is_file():
+        try:
+            value = json.loads(recipe_path.read_text())
+            if isinstance(value, dict):
+                recipe = value
+        except (OSError, ValueError):
+            pass
     templates = plugin.path / "templates"
     if not (recipe or (templates / "full.html").is_file() or ((templates / "card.html").is_file() and not schema.get("card_hidden"))):
         return links

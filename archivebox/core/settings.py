@@ -19,7 +19,8 @@ from archivebox.storage.connection import storage_settings
 from archivebox.config.constants import CONSTANTS
 from archivebox.core.routes_util import get_admin_base_url, get_api_base_url, get_base_url, normalize_base_url
 from archivebox.core.sqlite_backend import sqlite_page_cache_init_command
-from archivebox.plugins.discovery import BUILTIN_PLUGINS_DIR, get_plugin_apps, get_plugin_catalog
+from archivebox.plugins.discovery import BUILTIN_PLUGINS_DIR, get_plugin_catalog, plugin_module_path
+from archivebox.plugins.host import host as plugin_host
 
 # DATABASE_ENGINE config selects the backend (sqlite by default); the
 # sqlite-vs-postgres helpers live in archivebox.misc.db.
@@ -102,7 +103,10 @@ INSTALLED_APPS = [
     "django_extensions",  # provides Django Debug Toolbar (and other non-debug helpers)
 ]
 
-INSTALLED_APPS += [f"{module.__name__}.AppConfig" for module in get_plugin_apps().values() if hasattr(module, "AppConfig")]
+ARCHIVEBOX_HOST = plugin_host
+for plugin_name in get_plugin_catalog():
+    if plugin_module_path(plugin_name, "apps"):
+        INSTALLED_APPS.append(f"abx_plugins.plugins.{plugin_name}")
 
 DJANGO_OBJECT_ACTIONS_DEFAULT_HTTP_METHOD = "POST"
 
@@ -692,7 +696,7 @@ _favicon_index = MIDDLEWARE.index("django.middleware.security.SecurityMiddleware
 BUILTIN_MIDDLEWARE = tuple(MIDDLEWARE)
 BUILTIN_MIDDLEWARE_CHAINS = (
     BUILTIN_MIDDLEWARE,
-    (*MIDDLEWARE[:_favicon_index], "abx_plugins.plugins.favicon.app.FaviconMiddleware", *MIDDLEWARE[_favicon_index:]),
+    (*MIDDLEWARE[:_favicon_index], "abx_plugins.plugins.favicon.middleware.FaviconMiddleware", *MIDDLEWARE[_favicon_index:]),
 )
 BUILTIN_INSTALLED_APPS = tuple(INSTALLED_APPS)
 

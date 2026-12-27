@@ -50,7 +50,7 @@ def test_real_alternative_dispatch_families(admin_client, snapshot, family):
     from archivebox.core.models import Snapshot
     from archivebox.search.views import iter_meta_search_ids
     from archivebox.plugins.host import host
-    from abx_plugins.plugins.opencode.archivebox.views import _dispatch
+    from abx_plugins.plugins.opencode.views import _dispatch
     from django.http import Http404
 
     observed = []

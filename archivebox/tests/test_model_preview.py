@@ -54,7 +54,7 @@ def test_model_directory_preview_orbit_download_and_saved_sidecars(snapshot, liv
     loose_export = extracted / snapshot.static_archive_path / "legacy/unindexed"
     assert (loose_export / "index.html").is_file()
     assert len(list(extracted.rglob("three.bundle.js"))) == 1
-    assert (extracted / snapshot.static_archive_path / "_archivebox/viewers/archivewebpage/replay/sw.js").is_file()
+    assert (extracted / snapshot.static_archive_path / "_archivebox/viewers/archivewebpage/_static/sw.js").is_file()
     exported = extracted / snapshot.static_archive_path / "staticfile/models"
     assert (exported / f"Box.{extension}").read_bytes() == original
     with sync_playwright() as playwright:
@@ -76,7 +76,7 @@ def test_model_directory_preview_orbit_download_and_saved_sidecars(snapshot, liv
         page.get_by_role("button", name="Enter fullscreen").click()
         expect(page.locator("html:fullscreen")).to_be_visible()
         expect(canvas).to_have_attribute("data-rendered-triangles", "12")
-        assert canvas.evaluate("() => location.href") == base + f"Box.{extension}?preview=1&raw=1"
+        assert canvas.evaluate("() => location.href") == base + f"Box.{extension}?preview=1&previewer=model&titlebar=0"
         expect(page.locator(".listing")).to_be_visible()
         page.get_by_role("button", name="Exit fullscreen").click()
         expect(page.locator(":fullscreen")).to_have_count(0)
@@ -99,7 +99,7 @@ def test_model_directory_preview_orbit_download_and_saved_sidecars(snapshot, liv
         with localhost_session() as session:
             raw = session.get(base + f"Box.{extension}?raw=1")
             assert raw.status_code == 200 and raw.content == original
-            ranged = session.get(base + f"Box.{extension}?preview=1&raw=1", headers={"Range": "bytes=0-83"})
+            ranged = session.get(base + f"Box.{extension}?preview=1&previewer=model&titlebar=0", headers={"Range": "bytes=0-83"})
             assert ranged.status_code == 206 and ranged.content == original[:84]
         cached_range = canvas.evaluate("""async () => {
             const response = await fetch(location.href, {headers: {Range: 'bytes=0-83'}});

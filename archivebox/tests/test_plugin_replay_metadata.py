@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from abx_plugins import get_plugins_dir
 
-from archivebox.plugins.discovery import add_replay_document_metadata
+from archivebox.plugins.discovery import add_document_metadata
 
 
 class HeadMetadata(HTMLParser):
@@ -47,10 +47,10 @@ def assert_metadata(document, original):
 def test_replay_metadata_replaces_conflicts_and_preserves_body(head):
     original = 'https://example.org/page?one="quoted"&two=<value>'
     body = '<body><p>Saved content</p><script>const html = "<head>";</script></body></html>'
-    document = add_replay_document_metadata(head + body, original)
+    document = add_document_metadata(head + body, original)
     assert_metadata(document, original)
     assert document.endswith(body)
-    assert add_replay_document_metadata(document, original) is document
+    assert add_document_metadata(document, original) is document
 
 
 @pytest.mark.parametrize("head", ["<html><head></head><body>", "<!doctype html><html>"])
@@ -58,7 +58,7 @@ def test_replay_metadata_does_not_parse_large_saved_body(head):
     body = "<p>Saved page</p>" * 100_000
     profile = cProfile.Profile()
     with profile:
-        document = add_replay_document_metadata(head + body + "</body></html>", "https://example.org/")
+        document = add_document_metadata(head + body + "</body></html>", "https://example.org/")
     callbacks = sum(
         values[1]
         for (source, _line, function), values in profile_stats(profile).items()
@@ -120,7 +120,7 @@ def test_custom_wacz_renderer_attributes_original_and_preserves_archive():
             "/archivewebpage/capture.wacz",
             source_path=source,
             fallback_url=original,
-            replay_base="/replay/",
+            static_base="/_static/",
         ),
     )
     assert content_type == "text/html; charset=utf-8"

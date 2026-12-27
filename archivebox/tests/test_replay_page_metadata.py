@@ -57,7 +57,7 @@ def test_replay_documents_share_original_and_search_metadata(snapshot, client):
         (host, "/wget/model.glb?preview=1"),
         (host, "/wget/bundle.zip?preview=1"),
         (host, "/wget/?files=1"),
-        (host, "/replay/replay.html"),
+        (host, "/_static/replay.html"),
     ]
     for request_host, path in routes:
         response = client.get(path, HTTP_HOST=request_host)

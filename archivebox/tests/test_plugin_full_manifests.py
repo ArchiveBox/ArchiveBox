@@ -1,4 +1,4 @@
-"""Full plugin viewers load only the sibling manifests they render."""
+"""Full cards load only the sibling manifests they render."""
 
 from archivebox.tests.conftest import set_machine_config
 import pytest
@@ -57,7 +57,7 @@ def test_full_viewer_selects_only_needed_manifests(snapshot, plugin, source):
         # Opening a directory loads the real listing, never a second copy
         # of the complete snapshot manifest in the card document.
         assert not manifest_queries
-        assert "layout=grid" in rendered
+        assert "browse_mode=grid" in rendered
         assert f"/{plugin}/" in rendered
         assert "asset-127.html" not in rendered
         return

@@ -10,6 +10,7 @@ ArchiveBox and `abx-dl` share the [Plugin Contract](https://github.com/ArchiveBo
 abx_plugins/plugins/chrome/
 ├── config.json
 ├── app.py
+├── services.py
 ├── on_CrawlSetup__89_chrome_kill_zombies.js
 ├── on_CrawlSetup__90_chrome_launch.daemon.bg.js
 ├── on_CrawlSetup__91_chrome_wait.js
@@ -27,13 +28,17 @@ abx_plugins/plugins/chrome/
 └── tests/
 ```
 
+ArchiveBox discovers files by their location in the plugin directory. A plugin can supply just the files it uses. A viewer such as Vidgrid needs no capture hook. A standalone hook needs no Django module.
+
+Place a gallery recipe in `screenshot.json` beside `config.json`. The gallery reads the recipe directly. Use `url` for a capture, `app_page` for a collection view or `view` with `config: true` for a settings panel. Each visible plugin in the published catalog includes a recipe.
+
 Open a plugin in the [catalog](https://archivebox.io/plugins/) and click **config.json** to read its manifest. The [Title](https://archivebox.io/plugins/title/) hook saves `title.txt` and supplies the Snapshot title. [SocialList](https://github.com/ArchiveBox/abx-plugins/tree/main/abx_plugins/plugins/sociallist) uses templates and Python modules to display posts and replies from existing Snapshots.
 
 ![Title’s Chrome dependency, Snapshot hook, templates and output declarations](screenshots/reference/plugin-manifest.png)
 
 ## ⚙️ Settings and dependencies
 
-Each entry in `config.json` → `properties` defines a setting. For example, [yt-dlp](https://github.com/ArchiveBox/abx-plugins/blob/main/abx_plugins/plugins/ytdlp/config.json) declares its download timeout in seconds.
+The `properties`, `required_plugins`, `required_binaries` and `output_mimetypes` fields are optional. Omit fields with no entries. A plugin with no settings of its own can still read settings inherited from Base and its dependencies. Each entry in `properties` defines a setting. For example, [yt-dlp](https://github.com/ArchiveBox/abx-plugins/blob/main/abx_plugins/plugins/ytdlp/config.json) declares its download timeout in seconds.
 
 ```json
 {
@@ -61,6 +66,8 @@ Each entry in `config.json` → `properties` defines a setting. For example, [yt
 | `x-python-dependencies` | Sonic declares the `sonic-client` Python package separately from the Sonic server binary. |
 
 ### Installing dependencies with abxpkg
+
+A script can use `--deps-from` to request the binary environment of a specific plugin. Include only selectors for populated dependency lists. A script that uses Chrome alone can select `../chrome/config.json:required_binaries` without declaring any binaries itself.
 
 For each entry in `required_binaries`, [abxpkg](https://github.com/ArchiveBox/abxpkg) tries the listed providers in order. `overrides` supplies provider-specific installation arguments.
 
@@ -195,31 +202,26 @@ The [hook JSONL interface](https://github.com/ArchiveBox/abx-plugins#hook-jsonl-
 | Binary | `id`, `machine_id`, `binprovider`, `abspath`, `version`, `sha256` |
 | Process | `id`, `machine_id`, `parent_id`, `cmd`, `pwd`, `status`, `exit_code` |
 
-## 🖼️ Templates and files
+## 🖼️ Previewers, cards, the file browser and viewers
 
-```text
-abx_plugins/plugins/
-├── responses/templates/directory_grid.html
-├── seo/templates/snapshot_head.html
-├── seo/templates/snapshot_header.html
-├── sociallist/templates/snapshot_footer.html
-├── caddl/
-│   ├── presentation.py
-│   ├── templates/caddl/model_viewer.html
-│   └── static/model-viewer/viewer.js
-└── vidgrid/
-    ├── static/vidgrid/vidgrid.css
-    ├── static/vidgrid/vidgrid.js
-    └── templates/snapshot_list/vidgrid/
-        ├── index.html
-        ├── title.txt
-        ├── icon.svg
-        └── query.txt
-```
+Each component has a scope. Supply any combination of them. A capture hook can write files and emit records without any UI. A plugin can provide a previewer or a viewer without capturing anything.
+
+| Component | Scope | Responsibility |
+| --- | --- | --- |
+| Previewer | One saved file | Render the file wherever it appears, regardless of which hook saved it. |
+| Thumbnail card | One snapshot | Summarize an output on the detail page and choose what opens when clicked. |
+| Full card | One snapshot | Let the user work with related outputs together, as in a playlist, a Git repository or an archived website in a WACZ. |
+| File browser | A directory or selection of files | Navigate, sort, filter, select, preview and download files. It owns breadcrumbs, layout, fullscreen and URL state. |
+| Viewer | An authorized queryset of snapshots | Present a collection, such as Music, Vidgrid, Articles, PDFs, Social or Graph. |
+
+### Thumbnail cards and full cards
+
+ArchiveBox can generate a thumbnail card from an output. Supply `templates/icon.html` for the icon and `templates/card.html` for a custom thumbnail, image or metadata summary. Most thumbnail cards open the file browser with a file selected in preview mode. A card can also open a directory, a selection of files or a full card.
+
+Use `templates/full.html` for a full card when the relationship between files matters. For example, yt-dlp can present tracks, subtitles, thumbnails and metadata together. A full card can embed individual previewers or the file browser. Set `snapshot_files: true` to open the file browser from the thumbnail even when a full card is available.
 
 | What to customize | Where to put it |
 | --- | --- |
-| Snapshot output | `templates/icon.html`, `card.html` and `full.html` supply the icon, preview card and full viewer. |
 | Snapshot page | SEO adds metadata in `snapshot_head.html` and `snapshot_header.html`. SocialList adds `snapshot_footer.html`. |
 | Settings | `templates/config/CHROME_RESOLUTION.html` renders the `CHROME_RESOLUTION` field. |
 | Directory listing | [Responses](https://github.com/ArchiveBox/abx-plugins/blob/main/abx_plugins/plugins/responses/templates/directory_grid.html) uses `directory_grid.html` to show the files Chrome loaded. |
@@ -227,17 +229,79 @@ abx_plugins/plugins/
 
 ![Captured responses with previews of images, scripts and text](https://archivebox.io/screenshots/snapshot-view-responses-desktop.png)
 
-### File browser and previews
+### Previewers and the file browser
 
-Add a view to the [file browser](https://github.com/ArchiveBox/ArchiveBox/tree/dev/archivebox/templates/snapshot_files) with `templates/snapshot_files/<name>/filetypes.txt`. Enter one MIME type (`application/pdf`), top-level type (`image`) or path glob (`*.glb`) per line. `title.txt` sets the label. `layout.txt` selects `list`, `grid` or `preview`.
+The file browser can open the whole snapshot, a plugin directory, a subdirectory or a selection spanning several directories. A previewer handles one selected file. For example, an article previewer can render HTML from Readability, Defuddle or Mercury. Citation Graph renders `works.json`. A video previewer plays one video, including a video selected from a playlist.
 
-To open a saved file from any extractor, register its extensions in `file_preview_extensions`. [CAD/3D Downloader](https://github.com/ArchiveBox/abx-plugins/blob/main/abx_plugins/plugins/caddl/config.json) lists `.glb`, `.obj` and `.stl` among its formats. Its [presentation module](https://github.com/ArchiveBox/abx-plugins/blob/main/abx_plugins/plugins/caddl/presentation.py) renders the viewer with `render_file_preview` and serves the scripts listed in `replay_assets` → `file-preview` through `serve_replay_asset_response`.
+ArchiveBox discovers each optional module by filename. A package with the same name and an `__init__.py` can contain a larger implementation.
 
-## 🎞️ Snapshot list viewers
+| Module | Responsibility |
+| --- | --- |
+| `previewers.py` | Test one file with `matches_file` and optionally generate a preview with `render_file_preview`. |
+| `viewers.py` | Declare collection viewers in `VIEWERS`. |
+| `cards.py` | Supply template data with `template_context`, contribute thumbnail cards or render a full card with `matches_full_card` and `render_full_response`. |
+| `staticfiles.py` | Serve installed assets with `serve_static_asset_response`. Declare paths for portable exports in `static_assets` by format. Ordinary scripts, styles and images go in `static/`. |
+| `documents.py` | Resolve saved resources with `saved_page_roots` and `saved_resource_path`. Apply `rewrite_document` to saved HTML and CSS matching `document_patterns`. |
 
-A plugin registers a view in the **Snapshot view** menu with `templates/snapshot_list/<name>/index.html`. The directory name sets the URL parameter (`?view=vidgrid`). `title.txt` supplies the menu label, `icon.svg` the icon and `query.txt` the default [search query](https://archivebox.io/docs/dev/ArchiveBox-Query-Language.html).
+Add a named selection to the [file browser](https://github.com/ArchiveBox/ArchiveBox/tree/dev/archivebox/templates/snapshot_files) with `templates/snapshot_files/<name>/filetypes.txt`. Enter one MIME type (`application/pdf`), top-level type (`image`) or path glob (`*.glb`) per line. `title.txt` sets the label. `layout.txt` selects `list`, `grid` or `preview`.
 
-[Video Grid](https://archivebox.io/plugins/vidgrid/) starts with `filetype:video`. Its [template](https://github.com/ArchiveBox/abx-plugins/blob/main/abx_plugins/plugins/vidgrid/templates/snapshot_list/vidgrid/index.html) selects the largest saved video from each matching Snapshot.
+### Register a previewer
+
+In `config.json`, map each previewer name to the files it accepts. Base registers the native image, audio, video, PDF, Article and Source previewers here. A named template lives at `templates/previewers/<name>.html`. A Python renderer can implement `render_file_preview(filename, output_path, *, static_base)` for a format that needs installed assets, as CAD does for 3D models.
+
+```json
+{
+  "previewers": {
+    "article": [".html", ".htm", ".md", ".markdown", "text/html", "text/markdown"],
+    "source": ["*"]
+  }
+}
+```
+
+Each entry can match a snapshot-relative glob, filename, extension such as `.glb`, MIME type or top-level MIME category. Every matching previewer appears in the file browser toolbar. The built-in **Source** previewer displays text, including code and JSON. **Article** renders HTML or Markdown. File browser selections determine which files are listed independently of previewer matching.
+
+For a cheap content check, define `matches_file` in `previewers.py`. The host passes the previewer name, snapshot-relative path, MIME type and a callable that reads at most 4 KiB once per selection. Citation Graph registers `"previewers": {"citations": ["works.json"]}` and recognizes an array of papers.
+
+```python
+def matches_file(name, *, path, mimetype, read_prefix):
+    return read_prefix().removeprefix(b"\xef\xbb\xbf").lstrip().startswith(b"[")
+```
+
+### File browser links
+
+See the [URL reference](ArchiveBox-Plugin-URLs.md) for the viewers, previewers, full cards and thumbnail cards.
+
+A standalone browser uses a directory URL with `?files=1`. On a snapshot detail page, put the directory and its query after `#`. Use snapshot-relative paths so the same fragment works on web, admin and isolated snapshot hosts and in single-domain mode. The surrounding page owns its query string. ArchiveBox builds both forms with `build_snapshot_files_url`.
+
+```text
+?header=collapsed#?files=1&browse_mode=split&browse_path=citationgraph%2F&browse_path=papersdl%2F&browse_filter=works&browse_focus=citationgraph%2Fworks.json&previewer=citations&previewer_paper=0&previewer_filter=Daher
+```
+
+| Parameter | Meaning |
+| --- | --- |
+| `browse_mode` | `grid`, `list`, `split` or `preview` (full preview). |
+| `browse_path` | Repeat at the snapshot root to select saved files. A trailing slash includes that directory’s contents. |
+| `browse_selection` | A named file browser selection, such as `gallery`. Explicit paths narrow that selection. |
+| `browse_filter` | Text in the file browser’s filter field. |
+| `browse_sort`, `browse_type` | Comma-separated columns, with `-` for descending order, and the grid’s file type group. |
+| `browse_zip` | Git repository layout, `repository-tree` or `repository-card`. |
+| `browse_focus` | Filename relative to the open directory, or snapshot-relative path in a selection. |
+| `previewer` | Name of a matching renderer. |
+| `previewer_*` | Parameters for the active renderer, such as `previewer_lineno=96&previewer_highlight=0` for Source or `previewer_paper=0&previewer_filter=Daher` for Citations. |
+
+Read previewer options from `location.search`. To update a permalink, send `parent.postMessage({type: "archivebox-previewer-state", params: {filter: value}, replace: true}, "*")` from the selected frame. The browser prefixes each key with `previewer_` and removes keys set to `null`. Use `replace: true` for continuous changes such as typing.
+
+## 🎞️ Viewers
+
+A viewer receives the authorized snapshots for the current search, smart folder, tag, domain or other filter. It can reuse thumbnail cards, full cards and previewers. Define the URL name and optional default [search query](https://archivebox.io/docs/dev/ArchiveBox-Query-Language.html) in `viewers.py`.
+
+```python
+VIEWERS = {"vidgrid": {"title": "Video Grid", "query": "filetype:video"}}
+```
+
+Each entry uses `templates/viewers/<name>.html` and the plugin’s `templates/icon.html`. The menu opens `?viewer=vidgrid`.
+
+[Video Grid](https://archivebox.io/plugins/vidgrid/) starts with `filetype:video`. Its [template](https://github.com/ArchiveBox/abx-plugins/blob/main/abx_plugins/plugins/vidgrid/templates/viewers/vidgrid.html) selects the largest saved video from each matching Snapshot.
 
 ```django
 {% load core_tags static i18n %}
@@ -248,24 +312,29 @@ A plugin registers a view in the **Snapshot view** menu with `templates/snapshot
 
 Viewer plugins can share templates, styles and saved outputs. For example, [Podcasts](https://archivebox.io/plugins/podcastlist/) declares `musiclist` in `required_plugins` and reuses the [Music](https://archivebox.io/plugins/musiclist/) player with playback speed controls. [PDFs](https://archivebox.io/plugins/pdfgrid/) uses the [Articles](https://archivebox.io/plugins/articlegrid/) layout with `filetype:paper` and first-page previews from `pdftoppm`.
 
-The view name can differ from the plugin name. [Graph](https://archivebox.io/plugins/networkgraph/) uses `?view=graph` and declares `NETWORKGRAPH_BATCH_SIZE` in `networkgraph/config.json` to control how many Snapshots it reads per request.
+The view name can differ from the plugin name. [Graph](https://archivebox.io/plugins/networkgraph/) uses `?viewer=graph` and declares `NETWORKGRAPH_BATCH_SIZE` in `networkgraph/config.json` to control how many Snapshots it reads per request.
 
 ## 🛠️ Django apps, URLs and models
 
 ```text
 abx_plugins/plugins/
 ├── networkgraph/
-│   ├── app.py
+│   ├── apps.py
+│   ├── cards.py
+│   ├── viewers.py
+│   ├── urls.py
 │   ├── views.py
 │   ├── static/graph.mjs
 │   ├── templates/networkgraph/index.html
 │   └── templates/admin_archive_results_cards.html
 ├── storage/
-│   ├── app.py
+│   ├── urls.py
+│   ├── views.py
 │   ├── worker.py
 │   ├── templates/index.html
 │   └── templates/admin_environment_cards.html
 └── twocaptcha/
+    ├── apps.py
     ├── config.json
     └── app/
         ├── __init__.py
@@ -273,23 +342,35 @@ abx_plugins/plugins/
         └── migrations/0001_default_rules.py
 ```
 
-Set `app_module` in `config.json` to the dotted Python path. ArchiveBox calls `get_urlpatterns(host)` to collect Django URL patterns. [OpenCode](https://github.com/ArchiveBox/abx-plugins/blob/main/abx_plugins/plugins/opencode/app.py) delegates these to `archivebox/urls.py` inside its plugin directory and exposes CLI commands through `get_cli_commands(host)`.
+ArchiveBox loads `app.py` or `app/__init__.py` for application hooks. Standalone capture scripts run independently of Django. Keep application imports safe before Django finishes startup.
+
+| File | What ArchiveBox loads |
+| --- | --- |
+| `apps.py` | Django discovers the plugin’s `AppConfig` and its models, migrations and `admin.py` through the app registry. |
+| `urls.py` | Django `urlpatterns` at the collection root. Import handlers from `views.py` and use `settings.ARCHIVEBOX_HOST` for access to the collection. |
+| `api.py` | `routers`, an iterable of `(prefix, router)` pairs for the v1 API. |
+| `services.py` | `get_services(host, config)` for supervised collection processes. |
+| `middleware.py` | Django middleware registered by the app in `AppConfig.ready()`. Scope response headers such as `Service-Worker-Allowed`, content security policy and cache directives to the plugin’s routes. |
+| `limits.py` | `get_snapshot_admission` for scheduling constraints. |
+| `downloads.py` | `completed_downloads(stderr)` for host and byte counts from a download log. |
+
+[OpenCode](https://github.com/ArchiveBox/abx-plugins/blob/main/abx_plugins/plugins/opencode/urls.py) registers agent endpoints in `urls.py` and exposes CLI commands through `get_cli_commands(host)` in `app.py`.
 
 Use `host.authenticate(request)` and check access in the view before returning the page, data or assets.
 
 | Admin page | Routes | Access |
 | --- | --- | --- |
-| [Graph](https://github.com/ArchiveBox/abx-plugins/blob/main/abx_plugins/plugins/networkgraph/app.py) | `/admin/graph/`, `data/`, `assets/` | Users with permission to view Snapshots |
-| [Storage](https://github.com/ArchiveBox/abx-plugins/blob/main/abx_plugins/plugins/storage/app.py) | `/admin/storage/`, `data/`, `assets/` | Superusers |
-| [Bandwidth](https://github.com/ArchiveBox/abx-plugins/blob/main/abx_plugins/plugins/bandwidth/app.py) | `/admin/bandwidth/`, `data/`, `assets/` | Superusers |
+| [Graph](https://github.com/ArchiveBox/abx-plugins/blob/main/abx_plugins/plugins/networkgraph/urls.py) | `/admin/graph/`, `data/`, `assets/` | Users with permission to view Snapshots |
+| [Storage](https://github.com/ArchiveBox/abx-plugins/blob/main/abx_plugins/plugins/storage/urls.py) | `/admin/storage/`, `data/`, `assets/` | Superusers |
+| [Bandwidth](https://github.com/ArchiveBox/abx-plugins/blob/main/abx_plugins/plugins/bandwidth/urls.py) | `/admin/bandwidth/`, `data/`, `assets/` | Superusers |
 
 ![Bandwidth by machine, plugin, network interface and site](https://archivebox.io/screenshots/bandwidth-desktop.png)
 
 ### Models and default Rules
 
-When the module exports `AppConfig`, ArchiveBox adds it to `INSTALLED_APPS`. Give the app a unique `label`. Define Django models in `app/models.py` and include their [migrations](https://docs.djangoproject.com/en/6.0/topics/migrations/) in `app/migrations/`. Call `register_webhooks(model)` from `AppConfig.ready()` to register [Webhooks](https://archivebox.io/reference/webhooks/) for model changes.
+Give each installed app a unique `label`. For an app rooted in `app/`, define Django models in `app/models.py` and include their [migrations](https://docs.djangoproject.com/en/6.0/topics/migrations/) in `app/migrations/`. Call `register_webhooks(model)` from `AppConfig.ready()` to register [Webhooks](https://archivebox.io/reference/webhooks/) for model changes.
 
-[2Captcha](https://github.com/ArchiveBox/abx-plugins/tree/main/abx_plugins/plugins/twocaptcha/app) uses `app_module: "abx_plugins.plugins.twocaptcha.app"` and the label `abx_twocaptcha`. It installs three [Rules](https://archivebox.io/docs/dev/Rules-Engine.html) on `CAPTURE_COMPLETED`.
+[2Captcha](https://github.com/ArchiveBox/abx-plugins/tree/main/abx_plugins/plugins/twocaptcha/app) defines `AppConfig` in `app/__init__.py` with the label `abx_twocaptcha`. It installs three [Rules](https://archivebox.io/docs/dev/Rules-Engine.html) on `CAPTURE_COMPLETED`.
 
 1. `fixtures.py` defines `TAG_RULES` with stable IDs from `rule_id()`. Each Rule searches the capture output and adds `captcha`, `captcha-solved` or `captcha-failed`.
 2. `0001_default_rules.py` depends on `api.0009_default_url_rules`. Its `RunPython` operation gets the historical model with `apps.get_model("api", "Rule")` and creates each missing Rule once. An existing ID or name takes precedence.
@@ -311,6 +392,6 @@ When the module exports `AppConfig`, ArchiveBox adds it to `INSTALLED_APPS`. Giv
 
 `search` looks up indexed text. `flush` removes indexed entries. [`search_candidates`](https://github.com/ArchiveBox/abx-plugins#candidate-scoped-search) reads one JSON request containing Snapshot IDs and search terms from stdin. It returns matches by ID on stdout. An omitted ID means the result is unknown.
 
-Sonic declares `x-runtimes: ["archivebox"]` and `x-auto-run: false`. ArchiveBox schedules indexing explicitly. Its [application module](https://github.com/ArchiveBox/abx-plugins/blob/main/abx_plugins/plugins/search_backend_sonic/app.py) provides search functions, registers `worker_sonic` through `get_services(host, config)` and supplies indexing jobs through `get_update_jobs(host)`. `hidden: true` keeps Sonic out of the [plugin catalog](https://archivebox.io/plugins/).
+Sonic declares `x-runtimes: ["archivebox"]` and `x-auto-run: false`. ArchiveBox schedules indexing explicitly. Its [application module](https://github.com/ArchiveBox/abx-plugins/blob/main/abx_plugins/plugins/search_backend_sonic/app.py) provides search functions and indexing jobs through `get_update_jobs(host)`. Its `services.py` registers `worker_sonic` through `get_services(host, config)`. `hidden: true` keeps Sonic out of the [plugin catalog](https://archivebox.io/plugins/).
 
 [Plugin layouts](https://archivebox.io/plugins/resources/specification/) · [Runtime configuration](https://archivebox.io/plugins/resources/runtime-configuration/) · [Lifecycle and hooks](https://archivebox.io/plugins/resources/lifecycle-and-hooks/) · [Setting up Search](https://archivebox.io/docs/dev/Setting-up-Search.html)

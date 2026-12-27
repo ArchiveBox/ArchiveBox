@@ -32,7 +32,7 @@ def file_references(snapshot, outputs, context, *, largest_only=False):
             return
         files = iter((largest,))
     # Every file has the same authorized root. Quote the literal path, including
-    # any ? or # saved in a filename, before appending a viewer query.
+    # any ? or # saved in a filename, before appending a preview query.
     base = _snapshot_base_url_for_context(context, snapshot).rstrip("/")
     for path, info, size in files:
         mime = str(info.get("mimetype") or "").partition(";")[0].lower().strip()
@@ -54,40 +54,43 @@ def file_references(snapshot, outputs, context, *, largest_only=False):
 
 def file_preview_url(folder, filename):
     """Give the browser a complete embed URL, independent of its layout."""
-    from archivebox.plugins.discovery import get_plugin_catalog, get_snapshot_role_names
+    from archivebox.plugins.discovery import get_plugin_catalog, get_plugin_template, get_snapshot_role_names
 
     # The plugin preview endpoint already limits full templates to the main
     # output. Keep the stock Markdown and plain text renderers for alternate formats.
-    if folder in get_snapshot_role_names("files"):
+    if folder in get_snapshot_role_names("files") and get_plugin_template(folder, "full", fallback=False):
         plugin = get_plugin_catalog().get(folder)
         if (
             plugin
             and plugin.manifest.get("snapshot_output_group") == "article_text"
             # Plain text is the main document for text-only readers. Bypassing
-            # their viewer also loses the article landmark for screen readers.
+            # their previewer also loses the article landmark for screen readers.
             and "text/html" in plugin.manifest.get("output_mimetypes", ())
             and filename.lower().endswith((".md", ".markdown", ".txt"))
         ):
             return f"{quote(filename)}?preview=1&raw=1"
-        return f"{quote(filename)}?preview=1&titlebar=0&view=preview"
+        return f"{quote(filename)}?preview=1&titlebar=0&previewer=card"
     return f"{quote(filename)}?preview=1&raw=1"
 
 
 def file_card_context(snapshot, key, request, hashes):
-    """Resolve a saved ?card= link to its original list of files."""
+    """Resolve a named selection or explicit paths for the file browser."""
     from django.http import Http404
     from archivebox.core.list_results_util import snapshot_output_files
     from archivebox.misc.logging_util import printable_filesize
     from archivebox.plugins.discovery import get_snapshot_file_views
 
-    # Old bookmarks can request a particular set of files. Never infer a
-    # viewer from matching MIME types or change a plugin's preview URL.
-    spec = get_snapshot_file_views().get(key)
+    # Match only the authorized snapshot inventory. Paths are never opened here.
+    spec = get_snapshot_file_views().get(key) if key else {"layout": "list", "title": "Selected files", "filetypes": ["*"]}
     if not spec:
         raise Http404
-    [(owner, outputs)] = snapshot_output_files([snapshot], succeeded_only=True)
+    paths = set(request.GET.getlist("browse_path"))
+    folders = tuple(path for path in paths if path.endswith("/"))
+    [(owner, outputs)] = snapshot_output_files([snapshot], succeeded_only=bool(key))
     matches = []
     for file in file_references(owner, outputs, {"request": request}):
+        if paths and file["path"] not in paths and not file["path"].startswith(folders):
+            continue
         mime = file["mimetype"]
         path = file["path"].lower()
         for rank, pattern in enumerate(spec["filetypes"]):
@@ -120,6 +123,6 @@ def file_card_context(snapshot, key, request, hashes):
         "entries": entries,
         "layout": spec["layout"],
         "initial_file": entries[0]["name"] if spec["layout"] in ("preview", "split") else "",
-        "initial_view": "preview",
+        "initial_view": "article",
         "title": spec["title"],
     }

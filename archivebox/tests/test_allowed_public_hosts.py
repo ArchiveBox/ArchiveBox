@@ -327,7 +327,7 @@ def test_single_domain_saved_html_keeps_source_and_viewer_separate(snapshot, cli
     snapshot.save(update_fields=["permissions"])
     # Exercise new providers as they ship. The replay policy must also cover
     # arbitrary helper files and old collections without result manifests.
-    providers = set(get_snapshot_role_names("html_replay"))
+    providers = set(get_snapshot_role_names("html_page"))
     providers.update(p.name for p in get_plugin_catalog().values() if "text/html" in p.manifest.get("output_mimetypes", ()))
     assert {"singlefile", "readability", "dom", "wget", "defuddle", "mercury", "trafilatura"} <= providers
     paths = []
@@ -383,7 +383,8 @@ def test_single_domain_installed_card_and_full_scripts(snapshot, client):
     from lxml.html import fromstring
     from archivebox.core.routes_util import build_snapshot_url
     from archivebox.plugins.discovery import (
-        get_file_preview_providers,
+        get_previewers,
+        get_file_previewer,
         get_plugin_catalog,
         get_plugin_template,
         plugin_has_custom_full_response,
@@ -396,6 +397,8 @@ def test_single_domain_installed_card_and_full_scripts(snapshot, client):
     seen = set()
     for plugin in sorted(get_plugin_catalog()):
         slots = [slot for slot in ("card", "full") if get_plugin_template(plugin, slot, fallback=False)]
+        if get_file_previewer(f"{plugin}/content.html"):
+            slots.append("previewer")
         if not slots:
             continue
         result = save_output(snapshot, plugin, filename='Notes & "draft" <filename-marker>.html')
@@ -406,7 +409,7 @@ def test_single_domain_installed_card_and_full_scripts(snapshot, client):
                 continue
             path = f"_card/{result.pk}" if slot == "card" else f"{plugin}/{result.output_str}"
             target = urlsplit(build_snapshot_url(str(snapshot.id), path))
-            response = client.get(target.path + ("?preview=1" if slot == "full" else ""), HTTP_HOST=target.netloc)
+            response = client.get(target.path + ("?preview=1" if slot != "card" else ""), HTTP_HOST=target.netloc)
             assert response.status_code == 200, (plugin, slot)
             document = fromstring(response.content.decode())
             assert not document.xpath("//metadata-marker|//filename-marker"), (plugin, slot)
@@ -420,11 +423,16 @@ def test_single_domain_installed_card_and_full_scripts(snapshot, client):
                 assert re.fullmatch(r"[a-zA-Z0-9_-]{22,}", nonce), (plugin, slot)
                 assert f"'nonce-{nonce}'" in directives["script-src"], (plugin, slot)
             seen.add((plugin, slot))
-    assert {(name, "full") for name in ("git", "seo", "ytdlp", "readability", "telegram")} <= seen
+    assert {(name, "full") for name in ("git", "seo", "ytdlp", "telegram")} <= seen
+    assert ("readability", "previewer" if get_file_previewer("readability/content.html") else "full") in seen
 
-    # A standalone viewer can be selected by file extension even when a
+    # A standalone previewer can be selected by file extension even when a
     # different plugin saved the file. Its scripts must be installed assets.
-    for extension, provider in get_file_preview_providers().items():
+    extensions = [
+        (ext, owner) for owner, slot, patterns in get_previewers().values() if slot == "" for ext in patterns if ext.startswith(".")
+    ]
+    assert (".glb", "caddl") in extensions
+    for extension, provider in extensions:
         name = f'Notes & "draft" <filename-marker>{extension}'
         (snapshot.output_dir / name).write_bytes(b"")
         target = urlsplit(build_snapshot_url(str(snapshot.id), name))

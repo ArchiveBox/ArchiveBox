@@ -283,6 +283,7 @@ _default_admin_site = admin.AdminSite()
 def register_admin_site():
     """Register admin models when the registry is first used."""
     from django.contrib.admin import sites
+    from archivebox.plugins.discovery import plugin_modules
 
     admin_site = archivebox_admin
     registry = admin_site._registry
@@ -291,14 +292,18 @@ def register_admin_site():
     # time. Give them the same disposable default site that autodiscovery used
     # before; otherwise they recursively evaluate this lazy site or preempt
     # ArchiveBox's custom UserAdmin. Always restore the shared site.
-    admin.site = sites.site = _default_admin_site
     try:
-        _register_admin_models(admin_site)
+        admin.site = sites.site = _default_admin_site
+        try:
+            _register_admin_models(admin_site)
+        finally:
+            admin.site = sites.site = archivebox_admin
+        # SimpleAdminConfig leaves discovery to us. Import plugin admin.py
+        # only after @admin.register will target the collection's real site.
+        plugin_modules("admin")
     except Exception:
         admin_site._registry = registry
         raise
-    finally:
-        admin.site = sites.site = archivebox_admin
     return admin_site
 
 

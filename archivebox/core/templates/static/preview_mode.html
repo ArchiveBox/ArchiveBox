@@ -2,7 +2,10 @@
 <style>
   .preview-mode {
     display: inline-flex;
-    flex: none;
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow-x: auto;
+    white-space: nowrap;
     padding: 2px;
     gap: 2px;
     background: light-dark(#f3f5f8, #181818);
@@ -29,8 +32,7 @@
   body > iframe.document-preview { flex: 1; min-height: 0; }
 </style>
 <div class="preview-mode" role="group" aria-label="{% translate 'File view' %}" {% if not standalone %}hidden{% endif %}>
-  <a role="button" data-view="preview" href="?preview=1&amp;raw=1&amp;view=preview">{% translate "Preview" %}</a>
-  <a role="button" data-view="source" href="?preview=1&amp;raw=1&amp;view=source">{% translate "Source" %}</a>
+  {% for name in previewers %}<a role="button" data-view="{{ name }}" href="?preview=1&amp;raw=1&amp;previewer={{ name }}">{{ name|title }}</a>{% endfor %}
 </div>
 {% if output_path or markdown %}<script{% if request.archivebox_viewer_nonce %} nonce="{{ request.archivebox_viewer_nonce }}"{% endif %} id="archivebox-marked">{% include "static/marked.umd.min.js" %}</script>{% endif %}
 {% if saved_images %}{{ saved_images|json_script:"saved-images" }}{% endif %}
@@ -38,8 +40,6 @@
 <script{% if request.archivebox_viewer_nonce %} nonce="{{ request.archivebox_viewer_nonce }}"{% endif %} id="archivebox-preview-mode">
   // Both file URLs and ZIP members select a view without changing the download.
   const modeButtons = document.querySelector(".preview-mode");
-  // oxlint-disable-next-line no-unused-vars -- The directory grid uses this when embedded.
-  const isDocument = name => /\.(md|markdown|html?)$/i.test(name);
   const viewParams = new URLSearchParams(location.protocol === "file:" ? location.hash.slice(1) : location.search);
   function selectView(mode) {
     for (const link of modeButtons.children) {
@@ -48,10 +48,10 @@
   }
   function setView(mode, path) {
     selectView(mode);
-    if (path) viewParams.set("file", path);
-    else viewParams.delete("file");
-    if (mode) viewParams.set("view", mode);
-    else viewParams.delete("view");
+    if (path) viewParams.set("browse_focus", path);
+    else viewParams.delete("browse_focus");
+    if (mode) viewParams.set("previewer", mode);
+    else viewParams.delete("previewer");
     const url = new URL(location.href);
     // Browsers permit fragment-only history changes on local exports.
     if (url.protocol === "file:") url.hash = viewParams;
@@ -96,7 +96,7 @@
     });
   }
   async function showDocument(pre, name, mode, resolveImages) {
-    pre.hidden = mode === "preview";
+    pre.hidden = mode === "article";
     if (pre.nextElementSibling?.matches("iframe.document-preview")) pre.nextElementSibling.remove();
     if (!pre.hidden) return;
     // Treat archived markup and Markdown output alike. Neither belongs in
@@ -115,7 +115,7 @@
     if (/<(?:img|iframe|object|embed)\b/i.test(body)) {
       const template = document.createElement("template");
       template.innerHTML = body;
-      // A second Source/Preview toggle can supersede a pending range read.
+      // A second Source/Article toggle can supersede a pending range read.
       pre.after(frame);
       // Active embeds cannot run inside a passive preview. Preserve their
       // fallback text instead of showing broken plugin and iframe panes.
@@ -174,7 +174,7 @@
     }
     {% endif %}
     function display(params) {
-      const mode = params.get("view") === "preview" ? "preview" : "source";
+      const mode = params.get("previewer") === "article" ? "article" : "source";
       selectView(mode);
       showDocument(pre, document.title, mode{% if saved_images %}, resolveImages{% endif %});
     }

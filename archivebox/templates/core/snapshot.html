@@ -1554,7 +1554,7 @@
                     // deployment that happened to render its current link.
                     searchParams.delete('_abx_rev')
                     // Match the file browser's readable multi-column sort URL.
-                    const search = searchParams.toString().replace(/(^|&)sort=[^&]*/, part => part.replaceAll('%2C', ','))
+                    const search = searchParams.toString().replace(/(^|&)browse_sort=[^&]*/, part => part.replaceAll('%2C', ','))
                     const suffix = `${search ? `?${search}` : ''}${url.hash || ''}`
                     const value = `${path}${suffix}`.replace(/^\/+/, '')
                     return normalize ? value.toLowerCase() : value
@@ -1608,7 +1608,7 @@
                     // can embed PDFs. Nested saved HTML remains sandboxed.
                     if (target.origin === base.origin && base.origin !== location.origin
                         && target.pathname === basePath + '/' && target.searchParams.get('files') === '1'
-                        && target.searchParams.has('card') && !target.searchParams.has('raw')
+                        && target.searchParams.has('browse_selection') && !target.searchParams.has('raw')
                         && !target.searchParams.has('download')) return true
                     {% endif %}
                     // Installed full templates can embed native PDFs, which cannot load
@@ -1837,8 +1837,8 @@
                 // its filename in the query, while grouped views use the full path.
                 const outputLink = previewLinks.find(link => {
                     const params = new URL(link.href).searchParams
-                    if (params.get('files') !== '1' || !params.has('file')) return false
-                    const output = params.has('card') ? params.get('file') : link.closest('.thumb-card').dataset.outputPath
+                    if (params.get('files') !== '1' || !params.has('browse_focus')) return false
+                    const output = params.has('browse_selection') ? params.get('browse_focus') : link.closest('.thumb-card').dataset.outputPath
                     return output === hashValue
                 })
                 if (outputLink) return outputLink
@@ -1856,8 +1856,8 @@
                     // An explicit file hash must never fall back to the default card.
                     // Preserve path case, query parameters and the nested document fragment.
                     const path = selectedPreviewHash.split(/[?#]/)[0].replace(/^\/+/, '')
-                    const params = new URLSearchParams(selectedPreviewHash.split('?')[1])
-                    const output = params.has('files') && params.has('card') ? params.get('file') || path : path
+                    const params = new URL(resolvePreviewUrl(selectedPreviewHash), location.href).searchParams
+                    const output = params.has('files') && (params.has('browse_selection') || params.has('browse_path')) ? params.get('browse_focus') || path : path
                     const card = matchingLink?.closest('.thumb-card') || [...document.querySelectorAll('.thumb-card[data-output-path]')].find(card =>
                         output === card.dataset.outputPath || output.startsWith(`${card.dataset.outputPath.split('/')[0]}/`))
                     let target = matchingLink ? matchingLink.getAttribute('href') :
@@ -1868,9 +1868,9 @@
                     // galleries while keeping explicit replay and raw URLs intact.
                     if (!matchingLink && path && !path.endsWith('/') && (path.includes('/') || /\.(md|markdown|html?)$/i.test(path))) {
                         const file = new URL(target, window.location.href)
-                        if (!file.search || [...file.searchParams.keys()].every(key => key === 'view')) {
+                        if (!file.search || [...file.searchParams.keys()].every(key => key === 'previewer' || key.startsWith('previewer_'))) {
                             file.searchParams.set('preview', '1')
-                            file.searchParams.set('raw', '1')
+                            if (!params.has('previewer') || params.get('previewer') === 'source') file.searchParams.set('raw', '1')
                             target = file.href
                         }
                     }
@@ -2064,7 +2064,7 @@
                 if (typeof height !== 'number' || !Number.isFinite(height) || height <= 0 || !Number.isSafeInteger(Math.ceil(height))) return
                 // Only the selected isolated viewer can size its own browsing
                 // context; thumbnail and previously selected frames cannot.
-                // Generated file viewers opt in; saved HTML keeps the same viewport as replay preload.
+                // Generated file previewers opt in; saved HTML keeps the same viewport as replay preload.
                 frame.dataset.sizeMode = event.data.fitContent === true ? 'content' : 'viewport'
                 frame.style.height = `${Math.ceil(height)}px`
                 frame.style.flex = '0 0 auto'
@@ -2072,7 +2072,7 @@
             window.addEventListener('message', (event) => {
                 const frame = document.getElementById('main-frame')
                 if (event.source !== frame?.contentWindow) return
-                // File selection and Source/Preview changes use pushState, so
+                // File selection and previewer changes use pushState, so
                 // the snapshot's header and discussion get no hashchange.
                 const selectionChanged = () => document.dispatchEvent(new CustomEvent('snapshot-preview-selected', {
                     detail: {card: document.querySelector('.thumb-card.selected-card'), revealStack: false}
@@ -2083,10 +2083,10 @@
                     if (event.origin !== new URL(snapshotBaseUrl, location.href).origin) return
                     const target = new URL(frame.src)
                     const {mode, path} = event.data
-                    if (mode === 'source' || mode === 'preview') target.searchParams.set('view', mode)
-                    else target.searchParams.delete('view')
-                    if (typeof path === 'string') target.searchParams.set('file', path)
-                    else target.searchParams.delete('file')
+                    if (typeof mode === 'string' && /^[a-z0-9_-]+$/.test(mode)) target.searchParams.set('previewer', mode)
+                    else target.searchParams.delete('previewer')
+                    if (typeof path === 'string') target.searchParams.set('browse_focus', path)
+                    else target.searchParams.delete('browse_focus')
                     const destination = new URL(location.href)
                     destination.hash = getPreviewHashValueFromHref(target.href, false, false)
                     frame.dataset.browserUrl = target.href
@@ -2111,7 +2111,7 @@
                 const destination = new URL(window.location.href)
                 destination.hash = getPreviewHashValueFromHref(target.href, false, false)
                 if (destination.href === window.location.href) return
-                window.history.pushState(null, '', destination)
+                window.history[event.data.replace === true ? 'replaceState' : 'pushState'](null, '', destination)
                 // Layout changes already happened inside this frame. Preserve
                 // the running player and remember its URL for Back/Forward.
                 if (['list', 'grid', 'split', 'preview'].includes(event.data.layout)) {

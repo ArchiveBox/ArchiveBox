@@ -320,7 +320,7 @@ def test_browser_accessibility_tree_and_keyboard(snapshot, admin_user, live_serv
             preview.click()
             assert preview.get_attribute("aria-current") == "true"
             viewer = page.locator("#main-frame").content_frame
-            # File previews embed the article viewer inside the plugin folder.
+            # File previews embed the article previewer inside the plugin folder.
             if get_plugin_catalog()["htmltotext"].manifest.get("snapshot_files"):
                 expect(viewer.locator("body")).to_have_attribute("data-layout", "preview")
                 expect(viewer.locator("#entries .entry-name")).to_have_text(["../", "htmltotext.txt"])
@@ -389,7 +389,7 @@ def test_plugin_ui_discovers_snapshot_head_fragments(snapshot):
 
 
 def test_seo_presentation_uses_plain_snapshot_context(snapshot, django_assert_num_queries):
-    from abx_plugins.plugins.seo.presentation import template_context
+    from abx_plugins.plugins.seo.cards import template_context
 
     save_output(snapshot, "seo", "seo.json", '{"og:title":"Plain artifact title"}', "application/json")
     failed = save_output(snapshot, "htmltotext", "htmltotext.txt", "Failed capture text", "text/plain")

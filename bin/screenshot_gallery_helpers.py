@@ -381,7 +381,7 @@ def prepare_site_navigation(crawl_id, site_directory):
         if snapshot.status != Snapshot.StatusChoices.SEALED:
             raise ValueError("Wait for the gallery crawl to finish before preparing replay fixtures.")
         results = list(snapshot.archiveresult_set.filter(status=ArchiveResult.StatusChoices.SUCCEEDED))
-        if not any((snapshot.output_dir / relative).is_file() for relative in get_snapshot_role_paths(snapshot, results, "html_replay")):
+        if not any((snapshot.output_dir / relative).is_file() for relative in get_snapshot_role_paths(snapshot, results, "html_page")):
             relatives = {"dom/gallery-fixture/output.html": ("text/html", html)}
             relatives.update({f"dom/gallery-fixture/{name}": (mime, data) for name, mime, data in assets})
             for relative, (_, data) in relatives.items():
@@ -499,7 +499,7 @@ def select_gallery_snapshots(snapshots, urls, evidence):
         status = navigation.get("status") if isinstance(navigation, dict) else None
         browser_ok = isinstance(status, int) and 200 <= status < 400 and navigation.get("url") == url and not navigation.get("error")
         paths = {
-            "html": next(get_snapshot_role_paths(snapshot, results, "html_replay"), None),
+            "html": next(get_snapshot_role_paths(snapshot, results, "html_page"), None),
             "screenshot": snapshot.plugin_output_path("screenshot", archive_results=results),
             "wacz": snapshot.plugin_output_path("archivewebpage", archive_results=results),
         }
@@ -1181,7 +1181,8 @@ def plugin_screenshot_plan() -> dict:
         if not config_path.is_file():
             continue
         config = json.loads(config_path.read_text())
-        recipe = json.loads((plugin_dir / config["screenshot"]).read_text()) if config.get("screenshot") else {}
+        recipe_path = plugin_dir / "screenshot.json"
+        recipe = json.loads(recipe_path.read_text()) if recipe_path.is_file() else {}
         plugin = plugin_dir.name
         first_view = len(required)
         enabled_key = f"{plugin.upper()}_ENABLED"

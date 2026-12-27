@@ -1,4 +1,4 @@
-"""Article viewers use the snapshot page's scroller without changing saved bytes."""
+"""Article previewers use the snapshot page's scroller without changing saved bytes."""
 
 from archivebox.tests import require
 import gzip
@@ -55,7 +55,7 @@ def test_article_card_is_visible_on_a_single_origin(snapshot, live_server, brows
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("plugin", ["readability", "defuddle", "mercury"])
-def test_article_viewer_height_grows_and_shrinks_without_nested_scrolling(snapshot, live_server, browser_runtime, plugin):
+def test_article_previewer_height_grows_and_shrinks_without_nested_scrolling(snapshot, live_server, browser_runtime, plugin):
     port = urlsplit(live_server.url).port
     set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}", UI_THEME="dark")
     snapshot.permissions = "public"

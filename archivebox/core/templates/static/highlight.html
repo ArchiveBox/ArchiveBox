@@ -49,5 +49,25 @@
     }
     return pre;
   }
-  document.querySelectorAll("pre.archivebox-text-preview, .thumbnail-text:not(.plain) pre.thumbnail-text-pre").forEach(highlightCode);
+  document.querySelectorAll(".thumbnail-text:not(.plain) pre.thumbnail-text-pre").forEach(highlightCode);
+  for (const pre of document.querySelectorAll("pre.archivebox-text-preview")) {
+    const params = new URLSearchParams(location.search);
+    if (!document.documentElement.classList.contains("plain") && params.get("previewer_highlight") !== "0") highlightCode(pre);
+    const line = Number(params.get("previewer_lineno"));
+    if (!Number.isSafeInteger(line) || line < 1) continue;
+    // Locate the line in the rendered text nodes, including wrapped highlighted tokens.
+    let remaining = line - 1;
+    const walker = document.createTreeWalker(pre, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      const text = walker.currentNode.data;
+      let start = 0;
+      while (remaining && (start = text.indexOf("\n", start) + 1)) remaining--;
+      if (remaining || start >= text.length) continue;
+      const range = document.createRange();
+      range.setStart(walker.currentNode, start);
+      range.setEnd(walker.currentNode, start + 1);
+      requestAnimationFrame(() => window.scrollBy(0, range.getBoundingClientRect().top - innerHeight / 3));
+      break;
+    }
+  }
 </script>

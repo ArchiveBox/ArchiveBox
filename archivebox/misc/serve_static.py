@@ -23,7 +23,7 @@ from urllib.parse import parse_qsl, quote, urlencode, urljoin, urlsplit
 
 from django.conf import settings
 from django.contrib.staticfiles import finders
-from django.http import Http404, HttpResponse, HttpResponseNotModified, StreamingHttpResponse
+from django.http import Http404, HttpResponse, HttpResponseNotModified, JsonResponse, StreamingHttpResponse
 from django.template import TemplateDoesNotExist, loader
 from django.template.backends.django import Template as DjangoTemplate
 from django.utils._os import safe_join
@@ -50,12 +50,13 @@ from archivebox.misc.replay_open import (
 from abx_plugins.plugins.base.html import Resources
 from abx_plugins.plugins.base.django import RangedFileReader, _is_asgi_request, _stream_ranged_file_async
 from archivebox.plugins.discovery import (
-    add_replay_document_metadata,
-    get_replay_document_hooks,
-    get_file_preview_providers,
+    add_document_metadata,
+    get_document_hooks,
+    get_file_previewer,
+    get_file_previewers,
     render_plugin_file_preview,
     render_plugin_full_response,
-    rewrite_plugin_replay_document,
+    rewrite_saved_document,
 )
 
 DIRECTORY_PREVIEW_MAX_BYTES = 100 * 1024
@@ -756,7 +757,7 @@ def _render_directory_index(
         query["download"] = "zip"
         zip_url = f"{quote(request.path, safe='/')}?{query.urlencode()}"
         if listing is not None:
-            listing.update(zip_url=zip_url, card=request.GET["card"], admin_login_hint=login_hint)
+            listing.update(zip_url=zip_url, card=request.GET.get("browse_selection"), admin_login_hint=login_hint)
             return HttpResponse(template.render(listing))
 
     entries = []
@@ -841,16 +842,16 @@ def _render_directory_index(
             ):
                 preview_kind = "text"
         preview_path = (static_previews or {}).get(entry.relative_to(document_root).as_posix())
-        # The file URL owns the viewer. ZIPs navigate like folders and native
+        # The file URL selects the previewer. ZIPs navigate like folders and native
         # PDF viewers need the snapshot shell to remove its ancestor sandbox.
         preview = not is_dir and static_previews is None
         preview_url = quote(os.path.relpath(document_root / preview_path, fullpath), safe="/") if preview_path else ""
         if preview:
             preview_url = file_preview_url(path.strip("/"), url)
         raw_url = ""
-        # A card's revision must reach the embedded viewer and its original
+        # A card's revision must reach the embedded previewer and its original
         # file too, or a recapture can reopen an immutable cached response.
-        if preview and request is not None and request.GET.get("file") == url and (revision := request.GET.get("_abx_rev")):
+        if preview and request is not None and request.GET.get("browse_focus") == url and (revision := request.GET.get("_abx_rev")):
             suffix = f"&_abx_rev={quote(revision, safe='')}"
             preview_url += suffix
             raw_url = f"{quote(url)}?raw=1{suffix}"
@@ -995,13 +996,15 @@ def _render_text_preview_document(
     escaped_text = html.escape(text)
     suffix = Path(title).suffix.lower()
     plain = suffix == ".txt"
-    highlight = "" if plain else loader.render_to_string("static/highlight.html")
+    highlight = loader.render_to_string("static/highlight.html", {"request": request})
     controls = ""
-    if suffix in {".md", ".markdown", ".html", ".htm"}:
+    options = get_file_previewers(title, read_prefix=lambda limit: text[:limit].encode("utf-8")[:limit])
+    if "article" in options:
         controls = loader.render_to_string(
             "static/preview_mode.html",
             {
                 "standalone": True,
+                "previewers": [name for name, provider in options.items() if not provider],
                 "markdown": suffix in {".md", ".markdown"},
                 "saved_images": saved_images,
                 "original_url": original_url,
@@ -1296,7 +1299,7 @@ def _passive_html_thumbnail(html_text: str) -> str:
     return "".join(chunks)
 
 
-def _rewrite_replay_document_for_request(
+def _rewrite_document_for_request(
     request,
     html_text: str,
     document_root: Path | None,
@@ -1307,13 +1310,13 @@ def _rewrite_replay_document_for_request(
         return html_text, 0
     try:
         with measure_replay_io(request, "document_transform", storage=False):
-            return rewrite_plugin_replay_document(
+            return rewrite_saved_document(
                 html_text,
                 snapshot_root=document_root,
                 rel_path=html_rel_path,
                 content_type="text/html",
                 page_url=request.__dict__.get("archivebox_snapshot_url"),
-                replay_url=request.build_absolute_uri(),
+                document_url=request.build_absolute_uri(),
                 source_text=source_html,
             )
     except (OSError, ValueError, TypeError, RecursionError):
@@ -1401,8 +1404,8 @@ def _apply_archive_replay_headers[Response: HttpResponse | StreamingHttpResponse
     trusted_viewer=False,
     **config_kwargs,
 ) -> Response:
-    if (display_path or fullpath).suffix.lower() in get_file_preview_providers():
-        # A browser must not satisfy a raw Range read from cached viewer HTML.
+    if request is not None and request.GET.get("preview"):
+        # A browser must not satisfy a raw Range read from cached preview HTML.
         patch_vary_headers(response, ("Range",))
     if not is_archive_replay:
         return response
@@ -1416,7 +1419,7 @@ def _apply_archive_replay_headers[Response: HttpResponse | StreamingHttpResponse
         and response.get("Content-Type", "").startswith("text/html")
         and response.content
     ):
-        response.content = add_replay_document_metadata(
+        response.content = add_document_metadata(
             response.content.decode(response.charset),
             original_url,
             scriptless=config.SHOULD_NEUTER_RISKY_REPLAY and not trusted_viewer,
@@ -1446,7 +1449,7 @@ def _apply_archive_replay_headers[Response: HttpResponse | StreamingHttpResponse
     if mime.endswith(("javascript", "ecmascript")):
         # A script subresource runs under its caller's policy. Keep saved
         # source readable but never supply an executable MIME type to a
-        # plugin viewer or worker. Installed replay assets use a separate route.
+        # plugin previewer or worker. Installed static assets use a separate route.
         response.headers["Content-Type"] = "text/plain; charset=utf-8"
     if mime == "application/pdf":
         # The native viewer requires dropping the sandbox. On a shared
@@ -1674,12 +1677,12 @@ def _serve_static_response(
             if (
                 not path.strip("/")
                 and request.GET.get("files")
-                and (key := request.GET.get("card"))
+                and (request.GET.get("browse_selection") or request.GET.getlist("browse_path"))
                 and (owner := getattr(request, "archivebox_snapshot", None))
             ):
                 from archivebox.plugins.cards import file_card_context
 
-                listing = file_card_context(owner, key, request, _load_file_inventory(canonical_root) or {})
+                listing = file_card_context(owner, request.GET.get("browse_selection"), request, _load_file_inventory(canonical_root) or {})
             if request.GET.get("download") == "zip":
                 response = _build_directory_zip_response(
                     fullpath,
@@ -1733,6 +1736,12 @@ def _serve_static_response(
     # Available captured assets can change without changing the CSS source.
     # Raw/ranges keep stored bytes; HEAD must not fetch a cold payload.
     content_type, encoding = _file_type(display_path.name)
+    if request.GET.get("preview") == "options" and not request.META.get("HTTP_RANGE"):
+        matches = get_file_previewers(
+            rel_path, getattr(request, "archivebox_file_mimetype", None) or content_type or "", read_prefix=read_source
+        )
+        options = [{"name": name, "label": name.replace("_", " ").title(), "plugin": bool(provider)} for name, provider in matches.items()]
+        return JsonResponse(options, safe=False, headers={"Cache-Control": "private, no-store"})
     if (
         is_archive_replay
         and config.SHOULD_NEUTER_RISKY_REPLAY
@@ -1776,7 +1785,7 @@ def _serve_static_response(
     enrich_document = bool(
         document_root
         and content_type != "text/html"
-        and get_replay_document_hooks(rel_path, content_type or "application/octet-stream")
+        and get_document_hooks(rel_path, content_type or "application/octet-stream")
         and not request.GET.get("raw")
         and not request.META.get("HTTP_RANGE")
         and statobj.st_size <= 10 * 1024 * 1024,
@@ -1848,9 +1857,14 @@ def _serve_static_response(
     }
     if is_text_like and "charset=" not in content_type:
         content_type = f"{content_type}; charset=utf-8"
-    preview_provider = get_file_preview_providers().get(display_path.suffix.lower())
+    view = request.GET.get("previewer")
+    preview_provider = None
+    if request.GET.get("preview") and not thumbnail and not request.META.get("HTTP_RANGE"):
+        match = get_file_previewer(rel_path, content_type, root=canonical_root, view=view)
+        if match and not match[1]:
+            preview_provider = match[0]
     # Original-domain resources and raw downloads retain the exact bytes.
-    # Only the snapshot UI needs the escaped source viewer and its controls.
+    # Only the snapshot UI needs the escaped source previewer and its controls.
     show_source = source_only and not request.GET.get("raw") and not getattr(request, "archivebox_original_domain", "")
     preview_as_text_html = (
         (bool(request.GET.get("preview")) or show_source)
@@ -1859,7 +1873,11 @@ def _serve_static_response(
         and (bool(request.GET.get("raw")) or not content_type.startswith("text/html"))
         and not content_type.startswith("image/svg+xml")
     )
-    preview_as_image_html = bool(request.GET.get("preview")) and not thumbnail and content_type.startswith("image/")
+    if request.GET.get("preview") and not thumbnail and view == "source":
+        preview_as_text_html = True
+    preview_as_image_html = (
+        bool(request.GET.get("preview")) and not thumbnail and content_type.startswith("image/") and not preview_as_text_html
+    )
     # If-None-Match takes precedence. A replacement can share the old file's
     # second-resolution mtime even though its result and ETag have changed.
     if (
@@ -1893,7 +1911,7 @@ def _serve_static_response(
             preview_provider,
             display_path.name,
             f"{quote(request.path, safe='/')}?{raw_query.urlencode()}",
-            replay_base=urljoin(request.path, posixpath.relpath("replay", posixpath.dirname(rel_path) or ".") + "/"),
+            static_base=urljoin(request.path, posixpath.relpath("_static", posixpath.dirname(rel_path) or ".") + "/"),
         )
         response = HttpResponse(document, content_type="text/html; charset=utf-8")
         _set_transformed_response_headers(response, display_path, statobj, None, cache_policy)
@@ -1910,7 +1928,13 @@ def _serve_static_response(
 
     # A shared archive explorer for ZIP outputs from any plugin. Raw/range
     # requests retain the original bytes for downloads and seekable reads.
-    if display_path.suffix.lower() == ".zip" and request.GET.get("preview") and not thumbnail and not request.META.get("HTTP_RANGE"):
+    if (
+        not preview_as_text_html
+        and display_path.suffix.lower() == ".zip"
+        and request.GET.get("preview")
+        and not thumbnail
+        and not request.META.get("HTTP_RANGE")
+    ):
         raw_query = request.GET.copy()
         raw_query.pop("preview", None)
         raw_query["raw"] = "1"
@@ -1971,7 +1995,7 @@ def _serve_static_response(
                 display_path.name,
                 raw_output_path,
                 source_path=display_path,
-                replay_base=urljoin(request.path, posixpath.relpath("replay", posixpath.dirname(rel_path) or ".") + "/"),
+                static_base=urljoin(request.path, posixpath.relpath("_static", posixpath.dirname(rel_path) or ".") + "/"),
                 fallback_url=getattr(request, "archivebox_snapshot_url", "") or "",
                 last_modified=http_date(statobj.st_mtime),
                 # The hook may reuse this source validator as a replay cache key,
@@ -2024,7 +2048,7 @@ def _serve_static_response(
             # Keep the original bytes for Source and only send a second copy
             # when a plugin actually resolved resources in the rendered page.
             rendered = _render_markdown_document(decoded, request=request) if suffix in {".md", ".markdown"} else decoded
-            rewritten, count = _rewrite_replay_document_for_request(request, rendered, document_root, rel_path)
+            rewritten, count = _rewrite_document_for_request(request, rendered, document_root, rel_path)
             if count:
                 replay_html = rewritten
             # A host/path projection is independent of the tool that saved it.
@@ -2046,7 +2070,7 @@ def _serve_static_response(
             original_url=original_url,
             replay_html=replay_html,
             request=request,
-            passive_preview=is_archive_replay and config.SHOULD_NEUTER_RISKY_REPLAY and request.GET.get("view") == "preview",
+            passive_preview=is_archive_replay and config.SHOULD_NEUTER_RISKY_REPLAY and request.GET.get("previewer") == "article",
         )
         response = HttpResponse(wrapped, content_type="text/html; charset=utf-8")
         _set_transformed_response_headers(response, fullpath, statobj, None, cache_policy)
@@ -2091,13 +2115,13 @@ def _serve_static_response(
         try:
             source_text = read_source().decode("utf-8", errors="replace")
             with measure_replay_io(request, "document_transform", storage=False):
-                rewritten, count = rewrite_plugin_replay_document(
+                rewritten, count = rewrite_saved_document(
                     source_text,
                     snapshot_root=document_root,
                     rel_path=rel_path,
                     content_type=content_type,
                     page_url=request.__dict__.get("archivebox_snapshot_url"),
-                    replay_url=request.build_absolute_uri(),
+                    document_url=request.build_absolute_uri(),
                 )
             if count:
                 response = HttpResponse(rewritten, content_type=content_type)
@@ -2157,7 +2181,7 @@ def _serve_static_response(
                     decoded = _passive_html_thumbnail(decoded)
                 rewritten_html, rewritten_count = (decoded, 0)
                 if content_type.startswith("text/html") and document_root:
-                    rewritten_html, rewritten_count = _rewrite_replay_document_for_request(
+                    rewritten_html, rewritten_count = _rewrite_document_for_request(
                         request,
                         decoded,
                         document_root,
@@ -2169,7 +2193,7 @@ def _serve_static_response(
                 markdown_candidate = _extract_markdown_candidate(decoded)
                 if content_type.startswith("text/markdown") or _looks_like_markdown(markdown_candidate):
                     wrapped = _render_markdown_document(markdown_candidate, request=request)
-                    wrapped, _rewrite_count = _rewrite_replay_document_for_request(request, wrapped, document_root, rel_path)
+                    wrapped, _rewrite_count = _rewrite_document_for_request(request, wrapped, document_root, rel_path)
                     wrapped = _apply_transformed_html_preview_style(wrapped)
                     response = HttpResponse(wrapped, content_type="text/html; charset=utf-8")
                     _set_transformed_response_headers(response, fullpath, statobj, encoding, cache_policy)

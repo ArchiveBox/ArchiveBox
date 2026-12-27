@@ -190,7 +190,7 @@ def replay_io_sample(thread_id, *, include_parent_groups=False):
                     restore_stage = "local_file"
         if module == "archivebox.storage.backends" and frame.f_code.co_qualname == "ArchiveStorage.restore":
             restore_seen = True
-        if module == "archivebox.plugins.discovery" and frame.f_code.co_name == "rewrite_plugin_replay_document":
+        if module == "archivebox.plugins.discovery" and frame.f_code.co_name == "rewrite_saved_document":
             state = frame.f_locals
             name = state.get("_active_plugin")
             if name is not None:
@@ -219,7 +219,7 @@ def replay_io_sample(thread_id, *, include_parent_groups=False):
             callsite = f"{frame.f_code.co_name}:{frame.f_lineno}"
             if frame.f_code.co_name == "open_source" and restore_seen and restore_stage:
                 callsite += f" restore_stage={restore_stage}"
-            if frame.f_code.co_name == "_rewrite_replay_document_for_request":
+            if frame.f_code.co_name == "_rewrite_document_for_request":
                 callsite += rewrite_stage
             # The same containment open can check the directory or one of its links.
             if (

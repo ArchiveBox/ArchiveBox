@@ -1,4 +1,4 @@
-"""Installed replay assets revalidate without resending unchanged worker bytes."""
+"""Installed static assets revalidate without resending unchanged worker bytes."""
 
 from archivebox.tests import require
 import hashlib
@@ -31,13 +31,13 @@ def replay_extension(browser_runtime, hermetic_lib_dir):
 @pytest.mark.parametrize("mode", ["safe-subdomains-fullreplay", "safe-onedomain-nojsreplay"])
 @pytest.mark.parametrize("permissions", ["public", "private"])
 @pytest.mark.parametrize("asset", ["sw.js", "sw-index.js", "ui.js"])
-def test_replay_assets_revalidate_final_bytes_after_authorization(snapshot, admin_user, replay_extension, mode, permissions, asset):
-    from abx_plugins.plugins.archivewebpage.presentation import serve_replay_asset
+def test_static_assets_revalidate_final_bytes_after_authorization(snapshot, admin_user, replay_extension, mode, permissions, asset):
+    from abx_plugins.plugins.archivewebpage.staticfiles import serve_static_asset
 
     set_machine_config(SERVER_SECURITY_MODE=mode)
     snapshot.config = {**snapshot.config, "PERMISSIONS": permissions}
     snapshot.save(update_fields=["config"])
-    route = urlsplit(build_snapshot_url(str(snapshot.pk), f"replay/{asset}"))
+    route = urlsplit(build_snapshot_url(str(snapshot.pk), f"_static/{asset}"))
     client = Client()
     admin = Client()
     if permissions == "private":
@@ -58,9 +58,9 @@ def test_replay_assets_revalidate_final_bytes_after_authorization(snapshot, admi
     etag = f'"{hashlib.sha256(response.content).hexdigest()}"'
     assert response["ETag"] == etag
     if asset != "ui.js":
-        original, _type, _headers = require(serve_replay_asset(f"replay/{asset}", get_config()))
+        original, _type, _headers = require(serve_static_asset(f"_static/{asset}", get_config()))
         assert hashlib.sha256(original).hexdigest() != hashlib.sha256(response.content).hexdigest()
-        # The shared origin must keep the worker within the snapshot viewer directory.
+        # The shared origin must keep the worker within the snapshot replay directory.
         assert response["Service-Worker-Allowed"] == ("./" if mode == "safe-onedomain-nojsreplay" else "/")
         assert "no-cache" in response["Cache-Control"]
     head = client.head(route.path, HTTP_HOST=route.netloc)

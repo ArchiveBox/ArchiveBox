@@ -1,4 +1,4 @@
-"""Qualify installed replay assets without moving their snapshot authorization."""
+"""Qualify installed static assets without moving their snapshot authorization."""
 
 import os
 import stat
@@ -12,26 +12,26 @@ from django.db import connections
 from django.http import Http404, HttpResponse, StreamingHttpResponse
 from django.http.request import MediaType
 
-from archivebox.plugins.discovery import get_installed_replay_asset_provider
+from archivebox.plugins.discovery import get_installed_static_asset_provider
 
-INSTALLED_REPLAY_ASSET = "archivebox.installed_replay_asset"
+INSTALLED_STATIC_ASSET = "archivebox.installed_static_asset"
 REQUEST_CONFIG_MACHINE = "archivebox.request_config_machine"
 
 
 def _route(path, query):
     if not path.endswith(".js"):
         return None
-    provider = get_installed_replay_asset_provider()
-    if provider is not None and (path.removeprefix("/"), query) in provider.INSTALLED_REPLAY_ASSET_ROUTES:
+    provider = get_installed_static_asset_provider()
+    if provider is not None and (path.removeprefix("/"), query) in provider.INSTALLED_STATIC_ASSET_ROUTES:
         return provider
     return None
 
 
-def represents_installed_replay_asset(request):
+def represents_installed_static_asset(request):
     return bool(_route(request.path, request.META.get("QUERY_STRING", "").encode("latin-1")))
 
 
-def candidate_replay_asset(scope):
+def candidate_static_asset(scope):
     if scope["path"].encode() != scope.get("raw_path"):
         return False
     encoding = dict(scope.get("headers", ())).get(b"accept-encoding", b"").decode("latin-1")
@@ -42,7 +42,7 @@ def candidate_replay_asset(scope):
 
 
 @dataclass(frozen=True)
-class InstalledReplayAsset:
+class InstalledStaticAsset:
     name: str
     source: Path
     stat_result: os.stat_result
@@ -106,7 +106,7 @@ def qualify_replay_asset(scope, limit):
         ):
             return None
         path = request.path.removeprefix("/")
-        result = provider.installed_replay_asset(config, path)
+        result = provider.installed_static_asset(config, path)
         if result is None:
             return None
         source, headers = result
@@ -124,7 +124,7 @@ def qualify_replay_asset(scope, limit):
         return {
             **scope,
             REQUEST_CONFIG_MACHINE: request.__dict__["_archivebox_config_machine"],
-            INSTALLED_REPLAY_ASSET: InstalledReplayAsset(path, source, info, headers),
+            INSTALLED_STATIC_ASSET: InstalledStaticAsset(path, source, info, headers),
         }
     except (DisallowedHost, OSError):
         return None

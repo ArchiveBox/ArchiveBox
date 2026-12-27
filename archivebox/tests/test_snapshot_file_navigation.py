@@ -84,10 +84,10 @@ def test_snapshot_file_navigation(snapshot, live_server, browser_runtime, surfac
         with page.expect_download() as original:
             files.locator(".toolbar #download").click()
         assert original.value.path().read_bytes() == (nested / "note.txt").read_bytes()
-        split_url = nested_url + "&layout=split&file=note.txt"
+        split_url = nested_url + "&browse_mode=split&browse_focus=note.txt"
         expect(page).to_have_url(split_url)
         files.get_by_role("button", name="Full preview", exact=True).click()
-        expect(page).to_have_url(nested_url + "&layout=preview&file=note.txt")
+        expect(page).to_have_url(nested_url + "&browse_mode=preview&browse_focus=note.txt")
         expect(files.locator("#breadcrumbs")).to_be_visible()
         expect(files.locator("#filename")).to_be_visible()
         page.reload()
@@ -103,7 +103,7 @@ def test_snapshot_file_navigation(snapshot, live_server, browser_runtime, surfac
         expect(files.locator(".toolbar #download-zip")).to_be_visible()
         expect(files.locator(".toolbar #download")).to_be_hidden()
         expect(frame).to_have_attribute("data-size-mode", "content")
-        expect(page).to_have_url(nested_url + "&layout=list&file=note.txt")
+        expect(page).to_have_url(nested_url + "&browse_mode=list&browse_focus=note.txt")
         page.go_back()
         expect(source).to_have_text("saved folder content")
         page.go_back()
@@ -187,14 +187,14 @@ def test_snapshot_file_navigation(snapshot, live_server, browser_runtime, surfac
         expect(page.locator("header .header-toggle")).to_have_count(1)
         assert page.frame_locator("#main-frame").locator("#main-frame").count() == 0
         # Old breadcrumb URLs carried a preview layout without a selected file.
-        page.goto(nested_url + "&layout=preview")
+        page.goto(nested_url + "&browse_mode=preview")
         expect(files.get_by_role("link", name="note.txt", exact=True)).to_be_visible()
         expect(preview).to_be_hidden()
         files.get_by_role("link", name="note.txt", exact=True).click()
         files.get_by_role("button", name="Full preview", exact=True).click()
         expect(source).to_have_text("saved folder content")
         files.locator("#breadcrumbs a").last.click()
-        expect(page).to_have_url(nested_url + "&layout=list")
+        expect(page).to_have_url(nested_url + "&browse_mode=list")
         expect(files.get_by_role("link", name="note.txt", exact=True)).to_be_visible()
         expect(preview).to_be_hidden()
         browser.close()
@@ -224,26 +224,26 @@ def test_snapshot_file_sort_survives_grid_and_history(snapshot, live_server, bro
             args=[*browser_runtime["chrome_args"], "--host-resolver-rules=MAP *.archivebox.localhost 127.0.0.1"],
         )
         page = browser.new_page()
-        page.goto(f"http://web.archivebox.localhost:{port}{snapshot.get_absolute_url()}#responses/all/?files=1&layout=grid")
+        page.goto(f"http://web.archivebox.localhost:{port}{snapshot.get_absolute_url()}#responses/all/?files=1&browse_mode=grid")
         files = page.frame_locator("#main-frame")
         expect(files.locator("#gallery .tile")).to_have_count(3)
         files.get_by_role("button", name="List view").click()
-        listing = page.url.split("#")[0] + "#responses/all/?files=1&layout=list"
+        listing = page.url.split("#")[0] + "#responses/all/?files=1&browse_mode=list"
         expect(page).to_have_url(listing)
         rows = files.locator("#entries tr[data-name] .entry-name")
         files.locator("th.size").click(position={"x": 5, "y": 5})
         expect(rows).to_have_text(["small.css", "image.png", "large.css"])
-        expect(page).to_have_url(listing + "&sort=size")
+        expect(page).to_have_url(listing + "&browse_sort=size")
         files.get_by_role("button", name="Type", exact=True).click()
         expect(rows).to_have_text(["image.png", "small.css", "large.css"])
         files.get_by_role("button", name="Type", exact=True).click()
-        expect(page).to_have_url(listing + "&sort=-type,size")
+        expect(page).to_have_url(listing + "&browse_sort=-type,size")
         expect(rows).to_have_text(["small.css", "large.css", "image.png"])
         page.reload()
         expect(rows).to_have_text(["small.css", "large.css", "image.png"])
         expect(files.locator("th.type")).to_have_attribute("aria-sort", "descending")
         page.go_back()
-        expect(page).to_have_url(listing + "&sort=type,size")
+        expect(page).to_have_url(listing + "&browse_sort=type,size")
         expect(rows).to_have_text(["image.png", "small.css", "large.css"])
         expect(files.locator("#entries tr").first).to_have_class("directory-entry parent")
         browser.close()
@@ -300,7 +300,7 @@ def test_scoped_file_browser_keeps_originals_and_only_previews_saved_images(snap
         requests = []
         page.on("request", lambda req: requests.append(req.url))
         # A selection outside this view cannot expand the scope.
-        page.goto(root + "?files=1&card=article&file=mercury%2Fcontent.txt")
+        page.goto(root + "?files=1&browse_selection=article&browse_focus=mercury%2Fcontent.txt")
         expect(page.locator("#filename")).to_have_text("defuddle/content.md")
         expect(page.locator("#file-count")).to_have_count(0)
         reader = page.frame_locator("#content iframe").frame_locator("iframe.document-preview")
@@ -328,7 +328,7 @@ def test_scoped_file_browser_keeps_originals_and_only_previews_saved_images(snap
                 "defuddle/content.txt",
                 "readability/content.txt",
             }
-        page.goto(root + "?files=1&card=gallery")
+        page.goto(root + "?files=1&browse_selection=gallery")
         expect(page.locator(".toolbar #download-zip")).to_be_visible()
         expect(page.locator("#file-views")).to_have_count(0)
         expect(page.locator("#gallery .tile")).to_have_count(1)
@@ -356,7 +356,7 @@ def test_scoped_file_browser_keeps_originals_and_only_previews_saved_images(snap
         assert page.locator("#entries .entry-name").filter(has_text="content.md").count() == 0
 
         # A primary preview can also be in Gallery. Selecting its card must
-        # open the plugin's full viewer, including on a shared link.
+        # open the plugin's full card, including on a shared link.
         from archivebox.plugins.discovery import get_plugin_catalog
 
         page.goto(root + "index.html#screenshot")
@@ -374,7 +374,7 @@ def test_scoped_file_browser_keeps_originals_and_only_previews_saved_images(snap
 
 
 @pytest.mark.django_db(transaction=True)
-def test_citation_graph_full_preview_follows_search_height(snapshot, live_server, browser_runtime):
+def test_citation_previewer_search_and_permalinks(snapshot, live_server, browser_runtime):
     import json
 
     from archivebox.core.models import ArchiveResult
@@ -421,13 +421,12 @@ def test_citation_graph_full_preview_follows_search_height(snapshot, live_server
         page.goto(f"http://web.archivebox.localhost:{port}{snapshot.get_absolute_url()}#citationgraph/works.json")
         frame = page.locator("#main-frame")
         viewer = frame.content_frame
-        # Both the released standalone template and the file browser need to
-        # resize while the plugins package rolls forward independently.
-        if "citationgraph" in get_snapshot_role_names("files"):
-            expect(viewer.locator("body")).to_have_attribute("data-layout", "preview")
-            expect(viewer.locator("#filename")).to_have_text("works.json")
-            viewer = viewer.frame_locator('iframe[name="file-preview"]')
-            expect(viewer.locator("body > header")).to_be_hidden()
+        assert "citationgraph" in get_snapshot_role_names("files")
+        expect(viewer.locator("body")).to_have_attribute("data-layout", "preview")
+        expect(viewer.locator("#filename")).to_have_text("works.json")
+        expect(viewer.locator(".preview-mode a")).to_have_text(["Citations", "Source"])
+        viewer = viewer.frame_locator('iframe[name="file-preview"]')
+        expect(viewer.locator("body > header")).to_be_hidden()
         expect(viewer.locator(".author")).to_have_count(len(authors))
         expect(frame).to_have_attribute("data-size-mode", "content")
         document = require(viewer.locator("html").element_handle())
@@ -440,6 +439,17 @@ def test_citation_graph_full_preview_follows_search_height(snapshot, live_server
                 "Math.abs(innerHeight - document.body.getBoundingClientRect().height) <= 1 && document.documentElement.scrollHeight <= innerHeight + 1",
                 timeout=5000,
             )
+        listing = frame.content_frame
+        listing.locator("#search").fill("works")
+        search.fill("Arbic")
+        page.wait_for_function("location.hash.includes('previewer_filter=Arbic') && location.hash.includes('browse_filter=works')")
+        page.reload()
+        expect(listing.locator("#search")).to_have_value("works")
+        expect(search).to_have_value("Arbic")
+        expect(viewer.locator(".author")).to_have_count(1)
+        listing.locator('[data-view="source"]').click()
+        expect(viewer.locator("pre.archivebox-text-preview")).to_contain_text("10.1029")
+        assert "previewer_filter" not in page.url
         browser.close()
 
 
@@ -487,7 +497,7 @@ def test_document_preview_uses_saved_response_images(snapshot, live_server, brow
         requests = []
         page.on("request", lambda req: requests.append(req.url))
         for name, source in documents.items():
-            page.goto(root + name + "?preview=1&raw=1&view=preview")
+            page.goto(root + name + "?preview=1&raw=1&previewer=article")
             reader = page.frame_locator("iframe.document-preview")
             expect(reader.locator('img[alt="Icon"]')).to_have_count(1)
             assert reader.locator("img").evaluate("async img => { await img.decode(); return img.naturalWidth; }") == 192

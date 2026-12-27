@@ -74,7 +74,7 @@
         themeSwitch.addEventListener('click', () => {
             const theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
             applyTheme(theme);
-            // Share the preference with file viewers on isolated snapshot hosts.
+            // Share the preference with file previewers on isolated snapshot hosts.
             document.cookie = `archivebox_ui_theme=${theme}; Path=/; Max-Age=31536000; SameSite=Lax` +
                 (domain ? `; Domain=${domain}` : '');
         });

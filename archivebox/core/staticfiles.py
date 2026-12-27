@@ -109,9 +109,9 @@ class StaticAssetCache:
         # A plugin may opt in one exact encoding/query. Preserve the request's
         # validators for Django, but use the same bodyless admission probe.
         if path.endswith(".js"):
-            from archivebox.core.installed_replay_assets import candidate_replay_asset
+            from archivebox.core.installed_static_assets import candidate_static_asset
 
-            if candidate_replay_asset(scope):
+            if candidate_static_asset(scope):
                 probe = {
                     **scope,
                     "query_string": b"",
@@ -136,11 +136,11 @@ class StaticAssetCache:
     @sync_to_async(thread_sensitive=False)
     def installed_asset_scope(scope, version, name):
         if version == "installed-replay" and name is None:
-            from archivebox.core.installed_replay_assets import qualify_replay_asset
+            from archivebox.core.installed_static_assets import qualify_replay_asset
 
             return qualify_replay_asset(scope, MAX_CACHED_ASSET_BYTES)
         from archivebox.misc.serve_static import serve_static
-        from archivebox.plugins.discovery import get_plugin_catalog, get_plugin_icon_asset, get_replay_document_hooks
+        from archivebox.plugins.discovery import get_plugin_catalog, get_plugin_icon_asset, get_document_hooks
 
         if settings.DEBUG:
             return None
@@ -182,7 +182,7 @@ class StaticAssetCache:
             source = Path(selected)
             if custom_root is not None and source.is_relative_to(custom_root):
                 return None
-            if _small_installed_file(source) and not get_replay_document_hooks(source.name, content_type):
+            if _small_installed_file(source) and not get_document_hooks(source.name, content_type):
                 # Django still pins and serves the file through its ordinary
                 # view; no need to perform the same finder lookup again.
                 return {**scope, _VALIDATED_STATIC_SOURCE: (name, selected)}

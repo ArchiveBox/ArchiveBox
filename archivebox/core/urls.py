@@ -29,8 +29,7 @@ from archivebox.core.views import (
 from archivebox.progressmonitor.views import live_progress_view
 from archivebox.search.fields import field_page, suggestions
 from archivebox.search.views import public_snapshot_search_stream_view
-from archivebox.plugins.discovery import get_plugin_apps
-from archivebox.plugins.host import host
+from archivebox.plugins.discovery import plugin_modules
 from archivebox.config.rule_views import persona_exclusions, url_rules_preview
 
 
@@ -55,7 +54,7 @@ urlpatterns = [
     re_path(r"^static/(?P<path>.*)$", serve_static),
     path("favicon.ico", serve_static, {"path": "favicon.ico"}),
     path("docs/", RedirectView.as_view(url="https://github.com/ArchiveBox/ArchiveBox/wiki"), name="Docs"),
-    *(route for app in get_plugin_apps().values() if (routes := getattr(app, "get_urlpatterns", None)) for route in routes(host)),
+    *(path("", include(module)) for module in plugin_modules("urls").values()),
     path("admin/importers/", include("archivebox.importers.urls")),
     path("admin/rules/", include("archivebox.api.webhook_urls")),
     re_path(r"^admin/api/outboundwebhook(?:/(?P<suffix>.*))?$", legacy_model_redirect),

@@ -122,10 +122,10 @@ from archivebox.plugins.discovery import (
     get_plugin_template,
     get_snapshot_role_names,
     plugin_has_custom_full_response,
-    serve_plugin_replay_asset,
+    serve_plugin_static_asset,
     get_snapshot_role_paths,
-    get_plugin_presentation_modules,
-    get_plugin_replay_roots,
+    plugin_modules,
+    get_saved_page_roots,
 )
 from archivebox.plugins.forms import build_required_binary_url_lookup, get_plugin_config_binary_urls
 from archivebox.plugins.selection import AllCapturePluginsDisabledError
@@ -1039,7 +1039,7 @@ def _resolve_archiveresult_relpath(
     if declared_paths:
         primary_path, primary_result = declared_paths[0]
         # Shared plugin directories can be declared by several lifecycle rows.
-        # Use the row whose primary output is this path so its full viewer is
+        # Use the row whose primary output is this path so its full card is
         # not rejected as an unrelated helper file from another hook.
         # Both spellings can resolve to the same row. Only compare primary
         # outputs when multiple rows actually claim the requested file.
@@ -1062,13 +1062,14 @@ def _plugin_full_preview_response(
     rel_path: str,
     result: ArchiveResult | None,
 ) -> HttpResponse | None:
-    """Render an explicit plugin full template as a trusted preview wrapper."""
+    """Render a file previewer or a full card on the snapshot origin."""
+    from archivebox.plugins.discovery import get_file_previewer
     from archivebox.search.language import FILETYPE_EXTENSIONS
 
     path_parts = Path(rel_path).parts
     plugin = get_plugin_name(result.plugin) if result else (path_parts[0] if len(path_parts) > 1 else "")
     # A playlist link can select any saved track, even one from another extractor.
-    media_preview = request.GET.get("preview") == "ytdlp"
+    media_preview = request.GET.get("card") == "ytdlp"
     if media_preview and Path(rel_path).suffix.lower() not in CONSTANTS.VIDEO_FILE_EXTS | FILETYPE_EXTENSIONS["audio"]:
         # The grid also includes extensionless responses identified by their saved MIME type.
         files = result.output_file_map() if result else {}
@@ -1076,21 +1077,27 @@ def _plugin_full_preview_response(
         media_preview = str(info.get("mimetype")).lower().startswith(("video/", "audio/"))
     if media_preview:
         plugin = "ytdlp"
-    if not plugin:
-        return None
-
-    template_str = get_plugin_template(plugin, "full", fallback=False)
+    previewer = None
+    if not media_preview:
+        files = result.output_file_map() if result else {}
+        info = files.get(rel_path) or files.get(rel_path.removeprefix(f"{plugin}/")) or {}
+        previewer = get_file_previewer(
+            rel_path, str(info.get("mimetype") or ""), root=snapshot.output_dir, view=request.GET.get("previewer")
+        )
+        if previewer and not previewer[1]:
+            return None
+    template_str = get_plugin_template(*(previewer or (plugin, "full")), fallback=False)
     if not template_str:
         return None
-    if plugin_has_custom_full_response(plugin):
+    if not previewer and plugin_has_custom_full_response(plugin):
         # The plugin owns path selection and rendering for this full template.
         # Defer to the file-serving response hook so unrelated outputs from the
         # same plugin continue through their normal MIME-specific renderer.
         return None
 
-    # A full viewer owns the main document and its alternate formats (for
+    # A full card owns the main document and its alternate formats (for
     # example content.md/content.txt), not every file in an exported folder.
-    if result and not media_preview and (main_output := result.embed_path()):
+    if result and not previewer and not media_preview and (main_output := result.embed_path()):
         from archivebox.plugins.discovery import get_screenshot_filenames
 
         # A legacy viewport link still opens the whole capture. The raw
@@ -1126,7 +1133,7 @@ def _plugin_full_preview_response(
     raw_query.pop("titlebar", None)
     # Match encodeURIComponent on playlist paths, including literal ? and # in filenames.
     output_url = quote(request.path, safe="/!~*'()") if media_preview else request.path
-    # A full viewer opened through an old PNG bookmark needs the resolved
+    # A full card opened through an old PNG bookmark needs the resolved
     # image URL, including the snapshot prefix on single-host installations.
     if plugin == "screenshot" and output_url.endswith("/screenshot.png") and Path(rel_path).name in {"screenshot.jpg", "screenshot-1.png"}:
         output_url = output_url.removesuffix("screenshot.png") + Path(rel_path).name
@@ -1141,11 +1148,12 @@ def _plugin_full_preview_response(
             rel_path,
             result,
             plugin=plugin,
+            previewer=previewer,
             output_url=output_url,
             snapshot_details_url=build_snapshot_detail_url(snapshot, request=request),
             context={"request": request},
         )
-    thumbnail = request.GET.get("titlebar") == "0" and request.GET.get("view") != "preview"
+    thumbnail = request.GET.get("titlebar") == "0" and not request.GET.get("previewer")
     if request.GET.get("titlebar") == "0":
         from archivebox.core.templatetags.core_tags import CARD_TITLEBAR_STYLE, TITLEBAR_STYLE
 
@@ -1154,13 +1162,13 @@ def _plugin_full_preview_response(
         style = CARD_TITLEBAR_STYLE if thumbnail else TITLEBAR_STYLE
         rendered = rendered.replace("</head>", style + "</head>", 1)
 
-    # The same generated viewer can open directly from an old bookmark or
+    # The same generated document can open directly from an old bookmark or
     # inside the file browser. Both need to relay changes after data loads.
-    # Leave thumbnails clipped and keep viewers with their own sizing logic
+    # Leave thumbnails clipped and keep templates with their own sizing logic
     # (e.g. the article reader) in control of their nested documents.
     if (
         not thumbnail
-        and (plugin in get_snapshot_role_names("files") or 'id="files"' in template_str)
+        and (previewer or plugin in get_snapshot_role_names("files") or 'id="files"' in template_str)
         and "archivebox-preview-height" not in rendered
     ):
         from django.template.loader import render_to_string
@@ -1172,7 +1180,7 @@ def _plugin_full_preview_response(
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-ArchiveBox-Security-Mode"] = getattr(request, "archivebox_config").SERVER_SECURITY_MODE
     response.headers["Referrer-Policy"] = "no-referrer"
-    # Full plugin viewers are trusted code, but must fetch saved data from the
+    # Full cards and previewers are trusted code, but must fetch saved data from the
     # isolated snapshot origin. The outer collection UI stays on web.*.
     response.headers["Content-Security-Policy"] = _trusted_snapshot_frame_csp(request)
     return response
@@ -1230,12 +1238,11 @@ def _plugin_card_document_response(request: HttpRequest, snapshot: Snapshot, res
     try:
         result_pk = UUID(result_id)
     except (TypeError, ValueError):
-        from archivebox.plugins.discovery import get_plugin_apps
         from archivebox.plugins.host import ArchiveBoxHost
 
         # Derived cards have no ArchiveResult. Resolve only an installed app
         # and let it authorize the same card for this snapshot on every load.
-        render = getattr(get_plugin_apps().get(result_id), "snapshot_detail_card", None)
+        render = getattr(plugin_modules("cards").get(result_id), "snapshot_detail_card", None)
         if not callable(render) or not getattr(request, "archivebox_config").CONTROL_PLANE_ENABLED:
             raise Http404 from None
         host = ArchiveBoxHost(detail_request=request, detail_snapshot=snapshot)
@@ -1251,9 +1258,9 @@ def _plugin_card_document_response(request: HttpRequest, snapshot: Snapshot, res
         # Empty cards (such as a missing favicon after its onerror) stay transparent.
         thumbnail_style = "<style>body:has(> :not(style,script,link,meta,noscript,[hidden])){background-color:Canvas}</style>"
         card_html = card_html.replace("</head>", f"{thumbnail_style}</head>", 1)
-    from archivebox.plugins.discovery import add_replay_document_metadata
+    from archivebox.plugins.discovery import add_document_metadata
 
-    response = HttpResponse(add_replay_document_metadata(card_html, snapshot.url), content_type="text/html; charset=utf-8")
+    response = HttpResponse(add_document_metadata(card_html, snapshot.url), content_type="text/html; charset=utf-8")
     response.headers["Content-Security-Policy"] = _trusted_snapshot_frame_csp(request)
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Referrer-Policy"] = "no-referrer"
@@ -1342,7 +1349,7 @@ def _visible_replay_snapshots_for_domain(
         candidates = Snapshot.objects.filter(domain_query, pk=snapshot_id)
     else:
         # Resolve domain IDs before joining crawl/owner data. Otherwise SQLite can
-        # choose a crawl-driven scan of the whole collection for every replay asset.
+        # choose a crawl-driven scan of the whole collection for every static asset.
         candidates = Snapshot.objects.filter(pk__in=Snapshot.objects.filter(domain_query).values("pk"))
     candidates = (
         candidates.select_related("crawl", "crawl__created_by")
@@ -1381,7 +1388,7 @@ def _latest_replay_match(
     rel_to_root = Path(rel_path)
     for snapshot in snapshots:
         snapshot_root = Path(snapshot.output_dir)
-        for replay_root in get_plugin_replay_roots(snapshot_root, snapshot.url):
+        for replay_root in get_saved_page_roots(snapshot_root, snapshot.url):
             target = replay_root / rel_to_root
             try:
                 available = _resolve_contained_path(snapshot_root.resolve(), target).exists()
@@ -1396,7 +1403,7 @@ def _latest_replay_root(snapshots: list[Snapshot], domain: str) -> tuple[Snapsho
     if not domain:
         return None
     for snapshot in snapshots:
-        for replay_root in get_plugin_replay_roots(Path(snapshot.output_dir), snapshot.url):
+        for replay_root in get_saved_page_roots(Path(snapshot.output_dir), snapshot.url):
             return snapshot, replay_root
     return None
 
@@ -1458,7 +1465,7 @@ def _build_snapshot_replay_response(request: HttpRequest, snapshot: Snapshot, pa
     with measure_replay_io(request, "replay_request_config", storage=False):
         request_config = get_request_config(
             request,
-            resolve_plugins=rel_path.startswith("replay/") or rel_path == "replay",
+            resolve_plugins=rel_path.startswith("_static/") or rel_path == "_static",
         )
     setattr(request, "archivebox_config", request_config)
     setattr(request, "archivebox_snapshot_url", snapshot.url)
@@ -1478,22 +1485,22 @@ def _build_snapshot_replay_response(request: HttpRequest, snapshot: Snapshot, pa
             return add_memento_headers(request, snapshot, response, path=rel_path, enclosures=False)
         raise Http404
 
-    if rel_path.startswith("replay/") or rel_path == "replay":
-        from archivebox.core.installed_replay_assets import INSTALLED_REPLAY_ASSET, represents_installed_replay_asset
+    if rel_path.startswith("_static/") or rel_path == "_static":
+        from archivebox.core.installed_static_assets import INSTALLED_STATIC_ASSET, represents_installed_static_asset
 
-        installed = getattr(request, "scope", {}).get(INSTALLED_REPLAY_ASSET)
+        installed = getattr(request, "scope", {}).get(INSTALLED_STATIC_ASSET)
         if installed is not None and installed.name != rel_path:
             raise Http404
         response = (
-            installed.metadata_response() if installed is not None else serve_plugin_replay_asset(rel_path, request_config, HttpResponse)
+            installed.metadata_response() if installed is not None else serve_plugin_static_asset(rel_path, request_config, HttpResponse)
         )
-        if response is not None and represents_installed_replay_asset(request):
+        if response is not None and represents_installed_static_asset(request):
             patch_vary_headers(response, ("Accept-Encoding",))
         if response is not None:
             if response.get("Content-Type", "").startswith("text/html"):
-                from archivebox.plugins.discovery import add_replay_document_metadata
+                from archivebox.plugins.discovery import add_document_metadata
 
-                response.content = add_replay_document_metadata(response.content.decode(response.charset), snapshot.url)
+                response.content = add_document_metadata(response.content.decode(response.charset), snapshot.url)
                 return add_memento_headers(request, snapshot, response, primary=False)
             if request.method in {"GET", "HEAD"} and (etag := response.get("ETag")):
                 conditional = get_conditional_response(request, etag=etag, response=response)
@@ -1549,9 +1556,10 @@ def _build_snapshot_replay_response(request: HttpRequest, snapshot: Snapshot, pa
     # Raw source previews and thumbnails are rendered by the file server.
     # Only plugin templates can need metadata for other files in the capture.
     plugin_preview_requested = (
-        request.GET.get("preview") not in (None, "", "thumbnail")
+        request.GET.get("preview") not in (None, "", "thumbnail", "options")
         and not request.GET.get("raw")
         and not request.GET.get("files")
+        and not request.META.get("HTTP_RANGE")
         # A saved PDF with an ArchiveResult must use the same download
         # page as a standalone PDF instead of embedding a native viewer.
         and not (request_config.SHOULD_NEUTER_RISKY_REPLAY and rel_path.lower().endswith(".pdf"))
@@ -1563,7 +1571,7 @@ def _build_snapshot_replay_response(request: HttpRequest, snapshot: Snapshot, pa
             include_all_files=plugin_preview_requested,
         )
         # The completed hashes result is the seal marker. Its DB revision avoids
-        # stat/read of hashes.json on every replay asset and WACZ range request.
+        # stat/read of hashes.json on every static asset and WACZ range request.
         hashes_result = (
             snapshot.archiveresult_set.filter(plugin="hashes", status="succeeded")
             .order_by("-modified_at", "-pk")
@@ -1580,6 +1588,11 @@ def _build_snapshot_replay_response(request: HttpRequest, snapshot: Snapshot, pa
         # without expiring unrelated files or reading their bytes on replay.
         revision += f"-{archive_result.pk.hex}-{archive_result.modified_at.isoformat()}"
     setattr(request, "archivebox_output_revision", revision)
+
+    if archive_result and request.GET.get("preview") == "options":
+        files = archive_result.output_file_map()
+        info = files.get(rel_path) or files.get(rel_path.removeprefix(f"{archive_result.plugin}/")) or {}
+        request.archivebox_file_mimetype = info.get("mimetype")
 
     plugin_preview = _plugin_full_preview_response(request, snapshot, rel_path, archive_result) if plugin_preview_requested else None
     # All replay pages identify their source; only the primary representation is a Memento.
@@ -1635,8 +1648,8 @@ def _build_snapshot_replay_response(request: HttpRequest, snapshot: Snapshot, pa
         raise Http404
 
     if not (show_indexes or request.GET.get("raw")):
-        for module in get_plugin_presentation_modules():
-            lookup = getattr(module, "replay_asset_path", None)
+        for module in plugin_modules("documents").values():
+            lookup = getattr(module, "saved_resource_path", None)
             if lookup is None:
                 continue
             with measure_replay_io(request, "replay_asset_lookup"):
@@ -1652,11 +1665,11 @@ def _build_snapshot_replay_response(request: HttpRequest, snapshot: Snapshot, pa
 
     # Original URL fallbacks apply to /assets/main.js. A provider-qualified
     # /wget/cdn.example.org/main.js already names its archive location.
-    replay_roots = tuple(get_plugin_replay_roots(snapshot_root, snapshot.url, check_exists=False))
+    saved_page_roots = tuple(get_saved_page_roots(snapshot_root, snapshot.url, check_exists=False))
     prefix = rel_path.partition("/")[0]
-    if any(root.relative_to(snapshot_root).parts[0] == prefix for root in replay_roots):
+    if any(root.relative_to(snapshot_root).parts[0] == prefix for root in saved_page_roots):
         raise Http404
-    for replay_root in replay_roots:
+    for replay_root in saved_page_roots:
         response = _serve_replay_path(request, snapshot_root, replay_root, rel_path, show_indexes)
         if response is not None:
             return response
@@ -1771,7 +1784,7 @@ def _serve_original_domain_replay(request: HttpRequest, domain: str, path: str =
     exact = [item for item in snapshots if (urlsplit(item.url).path or "/") == f"/{path}" and urlsplit(item.url).query == query]
     for snapshot in exact:
         results = list(snapshot.archiveresult_set.filter(status=ArchiveResult.StatusChoices.SUCCEEDED))
-        for output_path in get_snapshot_role_paths(snapshot, results, "html_replay"):
+        for output_path in get_snapshot_role_paths(snapshot, results, "html_page"):
             if Path(output_path).suffix.lower() in {".html", ".htm"}:
                 try:
                     return _serve_snapshot_replay(request, snapshot, output_path)

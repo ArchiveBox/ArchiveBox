@@ -576,7 +576,7 @@ def test_raw_output_enclosures_only_resolve_archive_paths(client, captures, arch
     assert '"output_str"' not in enclosure_query.split(" FROM ")[0]
     assert "\"status\" = 'succeeded'" in enclosure_query
     # Filtering after ORM hydration still decodes every unrelated asset on
-    # each card, full viewer and raw response. Check the actual rows returned.
+    # each thumbnail card, full card and raw response. Check the actual rows returned.
     with connection.cursor() as cursor:
         cursor.execute(enclosure_query)
         rows = cursor.fetchall()

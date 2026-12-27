@@ -1024,13 +1024,13 @@ def test_markdown_in_html_fragment_still_renders(tmp_path: Path):
 
 def test_image_rewrite_uses_optional_saved_artifacts(tmp_path: Path):
     import json
-    from archivebox.misc.serve_static import _rewrite_replay_document_for_request
+    from archivebox.misc.serve_static import _rewrite_document_for_request
 
     source = '<img src="https://example.com/badge.svg">'
     request = RequestFactory().get("/git/README.md")
 
     def rewrite():
-        return _rewrite_replay_document_for_request(request, source, tmp_path, "git/README.md")
+        return _rewrite_document_for_request(request, source, tmp_path, "git/README.md")
 
     assert rewrite() == (source, 0)
     responses = tmp_path / "responses"
@@ -1391,10 +1391,10 @@ def test_missing_replay_path_does_not_resolve_ancestors(tmp_path, missing_parent
     assert len(calls) == (1 if missing_parent else 2), calls
 
 
-def test_missing_plugin_replay_roots_do_not_resolve_ancestors(tmp_path):
+def test_missing_plugin_saved_page_roots_do_not_resolve_ancestors(tmp_path):
     import os
     import sys
-    from archivebox.plugins.discovery import get_plugin_replay_roots
+    from archivebox.plugins.discovery import get_saved_page_roots
 
     root = tmp_path.resolve()
     calls = []
@@ -1410,7 +1410,7 @@ def test_missing_plugin_replay_roots_do_not_resolve_ancestors(tmp_path):
     sys.monitoring.register_callback(tool_id, sys.monitoring.events.CALL, observe)
     sys.monitoring.set_events(tool_id, sys.monitoring.events.CALL)
     try:
-        roots = list(get_plugin_replay_roots(root, "https://example.com/"))
+        roots = list(get_saved_page_roots(root, "https://example.com/"))
     finally:
         sys.monitoring.set_events(tool_id, 0)
         sys.monitoring.register_callback(tool_id, sys.monitoring.events.CALL, None)
@@ -1421,7 +1421,7 @@ def test_missing_plugin_replay_roots_do_not_resolve_ancestors(tmp_path):
 
 @pytest.mark.parametrize("target_kind", ["inside", "outside", "missing"])
 def test_plugin_replay_root_symlinks_remain_contained(tmp_path, target_kind):
-    from archivebox.plugins.discovery import get_plugin_replay_roots
+    from archivebox.plugins.discovery import get_saved_page_roots
 
     root = tmp_path / "snapshot"
     (root / "responses").mkdir(parents=True)
@@ -1432,7 +1432,7 @@ def test_plugin_replay_root_symlinks_remain_contained(tmp_path, target_kind):
     target = {"inside": inside, "outside": outside, "missing": root / "missing"}[target_kind]
     alias = root / "responses/example.com"
     alias.symlink_to(target, target_is_directory=True)
-    assert list(get_plugin_replay_roots(root, "https://example.com/")) == ([alias] if target_kind == "inside" else [])
+    assert list(get_saved_page_roots(root, "https://example.com/")) == ([alias] if target_kind == "inside" else [])
 
 
 @pytest.mark.parametrize("use_asgi", [False, True])
@@ -1500,14 +1500,14 @@ def test_document_mode_keeps_replay_policy(snapshot, client, mode):
         original = captured_page().read_bytes()
         (folder / filename).write_bytes(original)
         url = urlsplit(build_snapshot_url(str(snapshot.id), f"staticfile/{filename}"))
-        for view in ("source", "preview"):
-            response = client.get(f"{url.path}?preview=1&raw=1&view={view}", HTTP_HOST=url.netloc)
+        for view in ("source", "article"):
+            response = client.get(f"{url.path}?preview=1&raw=1&previewer={view}", HTTP_HOST=url.netloc)
             assert response.status_code == 200
             assert b"archivebox-preview-mode" in response.content
             assert b"<script>\n        console.log" not in response.content
             if mode == "safe-onedomain-nojsreplay":
                 assert "script-src 'none'" in response["Content-Security-Policy"]
-                if view == "preview":
+                if view == "article":
                     assert b'class="document-preview" sandbox=""' in response.content
         raw = client.get(f"{url.path}?raw=1", HTTP_HOST=url.netloc)
         assert b"".join(raw.streaming_content) == original

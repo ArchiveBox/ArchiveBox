@@ -277,12 +277,12 @@ def test_crawler_html_is_exact_saved_bytes_without_manifest_or_rewrite_work(
     assert calls.isdisjoint(
         {
             "_resolve_archiveresult_relpath",
-            "get_plugin_replay_roots",
+            "get_saved_page_roots",
             "_load_file_inventory",
             "_render_directory_index",
             "_normalize_output_files",
             "render_plugin_full_document",
-            "_rewrite_replay_document_for_request",
+            "_rewrite_document_for_request",
         },
     ), calls
 

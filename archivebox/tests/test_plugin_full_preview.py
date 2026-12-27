@@ -15,7 +15,7 @@ from archivebox.tests.conftest import localhost_session, set_machine_config
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("mode", ["safe-subdomains-fullreplay", "safe-onedomain-nojsreplay"])
-def test_wacz_preview_uses_served_mount_and_portable_replay_base(snapshot, client, browser_runtime, tmp_path, mode):
+def test_wacz_preview_uses_served_mount_and_portable_static_base(snapshot, client, browser_runtime, tmp_path, mode):
     from urllib.parse import urlsplit
     from lxml import html
     from django.core.management import call_command
@@ -47,7 +47,7 @@ def test_wacz_preview_uses_served_mount_and_portable_replay_base(snapshot, clien
         output_str=output.name,
         output_files={output.name: {"size": output.stat().st_size, "root_relative": True}},
     )
-    # The isolated full viewer can contain Chrome's native PDF viewer.
+    # The isolated full card can contain Chrome's native PDF viewer.
     # It must be identified before the snapshot stack opens its iframe.
     details = client.get(
         snapshot.get_absolute_url(),
@@ -59,17 +59,17 @@ def test_wacz_preview_uses_served_mount_and_portable_replay_base(snapshot, clien
     route = urlsplit(build_snapshot_url(str(snapshot.id), output.name))
     response = client.get(route.path + "?preview=1", HTTP_HOST=route.netloc)
     assert response.status_code == 200
-    replay_base = route.path.rsplit("/", 1)[0] + "/replay/"
-    assert f'<script src="{replay_base}ui.js"></script>'.encode() in response.content
-    assert f'data-replaybase="{replay_base}"'.encode() in response.content
-    asset = client.get(replay_base + "ui.js", HTTP_HOST=route.netloc)
+    static_base = route.path.rsplit("/", 1)[0] + "/_static/"
+    assert f'<script src="{static_base}ui.js"></script>'.encode() in response.content
+    assert f'data-replaybase="{static_base}"'.encode() in response.content
+    asset = client.get(static_base + "ui.js", HTTP_HOST=route.netloc)
     assert asset.status_code == 200
     destination = tmp_path / "portable-replay"
     call_command("site_export", query=f"id__in={snapshot.pk}", format="html", destination=str(destination))
     root = destination / snapshot.static_archive_path
     viewers = list((root / "_archivebox").glob("*-full.html"))
     assert len(viewers) == 1
-    replay_script = "viewers/archivewebpage/replay/ui.js"
+    replay_script = "viewers/archivewebpage/_static/ui.js"
     assert f'<script src="{replay_script}"></script>' in viewers[0].read_text()
     assert (viewers[0].parent / replay_script).is_file()
     assert (root / output.name).read_bytes() == fixture.read_bytes() == output.read_bytes()
@@ -94,14 +94,14 @@ def test_html_export_matches_loose_recordings_during_copy(snapshot, browser_runt
     with ZipFile(Path(__file__).parent / "fixtures/memento/iframetest.wacz") as fixture:
         recording = fixture.read("archive/data.warc.gz")
     (directory / "page.WARC.GZ").write_bytes(recording)
-    original_script = snapshot.output_dir / "replay/ui.js"
+    original_script = snapshot.output_dir / "_static/ui.js"
     original_script.parent.mkdir()
     original_script.write_text("// saved script")
     portable = tmp_path / "portable"
     call_command("site_export", query=f"id__in={snapshot.pk}", format="html", destination=str(portable))
     root = portable / snapshot.static_archive_path
     assert (root / "legacy/recordings/page.WARC.GZ").read_bytes() == recording
-    assert (root / "replay/ui.js").read_bytes() == original_script.read_bytes()
+    assert (root / "_static/ui.js").read_bytes() == original_script.read_bytes()
     player = root / "_archivebox/viewers/archivewebpage/replay"
     assert (player / "ui.js").stat().st_size > 0
     assert (player / "sw.js").stat().st_size > 0
@@ -246,7 +246,7 @@ def test_opendataloader_full_preview_preserves_requested_format(snapshot, live_s
         expect(page.locator("#article")).to_have_text("# Literal text heading\nText remains plain, including **asterisks**.")
         expect(page.locator("#reader")).to_be_hidden()
         assert page.locator("#download").get_attribute("href") == base + "content.txt?raw=1"
-        assert page.locator("#raw").get_attribute("href") == base + "content.txt?preview=1&raw=1"
+        assert page.locator("#raw").get_attribute("href") == base + "content.txt?preview=1&raw=1&previewer=source"
         page.locator("#document").select_option("content.json")
         expect(page.locator("#article")).to_contain_text("Sources processed: 1")
         expect(page.locator("#article")).to_contain_text("paper.pdf")

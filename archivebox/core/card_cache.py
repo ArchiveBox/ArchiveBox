@@ -33,7 +33,7 @@ def _key(scope):
     # only optional trailing middleware, under its original and current paths.
     middleware = tuple(settings.MIDDLEWARE)
     if middleware[-1:] in (
-        ("abx_plugins.plugins.sentry.app.RequestAttributesMiddleware",),
+        ("abx_plugins.plugins.sentry.middleware.RequestAttributesMiddleware",),
         ("abx_plugins.plugins.sentry.middleware.RequestAttributesMiddleware",),
     ):
         middleware = middleware[:-1]

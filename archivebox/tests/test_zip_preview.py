@@ -268,7 +268,7 @@ def test_directory_filter_and_row_downloads(snapshot, live_server, browser_runti
         page.get_by_role("searchbox", name="Filter files").fill("missing")
         expect(page.locator("#empty")).to_be_visible()
         page.locator("#breadcrumbs").get_by_role("link", name="files", exact=True).click()
-        expect(page).to_have_url(listing_url + "&layout=list&sort=-name")
+        expect(page).to_have_url(listing_url + "&browse_mode=list&browse_sort=-name")
         expect(names).to_have_count(5)
         expect(names).to_have_text(["nested/", "small.html", "picture.svg", "note.txt", "large.txt"])
         expect(page.locator("#empty")).to_be_hidden()
@@ -429,7 +429,7 @@ def test_git_repository_fits_listing_and_readme(snapshot, live_server, browser_r
         page.get_by_role("link", name="README.md", exact=True).click()
         source_viewer = page.frame_locator("#content iframe")
         expect(source_viewer.locator("pre.archivebox-text-preview")).to_have_text(readme.read_text())
-        page.get_by_role("button", name="Preview", exact=True).click()
+        page.get_by_role("button", name="Article", exact=True).click()
         expect(source_viewer.frame_locator(".document-preview").locator("body")).to_contain_text("ArchiveBox")
         page.get_by_role("button", name="Source", exact=True).click()
         expect(source_viewer.locator("pre.archivebox-text-preview")).to_be_visible()
@@ -486,7 +486,7 @@ def test_document_modes_share_urls_and_keep_text_plain(snapshot, live_server, br
                 viewer = page.frame_locator("#content iframe") if kind == "directory" else page
                 source = viewer.locator("#content pre" if kind == "zip" else ".archivebox-text-preview")
                 expect(source).to_have_text(text)
-                preview = page.get_by_role("button", name="Preview", exact=True)
+                preview = page.get_by_role("button", name="Article", exact=True)
                 if name.endswith(".TXT"):
                     expect(preview).to_have_count(0)
                     expect(source.locator("span")).to_have_count(0)
@@ -512,12 +512,12 @@ def test_document_modes_share_urls_and_keep_text_plain(snapshot, live_server, br
                     frame = rendered.locator("h1").element_handle()
                     page.get_by_role("button", name="Full preview", exact=True).click()
                     expect(page.locator(".listing")).to_be_hidden()
-                    assert "layout=preview" in page.url
+                    assert "browse_mode=preview" in page.url
                     page.get_by_role("button", name="Split view").click()
                     expect(page.locator(".listing")).to_be_visible()
                     assert frame.evaluate("heading => heading.isConnected")
                     page.get_by_role("button", name="Full preview", exact=True).click()
-                assert "view=preview" in page.url
+                assert "previewer=article" in page.url
                 page.reload()
                 expect(rendered.locator("h1")).to_have_text("ArchiveBox")
                 with page.expect_download() as download:
@@ -526,5 +526,5 @@ def test_document_modes_share_urls_and_keep_text_plain(snapshot, live_server, br
                 page.get_by_role("button", name="Source", exact=True).click()
                 expect(source).to_have_text(text)
                 assert source.text_content() == text
-                assert "view=source" in page.url
+                assert "previewer=source" in page.url
         browser.close()

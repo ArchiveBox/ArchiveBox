@@ -1,6 +1,7 @@
 """Installed plugin apps contribute native routes and existing UI slots."""
 
 import pytest
+from django.apps import apps
 from django.urls import resolve
 
 from archivebox.tests.conftest import ADMIN_TEST_HOST
@@ -16,7 +17,10 @@ def test_installed_app_owns_agent_and_importer_routes(admin_client):
     app = get_plugin_app("opencode")
     assert app is not None and get_plugin_apps()["opencode"] is app
     for name, plugin in get_plugin_catalog().items():
-        assert getattr(get_plugin_app(name), "__name__", "") == plugin.config.app_module
+        if (plugin.path / "apps.py").is_file():
+            assert apps.get_app_config(f"abx_{name}").__class__.__module__ == f"abx_plugins.plugins.{name}.apps"
+        expected = (plugin.path / "app.py").is_file() or (plugin.path / "app/__init__.py").is_file()
+        assert getattr(get_plugin_app(name), "__name__", "") == (f"abx_plugins.plugins.{name}.app" if expected else "")
     assert resolve("/admin/agent/").func.__module__.startswith("abx_plugins.plugins.opencode.")
     custom = resolve("/admin/importers/custom/")
     assert custom.func.__module__.startswith("abx_plugins.plugins.opencode.")

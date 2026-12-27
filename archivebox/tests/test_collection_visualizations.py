@@ -65,7 +65,7 @@ def test_visualizations_are_registered_private_and_self_contained(admin_client):
     client = Client()
 
     for name, route, script in (("networkgraph", "graph", "graph.mjs"), ("bandwidth", "bandwidth", "bandwidth.mjs")):
-        assert getattr(resolve(f"/admin/{route}/").func, "func").__module__ == f"abx_plugins.plugins.{name}.app"
+        assert getattr(resolve(f"/admin/{route}/").func, "func").__module__ == f"abx_plugins.plugins.{name}.views"
         assert client.get(f"/admin/{route}/data/", HTTP_HOST=ADMIN_TEST_HOST).status_code == 302
         page = admin_client.get(f"/admin/{route}/", HTTP_HOST=ADMIN_TEST_HOST)
         assert page.status_code == 200, page.content
@@ -156,7 +156,7 @@ def test_public_domain_favicon_is_shared_and_cached(client, crawl, django_assert
     from django.urls import reverse
     from archivebox.core.models import ArchiveResult
     from archivebox.core.routes_util import domain_favicon_url
-    from archivebox.plugins.discovery import get_plugin_apps
+    from archivebox.plugins.discovery import plugin_modules
     from archivebox.plugins.host import host
     from archivebox.tests.conftest import WEB_TEST_HOST
 
@@ -173,7 +173,7 @@ def test_public_domain_favicon_is_shared_and_cached(client, crawl, django_assert
     # The host and plugin ship separately. A catalog without the optional
     # Django app must leave missing icons empty rather than emit a dead URL.
     url = domain_favicon_url(other.url)
-    if "favicon" not in get_plugin_apps():
+    if "favicon" not in plugin_modules("views"):
         assert url == ""
         return
     assert url == reverse("domain-favicon", args=["news.ycombinator.com"])

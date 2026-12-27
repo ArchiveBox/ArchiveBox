@@ -2859,7 +2859,7 @@ async def _run_install(plugin_names: list[str] | None = None) -> None:
 
     from archivebox.config.common import get_config
     from archivebox.machine.models import Machine
-    from archivebox.plugins.discovery import get_enabled_plugins, prepare_installed_replay_assets
+    from archivebox.plugins.discovery import get_enabled_plugins, prepare_installed_static_assets
     from archivebox.search.backends import get_available_backends
 
     catalog = get_plugin_catalog()
@@ -2988,7 +2988,7 @@ async def _run_install(plugin_names: list[str] | None = None) -> None:
                 # shares the finalizers but must still run healthy plugins.
                 if binary_process_service.install_error is not None:
                     raise binary_process_service.install_error
-                await asyncio.to_thread(prepare_installed_replay_assets, selected_plugins, install_config)
+                await asyncio.to_thread(prepare_installed_static_assets, selected_plugins, install_config)
     finally:
         if not bus_destroyed:
             await bus.destroy(clear=False)

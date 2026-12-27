@@ -28,7 +28,7 @@ from django.conf import settings
 from archivebox.config.django import setup_django
 from archivebox.core.card_cache import CardCache, capture_card
 from archivebox.core.health import HealthCheckView, is_liveness_request
-from archivebox.core.installed_replay_assets import REQUEST_CONFIG_MACHINE
+from archivebox.core.installed_static_assets import REQUEST_CONFIG_MACHINE
 from archivebox.core.replay_admission import DEFER_BUFFERED_RESPONSE, MAX_DEFERRED_RESPONSE_BYTES, ReplayAdmission
 from archivebox.core.replay_timing import ReplayPhaseObserver
 from archivebox.workers.request_activity import RequestActivityObserver, bind_request_activity

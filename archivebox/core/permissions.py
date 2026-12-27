@@ -164,7 +164,7 @@ def accessible_folders(user, *, write=False, folder_id=None):
             SELECT f.id FROM {table} f JOIN granted g ON f.parent_id = g.id
         ) SELECT id FROM granted"""
     else:
-        # A single replay asset only needs its ancestor chain, even if a
+        # A single static asset only needs its ancestor chain, even if a
         # grant covers thousands of siblings. Return the starting folder ID
         # so the outer query still checks the snapshot's current membership.
         sql = f"""WITH RECURSIVE branch(origin, id, parent_id) AS (

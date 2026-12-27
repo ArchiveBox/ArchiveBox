@@ -235,7 +235,7 @@ def test_admin_previews_load_without_scrolling_and_after_panel_navigation(snapsh
             const images = performance.getEntriesByType('resource').filter(entry => entry.name.includes('/preview/screenshot/'));
             return images.length > 0 && images.every(image => image.startTime >= paint);
         }""")
-        page.goto(f"{origin}/admin/core/snapshot/?view=grid", wait_until="load")
+        page.goto(f"{origin}/admin/core/snapshot/?viewer=grid", wait_until="load")
         expect(images.first).to_be_visible()
         # Replace the panel via the real search stream, without reloading.
         old_row = page.locator(".snapshot-thumbnail").first.element_handle()

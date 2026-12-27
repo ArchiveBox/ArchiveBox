@@ -1,8 +1,8 @@
 {% load core_tags %}
         // The same export can be opened via file:// or served over HTTP.
-        if (!viewParams.has("layout") && location.hash.startsWith("#layout=")) {
+        if (!viewParams.has("browse_mode") && location.hash.startsWith("#browse_mode=")) {
           for (const [key, value] of new URLSearchParams(location.hash.slice(1))) {
-            if (["layout", "type", "view", "file", "sort"].includes(key)) viewParams.set(key, value);
+            if (key.startsWith("browse_") || key === "previewer" || key.startsWith("previewer_")) viewParams.set(key, value);
           }
         }
         const gallery = byId("gallery"), filters = byId("grid-filters");
@@ -11,7 +11,7 @@
         const canPreview = file => file && !file.directory && (file.preview || archivePath);
         let layout = "list", previousLayout = defaultLayout === "grid" ? "grid" : "list", lastFile;
         let ready = false;
-        let group = viewParams.get("type") || "All", domain = "", gridFiles, gridGroups;
+        let group = viewParams.get("browse_type") || "All", domain = "", gridFiles, gridGroups;
         const groups = ["All", "Video", "Audio", "Documents", "Images", "HTML", "Binary", "Fonts", "Code", "XHR / Fetch"];
         const icons = ["📁", "🎞", "🎵", "📕", "🖼", "🌐", "📦", "Aa", "📄"];
         function fileGroup(file) {
@@ -65,14 +65,14 @@
             gridFiles.some(file => file.group === key || (key === "XHR / Fetch" && file.xhr)));
           if (!gridGroups.includes(group)) group = "All";
           filters.replaceChildren();
-          if (gridGroups.length > 2 || categories !== groups || viewParams.has("type")) {
+          if (gridGroups.length > 2 || categories !== groups || viewParams.has("browse_type")) {
             for (const key of gridGroups) {
               const button = el("button");
               button.dataset.group = key;
               button.onclick = () => {
                 group = key;
-                if (key === "All") viewParams.delete("type");
-                else viewParams.set("type", key);
+                if (key === "All") viewParams.delete("browse_type");
+                else viewParams.set("browse_type", key);
                 saveLayout();
                 renderRows();
               };
@@ -240,17 +240,19 @@
           byId("empty").hidden = tiles.hasChildNodes();
           gallery.replaceChildren(tiles);
         }
-        function saveLayout() {
+        function saveLayout(replace = false) {
           if (compact || !ready) return;
-          viewParams.set("layout", layout);
-          if (sort.length) viewParams.set("sort", sort.join(","));
-          else viewParams.delete("sort");
-          if (lastFile) viewParams.set("file", lastFile.path);
-          else viewParams.delete("file");
-          if (!selected || modeButtons.hidden) viewParams.delete("view");
+          if (search.value) viewParams.set("browse_filter", search.value);
+          else viewParams.delete("browse_filter");
+          viewParams.set("browse_mode", layout);
+          if (sort.length) viewParams.set("browse_sort", sort.join(","));
+          else viewParams.delete("browse_sort");
+          if (lastFile) viewParams.set("browse_focus", lastFile.path);
+          else viewParams.delete("browse_focus");
+          if (!selected || modeButtons.hidden) viewParams.delete("previewer");
           const url = new URL(location.href);
           // Preserve readable sort separators without decoding filenames.
-          const params = viewParams.toString().replace(/(^|&)sort=[^&]*/, part => part.replaceAll("%2C", ","));
+          const params = viewParams.toString().replace(/(^|&)browse_sort=[^&]*/, part => part.replaceAll("%2C", ","));
           if (url.protocol === "file:") url.hash = params;
           else url.search = params;
           if (url.href === location.href) return;
@@ -258,12 +260,12 @@
           // Forward when embedded, even after a plugin redirects to a folder.
           if (window.name === "preview" && window !== parent) {
             history.replaceState(history.state, "", url);
-            parent.postMessage({type: "archivebox-directory-navigate", href: url.href, layout}, "*");
+            parent.postMessage({type: "archivebox-directory-navigate", href: url.href, layout, replace}, "*");
           } else {
-            history.pushState(null, "", url);
+            history[replace ? "replaceState" : "pushState"](null, "", url);
           }
         }
-        function setLayout(next) {
+        function setLayout(next, save = true) {
           // On reload the initial list is just the uninitialized DOM. Close
           // should return to the view's default until the user chooses a layout.
           if (ready && previewLayout(next) && !previewLayout(layout)) previousLayout = layout;
@@ -271,15 +273,15 @@
           for (const button of byId("layouts").children) {
             button.setAttribute("aria-pressed", String(button.dataset.layout === layout));
           }
-          saveLayout();
+          if (save) saveLayout();
           // A folder has no selected file. Return to the list or grid the
           // preview came from, just as closing the preview does.
           if (!archivePath && location.protocol !== "file:") {
             for (const link of document.querySelectorAll("tr.folder a.entry, tr.parent a.entry, #breadcrumbs a")) {
               const folder = new URL(link.href);
               if (!folder.searchParams.has("files") || folder.searchParams.has("download")) continue;
-              folder.searchParams.set("layout", previewLayout(layout) ? previousLayout : layout);
-              if (sort.length) folder.searchParams.set("sort", sort.join(","));
+              folder.searchParams.set("browse_mode", previewLayout(layout) ? previousLayout : layout);
+              if (sort.length) folder.searchParams.set("browse_sort", sort.join(","));
               link.href = folder.href;
             }
           }

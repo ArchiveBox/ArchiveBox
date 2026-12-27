@@ -238,13 +238,13 @@ def snapshot_output_files(snapshots, *, filetype=None, plugins=None, succeeded_o
 
 @lru_cache(maxsize=1)
 def _preview_metadata_readers():
-    from archivebox.plugins.discovery import get_plugin_presentation_modules
+    from archivebox.plugins.discovery import plugin_modules
 
     # Like the other presentation hooks, a reader is trusted plugin code.
     # A snapshot can supply data but cannot select an arbitrary module or file.
     return tuple(
         (pattern, reader)
-        for module in get_plugin_presentation_modules()
+        for module in plugin_modules("cards").values()
         for pattern, reader in getattr(module, "snapshot_preview_metadata", {}).items()
     )
 

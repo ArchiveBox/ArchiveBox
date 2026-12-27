@@ -1914,10 +1914,10 @@ class TestAdminSnapshotListView:
             query = mode["query"]
             assert switcher.xpath("option[@value=$name]/@data-query", name=name) == [query]
             assert menu.xpath(".//button[@value=$name]/@data-query", name=name) == [query]
-            view = client.get(url, {"view": name}, HTTP_HOST=ADMIN_TEST_HOST)
+            view = client.get(url, {"viewer": name}, HTTP_HOST=ADMIN_TEST_HOST)
             if query:
                 assert view.status_code == 302
-                assert parse_qs(urlsplit(view.url).query) == {"view": [name], "q": [query]}
+                assert parse_qs(urlsplit(view.url).query) == {"viewer": [name], "q": [query]}
                 view = client.get(view.url, HTTP_HOST=ADMIN_TEST_HOST)
             assert view.status_code == 200
             document = fromstring(view.content)
@@ -3102,7 +3102,7 @@ def test_album_selection_submits_only_the_selected_snapshot(configured_snapshot_
         page.locator('input[type="submit"]').click()
         modes = {"musiclist"} if per_page == 1 else {"grid", "musiclist"}
         for mode in get_snapshot_list_views().keys() & modes:
-            route = reverse("admin:grid") if mode == "grid" else reverse("admin:core_snapshot_changelist") + f"?view={mode}"
+            route = reverse("admin:grid") if mode == "grid" else reverse("admin:core_snapshot_changelist") + f"?viewer={mode}"
             if per_page == 1:
                 # The two captures must join the same album across a real
                 # page boundary, with one action input per snapshot.

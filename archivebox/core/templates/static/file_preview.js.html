@@ -97,11 +97,16 @@
           const content = byId("content");
           if (file.preview) {
             const url = new URL(file.preview);
-            if (url.protocol === "file:") url.hash = "view=" + mode;
+            if (url.protocol === "file:") url.hash = "previewer=" + mode;
             else {
-              url.searchParams.set("view", mode);
-              // Source always displays the saved bytes, even for a plugin preview.
-              if (mode === "source") url.searchParams.set("raw", "1");
+              url.searchParams.set("previewer", mode);
+              for (const [key, value] of viewParams) {
+                if (key.startsWith("previewer_")) url.searchParams.append(key, value);
+              }
+              if (mode === "card" || file.previewers.find(item => item.name === mode)?.plugin) {
+                url.searchParams.delete("raw");
+                url.searchParams.set("titlebar", "0");
+              } else url.searchParams.set("raw", "1");
             }
             // A second iframe navigation would add a separate history entry.
             const frame = content.querySelector("iframe");
@@ -129,7 +134,7 @@
           const content = byId("content");
           // Use the raw URL so the browser can seek with HTTP byte ranges.
           // ZIP entries without URLs still use the bounded preview below.
-          if (file.url && /^(audio|video)\//.test(file.type)) {
+          if ((!mode || mode === "audio" || mode === "video") && file.url && /^(audio|video)\//.test(file.type)) {
             const player = mediaPlayer(file.type);
             player.src = file.url;
             content.append(player);
@@ -182,7 +187,11 @@
                   ? el("span", "Preview unavailable for this file type. Use Download.", "empty")
                   : /\.txt$/i.test(file.name) ? el("pre", text, "plain") : highlightCode(el("pre", text))
               );
-              if (!modeButtons.hidden) displayMode(file, viewParams.get("view"));
+              if (text !== null) {
+                const choice = setPreviewers(file, localPreviewers(file, true));
+                if (choice) displayMode(file, choice);
+              }
+
             }
           } catch (error) {
             if (!signal.aborted) {

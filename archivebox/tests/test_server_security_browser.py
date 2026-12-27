@@ -359,7 +359,7 @@ const probeReplayResponses = [];
 let probeReplayResponsesDropped = 0;
 function replayResponseMetadata(url, status, location, fromServiceWorker) {
   const source = new URL(url);
-  if (!source.pathname.startsWith("/replay/w/")) return null;
+  if (!source.pathname.startsWith("/_static/w/")) return null;
   let redirect = "none";
   if (location) {
     try {
@@ -367,7 +367,7 @@ function replayResponseMetadata(url, status, location, fromServiceWorker) {
       if (target.href === source.href) redirect = "same-url";
       else if (target.origin !== source.origin) redirect = "different-origin";
       else if (target.pathname === source.pathname) redirect = "same-path";
-      else if (target.pathname.startsWith("/replay/w/")) redirect = "other-replay-path";
+      else if (target.pathname.startsWith("/_static/w/")) redirect = "other-replay-path";
       else redirect = "other-local-path";
     } catch (_error) {
       redirect = "invalid-location";
@@ -407,7 +407,7 @@ async function readPreviewText(page, expectedText) {
 
   const frameState = [];
   for (const frame of frames) {
-    if (!previewFrame || !isDescendantOf(frame, previewFrame) || !frame.url().includes("/replay/w/")) continue;
+    if (!previewFrame || !isDescendantOf(frame, previewFrame) || !frame.url().includes("/_static/w/")) continue;
     const text = await frameText(frame);
     frameState.push({
       name: frame.name(),
@@ -1301,7 +1301,7 @@ def test_all_plugin_capture_replay_in_chrome(initialized_archive, browser_runtim
                         assert "script-src 'none'" in direct.headers["content-security-policy"]
                         expect(page.locator("pre.archivebox-text-preview")).to_contain_text("onclick=")
                         expect(page.locator("#units")).to_have_count(0)
-                        page.get_by_role("button", name="Preview", exact=True).click()
+                        page.get_by_role("button", name="Article", exact=True).click()
                         frame = page.locator("iframe.document-preview")
                         expect(frame).to_have_attribute("sandbox", "")
                         preview = frame.element_handle().content_frame()
@@ -1313,7 +1313,7 @@ def test_all_plugin_capture_replay_in_chrome(initialized_archive, browser_runtim
                 # that response too, not just the outer Django viewer or files.
                 with page.expect_response(
                     lambda response: (
-                        "/replay/w/" in response.url and response.request.resource_type == "document" and not 300 <= response.status < 400
+                        "/_static/w/" in response.url and response.request.resource_type == "document" and not 300 <= response.status < 400
                     ),
                 ) as replay:
                     page.goto(root + "archivewebpage/archivewebpage.wacz?preview=1")

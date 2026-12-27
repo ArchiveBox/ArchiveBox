@@ -10,7 +10,7 @@ from abx_plugins.plugins.base.filesystem import resolve_contained_file
 from django.core.cache import caches
 from PIL import Image
 
-from archivebox.plugins.discovery import get_plugin_presentation_module, get_snapshot_role_names
+from archivebox.plugins.discovery import plugin_module, get_snapshot_role_names
 
 
 def primary_html(event) -> str:
@@ -71,7 +71,7 @@ class SnapshotPreview:
 
     async def start(self, service):
         for plugin, hook in service.hooks:
-            provider = getattr(get_plugin_presentation_module(plugin.name), "snapshot_thumbnail", None)
+            provider = getattr(plugin_module(plugin.name, "cards"), "snapshot_thumbnail", None)
             if provider and provider not in self.providers and await service._should_create_output_dir(plugin, hook):
                 self.providers.append(provider)
         await self.publish()

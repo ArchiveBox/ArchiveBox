@@ -131,7 +131,7 @@ def test_file_browser_embeds_the_same_wacz_and_source_as_direct_file_links(snaps
             viewer.wait_for_function("window.archiveboxReplayReady || window.archiveboxReplayError")
             assert not viewer.evaluate("window.archiveboxReplayError")
             expect(pane.locator("replay-web-page")).to_have_count(1)
-            replay = next(frame for frame in page.frames if "/replay/w/" in frame.url)
+            replay = next(frame for frame in page.frames if "/_static/w/" in frame.url)
             assert "Outside iframe" in replay.locator("body").inner_text()
             assert "preview=1" in require(main.locator("#content iframe").get_attribute("src"))
             with page.expect_download() as download:

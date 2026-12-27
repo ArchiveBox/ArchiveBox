@@ -166,7 +166,7 @@ def test_archiveresult_relpath_uses_sibling_hook_that_owns_output(admin_user):
 
 
 def test_html_image_sources_rewrite_to_captured_responses(tmp_path):
-    from abx_plugins.plugins.responses.presentation import _rewrite_html_image_sources_to_responses
+    from abx_plugins.plugins.responses.documents import _rewrite_html_image_sources_to_responses
 
     responses_dir = tmp_path / "responses" / "all"
     responses_dir.mkdir(parents=True)
@@ -203,7 +203,7 @@ def test_html_image_sources_rewrite_to_captured_responses(tmp_path):
 
 
 def test_html_image_response_index_preserves_first_image_and_last_fallback(tmp_path):
-    from abx_plugins.plugins.responses.presentation import _encoded_responses_image_url, _index_responses_paths_for_html_images
+    from abx_plugins.plugins.responses.documents import _encoded_responses_image_url, _index_responses_paths_for_html_images
 
     responses_dir = tmp_path / "responses" / "all"
     responses_dir.mkdir(parents=True)
@@ -694,7 +694,7 @@ class TestUrlRouting:
             # The rejections above must come from auth/origin checks, not from
             # the WebSocket gate refusing everyone: a same-origin superuser passes.
             from django.core.exceptions import PermissionDenied
-            from abx_plugins.plugins.opencode.archivebox.views import _websocket_context
+            from abx_plugins.plugins.opencode.views import _websocket_context
             from archivebox.plugins.host import host
 
             scope = {
@@ -1925,7 +1925,7 @@ class TestUrlRouting:
         finally:
             self._set_config("BIND_ADDR=127.0.0.1:5797", "BASE_URL=http://archivebox.localhost:5797")
 
-    def test_subdomain_replay_assets_route_without_base_url(self) -> None:
+    def test_subdomain_static_assets_route_without_base_url(self) -> None:
         lib_dir = self.data_dir / "test-lib"
         self._install_archivewebpage_extension(lib_dir)
         try:
@@ -1938,7 +1938,7 @@ class TestUrlRouting:
                 extension_dir = next(extensions_dir.glob("*__archivewebpage"))
 
                 client = Client()
-                resp = client.get("/replay/ui.js", HTTP_HOST=snapshot_host)
+                resp = client.get("/_static/ui.js", HTTP_HOST=snapshot_host)
                 body = response_body(resp)
 
                 assert resp.status_code == 200
@@ -1953,7 +1953,7 @@ class TestUrlRouting:
         finally:
             self._set_config("BIND_ADDR=127.0.0.1:5797", "BASE_URL=http://archivebox.localhost:5797")
 
-    def test_subdomain_replay_assets_use_derived_chromewebstore_extensions_dir(self) -> None:
+    def test_subdomain_static_assets_use_derived_chromewebstore_extensions_dir(self) -> None:
         lib_dir = self.data_dir / "test-lib"
         self._install_archivewebpage_extension(lib_dir)
         try:
@@ -1967,7 +1967,7 @@ class TestUrlRouting:
                 extension_dir = next(expected_extensions_dir.glob("*__archivewebpage"))
 
                 client = Client()
-                resp = client.get("/replay/ui.js", HTTP_HOST=snapshot_host)
+                resp = client.get("/_static/ui.js", HTTP_HOST=snapshot_host)
                 body = response_body(resp)
 
                 assert resp.status_code == 200

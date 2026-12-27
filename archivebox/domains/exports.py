@@ -17,11 +17,11 @@ from archivebox.core.models import ArchiveResult, Snapshot
 from django.template.defaultfilters import filesizeformat
 from abx_plugins.plugins.base.html import Resources
 from archivebox.plugins.discovery import (
-    get_file_preview_providers,
-    get_snapshot_replay_asset_providers,
+    get_file_previewer,
+    get_full_card_asset_providers,
     get_snapshot_role_paths,
-    read_replay_assets,
-    rewrite_plugin_replay_document,
+    read_static_assets,
+    rewrite_saved_document,
 )
 from archivebox.misc.serve_static import (
     rewrite_navigation_links,
@@ -47,7 +47,7 @@ def captured_pages(snapshots):
             continue
         results = list(snapshot.archiveresult_set.all())
         root = snapshot.output_dir.resolve()
-        for path in get_snapshot_role_paths(snapshot, results, "html_replay"):
+        for path in get_snapshot_role_paths(snapshot, results, "html_page"):
             source = (root / path).resolve()
             if source.is_relative_to(root) and source.is_file() and source.suffix.lower() in {".html", ".htm"}:
                 pages.append((snapshot.pk, snapshot.url, root, source.relative_to(root).as_posix(), key))
@@ -79,10 +79,10 @@ def _write_page(destination, snapshot_id, page_url, root, path, links, report_by
             report_bytes(source_size)
             text = source.read_bytes().decode("utf-8", errors="surrogateescape")
             if source.suffix.lower() == ".css":
-                text, _ = rewrite_plugin_replay_document(text, snapshot_root=root, rel_path=relative, content_type="text/css")
+                text, _ = rewrite_saved_document(text, snapshot_root=root, rel_path=relative, content_type="text/css")
                 resources = CSS_URL.findall(text)
             else:
-                text, _ = rewrite_plugin_replay_document(
+                text, _ = rewrite_saved_document(
                     text,
                     snapshot_root=root,
                     rel_path=relative,
@@ -198,8 +198,7 @@ def write_static_site(destination, snapshots, *, title, progress, max_bytes=0, p
             progress({"pages": completed, "total_pages": len(sources), "bytes": size})
             reported_at = now
 
-    providers = tuple(get_snapshot_replay_asset_providers())
-    file_players = get_file_preview_providers()
+    providers = tuple(get_full_card_asset_providers())
     player_files = {}
     asset_cache = {}
     for index, (snapshot_id, root, relative_root) in enumerate(sources):
@@ -221,11 +220,11 @@ def write_static_site(destination, snapshots, *, title, progress, max_bytes=0, p
                     report_bytes(len(chunk))
                     copied.write(chunk)
             path = relative.as_posix()
-            if provider := file_players.get(source.suffix.lower()):
-                player_files[snapshot_id][path] = provider
+            if get_file_previewer(path):
+                player_files[snapshot_id][path] = ""
                 continue
             # OutputManifest omits shell scripts and logs as potential hook
-            # metadata. A saved source file still needs a portable text viewer.
+            # metadata. A saved source file still needs a portable text previewer.
             # Use this existing copy pass and leave plugin-specific players first.
             if (
                 source.suffix.lower() in {".sh", ".log"}
@@ -241,7 +240,7 @@ def write_static_site(destination, snapshots, *, title, progress, max_bytes=0, p
                     break
         for provider, paths in matched.items():
             if provider not in asset_cache:
-                asset_cache[provider] = read_replay_assets(get_config(), provider, paths)
+                asset_cache[provider] = read_static_assets(get_config(), provider, paths)
             for name, data in asset_cache[provider].items():
                 target = target_root / "_archivebox" / "viewers" / provider / name
                 target.parent.mkdir(parents=True, exist_ok=True)

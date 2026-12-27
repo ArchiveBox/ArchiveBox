@@ -265,7 +265,7 @@ function initializeOutputStacks() {
     panel.addEventListener('keydown', event => {
         if (event.key === 'Escape' && active) { close.click(); event.preventDefault(); }
     });
-    // Existing card event handlers continue to drive the real snapshot viewer and URL hash.
+    // Existing card event handlers continue to drive the snapshot detail page and URL hash.
     const observer = new MutationObserver(syncSelection);
     cards.forEach(card => observer.observe(card, {attributes: true, attributeFilter: ['class']}));
     panel.append(shelf, tray, parked);

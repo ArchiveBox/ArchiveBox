@@ -98,7 +98,7 @@ def test_graph_viewer_uses_snapshot_list_scope(admin_client, crawl):
         assert result.status_code == 200, result.content
         return result.json()
 
-    for scope in (folder_url, url + "?view=graph&q=python.org%2F3&search_mode=url"):
+    for scope in (folder_url, url + "?viewer=graph&q=python.org%2F3&search_mode=url"):
         catalog = data(scope, scan="catalog")
         assert [record["id"] for record in catalog["records"]] == [str(child.pk)]
         assert catalog["records"][0]["parent"] is None

@@ -6,14 +6,14 @@ import json
 import pytest
 from django.core.management import call_command
 
-from archivebox.plugins.discovery import get_plugin_catalog, get_replay_asset_bundle, get_snapshot_role_names
+from archivebox.plugins.discovery import get_plugin_catalog, get_static_asset_bundle, get_snapshot_role_names
 from archivebox.tests.test_original_domain_replay import DOMAIN_HOST, saved_site as saved_site
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
-def test_html_replay_roles_cover_saved_page_and_article_producers():
-    assert get_snapshot_role_names("html_replay") == (
+def test_html_page_roles_cover_saved_page_and_article_producers():
+    assert get_snapshot_role_names("html_page") == (
         "singlefile",
         "chrome_extension_singlefile",
         "dom",
@@ -32,14 +32,14 @@ def test_article_html_opens_in_the_file_browser():
 
 
 def test_replay_bundle_is_declared_by_its_provider():
-    declaration = get_plugin_catalog()["archivewebpage"].manifest["replay_assets"]
-    assert declaration["wacz"] == ["replay/ui.js", "replay/sw.js", "replay/sw-index.js", "replay/replay.html"]
-    assert get_replay_asset_bundle("wacz") == ("archivewebpage", tuple(declaration["wacz"]))
-    assert get_replay_asset_bundle("wacz", provider="archivewebpage") == ("archivewebpage", tuple(declaration["wacz"]))
+    declaration = get_plugin_catalog()["archivewebpage"].manifest["static_assets"]
+    assert declaration["wacz"] == ["_static/ui.js", "_static/sw.js", "_static/sw-index.js", "_static/replay.html"]
+    assert get_static_asset_bundle("wacz") == ("archivewebpage", tuple(declaration["wacz"]))
+    assert get_static_asset_bundle("wacz", provider="archivewebpage") == ("archivewebpage", tuple(declaration["wacz"]))
     with pytest.raises(ValueError, match="No plugin provides"):
-        get_replay_asset_bundle("wacz", provider="singlefile")
-    with pytest.raises(ValueError, match="Unknown replay asset provider"):
-        get_replay_asset_bundle("wacz", provider="nonexistent")
+        get_static_asset_bundle("wacz", provider="singlefile")
+    with pytest.raises(ValueError, match="Unknown static asset provider"):
+        get_static_asset_bundle("wacz", provider="nonexistent")
 
 
 @pytest.mark.parametrize("plugin", ["chrome_extension_singlefile", "mercury", "trafilatura"])
@@ -125,3 +125,45 @@ def test_replay_root_symlink_cannot_escape_snapshot(client, saved_site, tmp_path
     response = client.get(target.path, HTTP_HOST=target.netloc)
     assert response.status_code == 404
     assert (outside / "secret.txt").read_text() == "Outside snapshot"
+
+
+@pytest.mark.parametrize("mode", ["safe-onedomain-nojsreplay", "safe-subdomains-fullreplay"])
+def test_file_browser_selection_and_previewer_urls(snapshot, client, mode):
+    from urllib.parse import parse_qs, urlsplit
+
+    from archivebox.core.routes_util import build_snapshot_detail_url, build_snapshot_files_url
+    from archivebox.tests.conftest import set_machine_config
+    from archivebox.tests.test_snapshot_output_stacks import save_output
+
+    set_machine_config(BASE_URL="http://archivebox.localhost:5797", SERVER_SECURITY_MODE=mode)
+    snapshot.config = {**snapshot.config, "PERMISSIONS": "public"}
+    snapshot.save(update_fields=["config"])
+    save_output(snapshot, "readability", extra_files=("content.txt",))
+    save_output(snapshot, "defuddle")
+    params = dict(
+        browse_mode="split",
+        browse_paths=("readability/content.html", "defuddle/"),
+        browse_filter="content #1 & 2",
+        browse_focus="readability/content.html",
+        previewer="source",
+        previewer_params={"highlight": "0", "lineno": "96"},
+    )
+    direct = urlsplit(build_snapshot_files_url(str(snapshot.pk), **params))
+    detail = build_snapshot_detail_url(snapshot) + "?header=collapsed"
+    embedded = urlsplit(build_snapshot_files_url(str(snapshot.pk), detail_url=detail, **params))
+    assert embedded.query == "header=collapsed"
+    assert embedded.fragment == "?" + direct.query
+    query = parse_qs(direct.query)
+    assert query["browse_path"] == ["readability/content.html", "defuddle/"]
+    assert query["browse_focus"] == ["readability/content.html"]
+    assert query["browse_filter"] == ["content #1 & 2"]
+    assert query["previewer_highlight"] == ["0"]
+    assert query["previewer_lineno"] == ["96"]
+    response = client.get(direct.path + "?" + direct.query, HTTP_HOST=direct.netloc)
+    assert response.status_code == 200
+    assert b"readability/content.html" in response.content
+    assert b"defuddle/content.html" in response.content
+    assert b"readability/content.txt" not in response.content
+    options = client.get(direct.path + "readability/content.html?preview=options", HTTP_HOST=direct.netloc)
+    assert options.status_code == 200
+    assert [item["name"] for item in options.json()] == ["article", "source"]

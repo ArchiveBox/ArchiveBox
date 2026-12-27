@@ -697,7 +697,7 @@ document.addEventListener('DOMContentLoaded', () => {
           const current = new URL(location.href);
           const selected = dialog.querySelector('[aria-label="Viewer"]');
           if (selected && selected.value !== dialog.dataset.viewer && current.searchParams.get('folder') === result.id) {
-            current.searchParams.delete('view');
+            current.searchParams.delete('viewer');
             current.searchParams.delete('p');
             location.replace(current.href);
           } else location.reload();

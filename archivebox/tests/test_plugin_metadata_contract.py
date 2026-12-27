@@ -15,7 +15,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
         ("snapshot_primary_preview", "true"),
         ("snapshot_thumbnail_cards", [{"archive_result_name": "title", "order": "0"}]),
         ("default_output_path", "../title.txt"),
-        ("replay_assets", {"wacz": ["../secret"]}),
+        ("static_assets", {"wacz": ["../secret"]}),
         ("archive_result_aliases", ["wget"]),
         ("archive_result_aliases", ["chrome_extension_viewport"]),
         ("snapshot_thumbnail_cards", [{"archive_result_name": "screenshot", "order": 0}]),
@@ -70,7 +70,7 @@ def test_text_result_rescan_recovers_manifest_without_following_its_value():
 
 
 def test_extra_cards_accept_plain_output_metadata():
-    from abx_plugins.plugins.responses.presentation import extra_snapshot_output_cards
+    from abx_plugins.plugins.responses.cards import extra_snapshot_output_cards
 
     cards = extra_snapshot_output_cards(
         [

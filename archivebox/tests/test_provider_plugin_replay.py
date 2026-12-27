@@ -308,7 +308,7 @@ def capture_and_replay(plugin, root, browser_runtime, *, headless=True):
                 source = preview.frame_locator("#content iframe").locator("pre.archivebox-text-preview")
                 expect(source).to_be_visible()
                 assert source.text_content() == (output / selected["path"]).read_text()
-                # The file viewer shows source. The document card renders the
+                # The file previewer shows source. The document card renders the
                 # actual saved page, including its tables and page title.
                 card.locator('a[target="preview"]').first.click()
                 document = preview.frame_locator("#preview")
@@ -368,7 +368,7 @@ def capture_and_replay(plugin, root, browser_runtime, *, headless=True):
 
             if plugin in DOCUMENT_PROVIDERS:
                 # A bookmarked raw manifest must retain the replay sandbox,
-                # even though this same path also has a trusted full viewer.
+                # even though this same path also has a trusted full card.
                 shell = page.url.split("#", 1)[0]
                 page.goto(f"{shell}#{plugin}/downloads.json?preview=1&raw=1")
                 expect(preview.locator("pre")).to_be_visible()

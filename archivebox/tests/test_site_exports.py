@@ -437,7 +437,7 @@ def export_replay_bundle(cached_abxpkg_lib_dir):
     from abx_plugins import get_plugins_dir
     from abx_plugins.plugins.base.testing import install_required_binary_from_config
 
-    # Saved WACZ bytes alone do not provide the offline replay bundle.
+    # Saved WACZ bytes alone do not provide the offline static asset bundle.
     install_required_binary_from_config(Path(get_plugins_dir()) / "archivewebpage", "archivewebpage", env=dict(os.environ))
 
 

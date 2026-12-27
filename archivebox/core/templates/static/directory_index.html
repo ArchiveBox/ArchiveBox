@@ -608,6 +608,8 @@
         </div>
         <span id="filename"></span>
       </div>
+      {% local_previewers as local_formats %}
+      {{ local_formats|json_script:"local-previewers" }}
       {% include "static/preview_mode.html" %}
       <div id="layouts" role="group" aria-label="{% translate "File view" %}">
         <button type="button" data-layout="grid" title="{% translate "Icon grid" %}" aria-label="{% translate "Icon grid" %}" aria-pressed="false">
@@ -726,7 +728,7 @@
           };
         {% if output_path %}{% include "static/zip_reader.js.html" %}{% endif %}
         const archivePath = document.body.dataset.output;
-        const zipView = archivePath && new URL(location.href).searchParams.get("zip_view");
+        const zipView = archivePath && new URL(location.href).searchParams.get("browse_zip");
         const compact = ["repository-card", "repository-card-tree"].includes(zipView);
         const repository = compact || ["repository", "repository-tree"].includes(zipView)
           || (!archivePath && parent !== window && window.name === "repository");
@@ -777,7 +779,7 @@
         // ZIPs have Modified instead of Type. Accept each displayed column
         // once and ignore unknown keys from copied links.
         const sortKeys = new Set(sortButtons.map(button => button.dataset.sort));
-        let sort = (viewParams.get("sort") || "").split(",").filter(key => sortKeys.delete(key.replace(/^-/, "")));
+        let sort = (viewParams.get("browse_sort") || "").split(",").filter(key => sortKeys.delete(key.replace(/^-/, "")));
         function renderRows() {
           const query = search.value.trim().toLowerCase();
           if (layout === "grid") return renderGrid(query);
@@ -817,7 +819,11 @@
             return collator.compare(a.name, b.name);
           });
         }
-        search.oninput = renderRows;
+        search.value = viewParams.get("browse_filter") || "";
+        search.oninput = () => {
+          renderRows();
+          saveLayout(true);
+        };
         for (const button of sortButtons) {
           button.onclick = () => {
             // The newest column wins. Earlier choices break ties in order.
@@ -879,8 +885,8 @@
         }
         function browse(next) {
           if (previewLayout(layout)) closePreview();
-          if (ready) viewParams.delete("view");
-          search.value = "";
+          if (ready) viewParams.delete("previewer");
+          if (ready) search.value = "";
           const prefix = next;
           const zip = byId("download-zip");
           if (prefix) {
@@ -938,26 +944,31 @@
           const mode = event.target.dataset.view;
           if (!mode || !selected) return;
           event.preventDefault();
+          if (event.target.getAttribute("aria-pressed") === "true") return;
           selectView(mode);
-          viewParams.set("view", mode);
+          for (const key of [...viewParams.keys()]) if (key.startsWith("previewer_")) viewParams.delete(key);
+          viewParams.set("previewer", mode);
           saveLayout();
-          displayMode(selected, mode);
+          if (selected.url && /^(audio|video)\//.test(selected.type)) {
+            clearPreview();
+            renderFilePreview(selected, mode);
+          } else displayMode(selected, mode);
         };
         function restoreFile() {
           // Resolve URL selections against the current listing, never a path
           // supplied directly to the server or to an iframe.
-          const requested = viewParams.get("layout") || defaultLayout;
-          const file = files.find(file => canPreview(file) && file.path === viewParams.get("file"));
+          const requested = viewParams.get("browse_mode") || defaultLayout;
+          const file = files.find(file => canPreview(file) && file.path === viewParams.get("browse_focus"));
           const initial = file || files.find(file => canPreview(file) && file.path === "{{ initial_file|escapejs }}");
           lastFile = initial;
           lastFile?.row.classList.add("selected");
-          if (!compact && initial && (previewLayout(requested) || !viewParams.has("layout"))) {
+          if (!compact && initial && (previewLayout(requested) || !viewParams.has("browse_mode"))) {
             openFile(initial, previewLayout(requested) ? requested : "split");
           } else if (!compact && (["grid", "split", "preview"].includes(requested) || (requested === "list" && sort.length))) {
             // Older folder links carried a preview layout without a file.
             // Only an explicit click on a layout button should pick the first file.
             switchLayout(previewLayout(requested) ? previousLayout : requested);
-          } else if (!viewParams.has("layout")) {
+          } else if (!viewParams.has("browse_mode")) {
             return false;
           }
           return true;
@@ -965,20 +976,48 @@
         // Standalone browsers own their history. Embedded browsers are restored
         // by the snapshot shell from the same URL.
         if (parent === window) window.addEventListener("popstate", () => location.reload());
-        function openFile(file, next = "split") {
-          if (lastFile && lastFile !== file) viewParams.delete("view");
+        const localFormats = JSON.parse(byId("local-previewers").textContent);
+        function localPreviewers(file, text) {
+          const type = file.type || mime(file.path);
+          return Object.entries(localFormats).filter(([name, patterns]) =>
+            (text || !(name === "source" || name === "article")) && patterns.some(pattern =>
+              pattern === "*" || type === pattern || type.startsWith(pattern + "/") ||
+              (pattern.startsWith(".") && file.name.toLowerCase().endsWith(pattern))
+            )).map(([name]) => ({name, label: name[0].toUpperCase() + name.slice(1)}));
+        }
+        function setPreviewers(file, choices) {
+          file.previewers = choices;
+          modeButtons.replaceChildren(...choices.map(({name, label}) => {
+            const link = el("a", label);
+            link.role = "button";
+            link.dataset.view = name;
+            link.href = "#";
+            return link;
+          }));
+          modeButtons.hidden = !choices.length;
+          const requested = viewParams.get("previewer");
+          const preferred = choices.find(item => item.name === requested)
+            || choices.find(item => item.plugin || item.name === "card")
+            || (choices.find(item => item.name === "{{ initial_view|default:'source'|escapejs }}"))
+            || choices[0];
+          if (preferred && (choices.length > 1 || requested || preferred.plugin)) viewParams.set("previewer", preferred.name);
+          else viewParams.delete("previewer");
+          selectView(preferred?.name);
+          return preferred?.name;
+        }
+        let selection = 0;
+        async function openFile(file, next = "split") {
+          const current = ++selection;
+          const readyAtSelection = ready;
+          if (lastFile && lastFile !== file) {
+            viewParams.delete("previewer");
+            for (const key of [...viewParams.keys()]) if (key.startsWith("previewer_")) viewParams.delete(key);
+          }
           clearPreview();
           lastFile?.row.classList.remove("selected");
           lastFile = selected = file;
-          // Plugin viewers replace the generic title bar with the same
-          // Preview / Source switch used by HTML and Markdown files.
-          const pluginPreview = file.preview && new URL(file.preview).searchParams.get("titlebar") === "0";
-          const mode = ["preview", "source"].includes(viewParams.get("view"))
-            ? viewParams.get("view") : pluginPreview ? "preview" : "{{ initial_view|default:'source'|escapejs }}";
-          modeButtons.hidden = !pluginPreview && !isDocument(file.name);
-          if (!modeButtons.hidden) viewParams.set("view", mode);
-          selectView(mode);
-          setLayout(next);
+          modeButtons.hidden = true;
+          setLayout(next, false);
           if (previousLayout === "grid") file.row.scrollIntoView({block: "nearest"});
           file.row.classList.add("selected");
           byId("error").textContent = "";
@@ -986,9 +1025,46 @@
           byId("download").hidden = false;
           byId("filename").title = file.path;
           byId("filename").textContent = file.name;
+          let choices = [];
+          if (file.preview && location.protocol !== "file:") {
+            // Only probe the selection. Listing a folder never reads its files.
+            const options = new URL(file.preview);
+            options.searchParams.set("preview", "options");
+            options.searchParams.delete("previewer");
+            try {
+              const response = await fetch(options, {redirect: "error"});
+              if (!response.ok) throw Error(response.status);
+              choices = await response.json();
+              if (new URL(file.preview).searchParams.get("previewer") === "card")
+                choices.unshift({name:"card", label:"Full card"});
+            } catch (error) {
+              if (selection === current) report(error);
+              return;
+            }
+            if (selection !== current || selected !== file) return;
+          } else {
+            choices = localPreviewers(file, file.preview && file.type?.startsWith("text/"));
+          }
+          const mode = setPreviewers(file, choices);
+          saveLayout(!readyAtSelection);
           return renderFilePreview(file, mode);
         }
+        // A nested previewer may update only its own query state.
+        window.addEventListener("message", event => {
+          if (!selected || event.data?.type !== "archivebox-previewer-state") return;
+          const frame = byId("content").querySelector('iframe[name="file-preview"]');
+          if (!frame || event.source !== frame.contentWindow || event.origin !== new URL(frame.src).origin) return;
+          const view = viewParams.get("previewer");
+          if (!view || !selected.previewers.some(item => item.name === view)) return;
+          const prefix = "previewer_";
+          for (const [name, value] of Object.entries(event.data.params || {})) {
+            if (value === null) viewParams.delete(prefix + name);
+            else if (typeof value === "string") viewParams.set(prefix + name, value);
+          }
+          saveLayout(event.data.replace === true);
+        });
         function closePreview(next = previousLayout) {
+          ++selection;
           clearPreview();
           selected = null;
           byId("error").textContent = "";
@@ -1069,7 +1145,7 @@
                 else frame.addEventListener("load", fill, {once: true});
               }
             }
-            const path = viewParams.get("file") || "";
+            const path = viewParams.get("browse_focus") || "";
             browse(path.slice(0, path.lastIndexOf("/") + 1));
             const restored = restoreFile();
             ready = true;
@@ -1090,7 +1166,7 @@
           const file = {row, name, path: name, hash: row.dataset.hash, size: Number(size), type, directory, url};
           // Portable document cards open this generated folder on a
           // selected PDF. Keep ordinary folder links as direct navigation.
-          if (row.hasAttribute("data-preview") || (type === "application/pdf" && viewParams.has("file"))) {
+          if (row.hasAttribute("data-preview") || (type === "application/pdf" && viewParams.has("browse_focus"))) {
             file.preview = row.querySelector(".entry").href;
           }
           return file;

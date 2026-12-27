@@ -25,7 +25,7 @@ _STREAM_TEMPLATES = {
     "admin/machine/machine/change_form.html": "admin/machine/machine/change_form.html",
     "admin/personas/persona/change_form.html": "admin/personas/persona/change_form.html",
 }
-_SENTRY_REQUEST_MIDDLEWARE = "abx_plugins.plugins.sentry.app.RequestAttributesMiddleware"
+_SENTRY_REQUEST_MIDDLEWARE = "abx_plugins.plugins.sentry.middleware.RequestAttributesMiddleware"
 
 
 def _csrf_callback(callback, request):

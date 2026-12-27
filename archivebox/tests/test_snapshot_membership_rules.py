@@ -394,7 +394,7 @@ def test_membership_rule_pickers_in_browser(live_server, browser_runtime, admin_
             expect(page.locator("#preview")).to_contain_text(paper.title)
             expect(save).to_be_visible()
             expect(page.get_by_role("button", name="Run on old records")).to_have_count(0)
-            expect(page.get_by_role("button", name="Preview", exact=True)).to_have_count(0)
+            expect(page.get_by_role("button", name="Article", exact=True)).to_have_count(0)
             expect(page.get_by_role("button", name="Dry run", exact=True)).to_have_count(0)
             expect(page.get_by_role("button", name="Run now", exact=True)).to_have_count(0)
             row = page.locator("#hook-rows tr").filter(has_text=f"{event} rule")

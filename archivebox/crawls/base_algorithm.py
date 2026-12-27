@@ -127,13 +127,12 @@ def preferred_crawl_id(active_snapshots, *, spare=False):
 
 
 def snapshot_admission(config, iface=None):
-    from archivebox.plugins.discovery import get_plugin_apps
+    from archivebox.plugins.discovery import plugin_modules
     from archivebox.plugins.host import host
 
-    for app in get_plugin_apps().values():
-        if factory := getattr(app, "get_snapshot_admission", None):
-            if check := factory(host, config, iface.ip_public if iface else None):
-                return check
+    for limits in plugin_modules("limits").values():
+        if check := limits.get_snapshot_admission(host, config, iface.ip_public if iface else None):
+            return check
     return None
 
 

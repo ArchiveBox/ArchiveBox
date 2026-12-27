@@ -68,7 +68,7 @@ def test_replay_ranges_share_reads_preserve_bytes_and_recover(snapshot, admin_cl
             page.goto(grant["Location"], wait_until="load")
             assert page.url == url
             page.wait_for_function("window.archiveboxReplayReady && !window.archiveboxReplayError")
-            replay = next(frame for frame in page.frames if "/replay/w/" in frame.url)
+            replay = next(frame for frame in page.frames if "/_static/w/" in frame.url)
             assert "Outside iframe" in replay.locator("body").inner_text()
             source_url = page.locator("#replay-root").get_attribute("data-source")
             source_url = page.evaluate("source => new URL(source, location.href).href", source_url)

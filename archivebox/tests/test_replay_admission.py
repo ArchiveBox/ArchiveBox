@@ -1872,14 +1872,14 @@ def test_replay_kernel_wait_only_reports_allowlisted_labels(monkeypatch, wchan, 
     assert replay_timing.replay_io_kernel_wait(123) == expected
 
 
-def test_installed_replay_asset_does_not_take_an_ordinary_slot_or_skip_snapshot_auth(snapshot, initialized_archive, hermetic_lib_dir):
+def test_installed_static_asset_does_not_take_an_ordinary_slot_or_skip_snapshot_auth(snapshot, initialized_archive, hermetic_lib_dir):
     import os
     from pathlib import Path
 
     from abx_plugins import get_plugins_dir
     from abx_plugins.plugins.base.testing import install_required_binary_from_config
     from archivebox.core.asgi import ArchiveBoxASGIHandler
-    from archivebox.plugins.discovery import get_plugin_catalog, prepare_installed_replay_assets
+    from archivebox.plugins.discovery import get_plugin_catalog, prepare_installed_static_assets
 
     scope = replay_scope(snapshot)
     library = hermetic_lib_dir
@@ -1891,8 +1891,8 @@ def test_installed_replay_asset_does_not_take_an_ordinary_slot_or_skip_snapshot_
         "CHROMEWEBSTORE_EXTENSIONS_DIR": str(library / "chromewebstore/extensions"),
     }
     install_required_binary_from_config(Path(get_plugins_dir()) / "archivewebpage", "archivewebpage", env=env)
-    prepare_installed_replay_assets({"archivewebpage": get_plugin_catalog()["archivewebpage"]}, env)
-    path = "/replay/sw-index.js"
+    prepare_installed_static_assets({"archivewebpage": get_plugin_catalog()["archivewebpage"]}, env)
+    path = "/_static/sw-index.js"
     cache = library / "cache/archivewebpage/replay"
     asset = json.loads((cache / "assets.json").read_text())["assets"][path.lstrip("/")]
     wire = (cache / asset["filename"]).read_bytes()

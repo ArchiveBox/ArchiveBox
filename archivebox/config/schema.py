@@ -812,7 +812,7 @@ def _build_archivebox_config_model(plugin_schemas: PluginSchemaDocuments) -> typ
 
 
 def _system_plugin_names(plugin_schemas: PluginSchemaDocuments) -> frozenset[str]:
-    from archivebox.plugins.discovery import get_plugin_catalog
+    from archivebox.plugins.discovery import get_plugin_catalog, plugin_module_path
 
     catalog = get_plugin_catalog()
     # App-only plugins configure the running server. Chrome and other mixed
@@ -820,7 +820,11 @@ def _system_plugin_names(plugin_schemas: PluginSchemaDocuments) -> frozenset[str
     return frozenset({"opencode"}) | frozenset(
         name
         for name, schema in plugin_schemas.items()
-        if (schema.get("app_module") and not schema.get("importers") and not catalog[name].hooks)
+        if (
+            not schema.get("importers")
+            and not catalog[name].hooks
+            and any(plugin_module_path(name, module) for module in ("app", "apps", "urls", "services"))
+        )
         # Search configuration belongs to the collection. A crawl selector
         # must not silently disable its index and authorize a filesystem scan.
         or {"search", "flush"}.issubset(schema.get("commands", {}))

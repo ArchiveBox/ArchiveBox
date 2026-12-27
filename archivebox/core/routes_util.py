@@ -548,11 +548,11 @@ def build_snapshot_detail_url(
 def domain_favicon_url(url):
     """Ask the installed list icon provider for a shared URL without loading results."""
     from archivebox.core.domain_grouping import domain_authority_from_key, domain_key_from_url
-    from archivebox.plugins.discovery import get_plugin_apps, get_snapshot_role_names
+    from archivebox.plugins.discovery import plugin_module, get_snapshot_role_names
 
     if key := domain_key_from_url(url):
         for name in get_snapshot_role_names("list_icon"):
-            if helper := getattr(get_plugin_apps().get(name), "domain_favicon_url", None):
+            if helper := getattr(plugin_module(name, "views"), "domain_favicon_url", None):
                 return helper(domain_authority_from_key(key))
     return ""
 
@@ -587,14 +587,44 @@ def build_snapshot_files_url(
     path: str = "",
     request=None,
     config: ArchiveBoxBaseConfig | None = None,
+    *,
+    browse_mode: str = "",
+    browse_paths: tuple[str, ...] = (),
+    browse_selection: str = "",
+    browse_filter: str = "",
+    browse_sort: str = "",
+    browse_type: str = "",
+    browse_focus: str = "",
+    previewer: str = "",
+    previewer_params: dict[str, str] | None = None,
+    detail_url: str = "",
     **config_kwargs: Any,
 ) -> str:
-    """Build a request-aware directory-browser URL on the isolated replay origin."""
-    directory_url = build_snapshot_url(snapshot_id, path, request=request, config=config, **config_kwargs)
-    parts = urlsplit(directory_url)
-    normalized_directory_path = f"{parts.path.rstrip('/')}/"
-    directory_url = urlunsplit((parts.scheme, parts.netloc, normalized_directory_path, parts.query, parts.fragment))
-    return _replace_url_query_params(directory_url, files="1")
+    """Open a directory directly or embed the identical selection in a detail URL."""
+    params = [("files", "1")]
+    if browse_mode:
+        params.append(("browse_mode", browse_mode))
+    params.extend(("browse_path", item) for item in browse_paths)
+    for key, value in (
+        ("browse_selection", browse_selection),
+        ("browse_filter", browse_filter),
+        ("browse_sort", browse_sort),
+        ("browse_type", browse_type),
+    ):
+        if value:
+            params.append((key, value))
+    if browse_focus:
+        params.append(("browse_focus", browse_focus))
+    if previewer:
+        params.append(("previewer", previewer))
+        params.extend((f"previewer_{key}", value) for key, value in (previewer_params or {}).items())
+    if detail_url:
+        parts = urlsplit(detail_url)
+        folder = quote(path.strip("/"), safe=_URL_PATH_SAFE)
+        fragment = (folder + "/" if folder else "") + "?" + urlencode(params)
+        return urlunsplit(parts._replace(fragment=fragment))
+    parts = urlsplit(build_snapshot_url(snapshot_id, path, request=request, config=config, **config_kwargs))
+    return urlunsplit(parts._replace(path=parts.path.rstrip("/") + "/", query=urlencode(params)))
 
 
 def build_snapshot_zip_url(

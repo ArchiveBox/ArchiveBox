@@ -24,7 +24,8 @@ def test_documentation_matches_installed_gallery_metadata():
             assert (plugin.path / "templates" / "snapshot_list" / name / "index.html").is_file()
             assert plugin.manifest == {}
             schema = {}
-        recipe = json.loads((plugin.path / schema["screenshot"]).read_text()) if schema.get("screenshot") else {}
+        recipe_path = plugin.path / "screenshot.json"
+        recipe = json.loads(recipe_path.read_text()) if recipe_path.is_file() else {}
         templates = plugin.path / "templates"
         expected = bool(
             recipe or (templates / "full.html").is_file() or ((templates / "card.html").is_file() and not schema.get("card_hidden")),

@@ -161,7 +161,7 @@ def test_repeat_replay_reuses_archived_payloads(snapshot, admin_user, live_serve
 
     def record_worker_response(handler, request):
         response = get_response(handler, request)
-        if request.path_info.endswith("/replay/sw-index.js"):
+        if request.path_info.endswith("/_static/sw-index.js"):
             assert isinstance(response, HttpResponse)
             worker_responses.append((request.META["QUERY_STRING"], response.status_code, len(response.content)))
         return response
@@ -194,7 +194,7 @@ def test_repeat_replay_reuses_archived_payloads(snapshot, admin_user, live_serve
                 else:
                     page.goto(url, wait_until="load")
                 page.wait_for_function("window.archiveboxReplayReady && !window.archiveboxReplayError")
-                replay = next(frame for frame in page.frames if "/replay/w/" in frame.url)
+                replay = next(frame for frame in page.frames if "/_static/w/" in frame.url)
                 assert "Outside iframe" in replay.locator("body").inner_text()
                 # Valid ZIP metadata versions the replay even when the optional
                 # hashes result is absent, failed, or malformed.
@@ -217,7 +217,7 @@ def test_repeat_replay_reuses_archived_payloads(snapshot, admin_user, live_serve
             page.frame_locator("#main-frame").locator("#replay-root").wait_for()
             viewer = next(frame for frame in page.frames if ".wacz?" in frame.url and "preview=1" in frame.url)
             viewer.wait_for_function("window.archiveboxReplayReady && !window.archiveboxReplayError")
-            replay = next(frame for frame in page.frames if "/replay/w/" in frame.url)
+            replay = next(frame for frame in page.frames if "/_static/w/" in frame.url)
             assert "Outside iframe" in replay.locator("body").inner_text()
             revision = parse_qs(urlsplit(viewer.url).query)["_abx_rev"]
             assert revision[0].endswith(f"-{get_static_cache_key()}")

@@ -377,7 +377,9 @@ jobs:
               print(f"{module.__name__}: {path}")
               expected = root / ".gallery-plugins" if module is abx_plugins else Path(sys.prefix).resolve()
               assert path.is_relative_to(expected), path
-          assert "app_module" in abx_dl.models.PluginConfig.model_fields
+          from abx_dl.catalog import PluginCatalog
+          plugins = PluginCatalog.discover(runtime="archivebox")
+          assert plugins["chrome"].hooks and (plugins["chrome"].path / "screenshot.json").is_file()
           PY
 
       - *gallery-abxpkg-library

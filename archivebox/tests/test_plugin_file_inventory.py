@@ -45,7 +45,7 @@ def test_artifact_apps_import_without_loading_host_runtimes(tmp_path):
             sys.executable,
             "-I",
             "-c",
-            "import abx_plugins.plugins.chrome_screencast.app; import abx_plugins.plugins.hashes.app; "
+            "import abx_plugins.plugins.chrome_screencast.apps; import abx_plugins.plugins.hashes.app; "
             "import sys; assert not any(name == 'archivebox' or name.startswith('archivebox.') "
             "or name == 'abx_dl' or name.startswith('abx_dl.') for name in sys.modules)",
         ],

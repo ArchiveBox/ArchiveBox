@@ -72,7 +72,7 @@ def thread_activity() -> tuple[dict[str, int], dict[str, int]]:
                     "iter_url_prefix_search_ids",
                 }:
                     family = "search"
-                elif module == "abx_plugins.plugins.opencode.archivebox.views" and name in {
+                elif module == "abx_plugins.plugins.opencode.views" and name in {
                     "_dispatch",
                     "agent_view",
                     "opencode_proxy_view",

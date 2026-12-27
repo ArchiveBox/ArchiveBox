@@ -320,7 +320,7 @@ function setupActionSummary() {
             const url = new URL(location.href)
             // Keep presentation choices; remove search, scopes and pagination.
             url.hash = ''
-            const keep = new Set(['o', 'ot', 'view', 'sidebar', 'sidebar_sort', 'search_mode'])
+            const keep = new Set(['o', 'ot', 'viewer', 'sidebar', 'sidebar_sort', 'search_mode'])
             // oxlint-disable-next-line no-useless-spread -- Deleting keys during live iteration would skip following parameters.
             for (const key of [...url.searchParams.keys()]) if (!keep.has(key)) url.searchParams.delete(key)
             location.assign(url.href)

@@ -592,7 +592,7 @@ assert list(matches.filter(RuleQuery().compile({"query": "~plugins:static"}))) =
 client = Client(HTTP_HOST="admin.archivebox.localhost:8000")
 client.force_login(owner)
 url = "/admin/core/snapshot/"
-params = {"view": "musiclist", "q": "filetype:music"}
+params = {"viewer": "musiclist", "q": "filetype:music"}
 first = client.get(url, params)
 assert first.status_code == 200, first.status_code
 assert [row.pk for row in first.context_data["cl"].result_list] == [mix]

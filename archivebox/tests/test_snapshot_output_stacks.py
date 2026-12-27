@@ -1652,9 +1652,11 @@ def test_responsive_header_and_expanded_stack_scroll_with_page(
             if folder in get_snapshot_role_names("files"):
                 assert selected_url.path.endswith(f"/{folder}/")
                 assert selection["files"] == ["1"]
-                assert selection["file"] == [filename]
-                assert selection["layout"] == ["preview"]
-                assert selection["view"] == ["preview"]
+                assert selection["browse_focus"] == [filename]
+                assert selection["browse_mode"] == ["preview"]
+                from archivebox.plugins.discovery import get_file_previewers
+
+                assert selection.get("previewer", []) == list(get_file_previewers(selected_path))[:1]
             else:
                 # Plugins without a file listing keep their own standalone preview.
                 assert selected_url.path.endswith(f"/{folder}/{filename}")
@@ -2100,7 +2102,7 @@ def test_refreshed_metadata_card_replaces_warm_saved_output(snapshot, live_serve
             if uses_files:
                 listing.locator('[data-view="source"]').click()
                 expect(full.locator("pre")).to_contain_text("RefreshedCapture")
-                listing.locator('[data-view="preview"]').click()
+                listing.locator('[data-view="card"]').click()
                 expect(full.locator("body")).to_contain_text("RefreshedCapture")
 
         finally:
