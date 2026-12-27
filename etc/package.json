@@ -6,7 +6,7 @@
   "dependencies": {
     "@postlight/parser": "^2.2.3",
     "readability-extractor": "github:ArchiveBox/readability-extractor",
-    "single-file-cli": "^2.38.2",
+    "single-file-cli": "^2.41.0",
     "puppeteer": "^26.3.0",
     "@puppeteer/browsers": "^3.3.3"
   }

@@ -154,7 +154,7 @@ dev = [
 ]
 
 test = [
-    "uv>=0.13.5",
+    "uv>=0.14.0",
     ### DEBUGGING
     "django-debug-toolbar>=4.4.6",
     "requests-tracker>=0.3.3",

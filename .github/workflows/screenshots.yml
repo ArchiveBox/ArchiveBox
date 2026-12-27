@@ -149,7 +149,7 @@ jobs:
           python-version: '3.13'
       - uses: astral-sh/setup-uv@v6
         with:
-          version: '0.13.5'
+          version: '0.14.0'
           enable-cache: false
       - name: Install locked gallery dependencies
         run: uv sync --no-cache --frozen
@@ -359,7 +359,7 @@ jobs:
       - name: Setup uv
         uses: astral-sh/setup-uv@v6
         with:
-          version: "0.13.5"
+          version: "0.14.0"
           enable-cache: false
 
       - name: Install ArchiveBox and screenshot dependencies

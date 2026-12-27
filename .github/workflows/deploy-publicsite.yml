@@ -58,7 +58,7 @@ jobs:
       # BEGIN REPOSITORY-SPECIFIC BUILD
       - uses: astral-sh/setup-uv@v7
         with:
-          version: "0.13.5"
+          version: "0.14.0"
           # Match core CI: the locked native dependencies support Python 3.13.
           python-version: "3.13"
       # Recover a completed capture whose base succeeded but whose plugin

@@ -164,7 +164,7 @@ jobs:
 
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
         with:
-          version: "0.13.5"
+          version: "0.14.0"
           enable-cache: false
 
       - name: Resolve release binaries through abxpkg
@@ -357,7 +357,7 @@ jobs:
 
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
         with:
-          version: "0.13.5"
+          version: "0.14.0"
           enable-cache: false
 
       - name: Resolve release and Docker binaries through abxpkg
