@@ -84,10 +84,6 @@ PROCESS_RECORD_FIELDS = (
 
 
 class ArchiveBoxHost:
-    def __init__(self, *, detail_request=None, detail_snapshot=None):
-        self._detail_request = detail_request
-        self._detail_snapshot = detail_snapshot
-
     @property
     def machine_id(self):
         from archivebox.config.constants import CONSTANTS
@@ -781,68 +777,6 @@ class ArchiveBoxHost:
                 urls = (build_snapshot_url(str(pk), path, request=request) for pk, path in paths)
                 icons[domain] = list(dict.fromkeys([*icons.get(domain, []), *urls]))
         return icons if fallbacks else {domain: urls[0] for domain, urls in icons.items()}
-
-    def snapshot_relationships(self, request, *, snapshot_id, limit=2):
-        """Read a small, permission-scoped set of recorded crawl relationships."""
-        from archivebox.core.models import Snapshot
-        from archivebox.core.permissions import PERMISSIONS_PUBLIC, can_view_snapshot, public_snapshots_queryset, scoped_records
-
-        empty = {"root": None, "parent": None, "children": []}
-        try:
-            snapshot_id = UUID(str(snapshot_id))
-        except ValueError:
-            return empty
-
-        # The detail view has already loaded this snapshot. Do not reuse it for
-        # any other request or ID, and still apply the same permission checks.
-        snapshot = self._detail_snapshot if request is self._detail_request else None
-        fields = ("id", "url", "title", "permissions", "parent_snapshot_id")
-        if snapshot is None or snapshot.pk != snapshot_id or snapshot.get_deferred_fields().intersection(fields):
-            snapshot = Snapshot.objects.only(*fields).filter(pk=snapshot_id).first()
-        if snapshot is None or not can_view_snapshot(request, snapshot):
-            return empty
-
-        related = Snapshot.objects.all()
-        # A public detail page must not serialize private relationships, even
-        # when requested by an admin. Public-origin presentation cookies are
-        # never identity or permission to disclose a neighboring capture.
-        if snapshot.permissions == PERMISSIONS_PUBLIC or not self.can_view_snapshots(request):
-            related = public_snapshots_queryset(related)
-        else:
-            related = scoped_records(request.user, related)
-        records = related.values("id", "url", "title")
-        parent = records.filter(pk=snapshot.parent_snapshot_id).first() if snapshot.parent_snapshot_id else None
-        # The parent FK index can stop at the requested few children without sorting a high-fanout crawl.
-        children = records.filter(parent_snapshot_id=snapshot.pk).order_by()[: min(max(limit, 0), 16)]
-
-        def record(row):
-            return {**row, "id": str(row["id"])} if row else None
-
-        return {
-            "root": {"id": str(snapshot.pk), "url": snapshot.url, "title": snapshot.title},
-            "parent": record(parent),
-            "children": [record(row) for row in children],
-        }
-
-    def snapshot_outlinks(self, request, *, snapshot_id):
-        """Sample saved links only for the detail card's authorized snapshot."""
-        from archivebox.core.permissions import can_view_snapshot
-        from archivebox.search.outlinks import read_links
-        from archivebox.storage.backends import archive_storage
-
-        snapshot = self._detail_snapshot if request is self._detail_request else None
-        if snapshot is None or str(snapshot.pk) != str(snapshot_id) or not can_view_snapshot(request, snapshot):
-            return []
-        storage = archive_storage()
-        directories = [path.relative_to(storage.location) for path in snapshot.storage_path_candidates()]
-        # A card only needs a sample. Use the search reader's bounds and
-        # never download a whole URL list to render a thumbnail on a peer.
-        budget = 64 * 1024
-        sample = read_links(storage.location, directories, byte_limit=budget, file_limit=3)
-        if sample["links"] or storage.remote is None:
-            return sample["links"]
-        remote = self._remote_outlinks([snapshot], budget=budget, file_limit=3)
-        return sorted({url for url, _ in remote.get(snapshot.pk, [])})
 
     @staticmethod
     def _remote_outlinks(snapshots, *, budget, file_limit, local=None):

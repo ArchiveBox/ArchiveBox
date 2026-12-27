@@ -279,11 +279,9 @@ def folder_display_name(name: str) -> tuple[str, str]:
 
 
 @register.filter
-def plugin_has_full_preview(result, path: str) -> bool:
+def plugin_has_full_preview(name: str, path: str) -> bool:
     """Match the installed full card for this exact card output."""
-    if not result or result.status != "succeeded":
-        return False
-    plugin = get_plugin_name(result.plugin)
+    plugin = get_plugin_name(name)
     if not get_plugin_template(plugin, "full", fallback=False):
         return False
     if plugin_has_custom_full_response(plugin):
@@ -1473,8 +1471,17 @@ def snapshot_index_row(context, link, files=None) -> str:
 
 
 @register.simple_tag(takes_context=True)
-def snapshot_preview_url(context, snapshot, path: str = "", result=None, *, snapshot_files: bool = True) -> str:
+def snapshot_preview_url(context, snapshot, path: str = "", result=None, name=None, *, snapshot_files: bool = True) -> str:
     snapshot_id = _snapshot_id(snapshot)
+    # Shared files keep separate preview addresses, including after reload.
+    if name and result and get_plugin_name(name) != get_plugin_name(result.plugin):
+        query = "card=" + name
+        if get_plugin_template(name, "full", fallback=False):
+            query += "&preview=1"
+        if context.get("STATIC_EXPORT"):
+            target = context["STATIC_PREVIEW_PATHS"].get((name, path), path)
+            return _snapshot_url_for_context(context, snapshot, target + "?" + query)
+        return _version_card_url(context, result, _snapshot_url_for_context(context, snapshot, path + "?" + query))
     if context.get("STATIC_EXPORT") and (preview := context.get("STATIC_PREVIEW_PATHS", {}).get(path)):
         return _snapshot_url_for_context(context, snapshot, preview)
     plugin = getattr(result, "plugin", "") if result else ""
@@ -1582,7 +1589,7 @@ def card_document(fragment, context):
 
 
 @register.simple_tag(takes_context=True)
-def plugin_card(context, result) -> str:
+def plugin_card(context, result, name=None) -> str:
     """
     Render the card template for an archive result.
 
@@ -1599,9 +1606,10 @@ def plugin_card(context, result) -> str:
     if result is None or not isinstance(result, ArchiveResult):
         return ""
 
-    plugin = get_plugin_name(result.plugin)
+    plugin = get_plugin_name(name or result.plugin)
     card_url = ""
-    if path := context.get("STATIC_CARD_PATHS", {}).get(result.pk):
+    key = result.pk if plugin == get_plugin_name(result.plugin) else (result.pk, plugin)
+    if path := context.get("STATIC_CARD_PATHS", {}).get(key):
         card_url = _snapshot_url_for_context(context, result.snapshot, path)
     elif not context.get("STATIC_EXPORT"):
         # The cover and expanded stack both embed this one card document. Run
@@ -1615,8 +1623,13 @@ def plugin_card(context, result) -> str:
             request=context.get("request"),
             config=context.get("CONFIG"),
         )
+        params = {}
+        if plugin != get_plugin_name(result.plugin):
+            params["card"] = plugin
         if context.get("card_is_thumbnail"):
-            card_url += "?_abx_thumbnail=1"
+            params["_abx_thumbnail"] = "1"
+        if params:
+            card_url += "?" + urlencode(params)
     if card_url:
         sandbox = "allow-scripts" if context.get("opaque_plugin_card") else "allow-scripts allow-same-origin"
         card_html = (
@@ -2126,6 +2139,23 @@ def write_static_plugin_previews(context, *, player_files: dict[str, str] | None
 
     for output in context["archiveresults"]:
         path = str(output.get("path") or "")
+        result = output.get("result")
+        name = get_plugin_name(output["name"])
+        if result and name != get_plugin_name(result.plugin):
+            # Two plugins can share the input file, never the generated page.
+            document = render_plugin_full_document(
+                snapshot,
+                path,
+                result,
+                plugin=name,
+                output_url="../" + quote(path, safe=_STATIC_URL_SAFE),
+                snapshot_details_url="../index.html",
+                context={**context, "STATIC_EXPORT_DIR": generated},
+            )
+            if document:
+                previews[name, path] = save(f"{name}/{path}", portable_document(document, name, path), "card")
+                output["static_full_preview"] = True
+            continue
         if path in full_paths:
             output["static_full_preview"] = True
             continue
@@ -2181,19 +2211,23 @@ def write_static_plugin_previews(context, *, player_files: dict[str, str] | None
     cards = context["STATIC_CARD_PATHS"] = {}
     for output in context["archiveresults"]:
         result = output.get("result")
-        if not result or result.pk in cards or not get_plugin_template(get_plugin_name(result.plugin), "card", fallback=False):
+        plugin = get_plugin_name(output["name"])
+        if not result or not get_plugin_template(plugin, "card", fallback=False):
+            continue
+        key = result.pk if plugin == get_plugin_name(result.plugin) else (result.pk, plugin)
+        if key in cards:
             continue
         # Discovery can choose a different existing output from the result's
         # original embed path, especially for partial or older collections.
         card_context = {**context, "STATIC_EXPORT_DIR": generated, "output_path_raw": output["path"]}
-        fragment = render_plugin_card_document(template.Context(card_context), result)
+        fragment = render_plugin_card_document(template.Context(card_context), result, plugin=plugin)
         document = card_document(fragment, card_context)
-        cards[result.pk] = save(str(result.pk), portable_document(document, get_plugin_name(result.plugin), output["path"]), "card")
+        cards[key] = save(str(key), portable_document(document, plugin, output["path"]), "card")
 
 
-def render_plugin_card_document(context, result) -> str:
+def render_plugin_card_document(context, result, *, plugin=None) -> str:
     """Render one plugin card template for the trusted snapshot-origin frame."""
-    plugin = get_plugin_name(result.plugin)
+    plugin = plugin or get_plugin_name(result.plugin)
     has_card_template = bool(get_plugin_template(plugin, "card", fallback=False))
     template_str = _viewer_template(get_plugin_template(plugin, "card"), context)
 

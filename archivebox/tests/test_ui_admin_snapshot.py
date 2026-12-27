@@ -1412,7 +1412,6 @@ class TestSnapshotProgressStats:
 
         output_dir = Path(snapshot.output_dir)
         request = RequestFactory().get(f"/{snapshot.url_path}/index.html", HTTP_HOST=ADMIN_TEST_HOST)
-        # The local capture is private. Its live Graph requires an authorized viewer.
         request.user = admin_user
         live_html = SnapshotView.render_live_index(request, snapshot).content.decode()
 
@@ -1421,15 +1420,13 @@ class TestSnapshotProgressStats:
         static_html = (output_dir / "index.html").read_text(encoding="utf-8")
         static_json = json.loads((output_dir / "index.json").read_text(encoding="utf-8"))
 
-        # A static export has the same saved cards, but cannot link to the
-        # server-side Graph view because it is not an exported artifact.
         # The inline CSS also contains selectors for individual plugins.
         from lxml import html
 
         static_cards = html.fromstring(static_html).xpath("//div/@data-plugin-name")
         live_cards = html.fromstring(live_html).xpath("//div/@data-plugin-name")
         assert static_cards == [wget_result.plugin]
-        assert live_cards == [*static_cards, "networkgraph"]
+        assert live_cards == static_cards
         assert f'data-plugin-name="{wget_result.plugin}"' in static_html
         assert f'href="./{output_path}"' in static_html
         assert f'data-output-path="{output_path}"' in static_html

@@ -2,15 +2,15 @@
                     {% for result in archiveresults %}
                         {% with display_path=result.path display_url='' preview_url='' %}
                         {% if display_path %}{% snapshot_url snapshot display_path as display_url %}{% endif %}
-                        {% if display_path %}{% if result.direct_preview_path %}{% snapshot_url snapshot result.direct_preview_path as preview_url %}{% else %}{% snapshot_preview_url snapshot display_path result.result as preview_url %}{% endif %}{% endif %}
-                        <div class="thumb-card{% if result.path == best_result.path %} selected-card{% endif %}" data-plugin-name="{{result.name|plugin_name}}" data-output-group="{{result.output_group}}" data-output-size="{{result.size|default:0}}"{% if not STATIC_EXPORT and result.result %} data-output-revision="{{result.result.modified_at|date:'U.u'}}"{% endif %}{% if preview_url %} data-preview-url="{{preview_url}}"{% endif %}{% if display_path %} data-output-path="{{display_path}}"{% endif %}{% if result.static_full_preview or not STATIC_EXPORT and not result.direct_preview_path and result.result|plugin_has_full_preview:display_path %} data-full-preview="1"{% endif %}>
+                        {% if display_path %}{% snapshot_preview_url snapshot display_path result.result result.name as preview_url %}{% endif %}
+                        <div class="thumb-card{% if result.name == best_result.name %} selected-card{% endif %}" data-plugin-name="{{result.name|plugin_name}}" data-output-group="{{result.output_group}}" data-output-size="{{result.size|default:0}}"{% if not STATIC_EXPORT and result.result %} data-output-revision="{{result.result.modified_at|date:'U.u'}}"{% endif %}{% if preview_url %} data-preview-url="{{preview_url}}"{% endif %}{% if display_path %} data-output-path="{{display_path}}"{% endif %}{% if result.static_full_preview or not STATIC_EXPORT and result.name|plugin_has_full_preview:display_path %} data-full-preview="1"{% endif %}>
                                 <div class="thumb-body">
                                     <div class="thumb-actions">
                                         {% if not STATIC_EXPORT %}<a href="{% snapshot_files_url snapshot result.folder_path %}" data-no-preview="1" aria-label="Open {{result.name|plugin_name}} output folder" title="Open output folder" target="_blank" rel="noopener">📁</a>{% endif %}
                                         {% if display_path %}
                                             <a href="{{display_url}}" data-no-preview="1" aria-label="Download {{result.name|plugin_name}} output file" title="Download output file" download>⬇️</a>
                                         {% endif %}
-                                        {% if admin_login_hint and result.result %}
+                                        {% if admin_login_hint and result.result_ids %}
                                             <button type="button" data-no-preview="1" data-archive-result-ids="{{result.result_ids}}" data-delete-url="{% admin_base_url %}/admin/core/archiveresult/" data-delete-handoff="1" data-delete-snapshot-id="{{snapshot.id}}" aria-label="Delete {{result.name|plugin_name}} output" title="Delete this output">×</button>
                                         {% endif %}
                                     </div>
@@ -32,7 +32,7 @@
                                         <a class="thumbnail-click-overlay" href="{{preview_url}}"{% if not STATIC_EXPORT %}{% if "preview=" in preview_url or "files=" in preview_url %} rel="nofollow"{% endif %}{% endif %} target="preview" title="./{{display_path}} (downloaded {{result.ts}})" aria-label="Preview {{result.name|plugin_name}}"></a>
                                         {% endif %}
                                         {% if not result.name|plugin_card_is_interactive %}<div inert aria-hidden="true" style="display:contents">{% endif %}
-                                        {% plugin_card result.result %}
+                                        {% plugin_card result.result result.name %}
                                         {% if not result.name|plugin_card_is_interactive %}</div>{% endif %}
                                     </div>
                                 {% elif result.is_metadata and display_path %}
@@ -57,21 +57,6 @@
                                 {% endif %}
                         </div>
                         {% endwith %}
-                    {% endfor %}
-                    {% for card in derived_snapshot_cards %}
-                    <div class="thumb-card" data-plugin-name="{{card.name|plugin_name}}" data-output-group="{{card.output_group}}" data-output-size="0">
-                        <div class="thumb-body">
-                            <a href="{{card.url}}" target="_blank" rel="noopener">
-                                <h4><span class="card-title-icon" aria-hidden="true">{% plugin_icon card.name %}</span> {{card.title}}</h4>
-                            </a>
-                        </div>
-                        {% if card.thumbnail %}
-                        <div class="card-img-top thumbnail-wrapper">
-                            <a class="thumbnail-click-overlay" href="{{card.url}}" target="_blank" rel="noopener" tabindex="-1" aria-hidden="true"></a>
-                            {{card.thumbnail}}
-                        </div>
-                        {% endif %}
-                    </div>
                     {% endfor %}
                     {% if loose_items or not STATIC_EXPORT %}
                     <div class="thumb-card" data-other-files data-preview-url="{% snapshot_files_url snapshot %}" data-output-size="0"{% if not STATIC_EXPORT %} data-discover-files{% endif %}>

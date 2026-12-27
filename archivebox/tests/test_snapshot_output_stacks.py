@@ -599,8 +599,9 @@ def test_responses_html_card_requires_saved_html_and_keeps_gallery(snapshot):
     assert cards["responses"]["output_group"] == "embedded_media"
     assert cards["responses_html"]["output_group"] == "html"
     assert cards["responses_html"]["path"] == "responses/content.html"
-    assert cards["responses_html"]["direct_preview_path"] == "responses/content.html?card=responses_html"
-    assert cards["responses_html"]["result"] is None
+    assert cards["responses_html"]["result"] == result
+    assert cards["responses_html"]["result_ids"] == ""
+    assert len(outputs) == len(cards) == 2
     assert sum(output["size"] for output in outputs) == result.output_size
     request = RequestFactory().get(f"/{snapshot.url_path}/index.html", HTTP_HOST=ADMIN_TEST_HOST)
     request.user = AnonymousUser()
@@ -612,9 +613,9 @@ def test_responses_html_card_requires_saved_html_and_keeps_gallery(snapshot):
     assert "responses/content.html?preview=1" in html
     card = fromstring(html).xpath('//*[@data-plugin-name="responses_html"]')[0]
     (frame,) = card.xpath(".//iframe")
-    assert frame.get("src").endswith("/responses/content.html?preview=thumbnail")
-    assert frame.get("sandbox") == "allow-same-origin"
-    assert card.get("data-preview-url").endswith("/responses/content.html?card=responses_html")
+    assert f"/_card/{result.pk}?card=responses_html&" in frame.get("src")
+    assert frame.get("sandbox") == "allow-scripts allow-same-origin"
+    assert "/responses/content.html?card=responses_html&" in card.get("data-preview-url")
     (Path(snapshot.output_dir) / "responses" / "data.json").write_text("{}")
     result.output_str = "data.json"
     result.output_files = {"data.json": {"size": 2, "mimetype": "application/json"}}
@@ -646,8 +647,8 @@ def test_responses_html_thumbnail_is_passive_until_selected(snapshot, live_serve
         shell = f"http://web.archivebox.localhost:{port}{snapshot.get_absolute_url()}/index.html#responses/content.html"
         page.goto(shell)
         main = page.frame_locator("#main-frame")
-        card = page.locator('.output-stack-html iframe[title="responses_html preview"]')
-        expect(card.content_frame.locator("h1")).to_have_text("Reading a tide table")
+        card = page.locator('.output-stack-html iframe[title="responses_html card"]')
+        expect(card.content_frame.frame_locator("iframe").locator("h1")).to_have_text("Reading a tide table")
         expect(main.locator("pre.archivebox-text-preview")).to_have_text(captured_page().read_text())
         assert "tide-table-loaded" not in messages
         page.get_by_role("link", name="Preview responses_html", exact=True).click(timeout=5000)
@@ -2173,8 +2174,7 @@ def test_metadata_priority_matches_rendered_snapshot_and_file_piles(snapshot, ad
     response = visitor.get(snapshot.get_absolute_url(), HTTP_HOST=WEB_TEST_HOST)
     assert response.status_code == 200
     detail = fromstring(response.content)
-    # Graph is a derived detail card, not a saved output in either file pile.
-    detail_order = [plugin for plugin in preferred if plugin != "favicon"] + ["networkgraph"]
+    detail_order = [plugin for plugin in preferred if plugin != "favicon"]
     assert detail.xpath('//*[@data-output-group="metadata"]/@data-plugin-name') == detail_order
     assert detail.xpath('//*[@data-output-group="html"]/@data-plugin-name') == ["singlefile"]
     assert detail.xpath('//*[@data-output-group="images"]/@data-plugin-name') == ["screenshot"]
@@ -2330,3 +2330,31 @@ def test_mobile_snapshot_long_title_uses_space_before_tags(snapshot, live_server
         assert first_tag_box is not None and title_box is not None
         assert first_tag_box["x"] - (title_box["x"] + title_box["width"]) <= gap + 1
         browser.close()
+
+
+@pytest.mark.parametrize(("plugin", "group"), [("screenshot", "images"), ("responses", "embedded_media")])
+@pytest.mark.parametrize("declared", [True, False])
+def test_discovery_keeps_one_card_per_plugin_in_its_stack(snapshot, client, plugin, group, declared):
+    from archivebox.tests.conftest import WEB_TEST_HOST
+    from lxml.html import fromstring
+
+    snapshot.config = {**snapshot.config, "PERMISSIONS": "public"}
+    snapshot.save(update_fields=["config"])
+    directory = snapshot.output_dir / plugin
+    directory.mkdir(parents=True, exist_ok=True)
+    # A later scan may find a different tile or response for the same result.
+    shutil.copyfile(IMAGE_FIXTURE, directory / "screenshot-1.png")
+    ArchiveResult.objects.create(
+        snapshot=snapshot,
+        plugin=plugin,
+        hook_name=f"on_Snapshot__50_{plugin}.js",
+        status=ArchiveResult.StatusChoices.SUCCEEDED,
+        output_str="screenshot.png" if declared else "",
+        output_files={"screenshot.png": {"size": IMAGE_FIXTURE.stat().st_size, "mimetype": "image/png"}} if declared else {},
+    )
+    cards = []
+    for params in ({}, {"discover_outputs": "1"}):
+        response = client.get(snapshot.get_absolute_url(), params, HTTP_HOST=WEB_TEST_HOST)
+        assert response.status_code == 200
+        cards.extend(fromstring(response.content).xpath(f'//*[@data-plugin-name="{plugin}"]/@data-output-group'))
+    assert cards == [group]

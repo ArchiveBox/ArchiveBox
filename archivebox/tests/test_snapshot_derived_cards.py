@@ -1,4 +1,4 @@
-"""Derived snapshot cards use the native card stack without representing saved files."""
+"""Snapshot card and collection access through saved outputs."""
 
 from urllib.parse import urlsplit
 
@@ -10,7 +10,7 @@ from lxml.html import fromstring
 
 from archivebox.core.models import Snapshot
 from archivebox.crawls.models import Crawl
-from archivebox.plugins.host import ArchiveBoxHost, host
+from archivebox.plugins.host import host
 from archivebox.tests.conftest import WEB_TEST_HOST
 
 
@@ -26,61 +26,67 @@ def _snapshot(crawl, host_name, *, parent=None, permissions="public"):
     )
 
 
-def test_plugin_owned_derived_card_is_not_a_saved_output(admin_user):
+def test_graph_card_uses_saved_result_and_normal_preview(admin_user):
+    from archivebox.core.models import ArchiveResult
+
     crawl = Crawl.objects.create(created_by=admin_user, urls="https://1.1.1.1/")
     snapshot = _snapshot(crawl, "1.1.1.1")
-    child = _snapshot(crawl, "1.0.0.1", parent=snapshot)
+    child = _snapshot(crawl, "1.0.0.1", parent=snapshot, permissions="private")
     client = Client()
     response = client.get(snapshot.get_absolute_url(), HTTP_HOST=WEB_TEST_HOST)
     assert response.status_code == 200
-    card = fromstring(response.content).xpath('//div[@data-plugin-name="networkgraph"]')
-    assert len(card) == 1
-    assert card[0].get("data-output-group") == "metadata"
-    assert not card[0].get("data-output-path")
-    assert not card[0].get("data-preview-url")
-    assert not card[0].xpath(".//*[@download] | .//button")
-    assert "".join(card[0].xpath(".//h4/text()")).strip() == "Graph"
-    assert card[0].xpath(".//a/@target") == ["_blank", "_blank"]
-    assert all(path.endswith(f"/admin/graph/?snapshot={snapshot.pk}") for path in card[0].xpath(".//a/@href"))
-    (frame,) = card[0].xpath(".//iframe")
-    assert frame.get("sandbox") == ""
+    assert not fromstring(response.content).xpath('//div[@data-plugin-name="networkgraph"]')
+    for plugin in ("parse_html_urls", "parse_dom_outlinks"):
+        output = snapshot.output_dir / plugin / "urls.jsonl"
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text('{"type":"Snapshot","url":"https://docs.archivebox.io/"}\n')
+        result = ArchiveResult.objects.create(
+            snapshot=snapshot,
+            plugin=plugin,
+            status="succeeded",
+            output_str=output.name,
+            output_files={output.name: {"size": output.stat().st_size, "mimetype": "application/x-ndjson"}},
+            output_size=output.stat().st_size,
+        )
+    response = client.get(snapshot.get_absolute_url(), HTTP_HOST=WEB_TEST_HOST)
+    assert response.status_code == 200
+    page = fromstring(response.content)
+    (card,) = page.xpath('//div[@data-plugin-name="networkgraph"]')
+    (source,) = page.xpath('//div[@data-plugin-name="parse_dom_outlinks"]')
+    assert card.get("data-output-group") == "metadata"
+    assert card.get("data-output-path") == source.get("data-output-path") == "parse_dom_outlinks/urls.jsonl"
+    assert card.get("data-output-size") == "0"
+    assert "".join(card.xpath(".//h4/text()")).strip() == "Graph"
+    assert card.xpath('.//a[@target="preview"]/@href') == [card.get("data-preview-url")] * 2
+    (frame,) = card.xpath(".//iframe")
+    assert frame.get("sandbox") == source.xpath(".//iframe/@sandbox")[0] == "allow-scripts allow-same-origin"
     url = urlsplit(frame.get("src"))
-    assert url.path.endswith("/_card/networkgraph")
-    thumbnail = client.get(url.path, HTTP_HOST=url.netloc or WEB_TEST_HOST)
+    assert url.path == urlsplit(source.xpath(".//iframe/@src")[0]).path
+    assert url.path.endswith(f"/_card/{result.pk}")
+    origin = url.netloc or WEB_TEST_HOST
+    thumbnail = client.get(url.path + "?" + url.query, HTTP_HOST=origin)
     assert thumbnail.status_code == 200
-    assert child.url.encode() in thumbnail.content
-    assert not snapshot.archiveresult_set.exists()
-    assert snapshot.get_html_details_context()["derived_snapshot_cards"] == ()
+    assert b"networkGraph(" in thumbnail.content
+    assert not fromstring(thumbnail.content).xpath("//iframe")
+    assert client.get(url.path + "?card=responses_html", HTTP_HOST=origin).status_code == 404
+    assert client.get("/_card/networkgraph", HTTP_HOST=origin).status_code == 404
+    preview = urlsplit(card.get("data-preview-url"))
+    document = client.get(preview.path + "?" + preview.query, HTTP_HOST=origin)
+    assert document.status_code == 200
+    assert b"networkGraph(" in document.content
+    assert child.url.encode() not in document.content
+    assert b"Discovered URLs" in client.get(preview.path + "?preview=1", HTTP_HOST=origin).content
 
 
-def test_snapshot_relationships_are_bounded_and_do_not_trust_presentation_cookie(rf, admin_user, django_assert_num_queries):
+def test_collection_does_not_trust_presentation_cookie(rf, admin_user):
     crawl = Crawl.objects.create(created_by=admin_user, urls="https://archivebox.io/")
-    parent = _snapshot(crawl, "private-parent.example", permissions="private")
-    snapshot = _snapshot(crawl, "archivebox.io", parent=parent)
-    _snapshot(crawl, "private-child.example", parent=snapshot, permissions="private")
-    child = _snapshot(crawl, "docs.archivebox.io", parent=snapshot)
-    _snapshot(crawl, "github.com", parent=snapshot, permissions="unlisted")
-
+    snapshot = _snapshot(crawl, "archivebox.io")
     request = rf.get("/", HTTP_COOKIE="archivebox_admin_logged_in=1")
     request.user = AnonymousUser()
-    with django_assert_num_queries(3) as captured:
-        visible = host.snapshot_relationships(request, snapshot_id=snapshot.pk, limit=1)
-    assert visible["parent"] is None
-    assert [row["id"] for row in visible["children"]] == [str(child.pk)]
-    assert "LIMIT 1" in captured.captured_queries[-1]["sql"]
-
-    detail_host = ArchiveBoxHost(detail_request=request, detail_snapshot=snapshot)
-    with django_assert_num_queries(2):
-        assert detail_host.snapshot_relationships(request, snapshot_id=snapshot.pk, limit=1) == visible
-    with django_assert_num_queries(1):
-        assert detail_host.snapshot_relationships(request, snapshot_id=parent.pk)["root"] is None
     with pytest.raises(PermissionDenied):
         host.collection_records(request, root=str(snapshot.pk))
     with pytest.raises(PermissionDenied):
         host.outlink_records(request, ids=[str(snapshot.pk)])
-    request.user = admin_user
-    assert host.snapshot_relationships(request, snapshot_id=snapshot.pk)["parent"] is None
-    assert host.snapshot_relationships(request, snapshot_id=parent.pk)["root"]["id"] == str(parent.pk)
 
 
 def test_collection_resolves_exact_capture_urls_and_discovered_parents(rf, admin_user):
@@ -121,14 +127,12 @@ def test_detail_outlinks_use_published_files_only_for_the_authorized_snapshot(
     private = _snapshot(crawl, "archive.org", permissions="private")
     request = rf.get("/")
     request.user = AnonymousUser()
-    detail = ArchiveBoxHost(detail_request=request, detail_snapshot=snapshot)
     directory = snapshot.output_dir / "parse_dom_outlinks"
     directory.mkdir(parents=True, exist_ok=True)
     output = directory / "urls.jsonl"
     output.write_text('{"type":"Snapshot","url":"https://docs.archivebox.io/"}\n')
-    assert detail.snapshot_outlinks(request, snapshot_id=snapshot.pk) == ["https://docs.archivebox.io/"]
-    assert detail.snapshot_outlinks(request, snapshot_id=private.pk) == []
-    assert ArchiveBoxHost(detail_request=request, detail_snapshot=private).snapshot_outlinks(request, snapshot_id=private.pk) == []
+    with pytest.raises(PermissionDenied):
+        host.outlink_records(request, ids=[str(snapshot.pk), str(private.pk)])
 
     bucket = tmp_path / "bucket"
     settings.STORAGES = {
@@ -139,7 +143,8 @@ def test_detail_outlinks_use_published_files_only_for_the_authorized_snapshot(
     File.objects.bulk_create([File(snapshot=snapshot, path=name.as_posix(), size=output.stat().st_size)])
     (bucket / name).parent.mkdir(parents=True)
     output.rename(bucket / name)
-    assert detail.snapshot_outlinks(request, snapshot_id=snapshot.pk) == ["https://docs.archivebox.io/"]
+    with pytest.raises(PermissionDenied):
+        host.outlink_records(request, ids=[str(snapshot.pk)])
 
     request.user = admin_user
     # A partially restored capture can have URL lists in both places.

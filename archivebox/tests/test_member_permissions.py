@@ -741,3 +741,51 @@ def test_folder_grants_stay_in_the_snapshot_query(member, admin_user):
     root.shared_with.remove(member)
     assert not visible.exists()
     assert not can_read_private_snapshot(member, article)
+
+
+def test_shared_snapshot_graph_uses_only_its_replay_grant(member, library, admin_user):
+    from urllib.parse import urlsplit
+
+    from archivebox.core.routes_util import build_snapshot_url
+
+    snapshot = capture(admin_user, "https://www.python.org/")
+    child = capture(admin_user, "https://pypi.org/")
+    child.parent_snapshot = snapshot
+    child.save(update_fields=["parent_snapshot"])
+    snapshot.shared_with.add(member)
+    grant(member, "core.view_snapshot")
+    directory = snapshot.output_dir / "parse_dom_outlinks"
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "urls.jsonl").write_text('{"type":"Snapshot","url":"https://docs.python.org/3/"}\n')
+
+    from archivebox.core.models import ArchiveResult
+
+    size = (directory / "urls.jsonl").stat().st_size
+    result = ArchiveResult.objects.create(
+        snapshot=snapshot,
+        plugin="parse_dom_outlinks",
+        status="succeeded",
+        output_str="urls.jsonl",
+        output_files={"urls.jsonl": {"size": size, "mimetype": "application/x-ndjson"}},
+        output_size=size,
+    )
+    # As in a browser, the snapshot origin never receives the admin login.
+    route = urlsplit(build_snapshot_url(str(snapshot.pk), f"_card/{result.pk}"))
+    card = route.path + "?card=networkgraph"
+    preview = "/parse_dom_outlinks/urls.jsonl?card=networkgraph&preview=1"
+    replay = Client(HTTP_HOST=route.netloc)
+    for path in (route.path, card, preview):
+        assert replay.get(path).status_code == 302
+    auth = library.get("/admin/core/snapshot/replay-auth/", {"snapshot": snapshot.pk, "next": route.path})
+    assert auth.status_code == 302
+    target = urlsplit(auth["Location"])
+    assert replay.get(f"{target.path}?{target.query}", HTTP_HOST=target.netloc).status_code == 302
+    for path in (route.path, card, preview):
+        response = replay.get(path)
+        assert response.status_code == 200
+        assert b"pypi.org" not in response.content
+    assert b"networkGraph(" in response.content
+    assert b"docs.python.org" in b"".join(replay.get("/parse_dom_outlinks/urls.jsonl").streaming_content)
+    snapshot.shared_with.remove(member)
+    for path in (route.path, card, preview):
+        assert replay.get(path).status_code == 302

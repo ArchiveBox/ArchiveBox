@@ -62,6 +62,10 @@ def _validate_presentation_metadata(name: str, manifest: dict[str, Any]) -> None
     if len(set(aliases)) != len(aliases):
         raise ValueError(f"{name}: archive_result_aliases contains duplicate names")
 
+    inputs = manifest.get("inputs", [])
+    if not isinstance(inputs, list) or not all(isinstance(pattern, str) and pattern for pattern in inputs):
+        raise ValueError(f"{name}: inputs must contain file patterns")
+
     thumbnails = manifest.get("snapshot_thumbnail_cards", [])
     if not isinstance(thumbnails, list):
         raise ValueError(f"{name}: snapshot_thumbnail_cards must be a list")
@@ -483,54 +487,6 @@ def get_rule_plugins():
     return {pk: name for name, app in get_plugin_apps().items() for pk in getattr(app, "RULE_IDS", ())}
 
 
-def get_snapshot_detail_cards(request, snapshot):
-    """Collect non-file snapshot cards from installed application plugins."""
-    from urllib.parse import urlsplit
-
-    from django.utils.html import format_html
-
-    from archivebox.core.routes_util import build_admin_url, build_snapshot_url
-    from archivebox.plugins.host import ArchiveBoxHost
-    from archivebox.plugins.output_groups import OUTPUT_GROUPS
-
-    host = ArchiveBoxHost(detail_request=request, detail_snapshot=snapshot)
-    groups = {group for group, _ in OUTPUT_GROUPS}
-    cards = []
-    for name, app in plugin_modules("cards").items():
-        render_card = getattr(app, "snapshot_detail_card", None)
-        if not callable(render_card) or not (card := render_card(host, request, snapshot_id=str(snapshot.pk))):
-            continue
-        if not isinstance(card, dict):
-            raise TypeError(f"{name}: snapshot_detail_card must return a mapping")
-        path = card["path"]
-        parts = urlsplit(path)
-        if parts.scheme or parts.netloc or not parts.path.startswith("/admin/") or "\\" in path:
-            raise ValueError(f"{name}: snapshot_detail_card path must be in the admin")
-        group = card.get("output_group", "other")
-        if group not in groups:
-            raise ValueError(f"{name}: snapshot_detail_card has unknown output group")
-        thumbnail = card.get("thumbnail")
-        if callable(thumbnail):
-            # Defer any saved-file reads until the card scrolls into view.
-            # Keep derived documents on the same isolated origin as result cards.
-            thumbnail = format_html(
-                '<iframe src="{}" title="{}" loading="lazy" fetchpriority="low" sandbox="" '
-                'style="width:100% !important;height:100% !important;transform:none !important;border:0"></iframe>',
-                build_snapshot_url(str(snapshot.pk), f"_card/{name}", request=request),
-                card.get("title") or name,
-            )
-        cards.append(
-            {
-                "name": name,
-                "title": card.get("title") or name,
-                "output_group": group,
-                "url": build_admin_url(path, request=request),
-                "thumbnail": thumbnail,
-            },
-        )
-    return cards
-
-
 def register_plugin_eventbus(bus, config) -> None:
     """Offer each application plugin the bus; plugins own registration policy."""
     for app in get_plugin_apps().values():
@@ -611,21 +567,20 @@ def plugin_has_custom_full_response(plugin_name: str) -> bool:
     return bool(module and getattr(module, "render_full_response", None))
 
 
-def get_extra_snapshot_output_cards(outputs: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Collect additional cards from plugin-owned presentation hooks."""
-    records = [
-        {
-            **{key: value for key, value in output.items() if key != "result"},
-            "output_files": output["result"].output_file_map() if output.get("result") else {},
-        }
-        for output in outputs
-    ]
-    cards = []
-    for module in plugin_modules("cards").values():
-        hook = getattr(module, "extra_snapshot_output_cards", None)
-        if hook is not None:
-            cards.extend(hook(records) or ())
-    return cards
+@lru_cache(maxsize=1)
+def get_card_inputs():
+    """Index installed card templates that use another plugin's saved output."""
+    return {
+        name: tuple(plugin.manifest["inputs"])
+        for name, plugin in get_plugin_catalog().items()
+        if plugin.manifest.get("inputs") and get_plugin_template(name, "card", fallback=False)
+    }
+
+
+def matching_card_inputs(name, path, config):
+    if path and getattr(config, f"{name.upper()}_ENABLED", True):
+        return next((pattern for pattern in get_card_inputs().get(name, ()) if fnmatchcase(path, pattern)), None)
+    return None
 
 
 def serve_plugin_static_asset(path: str, config, response_class, *, provider: str | None = None):

@@ -99,13 +99,11 @@ function initializeOutputStacks() {
             if (!response.ok) throw new Error(`HTTP ${response.status}`);
             const fragment = new DOMParser().parseFromString(await response.text(), 'text/html');
             if (!fragment.querySelector('[data-other-files]')) throw new Error('Invalid discovery response');
-            const knownPaths = new Set(cards.map(card => card.dataset.outputPath).filter(Boolean));
-            let knownChrome = cards.some(card => card.dataset.pluginName?.toLowerCase() === 'chrome');
+            const knownPlugins = new Set(cards.map(card => card.dataset.pluginName).filter(Boolean));
             const updatedGroups = new Set([group]);
             for (const card of fragment.querySelectorAll('.thumb-card[data-output-path]')) {
-                if (knownPaths.has(card.dataset.outputPath) || (knownChrome && card.dataset.pluginName?.toLowerCase() === 'chrome')) continue;
-                knownPaths.add(card.dataset.outputPath);
-                if (card.dataset.pluginName?.toLowerCase() === 'chrome') knownChrome = true;
+                if (knownPlugins.has(card.dataset.pluginName)) continue;
+                knownPlugins.add(card.dataset.pluginName);
                 card.classList.remove('selected-card');
                 const targetGroup = groups.find(item => item.id === card.dataset.outputGroup) || group;
                 targetGroup.cards.push(card);

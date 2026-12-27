@@ -4,7 +4,8 @@ from mimetypes import guess_file_type
 from typing import Any, NamedTuple
 
 from archivebox.plugins.discovery import (
-    get_extra_snapshot_output_cards,
+    get_card_inputs,
+    matching_card_inputs,
     get_plugin_catalog,
     get_plugin_name,
     get_screenshot_filenames,
@@ -196,10 +197,25 @@ def snapshot_thumbnail_image_paths(results, *, screenshots_only=False):
                 yield result.plugin, path
 
 
-def order_snapshot_outputs(outputs: list[dict[str, Any]], *, include_extra_cards=True) -> list[dict[str, Any]]:
+def order_snapshot_outputs(outputs: list[dict[str, Any]], *, config=None) -> list[dict[str, Any]]:
     """Annotate and order available cards; unknown plugins stay visible in Other files."""
-    if include_extra_cards and (cards := get_extra_snapshot_output_cards(outputs)):
-        outputs = [*outputs, *cards]
+    # A card can reuse a successful result without owning its bytes or
+    # delete action. Resolve one source per plugin in declared priority order.
+    by_name = {}
+    for output in outputs:
+        name = get_plugin_name(output["name"])
+        if name not in by_name or (output.get("size") or 0) > (by_name[name].get("size") or 0):
+            by_name[name] = output
+    for name, patterns in get_card_inputs().items():
+        if name in by_name:
+            continue
+        matches = {
+            pattern: output
+            for output in reversed(outputs)
+            if output.get("result") and (pattern := matching_card_inputs(name, output["path"], config))
+        }
+        if source := next((matches[pattern] for pattern in patterns if pattern in matches), None):
+            by_name[name] = {**source, "name": name, "result_ids": "", "size": 0}
 
     def sort_key(output):
         ordering = output_plugin_order(output["name"], group=output.get("output_group"), rank=output.get("output_order"))
@@ -209,4 +225,4 @@ def order_snapshot_outputs(outputs: list[dict[str, Any]], *, include_extra_cards
         output["output_group"] = ordering.group
         return ordering.sort_key(output.get("size"))
 
-    return sorted(outputs, key=sort_key)
+    return sorted(by_name.values(), key=sort_key)

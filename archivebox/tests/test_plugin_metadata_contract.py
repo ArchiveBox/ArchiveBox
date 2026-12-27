@@ -12,6 +12,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
     ("key", "value"),
     [
         ("snapshot_output_order", True),
+        ("inputs", "content.html"),
         ("snapshot_primary_preview", "true"),
         ("snapshot_thumbnail_cards", [{"archive_result_name": "title", "order": "0"}]),
         ("default_output_path", "../title.txt"),
@@ -67,19 +68,3 @@ def test_text_result_rescan_recovers_manifest_without_following_its_value():
         filesystem_index={"report.html": {"size": 14}, "title/title.txt": {"size": 11}},
     )
     assert next(output["path"] for output in outputs if output["name"] == "title") == "title/title.txt"
-
-
-def test_extra_cards_accept_plain_output_metadata():
-    from abx_plugins.plugins.responses.cards import extra_snapshot_output_cards
-
-    cards = extra_snapshot_output_cards(
-        [
-            {
-                "name": "responses",
-                "path": "responses/index.html",
-                "output_files": {"index.html": {"size": 12, "mimetype": "text/html"}},
-            },
-        ],
-    )
-    assert [card["name"] for card in cards] == ["responses_html"]
-    assert cards[0]["path"] == "responses/index.html"

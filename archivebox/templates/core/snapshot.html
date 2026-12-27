@@ -1186,7 +1186,7 @@
                     sandbox="allow-same-origin allow-top-navigation-by-user-activation allow-scripts allow-forms allow-downloads allow-popups allow-popups-to-escape-sandbox"
                     class="full-page-iframe"
                     src="about:blank"
-                    data-default-src="{% if best_result.direct_preview_path %}{% snapshot_url snapshot best_result.direct_preview_path %}{% elif best_result.path %}{% snapshot_preview_url snapshot best_result.path %}{% else %}{% snapshot_files_url snapshot %}{% endif %}"
+                    data-default-src="{% if best_result.path %}{% snapshot_preview_url snapshot best_result.path best_result.result best_result.name %}{% else %}{% snapshot_files_url snapshot %}{% endif %}"
                     {% if not STATIC_EXPORT and best_result.result %}data-output-revision="{{best_result.result.modified_at|date:'U.u'}}"{% endif %}
                     name="preview"
                     loading="eager"

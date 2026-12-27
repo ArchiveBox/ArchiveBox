@@ -504,19 +504,13 @@ class SnapshotView(View):
             # Reuse the existing output discovery and card/badge classification.
             request.archivebox_cache_policy = "private"
             initial_context = snapshot.get_html_details_context(request=request)
-            known_paths = {output["path"] for output in initial_context["archiveresults"]}
-            known_chrome = any(output["name"] == "chrome" for output in initial_context["archiveresults"])
+            # The manifest can select a different tile or response for a plugin
+            # already displayed. Keep the original card and its size exactly once.
+            known_plugins = {get_plugin_name(output["name"]) for output in initial_context["archiveresults"]}
             context = snapshot.get_html_details_context(request=request, discover_files=True)
             context["archiveresults"] = [
-                output
-                for output in context["archiveresults"]
-                if output["path"] not in known_paths and not (known_chrome and output["name"] == "chrome")
+                output for output in context["archiveresults"] if get_plugin_name(output["name"]) not in known_plugins
             ]
-            for output in context["archiveresults"]:
-                if output["name"] == "chrome":
-                    continue
-                output["output_group"] = "other"
-                output["folder_path"] = str(Path(output["path"]).parent)
             response = render(request, "core/snapshot_output_cards.html", context)
             patch_cache_control(response, private=True, no_store=True)
             return response
@@ -1056,6 +1050,16 @@ def _resolve_archiveresult_relpath(
     return rel_path, results[0], ()
 
 
+def _output_card_plugin(request, result, path):
+    """Only select an alternate template declared for this exact saved result."""
+    from archivebox.plugins.discovery import matching_card_inputs
+
+    name = request.GET["card"]
+    if result.status != ArchiveResult.StatusChoices.SUCCEEDED or not matching_card_inputs(name, path, get_request_config(request)):
+        raise Http404
+    return name
+
+
 def _plugin_full_preview_response(
     request: HttpRequest,
     snapshot: Snapshot,
@@ -1077,6 +1081,8 @@ def _plugin_full_preview_response(
         media_preview = str(info.get("mimetype")).lower().startswith(("video/", "audio/"))
     if media_preview:
         plugin = "ytdlp"
+    elif result and request.GET.get("card"):
+        plugin = _output_card_plugin(request, result, rel_path)
     previewer = None
     if not media_preview:
         files = result.output_file_map() if result else {}
@@ -1241,20 +1247,8 @@ def _plugin_card_document_response(request: HttpRequest, snapshot: Snapshot, res
     try:
         result_pk = UUID(result_id)
     except (TypeError, ValueError):
-        from archivebox.plugins.host import ArchiveBoxHost
-
-        # Derived cards have no ArchiveResult. Resolve only an installed app
-        # and let it authorize the same card for this snapshot on every load.
-        render = getattr(plugin_modules("cards").get(result_id), "snapshot_detail_card", None)
-        if not callable(render) or not getattr(request, "archivebox_config").CONTROL_PLANE_ENABLED:
-            raise Http404 from None
-        host = ArchiveBoxHost(detail_request=request, detail_snapshot=snapshot)
-        card = render(host, request, snapshot_id=str(snapshot.pk))
-        if not isinstance(card, dict) or not callable(card.get("thumbnail")):
-            raise Http404 from None
-        fragment = card["thumbnail"]()
-    else:
-        fragment = _archive_result_card(request, snapshot, result_pk)
+        raise Http404 from None
+    fragment = _archive_result_card(request, snapshot, result_pk)
     card_html = card_document(fragment, {"request": request})
     if request.GET.get("_abx_thumbnail") == "1":
         # A painted card must cover the parent thumbnail's fallback letter.
@@ -1303,6 +1297,7 @@ def _archive_result_card(request, snapshot, result_pk):
     return render_plugin_card_document(
         template.Context({"request": request, "CONFIG": get_request_config(request, resolve_plugins=False)}),
         result,
+        plugin=_output_card_plugin(request, result, result.embed_path()) if request.GET.get("card") else None,
     )
 
 
