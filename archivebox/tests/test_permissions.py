@@ -163,6 +163,23 @@ def test_existing_collection_handoff_is_bounded_to_known_top_level_paths(tmp_pat
     assert all(path == tmp_path or path.parent in (tmp_path, errors_log.parent) for path in paths)
 
 
+def test_root_handoff_includes_sqlite_locks_without_following_a_shared_log_directory(tmp_path):
+    from archivebox.config.permissions import root_data_dir_handoff_paths
+
+    collection = tmp_path / "data"
+    collection.mkdir()
+    database = collection / "index.sqlite3"
+    journal = collection / "index.sqlite3-journal"
+    lock = collection / "migrate.lock"
+    for path in (database, journal, lock, collection / "unrelated", tmp_path / "another.log"):
+        path.touch()
+    logs = collection / "logs"
+    logs.symlink_to(tmp_path, target_is_directory=True)
+
+    paths = root_data_dir_handoff_paths(collection, ["archivebox", "status"])
+    assert paths == (collection, database, journal, lock, logs)
+
+
 def test_permission_repairs_avoid_recursive_collection_and_abxpkg_chown():
     from archivebox.misc import checks
 

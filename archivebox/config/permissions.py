@@ -182,6 +182,8 @@ ROOT_HANDOFF_NAMES = (
     "index.sqlite3",
     "index.sqlite3-shm",
     "index.sqlite3-wal",
+    "index.sqlite3-journal",
+    "migrate.lock",
     "archive",
     "cache",
     "custom_plugins",
@@ -203,18 +205,18 @@ def root_data_dir_handoff_paths(data_dir: Path, argv: list[str]) -> tuple[Path, 
     if data_dir == Path("/"):
         return ()
 
-    try:
-        children = tuple(data_dir.iterdir())
-    except (FileNotFoundError, PermissionError):
-        return ()
-
     is_init = any(arg in ("init", "install", "--init", "--quick-init") for arg in argv[1:])
     collection_exists = any((data_dir / marker).exists() for marker in (".archivebox_id", "ArchiveBox.conf", "index.sqlite3"))
-    if not collection_exists and not (is_init and not children):
-        return ()
+    if not collection_exists:
+        try:
+            if not is_init or any(data_dir.iterdir()):
+                return ()
+        except (FileNotFoundError, PermissionError):
+            return ()
 
     top_level_paths = tuple(data_dir / name for name in ROOT_HANDOFF_NAMES if (data_dir / name).exists())
-    log_files = tuple((data_dir / "logs").glob("*.log"))
+    logs = data_dir / "logs"
+    log_files = () if logs.is_symlink() else tuple(logs.glob("*.log"))
     return (data_dir, *top_level_paths, *log_files)
 
 
@@ -225,7 +227,7 @@ def root_should_handoff_data_dir(
     account_uid: int | None,
     data_dir_owner_exists: bool = True,
 ) -> bool:
-    """Allow bounded handoff only for root or archivebox-owned collection roots."""
+    """Allow bounded handoff only for root or the selected runtime account."""
 
     return is_root and account_uid is not None and (not data_dir_owner_exists or data_dir_uid in (0, account_uid))
 
@@ -256,32 +258,44 @@ def grant_archivebox_group_traversal(path: Path) -> None:
             parent_mode=parent_stat.st_mode,
             account_gid=ARCHIVEBOX_ACCOUNT.pw_gid,
         ):
-            os.chown(parent, -1, ARCHIVEBOX_ACCOUNT.pw_gid, follow_symlinks=False)
+            if parent_stat.st_gid != ARCHIVEBOX_ACCOUNT.pw_gid:
+                os.chown(parent, -1, ARCHIVEBOX_ACCOUNT.pw_gid, follow_symlinks=False)
             os.chmod(parent, stat.S_IMODE(parent_stat.st_mode) | stat.S_IXGRP, follow_symlinks=False)
 
 
 def handoff_root_owned_data_dir() -> None:
-    account_uid = ARCHIVEBOX_ACCOUNT.pw_uid if ARCHIVEBOX_ACCOUNT is not None else None
+    # A sudo launch can select an existing collection owner instead of the
+    # system account. Do all repairs before dropping privileges, so Django
+    # never needs root again to chown every file in the working directory.
     if not root_should_handoff_data_dir(
-        is_root=IS_ROOT,
+        is_root=os.geteuid() == 0,
         data_dir_uid=DATA_DIR_UID,
-        account_uid=account_uid,
+        account_uid=ARCHIVEBOX_USER if ARCHIVEBOX_USER_EXISTS and ARCHIVEBOX_USER else None,
         data_dir_owner_exists=DATA_DIR_OWNER_EXISTS,
     ):
         return
 
     handoff_paths = root_data_dir_handoff_paths(DATA_DIR, sys.argv)
-    if not handoff_paths or ARCHIVEBOX_ACCOUNT is None:
+    if not handoff_paths:
         return
 
     # Never walk collection contents. This only grants execute-only traversal
     # on private parents such as /root so the handed-off data remains reachable.
-    grant_archivebox_group_traversal(DATA_DIR)
+    if ARCHIVEBOX_ACCOUNT is not None and ARCHIVEBOX_USER == ARCHIVEBOX_ACCOUNT.pw_uid:
+        grant_archivebox_group_traversal(DATA_DIR)
 
     for path in handoff_paths:
         try:
-            os.chown(path, ARCHIVEBOX_ACCOUNT.pw_uid, ARCHIVEBOX_ACCOUNT.pw_gid, follow_symlinks=False)
+            # Only transfer root's files or files from the same unmapped UID
+            # as a copied collection. Preserve shared groups and other owners.
+            owner = path.lstat()
+            if stat.S_ISLNK(owner.st_mode) or owner.st_uid == ARCHIVEBOX_USER:
+                continue
+            if owner.st_uid == 0 or (not DATA_DIR_OWNER_EXISTS and owner.st_uid == DATA_DIR_UID):
+                os.chown(path, ARCHIVEBOX_USER, ARCHIVEBOX_GROUP, follow_symlinks=False)
         except (FileNotFoundError, PermissionError):
+            # SQLite can remove a journal mid-check. Root-squashed mounts
+            # may also reject metadata changes while allowing normal writes.
             pass
 
 

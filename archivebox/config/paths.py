@@ -68,15 +68,9 @@ def _get_collection_id(DATA_DIR=DATA_DIR, force_create=False) -> str:
         collection_marker = os.path.isfile(DATABASE_FILE) or os.path.isfile(DATA_DIR / "ArchiveBox.conf")
         collection_is_active = collection_marker and os.path.isdir(ARCHIVE_DIR) and os.access(DATA_DIR, os.W_OK)
         if collection_is_active or force_create:
+            # drop_privileges() already selected the collection owner. Newly
+            # created IDs inherit that identity without re-elevating to root.
             collection_id_file.write_text(collection_id)
-
-            # if we're running as root right now, make sure the collection_id file is owned by the archivebox user
-            if IS_ROOT:
-                with SudoPermission(uid=0):
-                    if ARCHIVEBOX_USER == 0:
-                        collection_id_file.chmod(0o777)
-                    else:
-                        os.chown(collection_id_file, ARCHIVEBOX_USER, -1)
     except (OSError, FileNotFoundError, PermissionError):
         pass
     return collection_id
@@ -193,25 +187,16 @@ def get_machine_type() -> str:
     return LIB_DIR_SCOPE
 
 
-def dir_is_writable(dir_path: Path, uid: int | None = None, gid: int | None = None, fallback=True, chown=True) -> bool:
-    """Check if a given directory is writable by a specific user and group (fallback=try as current user is unable to check with provided uid)"""
-    current_uid, current_gid = os.geteuid(), os.getegid()
-    uid, gid = uid or current_uid, gid or current_gid
-
+def dir_is_writable(dir_path: Path) -> bool:
+    """Probe access as the running service, leaving ownership to startup."""
     try:
-        with SudoPermission(uid=uid, fallback=fallback):
-            # Collections and CLI processes may share this directory. Each
-            # probe must own its file so another check cannot unlink it.
-            with tempfile.NamedTemporaryFile(mode="w", prefix=".permissions_test-", dir=dir_path) as test_file:
-                test_file.write(f"Checking if uid={uid} gid={gid} can write to dir")
-            return True
-    except (OSError, PermissionError):
-        if chown and IS_ROOT:
-            # try fixing it using sudo permissions
-            with SudoPermission(uid=uid, fallback=fallback):
-                os.chown(dir_path, uid, gid)
-            return dir_is_writable(dir_path, uid=uid, gid=gid, fallback=fallback, chown=False)
-    return False
+        # Collections and CLI processes may share this directory. Each
+        # probe must own its file so another check cannot unlink it.
+        with tempfile.NamedTemporaryFile(prefix=".permissions_test-", dir=dir_path) as test_file:
+            test_file.write(b"1")
+        return True
+    except OSError:
+        return False
 
 
 def assert_dir_can_contain_unix_sockets(dir_path: Path) -> bool:
@@ -240,18 +225,18 @@ def create_and_chown_dir(dir_path: Path) -> None:
         return
 
     try:
-        stat = dir_path.stat()
+        if dir_path.lstat().st_uid != 0 or os.access(dir_path, os.W_OK | os.X_OK, effective_ids=True):
+            return
     except OSError:
         return
 
-    if stat.st_uid == ARCHIVEBOX_USER and stat.st_gid == ARCHIVEBOX_GROUP:
-        return
-
     with SudoPermission(uid=0, fallback=True):
-        try:
-            os.chown(dir_path, ARCHIVEBOX_USER, ARCHIVEBOX_GROUP)
-        except (OSError, PermissionError):
-            pass
+        if os.geteuid() == 0:
+            try:
+                os.chown(dir_path, ARCHIVEBOX_USER, ARCHIVEBOX_GROUP, follow_symlinks=False)
+            except OSError:
+                # The caller checks actual access and can try another runtime path.
+                pass
 
 
 def tmp_dir_socket_path_is_short_enough(dir_path: Path) -> bool:

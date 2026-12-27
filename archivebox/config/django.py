@@ -52,24 +52,6 @@ def setup_django(check_db=False) -> None:
     # Keeping them out of archivebox.__init__ avoids paying Django/Daphne setup
     # cost for cheap CLI startup paths like `archivebox <cmd> --help`.
     import archivebox.misc.monkey_patches  # noqa: F401
-    from archivebox.config.permissions import ARCHIVEBOX_GROUP, ARCHIVEBOX_USER, IS_ROOT, SudoPermission
-
-    # if running as root, chown the data dir to the archivebox user to make sure it's accessible to the archivebox user
-    if IS_ROOT and ARCHIVEBOX_USER != 0:
-        with SudoPermission(uid=0):
-            # running as root is a special case where it's ok to be a bit slower
-            # make sure data dir is always owned by the correct user
-            os.chown(CONSTANTS.DATA_DIR, ARCHIVEBOX_USER, ARCHIVEBOX_GROUP, follow_symlinks=False)
-            if CONSTANTS.DATA_DIR.exists():
-                for child in CONSTANTS.DATA_DIR.iterdir():
-                    try:
-                        os.chown(child, ARCHIVEBOX_USER, ARCHIVEBOX_GROUP, follow_symlinks=False)
-                    except FileNotFoundError:
-                        # A concurrent SQLite transaction can remove its journal
-                        # between directory enumeration and chown. There is no
-                        # ownership left to fix; other permission errors must
-                        # still fail startup rather than being hidden.
-                        continue
 
     # Suppress the "database access during app initialization" warning
     # This warning can be triggered during django.setup() but is safe to ignore
@@ -130,9 +112,10 @@ def setup_django(check_db=False) -> None:
         )
 
         if check_db:
-            # make sure the data dir is owned by a non-root user
-            if CONSTANTS.DATA_DIR.stat().st_uid == 0 and not (IS_ROOT and ARCHIVEBOX_USER == 0):
-                STDERR.print("[red][X] Error: ArchiveBox DATA_DIR cannot be owned by root![/red]")
+            # A writable network or container mount may report root ownership.
+            # Check access as the service user after dropping privileges.
+            if CONSTANTS.DATA_DIR.stat().st_uid == 0 and not os.access(CONSTANTS.DATA_DIR, os.W_OK | os.X_OK, effective_ids=True):
+                STDERR.print("[red][X] Error: ArchiveBox DATA_DIR is not writable![/red]")
                 STDERR.print(f"    {CONSTANTS.DATA_DIR}")
                 STDERR.print()
                 STDERR.print("[violet]Hint:[/violet] Are you running archivebox in the right folder? (and as a non-root user?)")

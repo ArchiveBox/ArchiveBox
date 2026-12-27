@@ -651,9 +651,10 @@ fi
 # Returning EPERM would miss best-effort calls that systemd kills by default.
 total=$((total + 1))
 service_log="$VALIDATION_ROOT/non-root-service.log"
-cat >"$VALIDATION_ROOT/service.json" <<'JSON'
+chown_calls='"chown","chown32","fchown","fchown32","fchownat","lchown","lchown32"'
+cat >"$VALIDATION_ROOT/service.json" <<JSON
 {"defaultAction":"SCMP_ACT_ALLOW","syscalls":[{"action":"SCMP_ACT_KILL_PROCESS","names":[
-    "chown","chown32","fchown","fchown32","fchownat","lchown","lchown32",
+    $chown_calls,
     "setgid","setgid32","setgroups","setgroups32","setregid","setregid32",
     "setresgid","setresgid32","setresuid","setresuid32","setreuid","setreuid32","setuid","setuid32"
 ]}]}
@@ -661,11 +662,13 @@ JSON
 # A writable, root-owned tmpfs exercises the ownership mismatch on startup.
 if "${docker_base[@]}" --user archivebox --security-opt no-new-privileges \
     --security-opt "seccomp=$VALIDATION_ROOT/service.json" \
-    --tmpfs /data:uid=911,gid=911 --tmpfs /tmp/archivebox:mode=1777 \
+    --tmpfs /data:mode=1777 --tmpfs /tmp/archivebox:mode=1777 \
     -e IN_DOCKER=False -e WEB_CONCURRENCY=1 -e SEARCH_BACKEND_ENGINE=sqlite \
     --entrypoint /bin/bash "$IMAGE" -ec '
         archivebox init
         archivebox server --daemonize 127.0.0.1:5797
+        test "$(stat -c %u /data)" = 0
+        test "$(stat -c %u index.sqlite3)" = "$(id -u)"
         test "$(stat -c %u "$TMP_DIR")" = 0
         test "$(stat -c %u:%a "$TMP_DIR/supervisord.sock")" = "$(id -u):700"
         supervisorctl -c "$TMP_DIR/supervisord.conf" status worker_uvicorn | grep -w RUNNING
@@ -677,6 +680,33 @@ else
     failed=$((failed + 1))
     log "FAIL non-root service without @chown or @setuid (log=$service_log)"
     tail -80 "$service_log"
+fi
+
+# Root still needs to drop identity, but an already provisioned collection
+# requires no ownership changes, even on a subsequent direct CLI launch.
+total=$((total + 1))
+handoff_log="$VALIDATION_ROOT/root-handoff.log"
+cat >"$VALIDATION_ROOT/no-chown.json" <<JSON
+{"defaultAction":"SCMP_ACT_ALLOW","syscalls":[{"action":"SCMP_ACT_KILL_PROCESS","names":[$chown_calls]}]}
+JSON
+if "${docker_base[@]}" --user root --security-opt no-new-privileges \
+    --security-opt "seccomp=$VALIDATION_ROOT/no-chown.json" --tmpfs /data:uid=911,gid=911 \
+    -e IN_DOCKER=False -e SEARCH_BACKEND_ENGINE=sqlite \
+    -v "$ENTRYPOINT_PATH:/app/bin/docker_entrypoint.sh:ro" \
+    --entrypoint /bin/bash "$IMAGE" -ec '
+        archivebox init
+        test "$(stat -c %u:%g index.sqlite3)" = 911:911
+        touch unrelated
+        archivebox status
+        test "$(stat -c %u unrelated)" = 0
+        /app/bin/docker_entrypoint.sh /usr/bin/id -u
+    ' >"$handoff_log" 2>&1 && grep -qx 911 "$handoff_log" && ! grep -q 'Bad system call' "$handoff_log"; then
+    passed=$((passed + 1))
+    log "PASS root handoff without @chown"
+else
+    failed=$((failed + 1))
+    log "FAIL root handoff without @chown (log=$handoff_log)"
+    tail -80 "$handoff_log"
 fi
 
 run_case "root-owned empty data auto-detect default" \

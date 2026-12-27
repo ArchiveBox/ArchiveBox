@@ -85,12 +85,13 @@ if (( EUID == 0 )); then
     # Root is only used for startup permission repair. ArchiveBox/Chrome run as
     # the existing collection owner, or as the image default user for root-owned
     # /data, so application code never needs to know about Docker uid mapping.
-    # Account tools can fail to update /etc even when the image already has the requested identity.
-    groupmod -o -g "$TARGET_GID" "$ARCHIVEBOX_USER" > /dev/null 2>&1 || [[ "$(id -g "$ARCHIVEBOX_USER")" == "$TARGET_GID" ]] || {
+    # Even a no-op groupmod can call fchown on /etc and die under @chown.
+    # Only rewrite account files when the mount requires a different ID.
+    [[ "$(id -g "$ARCHIVEBOX_USER")" == "$TARGET_GID" ]] || groupmod -o -g "$TARGET_GID" "$ARCHIVEBOX_USER" > /dev/null 2>&1 || {
         echo -e "\n[X] Error: Failed to set $ARCHIVEBOX_USER group to gid=$TARGET_GID." > /dev/stderr
         exit 3
     }
-    usermod -o -u "$TARGET_UID" -g "$TARGET_GID" "$ARCHIVEBOX_USER" > /dev/null 2>&1 || [[ "$(id -u "$ARCHIVEBOX_USER")" == "$TARGET_UID" ]] || {
+    [[ "$(id -u "$ARCHIVEBOX_USER"):$(id -g "$ARCHIVEBOX_USER")" == "$TARGET_UID:$TARGET_GID" ]] || usermod -o -u "$TARGET_UID" -g "$TARGET_GID" "$ARCHIVEBOX_USER" > /dev/null 2>&1 || {
         echo -e "\n[X] Error: Failed to set $ARCHIVEBOX_USER user to uid=$TARGET_UID gid=$TARGET_GID." > /dev/stderr
         exit 3
     }

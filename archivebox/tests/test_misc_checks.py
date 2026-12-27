@@ -30,7 +30,7 @@ def test_concurrent_writable_directory_probes_do_not_remove_each_others_files(tm
 
         directory = Path(sys.argv[1])
         for _ in range(256):
-            assert dir_is_writable(directory, chown=False), 'Concurrent writable-directory probe failed'
+            assert dir_is_writable(directory), 'Concurrent writable-directory probe failed'
         """,
     )
     processes = [
