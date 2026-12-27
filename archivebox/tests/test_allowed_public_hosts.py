@@ -38,6 +38,12 @@ def test_public_homepage_reaches_index_in_one_redirect(client, host, mode):
     assert b"ArchiveBox" in response.content
 
 
+def test_ipv6_public_alias_matches_only_the_configured_address(client):
+    configure_hosts(mode="safe-onedomain-nojsreplay", allowed="[fd07::2]")
+    assert client.get("/public/", HTTP_HOST="[fd07::2]:5797").status_code == 200
+    assert client.get("/public/", HTTP_HOST="[fd07::3]:5797").status_code == 400
+
+
 def test_authenticated_homepage_still_redirects_to_admin(client, admin_user):
     configure_hosts(mode="safe-onedomain-nojsreplay")
     client.force_login(admin_user)

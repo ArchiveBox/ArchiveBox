@@ -337,14 +337,18 @@ def get_public_host_patterns(config: ArchiveBoxBaseConfig) -> list[str]:
     # The implicit CSRF base keeps older single-domain collections working.
     if config.BASE_URL or derive_base_url_from_csrf(config):
         for host in (get_base_host(config=config), get_web_host(config=config)):
-            hostname, _port = split_host_port(host)
+            hostname, _port = split_domain_port(host)
             if hostname and hostname not in hosts:
                 hosts.append(hostname)
     return hosts
 
 
 def is_public_host(request_host: str, config: ArchiveBoxBaseConfig, *, explicit: bool = False) -> bool:
-    hostname, _port = split_host_port(request_host)
+    # Django compares IPv6 hosts with their brackets intact. URL parsing
+    # strips them, so use the same parser as request.get_host() for admission.
+    hostname, _port = split_domain_port(request_host)
+    if not hostname:
+        return False
     patterns = get_public_host_patterns(config)
     # '*' admits public requests, but does not turn original-domain replay
     # hosts into UI aliases or allow every website to embed archive viewers.
