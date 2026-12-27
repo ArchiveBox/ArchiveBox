@@ -1088,13 +1088,16 @@ _ICON_NAMESPACES = {"xmlns": "http://www.w3.org/2000/svg", "xmlns:xlink": "http:
 
 
 @lru_cache(maxsize=512)
-def get_plugin_icon_asset(plugin: str) -> tuple[str, bytes] | None:
+def get_plugin_icon_asset(plugin: str, *, wrapped: bool = True) -> tuple[str, bytes] | None:
     """Return a content-addressed standalone SVG for a plugin's list icon."""
     from hashlib import sha256
 
     if not re.fullmatch(r"[a-z0-9_]+", plugin) or plugin not in get_plugin_catalog():
         return None
-    match = _ICON_SVG_RE.fullmatch(str(get_plugin_icon(plugin)))
+    icon = str(get_plugin_icon(plugin))
+    # List rows splice the drawing into its original wrapper. Standalone
+    # images can also use icons supplied as just an SVG or with whitespace.
+    match = _ICON_SVG_RE.fullmatch(icon) if wrapped else re.search(r"(<svg)\s+([^<>]*)>(.*)</svg\s*>", icon, re.S)
     if match is None:
         return None
     _, attributes, drawing = match.groups()

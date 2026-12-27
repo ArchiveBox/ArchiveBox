@@ -849,6 +849,11 @@
                 border: 0;
                 cursor: pointer;
             }
+            .thumb-actions svg {
+                width: 14px;
+                height: 14px;
+                pointer-events: none;
+            }
             .thumb-actions a:hover,
             .thumb-actions button:hover {
                 background: light-dark(#d9e0e7, var(--hint));
@@ -867,31 +872,49 @@
                 min-width: 0;
             }
             .thumb-card .thumb-body h4 {
+                /* The label and the entire size are separate flex items.
+                   With room for one line, an oversized size moves fully out
+                   of view instead of showing a number without its units. */
                 display: flex;
+                flex-wrap: wrap;
+                align-content: flex-start;
                 align-items: center;
-                gap: 3px;
+                column-gap: 5px;
+                height: 18px;
                 font-family: var(--font-family-primary);
                 font-size: var(--card-title-size, 11px);
                 font-weight: 600;
-                line-height: 1.2;
+                line-height: 18px;
                 margin: 0;
                 color: var(--card-title-color, light-dark(#222, var(--ink)));
-                overflow: hidden;
-                text-overflow: ellipsis;
+                overflow: clip;
                 white-space: nowrap;
             }
-            .thumb-card .card-title-size {
-                margin-left: auto;
-                flex-shrink: 0;
-                padding-left: 4px;
+            .thumb-card .card-title-label {
+                display: flex;
+                align-items: center;
+                gap: 5px;
+                max-width: 100%;
+                min-width: 0;
+                height: 18px;
             }
-.thumb-card .thumb-body h4 .abx-plugin-icon {
-    flex: 0 0 20px;
-    align-self: center;
-    line-height: 1;
-    vertical-align: middle;
-    transform: translateY(1px);
-}
+            .thumb-card .card-title-icon {
+                flex: none;
+                display: grid;
+                place-items: center;
+                width: 16px;
+                height: 16px;
+                line-height: 1;
+            }
+            .thumb-card .card-title-text {
+                overflow: hidden;
+                text-overflow: ellipsis;
+            }
+            .thumb-card .card-title-size {
+                flex: none;
+                margin-left: auto;
+                line-height: 18px;
+            }
             .thumb-card .thumbnail-wrapper,
             .thumb-card iframe.card-img-top {
                 display: block;

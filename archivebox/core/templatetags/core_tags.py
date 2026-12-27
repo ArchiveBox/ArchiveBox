@@ -42,6 +42,7 @@ from archivebox.plugins.discovery import (
     get_file_previewer,
     get_file_previewers,
     get_plugin_icon,
+    get_plugin_icon_asset,
     get_plugin_icon_sprite,
     get_plugin_name,
     plugin_module,
@@ -1528,12 +1529,20 @@ def plugin_icon_sprite() -> str:
 
 
 @register.simple_tag
-def plugin_icon(plugin: str) -> str:
+def plugin_icon(plugin: str, image: bool = False) -> str:
     """
     Render the icon for a plugin.
 
     Usage: {% plugin_icon "screenshot" %}
     """
+    if image:
+        # Plugin markup must never participate in the card header layout.
+        # A self-contained image also works in exported snapshot pages.
+        asset = get_plugin_icon_asset(get_plugin_name(plugin), wrapped=False)
+        if not asset:
+            return "📁"
+        svg = asset[1].replace(b"<svg ", b'<svg style="color-scheme:light dark;color:CanvasText" ', 1)
+        return format_html('<img src="data:image/svg+xml;base64,{}" width="16" height="16" alt="">', base64.b64encode(svg).decode())
     icon_html = get_plugin_icon(plugin)
     return mark_safe(
         f'<span class="abx-plugin-icon" style="display:inline-flex; width:20px; height:20px; align-items:center; justify-content:center;">{icon_html}</span>',

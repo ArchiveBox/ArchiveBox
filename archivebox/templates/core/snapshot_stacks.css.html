@@ -19,7 +19,13 @@
     gap: 12px;
     padding: 0 2px;
 }
+.stack-slot {
+    position: relative;
+    min-width: 0;
+}
 .output-stack {
+    display: block;
+    width: 100%;
     border: 0;
     background: transparent;
     padding: 0;
@@ -205,13 +211,12 @@
     font-size: 30px;
 }
 .stack-tray {
-    margin: 16px 0 0;
+    grid-column: 1 / -1;
     background: light-dark(#eae3e6, var(--hint));
     border: 1px solid light-dark(#ded0d7, var(--line));
     border-radius: 9px;
     padding: 6px;
     animation: stack-reveal .18s ease;
-    margin-top: 8px;
     position: relative;
 }
 .stack-tray-cards {
@@ -231,8 +236,9 @@
     order: 0;
 }
 .stack-tray .thumb-card.selected-card {
-    border: 2px solid #ac2258;
-    box-shadow: 0 0 0 2px #ac225813;
+    /* Selection must not move the header or resize the preview. */
+    border: 1px solid #ac2258;
+    box-shadow: 0 0 0 1px #ac2258;
 }
 .stack-browser .thumb-card .thumb-body {
     padding: 3px 5px;
@@ -249,7 +255,7 @@
     --card-title-color: light-dark(#6c5862, var(--muted));
 }
 .stack-browser .thumb-card .thumb-body small {
-    display: inline;
+    color: var(--muted);
     font-size: 9px;
 }
 /* The Windows VM reuses the saved screenshot and article text instead
@@ -301,14 +307,31 @@ html.archivebox-windows-app .stack-browser [data-plugin-name="readability"] .thu
     outline: 3px solid light-dark(#b64574, #ef91a6);
     outline-offset: 5px;
 }
+/* Center the caret on the visible sheet, which has a 6px end margin. */
 .stack-close {
+    position: absolute;
+    z-index: 3;
+    left: calc(50% - 3px);
+    top: 100%;
+    transform: translateX(-50%);
+    display: grid;
+    place-items: center;
+    width: 34px;
+    height: 18px;
     border: 0;
-    background: transparent;
-    padding: 0 5px;
-    font-size: 18px;
-    line-height: 20px;
+    border-radius: 5px 5px 0 0;
+    padding: 0;
+    background: light-dark(#eae3e6, var(--hint));
     color: light-dark(#795567, #ef91a6);
     cursor: pointer;
+}
+.stack-close::before {
+    content: "";
+    width: 7px;
+    height: 7px;
+    border-top: 2px solid;
+    border-left: 2px solid;
+    transform: translateY(2px) rotate(45deg);
 }
 .stack-tray .thumb-actions {
     gap: 2px;
@@ -318,21 +341,13 @@ html.archivebox-windows-app .stack-browser [data-plugin-name="readability"] .thu
     height: 18px;
     font-size: 11px;
 }
-.stack-tray > .stack-close {
-    position: absolute;
-    top: -7px;
-    right: 4px;
-    z-index: 3;
-    width: 18px;
-    height: 14px;
-    padding: 0;
-    border-radius: 4px;
-    background: light-dark(#eae3e6, var(--hint));
-    font-size: 15px;
-    line-height: 14px;
-}
 @media (max-width:1000px) {
     .stack-shelf { grid-template-columns:repeat(3,minmax(0,1fr)); }
+    /* Put the tray immediately after the open row, so a second row of
+       stacks can never sit between the active stack and its cards. */
+    .stack-shelf:has(> .stack-slot:nth-child(-n+3) > [aria-expanded=true]) > .stack-tray {
+        grid-row: 2;
+    }
     .stack-pile { height:126px; }
 }
 @media (max-width:600px) {

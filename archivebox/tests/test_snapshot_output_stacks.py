@@ -514,6 +514,8 @@ def test_detail_folder_links_reuse_selected_output_path(snapshot, filename, root
 
 
 def test_stacks_render_live_and_static_without_losing_output_actions(snapshot, admin_user):
+    from lxml.html import fromstring
+
     from archivebox.plugins.discovery import get_plugin_catalog
 
     save_output(snapshot, "liteparse")
@@ -543,7 +545,10 @@ def test_stacks_render_live_and_static_without_losing_output_actions(snapshot, a
     assert 'href="./defuddle/content.html"' in exported
     for html in (live_html, exported):
         assert 'data-plugin-name="liteparse"' in html
-        assert f"</span> {liteparse}" in html
+        (label,) = fromstring(html).xpath('//*[@data-plugin-name="liteparse"]//h4/span[@class="card-title-label"]')
+        assert label.xpath('./span[@class="card-title-text"]/text()') == [liteparse]
+        assert label.xpath('./span[@class="card-title-icon"]/img[starts-with(@src, "data:image/svg+xml;base64,")]')
+        assert not label.xpath(".//svg")
     assert 'title="Delete this output"' not in exported
     assert "initializeOutputStacks" in exported
     assert "localhost" not in exported
@@ -1464,6 +1469,9 @@ def test_responsive_header_and_expanded_stack_scroll_with_page(
             for plugin in ("readability", "defuddle", "mercury", "trafilatura", "htmltotext"):
                 assert any(f"/{plugin}/" in name for name in archive.namelist())
             assert archive.testzip() is None
+        sizes = page.locator(".stack-size").all_text_contents()
+        assert any(sizes)
+        assert not any(re.search(r"\d+\.\d+\s*(KB|MB)", size) for size in sizes), sizes
         # Exercise both sides of the header/container and output-shelf breakpoints.
         for width, height in (
             (1920, 1080),
@@ -1592,6 +1600,17 @@ def test_responsive_header_and_expanded_stack_scroll_with_page(
             article = page.locator(".output-stack-article_text")
             article.click()
             assert article.get_attribute("aria-expanded") == "true", width
+            # The collapse button points at the expanded stack, including when the shelf wraps.
+            bounds = require(article.locator(".stack-pile").bounding_box())
+            caret = require(page.get_by_role("button", name="Collapse stack", exact=True).bounding_box())
+            assert abs(caret["x"] + caret["width"] / 2 - bounds["x"] - bounds["width"] / 2) <= 1, width
+            assert abs(caret["y"] + caret["height"] / 2 - bounds["y"] - bounds["height"]) <= 16, width
+            assert 0 <= require(page.locator("#stack-tray").bounding_box())["y"] - bounds["y"] - bounds["height"] <= 16
+            assert page.locator("#stack-tray .card-title-size").evaluate_all("""sizes => sizes.length > 0 && sizes.every(size => {
+                const header = size.closest('h4').getBoundingClientRect(), box = size.getBoundingClientRect();
+                return box.top >= header.bottom || (box.left >= header.left && box.right <= header.right &&
+                    box.top >= header.top && box.bottom <= header.bottom && size.scrollWidth === size.clientWidth);
+            })"""), width
             for file_list in page.locator(".other-files-preview > .loose-items").all():
                 assert file_list.evaluate("e => getComputedStyle(e).overflowY") == "clip"
                 assert file_list.evaluate("e => { e.scrollTop = 50; return e.scrollTop === 0 }")
@@ -1637,7 +1656,9 @@ def test_responsive_header_and_expanded_stack_scroll_with_page(
             assert group.get_attribute("aria-expanded") == "true"
             baseline_header = page.locator(".header-top").evaluate(header_position)
             assert abs(baseline_header["top"] + baseline_header["scrollY"]) <= 1, baseline_header
-            bottom_card.scroll_into_view_if_needed()
+            # With the tray directly below the first row, the last card can
+            # already be visible. Center it to exercise document scrolling.
+            bottom_card.evaluate("e => e.scrollIntoView({block: 'center', behavior: 'instant'})")
             assert stack.evaluate("e => e.scrollTop === 0 && e.scrollHeight === e.clientHeight")
             if height <= 844:
                 assert page.evaluate("scrollY") > 0

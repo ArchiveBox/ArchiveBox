@@ -13,7 +13,8 @@ function initializeOutputStacks() {
         const units = ['B', 'KB', 'MB', 'GB', 'TB'];
         let unit = 0;
         while (bytes >= 1000 && unit < units.length - 1) { bytes /= 1000; unit++; }
-        const precision = unit < 2 ? 1 : 10;
+        // Match printable_filesize on individual cards and the snapshot total.
+        const precision = unit < 3 ? 1 : 10;
         return `${Math.round(bytes * precision) / precision} ${units[unit]}`;
     };
     const groupSize = group => group.cards.reduce((sum, card) => {
@@ -41,12 +42,12 @@ function initializeOutputStacks() {
     const tray = el('section', 'stack-tray');
     tray.id = 'stack-tray';
     tray.hidden = true;
-    const close = el('button', 'stack-close', '⌃');
+    const close = el('button', 'stack-close');
     close.title = 'Collapse stack';
     close.setAttribute('aria-label', 'Collapse stack');
     close.type = 'button';
     const trayCards = el('div', 'stack-tray-cards');
-    tray.append(close, trayCards);
+    tray.append(trayCards);
     const parked = el('div', 'stack-parked');
     parked.hidden = true;
     function movePreviewNode(node, parent, before = null) {
@@ -79,6 +80,7 @@ function initializeOutputStacks() {
         active.cards.forEach(card => movePreviewNode(card, parked));
         const button = buttons.get(active.id);
         button.setAttribute('aria-expanded', 'false');
+        close.remove();
         tray.hidden = true;
         active = null;
     }
@@ -149,7 +151,11 @@ function initializeOutputStacks() {
         if (active === group) { collapse(); return; }
         collapse();
         active = group;
-        buttons.get(group.id).setAttribute('aria-expanded', 'true');
+        const button = buttons.get(group.id);
+        button.setAttribute('aria-expanded', 'true');
+        // Keep the collapse control attached to its own stack across resizes.
+        // It must remain a sibling, since buttons cannot contain buttons.
+        button.parentElement.append(close);
         trayCards.replaceChildren();
         if (!group.cards.length) {
             const empty = el('div', 'stack-empty', 'No captures');
@@ -238,7 +244,9 @@ function initializeOutputStacks() {
             }
         });
         buttons.set(group.id, button);
-        shelf.append(button);
+        const slot = el('div', 'stack-slot');
+        slot.append(button);
+        shelf.append(slot);
 
     }
 
@@ -266,7 +274,8 @@ function initializeOutputStacks() {
     // Existing card event handlers continue to drive the snapshot detail page and URL hash.
     const observer = new MutationObserver(syncSelection);
     cards.forEach(card => observer.observe(card, {attributes: true, attributeFilter: ['class']}));
-    panel.append(shelf, tray, parked);
+    shelf.append(tray);
+    panel.append(shelf, parked);
     grid.before(panel);
     cards.forEach(card => movePreviewNode(card, parked));
     grid.hidden = true;
