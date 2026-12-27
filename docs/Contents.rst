@@ -27,6 +27,7 @@ Getting Started
     Sharing-and-Permissions.md
     ArchiveBox-Query-Language.md
     ArchiveBox-Plugin-Specification.md
+    ArchiveBox-Plugin-URLs.md
     Ingress-HTTPS-and-DNS.md
 
 .. toctree::
@@ -43,6 +44,7 @@ Guides
     Setting-Up-Storage.md
     Setting-up-Authentication.md
     Setting-up-Search.md
+    Tailscale.md
     Publishing-Your-Archive.md
     Scheduled-Archiving.md
     Rules-Engine.md
