@@ -2137,7 +2137,12 @@ def resolve_abxpkg_binary_env(
         f"--lib={lib_dir}",
     ]
     deps_configs = [deps_from] if isinstance(deps_from, Path) else list(deps_from or ())
-    command.extend(f"--deps-from={config}:required_binaries" for config in deps_configs)
+    # Plugins without binaries omit the key. An absent selector fails, but
+    # running abxpkg env without selectors would load every installed tool.
+    declared = [config for config in deps_configs if "required_binaries" in json.loads(config.read_text())]
+    if deps_configs and not declared and not binary_names:
+        return {}
+    command.extend(f"--deps-from={config}:required_binaries" for config in declared)
     command.extend(binary_names)
     result = subprocess.run(
         command,
