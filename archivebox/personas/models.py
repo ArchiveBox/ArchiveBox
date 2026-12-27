@@ -322,7 +322,7 @@ class Persona(ModelWithConfig):
 
     def runtime_config(self, runtime_root: Path) -> dict[str, str]:
         config = derive_persona_config(name=self.name, config={}, persona_dir=runtime_root)
-        # Legacy exports can pin each downloader to the template's absolute
+        # Legacy exports can pin each plugin to the template's absolute
         # cookie path. Remap only that file, retaining explicit custom jars.
         if "COOKIES_FILE" in config:
             from archivebox.config.schema import ArchiveBoxConfig

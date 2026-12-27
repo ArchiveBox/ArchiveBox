@@ -1,4 +1,4 @@
-"""Crawl completion is a downloader fact, never inferred during runner exit."""
+"""abx-dl reports crawl completion via CrawlCompletedEvent, independently of runner exit."""
 
 import asyncio
 

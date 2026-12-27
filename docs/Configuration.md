@@ -191,7 +191,7 @@ Regex character class used to split tag strings (e.g. `news,politics; longform`)
 **Possible Values:** [`0`]/`50`/`500`/...
 Maximum number of unique URLs (Snapshots) a single crawl is allowed to produce. `0` means unlimited. Counts both seed URLs you submitted and URLs discovered by recursive crawlers (`parse_dom_outlinks`, `parse_html_urls`, etc.).
 
-ArchiveBox enforces this cap when admitting URLs and creating Snapshot rows in its database. Hooks still emit discoveries; reaching the cap prevents additional Snapshot rows from being created. Raising the cap and re-queuing the crawl allows further discovery. The standalone `abx-dl` downloader does not enforce crawl-wide limits.
+ArchiveBox enforces this cap when admitting URLs and creating Snapshot rows in its database. Hooks still emit discoveries; reaching the cap prevents additional Snapshot rows from being created. Raising the cap and re-queuing the crawl allows further discovery. The standalone `abx-dl` CLI does not enforce crawl-wide limits.
 
 > [!NOTE]
 > Use this as a safety net for recursive crawls (`--depth=N`) that could otherwise blow up to thousands of pages on link-heavy sites.
@@ -240,7 +240,7 @@ A positive value sets an explicit per-crawl ceiling; resource admission can stil
 **Possible Values:** [`0`]/`10MB`/`500MB`/...
 Maximum cumulative output size (in bytes) **per individual Snapshot**. `0` means unlimited. Same unit-suffix parsing as `CRAWL_MAX_SIZE` (`10MB`, `2GB`, raw bytes, etc.).
 
-Where `CRAWL_MAX_SIZE` is a *crawl-wide* budget, `SNAPSHOT_MAX_SIZE` puts a ceiling on any *one* page's output. The downloader tracks reported output metadata in memory for the current run, counting each plugin/path once. At hook boundaries, reaching the cap stops additional hooks from starting; background cleanup still runs to preserve recordings. Retrying starts fresh accounting and preserves partial files until the hooks overwrite them. Unrun hooks receive no ArchiveResult rows, and the rest of the crawl continues normally.
+Where `CRAWL_MAX_SIZE` is a *crawl-wide* budget, `SNAPSHOT_MAX_SIZE` puts a ceiling on any *one* page's output. `abx-dl` tracks reported output metadata in memory for the current run, counting each plugin/path once. At hook boundaries, reaching the cap stops additional hooks from starting; background cleanup still runs to preserve recordings. Retrying starts fresh accounting and preserves partial files until the hooks overwrite them. Unrun hooks receive no ArchiveResult rows, and the rest of the crawl continues normally.
 
 > [!NOTE]
 > Particularly useful when crawling sites with occasional huge pages (e.g. a forum where most threads are small but a few are 500MB media galleries) — it caps the outliers without throttling the whole crawl.

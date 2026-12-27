@@ -1082,7 +1082,10 @@ def _plugin_full_preview_response(
         files = result.output_file_map() if result else {}
         info = files.get(rel_path) or files.get(rel_path.removeprefix(f"{plugin}/")) or {}
         previewer = get_file_previewer(
-            rel_path, str(info.get("mimetype") or ""), root=snapshot.output_dir, view=request.GET.get("previewer")
+            rel_path,
+            str(info.get("mimetype") or ""),
+            root=snapshot.output_dir,
+            view=request.GET.get("previewer"),
         )
         if previewer and not previewer[1]:
             return None

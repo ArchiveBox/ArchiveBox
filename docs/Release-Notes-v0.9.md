@@ -84,7 +84,7 @@ ArchiveBox's capture stack is now split into smaller reusable projects:
 - [abxbus](https://github.com/ArchiveBox/abxbus) provides typed events and process coordination.
 - [abxpkg](https://github.com/ArchiveBox/abxpkg) discovers, installs, and runs external binary dependencies.
 - [abx-plugins](https://github.com/ArchiveBox/abx-plugins) contains extractor and plugin definitions.
-- [abx-dl](https://github.com/ArchiveBox/abx-dl) provides the standalone downloader and extraction pipeline.
+- [abx-dl](https://github.com/ArchiveBox/abx-dl) provides the standalone CLI for downloading and extracting content.
 - [ArchiveBox](https://github.com/ArchiveBox/ArchiveBox) adds the database, web UI, API, scheduling, access control, and collection management.
 
 The application now records crawls, processes, machines, workers, configurations, binaries, and archive results as durable database objects. This supports live status, recovery, scheduling, auditing, and clearer failure reporting without making those implementation details part of the normal archiving workflow.

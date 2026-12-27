@@ -705,7 +705,7 @@ class ArchiveBoxBaseConfig(
 
         _resolve_cookie_file_paths(config)
         if persona is not None and runtime_overrides and runtime_overrides.get("COOKIES_FILE"):
-            # Downloader fallbacks were resolved before the runtime persona
+            # Plugin cookie paths were resolved before the runtime persona
             # was staged. A queued crawl may have frozen an empty value or
             # the template path. Preserve separately configured cookie jars.
             template = str(persona.path / "cookies.txt")

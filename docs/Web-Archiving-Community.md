@@ -256,7 +256,7 @@ Indexes of archiving institutions and software maintained by other people.  If t
 | [WarcDB](https://github.com/Florents-Tselai/WarcDB) Converts WARC crawl data into SQLite databases for querying. | 🆓 | 🏠 | — | — | WARC/WACZ files |
 | [WARC-GPT](https://github.com/harvard-lil/warc-gpt) Experimental retrieval-augmented generation pipeline and web UI for exploring WARC collections. | 🆓 | 🏠 | — | — | WARC files |
 | [sist2](https://github.com/sist2app/sist2) Indexes saved file collections with text/metadata extraction, thumbnails, OCR and a search web interface; early development. | 🆓 | 🏠 | — | — | files |
-| [abx-dl](https://github.com/ArchiveBox/abx-dl) Standalone downloader using ArchiveBox plugins for webpage assets, media, PDFs, screenshots and other outputs. | 🆓 | 🏠 | 📸 🚀 | 📜 🎥 🇼 🧩 | URLs, URL lists |
+| [abx-dl](https://github.com/ArchiveBox/abx-dl) Standalone CLI using ArchiveBox plugins to save webpage assets, media, PDFs, screenshots and other outputs. | 🆓 | 🏠 | 📸 🚀 | 📜 🎥 🇼 🧩 | URLs, URL lists |
 | [Sliver](https://github.com/anjackson/sliver) Archives small URL collections or copies existing captures using shot-scraper through pywb, preserving WARC/WACZ provenance. | 🆓 | 🏠 | 🚀 | 🇼 | URLs, archive URLs |
 | [shot-scraper](https://github.com/simonw/shot-scraper) Browser screenshots, video recordings and JavaScript extraction from the command line. | 🆓 | 🏠 | 🚀 | — | URLs |
 | [WPull](https://github.com/ArchiveTeam/wpull) A pure python implementation of wget with WARC saving | 🆓 | 🏠 | 📸 | 🇼 | URLs |

@@ -102,9 +102,9 @@ def create_bus(*, config: ArchiveBoxBaseConfig | dict[str, Any] | None = None, *
     CrawlRunner defers registration until its asynchronous startup has resolved
     crawl state. Passing None creates that bus without registering apps yet.
     """
-    from abx_dl.orchestrator import create_bus as create_downloader_bus
+    from abx_dl.orchestrator import create_bus as create_abx_dl_bus
 
-    bus = create_downloader_bus(**kwargs)
+    bus = create_abx_dl_bus(**kwargs)
     if config is not None:
         register_plugin_eventbus(bus, normalize_runtime_config(config))
     return bus
@@ -198,7 +198,7 @@ def _set_plugin_cache(snapshot: Snapshot, config: dict[str, Any], *, create_outp
             legacy = CONSTANTS.CACHE_DIR / plugin.lower() / history.name
             if not history.exists() and legacy.is_file() and not legacy.parent.is_symlink() and not legacy.is_symlink():
                 legacy.rename(history)
-            # The downloader appends to its history. Directory timestamps and
+            # gallery-dl and yt-dlp append to their histories. Directory timestamps and
             # mtime therefore cannot define the start of a cache lifetime.
             if ttl > 0:
                 start = history.with_suffix(".start")
@@ -2247,7 +2247,7 @@ class CrawlRunner:
                 self.snapshot_service.detach(snapshot_service)
                 # Projection and snapshot cleanup have finished. Historical
                 # capture results now live in the database; only active work
-                # needs its event ancestry available to the downloader.
+                # needs its event ancestry available to abx-dl.
                 expired: list[BaseEvent] = [snapshot_event, user_config_event] if projected and snapshot_event is not None else []
                 if projected and derived_config_event is not None:
                     expired.append(derived_config_event)

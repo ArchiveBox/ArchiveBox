@@ -205,7 +205,12 @@ def pluginmap(
                     entry["name"],
                     bg_marker,
                     entry["extension"].lstrip("."),
-                    "\n".join([entry["id"], *(f"{key}={entry[key]}" for key in ("plugins", "after", "inputs", "run", "concurrency", "urls") if entry[key])]),
+                    "\n".join(
+                        [
+                            entry["id"],
+                            *(f"{key}={entry[key]}" for key in ("plugins", "after", "inputs", "run", "concurrency", "urls") if entry[key]),
+                        ],
+                    ),
                 )
         else:
             table.add_row("[dim]-[/dim]", "[dim]No direct hooks[/dim]", "", "")

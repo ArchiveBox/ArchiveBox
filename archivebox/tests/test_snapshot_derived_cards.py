@@ -42,7 +42,7 @@ def test_plugin_owned_derived_card_is_not_a_saved_output(admin_user):
     assert "".join(card[0].xpath(".//h4/text()")).strip() == "Graph"
     assert card[0].xpath(".//a/@target") == ["_blank", "_blank"]
     assert all(path.endswith(f"/admin/graph/?snapshot={snapshot.pk}") for path in card[0].xpath(".//a/@href"))
-    frame, = card[0].xpath(".//iframe")
+    (frame,) = card[0].xpath(".//iframe")
     assert frame.get("sandbox") == ""
     url = urlsplit(frame.get("src"))
     assert url.path.endswith("/_card/networkgraph")

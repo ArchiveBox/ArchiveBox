@@ -1738,7 +1738,9 @@ def _serve_static_response(
     content_type, encoding = _file_type(display_path.name)
     if request.GET.get("preview") == "options" and not request.META.get("HTTP_RANGE"):
         matches = get_file_previewers(
-            rel_path, getattr(request, "archivebox_file_mimetype", None) or content_type or "", read_prefix=read_source
+            rel_path,
+            getattr(request, "archivebox_file_mimetype", None) or content_type or "",
+            read_prefix=read_source,
         )
         options = [{"name": name, "label": name.replace("_", " ").title(), "plugin": bool(provider)} for name, provider in matches.items()]
         return JsonResponse(options, safe=False, headers={"Cache-Control": "private, no-store"})

@@ -849,7 +849,7 @@ def test_server_automatically_finishes_interrupted_capture_and_next_url(archiveb
         assert blocking_http_server.request_started.wait(30), "The replacement worker did not resume the interrupted request"
         for old_process in [interrupted_process, *interrupted_children]:
             assert not (old_process.is_running() and pid_is_alive(old_process.pid)), (
-                "Replacement runner left an interrupted hook or downloader alive"
+                "Replacement runner left the interrupted wget hook or its child process alive"
             )
         blocking_http_server.release_response.set()
 

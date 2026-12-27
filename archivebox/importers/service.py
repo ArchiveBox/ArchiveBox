@@ -164,7 +164,7 @@ def _importer_env(source, config):
 
 def _read_output(run, command, config, output_dir: Path, cancellation):
     # Listing importers and serving the admin never execute a command. Keep
-    # the downloader's event schemas and orchestrator in the worker that does.
+    # abx-dl's event schemas and orchestrator in the worker that does.
     from abx_dl.execution import iter_plugin_command
 
     env = _importer_env(run.source, config)

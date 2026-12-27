@@ -10,7 +10,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 
 @pytest.mark.parametrize("isolation", ["crawl", "snapshot"])
-def test_extension_updates_downloader_cookies_on_next_snapshot(client, api_headers, isolation):
+def test_extension_updates_plugin_cookies_on_next_snapshot(client, api_headers, isolation):
     from abx_dl.config import GlobalConfig, RuntimeConfig, get_plugin_env
     from asgiref.sync import async_to_sync
     from archivebox.core.models import Snapshot

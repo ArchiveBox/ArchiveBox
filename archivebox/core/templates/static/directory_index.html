@@ -940,13 +940,18 @@
             webm: "video/webm",
           }[path.split(".").pop().toLowerCase()])) || "application/octet-stream";
         {% include "static/file_preview.js.html" %}
+        function clearPreviewerParams() {
+          // URLSearchParams iterators are live. Deleting one key while iterating can skip the next.
+          const keys = [...viewParams.keys()];
+          for (const key of keys) if (key.startsWith("previewer_")) viewParams.delete(key);
+        }
         modeButtons.onclick = event => {
           const mode = event.target.dataset.view;
           if (!mode || !selected) return;
           event.preventDefault();
           if (event.target.getAttribute("aria-pressed") === "true") return;
           selectView(mode);
-          for (const key of [...viewParams.keys()]) if (key.startsWith("previewer_")) viewParams.delete(key);
+          clearPreviewerParams();
           viewParams.set("previewer", mode);
           saveLayout();
           if (selected.url && /^(audio|video)\//.test(selected.type)) {
@@ -1011,7 +1016,7 @@
           const readyAtSelection = ready;
           if (lastFile && lastFile !== file) {
             viewParams.delete("previewer");
-            for (const key of [...viewParams.keys()]) if (key.startsWith("previewer_")) viewParams.delete(key);
+            clearPreviewerParams();
           }
           clearPreview();
           lastFile?.row.classList.remove("selected");

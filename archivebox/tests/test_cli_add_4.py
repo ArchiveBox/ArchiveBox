@@ -107,15 +107,15 @@ def test_abort_stops_long_running_background_hook(initialized_archive, recursive
         wget = result_for("wget")
         assert wget is not None and wget.status == "started", wget.output_str if wget else "wget never started"
         children = psutil.Process(result.pid).children(recursive=True)
-        downloaders = []
+        wget_commands = []
         for child in children:
             try:
                 if Path(child.exe()).name == "wget":
-                    downloaders.append(child.cmdline())
+                    wget_commands.append(child.cmdline())
             except psutil.NoSuchProcess:
                 # Chrome's short-lived helpers may exit during enumeration.
                 continue
-        assert downloaders and all("--limit-rate=5" in command for command in downloaders)
+        assert wget_commands and all("--limit-rate=5" in command for command in wget_commands)
         abort_offset = len(output)
         os.write(master, b"\x03")
         read_until(lambda: b"Aborting crawl" in output[abort_offset:], timeout=3)

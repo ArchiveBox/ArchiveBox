@@ -1736,7 +1736,16 @@ def _viewer_template(source, context):
 
 
 def render_plugin_full_document(
-    snapshot, rel_path, result, *, output_url, snapshot_details_url, context=None, fallback=False, plugin=None, previewer=None
+    snapshot,
+    rel_path,
+    result,
+    *,
+    output_url,
+    snapshot_details_url,
+    context=None,
+    fallback=False,
+    plugin=None,
+    previewer=None,
 ):
     """Render a previewer or full card for live and portable pages."""
     plugin = plugin or (get_plugin_name(result.plugin) if result else Path(rel_path).parts[0])

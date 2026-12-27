@@ -738,7 +738,7 @@ def test_rest_crawl_delete_stops_active_capture_without_waiting_for_origin(initi
         assert deleted.status_code == 200, deleted.text
         assert deleted.json()["deleted_snapshots"] == 1
         assert not blocking_http_server.release_response.is_set()
-        # The origin can observe the downloader's socket close just after DELETE returns.
+        # The origin can observe wget's socket close just after DELETE returns.
         assert blocking_http_server.request_peer_closed(timeout=max(0, delete_deadline - monotonic())), (
             "wget is still connected to the blocked origin"
         )

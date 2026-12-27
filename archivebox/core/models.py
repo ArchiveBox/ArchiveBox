@@ -1971,7 +1971,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             parent_status = Crawl.objects.filter(id=self.crawl_id).values_list("status", flat=True).first()
             if parent_status == Crawl.StatusChoices.SEALED and self.status != self.StatusChoices.SEALED:
                 # We just claimed the child for cleanup. Its future retry_at
-                # belongs to us, so there is no downloader to signal.
+                # belongs to us, so there is no active runner to signal.
                 if not self.pause_if_unattempted():
                     self._finalize_cancel()
             return True
@@ -2101,10 +2101,10 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
 
     def _finalize_cancel(self) -> None:
         # Explicit cancellation also accepts old, partially captured rows
-        # with no live downloader. Preserve their existing metadata cleanup
+        # with no active runner. Preserve their existing metadata cleanup
         # before the seal; normal execution instead does this in abx-dl's
         # cleanup phase. This removes stale archive metadata, not processes:
-        # only the downloader owns stopping its running hooks.
+        # abx-dl stops its own running hooks.
         never_started = (
             self.status == self.StatusChoices.QUEUED
             and self.downloaded_at is None

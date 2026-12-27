@@ -220,7 +220,7 @@ def test_abort_before_first_snapshot_hook_preserves_capture_intent(
         assert crawl.status == Crawl.StatusChoices.SEALED
         assert crawl.retry_at is None
         if error:
-            # The downloader owns this handled failure. Projection must retain
+            # abx-dl handled this failure. Projection must retain
             # its seal and error, without reporting user intent or owner loss.
             assert error in completed[0].error
             assert error in completed_crawls[0].error

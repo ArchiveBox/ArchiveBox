@@ -93,13 +93,13 @@ def test_shipped_hook_stdout_tags_reach_snapshot(tmp_path):
 def test_automatic_analysis_plugins_are_available_to_both_runners():
     from abx_dl.catalog import PluginCatalog
 
-    downloader = PluginCatalog.discover(runtime="abx-dl")
+    abx_dl_catalog = PluginCatalog.discover(runtime="abx-dl")
     host = PluginCatalog.discover(runtime="archivebox")
     for name in ("autotag", "autosummary", "opencode"):
-        assert name in downloader
+        assert name in abx_dl_catalog
         assert name in host
     for name in ("autotag", "autosummary"):
-        for catalog in (downloader, host):
+        for catalog in (abx_dl_catalog, host):
             assert "opencode" in catalog[name].config.required_plugins
             assert {name, "opencode"} <= set(catalog.select([name]))
 
