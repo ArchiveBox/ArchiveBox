@@ -285,7 +285,8 @@ def test_update_restores_copied_parent_links(initialized_archive, tmp_path_facto
         assert record["parent_snapshot_id"] == expected[record["id"]]
 
 
-def test_update_repairs_current_version_hyphenated_folder_with_large_identifier(initialized_archive, recursive_test_site):
+@pytest.mark.parametrize("version", ["0.9.4", Snapshot._fs_current_version()])
+def test_update_repairs_hyphenated_folder_with_large_identifier(initialized_archive, recursive_test_site, version):
     source = initialized_archive
     env = cli_env(disable_extractors=True, wget=True, SEARCH_BACKEND_SONIC_ENABLED="False")
     run_archivebox_cmd(["add", recursive_test_site["root_url"]], cwd=source, env=env, check=True)
@@ -310,6 +311,12 @@ def test_update_repairs_current_version_hyphenated_folder_with_large_identifier(
         assert snapshot.fs_version == Snapshot._fs_current_version()
     old_dir = original_dir.with_name(str(uuid.UUID(hex=snapshot_id.hex)))
     original_dir.rename(old_dir)
+    with use_archivebox_db(source):
+        Snapshot.objects.filter(pk=snapshot_id).update(fs_version=version)
+        snapshot = Snapshot.objects.get(pk=snapshot_id)
+        snapshot.write_index_jsonl(output_dir=old_dir)
+        if version == "0.9.4":
+            assert Path(snapshot.output_dir) == old_dir
     payloads = {
         str(p.relative_to(old_dir)): hashlib.sha256(p.read_bytes()).hexdigest() for p in (old_dir / "wget").rglob("*") if p.is_file()
     }
@@ -318,6 +325,7 @@ def test_update_repairs_current_version_hyphenated_folder_with_large_identifier(
     with use_archivebox_db(source):
         snapshot = Snapshot.objects.get()
         assert snapshot.pk == snapshot_id
+        assert snapshot.fs_version == Snapshot._fs_current_version()
         assert snapshot.timestamp == identifier
         assert snapshot.bookmarked_at == bookmarked_at
         assert Path(snapshot.output_dir) == original_dir

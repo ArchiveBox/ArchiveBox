@@ -172,7 +172,10 @@ def _reconcile_directory(directory: Path, parents=None) -> str:
     # A copied UUID can be stored at archive/<uuid> or use the historical
     # hyphenated spelling. Validate its original identity before moving it.
     canonical = directory.with_name(snapshot_id.hex)
-    if snapshot and not loose and Path(snapshot.output_dir) != canonical:
+    # In 0.9.4 output_dir can select the existing hyphenated source.
+    # Compare with the computed destination so owner/date/domain still have
+    # to match even before the physical directory has been renamed.
+    if snapshot and not loose and snapshot.get_storage_path_for_version(Snapshot._fs_current_version()) != canonical:
         raise ValueError("existing snapshot has a different storage path")
 
     # Validate identities before inserting anything. Never turn an ID collision
