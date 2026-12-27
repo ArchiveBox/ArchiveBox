@@ -2215,6 +2215,15 @@ def _serve_static_response(
                 ):
                     if not HTML_DOCUMENT_RE.match(rewritten_html):
                         rewritten_html = _apply_transformed_html_preview_style(rewritten_html)
+                    if embedded and is_archive_replay and config.SHOULD_NEUTER_RISKY_REPLAY and view == "article":
+                        # Keep the opaque origin and the original bytes on disk.
+                        # Only the reader's HTML response needs the palette.
+                        from archivebox.core.templatetags.core_tags import ui_color_scheme
+
+                        scheme = ui_color_scheme({"request": request})
+                        if scheme != "light":
+                            css = loader.render_to_string("core/reader_theme.css.html", {"scheme": scheme})
+                            rewritten_html += f"<style>{css}</style>"
                     response = HttpResponse(rewritten_html, content_type=content_type)
                     _set_transformed_response_headers(response, fullpath, statobj, encoding, cache_policy)
                     return _apply_archive_replay_headers(

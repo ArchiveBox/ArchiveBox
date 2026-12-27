@@ -1140,6 +1140,10 @@ def _plugin_full_preview_response(
     raw_query = request.GET.copy()
     raw_query.pop("preview", None)
     raw_query.pop("titlebar", None)
+    # A single-origin reader cannot access the sandboxed frame to apply its
+    # palette. Identify just its embedded article, leaving direct links alone.
+    if previewer == ("base", "previewers/article") and getattr(request, "archivebox_config").SHOULD_NEUTER_RISKY_REPLAY:
+        raw_query["previewer"] = "article"
     # Match encodeURIComponent on playlist paths, including literal ? and # in filenames.
     output_url = quote(request.path, safe="/!~*'()") if media_preview else request.path
     # A full card opened through an old PNG bookmark needs the resolved

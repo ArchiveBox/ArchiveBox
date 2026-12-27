@@ -1849,7 +1849,9 @@ def render_plugin_full_document(
         )
     )
 
-    stylesheet = _viewer_styles(context, owner)
+    # Shared previewers live under base. Select the theme by the actual
+    # previewer so a reader or player gets its styles regardless of extractor.
+    stylesheet = _viewer_styles(context, slot.removeprefix("previewers/") if owner == "base" and previewer else owner)
     return add_document_metadata(document.replace("</head>", stylesheet + "</head>", 1), snapshot.url)
 
 

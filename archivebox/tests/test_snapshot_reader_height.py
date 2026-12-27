@@ -19,7 +19,7 @@ from archivebox.tests.conftest import captured_page, set_machine_config
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("plugin", ["readability", "defuddle", "mercury"])
 def test_article_card_is_visible_on_a_single_origin(snapshot, live_server, browser_runtime, plugin):
-    set_machine_config(BASE_URL=live_server.url)
+    set_machine_config(BASE_URL=live_server.url, UI_THEME="dark")
     snapshot.permissions = "public"
     snapshot.save(update_fields=["permissions"])
     root = Path(snapshot.output_dir) / plugin
@@ -42,7 +42,12 @@ def test_article_card_is_visible_on_a_single_origin(snapshot, live_server, brows
             card = page.locator(".stack-cover").filter(has_text=plugin).first
             viewer = card.locator("iframe").content_frame.locator("iframe").content_frame
             reader = viewer.locator("#reader")
-            assert reader.content_frame.locator("body").inner_text()
+            # The initial about:blank body exists before the saved file loads.
+            # Require the visible article itself before inspecting its sandbox.
+            body = reader.content_frame.locator("body")
+            expect(body).to_contain_text("crontab guru", use_inner_text=True)
+            expect(body).to_have_css("background-color", "rgb(30, 30, 30)")
+            expect(body).to_have_css("color", "rgb(244, 240, 230)")
             # Single-origin hosting keeps saved content opaque to its parent.
             # The reader must remain visible without relying on DOM measurement
             # across that boundary or relaxing the sandbox to make it work.

@@ -66,7 +66,7 @@
   {% endif %}
   {% if scheme == "light dark" %}}{% endif %}
 </style>
-{% if plugin == "readability" or plugin == "defuddle" or plugin == "mercury" %}
+{% if plugin == "article" or plugin == "readability" or plugin == "defuddle" or plugin == "mercury" %}
 <script{% if request.archivebox_viewer_nonce %} nonce="{{ request.archivebox_viewer_nonce }}"{% endif %}>
   // The reader lays out an isolated article after each navigation. Its saved
   // styles can specify a light page and inline colors independently of the toolbar.
@@ -76,16 +76,7 @@
     if (!article?.head) return;
     const style = article.createElement("style");
     style.textContent = `
-      {% if scheme == "light dark" %}@media (prefers-color-scheme: dark) { {% endif %}
-      html, body { color-scheme: dark; background: #1e1e1e !important; color: #f4f0e6 !important; }
-      body :where(main, article, section, header, footer, aside, div, p, span, h1, h2, h3, h4, h5, h6,
-                  strong, em, small, font, ul, ol, li, blockquote, table, tr, td, th, a) {
-        color: inherit !important; background-color: transparent !important; border-color: #424242 !important;
-      }
-      body a[href] { color: #9fc6ee !important; }
-      body :is(code, pre, kbd, th) { background-color: #181818 !important; color: #f4f0e6 !important; }
-      body :is(figcaption, blockquote) { color: #bcb8b0 !important; }
-      {% if scheme == "light dark" %}}{% endif %}
+      {% include "core/reader_theme.css.html" %}
     `;
     article.head.append(style);
   }, true);
