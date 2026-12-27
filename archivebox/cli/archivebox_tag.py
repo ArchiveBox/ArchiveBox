@@ -65,24 +65,26 @@ def create_tags(names: Iterable[str]) -> int:
         return 1
 
     created_count = 0
+    failed_count = 0
     for name in name_list:
-        name = name.strip()
-        if not name:
+        try:
+            tag, created = Tag.get_or_create_by_name(name)
+        except ValueError as err:
+            rprint(f"[red]Could not create tag: {err}[/red]", file=sys.stderr)
+            failed_count += 1
             continue
-
-        tag, created = Tag.objects.get_or_create(name=name)
 
         if not is_tty:
             write_record(tag.to_json())
 
         if created:
             created_count += 1
-            rprint(f"[green]Created tag: {name}[/green]", file=sys.stderr)
+            rprint(f"[green]Created tag: {tag.name}[/green]", file=sys.stderr)
         else:
-            rprint(f"[dim]Tag already exists: {name}[/dim]", file=sys.stderr)
+            rprint(f"[dim]Tag already exists: {tag.name}[/dim]", file=sys.stderr)
 
     rprint(f"[green]Created {created_count} new tags[/green]", file=sys.stderr)
-    return 0
+    return 1 if failed_count else 0
 
 
 # =============================================================================
@@ -146,6 +148,7 @@ def update_tags(name: str | None = None) -> int:
     """
     from archivebox.misc.jsonl import read_stdin, write_record
     from archivebox.core.models import Tag
+    from archivebox.core.tag_util import rename_tag
 
     is_tty = sys.stdout.isatty()
 
@@ -155,6 +158,7 @@ def update_tags(name: str | None = None) -> int:
         return 1
 
     updated_count = 0
+    failed_count = 0
     for record in records:
         tag_id = record.get("id")
         old_name = record.get("name")
@@ -169,9 +173,13 @@ def update_tags(name: str | None = None) -> int:
                 tag = Tag.objects.get(name=old_name)
 
             # Apply updates from CLI flags
-            if name:
-                tag.name = name
-                tag.save()
+            if name is not None:
+                try:
+                    rename_tag(tag, name)
+                except ValueError as err:
+                    rprint(f"[red]Could not rename tag {tag.name}: {err}[/red]", file=sys.stderr)
+                    failed_count += 1
+                    continue
 
             updated_count += 1
 
@@ -183,7 +191,7 @@ def update_tags(name: str | None = None) -> int:
             continue
 
     rprint(f"[green]Updated {updated_count} tags[/green]", file=sys.stderr)
-    return 0
+    return 1 if failed_count else 0
 
 
 # =============================================================================
