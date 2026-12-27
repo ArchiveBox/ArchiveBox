@@ -24,7 +24,10 @@ if [[ $tree != "$published" ]]; then
     if [[ $(git rev-parse --is-shallow-repository) == true ]]; then
         git fetch -q --no-tags --unshallow --filter=blob:none origin dev
     fi
-    if ! git log --first-parent --format='%H:docs' HEAD -- docs | git cat-file --batch-check='%(objectname)' | grep -Fx "$published" >/dev/null; then
+    # Older commits stored docs as a submodule. Walk trees without trying to
+    # fetch the linked commits from the ArchiveBox repository.
+    history=$(git rev-list --first-parent --objects --filter=blob:none HEAD -- docs)
+    if ! grep -Fxq "$published docs" <<< "$history"; then
         echo '::error::Merge independent wiki or docs edits into dev/docs before publishing.'
         exit 1
     fi
