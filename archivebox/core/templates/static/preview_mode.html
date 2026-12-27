@@ -12,7 +12,7 @@
     border: 1px solid light-dark(#dfe4eb, #313131);
     border-radius: 6px;
   }
-  .preview-mode[hidden] { display: none; }
+  .preview-mode[hidden], .preview-mode:has(> a:only-child) { display: none; }
   .preview-mode a {
     font: 500 12px/20px var(--font-family-primary);
     padding: 0 8px;
@@ -31,7 +31,7 @@
   body:has(> iframe.document-preview) { display: flex; flex-direction: column; height: 100vh; }
   body > iframe.document-preview { flex: 1; min-height: 0; }
 </style>
-<div class="preview-mode" role="group" aria-label="{% translate 'File view' %}" {% if not standalone %}hidden{% endif %}>
+<div class="preview-mode" role="group" aria-label="{% translate 'Previewer' %}" {% if not standalone %}hidden{% endif %}>
   {% for name in previewers %}<a role="button" data-view="{{ name }}" href="?preview=1&amp;raw=1&amp;previewer={{ name }}">{{ name|title }}</a>{% endfor %}
 </div>
 {% if output_path or markdown %}<script{% if request.archivebox_viewer_nonce %} nonce="{{ request.archivebox_viewer_nonce }}"{% endif %} id="archivebox-marked">{% include "static/marked.umd.min.js" %}</script>{% endif %}

@@ -741,7 +741,8 @@ def test_snapshot_admission_preserves_the_real_hook_memory_reserve():
     import psutil
 
     admission = ResourceAdmission()
-    reserve = psutil.virtual_memory().total + psutil.swap_memory().total + 1
+    # The guard requires physical RAM even if swap is available.
+    reserve = psutil.virtual_memory().total + 1
     # The same configured reserve must reject warmup and measured parallel
     # work. No allocation or synthetic memory readings are needed to prove it.
     assert admission.memory_headroom(minimum_free=reserve) == 0

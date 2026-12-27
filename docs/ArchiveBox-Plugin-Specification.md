@@ -82,22 +82,13 @@ yt-dlp
 
 ### Match a hook to a URL
 
-[Bluesky](https://github.com/ArchiveBox/abx-plugins/blob/main/abx_plugins/plugins/bluesky/config.json) uses `input_url_patterns` to select when to run its Snapshot hook. The key is the hook filename without its script extension.
+[Bluesky](https://github.com/ArchiveBox/abx-plugins/blob/main/abx_plugins/plugins/bluesky/config.json) restricts capture to URLs on its own domain.
 
 ```json
-{
-  "input_url_patterns": {
-    "on_Snapshot__55_bluesky": {
-      "scheme": "https",
-      "domain": ["bsky.app"],
-      "noresults": "No matching bluesky URL",
-      "navigation_file": "chrome/navigation.json"
-    }
-  }
-}
+{"urls": ["https://*.bsky.app/*"]}
 ```
 
-When the navigation data rules out a match, the runner records `skipped` with the reason from `noresults`. A hook that runs and finds nothing to save returns `noresults`. To filter the URLs a Crawl accepts, use [`URL_ALLOWLIST` and `URL_DENYLIST`](https://archivebox.io/docs/dev/Configuration.html#url-allowlist).
+The wildcard `*.` includes the domain itself and subdomains. The runner considers the requested URL and observed URLs in `chrome/navigation.json`. It skips the hook only when it can rule out a match. A hook can override the plugin’s list in `hooks.<action>.urls`. To filter which URLs enter a crawl, use [`URL_ALLOWLIST` and `URL_DENYLIST`](https://archivebox.io/docs/dev/Configuration.html#url-allowlist).
 
 ## 🪝 Hook lifecycle
 
@@ -130,7 +121,24 @@ A foreground hook holds up the next hook until it exits. For `.bg.`, write and f
 
 `.finite.` describes a job that finishes on its own. `.daemon.` describes a service. Both use the same `.bg.` readiness and cleanup rules. If a required `.daemon.bg` process fails after startup, [abx-dl stops the affected Snapshot](https://github.com/ArchiveBox/abx-dl/blob/main/abx_dl/services/snapshot_service.py).
 
-To wait for a particular set of files, set `hook_wait_for_output_groups`. [Parse Text URLs](https://github.com/ArchiveBox/abx-plugins/blob/main/abx_plugins/plugins/parse_txt_urls/config.json) maps `on_Snapshot__71_parse_txt_urls` to `["saved-documents"]` so it can read files saved by other plugins.
+### Hook dependencies
+
+The ID of `chrome/on_Snapshot__30_chrome_navigate.js` is `chrome/Snapshot/navigate`. The action is the description without the optional leading plugin name and underscore. A hook named only for its plugin uses that name as its action. Number, extension and background flags control execution independently of this ID.
+
+```json
+{
+  "hooks": {
+    "parse_txt_urls": {"inputs": ["wget/**"]}
+  }
+}
+```
+
+- `after` lists hook IDs in the same event. Selected predecessors must finish or signal readiness before the hook starts. The runner chooses the lowest numbered ready hook and rejects cycles.
+- `inputs` identifies saved files. A consumer waits for earlier background writers in those plugin directories to finish. It can use existing files even when no writer ran.
+- `run: "all"` flushes and stops earlier background hooks before reading their final outputs. Hashes and the search indexes use this mode.
+- `concurrency` gives a positive per-plugin snapshot limit. A dynamic limit can be computed by `get_max_concurrent_snapshots` in `app.py`. The crawl algorithm handles admission and host limits.
+
+`archivebox pluginmap` lists the selected hooks in execution order with their IDs, input paths, dependencies, URL patterns and configured limits.
 
 ### Cleanup and signals
 
@@ -140,7 +148,7 @@ To wait for a particular set of files, set `hook_wait_for_output_groups`. [Parse
 | Crawl cleanup | `SIGTERM` for the remaining Crawl setup hooks after the Snapshots finish. |
 | Grace period expires | `SIGKILL` for processes still running. Normal cleanup allows the hook’s timeout. During an abort the runner caps the grace period at 15 seconds. |
 
-Handle `SIGTERM` by flushing output, emitting the final result and exiting. yt-dlp blocks `SIGTERM` during downloads so FFmpeg can finish merging files within the grace period. [Hashes](https://github.com/ArchiveBox/abx-plugins/blob/main/abx_plugins/plugins/hashes/config.json) and Sonic set `wait_for_background_cleanup: true` to read the finished files.
+Handle `SIGTERM` by flushing output, emitting the final result and exiting. yt-dlp blocks `SIGTERM` during downloads so FFmpeg can finish merging files within the grace period. [Hashes](https://github.com/ArchiveBox/abx-plugins/blob/main/abx_plugins/plugins/hashes/config.json) and Sonic use `run: "all"` to read the finished files.
 
 ArchiveBox handles [`SIGHUP`](https://github.com/ArchiveBox/ArchiveBox/blob/dev/archivebox/core/shutdown_util.py) in the parent process. The hook shutdown sequence starts with `SIGTERM`.
 

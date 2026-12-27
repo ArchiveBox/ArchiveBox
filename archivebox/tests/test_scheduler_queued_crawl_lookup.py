@@ -206,10 +206,11 @@ def test_refill_uses_edited_plugin_concurrency(crawl):
     runner = CrawlRunner(crawl)
     queues = AlgorithmURLsAllAtOnce(get_plugin_catalog().select(["chrome"]), depth=0, window=2, config=get_config(crawl=crawl))
     runner.algorithm = queues
-    for limit in (4, 1, 3):
+    assert queues.slots == {"git": 2, "wget": 12, "ytdlp": 3, "chrome": 2}
+    for limit in (4, 1, 3, 0):
         crawl.config = {**crawl.config, "CRAWL_MAX_CONCURRENT_SNAPSHOTS": limit}
         crawl.save(update_fields=["config"])
         config = get_config(crawl=Crawl.objects.get(pk=crawl.pk))
         assert config.CRAWL_MAX_CONCURRENT_SNAPSHOTS == limit
         asyncio.run(runner._snapshot_admission_capacity(config))
-        assert queues.slots["chrome"] == limit
+        assert queues.slots == {"git": 2, "wget": 12, "ytdlp": 3, "chrome": limit or 2}

@@ -668,7 +668,7 @@ def test_cancel_waiting_snapshot_releases_lease_while_same_host_is_busy(initiali
 @pytest.mark.timeout(120)
 def test_cancel_one_snapshot_stops_wget_and_runs_next_url(initialized_archive, blocking_http_server, recursive_test_site):
     port = get_free_port()
-    env = cli_env(live=True, server=True, port=port, PLUGINS="wget", SAVE_WGET="True", MAX_CONCURRENT_SNAPSHOTS="1")
+    env = cli_env(live=True, server=True, port=port, PLUGINS="wget", SAVE_WGET="True", CRAWL_MAX_CONCURRENT_SNAPSHOTS="1")
     token = create_admin_and_token(initialized_archive)
     next_url = recursive_test_site["root_url"]
     try:

@@ -116,7 +116,12 @@ def disk_backed_swap_free_bytes(swaps: str, zram_identifiers: set[str]) -> int:
 def host_swap_free_bytes(meminfo_swap_free: int) -> int:
     """Use only independently backed swap as extra capacity on Linux."""
     if not sys.platform.startswith("linux"):
-        return psutil.swap_memory().free
+        try:
+            return psutil.swap_memory().free
+        except OSError:
+            # macOS can expose RAM usage while denying the swap sysctl.
+            # Grant no extra capacity for swap we could not measure.
+            return 0
     try:
         swaps = Path("/proc/swaps").read_text()
     except OSError:
@@ -507,7 +512,7 @@ class ResourceAdmission:
         except (OSError, ValueError, KeyError):
             meminfo = {}
             required_memory = 0
-            host_swap_free = 0 if sys.platform.startswith("linux") or not include_swap else psutil.swap_memory().free
+            host_swap_free = host_swap_free_bytes(0) if include_swap else 0
             memory = psutil.virtual_memory()
             host_ram_available, host_ram_total = memory.available, memory.total
 

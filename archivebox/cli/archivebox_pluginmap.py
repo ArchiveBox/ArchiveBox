@@ -61,12 +61,12 @@ def pluginmap(
 
     from archivebox.plugins.hooks import (
         discover_hooks,
-        is_background_hook,
         normalize_hook_event_name,
     )
     from archivebox.plugins.discovery import (
         BUILTIN_PLUGINS_DIR,
         USER_PLUGINS_DIR,
+        get_plugin_catalog,
     )
 
     console = Console()
@@ -149,14 +149,26 @@ def pluginmap(
         hooks = discover_hooks(event_name, filter_disabled=not show_disabled) if has_direct_hooks else []
 
         hook_infos: list[dict[str, Any]] = []
+        catalog = get_plugin_catalog()
         for hook_path in hooks:
             plugin_name = hook_path.parent.name
+            plugin = catalog[plugin_name]
+            hook = next(h for h in plugin.hooks if h.path == hook_path)
+            rule = plugin.config.hooks.get(hook.action)
             hook_infos.append(
                 {
                     "path": str(hook_path),
                     "name": hook_path.name,
                     "plugin": plugin_name,
-                    "is_background": is_background_hook(hook_path.name),
+                    "id": hook.id,
+                    "order": hook.order,
+                    "is_background": hook.is_background,
+                    "after": rule.after if rule else [],
+                    "inputs": rule.inputs if rule else [],
+                    "run": rule.run if rule else None,
+                    "urls": plugin.urls_for(hook),
+                    "concurrency": plugin.manifest.get("concurrency"),
+                    "plugins": plugin.config.required_plugins,
                     "extension": hook_path.suffix,
                 },
             )
@@ -184,14 +196,16 @@ def pluginmap(
         table.add_column("BG", justify="center", width=4)
         table.add_column("Type", justify="center", width=5)
 
+        table.add_column("Scheduling")
         if hook_infos:
-            for hook in sorted(hook_infos, key=lambda h: h["name"]):
-                bg_marker = "[yellow]bg[/yellow]" if hook["is_background"] else ""
+            for entry in hook_infos:
+                bg_marker = "[yellow]bg[/yellow]" if entry["is_background"] else ""
                 table.add_row(
-                    hook["plugin"],
-                    hook["name"],
+                    entry["plugin"],
+                    entry["name"],
                     bg_marker,
-                    hook["extension"].lstrip("."),
+                    entry["extension"].lstrip("."),
+                    "\n".join([entry["id"], *(f"{key}={entry[key]}" for key in ("plugins", "after", "inputs", "run", "concurrency", "urls") if entry[key])]),
                 )
         else:
             table.add_row("[dim]-[/dim]", "[dim]No direct hooks[/dim]", "", "")

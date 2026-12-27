@@ -18,7 +18,7 @@ from abx_dl.models import Hook, Plugin
 from abx_dl.services import crawl_service, snapshot_service
 
 from archivebox.crawls.base_algorithm import BaseAlgorithm
-from archivebox.plugins.discovery import get_plugin_app, get_plugin_apps, get_plugin_catalog
+from archivebox.plugins.discovery import get_plugin_app, get_plugin_catalog
 from archivebox.plugins.url_outputs import parse_url_output
 from archivebox.services.snapshot_preview import primary_html
 
@@ -30,16 +30,16 @@ class AlgorithmURLsAllAtOnce(BaseAlgorithm):
         catalog = get_plugin_catalog()
         # Resolve limits on the worker that claimed the crawl. Only a plugin
         # can say whether its own capacity follows the configured window.
-        limits = {}
+        limits = {name: plugin.config.concurrency for name, plugin in catalog.items() if plugin.config.concurrency is not None}
         self.dynamic_limits = {}
         self.configured = int(config["CRAWL_MAX_CONCURRENT_SNAPSHOTS"])
-        for name, app in get_plugin_apps().items():
-            if hasattr(app, "get_max_concurrent_snapshots"):
-                self.dynamic_limits[name] = app.get_max_concurrent_snapshots
-                limits[name] = app.get_max_concurrent_snapshots(config)
-            elif hasattr(app, "MAX_CONCURRENT_SNAPSHOTS"):
-                limits[name] = app.MAX_CONCURRENT_SNAPSHOTS
-        self.shared = {name for name in limits if len(catalog[name].filter_hooks("Snapshot")) > 1}
+        for name, default in limits.items():
+            if resolve := getattr(get_plugin_app(name), "get_max_concurrent_snapshots", None):
+                self.dynamic_limits[name] = resolve, default
+                limits[name] = resolve(config) or default
+        # The same dependency graph determines which resources must remain
+        # available to other plugins during background cleanup.
+        self.shared = limits.keys() & {name for plugin in catalog.values() for name in plugin.config.required_plugins}
         selected = plugins.keys() & limits.keys()
         self.initial = max(1, sum(max((limits[n] for n in names), default=0) for names in (selected - self.shared, selected & self.shared)))
         self.slots = limits
@@ -72,8 +72,8 @@ class AlgorithmURLsAllAtOnce(BaseAlgorithm):
         # A saved concurrency edit must reach the producers too. Keep each
         # queue and its active owners intact, including while shrinking.
         self.configured = configured
-        for name, resolve in self.dynamic_limits.items():
-            self.slots[name] = resolve(config)
+        for name, (resolve, default) in self.dynamic_limits.items():
+            self.slots[name] = resolve(config) or default
             self.wake(name)
 
     def capacity(self, tracked, window):
@@ -110,7 +110,8 @@ class AlgorithmURLsAllAtOnce(BaseAlgorithm):
     async def crawl_service(self, install_plugins, setup_hooks, install, finish_setup):
         # Resolve the independent producers first. Leave every other
         # binary ahead of CrawlSetup, in the same order as before.
-        early = [p for p in install_plugins if p.name in self.slots and p.config.hook_output_groups and not p.filter_hooks("CrawlSetup")]
+        inputs = {name for plugin in install_plugins for name in plugin.input_plugins}
+        early = [p for p in install_plugins if p.name in self.slots and p.name in inputs and not p.filter_hooks("CrawlSetup")]
         if early and setup_hooks:
             await install(early)
             remaining = [p for p in install_plugins if p not in early]
@@ -222,6 +223,11 @@ class SnapshotService(snapshot_service.SnapshotService):
         self.promote_at = asyncio.get_running_loop().time() + self.snapshot_phase_timeout / 2
         self.useful: set[str] = set()
         self.held: set[str] = set()
+        self.inputs = {name for plugin in self.catalog.values() for name in plugin.input_plugins}
+        self.unfinished: dict[str, set[str]] = {}
+        for plugin, hook in self.hooks:
+            if plugin.name in queues.slots:
+                self.unfinished.setdefault(plugin.name, set()).add(hook.name)
         self.host = (urlsplit(self.url).hostname or "").rstrip(".")
         self.locks: dict[str, asyncio.Lock] = {}
         self.early_tasks: list[asyncio.Task[None]] = []
@@ -245,6 +251,8 @@ class SnapshotService(snapshot_service.SnapshotService):
             await asyncio.gather(stopped, turn, return_exceptions=True)
 
     async def on_SnapshotEvent(self, event: events.SnapshotEvent) -> None:
+        if event.output_dir != str(self.output_dir) or event.snapshot_id != self.snapshot.id:
+            return
         try:
             if not self.queues.depth:
                 await self.wait_for_turn(event, self.queues.acquire("", self))
@@ -333,15 +341,23 @@ class SnapshotService(snapshot_service.SnapshotService):
 
     async def on_ProcessCompletedEvent(self, event: events.ProcessCompletedEvent) -> None:
         name = event.plugin_name
-        if name in self.held and name in self.queues.shared:
-            # Cleanup stops unrelated plugins concurrently. Once this plugin's
-            # last process exits, another URL can use its slot even while
-            # another download is flushing. Earlier hook exits aren't enough.
-            if event.is_background and await self.bus.find(
+        if name in self.held and event.output_dir == str(self.output_dir / name):
+            # An interrupted hook may retry. The last completed hook in this
+            # snapshot releases the plugin while unrelated work continues.
+            remaining = self.unfinished[name]
+            if not event.cancelled:
+                remaining.discard(event.hook_name)
+            if not remaining:
+                self.release(name)
+                if not self.held:
+                    self.refill.set()
+            elif event.is_background and await self.bus.find(
                 events.SnapshotCleanupEvent,
                 snapshot_id=self.snapshot.id,
                 event_completed_at=None,
             ):
+                # Cleanup can stop background processes before all scheduled
+                # hooks ran. Confirm this plugin's writers have actually exited.
                 running = await self.bus.find(
                     events.ProcessStartedEvent,
                     plugin_name=name,
@@ -350,13 +366,11 @@ class SnapshotService(snapshot_service.SnapshotService):
                 )
                 if not running:
                     self.release(name)
-        elif not event.cancelled and name in self.held:
-            self.release(name)
-            if not self.held:
-                self.refill.set()
         await super().on_ProcessCompletedEvent(event)
 
     async def on_SnapshotCleanupEvent(self, event: events.SnapshotCleanupEvent) -> None:
+        if event.output_dir != str(self.output_dir) or event.snapshot_id != self.snapshot.id:
+            return
         # Only final cleanup can discard launches whose original position
         # was skipped. Earlier barriers still need their results.
         if event.finalize_snapshot:
@@ -384,7 +398,7 @@ class SnapshotService(snapshot_service.SnapshotService):
         if plugin.name not in self.queues.slots or not allow or not allow(self.url, self.catalog):
             return False
         cfg = plugin.config
-        waits = cfg.required_plugins or cfg.wait_for_background_cleanup or cfg.hook_wait_for_output_groups or cfg.input_url_patterns
+        waits = cfg.required_plugins or cfg.hooks or plugin.urls_for(hook)
         return hook.is_background and len(plugin.filter_hooks("Snapshot")) == 1 and not waits and not plugin.filter_hooks("CrawlSetup")
 
     def on_SnapshotEvent__for_hook(self, plugin, hook, patterns, stop):
@@ -392,7 +406,7 @@ class SnapshotService(snapshot_service.SnapshotService):
 
         def start_downloads(event: events.SnapshotEvent, *, producers: bool) -> None:
             for owner, command in self.hooks:
-                if command is not hook and bool(owner.config.hook_output_groups) == producers and self.can_start_early(owner, command):
+                if command is not hook and (owner.name in self.inputs) == producers and self.can_start_early(owner, command):
                     self.launches[command.full_name] = asyncio.create_task(launch(event, owner, command))
 
         async def launch(event: events.SnapshotEvent, owner: Plugin, command: Hook) -> None:

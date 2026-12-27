@@ -80,7 +80,7 @@ def test_crawl_setup_includes_pending_snapshot_plugin_selections(crawl):
     from django.utils import timezone
 
     from archivebox.core.models import Snapshot
-    from archivebox.plugins.discovery import get_plugin_app
+    from archivebox.plugins.discovery import get_plugin_catalog
     from archivebox.workers.runner import CrawlRunner
 
     crawl.config = {"PLUGINS": "hashes", "CRAWL_ALGORITHM": "urls-all-at-once"}
@@ -93,7 +93,7 @@ def test_crawl_setup_includes_pending_snapshot_plugin_selections(crawl):
         assert len(runner.load_run_state()) == 2
         assert runner.default_plugins == ["hashes"]
         assert set(require(runner.selected_plugins)) == {"hashes", "wget", "git"}
-        assert require(runner.algorithm).initial == max(require(get_plugin_app(name)).MAX_CONCURRENT_SNAPSHOTS for name in ("wget", "git"))
+        assert require(runner.algorithm).initial == max(require(get_plugin_catalog()[name].config.concurrency) for name in ("wget", "git"))
     finally:
         asyncio.run(runner.bus.destroy(clear=False))
 

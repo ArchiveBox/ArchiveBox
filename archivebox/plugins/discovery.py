@@ -51,14 +51,10 @@ def _validate_presentation_metadata(name: str, manifest: dict[str, Any]) -> None
         if key in string_fields:
             if not isinstance(value, str):
                 raise ValueError(f"{name}: {key} must be a string")
-        elif key in {"icon_hidden", "card_hidden", "card_interactive"} or (
-            key.startswith("snapshot_") and key != "snapshot_thumbnail_cards" and not key.endswith("_order")
-        ):
-            if type(value) is not bool:
-                raise ValueError(f"{name}: {key} must be boolean")
-        elif key.startswith("snapshot_") and key.endswith("_order"):
-            if type(value) is not int:
-                raise ValueError(f"{name}: {key} must be an integer")
+        elif key in {"icon_hidden", "card_hidden", "card_interactive", "snapshot_files"} and type(value) is not bool:
+            raise ValueError(f"{name}: {key} must be boolean")
+        elif key in {"snapshot_output_order", "snapshot_stack_order", "snapshot_thumbnail_order"} and type(value) is not int:
+            raise ValueError(f"{name}: {key} must be an integer")
 
     aliases = manifest.get("archive_result_aliases", [])
     if not isinstance(aliases, list) or any(not isinstance(value, str) or not value or value != value.strip() for value in aliases):
@@ -92,8 +88,6 @@ def _validate_presentation_metadata(name: str, manifest: dict[str, Any]) -> None
     if "default_output_path" in manifest:
         path = manifest["default_output_path"]
         relative_path("default_output_path", path)
-        if len(PurePosixPath(path).parts) != 1:
-            raise ValueError(f"{name}: default_output_path must be a filename")
 
     for previewer, patterns in manifest.get("previewers", {}).items():
         if not isinstance(patterns, list) or not all(isinstance(item, str) and item for item in patterns):
