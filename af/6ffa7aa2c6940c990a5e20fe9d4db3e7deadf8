@@ -1,0 +1,35 @@
+docs/ArchiveBox-Plugin-Specification.md
+  s_5ec7e1aa914d69::t_a22513b2cc0af8 3-10,14-18,21,23-27,30-32,34,36,38,42-46,65,67-69,71,90,100-102,111-112,129,139,242,356-357,420-421,424
+docs/Tailscale.md
+  s_5ec7e1aa914d69::t_d13b83e84a35bb 9,11,29,31,35-36,39,55
+docs/codeblocks.toml
+  s_5ec7e1aa914d69::t_1a11d96a6c146e 80
+docs/images/downloads/android.svg
+  s_5ec7e1aa914d69::t_e5d4b47fc7d8d8 1-6
+docs/images/downloads/ios.svg
+  s_5ec7e1aa914d69::t_818bca6cca951b 1-6
+docs/images/downloads/linux.svg
+  s_5ec7e1aa914d69::t_8696b2c61f3893 1-6
+docs/images/downloads/mac.svg
+  s_5ec7e1aa914d69::t_2490868144e97b 1-6
+docs/images/downloads/tailscale.svg
+  s_5ec7e1aa914d69::t_3f936543a414f6 1-6
+docs/images/downloads/windows.svg
+  s_5ec7e1aa914d69::t_7b7351fb2ded55 1-6
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "af6ffa7aa2c6940c990a5e20fe9d4db3e7deadf8",
+  "prompts": {},
+  "sessions": {
+    "s_5ec7e1aa914d69": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a216fa-9135-7f82-9814-886f24937e1b",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
