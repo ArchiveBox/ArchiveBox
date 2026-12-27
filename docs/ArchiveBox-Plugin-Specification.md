@@ -317,6 +317,8 @@ A standalone browser uses a directory URL with `?files=1`. On a snapshot detail 
 
 Read previewer options from `location.search`. To update a permalink, send `parent.postMessage({type: "archivebox-previewer-state", params: {filter: value}, replace: true}, "*")` from the selected frame. The browser prefixes each key with `previewer_` and removes keys set to `null`. Use `replace: true` for continuous changes such as typing.
 
+<a id="snapshot-list-viewers"></a>
+
 ## 🎞️ Viewers
 
 A viewer receives the authorized snapshots for the current search, smart folder, tag, domain or other filter. It can reuse thumbnail cards, full cards and previewers. Define the URL name and optional default [search query](https://archivebox.io/docs/dev/ArchiveBox-Query-Language.html) in `viewers.py`.
