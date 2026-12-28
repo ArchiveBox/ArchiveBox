@@ -1,0 +1,25 @@
+.github/sync-docs.py
+  s_5ec7e1aa914d69::t_953076ef82e6c9 1-124
+.github/test_sync_docs.py
+  s_5ec7e1aa914d69::t_ed7b9c9b2eed20 1-77
+.github/workflows/docs-build.yml
+  s_5ec7e1aa914d69::t_ae90b079996c09 6,8,32-33
+.github/workflows/docs-sync.yml
+  s_5ec7e1aa914d69::t_141d032dbeba59 1-39
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "f2c1d8a9277cf7e0f8727f5701b67bff1b0a3553",
+  "prompts": {},
+  "sessions": {
+    "s_5ec7e1aa914d69": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a216fa-9135-7f82-9814-886f24937e1b",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
