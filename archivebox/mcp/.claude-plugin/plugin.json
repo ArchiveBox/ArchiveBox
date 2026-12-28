@@ -1,6 +1,6 @@
 {
   "name": "archivebox",
-  "version": "1.2.3",
+  "version": "1.2.4",
   "description": "ArchiveBox is an open-source app for preserving web content on your own server. Give it a link or import your bookmarks to keep a copy you can search even after the original changes or disappears. Crawl websites, scrape social media posts, and extract text and metadata. Save photos, audio, video, PDFs, and office documents alongside the pages they came from. Search saved pages, organize folders, and archive new links across multiple servers from Claude.",
   "author": {
     "name": "ArchiveBox",

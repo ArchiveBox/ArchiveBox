@@ -377,6 +377,7 @@ def test_mcp_remote_servers(tmp_path, free_tcp_port_factory):
             assert saved.ok and token not in saved.text
             check = requests.post(setup + "servers", headers=headers, json={"check": addresses[0]}, timeout=10)
             assert check.json()["transport"] == "MCP"
+            assert check.json()["latency_ms"] >= 0
             assert check.json()["url"] in addresses
             assert token not in json.dumps(mcp.handle_tools_call({"name": "servers"}))
 
@@ -385,6 +386,16 @@ def test_mcp_remote_servers(tmp_path, free_tcp_port_factory):
         accounts = requests.get(setup + "servers", timeout=5).json()
         assert all("name" not in account for account in accounts)
         assert {url for account in accounts for url in account["addresses"]} == {*urls, alternate}
+        # The pencil edits one collection in place without returning its key to the browser.
+        edit = {"edit": urls[0], "addresses": [urls[0]]}
+        updated = requests.post(setup + "servers", headers=headers, json=edit, timeout=10)
+        assert updated.ok and len(updated.json()) == 2 and alternate not in updated.text
+        assert forms["Reading"]["token"] not in updated.text
+        for changes in ({"addresses": [urls[1]]}, {"token": forms["Projects"]["token"]}):
+            rejected = requests.post(setup + "servers", headers=headers, json={**edit, **changes}, timeout=10)
+            assert rejected.status_code == 400 and all(form["token"] not in rejected.text for form in forms.values())
+        restored = requests.post(setup + "servers", headers=headers, json={**edit, "addresses": [urls[0], alternate]}, timeout=10)
+        assert restored.ok and alternate in restored.text and len(restored.json()) == 2
         args = {"servers": urls, "path": "/api/v1/core/folders", "method": "POST", "body": {"name": "Research"}}
         request = {"name": "api", "arguments": args}
         result = mcp.handle_tools_call(request)

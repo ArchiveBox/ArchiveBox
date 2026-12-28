@@ -110,7 +110,7 @@ def route(addresses: list[str], expected: str | None = None, primary: str = "") 
     raise ValueError("Could not reach this ArchiveBox collection at its saved addresses.")
 
 
-def discover(addresses: list[str]) -> dict:
+def discover(addresses: list[str], saved: dict | None = None) -> dict:
     if not isinstance(addresses, list) or not 1 <= len(addresses) <= 32:
         raise ValueError("Enter 1 to 32 server addresses.")
     origins = list(dict.fromkeys(url.strip().rstrip("/") for url in addresses))
@@ -126,7 +126,12 @@ def discover(addresses: list[str]) -> dict:
             or parsed.scheme not in {"http", "https"}
         ):
             raise ValueError("Enter a server URL including http:// or https:// on each line.")
-    origin, identity = route(origins)
+    # Editing must keep the original collection and HTTPS requirement. A fresh
+    # discovery could pick an unrelated server and send it the saved key.
+    if saved:
+        origin, identity = route(origins, saved["collection_id"], saved["url"])
+    else:
+        origin, identity = route(origins)
     schema(origin)
     return {"url": origin, "addresses": origins, "collection_id": identity}
 

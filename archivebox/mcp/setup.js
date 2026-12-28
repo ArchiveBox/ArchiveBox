@@ -7,69 +7,116 @@ const message = text => { el('message').textContent = text }
 async function refresh(payload) {
     const response = await fetch('servers', payload && {
         method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload),
-    })
+    }).catch(() => { throw new Error('Reopen server settings from your ArchiveBox chat.') })
     const data = await response.json()
     if (!response.ok) throw new Error(data.error)
     if (payload?.discover || payload?.check) return data
     el('saved').hidden = !data.length
-    el('list').replaceChildren()
+    // Reuse untouched forms so saving a key never clears another server's pending edits.
+    const list = el('list')
+    const rows = new Map(Array.from(list.children, row => [row.dataset.url, row]))
     for (const account of data) {
-        const row = document.createElement('div')
-        row.className = 'row'
-        const name = document.createElement('strong')
-        const detail = document.createElement('small')
-        name.textContent = account.url + (account.read_only ? ' · Read only' : '')
-        detail.textContent = [account.username, ...account.addresses.filter(url => url !== account.url)].join(' · ')
-        name.append(detail)
-        const edit = document.createElement('button')
-        edit.textContent = 'Edit'
-        edit.onclick = () => {
-            start()
-            fields.url.value = account.addresses.join('\n')
-            fields.read_only.checked = account.read_only
-            fields.url.focus()
-            message('')
+        const row = rows.get(account.url)
+        if (!row || account.url === payload?.edit || row.dataset.account !== JSON.stringify(account)) {
+            const form = serverForm(account)
+            if (row) row.replaceWith(form)
+            else list.append(form)
         }
-        const remove = document.createElement('button')
-        remove.textContent = 'Remove'
-        remove.onclick = () => {
-            if (confirm('Remove ' + account.url + ' from ArchiveBox connections?')) {
-                message('')
-                refresh({remove: account.url}).catch(error => message(error.message))
-            }
-        }
-        const actions = document.createElement('div')
-        actions.className = 'actions'
-        const check = document.createElement('button')
-        check.textContent = 'Test'
-        const status = document.createElement('output')
-        check.onclick = async () => {
-            status.textContent = 'Checking connection…'
-            check.disabled = true
-            try {
-                const result = await refresh({check: account.url})
-                status.textContent = 'Connected via ' + result.transport + ' at ' + result.url
-            } catch (error) { status.textContent = error.message }
-            finally { check.disabled = false }
-        }
-        actions.append(check, edit)
-        for (const [title, path] of [['Admin','/admin/'], ['API docs','/api/v1/docs']]) {
-            const link = document.createElement('a')
-            link.href = new URL(path, account.url).href
-            link.textContent = title
-            link.target = '_blank'
-            link.rel = 'noreferrer'
-            actions.append(link)
-        }
-        actions.append(remove)
-        row.append(name, actions, status)
-        el('list').append(row)
+        rows.delete(account.url)
+    }
+    for (const row of rows.values()) row.remove()
+    checkServers()
+}
+
+const supportsLogin = url => url.protocol === 'https:' || ['localhost','127.0.0.1','[::1]'].includes(url.hostname)
+
+function serverForm(account) {
+    const form = el('server').content.firstElementChild.cloneNode(true)
+    const {token, urls, read_only} = form.elements
+    const editor = form.querySelector('.editor')
+    const pencil = form.querySelector('.edit')
+    const error = form.querySelector('.error')
+    const get = form.querySelector('.get')
+    form.dataset.url = account.url
+    form.dataset.account = JSON.stringify(account)
+    for (const url of account.addresses) {
+        const link = document.createElement('a')
+        link.href = url + '/admin/'
+        link.textContent = url
+        link.title = 'Open ArchiveBox admin'
+        link.target = '_blank'
+        link.rel = 'noreferrer'
+        form.querySelector('.urls').append(link)
+    }
+    form.querySelector('.meta span').textContent = account.username + (account.read_only ? ' · Read only' : '')
+    urls.defaultValue = account.addresses.join('\n')
+    read_only.defaultChecked = account.read_only
+    read_only.disabled = fields.read_only.disabled
+    pencil.onclick = form.querySelector('.cancel').onclick = () => {
+        form.reset()
+        error.textContent = ''
+        editor.hidden = !editor.hidden
+        pencil.setAttribute('aria-expanded', String(!editor.hidden))
+        form.querySelector('.key').hidden = !editor.hidden
+        if (!editor.hidden) urls.focus()
+    }
+    async function update(payload) {
+        if (form.ariaBusy === 'true') return
+        form.ariaBusy = 'true'
+        token.readOnly = true
+        error.textContent = payload.login ? 'Complete sign-in in the ArchiveBox window.' : 'Saving…'
+        try { await refresh(payload) }
+        catch (err) { error.textContent = err.message }
+        finally { form.ariaBusy = 'false'; token.readOnly = false }
+    }
+    form.querySelector('.remove').onclick = () => {
+        if (confirm('Remove ' + account.url + ' from ArchiveBox connections?')) update({remove: account.url})
+    }
+    get.href = account.url + '/admin/api/apitoken/'
+    if (supportsLogin(new URL(account.url))) get.onclick = event => {
+        event.preventDefault()
+        update({edit: account.url, login: true})
+    }
+    token.onchange = () => {
+        if (token.value.trim()) update({edit: account.url, token: token.value.trim()})
+    }
+    // Pasting completes the key in one action. Wait for blur or Enter for
+    // typed keys so we never submit partial credentials as the user types.
+    token.oninput = event => {
+        if (event.inputType === 'insertFromPaste') token.onchange()
+    }
+    form.onsubmit = event => {
+        event.preventDefault()
+        if (editor.hidden) return token.onchange()
+        const addresses = urls.value.trim().split(/\s+/)
+        update({edit: account.url, addresses, read_only: read_only.checked})
+    }
+    return form
+}
+
+function checkServers() {
+    // Update only the indicator on focus. Rebuilding the forms would lose
+    // the address or key the user was editing before switching windows.
+    for (const form of el('list').children) {
+        const status = form.querySelector('.meta output')
+        if (status.dataset.state === 'checking') continue
+        status.dataset.state = 'checking'
+        status.textContent = 'Checking…'
+        refresh({check: form.dataset.url}).then(result => {
+            status.dataset.state = 'connected'
+            status.textContent = 'Connected · ' + result.latency_ms + ' ms'
+            status.title = result.transport + ' · ' + result.url
+        }).catch(error => {
+            status.dataset.state = 'error'
+            status.textContent = 'Disconnected · ' + error.message
+        })
     }
 }
-refresh().catch(error => message(error.message))
+window.addEventListener('focus', checkServers)
 fetch('defaults').then(response => response.json()).then(defaults => {
     if (!fields.url.value) fields.url.value = defaults.addresses.join('\n')
     fields.read_only.defaultChecked = fields.read_only.disabled = defaults.read_only
+    return refresh()
 }).catch(error => message(error.message))
 
 function start() {
@@ -105,7 +152,7 @@ el('form').onsubmit = async event => {
             el('account').hidden = false
             el('origin').textContent = url.origin
             el("getkey").href = url.origin + "/admin/api/apitoken/"
-            const login = url.protocol === 'https:' || ['localhost','127.0.0.1','[::1]'].includes(url.hostname)
+            const login = supportsLogin(url)
             el('login').hidden = el('loginhelp').hidden = !login
             el('manual').open = !login
             return

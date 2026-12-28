@@ -7,6 +7,7 @@ import subprocess
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread, Timer
+from time import perf_counter
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
@@ -86,12 +87,26 @@ def setup_url() -> str:
                 form = json.loads(self.rfile.read(size))
                 if "check" in form:
                     account = remote.server_at(remote.servers(), form["check"])
+                    # Show the health request's round trip, not the time spent
+                    # downloading the API schema and negotiating the MCP session.
+                    start = perf_counter()
                     url, _ = remote.route(account["addresses"], account["collection_id"], account["url"])
+                    latency_ms = round((perf_counter() - start) * 1000)
                     transport = remote.check_access(url, account["token"])
-                    return self.send_data(json.dumps({"url": url, "transport": transport}).encode())
+                    return self.send_data(json.dumps({"url": url, "transport": transport, "latency_ms": latency_ms}).encode())
                 if "discover" in form:
                     return self.send_data(json.dumps(remote.discover(form["discover"])).encode())
-                if form.pop("login", False):
+                login = form.pop("login", False)
+                if "edit" in form:
+                    # Keep keys on disk. A blank field means reuse the key only
+                    # after checking the edited addresses against this collection.
+                    saved = remote.server_at(remote.servers(), form["edit"])
+                    connection = remote.discover(form.get("addresses", saved["addresses"]), saved)
+                    read_only = saved["read_only"] if remote.READ_ONLY else form.get("read_only", saved["read_only"])
+                    if not login:
+                        connection["token"] = form.get("token") or saved["token"]
+                    form = {**connection, "read_only": read_only}
+                if login:
                     url = urlsplit(form["url"])
                     if url.scheme != "https" and not (url.scheme == "http" and url.hostname in {"localhost", "127.0.0.1", "::1"}):
                         raise ValueError("Sign in over HTTPS or localhost.")

@@ -6,36 +6,37 @@
 <link rel="icon" href="icon.png">
 <style>
 * { box-sizing:border-box }
-:root { font: 16px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; color:#271e24; background:#f7f5f6; --berry:#9b2854; --line:#ddd6da }
-body { margin:0 auto; padding:clamp(20px,5vh,54px) 16px; max-width:960px }
+:root { font: 16px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; color:#271e24; background:#f6f5f7; --muted:#695d67; --tint:#f9edf2; --surface:white; --green:#157047; --berry:#9b2854; --line:#ddd6da }
+body { margin:0 auto; padding:clamp(20px,5vh,54px) 16px; max-width:1000px }
 header,.row,button,.choice { display:flex;align-items:center;gap:10px }
 header { font-size:21px;font-weight:700;letter-spacing:-.6px;margin-bottom:24px }
 img { border-radius:9px }
-section { background:white;padding:clamp(18px,4vw,28px);border:1px solid var(--line);border-radius:18px;box-shadow:0 4px 14px #37132306;margin-bottom:16px }
+section { background:var(--surface);padding:clamp(18px,4vw,28px);border:1px solid var(--line);border-radius:18px;box-shadow:0 4px 14px #37132306;margin-bottom:16px }
 h1,h2 { margin:0 0 18px; font-size:23px;letter-spacing:-.55px }
 h2 { font-size:18px;margin-bottom:10px }
 textarea { resize:vertical; min-height:68px }
 label { display:block;font-weight:550;font-size:14px;margin-bottom:14px }
-input,textarea,button { width:100%;font:inherit;font-size:16px;padding:11px 13px;border-radius:9px;border:1px solid var(--line);background:white;color:inherit }
+input,textarea,button { width:100%;font:inherit;font-size:16px;padding:11px 13px;border-radius:9px;border:1px solid var(--line);background:var(--surface);color:inherit }
 input,textarea { margin-top:5px;font-weight:400 }
+textarea::placeholder { color:var(--muted);opacity:1 }
 input:focus,textarea:focus,button:focus-visible { outline:3px solid #9b28542b; border-color:var(--berry) }
 button { justify-content:center;cursor:pointer;font-size:15px;font-weight:600;color:var(--berry) }
-button:hover { background:#faf1f5 }
-button[type=submit] { background:var(--berry);color:white;border-color:var(--berry);margin-top:18px }
+button:hover { background:var(--tint) }
+button[type=submit] { background:#9b2854;color:white;border-color:#9b2854;margin-top:18px }
 button[type=submit]:hover { background:#802248 }
 button:disabled { opacity:.6;cursor:wait }
-.choice { margin:18px 0;color:#746771;font-size:13px }
+.choice { margin:18px 0;color:var(--muted);font-size:13px }
 .choice:before,.choice:after { content:"";height:1px;flex:1;background:var(--line) }
-small { display:block;color:#71616b;overflow-wrap:anywhere;font-size:14px;font-weight:400 }
+small { display:block;color:var(--muted);overflow-wrap:anywhere;font-size:14px;font-weight:400 }
 .row { justify-content:space-between;padding:10px 0;overflow-wrap:anywhere }
-.row+.row { border-top:1px solid var(--line) }
+
 .row button { flex:none;white-space:nowrap;font-size:14px;width:auto;padding:7px 10px }
 .qr { padding:0 }
 .qr button { flex:1;min-height:45px }
 a { color:var(--berry) }
 @media (max-width:380px) { .qr { flex-direction:column } .qr button { width:100% } }
 #message { margin:0 0 14px;color:var(--berry);font-size:15px }
-output { font-size:14px;color:#695860 }
+output { font-size:14px;color:var(--muted) }
 output:empty,#message:empty,[hidden] { display:none }
 #loginhelp { margin-top:9px }
 details { margin-top:20px;border-top:1px solid var(--line) }
@@ -47,7 +48,7 @@ main { display:grid; grid-template-columns:minmax(0,1.55fr) minmax(260px,1fr); a
 header { margin-bottom:18px }
 header a { font-size:14px; margin-left:auto; font-weight:550; letter-spacing:0 }
 aside { padding:6px 12px }
-aside p, .hint { color:#695860; font-size:15px; margin:0 0 17px }
+aside p, .hint { color:var(--muted); font-size:15px; margin:0 0 17px }
 aside h2 { margin-top:18px }
 aside h2:first-child { margin-top:0 }
 aside blockquote { margin:0 0 12px; padding-left:12px; border-left:3px solid #dfb8c7; font-size:15px }
@@ -56,20 +57,71 @@ nav a { display:flex; justify-content:space-between; align-items:center; padding
 nav a:after { content:"↗"; font-weight:400 }
 a { text-decoration:none }
 a:hover { text-decoration:underline }
-#list .row { display:grid; gap:12px; grid-template-columns:minmax(0,1fr); justify-content:stretch }
-#list small { margin-top:4px }
-.actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; font-size:14px }
-.actions a { padding:4px }
-.actions button:last-child { margin-left:auto; color:#725661 }
+#saved { background:none;border:none;box-shadow:none;padding:0 }
+#saved h2 { margin:0 0 12px 3px;font-size:23px }
+.server { background:var(--surface);border:1px solid var(--line);border-radius:18px;margin:0 0 12px;padding:18px 20px;box-shadow:0 2px 8px #37132305 }
+.server .row { padding:0 }
+.server svg { flex:none;width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round }
+.urls a { display:block;font-weight:650;letter-spacing:-.35px;font-size:17px;color:inherit }
+.urls a+a { color:var(--muted);font-size:14px;letter-spacing:0;font-weight:400 }
+.server .edit { align-self:flex-start;border-radius:50%;border:0;background:var(--tint);padding:9px }
+.server .edit:hover,.get:hover { filter:brightness(.94) }
+.meta { display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;margin:7px 0 14px;color:var(--muted);font-size:13px;overflow-wrap:anywhere }
+.meta output { font-size:inherit;font-weight:550;font-variant-numeric:tabular-nums }
+.meta output:before { content:"";display:inline-block;background:currentColor;width:8px;height:8px;vertical-align:1px;border-radius:50%;margin-right:6px }
+[data-state=connected] { color:var(--green) }
+[data-state=error],.server .remove { color:#bf3636 }
+.key:not([hidden]) { display:flex;gap:10px;align-items:stretch }
+.key label { display:flex;flex:1;min-width:0;align-items:center;gap:10px;color:var(--muted);margin:0;white-space:nowrap;padding:0 12px;border:1px solid var(--line);border-radius:10px }
+.key label:focus-within { border-color:var(--berry);outline:3px solid #9b285422 }
+.key input { min-width:0;outline:none;border:none;margin:0;padding:9px 0 }
+.key input::placeholder { letter-spacing:2px;color:var(--muted) }
+.get { display:flex;align-items:center;justify-content:center;gap:6px;width:auto;font-size:14px;font-weight:600;padding:10px 13px;background:var(--tint);border:0;border-radius:10px }
+.editor .row { margin-top:14px }
+.editor button[type=submit] { margin:0 }
+.editor .remove { margin-right:auto;border:0;padding-left:0 }
+.server .error { display:block;color:#b33131;margin-top:10px;overflow-wrap:anywhere }
+.server .error:empty { display:none }
+.server[aria-busy=true] { cursor:progress }
+.server[aria-busy=true] .error { color:var(--muted) }
+.server[aria-busy=true] :is(button,.get) { pointer-events:none;opacity:.6 }
 .check { display:flex; align-items:center; gap:9px; margin:14px 0 0 }
 .check input { width:18px; height:18px; margin:0; accent-color:var(--berry) }
 @media(max-width:730px) { main { display:block } body { max-width:570px } aside { padding:10px 6px } }
-@media(max-width:420px) { .actions { gap:5px } .actions button { padding:6px 8px } }
+@media(max-width:420px) {
+    body { padding:18px 12px } .server { padding:15px } .key { gap:7px } .get { padding:9px }
+    textarea::placeholder { font-size:14px } .editor .row { flex-wrap:wrap }
+}
+@media(prefers-color-scheme:dark) {
+    :root { color-scheme:dark;background:#181618;color:#faf7f9;--surface:#262326;--line:#484247;--berry:#ff99bf;--tint:#472a38;--muted:#c3b7bf;--green:#78dca9 }
+    .server .error,[data-state=error],.server .remove { color:#ff9898 }
+}
 </style>
 <header><img src="icon.png" width="36" height="36" alt="">ArchiveBox<a target="_blank" rel="noreferrer" href="https://archivebox.io/">archivebox.io ↗</a></header>
 <main>
 <div>
-<section id="saved" hidden><h2>Connected servers</h2><div id="list"></div></section>
+<template id="server">
+<form class="server">
+<div class="row">
+<div class="urls"></div>
+<button class="edit" type="button" aria-label="Edit server addresses" title="Edit server addresses" aria-expanded="false">
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l4 4M4 16L17 3a2.83 2.83 0 0 1 4 4L8 20l-5 1z"/></svg>
+</button>
+</div>
+<div class="meta"><output>Checking…</output><span></span></div>
+<div class="key">
+<label>API key<input type="password" name="token" placeholder="••••••••••••" title="Paste a replacement API key" autocomplete="off" spellcheck="false"></label>
+<a class="get" target="_blank" rel="noreferrer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 14a6 6 0 1 0-4-4l-8 8v4h4v-3h3v-3h3z"/><circle cx="16.5" cy="7.5" r="1"/></svg>Get key</a>
+</div>
+<div class="editor" hidden>
+<label>Server URLs<textarea name="urls" rows="3" spellcheck="false" required></textarea></label>
+<label class="check"><input type="checkbox" name="read_only">Read-only access</label>
+<div class="row"><button class="remove" type="button">Remove</button><button class="cancel" type="button">Cancel</button><button type="submit">Save</button></div>
+</div>
+<output class="error"></output>
+</form>
+</template>
+<section id="saved" hidden><h2>Servers</h2><div id="list"></div></section>
 <section>
 <h1>Add server</h1>
 <p class="hint">Scan the QR code from your ArchiveBox server app or enter its addresses.</p>
@@ -84,7 +136,7 @@ a:hover { text-decoration:underline }
 <video id="video" playsinline muted hidden></video>
 <div class="choice">or</div>
 <label>Server URLs<textarea name="url" rows="3" placeholder="http://192.168.1.42:5797
-https://archivebox.tailnet-name.ts.net
+https://archivebox.tailnet.ts.net
 https://web.archivebox.io" required spellcheck="false"></textarea></label>
 
 <button type="submit" id="next">Continue</button>
