@@ -5,6 +5,7 @@
 """Tests for archivebox extract command."""
 
 from archivebox.tests import streaming_content, require
+import json
 import shutil
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -219,6 +220,12 @@ def test_extract_runs_custom_plugin_discovered_from_data_dir(initialized_archive
     custom_plugin_name = "custom_parse_txt_urls"
     custom_plugin_dir = initialized_archive / "custom_plugins" / custom_plugin_name
     shutil.copytree(Path(get_plugins_dir()) / "parse_txt_urls", custom_plugin_dir)
+    # abx-dl checks that the manifest names the directory being loaded.
+    # This copy must register separately from the bundled parser.
+    manifest_path = custom_plugin_dir / "config.json"
+    manifest = json.loads(manifest_path.read_text())
+    manifest["name"] = custom_plugin_name
+    manifest_path.write_text(json.dumps(manifest))
     input_path = initialized_archive / "custom-plugin-input.txt"
     input_path.write_text("https://example.com\nhttps://example.org\n", encoding="utf-8")
     env = cli_env(PLUGINS=f"{custom_plugin_name},hashes", HASHES_ENABLED="True")

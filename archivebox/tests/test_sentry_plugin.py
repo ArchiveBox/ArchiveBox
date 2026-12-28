@@ -839,10 +839,13 @@ for enabled in [False, True]:
             "import logging, sentry_sdk; "
             "client = sentry_sdk.get_client(); assert client.is_active(); "
             "assert 'django' in client.integrations; "
-            "assert client.options['send_default_pii'] is False; "
-            "assert client.options['include_local_variables'] is False; "
+            # Sentry 3 groups privacy options under data_collection. Metrics are
+            # sent unless a filter drops them. Check actual delivery below too.
+            "assert client.options['data_collection']['user_info'] is False; "
+            "assert client.options['data_collection']['stack_frame_variables'] is False; "
+            "assert client.options['data_collection']['http_bodies'] == []; "
             "assert client.options['max_request_body_size'] == 'never'; "
-            "assert client.options['enable_metrics'] is True; "
+            "assert client.options['before_send_metric'] is None; "
             "assert client.options['profile_session_sample_rate'] == 1; "
             "assert client.options['profile_lifecycle'] == 'manual'; "
             "logging.getLogger('archivebox.sentry_test').warning('Sentry breadcrumb acceptance'); "
@@ -1016,7 +1019,8 @@ for enabled in [False, True]:
     failure = next(event for event in events if "sentry_acceptance_invalid_tag" in str(event.get("exception", "")))
     assert failure["exception"]["values"][-1]["type"] == "TemplateSyntaxError"
     assert failure["request"]["url"].endswith("/admin/login/")
-    assert failure["request"]["data"] == ""
+    # With request body collection disabled SDK 3 omits the field entirely.
+    assert "data" not in failure["request"]
     assert "sentry-private-request-body" not in json.dumps(items)
     assert "sentry-private-authorization" not in json.dumps(items)
     assert all("vars" not in frame for exc in failure["exception"]["values"] for frame in exc["stacktrace"]["frames"])

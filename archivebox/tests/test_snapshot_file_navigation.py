@@ -471,11 +471,13 @@ def test_citation_previewer_search_and_permalinks(snapshot, live_server, browser
         listing = frame.content_frame
         # The file filter belongs to the listing, hidden in Preview.
         listing.get_by_role("button", name="Split view", exact=True).click()
-        listing.locator("#search").fill("papers")
+        listing.locator("#search").fill("scholarly")
         search.fill("Arbic")
-        page.wait_for_function("location.hash.includes('previewer_filter=Arbic') && location.hash.includes('browse_filter=papers')")
+        page.wait_for_function("location.hash.includes('previewer_filter=Arbic') && location.hash.includes('browse_filter=scholarly')")
         page.reload()
-        expect(listing.locator("#search")).to_have_value("papers")
+        expect(listing.locator("#search")).to_have_value("scholarly")
+        # The preview stays open even when the file filter hides every row.
+        expect(listing.locator("#entries .entry-name")).to_have_text([output.name])
         expect(search).to_have_value("Arbic")
         expect(viewer.locator(".author")).to_have_count(1)
         listing.locator('[data-view="source"]').click()
