@@ -130,9 +130,10 @@
         border-bottom: 1px solid var(--line);
         padding: 8px 16px;
       }
-      .size {
-        width: 94px;
-      }
+      /* Reserve room for a folder estimate like ≈123.4 GB without
+         taking two extra cell paddings away from long filenames. */
+      .size { width: 5em; }
+      td.size, th.size button { padding-inline: 0; text-align: right; }
       .date {
         width: 124px;
       }
@@ -185,6 +186,7 @@
       }
       @container (max-width: 460px) {
         .date { display: none; }
+        .directory-entry td:first-child { padding-inline-end: 6px; }
       }
       @container (max-width: 330px) {
         .size { display: none; }
