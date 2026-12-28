@@ -612,7 +612,17 @@ def test_abx_dl_executes_python_hooks_through_abxpkg_shebang(tmp_path):
     assert process.env["SNAP_DIR"] == str(snap_dir)
     records = process.parse_records_from_text(process.stdout)
     source_hash = hashlib.sha256(b"real runtime hook input").hexdigest()
-    assert records == [{"type": "ArchiveResult", "status": "succeeded", "output_str": f"0.0MB {source_hash[:12]}"}]
+    assert records == [
+        {
+            "type": "ArchiveResult",
+            "status": "succeeded",
+            "output_str": f"0.0MB {source_hash[:12]}",
+            "output_json": {
+                "@context": "https://schema.org",
+                "@graph": [{"@type": "DataDownload", "name": "file_inventory", "position": 0, "contentUrl": "hashes.json"}],
+            },
+        },
+    ]
     hashes = json.loads((output_dir / "hashes.json").read_text())
     source = hashes["files"][0]
     assert source["path"] == "source.txt"

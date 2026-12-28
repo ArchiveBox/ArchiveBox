@@ -396,10 +396,12 @@ def snapshot_articles(snapshots):
 
 
 def favicon_results():
-    """Fetch only the archived outputs eligible to be favicons."""
+    """Use the declared icon priorities and output paths for compact domain rows."""
+    # Domains prefetch many captures at once. Keep the full hook metadata
+    # deferred here, just as for captures created before JSON-LD was emitted.
     return (
         ArchiveResult.objects.filter(plugin__in=get_snapshot_role_names("list_icon"), status=ArchiveResult.StatusChoices.SUCCEEDED)
-        .only("id", "snapshot_id", "plugin", "status", "output_str", "output_files", "output_json")
+        .only("id", "snapshot_id", "plugin", "status", "output_str", "output_files")
         .order_by("plugin", "id")
     )
 

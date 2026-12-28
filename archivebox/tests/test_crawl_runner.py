@@ -1243,11 +1243,18 @@ def test_abx_process_service_background_process_finishes_after_process_exit(tmp_
             await completed.event_results_list()
             assert completed.status == "succeeded"
             records = [record for record in Process.parse_records_from_text(completed.stdout) if record.get("type") == "ArchiveResult"]
+            saved = f"127.0.0.1+{recursive_test_site['base_url'].rsplit(':', 1)[-1]}/index.html"
             assert records == [
                 {
                     "type": "ArchiveResult",
                     "status": "succeeded",
-                    "output_str": f"wget/127.0.0.1+{recursive_test_site['base_url'].rsplit(':', 1)[-1]}/index.html",
+                    "output_str": f"wget/{saved}",
+                    "output_json": {
+                        "@context": "https://schema.org",
+                        "@graph": [
+                            {"@type": "MediaObject", "name": "html", "position": 2, "contentUrl": saved, "encodingFormat": "text/html"},
+                        ],
+                    },
                 },
             ]
             assert completed.output_dir == str(plugin_output_dir)
