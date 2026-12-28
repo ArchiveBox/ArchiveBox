@@ -7,11 +7,14 @@ import secrets
 import tempfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
+from threading import local
 from urllib.parse import urlsplit
 
 import requests
+from urllib3.exceptions import NewConnectionError
 
 MCP_PATH = "/api/v1/mcp"
+_http = local()
 
 
 def server_dir() -> Path:
@@ -30,36 +33,43 @@ def server_at(accounts: list[dict], url: str) -> dict:
     raise ValueError("Select a saved URL from servers.")
 
 
-def request(origin: str, path: str, *, method="GET", token="", query=None, body=None) -> dict:
-    # Never follow a redirect with credentials or allow session/.netrc credentials
-    # from another tool to override the key selected for this archive.
-    with requests.Session() as session:
-        session.trust_env = False
-        if path == MCP_PATH:
-            session.headers["Accept"] = "application/json, text/event-stream"
-        if token:
-            session.headers["Authorization"] = f"Bearer {token}"
-        with session.request(
-            method,
-            origin + path,
-            params=query,
-            json=body,
-            allow_redirects=False,
-            timeout=(5, 30),
-            stream=True,
-        ) as response:
-            if not 200 <= response.status_code < 300:
-                raise ValueError(f"ArchiveBox returned HTTP {response.status_code}. Check the server address and account permissions.")
-            if response.status_code == 204 or (path == MCP_PATH and response.status_code == 202):
-                return {}
-            if "application/json" not in response.headers.get("Content-Type", ""):
-                raise ValueError("Expected an ArchiveBox JSON response.")
-            data = bytearray()
-            for chunk in response.iter_content(65536):
-                data.extend(chunk)
-                if len(data) > 4 * 1024 * 1024:
-                    raise ValueError("Response too large. Narrow the query or reduce the limit.")
-            return json.loads(data)
+def request(origin: str, path: str, *, method="GET", token="", query=None, body=None, collection_id="") -> dict:
+    # Keep TLS connections alive across stdio calls. Each setup thread owns its
+    # own session, and only this request receives the selected account's key.
+    if not hasattr(_http, "session"):
+        _http.session = requests.Session()
+        _http.session.trust_env = False
+    session = _http.session
+    session.cookies.clear()
+    headers = {}
+    if path == MCP_PATH:
+        headers["Accept"] = "application/json, text/event-stream"
+    if collection_id:
+        headers["X-ArchiveBox-Collection"] = collection_id
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    with session.request(
+        method,
+        origin + path,
+        headers=headers,
+        params=query,
+        json=body,
+        allow_redirects=False,
+        timeout=(5, 30),
+        stream=True,
+    ) as response:
+        if not 200 <= response.status_code < 300:
+            raise ValueError(f"ArchiveBox returned HTTP {response.status_code}. Check the server address and account permissions.")
+        if response.status_code == 204 or (path == MCP_PATH and response.status_code == 202):
+            return {}
+        if "application/json" not in response.headers.get("Content-Type", ""):
+            raise ValueError("Expected an ArchiveBox JSON response.")
+        data = bytearray()
+        for chunk in response.iter_content(65536):
+            data.extend(chunk)
+            if len(data) > 4 * 1024 * 1024:
+                raise ValueError("Response too large. Narrow the query or reduce the limit.")
+        return json.loads(data)
 
 
 def schema(origin: str) -> dict:
@@ -143,7 +153,7 @@ def connect(url: str, addresses: list[str], collection_id: str, token: str) -> N
     account = request(origin, "/api/v1/auth/check_api_token", method="POST", body={"token": token})
     if account.get("success") is not True:
         raise ValueError("Check the API key for this server.")
-    check_access(origin, token)
+    transport = check_access(origin, token)
     # Per-server files avoid lost updates between apps. Atomic replacement keeps
     # readers from observing partial credentials. NamedTemporaryFile uses 0600.
     directory = server_dir()
@@ -165,6 +175,7 @@ def connect(url: str, addresses: list[str], collection_id: str, token: str) -> N
                 "url": origin,
                 "username": account["username"],
                 "token": token,
+                "transport": transport,
             },
             saved,
         )
@@ -189,7 +200,14 @@ def check_access(origin: str, token: str) -> str:
     # check_api_token also accepts limited snapshot keys. Check the actual
     # permission before creating or replacing a saved connection.
     if MCP_PATH in schema(origin)["paths"]:
-        mcp_call(origin, token)
+        client = json.loads(Path(__file__).with_name("manifest.json").read_text())
+        info = {"name": client["name"], "version": client["version"]}
+        params = {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": info}
+        init = {"jsonrpc": "2.0", "method": "initialize", "id": 1, "params": params}
+        reply = request(origin, MCP_PATH, method="POST", token=token, body=init)
+        if reply.get("result", {}).get("serverInfo", {}).get("name") != "archivebox-mcp":
+            raise ValueError("Expected an ArchiveBox MCP server.")
+        request(origin, MCP_PATH, method="POST", token=token, body={"jsonrpc": "2.0", "method": "notifications/initialized"})
         return "MCP"
     check_legacy_access(origin, token)
     return "REST"
@@ -201,34 +219,28 @@ def check_legacy_access(origin: str, token: str):
     request(origin, "/api/v1/core/folders/rules", token=token)
 
 
-def mcp_call(origin: str, token: str, name: str = "", arguments: dict | None = None) -> dict:
-    """Use a new stateless session for each target so address changes are safe."""
-
-    def send(method, params, number=None):
-        message = {"jsonrpc": "2.0", "method": method, "params": params}
-        if number is not None:
-            message["id"] = number
-        reply = request(origin, MCP_PATH, method="POST", token=token, body=message)
-        if number is None:
-            return {}
-        if not isinstance(reply, dict):
-            raise ValueError("Invalid ArchiveBox MCP response.")
-        if "error" in reply:
-            raise ValueError(reply["error"]["message"])
-        if reply.get("id") != number or "result" not in reply:
-            raise ValueError("Invalid ArchiveBox MCP response.")
-        return reply["result"]
-
-    client = json.loads(Path(__file__).with_name("manifest.json").read_text())
-    info = {"name": client["name"], "version": client["version"]}
-    send("initialize", {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": info}, 1)
-    send("notifications/initialized", {})
-    if not name:
-        return {}
-    result = send("tools/call", {"name": name, "arguments": arguments}, 2)
-    if "structuredContent" not in result:
-        raise ValueError("Missing ArchiveBox MCP result.")
-    return result["structuredContent"]
+def mcp_call(server: dict, name: str, arguments: dict) -> dict:
+    # ArchiveBox HTTP MCP is stateless. Setup has already verified the endpoint,
+    # so each tool call needs precisely one authenticated POST.
+    message = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": arguments}}
+    origin = server["url"]
+    try:
+        reply = request(origin, MCP_PATH, method="POST", token=server["token"], body=message, collection_id=server["collection_id"])
+    except requests.ConnectionError as exc:
+        # Only try another address if no connection was established. A dropped
+        # response may mean a write already happened on the primary address.
+        if not isinstance(exc, requests.ConnectTimeout) and not isinstance(getattr(exc.args[0], "reason", None), NewConnectionError):
+            raise
+        alternatives = [url for url in server["addresses"] if url != origin]
+        if not alternatives:
+            raise
+        alternate, _ = route(alternatives, server["collection_id"], origin)
+        reply = request(alternate, MCP_PATH, method="POST", token=server["token"], body=message, collection_id=server["collection_id"])
+    if "error" in reply:
+        raise ValueError(reply["error"]["message"])
+    if reply.get("id") != 1 or "structuredContent" not in reply.get("result", {}):
+        raise ValueError("Invalid ArchiveBox MCP result.")
+    return reply["result"]["structuredContent"]
 
 
 def operation(spec: dict, path: str, method: str, fields: dict):
@@ -247,19 +259,16 @@ def call_api(server: dict, path: str, fields: dict, method="GET") -> dict:
     """Dispatch exactly one operation to the selected collection."""
     url = server["url"]
     try:
-        origin, _ = route(server["addresses"], server["collection_id"], server["url"])
-        spec = schema(origin)
-        # Decide before dispatch. Never replay a write over REST after
-        # an error or lost response from an MCP-capable server.
-        if MCP_PATH in spec["paths"]:
+        if server.get("transport") != "REST":
             args = {"path": path, "method": method, **fields}
-            content = mcp_call(origin, server["token"], "api", args)
+            content = mcp_call(server, "api", args)
             if not isinstance(content, dict) or not isinstance(content.get("records"), list) or len(content["records"]) != 1:
                 raise ValueError("Invalid ArchiveBox MCP result.")
             result = content["records"][0]
             transport = "mcp"
         else:
-            endpoint, query, body = operation(spec, path, method, fields)
+            origin, _ = route(server["addresses"], server["collection_id"], server["url"])
+            endpoint, query, body = operation(schema(origin), path, method, fields)
             check_legacy_access(origin, server["token"])
             result = request(origin, endpoint, method=method, token=server["token"], query=query, body=body)
             transport = "rest"

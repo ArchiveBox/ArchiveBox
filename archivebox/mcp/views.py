@@ -4,6 +4,7 @@ import json
 from io import BytesIO
 from urllib.parse import urlencode
 
+from django.conf import settings
 from django.contrib.auth.models import User
 from django.core.handlers.wsgi import WSGIRequest
 from django.http import HttpRequest, HttpResponse, JsonResponse
@@ -111,6 +112,11 @@ def mcp(request: HttpRequest):
     # including discovery and notifications. Local-only tools stay unavailable.
     if not is_admin_user(request) or not is_superuser(request) or getattr(getattr(request, "_api_token", None), "restricted", False):
         return HttpResponse(status=403)
+    # Check the target on the operation itself so a stale address cannot
+    # dispatch a command to a different collection after a server move.
+    collection_id = request.headers.get("X-ArchiveBox-Collection")
+    if collection_id and collection_id != settings.ARCHIVEBOX_COLLECTION_ID:
+        return HttpResponse(status=409)
     origin = request.headers.get("Origin")
     if origin is not None and origin != f"{request.scheme}://{request.get_host()}":
         return HttpResponse(status=403)

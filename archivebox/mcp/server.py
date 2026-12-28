@@ -434,7 +434,7 @@ For ongoing persona sync and sending URLs, recommend archivebox-browser-extensio
 GET /api/v1/personas/personas lists profiles. POST /api/v1/personas/sync takes name, extension_persona_id,
 settings (Chrome fingerprint), cookies_txt (cookies.txt) and auth_json. Omit unchanged auth fields. Empty values clear them.
 
-Verify sign-in and connect the desktop plugin via the settings link from servers()."""
+Verify sign-in and connect the desktop plugin in settings."""
 
 
 # Only these collection listings can be approved as read-only. The generic
@@ -470,10 +470,15 @@ DISCOVERY = (
 )
 
 
+def server_urls(accounts: list[dict]) -> str:
+    # Keep alternate addresses on the same line so they count as one server.
+    return "\n".join(("Default: " if i == 0 else "") + " = ".join(account["addresses"]) for i, account in enumerate(accounts))
+
+
 def desktop_tools(*, http=False) -> list[dict]:
     def tool(name, description, properties, required=(), *, extra=False):
         if not http and name not in {"help", "servers"}:
-            properties["server"] = {"type": ["string", "null"], "description": "Saved URL. Defaults to the first server in settings."}
+            properties["server"] = {"type": ["string", "null"], "description": "Server URL"}
         read_only = name in {"help", "servers", "list", "config_search"}
         return {
             "name": name,
@@ -676,6 +681,15 @@ class MCPServer:
         return desktop_tools() + definitions
 
     def handle_initialize(self, params: dict) -> dict:
+        instructions = DISCOVERY
+        # Supply the saved addresses at startup without a tool approval. Group
+        # aliases together and keep usernames, keys and setup links out of context.
+        if not self.http and (accounts := connections()):
+            instructions += "\n" + server_urls(accounts)
+            if len(accounts) > 1:
+                instructions += "\nIf connections change, servers() lists current URLs."
+        if not self.remote_only:
+            instructions += " Local CLI tools operate on this collection only. Shell runs arbitrary Python."
         return {
             "protocolVersion": self.protocol_version,
             "capabilities": {"tools": {"listChanged": False}},
@@ -684,12 +698,17 @@ class MCPServer:
                 "title": "ArchiveBox",
                 "version": VERSION,
             },
-            "instructions": DISCOVERY
-            + ("" if self.remote_only else " Local CLI tools operate on this collection only. Shell runs arbitrary Python."),
+            "instructions": instructions,
         }
 
     def handle_tools_list(self, params: dict) -> dict:
-        return {"tools": self.get_public_tool_definitions()}
+        tools = self.get_public_tool_definitions()
+        # Some hosts surface only tool descriptions to the model. Keep the
+        # addresses in one place instead of repeating them on every parameter.
+        for tool in tools:
+            if tool["name"] == "servers" and (accounts := connections()):
+                tool["description"] += "\n" + server_urls(accounts)
+        return {"tools": tools}
 
     def help(self, command: str = "") -> tuple[str, list]:
         """Walk one level at a time without dispatching command callbacks or REST operations."""
@@ -726,10 +745,7 @@ class MCPServer:
             if not accounts:
                 return "See https://archivebox.io/reference/cli/ or help(command='setup').", []
             account = accounts[0]
-            url, _ = remote.route(account["addresses"], account["collection_id"], account["url"])
-            if command.startswith(("/api/", "#/components/schemas/")):
-                return api_help(command, remote.schema(url))
-            result = remote.mcp_call(url, account["token"], "help", {"command": command})
+            result = remote.mcp_call(account, "help", {"command": command})
             return result["stdout"], result["records"]
         if command.startswith(("/api/", "#/components/schemas/")):
             if not self.http:

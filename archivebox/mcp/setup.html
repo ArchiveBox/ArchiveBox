@@ -51,7 +51,7 @@ aside { padding:6px 12px }
 aside p, .hint { color:var(--muted); font-size:15px; margin:0 0 17px }
 aside h2 { margin-top:18px }
 aside h2:first-child { margin-top:0 }
-aside code { display:inline-block;max-width:100%;color:inherit;background:var(--tint);padding:2px 4px;border-radius:4px;font:550 14px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif }
+aside code { box-decoration-break:clone;-webkit-box-decoration-break:clone;color:inherit;background:var(--tint);padding:2px 4px;border-radius:4px;font:550 14px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif }
 .apps { display:flex;flex-wrap:wrap;gap:7px 14px;padding-bottom:18px;border-bottom:1px solid var(--line);font-size:14px;font-weight:550 }
 aside blockquote { margin:0 0 12px; padding-left:12px; border-left:3px solid #dfb8c7; font-size:15px }
 nav { border-top:1px solid var(--line); margin-top:24px; padding-top:12px }
@@ -166,7 +166,7 @@ https://web.archivebox.io" required spellcheck="false"></textarea></label>
 <h2>Use ArchiveBox in chat</h2>
 <p>ArchiveBox saves searchable copies of websites, social posts, media, and documents on your own server. Ask in chat to save a link or search several archives at once.</p>
 <blockquote>“Find articles about web archiving across all my servers.”</blockquote>
-<blockquote>“Which pages did I save last week?”</blockquote>
+<blockquote>“Import all my posts from social media and OCR the images.”</blockquote>
 <h2>Connect from anywhere</h2>
 <p>Add ArchiveBox servers from your LAN, Tailscale, or any URL.</p>
 <nav aria-label="ArchiveBox resources">

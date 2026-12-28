@@ -87,7 +87,7 @@ def test_mcp_exposes_local_and_remote_tools():
     assert set(tools_by_name["help"]["inputSchema"]["properties"]) == {"command"}
     for name in ("list", "api", "config_search", "config_set", "agent"):
         schema = tools_by_name[name]["inputSchema"]
-        assert "server" in schema["properties"] and "server" not in schema["required"]
+        assert schema["properties"]["server"]["description"] == "Server URL" and "server" not in schema["required"]
         assert not {"servers", "query", "body", "path_params", "patch"}.intersection(schema["properties"])
     crawl_schema = tools_by_name["crawl"]["inputSchema"]
     assert crawl_schema["properties"]["action"]["enum"] == ["create", "delete", "list", "update"]
@@ -223,6 +223,7 @@ def test_mcp_plugin_bootstraps_without_archivebox(tmp_path):
     init, inventory, setup = map(json.loads, result.stdout.splitlines())
     assert init["result"]["serverInfo"]["name"] == "archivebox-mcp"
     assert inventory["result"]["tools"] == MCPServer(remote_only=True).get_public_tool_definitions()
+    assert "servers()" not in init["result"]["instructions"]
     assert "http://127.0.0.1:" in setup["result"]["structuredContent"]["stdout"]
 
 
@@ -396,6 +397,9 @@ def test_mcp_remote_servers(tmp_path, free_tcp_port_factory):
             init = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}
             assert requests.post(endpoint, json=init, timeout=10).status_code == 401
             assert requests.post(endpoint, headers={**auth, "Origin": "https://archivebox.io"}, json=init, timeout=10).status_code == 403
+            if name == "Projects":
+                wrong = {**auth, "X-ArchiveBox-Collection": forms["Reading"]["collection_id"]}
+                assert requests.post(endpoint, headers=wrong, json=init, timeout=10).status_code == 409
             response = requests.post(endpoint, headers=auth, json=init, timeout=10)
             assert response.ok, response.text
             assert response.json()["result"]["serverInfo"]["name"] == "archivebox-mcp"
@@ -417,6 +421,13 @@ def test_mcp_remote_servers(tmp_path, free_tcp_port_factory):
             forms[name] = {**connection.json(), "token": token}
             saved = requests.post(setup + "servers", headers=headers, json=forms[name], timeout=10)
             assert saved.ok and token not in saved.text
+            instructions = mcp.handle_initialize({})["instructions"]
+            description = next(t["description"] for t in mcp.handle_tools_list({})["tools"] if t["name"] == "servers")
+            assert token not in instructions and token not in description
+            assert all(address in description for address in addresses)
+            assert all(address in instructions for address in addresses)
+            assert ("servers()" in instructions) == (len(forms) > 1)
+            assert "127.0.0.1" not in response.json()["result"]["instructions"]
             check = requests.post(setup + "servers", headers=headers, json={"check": addresses[0]}, timeout=10)
             assert check.json()["transport"] == "MCP"
             assert check.json()["latency_ms"] >= 0
@@ -430,6 +441,14 @@ def test_mcp_remote_servers(tmp_path, free_tcp_port_factory):
             dict(account, setup_url=setup) for account in accounts
         ]
         assert all("name" not in account for account in accounts)
+        # A regular tool call needs one MCP POST, even with multiple addresses.
+        access_log = tmp_path / "Reading" / "server.log"
+        before = access_log.stat().st_size
+        lookup = mcp.handle_tools_call({"name": "config_search", "arguments": {"server": alternate, "search": "TIMEOUT"}})
+        assert lookup["structuredContent"]["records"][0]["result"]["settings"]["TIMEOUT"]["value"]
+        requests_seen = access_log.read_bytes()[before:]
+        assert requests_seen.count(b"POST /api/v1/mcp") == 1
+        assert b"/health/" not in requests_seen and b"openapi.json" not in requests_seen
         for selector in ({}, {"server": None}, {"server": alternate}):
             response = mcp.handle_tools_call({"name": "list", "arguments": {"path": "/api/v1/core/snapshots", "limit": 1, **selector}})
             (row,) = response["structuredContent"]["records"]

@@ -105,7 +105,7 @@ assert response["result"]["serverInfo"]["name"] == "archivebox-mcp"
 
 Use `help()` for an overview, `help(command="snapshot list")` for one action,
 or `help(command="/api/v1/")` to browse live REST paths. Follow
-a path or schema reference with the same help call. Use `servers()` to list saved URLs.
+a path or schema reference with the same help call. With multiple servers, `servers()` refreshes the list of saved URLs.
 The first server in settings is the default. Pass `server` to select another
 for one call. Supply filters and fields alongside the path and method.
 
