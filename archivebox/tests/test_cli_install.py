@@ -76,8 +76,17 @@ def test_install_invalid_option_fails(tmp_path):
     assert result.returncode != 0
 
 
-def test_install_from_empty_dir_initializes_collection(tmp_path):
-    """Test that install bootstraps an empty dir before performing work."""
+@pytest.mark.parametrize("initial_state", ["empty", "directories", "uninitialized_db"])
+def test_install_from_empty_dir_initializes_collection(tmp_path, initial_state):
+    """An empty Docker volume gets its capture directory before the first CLI command."""
+    if initial_state != "empty":
+        (tmp_path / "archive").mkdir()
+    if initial_state == "uninitialized_db":
+        import sqlite3
+
+        db = sqlite3.connect(tmp_path / "index.sqlite3")
+        db.execute("PRAGMA journal_mode=WAL")
+        db.close()
     env = os.environ.copy()
     tmp_short = Path("/tmp") / f"abx-install-empty-{tmp_path.name}"
     tmp_short.mkdir(parents=True, exist_ok=True)

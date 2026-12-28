@@ -135,15 +135,16 @@ def install(binaries: tuple[str, ...] = (), binproviders: str = "*", dry_run: bo
     from archivebox.config import CONSTANTS
     from archivebox.misc.logging import stderr
     from archivebox.cli.archivebox_init import init
-
-    archive_dir = CONSTANTS.ARCHIVE_DIR
+    from archivebox.misc.db import database_exists
 
     if dry_run:
         print("[dim]Dry run - would detect ArchiveBox dependencies and run the abx-dl install flow[/dim]")
         return
 
-    if not (os.access(archive_dir, os.R_OK) and archive_dir.is_dir()):
-        init()  # must init full index because we need a db to store Binary entries in
+    # Container entrypoints prepare archive/ before running any CLI command.
+    # Plugin installation records Machine and Binary rows even on first use.
+    if not database_exists() or not CONSTANTS.ARCHIVE_DIR.is_dir():
+        init()
 
     # Show what we're installing
     if binaries:

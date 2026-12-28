@@ -276,12 +276,18 @@ def _psycopg_connect(dbname: str | None = None, connect_timeout: int = 5):
 def database_exists() -> bool:
     """True if this collection's database has been initialized.
 
-    sqlite: the configured database file exists on disk.
-    postgres: the configured database is reachable and contains the
-    django_migrations table. Safe to call before Django is set up.
+    Both backends must have a migration history table. Safe before Django setup.
     """
     if not is_postgres():
-        return os.path.isfile(database_display_location())
+        import sqlite3
+
+        # Even an unsuccessful first command can leave a valid but empty
+        # SQLite file. Check its schema without creating or changing it.
+        path = Path(database_display_location())
+        if not path.is_file():
+            return False
+        with closing(sqlite3.connect(f"{path.absolute().as_uri()}?mode=ro", uri=True)) as db:
+            return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='django_migrations'").fetchone() is not None
     try:
         with _psycopg_connect() as conn:
             row = conn.execute("SELECT to_regclass('django_migrations')").fetchone()
