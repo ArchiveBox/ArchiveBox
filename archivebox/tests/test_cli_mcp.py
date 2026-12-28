@@ -320,6 +320,7 @@ def test_mcp_remote_servers(tmp_path, free_tcp_port_factory):
     page = requests.get(setup, timeout=5)
     assert page.ok and "Scan QR code" in page.text
     assert "Sign in to ArchiveBox" in page.text and "current-password" not in page.text
+    assert "Server name" not in page.text and "Paste an API key" in page.text
     assert "Tailscale setup guide" in page.text and "Report an issue" in page.text
     assert requests.get(setup + "defaults", timeout=5).json() == {"addresses": [], "read_only": False}
     headers = {"Origin": setup.rsplit("/", 2)[0]}
@@ -371,22 +372,27 @@ def test_mcp_remote_servers(tmp_path, free_tcp_port_factory):
             connection = requests.post(setup + "servers", headers=headers, json={"discover": addresses}, timeout=10)
             assert connection.ok, connection.text
             assert connection.json()["addresses"] == addresses
-            forms[name] = {**connection.json(), "name": name, "token": token}
+            forms[name] = {**connection.json(), "token": token}
             saved = requests.post(setup + "servers", headers=headers, json=forms[name], timeout=10)
             assert saved.ok and token not in saved.text
-            check = requests.post(setup + "servers", headers=headers, json={"check": name}, timeout=10)
+            check = requests.post(setup + "servers", headers=headers, json={"check": addresses[0]}, timeout=10)
             assert check.json()["transport"] == "MCP"
             assert check.json()["url"] in addresses
             assert token not in json.dumps(mcp.handle_tools_call({"name": "servers"}))
 
-        args = {"servers": names, "path": "/api/v1/core/folders", "method": "POST", "body": {"name": "Research"}}
+        urls = [forms[name]["addresses"][0] for name in names]
+        alternate = forms["Reading"]["addresses"][1]
+        accounts = requests.get(setup + "servers", timeout=5).json()
+        assert all("name" not in account for account in accounts)
+        assert {url for account in accounts for url in account["addresses"]} == {*urls, alternate}
+        args = {"servers": urls, "path": "/api/v1/core/folders", "method": "POST", "body": {"name": "Research"}}
         request = {"name": "api", "arguments": args}
         result = mcp.handle_tools_call(request)
         assert not result["isError"], result
         rows = result["structuredContent"]["records"]
-        assert [row["server"] for row in rows] == names
+        assert [row["server"] for row in rows] == urls
         assert all(row["transport"] == "mcp" for row in rows)
-        assert "Usage:" in mcp.help("snapshot list", server=names[0])[0]
+        assert "Usage:" in mcp.help("snapshot list", server=alternate)[0]
         assert len({row["result"]["id"] for row in rows}) == 2
         assert all(row["result"]["name"] == "Research" for row in rows)
         assert all(row["result"]["created_by_username"] == "apitestadmin" for row in rows)
@@ -400,17 +406,19 @@ def test_mcp_remote_servers(tmp_path, free_tcp_port_factory):
             json={**forms["Projects"], "read_only": True},
             timeout=10,
         )
-        assert saved.ok and next(row for row in saved.json() if row["name"] == "Projects")["read_only"]
+        assert saved.ok and next(row for row in saved.json() if urls[1] in row["addresses"])["read_only"]
         result = mcp.handle_tools_call({"name": "api", "arguments": {**args, "body": {"name": "Literature"}}})
         reading, projects = result["structuredContent"]["records"]
         assert result["isError"] and reading["success"] and not projects["success"]
         assert "Read-only" in projects["error"]
         assert "Literature" not in run_archivebox_cmd(["folder", "list"], cwd=tmp_path / "Projects", check=True).stdout
-        assert not mcp.handle_tools_call({"name": "api", "arguments": {"servers": names, "path": args["path"]}})["isError"]
-        search = {"path": "/api/v1/cli/search", "method": "POST", "servers": names, "body": {"limit": 2}}
+        assert not mcp.handle_tools_call({"name": "api", "arguments": {"servers": urls, "path": args["path"]}})["isError"]
+        search = {"path": "/api/v1/cli/search", "method": "POST", "servers": urls, "body": {"limit": 2}}
         assert not mcp.handle_tools_call({"name": "api", "arguments": search})["isError"]
         with pytest.raises(ValueError, match="once"):
-            mcp.handle_tools_call({"name": "api", "arguments": {**args, "servers": names * 2}})
+            mcp.handle_tools_call({"name": "api", "arguments": {**args, "servers": [*urls, alternate]}})
+        with pytest.raises(ValueError, match="once"):
+            mcp.handle_tools_call({"name": "api", "arguments": {**args, "servers": urls * 2}})
         with pytest.raises(ValueError, match="collection endpoint"):
             mcp.handle_tools_call({"name": "api", "arguments": {**args, "path": "/api/v1/auth/browser_session"}})
 

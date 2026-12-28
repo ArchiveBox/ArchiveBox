@@ -1,4 +1,4 @@
-// Keep credentials in this local form. The agent only receives server names and URLs.
+// Keep credentials in this local form. Only share the saved addresses and account details with the agent.
 const el = id => document.getElementById(id)
 let connection
 const fields = el('form').elements
@@ -18,15 +18,14 @@ async function refresh(payload) {
         row.className = 'row'
         const name = document.createElement('strong')
         const detail = document.createElement('small')
-        name.textContent = account.name + (account.read_only ? ' · Read only' : '')
-        detail.textContent = account.username + ' · ' + account.addresses.join(' · ')
+        name.textContent = account.url + (account.read_only ? ' · Read only' : '')
+        detail.textContent = [account.username, ...account.addresses.filter(url => url !== account.url)].join(' · ')
         name.append(detail)
         const edit = document.createElement('button')
         edit.textContent = 'Edit'
         edit.onclick = () => {
             start()
             fields.url.value = account.addresses.join('\n')
-            fields.name.value = account.name
             fields.read_only.checked = account.read_only
             fields.url.focus()
             message('')
@@ -34,9 +33,9 @@ async function refresh(payload) {
         const remove = document.createElement('button')
         remove.textContent = 'Remove'
         remove.onclick = () => {
-            if (confirm('Remove ' + account.name + ' from ArchiveBox connections?')) {
+            if (confirm('Remove ' + account.url + ' from ArchiveBox connections?')) {
                 message('')
-                refresh({remove: account.name}).catch(error => message(error.message))
+                refresh({remove: account.url}).catch(error => message(error.message))
             }
         }
         const actions = document.createElement('div')
@@ -48,7 +47,7 @@ async function refresh(payload) {
             status.textContent = 'Checking connection…'
             check.disabled = true
             try {
-                const result = await refresh({check: account.name})
+                const result = await refresh({check: account.url})
                 status.textContent = 'Connected via ' + result.transport + ' at ' + result.url
             } catch (error) { status.textContent = error.message }
             finally { check.disabled = false }
@@ -77,7 +76,7 @@ function start() {
     el('form').reset()
     el('address').hidden = false
     el('account').hidden = true
-    fields.token.required = fields.name.required = false
+    el('manual').open = false
 }
 el('back').onclick = () => {
     const urls = fields.url.value
@@ -106,18 +105,21 @@ el('form').onsubmit = async event => {
             el('account').hidden = false
             el('origin').textContent = url.origin
             el("getkey").href = url.origin + "/admin/api/apitoken/"
-            fields.name.value ||= url.host.replaceAll(':', '-').replace(/[[\]]/g, '')
-            fields.token.required = fields.name.required = true
-            fields.name.select()
+            const login = url.protocol === 'https:' || ['localhost','127.0.0.1','[::1]'].includes(url.hostname)
+            el('login').hidden = el('loginhelp').hidden = !login
+            el('manual').open = !login
             return
         }
-        el('save').disabled = true
-        const name = fields.name.value.trim()
-        await refresh({name, ...connection, token: fields.token.value.trim(), read_only: fields.read_only.checked})
+        const login = event.submitter === el('login') && !fields.token.value
+        const token = fields.token.value.trim()
+        if (!login && !token) throw new Error('Paste a superuser API key.')
+        el('back').disabled = el('save').disabled = el('login').disabled = true
+        if (login) message('Complete sign-in in the ArchiveBox window.')
+        await refresh({...connection, ...(login ? {login} : {token}), read_only: fields.read_only.checked})
         start()
-        message(name + ' connected.')
+        message(connection.url + ' connected.')
     } catch (error) { message(error.message) }
-    finally { el('save').disabled = el('next').disabled = false; el('next').textContent = 'Continue' }
+    finally { el('back').disabled = el('login').disabled = el('save').disabled = el('next').disabled = false; el('next').textContent = 'Continue' }
 }
 
 // One server QR can contain several network addresses for the same collection.

@@ -1,7 +1,7 @@
 {
   "name": "archivebox",
-  "version": "1.2.1",
-  "description": "Search archived pages and full text, save URLs, organize snapshots into folders, and check crawl results across your ArchiveBox servers. Ask “Connect an ArchiveBox server” to open setup. Scan the server app’s QR code or enter its URLs, then sign in to ArchiveBox and copy your superuser API key into setup. Save local network, Tailscale, and public addresses together for each server.",
+  "version": "1.2.2",
+  "description": "Search archived pages and full text, save URLs, organize snapshots into folders, and check crawl results across your ArchiveBox servers. Ask “Connect an ArchiveBox server” to open setup. Scan the server app’s QR code or enter its URLs, then sign in to ArchiveBox or paste your superuser API key. Save local network, Tailscale, and public addresses together for each server.",
   "author": {
     "name": "ArchiveBox",
     "url": "https://archivebox.io"

@@ -58,7 +58,7 @@ fi
 # Only local collections need the full application.
 # Remote connections start directly from the MCP source shipped in the plugin.
 export UV_PYTHON_INSTALL_DIR="$runtime/python" UV_CACHE_DIR="$runtime/cache"
-export UV_NO_CONFIG=1 UV_MANAGED_PYTHON=1 UV_PYTHON=3.13
+export UV="$uv" UV_NO_CONFIG=1 UV_MANAGED_PYTHON=1 UV_PYTHON=3.13
 if [ -n "$data_dir" ]; then
     exec "$uv" tool run --prerelease explicit --from 'archivebox @ https://github.com/ArchiveBox/ArchiveBox/archive/refs/heads/dev.tar.gz' archivebox mcp --local
 fi

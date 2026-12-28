@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import secrets
 import tempfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
@@ -19,8 +20,16 @@ def server_dir() -> Path:
     return Path.home() / ".config/archivebox/mcp/servers"
 
 
-def servers() -> dict[str, dict]:
-    return {path.stem: json.loads(path.read_text()) for path in sorted(server_dir().glob("*.json"))}
+def servers() -> list[dict]:
+    return [dict(json.loads(path.read_text()), file=path) for path in sorted(server_dir().glob("*.json"))]
+
+
+def server_at(accounts: list[dict], url: str) -> dict:
+    if isinstance(url, str):
+        for account in accounts:
+            if url.rstrip("/") in account["addresses"]:
+                return account
+    raise ValueError("Select a saved URL from servers.")
 
 
 def request(origin: str, path: str, *, method="GET", token="", query=None, body=None) -> dict:
@@ -122,11 +131,9 @@ def discover(addresses: list[str]) -> dict:
     return {"url": origin, "addresses": origins, "collection_id": identity}
 
 
-def connect(name: str, url: str, addresses: list[str], collection_id: str, token: str, read_only=False) -> None:
-    if not re.fullmatch(r"[\w][\w .-]{0,63}", name):
-        raise ValueError("Use letters, numbers, spaces, periods or hyphens for the server name.")
+def connect(url: str, addresses: list[str], collection_id: str, token: str, read_only=False) -> None:
     origin = url
-    if origin not in addresses or probe(origin) != collection_id:
+    if not isinstance(collection_id, str) or origin not in addresses or probe(origin) != collection_id:
         raise ValueError("Check the selected ArchiveBox server again.")
     if not token:
         raise ValueError("Enter an unrestricted superuser API key.")
@@ -138,13 +145,15 @@ def connect(name: str, url: str, addresses: list[str], collection_id: str, token
     # readers from observing partial credentials. NamedTemporaryFile uses 0600.
     directory = server_dir()
     directory.mkdir(parents=True, mode=0o700, exist_ok=True)
-    destination = directory / f"{name}.json"
-    for saved_name, server in servers().items():
+    # The collection ID survives address changes. Never turn an input URL
+    # into a local path, even for servers that have no collection ID yet.
+    destination = directory / f"{collection_id or secrets.token_hex(16)}.json"
+    for server in servers():
         same = server["collection_id"] == collection_id if collection_id else server["url"] == origin
-        if same and saved_name != name:
-            raise ValueError(f"This collection is already saved as {saved_name}.")
-        if not same and saved_name.casefold() == name.casefold():
-            raise ValueError("Choose a different name for this server.")
+        if same:
+            destination = server["file"]
+        elif set(addresses).intersection(server["addresses"]):
+            raise ValueError("An address already belongs to a different collection.")
     with tempfile.NamedTemporaryFile(mode="w", dir=directory, delete=False) as saved:
         json.dump(
             {
@@ -220,18 +229,20 @@ def mcp_call(origin: str, token: str, name: str = "", arguments: dict | None = N
     return result["structuredContent"]
 
 
-def call_api(servers_by_name: dict, servers: list[str], path: str, method="GET", query=None, body=None, path_params=None) -> list[dict]:
+def call_api(accounts: list[dict], servers: list[str], path: str, method="GET", query=None, body=None, path_params=None) -> list[dict]:
     """Only dispatch explicit targets and methods published by each server."""
-    if not servers or not isinstance(servers, list) or not all(isinstance(name, str) and name in servers_by_name for name in servers):
-        raise ValueError("Select one or more saved names from servers.")
-    if len(set(servers)) != len(servers):
+    if not servers or not isinstance(servers, list):
+        raise ValueError("Select one or more saved server URLs.")
+    selected = [server_at(accounts, url) for url in servers]
+    # Resolve every URL before dispatch. Two addresses of the same collection
+    # must never cause a write to run twice.
+    if len({account["file"] for account in selected}) != len(selected):
         raise ValueError("Specify each server once.")
     if query is not None and (not isinstance(query, dict) or "api_key" in query):
         raise ValueError("Use a query object without credentials.")
     endpoint = api_path(path, path_params)
 
-    def call(name: str) -> dict[str, Any]:
-        server = servers_by_name[name]
+    def call(url: str, server: dict) -> dict[str, Any]:
         try:
             # Apply the preference separately on every target before dispatch.
             # CLI search uses a POST body to carry filters, but only reads snapshots.
@@ -255,12 +266,12 @@ def call_api(servers_by_name: dict, servers: list[str], path: str, method="GET",
                 result = request(origin, endpoint, method=method, token=server["token"], query=query, body=body)
                 transport = "rest"
             success = not isinstance(result, dict) or result.get("success") is not False
-            return {"server": name, "transport": transport, "success": success, "result": result}
+            return {"server": url, "transport": transport, "success": success, "result": result}
         except requests.RequestException:
-            return {"server": name, "success": False, "error": "Could not reach ArchiveBox."}
+            return {"server": url, "success": False, "error": "Could not reach ArchiveBox."}
         except ValueError as error:
-            return {"server": name, "success": False, "error": str(error)}
+            return {"server": url, "success": False, "error": str(error)}
 
     # A slow or offline archive must not block dispatch to the other servers.
     with ThreadPoolExecutor(max_workers=min(8, len(servers))) as pool:
-        return list(pool.map(call, servers))
+        return list(pool.map(call, servers, selected))

@@ -3,10 +3,12 @@
 import json
 import os
 import secrets
+import subprocess
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread, Timer
 from typing import TYPE_CHECKING
+from urllib.parse import urlsplit
 
 import requests
 
@@ -20,13 +22,12 @@ def connections() -> list[dict]:
     # Only public account labels cross the MCP or browser boundary.
     return [
         {
-            "name": name,
             "url": account["url"],
             "addresses": account["addresses"],
             "username": account["username"],
             "read_only": remote.READ_ONLY or account.get("read_only", False),
         }
-        for name, account in remote.servers().items()
+        for account in remote.servers()
     ]
 
 
@@ -84,16 +85,27 @@ def setup_url() -> str:
                     return self.send_error(400)
                 form = json.loads(self.rfile.read(size))
                 if "check" in form:
-                    account = remote.servers()[form["check"]]
+                    account = remote.server_at(remote.servers(), form["check"])
                     url, _ = remote.route(account["addresses"], account["collection_id"], account["url"])
                     transport = remote.check_access(url, account["token"])
                     return self.send_data(json.dumps({"url": url, "transport": transport}).encode())
                 if "discover" in form:
                     return self.send_data(json.dumps(remote.discover(form["discover"])).encode())
-                if "remove" in form:
-                    if form["remove"] not in remote.servers():
-                        return self.send_error(404)
-                    (remote.server_dir() / (form["remove"] + ".json")).unlink()
+                if form.pop("login", False):
+                    url = urlsplit(form["url"])
+                    if url.scheme != "https" and not (url.scheme == "http" and url.hostname in {"localhost", "127.0.0.1", "::1"}):
+                        raise ValueError("Sign in over HTTPS or localhost.")
+                    # WebKit needs a main thread. Isolate each login so accounts
+                    # never share cookies and credentials never cross MCP stdio.
+                    result = subprocess.run(
+                        [os.getenv("UV", "uv"), "run", "--script", str(Path(__file__).with_name("login.py"))],
+                        input=json.dumps(form).encode(),
+                        stdout=subprocess.DEVNULL,
+                    )
+                    if result.returncode:
+                        raise ValueError("Sign-in was not completed. Sign in as a superuser or paste an API key.")
+                elif "remove" in form:
+                    remote.server_at(remote.servers(), form["remove"])["file"].unlink()
                 else:
                     remote.connect(**form)
                 self.send_data(json.dumps(connections()).encode())

@@ -28,7 +28,7 @@ directory downloads the ArchiveBox CLI from the dev branch.
 
 In a new chat, ask to connect an ArchiveBox server. Open the link returned by
 `servers`, scan the server app’s QR code or enter its addresses one per line,
-then open the sign-in link and copy your superuser API key into setup.
+then sign in through the server’s admin page or paste a superuser API key.
 Use HTTPS for network connections. Saved keys are in owner-only files under
 `~/.config/archivebox/mcp/servers/`. Use `servers(configure=true)` to edit or
 remove saved servers. Each setup link lasts up to 15 minutes.
@@ -101,9 +101,9 @@ assert response["result"]["serverInfo"]["name"] == "archivebox-mcp"
 ## Available Tools
 
 Use `help()` for an overview, `help(command="snapshot list")` for one action,
-or `help(server=NAME, command="/api/v1/")` to browse live REST paths. Follow
+or `help(server=URL, command="/api/v1/")` to browse live REST paths. Follow
 a path or schema reference with the same help call. Pass the exact path template
-and a list of names from `servers` to `api`. Each named server gets one request
+and one saved URL per collection from `servers` to `api`. Each server gets one request
 with the supplied method, path parameters, query and body. Check each result
 before retrying a partial write.
 

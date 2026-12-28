@@ -37,6 +37,11 @@ a { color:var(--berry) }
 #message { margin:0 0 14px;color:var(--berry);font-size:15px }
 output { font-size:14px;color:#695860 }
 output:empty,#message:empty,[hidden] { display:none }
+#loginhelp { margin-top:9px }
+details { margin-top:20px;border-top:1px solid var(--line) }
+summary { color:var(--berry);font-weight:600;cursor:pointer;font-size:15px;padding-top:16px }
+details label { margin-top:14px }
+#getkey { float:right }
 video { width:100%;border-radius:10px;margin:12px 0 0 }
 main { display:grid; grid-template-columns:minmax(0,1.55fr) minmax(260px,1fr); align-items:start; gap:20px }
 header { margin-bottom:18px }
@@ -85,18 +90,21 @@ a:hover { text-decoration:underline }
 </div>
 <div id="account" hidden>
 <div class="row"><strong id="origin"></strong><button id="back" type="button">Change</button></div>
-<label>Server name<input name="name" maxlength="64" autocomplete="off"></label>
-<p class="hint"><a id="getkey" target="_blank" rel="noreferrer">Sign in to ArchiveBox ↗</a> and copy an unrestricted API key from your superuser account.</p>
-<label>API key<input name="token" type="password" autocomplete="off" spellcheck="false"></label>
 <label class="check"><input type="checkbox" name="read_only">Read-only access to this server</label>
+<button type="submit" id="login">Sign in to ArchiveBox</button>
+<small id="loginhelp">Sign in as a superuser to save your API key automatically.</small>
+<details id="manual">
+<summary>Paste an API key</summary>
+<label>API key <a id="getkey" target="_blank" rel="noreferrer">Get key ↗</a><input name="token" type="password" autocomplete="off" spellcheck="false"></label>
 <button type="submit" id="save">Save server</button>
+</details>
 </div>
 </form>
 </section>
 </div>
 <aside>
 <h2>Use ArchiveBox in chat</h2>
-<p>Search saved pages, archive links, organize folders, and review crawl results. Name several servers in one request to compare collections.</p>
+<p>Search saved pages, archive links, organize folders, and review crawl results. Select several servers in one request to compare collections.</p>
 <blockquote>“Find articles about web archiving across all my servers.”</blockquote>
 <blockquote>“Which captures failed in my latest crawl?”</blockquote>
 <h2>Connect from anywhere</h2>
