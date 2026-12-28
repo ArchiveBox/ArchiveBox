@@ -1,0 +1,41 @@
+archivebox/mcp/setup.html
+  s_959e1ef5f51cc4::t_6eeb4fb2c99410 9-10,14,19,21,24-25,28,30,32,39,51,60-87,91-98,103-124,139
+archivebox/mcp/setup.js
+  s_959e1ef5f51cc4::t_e356b045f3536b 10,15-17,19-23,25-112,115,119,155
+archivebox/mcp/remote.py
+  s_959e1ef5f51cc4::t_1d19a2f5ab05ca 113,129-134
+archivebox/tests/test_cli_mcp.py
+  s_959e1ef5f51cc4::t_298acf17e11401 380,389-398
+archivebox/mcp/setup.py
+  s_959e1ef5f51cc4::t_72d00268cfbff9 10,90-92,94,96,99-109
+archivebox/mcp/.claude-plugin/plugin.json
+  s_e528547c190989::t_b7394a16a50bef 3
+archivebox/mcp/manifest.json
+  s_e528547c190989::t_c714c30e70599f 5
+archivebox/mcp/plugin.json
+  s_e528547c190989::t_5e4e08061f3e6a 4
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "3fbd2ce139feab52f44a3713a1becd9118570530",
+  "prompts": {},
+  "sessions": {
+    "s_959e1ef5f51cc4": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bdf9-10dd-75a2-b8e1-14608a9cfb11",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    },
+    "s_e528547c190989": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2beae-0817-7c01-b2ae-464232dc4d07",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
