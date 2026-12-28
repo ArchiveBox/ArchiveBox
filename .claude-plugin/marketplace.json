@@ -1,12 +1,12 @@
 {
   "name": "archivebox",
   "owner": { "name": "ArchiveBox", "url": "https://archivebox.io" },
-  "metadata": { "description": "Connect Claude to your ArchiveBox servers." },
+  "metadata": { "description": "ArchiveBox is an open-source web archiving app you run on your own server." },
   "plugins": [
     {
       "name": "archivebox",
       "source": "./archivebox/mcp",
-      "description": "Search saved pages, archive URLs, and manage your ArchiveBox servers."
+      "description": "Save and search websites, social posts, videos, and PDFs on your server."
     }
   ]
 }

@@ -1,8 +1,8 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "archivebox",
-  "version": "1.2.2",
-  "description": "Search saved pages, archive URLs, and manage your ArchiveBox servers.",
+  "version": "1.2.3",
+  "description": "Save and search websites, social posts, videos, and PDFs on your server.",
   "author": {
     "name": "ArchiveBox",
     "url": "https://archivebox.io"
@@ -14,8 +14,8 @@
     "com.openai": {
       "interface": {
         "displayName": "ArchiveBox",
-        "shortDescription": "Search saved pages, archive URLs, and manage your ArchiveBox servers.",
-        "longDescription": "Search archived pages and full text, save URLs, organize snapshots into folders, and check crawl results across your ArchiveBox servers.\n\nAsk “Connect an ArchiveBox server” to open setup. Scan the server app’s QR code or enter its URLs, then sign in to ArchiveBox or paste your superuser API key. Save local network, Tailscale, and public addresses together for each server.\n\nTry “Search all my archives for climate policy and group results by server” or “Show the failed captures from my latest crawl.”\n\n[Documentation](https://archivebox.io/docs/) · [Tailscale setup](https://archivebox.io/guide/tailscale/) · [GitHub](https://github.com/ArchiveBox/ArchiveBox) · [Report an issue](https://github.com/ArchiveBox/ArchiveBox/issues/new/choose)",
+        "shortDescription": "Save and search websites, social posts, videos, and PDFs on your server.",
+        "longDescription": "ArchiveBox is an open-source app for preserving web content on your own server. Give it a link or import your bookmarks to keep a copy you can search even after the original changes or disappears.\n\nCrawl websites, scrape social media posts, and extract text and metadata. Save photos, audio, video, PDFs, and office documents alongside the pages they came from.\n\nIn chat, ask “Save this article and the pages it links to” or “Find the PDFs about climate policy across all my archives and group them by server.”\n\nTo get started, ask “Connect an ArchiveBox server.” Scan the server app’s QR code or enter its URLs, then sign in or paste a superuser API key. You can save local, Tailscale, and public addresses together for each server.\n\n[Documentation](https://archivebox.io/docs/) · [Tailscale setup](https://archivebox.io/guide/tailscale/) · [GitHub](https://github.com/ArchiveBox/ArchiveBox) · [Report an issue](https://github.com/ArchiveBox/ArchiveBox/issues/new/choose)",
         "developerName": "ArchiveBox",
         "category": "Productivity",
         "capabilities": [
@@ -28,8 +28,8 @@
         "logo": "./assets/icon.png",
         "defaultPrompt": [
           "Connect an ArchiveBox server by QR code or URL.",
-          "Search all my archives for web archiving and group results by server.",
-          "Which captures failed in my latest crawl?"
+          "Find saved articles about web archiving across all my servers.",
+          "Which pages did I save last week?"
         ]
       }
     }
