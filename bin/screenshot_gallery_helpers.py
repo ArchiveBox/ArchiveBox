@@ -12,6 +12,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import tempfile
 import tomllib
 import uuid
 import zipfile
@@ -1353,14 +1354,23 @@ def record_unavailable_recipe(plan, snapshot_id, owner, source_url, report):
     return True
 
 
+def recoverable_views(plan):
+    owners = plan["owned_views"].copy()
+    if os.environ.get("UI_SCREENSHOT_SPLIT_PUBLIC") == "1":
+        # These screens establish or verify the session for subsequent views.
+        # Independent pages can reuse a complete published set at deploy time.
+        required = {"First-time setup wizard", "Login", "Public snapshot list", "Admin dashboard"}
+        owners.update(dict.fromkeys(REQUIRED_VIEW_NAMES - required, "archivebox"))
+    return owners
+
+
 def record_unavailable_views(plan, names, report):
-    """Only a known plugin view can be replaced by its previous viewport set."""
-    if not names or any(name in REQUIRED_VIEW_NAMES or name not in plan["owned_views"] for name in names):
-        raise ValueError("Unavailable capture did not resolve to a plugin-owned view")
+    if not names or set(names) - recoverable_views(plan).keys():
+        raise ValueError("Unavailable capture did not resolve to a recoverable view")
     with report.open("a", encoding="utf-8") as out:
         for name in names:
             print(name, file=out)
-            print(f"::warning title=Native plugin screenshot unavailable::{name}", file=sys.stderr)
+            print(f"::warning title=Native screenshot unavailable::{name}", file=sys.stderr)
 
 
 def capture_settings(plan, plugin_names):
@@ -1836,16 +1846,14 @@ def read_rows(manifest):
 def unavailable_recipe_outcomes(unavailable, captured_names):
     if not unavailable:
         return {}
-    plan = plugin_screenshot_plan()
-    owners = plan["owned_views"]
+    owners = recoverable_views(plugin_screenshot_plan())
     names = set(unavailable)
     if (
         len(names) != len(unavailable)
         or names - owners.keys()
-        or names & REQUIRED_VIEW_NAMES
         or {view_slug(name) for name in names} & {view_slug(name) for name in captured_names}
     ):
-        raise ValueError("Invalid or overlapping unavailable plugin views")
+        raise ValueError("Invalid or overlapping unavailable views")
     result = {}
     for name in unavailable:
         key = "recipe-" + hashlib.sha256(f"{owners[name]}:{name}".encode()).hexdigest()[:16]
@@ -2124,16 +2132,35 @@ def normalize_filenames(destination):
     validate_published_gallery(destination)
 
 
-def retain_published_plugin_captures(destination, published):
-    """Keep real prior previews when a new optional provider capture is absent."""
+def published_image(artifacts, name, digest):
+    # Cache contents can span revisions. The live manifest is authoritative.
+    if directory := os.environ.get("UI_SCREENSHOT_CACHE"):
+        cached = Path(directory) / artifacts.relative_path(name)
+        if cached.is_file() and not cached.is_symlink():
+            data = cached.read_bytes()
+            if hashlib.sha256(data).hexdigest() == digest:
+                return data
+    data = artifacts.fetch(BASE, name)
+    if hashlib.sha256(data).hexdigest() != digest:
+        raise ValueError(f"Published screenshot checksum mismatch: {name}")
+    return data
+
+
+def retain_published_captures(destination, published):
+    """Restore complete viewport sets with their original capture metadata."""
     artifacts = pages_artifacts()
     path = destination / MANIFEST
     current = json.loads(path.read_text())
     recovered = []
+    required = {view_slug(name) for name in REQUIRED_VIEW_NAMES}
     for outcome in current.get("optional_recipe_captures", {}).values():
+        if outcome["status"] != "unavailable":
+            continue
         names = {f"{view}-{profile}.png" for view in outcome["views"] for profile in CAPTURE_PROFILES}
-        if outcome["status"] == "unavailable" and names <= published["files"].keys():
+        if names <= published["files"].keys():
             recovered.append((outcome, names))
+        elif required.intersection(outcome["views"]):
+            raise ValueError(f"No published viewport set for {outcome['views']}")
     if not recovered:
         return
 
@@ -2145,10 +2172,8 @@ def retain_published_plugin_captures(destination, published):
     gallery = gallery_path.read_text()
     for outcome, names in recovered:
         for name in sorted(names):
-            data = artifacts.fetch(BASE, name)
             digest = published["files"][name]
-            if hashlib.sha256(data).hexdigest() != digest:
-                raise ValueError(f"Published screenshot checksum mismatch: {name}")
+            data = published_image(artifacts, name, digest)
             (destination / artifacts.relative_path(name)).write_bytes(data)
             current["files"][name] = digest
             current.setdefault("manual_captures", {})[name] = published.get("manual_captures", {}).get(name) or {
@@ -2159,9 +2184,12 @@ def retain_published_plugin_captures(destination, published):
             }
         for view in outcome["views"]:
             pattern = r'<article id="' + re.escape(view) + r'">.*?</article>'
-            if section := re.search(pattern, old_html, re.DOTALL):
-                gallery = re.sub(pattern, "", gallery, flags=re.DOTALL)
-                gallery = gallery.replace("</main>", section[0] + "</main>", 1)
+            section = re.search(pattern, old_html, re.DOTALL)
+            if not section or "</main>" not in gallery:
+                raise ValueError(f"Missing published gallery section for {view}")
+            gallery = re.sub(pattern, "", gallery, flags=re.DOTALL)
+            gallery = gallery.replace("</main>", section[0] + "</main>", 1)
+            print(f"Retained published screenshots for {view}")
         outcome["status"] = "captured"
     current["capture_count"] = len(current["files"])
     path.write_text(json.dumps(current, indent=2, sort_keys=True) + "\n")
@@ -2177,24 +2205,24 @@ def restore_gallery(destination):
     raw = artifacts.fetch(BASE, MANIFEST)
     manifest = json.loads(raw)
     if os.environ.get("GH_TOKEN"):
-        repo_dir = Path(__file__).resolve().parents[1]
-        revision_order = capture_revision_order(repo_dir)
-        for run in artifacts.runs(REPO, "screenshots.yml", BRANCH, revision_order=revision_order):
-            if not capture_meets_published_floor(run["head_sha"], manifest, revision_order, repo_dir=repo_dir):
-                continue
-            if "site-screenshots" not in artifacts.names(REPO, run):
-                continue
-            artifacts.download(REPO, run, "site-screenshots", destination)
-            validate_published_gallery(destination, run)
-            normalize_filenames(destination)
-            retain_published_plugin_captures(destination, manifest)
-            print(f"Restored validated screenshots from {run['id']} ({run['head_sha']})")
-            return
+        # Never mix a failed download with the published files. The current
+        # site remains a verified source even during a GitHub Actions outage.
+        with tempfile.TemporaryDirectory(dir=destination.parent) as directory:
+            candidate = Path(directory)
+            try:
+                run = restore_artifact(artifacts, candidate, manifest)
+            except (OSError, subprocess.CalledProcessError, ValueError, KeyError, TypeError) as error:
+                print(f"::warning::Using published gallery after artifact failure: {error}", file=sys.stderr)
+            else:
+                if run:
+                    shutil.copytree(candidate, destination, dirs_exist_ok=True)
+                    print(f"Restored validated screenshots from {run['id']} ({run['head_sha']})")
+                    return
     names = [*manifest["files"], "index.html"]
 
     def restore(name):
         target = destination / artifacts.relative_path(name)
-        data = artifacts.fetch(BASE, name)
+        data = artifacts.fetch(BASE, name) if name == "index.html" else published_image(artifacts, name, manifest["files"][name])
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
 
@@ -2204,6 +2232,20 @@ def restore_gallery(destination):
     validate_published_gallery(destination)
     normalize_filenames(destination)
     print(f"Restored {len(names)} published files from {manifest['revision']}")
+
+
+def restore_artifact(artifacts, destination, manifest):
+    revision_order = capture_revision_order(REPO_DIR)
+    for run in artifacts.runs(REPO, "screenshots.yml", BRANCH, revision_order=revision_order):
+        if not capture_meets_published_floor(run["head_sha"], manifest, revision_order, repo_dir=REPO_DIR):
+            continue
+        if "site-screenshots" not in artifacts.names(REPO, run):
+            continue
+        artifacts.download(REPO, run, "site-screenshots", destination)
+        validate_published_gallery(destination, run)
+        normalize_filenames(destination)
+        retain_published_captures(destination, manifest)
+        return run
 
 
 def serve_exports(port, directory):

@@ -457,11 +457,15 @@ def worker_detail_view(request: HttpRequest, key: str, **kwargs) -> ItemContext:
     if key == "supervisord":
         relevant_config = CONFIG_FILE.read_text()
         supervisor_log = CONSTANTS.LOGS_DIR / "supervisord.log"
-        with supervisor_log.open("rb") as log_file:
-            startup_logs = log_file.read(LOG_DETAIL_TAIL_BYTES).decode("utf-8", errors="replace")
-        relevant_logs = _read_text_tail(supervisor_log)
+        # Rotation can remove the startup entry while supervisord is still running.
+        try:
+            with supervisor_log.open("rb") as log_file:
+                startup_logs = log_file.read(LOG_DETAIL_TAIL_BYTES).decode("utf-8", errors="replace")
+            relevant_logs = _read_text_tail(supervisor_log)
+        except (FileNotFoundError, NotADirectoryError):
+            startup_logs = relevant_logs = ""
         startup_lines = [line for line in startup_logs.split("\n") if "RPC interface 'supervisor' initialized" in line]
-        start_ts = startup_lines[-1].split(",", 1)[0] if startup_lines else ""
+        start_ts = startup_lines[-1].split(",", 1)[0] if startup_lines else None
         start_dt = parse_date(start_ts)
         uptime = str(timezone.now() - start_dt).split(".")[0] if start_dt else ""
         supervisor_state = supervisor.getState()

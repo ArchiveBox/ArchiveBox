@@ -150,3 +150,27 @@ def test_server_survives_unavailable_logs(initialized_archive, archivebox_daemon
     workers = server.worker_state()
     for name in ("worker_uvicorn", "worker_runner"):
         assert workers[name]["statename"] == "RUNNING", workers
+
+
+def test_worker_detail_after_log_rotation(initialized_archive, archivebox_daemon_server):
+    from archivebox.tests.conftest import create_admin_and_token, localhost_session
+
+    create_admin_and_token(initialized_archive)
+    server = archivebox_daemon_server(PLUGINS="hashes", WEB_CONCURRENCY="1")
+    base = f"http://localhost:{server.port}"
+    with localhost_session() as session:
+        login = session.get(f"{base}/admin/login/", timeout=10)
+        login.raise_for_status()
+        token = require(re.search(r'name="csrfmiddlewaretoken" value="([^"]+)"', login.text))[1]
+        session.post(
+            login.url,
+            data={"csrfmiddlewaretoken": token, "username": "apitestadmin", "password": "testpass123"},
+            headers={"Referer": login.url},
+            timeout=15,
+        ).raise_for_status()
+        log = initialized_archive / "logs/supervisord.log"
+        log.rename(log.with_suffix(".log.1"))
+        log.touch()
+        response = session.get(f"{base}/admin/environment/workers/supervisord/", allow_redirects=False, timeout=15)
+        assert response.status_code == 200
+        assert "supervisord" in response.text and "Uptime" in response.text

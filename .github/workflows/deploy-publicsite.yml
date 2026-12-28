@@ -101,6 +101,14 @@ jobs:
           persist-credentials: false
           path: .gallery-plugins
           sparse-checkout: abx_plugins
+      # An expired Actions artifact otherwise requires hundreds of individual
+      # requests. Reuse only images matching the live manifest's checksums.
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        id: gallery
+        with:
+          path: ${{ runner.temp }}/gallery-cache
+          key: gallery-png-v1-
+          restore-keys: gallery-png-v1-
       - name: Restore latest complete screenshots
         run: |
           mkdir "$RUNNER_TEMP/manual-screenshots"
@@ -143,10 +151,12 @@ jobs:
           (dest / gallery.MANIFEST).write_text(json.dumps(manifest, indent=2, sort_keys=True) + '\n')
           page = dest / 'index.html'
           page.write_text(page.read_text().replace(gallery_date, manifest['generated_at']))
-          gallery.retain_published_plugin_captures(dest, published)
+          gallery.retain_published_captures(dest, published)
           PY
         env:
           CAPTURE_RUN: ${{ inputs.capture_run }}
+          UI_SCREENSHOT_SPLIT_PUBLIC: '1'
+          UI_SCREENSHOT_CACHE: ${{ runner.temp }}/gallery-cache
           CAPTURE_REVISION: ${{ steps.recovery.outputs.revision }}
           CAPTURE_ATTEMPT: ${{ steps.recovery.outputs.attempt }}
           CAPTURE_DATE: ${{ steps.recovery.outputs.date }}
@@ -238,6 +248,17 @@ jobs:
           PY
       - name: Render current gallery layout without recapturing images
         run: uv run --no-project python bin/screenshot_gallery_helpers.py refresh publicsite/screenshots/index.html
+      - name: Keep verified screenshots for subsequent builds
+        id: prepare-cache
+        if: github.event_name != 'pull_request' && steps.gallery.outputs.cache-matched-key != format('gallery-png-v1-{0}', hashFiles('publicsite/screenshots/build.json'))
+        run: |
+          mkdir -p "$RUNNER_TEMP/gallery-cache"
+          rsync -a --delete publicsite/screenshots/ "$RUNNER_TEMP/gallery-cache/"
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        if: steps.prepare-cache.outcome == 'success'
+        with:
+          path: ${{ runner.temp }}/gallery-cache
+          key: gallery-png-v1-${{ hashFiles('publicsite/screenshots/build.json') }}
       - name: Assemble website with the local base components
         run: uv run --no-project python .github/pages/site.py render _site --source publicsite
       # END REPOSITORY-SPECIFIC BUILD

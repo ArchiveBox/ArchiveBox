@@ -2,6 +2,7 @@ from archivebox.tests import require
 import importlib.util
 import json
 import os
+import sys
 import shutil
 import subprocess
 from pathlib import Path
@@ -313,3 +314,17 @@ def test_gallery_availability_is_scoped_to_plugin_views(tmp_path):
         module.validate("base", [], tmp_path, {}, failed[1:])
     assert module.public_views(plan)["twocaptcha"] == {failed[0]}
     assert list(module.recipes(plan, split=True))
+
+
+def test_split_gallery_reports_worker_detail_without_skipping_login(tmp_path):
+    helper = Path(__file__).resolve().parents[2] / "bin/screenshot_gallery_helpers.py"
+    plan = tmp_path / "plan.json"
+    report = tmp_path / "missing.txt"
+    plan.write_bytes(subprocess.check_output([sys.executable, str(helper), "plugin-plan"]))
+    for name in ("Worker detail", "Public snapshot list", "Login", "Admin dashboard", "Unknown view"):
+        result = subprocess.run(
+            [sys.executable, str(helper), "unavailable", str(plan), str(report), name],
+            env={**os.environ, "UI_SCREENSHOT_SPLIT_PUBLIC": "1"},
+        )
+        assert (result.returncode == 0) == (name == "Worker detail")
+    assert report.read_text().splitlines() == ["Worker detail"]

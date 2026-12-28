@@ -401,8 +401,7 @@ VIEWS=(
 )
 
 record_unavailable() {
-    # Local captures without a publication report, and all required core views,
-    # must still fail instead of leaving an incomplete manifest.
+    # Only a reported failure can be reconciled against published captures.
     [[ -n "$UNAVAILABLE_OUT" ]] || return 1
     uv run --no-project python "$REPO_DIR/bin/screenshot_gallery_helpers.py" unavailable \
         "$PLUGIN_SCREENSHOT_PLAN" "$UNAVAILABLE_OUT" "$@"

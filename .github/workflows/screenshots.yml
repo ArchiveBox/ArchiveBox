@@ -524,6 +524,8 @@ jobs:
 
       - name: Validate and package the native base captures
         if: inputs.plugin_revision == '' && inputs.plugins == ''
+        env:
+          UI_SCREENSHOT_SPLIT_PUBLIC: '1'
         run: |
           uv run --no-sync python bin/screenshot_gallery_helpers.py pack base \
             "$RUNNER_TEMP/base-capture.jsonl" "$RUNNER_TEMP/base-png" "$RUNNER_TEMP/base-bundle" --unavailable "$RUNNER_TEMP/base-unavailable.txt"
@@ -667,6 +669,8 @@ jobs:
 
   assemble:
     needs: [changes, deploy, public_recipes, provider_recipes, twocaptcha]
+    env:
+      UI_SCREENSHOT_SPLIT_PUBLIC: '1'
     if: inputs.plugin_revision == '' && inputs.plugins == ''
     runs-on: ubuntu-26.04
     timeout-minutes: 15
