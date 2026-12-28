@@ -363,14 +363,6 @@
         font-size: 10px;
       }
       @media (max-width: 640px) {
-        .toolbar {
-          padding: 8px 12px;
-          gap: 8px;
-          flex-wrap: wrap;
-        }
-        #search {
-          width: 100px;
-        }
         main {
           flex-direction: column;
         }
@@ -468,15 +460,19 @@
       .toolbar .preview-mode { background: var(--hint); border-color: var(--line); }
       .toolbar .preview-mode a { color: var(--muted); line-height: 25px; }
       .toolbar .preview-mode a[aria-pressed=true] { background: var(--paper); color: var(--blue); }
+      @media (max-width: 1100px) {
+        .toolbar { min-height: 0; padding-block: 2px; }
+        th { height: 28px; }
+      }
       @media (max-width: 860px) {
-        .toolbar { gap: 5px; }
+        .toolbar { gap: 0 5px; }
         #search { width: 100px; }
         #layouts button { width: 28px; }
         .toolbar .preview-mode a { padding: 0 5px; }
         .preview-head { font-size: 12px; }
       }
       @media (max-width: 660px) {
-        .toolbar { padding: 6px 6px 6px 10px; flex-wrap: wrap; }
+        .toolbar { padding-right: 6px; flex-wrap: wrap; }
         #preview { min-height: 0; }
         body[data-layout=split] .listing { flex: 0 1 34%; min-height: 98px; }
         /* Keep the path legible when the preview actions need the full row. */
@@ -490,7 +486,7 @@
       }
       @media (max-width: 600px) { .toolbar { padding-left: 8px; } }
       @media (max-width: 510px) {
-        .toolbar { gap: 3px; }
+        .toolbar { column-gap: 3px; }
         .toolbar-link, #download-zip { padding: 0 3px; }
         #download-zip .archivebox-zip-label { display: none; }
         .toolbar :is(#download, #close) { width: 22px; }
