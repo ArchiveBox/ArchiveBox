@@ -64,8 +64,10 @@ def get_setup_wizard_context(request, config, *, storage=None) -> dict[str, Any]
             from archivebox.plugins.discovery import get_opencode_provider_keys
             from archivebox.machine.models import Machine
 
-            machine = Machine.current()
-            machine_admin_url = reverse("admin:machine_machine_change", args=[machine.pk])
+            # Rendering the banner must not register a machine and take the SQLite writer on a GET.
+            machine = Machine.current_readonly(fields=("config",))
+            if machine is not None:
+                machine_admin_url = reverse("admin:machine_machine_change", args=[machine.pk])
             current = get_request_config(request, resolve_plugins=True)
             values = current.model_dump()
             # The banner appears on ordinary GETs, including Add. Only init

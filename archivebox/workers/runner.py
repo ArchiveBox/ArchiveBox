@@ -1341,11 +1341,13 @@ class CrawlRunner:
         # install phase publishes resolved binaries; stale machine paths must
         # not override explicit runtime settings before that phase runs.
         env = _environment_config()
+        # The collection ID identifies this database across server addresses.
+        # It is not a machine setting for a hook to inherit or report back.
         self.derived_config = {
             key: value
             for key, value in (machine.config or {}).items()
             if key not in env
-            and key not in RUNTIME_REPORTING_CONFIG_KEYS | {"SECRET_KEY", "_SECRET_KEY_DB"}
+            and key not in RUNTIME_REPORTING_CONFIG_KEYS | {"SECRET_KEY", "_SECRET_KEY_DB", "_COLLECTION_ID"}
             and not _is_cookie_file_config_key(key)
             and (not key.endswith("_BINARY") or value == self.base_config.get(key))
         }
@@ -2397,7 +2399,7 @@ async def _run_binary(binary_id: str) -> None:
     machine = await sync_to_async(Machine.current, thread_sensitive=True)()
     derived_config = normalize_runtime_config(
         machine.config,
-        exclude_keys=RUNTIME_REPORTING_CONFIG_KEYS | {"SECRET_KEY", "_SECRET_KEY_DB"},
+        exclude_keys=RUNTIME_REPORTING_CONFIG_KEYS | {"SECRET_KEY", "_SECRET_KEY_DB", "_COLLECTION_ID"},
     )
     config = config.for_crawl()
     config = normalize_runtime_config(config)
@@ -2880,7 +2882,7 @@ async def _run_install(plugin_names: list[str] | None = None) -> None:
     machine = await sync_to_async(Machine.current, thread_sensitive=True)()
     derived_config = normalize_runtime_config(
         machine.config,
-        exclude_keys=RUNTIME_REPORTING_CONFIG_KEYS | {"SECRET_KEY", "_SECRET_KEY_DB"},
+        exclude_keys=RUNTIME_REPORTING_CONFIG_KEYS | {"SECRET_KEY", "_SECRET_KEY_DB", "_COLLECTION_ID"},
     )
     config = config.for_crawl()
     config = normalize_runtime_config(config)

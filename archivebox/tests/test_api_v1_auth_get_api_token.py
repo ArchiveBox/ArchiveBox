@@ -89,25 +89,25 @@ def test_admin_login_issues_the_same_key_only_on_its_own_origin(api_admin_user):
     assert login.status_code == 302
     path = "/api/v1/auth/get_api_token"
     headers = {
-        "HTTP_HOST": ADMIN_TEST_HOST,
-        "HTTP_ORIGIN": origin,
-        "HTTP_X_CSRFTOKEN": client.cookies[settings.CSRF_COOKIE_NAME].value,
+        "Host": ADMIN_TEST_HOST,
+        "Origin": origin,
+        "X-CSRFToken": client.cookies[settings.CSRF_COOKIE_NAME].value,
     }
     password = client.post(
         path,
         {"username": api_admin_user.username, "password": "testpass123"},
         content_type="application/json",
-        **headers,
+        headers=headers,
     )
     assert password.json()["success"] is True
-    signed_in = client.post(path, {}, content_type="application/json", **headers)
+    signed_in = client.post(path, {}, content_type="application/json", headers=headers)
     assert signed_in.json()["success"] is True
     assert signed_in.json()["token"] == password.json()["token"]
     assert signed_in["Cache-Control"] == "no-store"
     # Failed or incomplete password attempts must never fall back to a session.
     for payload in ({"username": api_admin_user.username}, {"username": api_admin_user.username, "password": "incorrect"}):
-        assert client.post(path, payload, content_type="application/json", **headers).json()["success"] is False
-    for invalid in ({"HTTP_ORIGIN": ""}, {"HTTP_ORIGIN": f"http://{API_TEST_HOST}"}, {"HTTP_X_CSRFTOKEN": ""}):
-        assert client.post(path, {}, content_type="application/json", **(headers | invalid)).status_code == 403
+        assert client.post(path, payload, content_type="application/json", headers=headers).json()["success"] is False
+    for invalid in ({"Origin": ""}, {"Origin": f"http://{API_TEST_HOST}"}, {"X-CSRFToken": ""}):
+        assert client.post(path, {}, content_type="application/json", headers=headers | invalid).status_code == 403
     client.logout()
-    assert client.post(path, {}, content_type="application/json", **headers).json()["success"] is False
+    assert client.post(path, {}, content_type="application/json", headers=headers).json()["success"] is False
