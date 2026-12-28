@@ -310,7 +310,7 @@ def test_membership_rule_pickers_in_browser(live_server, browser_runtime, admin_
     url = "https://github.com/ArchiveBox/ArchiveBox/wiki/ArchiveBox-Architecture-Diagrams"
     paper = Snapshot.objects.create(crawl=Crawl.objects.create(urls=url), url=url, title="Reading ArchiveBox Architecture")
     paper.tags.add(tag)
-    fixture = import_module("archivebox.api.migrations.0010_tag_blocked_snapshots")
+    fixture = import_module("abx_plugins.plugins.chrome.app.fixtures")
     Rule.objects.get_or_create(pk=fixture.PK, defaults={"name": fixture.NAME, **fixture.DEFAULTS})
     limited = Snapshot.objects.create(crawl=paper.crawl, url="https://httpbin.org/status/429", title="", status="sealed", retry_at=None)
     ArchiveResult.objects.create(

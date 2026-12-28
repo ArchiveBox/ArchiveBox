@@ -13,7 +13,7 @@ These examples open the first page of a filtered queryset. Replace the folder an
 - Music `/admin/core/snapshot/?viewer=musiclist&folder={folder}&tag={tag}&domain=archivebox.io&q=filetype%3Amusic&o=-1&p=1`
 - PDFs `/admin/core/snapshot/?viewer=pdfgrid&folder={folder}&tag={tag}&domain=archivebox.io&q=filetype%3Apaper&o=-1&p=1`
 - Podcasts `/admin/core/snapshot/?viewer=podcastlist&folder={folder}&tag={tag}&domain=archivebox.io&q=filetype%3Apodcast&o=-1&p=1`
-- Social Media `/admin/core/snapshot/?viewer=sociallist&folder={folder}&tag={tag}&domain=news.ycombinator.com&q=domain%3Anews.ycombinator.com&o=-1&p=1`
+- Discussions `/admin/core/snapshot/?viewer=discussions&folder={folder}&tag={tag}&domain=news.ycombinator.com&q=domain%3Anews.ycombinator.com&o=-1&p=1`
 - Video Grid `/admin/core/snapshot/?viewer=vidgrid&folder={folder}&tag={tag}&domain=archivebox.io&q=filetype%3Avideo&o=-1&p=1`
 
 ## Previewers (9)
@@ -22,7 +22,7 @@ The file browser opens at the root of the snapshot. Repeat `browse_path` for add
 
 - Article `{detail}?header=collapsed#?files=1&browse_mode=split&browse_path=readability%2Fcontent.html&browse_filter=html&browse_sort=-size,name&browse_focus=readability%2Fcontent.html&previewer=article`
 - Audio `{detail}?header=collapsed#?files=1&browse_mode=split&browse_path=ytdlp%2F{track}.ogg&browse_filter=ogg&browse_sort=-size,name&browse_focus=ytdlp%2F{track}.ogg&previewer=audio`
-- Citations `{detail}?header=collapsed#?files=1&browse_mode=split&browse_path=citationgraph%2Fworks.json&browse_filter=json&browse_sort=-size,name&browse_focus=citationgraph%2Fworks.json&previewer=citations&previewer_paper=0&previewer_filter=Daher`
+- Citations `{detail}?header=collapsed#?files=1&browse_mode=split&browse_path=citationgraph%2Fpapers.jsonld&browse_filter=json&browse_sort=-size,name&browse_focus=citationgraph%2Fpapers.jsonld&previewer=citations&previewer_paper=0&previewer_filter=Daher`
 - Image `{detail}?header=collapsed#?files=1&browse_mode=split&browse_path=screenshot%2Fscreenshot.png&browse_filter=png&browse_sort=-size,name&browse_focus=screenshot%2Fscreenshot.png&previewer=image`
 - JSON-LD `{detail}?header=collapsed#?files=1&browse_selection=jsonld&browse_mode=split&browse_focus=jsonld%2Fpage.jsonld&previewer=jsonld`
 - CAD model `{detail}?header=collapsed#?files=1&browse_mode=split&browse_path=caddl%2Ffiles%2FNeilArmstrong.glb&browse_filter=glb&browse_sort=-size,name&browse_focus=caddl%2Ffiles%2FNeilArmstrong.glb&previewer=model`

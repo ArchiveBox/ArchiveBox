@@ -63,7 +63,7 @@ DIRECTORY_PREVIEW_MAX_BYTES = 100 * 1024
 # Explicit preview requests can display source even when the OS maps its
 # suffix to application/octet-stream. Raw responses retain their original MIME.
 CODE_PREVIEW_EXTS = tuple(
-    ".json .jsonl .ndjson .log .conf .cfg .ini .env .toml .yaml .yml .xml .sh .bash .zsh .py .js .jsx .mjs .cjs .tsx .css "
+    ".json .jsonld .jsonl .ndjson .log .conf .cfg .ini .env .toml .yaml .yml .xml .sh .bash .zsh .py .js .jsx .mjs .cjs .tsx .css "
     ".sql .c .h .cpp .hpp .go .rs .rb .java .php .swift .kt .lua .pl .ps1 .diff .patch".split(),
 )
 FAVICON_CACHE_CONTROL = "public, max-age=31536000, s-maxage=31536000, immutable"

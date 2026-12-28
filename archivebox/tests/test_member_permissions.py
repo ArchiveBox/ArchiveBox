@@ -803,26 +803,33 @@ def test_shared_paper_uses_snapshot_scope_for_collection_and_pdf_metadata(member
     member.save(update_fields=["is_staff"])
     grant(member, "core.view_snapshot")
     snapshot = capture(admin_user, "https://doi.org/10.1109/FOCS.2017.78")
-    output = snapshot.output_dir / "citationgraph/works.json"
+    output = snapshot.output_dir / "citationgraph/papers.jsonld"
     output.parent.mkdir(parents=True, exist_ok=True)
     title = "Approximating the Held-Karp Bound for Metric TSP in Nearly-Linear Time"
     doi = "https://doi.org/10.1109/focs.2017.78"
     reference = "https://doi.org/10.1287/moor.20.2.257"
-    titles = {reference: "Fast Approximation Algorithms for Fractional Packing and Covering Problems"}
-    output.write_text(json.dumps([{"title": title, "doi": doi, "references": [reference], "reference_titles": titles}]))
-    post = output.with_name("papers.jsonld")
-    article = {"@context": "https://schema.org", "@type": "ScholarlyArticle", "headline": title, "url": doi}
-    post.write_text(json.dumps(article))
+    article = {
+        "@context": "https://schema.org",
+        "@graph": [
+            {"@type": "ScholarlyArticle", "@id": doi, "headline": title, "identifier": doi, "url": doi, "citation": [{"@id": reference}]},
+            {
+                "@type": "ScholarlyArticle",
+                "@id": reference,
+                "headline": "Fast Approximation Algorithms for Fractional Packing and Covering Problems",
+            },
+        ],
+    }
+    output.write_text(json.dumps(article))
     ArchiveResult.objects.create(
         snapshot=snapshot,
         plugin="citationgraph",
         status="succeeded",
         output_str=output.name,
-        output_files={f.name: {"size": f.stat().st_size, "mimetype": "application/json"} for f in (output, post)},
+        output_files={output.name: {"size": output.stat().st_size, "mimetype": "application/ld+json"}},
     )
     path = reverse("citationgraph-paper", args=[snapshot.pk])
-    raw = reverse("admin:core_snapshot_preview", args=[snapshot.pk, "citationgraph", output.name], query={"metadata": 1})
-    metadata = reverse("admin:core_snapshot_preview", args=[snapshot.pk, "citationgraph", post.name], query={"metadata": 1})
+    raw = reverse("admin:core_snapshot_preview", args=[snapshot.pk, "citationgraph", "works.json"], query={"metadata": 1})
+    metadata = reverse("admin:core_snapshot_preview", args=[snapshot.pk, "citationgraph", output.name], query={"metadata": 1})
     # Both the viewer and on-demand data must lose access immediately on revocation.
     for shared in (False, True, False):
         if shared:

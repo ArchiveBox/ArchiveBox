@@ -28,7 +28,7 @@ def test_initial_rules_survive_reinitialization(initialized_archive):
         "from archivebox.api.models import Rule; from archivebox.core.models import Tag; "
         "Rule.objects.filter(name='🛑 Stalled-snapshot-cleanup').delete(); Rule.objects.filter(signal='BEFORE_QUEUE').delete(); "
         "from importlib import import_module; "
-        "fixture = import_module('archivebox.api.migrations.0010_tag_blocked_snapshots'); "
+        "fixture = import_module('abx_plugins.plugins.chrome.app.fixtures'); "
         "Rule.objects.filter(pk=fixture.PK).delete(); "
         "Rule.objects.filter(name__startswith='🏷️ Tag-captcha').delete(); "
         "Rule.objects.filter(signal='PERIODIC', name='↻ Auto-retry-failed-snapshots').update(name='Retry articles', enabled=False); "
@@ -380,6 +380,7 @@ def test_rollback_preserves_edited_rules(initialized_archive, edit):
 
     with closing(sqlite3.connect(initialized_archive / "index.sqlite3")) as db:
         before = schema(db)
+        initial_rules = db.execute("SELECT name FROM api_outboundwebhook ORDER BY name").fetchall()
         # Save with the real token field so rollback sees the encrypted value.
         run_archivebox_cmd(
             [
@@ -404,10 +405,10 @@ def test_rollback_preserves_edited_rules(initialized_archive, edit):
         run_archivebox_cmd(["manage", "migrate", "api", "0007", "--noinput"], cwd=initialized_archive, check=True)
         assert schema(db) == rules_schema
         assert db.execute(fields).fetchall() == [edited]
-        run_archivebox_cmd(["manage", "migrate", "api", "--noinput"], cwd=initialized_archive, check=True)
+        run_archivebox_cmd(["manage", "migrate", "--noinput"], cwd=initialized_archive, check=True)
         assert schema(db) == before
         assert db.execute(fields + " WHERE name='🛑 Stalled-snapshot-cleanup'").fetchall() == [edited]
-        assert db.execute("SELECT count(*) FROM api_outboundwebhook").fetchone() == (10,)
+        assert db.execute("SELECT name FROM api_outboundwebhook ORDER BY name").fetchall() == initial_rules
         assert db.execute("PRAGMA foreign_key_check").fetchall() == []
 
 

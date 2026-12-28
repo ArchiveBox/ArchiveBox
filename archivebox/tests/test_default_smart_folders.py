@@ -25,7 +25,7 @@ def test_default_smart_folders(admin_user):
         "🎙️ Podcasts",
         "📄 PDFs",
         "📖 Articles",
-        "💬 Social Media",
+        "💬 Discussions",
         "✉️ Email & Calendar",
         "👾 Developer",
     ]
@@ -60,6 +60,10 @@ def test_default_smart_folders(admin_user):
             ArchiveResult(snapshot=article, plugin="ytdlp", status="succeeded", output_files={"report.mp4": {"size": 1000000}}),
             ArchiveResult(snapshot=video, plugin="ytdlp", status="succeeded", output_files={"zoo.mp4": {"size": 2000000}}),
             ArchiveResult(snapshot=discussion, plugin="ytdlp", status="failed"),
+            *(
+                ArchiveResult(snapshot=obj, plugin="comments", status="succeeded", output_files={"thread.jsonld": {"size": 3400}})
+                for obj in (discussion, video, small)
+            ),
             ArchiveResult(snapshot=small, plugin="calendar", status="succeeded"),
             ArchiveResult(snapshot=video, plugin="packageregistry", status="succeeded"),
         ],
@@ -131,7 +135,10 @@ def test_smart_folder_ownership(admin_client, admin_user):
         ("🎙️ Podcasts", "podcastlist"),
         ("📄 PDFs", "pdfgrid"),
         ("📖 Articles", "articlegrid"),
-        ("💬 Social Media", "sociallist"),
+        ("💬 Discussions", "discussions"),
+        ("📰 News", "readability"),
+        ("✉️ Email & Calendar", "email"),
+        ("👾 Developer", "git"),
     ):
         folder = media.children.get(name=name)
         assert folder.is_default and folder.plugin == plugin
@@ -139,7 +146,7 @@ def test_smart_folder_ownership(admin_client, admin_user):
         assert "Provided by plugin:" in html
         assert f'href="https://plugins.archivebox.io/#{plugin}"' in html
         assert get_plugin_icon(plugin) in html
-    for name in ("📥 Inbox", "⭐️ Favorites", "🗂️ Media Types", "📰 News", ">1GB", str(timezone.now().year)):
+    for name in ("📥 Inbox", "⭐️ Favorites", "🗂️ Media Types", ">1GB", str(timezone.now().year)):
         folder = Folder.objects.get(name=name)
         assert folder.is_default and folder.plugin is None
         assert "Defaults" in owner(folder)
@@ -186,24 +193,24 @@ def test_media_folders_open_their_viewers(admin_client, crawl):
 
 
 @pytest.mark.django_db
-def test_social_media_folder(admin_client, crawl):
+def test_discussions_folder(admin_client, crawl):
     from archivebox.plugins.discovery import get_snapshot_list_views
 
-    folder = Folder.objects.get(name="💬 Social Media")
+    folder = Folder.objects.get(name="💬 Discussions")
     assert folder.rules is not None
-    assert folder.rules["viewer"] == "sociallist"
+    assert folder.rules["viewer"] == "discussions"
     snapshot = Snapshot.objects.create(
         crawl=crawl,
         url="https://arstechnica.com/civis/threads/watch-militarized-microbes-use-some-sophisticated-weapons-to-snare-prey.1380035/",
     )
-    ArchiveResult.objects.create(snapshot=snapshot, plugin="forumdl", status="succeeded", output_files={"forum.jsonl": {"size": 3400}})
+    ArchiveResult.objects.create(snapshot=snapshot, plugin="forumdl", status="succeeded", output_files={"thread.jsonld": {"size": 3400}})
     Snapshot.objects.create(crawl=crawl, url="https://arstechnica.com/")
     page = admin_client.get(reverse("admin:core_snapshot_changelist"), {"folder": folder.pk}, HTTP_HOST=ADMIN_TEST_HOST)
     assert page.status_code == 200
-    installed = "sociallist" in get_snapshot_list_views()
+    installed = "discussions" in get_snapshot_list_views()
     assert folder.rules is not None
     assert ("query" in folder.rules) == (not installed)
-    assert page.context["cl"].snapshot_view == ("sociallist" if installed else "list")
+    assert page.context["cl"].snapshot_view == ("discussions" if installed else "list")
     assert page.context["cl"].query == ""
     assert page.context["cl"].result_list == [snapshot]
 
@@ -221,7 +228,7 @@ def test_defaults_upgrade_populated_collection(initialized_archive):
     with use_archivebox_db(initialized_archive), migration_lock():
         # Exercise the actual upgrade path with data present before the first
         # fixture migration, including a folder that owns an existing snapshot.
-        expected_rules = set(Rule.objects.values_list("name", flat=True))
+        expected_rules = set(Rule.objects.values_list("name", "enabled"))
         expected_media = list(Folder.objects.filter(parent__name="🗂️ Media Types").values_list("name", "rules"))
         # The collection predates folder permissions and snapshot ownership.
         targets = [("core", "0068_repair_snapshot_tag_id"), ("personas", "0004_hydrate_persona_permissions")]
@@ -245,7 +252,7 @@ def test_defaults_upgrade_populated_collection(initialized_archive):
         assert Folder.objects.filter(parent__name="Sizes (smart)").count() == 5
         assert Folder.objects.filter(parent__name="Years").count() == 5
         assert require(Folder.objects.get(name="⭐️ Favorites").rules)["value"] == "⭐"
-        assert set(Rule.objects.filter(enabled=True).values_list("name", flat=True)) == expected_rules
+        assert set(Rule.objects.values_list("name", "enabled")) == expected_rules
         assert Tag.objects.get(name="depth=1")
         assert require(Persona.objects.get(name="Anonymous").config)["URL_DENYLIST"].startswith("preset:login\n")
 
@@ -287,7 +294,7 @@ def test_upgrade_after_original_smart_folder_migration(initialized_archive):
         before = list(Folder.objects.exclude(pk=email.pk).values())
         executor = MigrationExecutor(connection)
         executor.migrate(executor.loader.graph.leaf_nodes())
-        assert media.children.get(name="💬 Social Media").rules["viewer"] == "sociallist"
+        assert media.children.get(name="💬 Discussions").rules["viewer"] == "discussions"
         assert media.children.count() == 9
         assert years.children.count() == 5
         assert not sizes.children.exists()

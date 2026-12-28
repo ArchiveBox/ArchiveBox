@@ -107,7 +107,7 @@ def test_operator_editor_on_phone(live_server, admin_user, crawl, browser_runtim
         colors = badges.evaluate_all("badges => badges.map(badge => getComputedStyle(badge).backgroundColor)")
         assert colors[0] == colors[2] != colors[1]
 
-        # The Social Media viewer puts a long domain filter in a single
+        # Keep a long domain filter in a single
         # fixed-height row. The entire query must remain editable on phones.
         domains = "domain:*.x.com,*.twitter.com,*.news.ycombinator.com,*.reddit.com OR plugins:forumdl"
         field.fill(domains)

@@ -59,7 +59,8 @@ def test_snapshot_thread_metadata(client, snapshot):
     assert listing.status_code == 200
     assert b"github/thread.jsonld" in listing.content and b"wget/data.json" not in listing.content
     options = client.get(selection.path + "github/thread.jsonld?preview=options", HTTP_HOST=selection.netloc)
-    assert options.json()[0] == {"name": "jsonld", "label": "JSON-LD", "plugin": True}
+    assert options.json()[0] == {"name": "discussions", "label": "Discussions", "plugin": True}
+    assert {"name": "jsonld", "label": "JSON-LD", "plugin": True} in options.json()
     capture.status = "failed"
     capture.save(update_fields=["status"])
     assert metadata("github/thread.jsonld").status_code == 404
@@ -111,8 +112,8 @@ def test_social_metadata_reads_only_needed_artifacts(client, snapshot):
     save_output(
         snapshot,
         "readability",
-        "article.json",
-        json.dumps({"title": "Unused title", "excerpt": "Unused description"}),
+        "article.jsonld",
+        json.dumps({"@type": "Article", "headline": "Unused title", "description": "Unused description"}),
         "application/json",
     )
     image = (Path(__file__).parents[1] / "templates/static/archive.png").read_bytes()
@@ -200,8 +201,8 @@ def test_metadata_falls_back_to_saved_article(client, snapshot, seo_content):
     save_output(
         snapshot,
         "readability",
-        "article.json",
-        json.dumps({"title": "Article title", "excerpt": "Article excerpt"}),
+        "article.jsonld",
+        json.dumps({"@type": "Article", "headline": "Article title", "description": "Article excerpt"}),
         "application/json",
     )
     soup = detail(client, snapshot)

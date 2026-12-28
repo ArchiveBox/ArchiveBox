@@ -8,6 +8,10 @@ from django.db import migrations
 def create_rules(apps, schema_editor, *, reverse=False):
     # Existing archives need the same rules as new ones. Seed in a migration
     # so later edits, disabling and deletion survive every init and restart.
+    from archivebox.plugins.discovery import get_plugin_apps
+
+    # The installed capture hooks own their retry conditions.
+    retry_queries = "".join(getattr(app, "RETRY_QUERY", "") for app in get_plugin_apps().values())
     db = schema_editor.connection.alias
     rules = apps.get_model("api", "Rule").objects.using(db)
     tags = apps.get_model("core", "Tag").objects.using(db)
@@ -152,14 +156,7 @@ with sqlite_immediate_transaction_mode("default"), transaction.atomic():
                     "status:sealed retry_at__isnull:true ~modified_at__past_days:4 ~downloaded_at__past_days:4\n"
                     "~tags__name__istartswith:retried= ~tags__name__exact:retries=8 AND (\n"
                     "  (tags__name__exact:stalled AND ~tags__name__exact:retry) OR\n"
-                    # A saved screenshot or DOM can just be the rate-limit page.
-                    # Chrome emits retry_at for a usable Retry-After response.
-                    "  (tags__name__exact:blocked AND (\n"
-                    '    archiveresult__chrome__on_snapshot__30_chrome_navigate__failed__output_str__iregex:"^HTTP 429(:| |$)" OR\n'
-                    '    archiveresult__chrome__on_snapshot__30_chrome_navigate__failed__output_json__status__regex:"^429$" OR\n'
-                    '    (archiveresult__chrome__on_snapshot__30_chrome_navigate__failed__output_json__status__regex:"^503$" AND\n'
-                    '     archiveresult__chrome__on_snapshot__30_chrome_navigate__failed__output_json__retry_at__regex:"^[0-9]{4}-")\n'
-                    "  )) OR\n"
+                    f"{retry_queries}"
                     "  (failed_plugins__gte:4 AND failed_plugins__gte:saved_plugins) OR\n"
                     # Older captures can have successful outputs without recorded byte sizes.
                     "  ((failed_plugins__gt:0 OR tags__name__exact:stalled) AND ~archiveresult__status__exact:succeeded)\n)"

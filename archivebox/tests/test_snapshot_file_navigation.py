@@ -385,7 +385,7 @@ def test_citation_previewer_search_and_permalinks(snapshot, live_server, browser
     snapshot.permissions = "public"
     snapshot.save(update_fields=["permissions"])
 
-    # Preserve the old file bookmark for the Earth-Moon paper. Its author list
+    # Preserve the file bookmark for the Earth-Moon paper. Its author list
     # is taller than the viewport, then shrinks to a single row when filtered.
     authors = (
         "Houraa Daher",
@@ -402,15 +402,31 @@ def test_citation_previewer_search_and_permalinks(snapshot, live_server, browser
         "doi": "https://doi.org/10.1029/2021je006875",
         "authorships": [{"author": {"display_name": name}} for name in authors],
     }
-    output = snapshot.output_dir / "citationgraph/works.json"
+    output = snapshot.output_dir / "citationgraph/papers.jsonld"
     output.parent.mkdir(parents=True)
-    output.write_text(json.dumps([work]))
+    output.write_text(
+        json.dumps(
+            {
+                "@context": "https://schema.org",
+                "@graph": [
+                    {
+                        "@type": "ScholarlyArticle",
+                        "@id": work["doi"],
+                        "url": work["doi"],
+                        "identifier": work["doi"],
+                        "headline": work["title"],
+                        "author": [{"@type": "Person", "name": name} for name in authors],
+                    },
+                ],
+            },
+        ),
+    )
     ArchiveResult.objects.create(
         snapshot=snapshot,
         plugin="citationgraph",
         status=ArchiveResult.StatusChoices.SUCCEEDED,
         output_str=output.name,
-        output_files={output.name: {"size": output.stat().st_size, "mimetype": "application/json"}},
+        output_files={output.name: {"size": output.stat().st_size, "mimetype": "application/ld+json"}},
     )
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(
@@ -418,13 +434,13 @@ def test_citation_previewer_search_and_permalinks(snapshot, live_server, browser
             args=[*browser_runtime["chrome_args"], "--host-resolver-rules=MAP *.archivebox.localhost 127.0.0.1"],
         )
         page = browser.new_page(viewport={"width": 844, "height": 390})
-        page.goto(f"http://web.archivebox.localhost:{port}{snapshot.get_absolute_url()}#citationgraph/works.json")
+        page.goto(f"http://web.archivebox.localhost:{port}{snapshot.get_absolute_url()}#citationgraph/papers.jsonld")
         frame = page.locator("#main-frame")
         viewer = frame.content_frame
         assert "citationgraph" in get_snapshot_role_names("files")
         expect(viewer.locator("body")).to_have_attribute("data-layout", "preview")
-        expect(viewer.locator("#filename")).to_have_text("works.json")
-        expect(viewer.locator(".preview-mode a")).to_have_text(["Citations", "Source"])
+        expect(viewer.locator("#filename")).to_have_text("papers.jsonld")
+        expect(viewer.locator(".preview-mode a")).to_have_text(["Citations", "JSON-LD", "Source"])
         viewer = viewer.frame_locator('iframe[name="file-preview"]')
         expect(viewer.locator("body > header")).to_be_hidden()
         expect(viewer.locator(".author")).to_have_count(len(authors))
@@ -448,11 +464,11 @@ def test_citation_previewer_search_and_permalinks(snapshot, live_server, browser
         listing = frame.content_frame
         # The file filter belongs to the listing, hidden in Preview.
         listing.get_by_role("button", name="Split view", exact=True).click()
-        listing.locator("#search").fill("works")
+        listing.locator("#search").fill("papers")
         search.fill("Arbic")
-        page.wait_for_function("location.hash.includes('previewer_filter=Arbic') && location.hash.includes('browse_filter=works')")
+        page.wait_for_function("location.hash.includes('previewer_filter=Arbic') && location.hash.includes('browse_filter=papers')")
         page.reload()
-        expect(listing.locator("#search")).to_have_value("works")
+        expect(listing.locator("#search")).to_have_value("papers")
         expect(search).to_have_value("Arbic")
         expect(viewer.locator(".author")).to_have_count(1)
         listing.locator('[data-view="source"]').click()

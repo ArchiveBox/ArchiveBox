@@ -284,16 +284,7 @@ class Folder(models.Model):
         for plugin, app in get_plugin_apps().items():
             if getattr(app, "MEDIA_FOLDER", {}).get("name") == self.name:
                 return plugin
-        # Collections can still have the viewer bundle from before the
-        # original core.0069 fixtures were handed to the plugins.
-        return {
-            "🎥 Videos": "vidgrid",
-            "🎵 Music": "musiclist",
-            "🎙️ Podcasts": "podcastlist",
-            "📄 PDFs": "pdfgrid",
-            "📖 Articles": "articlegrid",
-            "💬 Social Media": "sociallist",
-        }.get(self.name)
+        return None
 
     @property
     def is_default(self) -> bool:
@@ -305,7 +296,7 @@ class Folder(models.Model):
             return False
         group = self.parent.name.removesuffix(" (smart)")
         if group == "🗂️ Media Types":
-            return self.plugin is not None or self.name in {"📰 News", "✉️ Email & Calendar", "👾 Developer"}
+            return self.plugin is not None
         if group == "Sizes":
             return self.name in {">1GB", ">250mb", ">50mb", ">20mb", "<1mb"}
         # Years is the set installed at initialization, not a rolling window.
@@ -4895,7 +4886,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         outputs: list[dict] = []
         seen: set[str] = set()
 
-        text_exts = (".json", ".jsonl", ".txt", ".csv", ".tsv", ".xml", ".yml", ".yaml", ".md", ".log")
+        text_exts = (".json", ".jsonld", ".jsonl", ".txt", ".csv", ".tsv", ".xml", ".yml", ".yaml", ".md", ".log")
 
         def is_metadata_path(path: str | None) -> bool:
             lower = (path or "").lower()
@@ -6266,7 +6257,7 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
         ext_groups = get_plugin_output_extension_preference(plugin_name or "") or (
             (".html", ".htm", ".mhtml", ".mht", ".pdf"),
             (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".ico"),
-            (".json", ".jsonl", ".txt", ".md", ".csv", ".tsv"),
+            (".json", ".jsonld", ".jsonl", ".txt", ".md", ".csv", ".tsv"),
             (".mp4", ".webm", ".mp3", ".opus", ".ogg", ".wav"),
         )
         output_file_map = output_file_map or {}

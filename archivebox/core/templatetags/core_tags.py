@@ -1984,7 +1984,7 @@ def write_static_plugin_previews(context, *, player_files: dict[str, str] | None
     from abx_plugins.plugins.base.filesystem import resolve_contained_file
 
     inputs = defaultdict(list)
-    data_extensions = (".json", ".jsonl", ".ndjson", ".txt", ".md", ".markdown", ".csv", ".tsv", ".xml", ".xmltei")
+    data_extensions = (".json", ".jsonld", ".jsonl", ".ndjson", ".txt", ".md", ".markdown", ".csv", ".tsv", ".xml", ".xmltei")
     data_extensions += (".log", ".http", ".ics", ".vtt", ".srt", ".description", ".mhtml")
     for name in files:
         if name.lower().endswith(data_extensions):

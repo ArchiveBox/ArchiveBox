@@ -339,15 +339,34 @@ def test_snapshot_tag_id_lookup_keeps_django_policy(admin_client, admin_user, rf
 
 
 def test_viewer_waits_for_scroll_between_pages(live_server, browser_runtime, admin_user, crawl):
+    import json
+
     from playwright.sync_api import expect, sync_playwright
 
-    from archivebox.core.models import Folder, Snapshot
+    from archivebox.core.models import ArchiveResult, Folder, Snapshot
 
     port = urlsplit(live_server.url).port
-    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}", SNAPSHOTS_PER_PAGE=2)
-    folder = Folder.objects.create(name="Discussions", rules={"viewer": "sociallist"})
+    set_machine_config(
+        BASE_URL=f"http://archivebox.localhost:{port}",
+        SERVER_SECURITY_MODE="safe-subdomains-fullreplay",
+        SNAPSHOTS_PER_PAGE=2,
+    )
+    folder = Folder.objects.create(name="Discussions", rules={"viewer": "discussions"})
     for item in (1, 2, 3, 4, 5, 6):
-        Snapshot.objects.create(crawl=crawl, url=f"https://news.ycombinator.com/item?id={item}", title=f"Discussion {item}")
+        snapshot = Snapshot.objects.create(crawl=crawl, url=f"https://news.ycombinator.com/item?id={item}", title=f"Discussion {item}")
+        output = snapshot.output_dir / "forumdl/thread.jsonld"
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(
+            json.dumps(
+                {"@context": "https://schema.org", "@type": "DiscussionForumPosting", "url": snapshot.url, "headline": snapshot.title},
+            ),
+        )
+        ArchiveResult.objects.create(
+            snapshot=snapshot,
+            plugin="forumdl",
+            status="succeeded",
+            output_files={"thread.jsonld": {"size": output.stat().st_size}},
+        )
 
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])

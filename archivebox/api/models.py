@@ -64,13 +64,6 @@ DEFAULT_RULE_IDS = frozenset(
         "🛑 Stalled-snapshot-cleanup",
         "↻ Auto-retry-failed-snapshots",
         "🏷️ Set-depth-via-tags",
-        "🏷️ Tag-blocked-snapshots",
-        "🚫 Exclude-Amazon-ads",
-        "🚫 Exclude-Amazon-recommendations",
-        "🚫 Exclude-GitHub-Actions-job-logs",
-        "🚫 Exclude-GitHub-comparisons",
-        "🚫 Exclude-citation-redirects",
-        "🚫 Exclude-Google-Scholar-lookups",
     )
 )
 

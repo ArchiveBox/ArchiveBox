@@ -257,7 +257,7 @@ Use `templates/full.html` for a full card when the relationship between files ma
 
 | What to customize | Where to put it |
 | --- | --- |
-| Snapshot page | SEO adds metadata in `snapshot_head.html` and `snapshot_header.html`. SocialList adds `snapshot_footer.html`. |
+| Snapshot page | SEO adds metadata in `snapshot_head.html` and `snapshot_header.html`. Discussions adds `snapshot_footer.html`. |
 | Settings | `templates/config/CHROME_RESOLUTION.html` renders the `CHROME_RESOLUTION` field. |
 | Directory listing | [Responses](https://github.com/ArchiveBox/abx-plugins/blob/main/abx_plugins/plugins/responses/templates/directory_grid.html) uses `directory_grid.html` to show the files Chrome loaded. |
 | Styles and scripts | Put files in `static/<plugin>/` and load them with Django’s `{% static "vidgrid/vidgrid.js" %}` tag. |
