@@ -1088,6 +1088,8 @@ def test_zip_preview_is_generic_and_raw_range_stays_seekable(tmp_path):
 
 
 def test_directory_index_has_filter_and_per_entry_downloads(tmp_path: Path):
+    from lxml import html as html_parser
+
     (tmp_path / "nested").mkdir()
     (tmp_path / "note.txt").write_text("searchable text")
     response = serve_static_with_byterange_support(
@@ -1102,6 +1104,19 @@ def test_directory_index_has_filter_and_per_entry_downloads(tmp_path: Path):
     assert 'data-zip-path="nested/"' in html
     assert "download=zip" not in html
     assert 'href="note.txt?raw=1" download' in html
+    toolbar = html_parser.fromstring(html).find('.//div[@class="toolbar"]')
+    assert toolbar is not None
+    assert toolbar.xpath('./div[@id="layouts"]/button/@data-layout') == ["grid", "list", "split", "preview", "fullscreen"]
+    assert [item.get("id") or item.get("class") for item in toolbar if item.tag in ("div", "input", "a", "button")] == [
+        "preview-head",
+        "search",
+        "preview-mode",
+        "layouts",
+        "download-zip",
+        "download",
+        "toolbar-link",
+        "close",
+    ]
 
 
 def test_directory_zip_excludes_symlinks_outside_export_root(tmp_path: Path):

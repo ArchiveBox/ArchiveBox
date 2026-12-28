@@ -269,14 +269,41 @@
             history[replace ? "replaceState" : "pushState"](null, "", url);
           }
         }
+        const fullscreen = byId("fullscreen");
+        const root = document.documentElement;
+        const inSnapshot = parent !== window && window.name === "preview";
+        fullscreen.hidden = !document.fullscreenEnabled && !inSnapshot;
+        // Fullscreen is transient. Keep the underlying layout in history so
+        // Escape restores the same pane and playing media stays mounted.
+        function updateLayoutButtons() {
+          const expanded = root.classList.contains("fullscreen");
+          const active = expanded ? "fullscreen" : layout;
+          fullscreen.title = expanded ? fullscreen.dataset.exit : fullscreen.dataset.enter;
+          fullscreen.setAttribute("aria-label", fullscreen.title);
+          for (const button of byId("layouts").children) {
+            button.setAttribute("aria-pressed", String(button.dataset.layout === active));
+          }
+        }
+        function setFullscreen(expanded) {
+          root.classList.toggle("fullscreen", expanded);
+          updateLayoutButtons();
+          // iPhone browsers can lack element fullscreen. Only the snapshot
+          // can expand its cross-origin file browser to the viewport.
+          if (!document.fullscreenEnabled && inSnapshot) {
+            parent.postMessage({type: "archivebox-preview-height", fullscreen: expanded}, "*");
+          }
+        }
+        document.addEventListener("fullscreenchange", () => setFullscreen(document.fullscreenElement === root));
+        document.addEventListener("keydown", event => {
+          if (event.key === "Escape" && !document.fullscreenEnabled && root.classList.contains("fullscreen")) setFullscreen(false);
+        });
+        updateLayoutButtons();
         function setLayout(next, save = true) {
           // On reload the initial list is just the uninitialized DOM. Close
           // should return to the view's default until the user chooses a layout.
           if (ready && previewLayout(next) && !previewLayout(layout)) previousLayout = layout;
           layout = document.body.dataset.layout = next;
-          for (const button of byId("layouts").children) {
-            button.setAttribute("aria-pressed", String(button.dataset.layout === layout));
-          }
+          updateLayoutButtons();
           if (save) saveLayout();
           // A folder has no selected file. Return to the list or grid the
           // preview came from, just as closing the preview does.
@@ -318,5 +345,14 @@
           }
         }
         for (const button of byId("layouts").children) {
-          button.onclick = () => switchLayout(button.dataset.layout);
+          button.onclick = () => {
+            if (root.classList.contains("fullscreen")) {
+              if (document.fullscreenEnabled) document.exitFullscreen().catch(report);
+              else setFullscreen(false);
+            } else if (button === fullscreen) {
+              if (document.fullscreenEnabled) root.requestFullscreen().catch(report);
+              else setFullscreen(true);
+            }
+            if (button !== fullscreen) switchLayout(button.dataset.layout);
+          };
         }

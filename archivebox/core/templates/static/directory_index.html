@@ -162,7 +162,6 @@
         width: 44px;
         padding: 0 8px;
       }
-      #fullscreen:not([hidden]),
       .entry-download,
       #download:not([hidden]), #close {
         display: grid;
@@ -175,13 +174,12 @@
         color: var(--muted);
         flex: none;
       }
-      #fullscreen:hover,
       .entry-download:hover,
       #download:hover, #close:hover {
         color: var(--blue);
       }
-      :root:fullscreen #fullscreen .expand,
-      :root:not(:fullscreen) #fullscreen .collapse { display: none; }
+      :root.fullscreen #fullscreen .expand,
+      :root:not(.fullscreen) #fullscreen .collapse { display: none; }
       #close {
         font-size: 18px;
       }
@@ -246,7 +244,9 @@
       body[data-layout=split] .directory-entry:not(.folder) .entry-name { direction: rtl; text-align: left; }
       body[data-layout=split] .directory-entry:not(.folder) .entry-name::before { content: "\200E" / ""; }
       body:has(#preview[hidden]) .toolbar :is(#filename, .preview-mode, #download, #close),
+      :root.fullscreen body[data-layout=split]:has(#content:not(:empty)) :is(.listing, #search),
       body[data-layout=preview] :is(.listing, #search) { display: none; }
+      :root.fullscreen body[data-layout=split] #preview:has(#content:not(:empty)),
       body[data-layout=preview] #preview { width: 100%; border: 0; }
       #content iframe { background: var(--paper); }
       #content {
@@ -297,28 +297,28 @@
       }
       /* Embedded lists normally scroll with the parent. In fullscreen the
          file browser owns the viewport and keeps the toolbar in reach. */
-      html.embedded:not(:fullscreen),
-      html.embedded:not(:fullscreen) body {
+      html.embedded:not(.fullscreen),
+      html.embedded:not(.fullscreen) body {
         height: auto;
       }
-      html.embedded:not(:fullscreen) main {
+      html.embedded:not(.fullscreen) main {
         flex: none;
       }
-      html.embedded:not(:fullscreen) .listing {
+      html.embedded:not(.fullscreen) .listing {
         min-height: 0;
       }
       /* Keep long source files from pushing the separate README off the page. */
-      html.embedded:not(:fullscreen) #content {
+      html.embedded:not(.fullscreen) #content {
         max-height: 640px;
       }
-      html.embedded:not(:fullscreen) #content iframe {
+      html.embedded:not(.fullscreen) #content iframe {
         height: 480px;
       }
-      html.embedded:not(:fullscreen) body[data-layout=preview] #content {
+      html.embedded:not(.fullscreen) body[data-layout=preview] #content {
         flex: none;
         max-height: none;
       }
-      html.embedded:not(:fullscreen) body[data-layout=preview] #content iframe {
+      html.embedded:not(.fullscreen) body[data-layout=preview] #content iframe {
         height: var(--preview-height, 480px);
       }
       body[data-zip-view^="repository"] #files,
@@ -445,6 +445,7 @@
         border: 1px solid var(--line);
         background: var(--hint);
       }
+      #layouts button[hidden] { display: none; }
       #layouts button {
         display: grid;
         place-items: center;
@@ -489,7 +490,7 @@
         .toolbar { gap: 3px; }
         .toolbar-link, #download-zip { padding: 0 3px; }
         #download-zip .archivebox-zip-label { display: none; }
-        .toolbar :is(#download, #close, #fullscreen:not([hidden])) { width: 22px; }
+        .toolbar :is(#download, #close) { width: 22px; }
         .preview-head { flex-basis: 100%; }
         body[data-layout=split] #search { display: none; }
       }
@@ -608,6 +609,7 @@
         </div>
         <span id="filename"></span>
       </div>
+      <input id="search" type="search" aria-label="{% translate "Filter files" %}" placeholder="{% translate "Filter files" %}">
       {% local_previewers as local_formats %}
       {{ local_formats|json_script:"local-previewers" }}
       {% include "static/preview_mode.html" %}
@@ -624,23 +626,13 @@
         <button type="button" data-layout="preview" title="{% translate "Full preview" %}" aria-label="{% translate "Full preview" %}" aria-pressed="false">
           <svg viewBox="0 0 20 20"><rect x="2" y="3" width="16" height="14" rx="2"/><path d="M5 6h10"/></svg>
         </button>
-      </div>
-      <input id="search" type="search" aria-label="{% translate "Filter files" %}" placeholder="{% translate "Filter files" %}">
-      {% if output_path %}
-        <a id="files" class="toolbar-link" aria-label="{% translate 'View all files' %}" title="{% translate 'View all files' %}">↩</a>
-      {% else %}
-        <a class="toolbar-link" data-snapshot-page href="{{ snapshot_page_url }}" aria-label="⌂ {% translate 'Snapshot Page' %}" title="{% translate 'Snapshot Page' %}">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true">
-            <path d="M3 10 12 3l9 7v11h-6v-7H9v7H3z"/>
+        <button type="button" id="fullscreen" data-layout="fullscreen" aria-pressed="false" data-enter="{% translate "Enter fullscreen" %}" data-exit="{% translate "Exit fullscreen" %}" hidden>
+          <svg viewBox="0 0 20 20" stroke-linejoin="round" aria-hidden="true">
+            <path class="expand" d="M7 2H2v5m0-5 5.5 5.5M13 2h5v5m0-5-5.5 5.5M2 13v5h5m-5 0 5.5-5.5M13 18h5v-5m0 5-5.5-5.5"/>
+            <path class="collapse" d="M2 7.5h5.5V2M2 2l5.5 5.5M18 7.5h-5.5V2M18 2l-5.5 5.5M2 12.5h5.5V18M2 18l5.5-5.5M18 12.5h-5.5V18M18 18l-5.5-5.5"/>
           </svg>
-        </a>
-      {% endif %}
-      <button type="button" id="fullscreen" data-enter="{% translate "Enter fullscreen" %}" data-exit="{% translate "Exit fullscreen" %}" hidden>
-        <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path class="expand" d="M7 2H2v5m0-5 5.5 5.5M13 2h5v5m0-5-5.5 5.5M2 13v5h5m-5 0 5.5-5.5M13 18h5v-5m0 5-5.5-5.5"/>
-          <path class="collapse" d="M2 7.5h5.5V2M2 2l5.5 5.5M18 7.5h-5.5V2M18 2l-5.5 5.5M2 12.5h5.5V18M2 18l5.5-5.5M18 12.5h-5.5V18M18 18l-5.5-5.5"/>
-        </svg>
-      </button>
+        </button>
+      </div>
       {% if output_path or zip_url %}
         {% if output_path or static_export %}<a download href="{{ zip_url }}"
         {% elif admin_login_hint %}<a href="{{ zip_url }}"
@@ -656,6 +648,15 @@
       <button id="download" aria-label="Download" title="Download">
         {% include "static/download_icon.html" %}
       </button>
+      {% if output_path %}
+        <a id="files" class="toolbar-link" aria-label="{% translate 'View all files' %}" title="{% translate 'View all files' %}">↩</a>
+      {% else %}
+        <a class="toolbar-link" data-snapshot-page href="{{ snapshot_page_url }}" aria-label="⌂ {% translate 'Snapshot Page' %}" title="{% translate 'Snapshot Page' %}">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 10 12 3l9 7v11h-6v-7H9v7H3z"/>
+          </svg>
+        </a>
+      {% endif %}
       <button id="close" aria-label="Close preview">×</button>
     </div>
     <div id="grid-filters"></div>
@@ -757,20 +758,6 @@
         };
 
         const table = byId("entries"), search = byId("search");
-        const fullscreen = byId("fullscreen");
-        if (document.fullscreenEnabled) {
-          // Escape and browser controls can also end fullscreen.
-          const updateFullscreen = () => {
-            fullscreen.title = document.fullscreenElement ? fullscreen.dataset.exit : fullscreen.dataset.enter;
-            fullscreen.setAttribute("aria-label", fullscreen.title);
-          };
-          document.addEventListener("fullscreenchange", updateFullscreen);
-          updateFullscreen();
-          fullscreen.hidden = false;
-          fullscreen.onclick = () => (document.fullscreenElement
-            ? document.exitFullscreen()
-            : document.documentElement.requestFullscreen()).catch(report);
-        }
         const downloadIcon = byId("download").querySelector("svg");
         const collator = new Intl.Collator(undefined, {numeric: true, sensitivity: "base"});
         const parentRow = table.querySelector(".parent");
