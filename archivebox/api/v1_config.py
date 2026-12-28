@@ -33,7 +33,8 @@ def _settings(persona: str | None, search: str, patch: dict | None = None):
             raise HttpError(404, "Unknown persona. See /api/v1/personas/personas.")
         form = PersonaAdminForm(instance=instance)
     else:
-        instance = Machine.current_readonly() or Machine.current()
+        # A settings lookup must not register a new machine or write ArchiveBox.conf.
+        instance = Machine.current_readonly() or (Machine.current() if patch is not None else Machine())
         form = MachineAdminForm(instance=instance)
 
     fields = {

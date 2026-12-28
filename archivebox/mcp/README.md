@@ -17,7 +17,7 @@ Remote MCP requires an active staff superuser and an unrestricted API key from
 `/admin/api/apitoken/`. Send the key as a Bearer token to `/api/v1/mcp`.
 On the admin origin you can also use a superuser session with CSRF protection.
 Use `list` for read-only lookups, `api` for other requests and `help` for reference.
-Use `config` to inspect and edit Machine or Persona settings. With OpenCode enabled,
+Use `config_search` to inspect Machine or Persona settings and `config_set` to change one. With OpenCode enabled,
 `agent` starts a chat in `/admin/agent/`. Pass its `session_id` to read progress
 or include another prompt to continue the conversation.
 The desktop plugins add QR setup and saved connections. Each call targets one server.
@@ -31,12 +31,11 @@ directory downloads the ArchiveBox CLI from the dev branch.
 
 Ask “Help me set up a new ArchiveBox server” in chat for guided installation.
 Both plugins offer `help(command="setup")` before you connect.
-For an existing server, ask to connect ArchiveBox. Open the link returned by
-`setup`, scan the server app’s QR code or enter its addresses one per line,
+For an existing server, ask to connect ArchiveBox. Open the settings link returned by
+`servers()`, scan the server app’s QR code or enter its addresses one per line,
 then sign in through the server’s admin page or paste a superuser API key.
 Use HTTPS for network connections. Saved keys are in owner-only files under
-`~/.config/archivebox/mcp/servers/`. Use `setup()` to edit or
-remove saved servers. Each setup link lasts up to 15 minutes.
+`~/.config/archivebox/mcp/servers/`. Each settings link lasts up to 15 minutes.
 
 Local stdio uses the collection owner. To enable local CLI tools including
 Python shell access, select the data

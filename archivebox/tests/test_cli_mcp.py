@@ -61,10 +61,10 @@ def test_mcp_exposes_local_and_remote_tools():
         "help",
         "list",
         "api",
-        "config",
+        "config_search",
+        "config_set",
         "agent",
         "servers",
-        "setup",
         "add",
         "search",
         "crawl",
@@ -77,12 +77,15 @@ def test_mcp_exposes_local_and_remote_tools():
     assert len(tools) == 15
     assert all("outputSchema" in tool for tool in tools)
 
-    for tool in ("help", "list"):
+    for tool in ("help", "list", "servers", "config_search"):
         assert tools_by_name[tool]["annotations"]["readOnlyHint"]
         assert tools_by_name[tool]["annotations"]["idempotentHint"]
+    assert tools_by_name["config_search"]["inputSchema"]["additionalProperties"] is False
+    assert not tools_by_name["config_set"]["annotations"]["readOnlyHint"]
+    assert tools_by_name["config_set"]["inputSchema"]["required"] == ["key", "value"]
     assert not tools_by_name["api"]["annotations"]["readOnlyHint"]
     assert set(tools_by_name["help"]["inputSchema"]["properties"]) == {"command"}
-    for name in ("list", "api", "config", "agent"):
+    for name in ("list", "api", "config_search", "config_set", "agent"):
         schema = tools_by_name[name]["inputSchema"]
         assert "server" in schema["properties"] and "server" not in schema["required"]
         assert not {"servers", "query", "body", "path_params", "patch"}.intersection(schema["properties"])
@@ -205,7 +208,7 @@ def test_mcp_plugin_bootstraps_without_archivebox(tmp_path):
     messages = [
         {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
         {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
-        {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "setup"}},
+        {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "servers"}},
     ]
     result = subprocess.run(
         ["/bin/sh", str(plugin / "archivebox.sh")],
@@ -272,9 +275,9 @@ def test_mcp_plugin_uses_selected_collection(client, initialized_archive):
     assert {tool["name"] for tool in inventory["result"]["tools"]} == set(PUBLIC_TOOLS) | {
         "help",
         "servers",
-        "setup",
         "api",
-        "config",
+        "config_search",
+        "config_set",
         "agent",
         "list",
     }
@@ -308,7 +311,7 @@ def test_mcp_help_discovers_commands_actions_and_api(initialized_archive, api_to
     assert help_for("shell")["records"][0]["inputSchema"]["required"] == ["code"]
     assert "archivebox persona" in help_for("persona")["stdout"]
     assert "--set" in help_for("archivebox config --help")["stdout"]
-    assert "persona" in help_for("config")["records"][0]["inputSchema"]["properties"]
+    assert "persona" in help_for("config_search")["records"][0]["inputSchema"]["properties"]
     assert "/api/v1/config" in help_for("/api/v1/")["stdout"].splitlines()
     config = help_for("/api/v1/config")["records"][0]
     assert "requestBody" not in config["get"] and "requestBody" in config["patch"]
@@ -333,17 +336,24 @@ def test_mcp_remote_servers(tmp_path, free_tcp_port_factory):
 
     os.environ["HOME"] = str(tmp_path)
     mcp = MCPServer(remote_only=True)
-    assert {tool["name"] for tool in mcp.get_public_tool_definitions()} == {"help", "api", "servers", "setup", "config", "agent", "list"}
+    assert {tool["name"] for tool in mcp.get_public_tool_definitions()} == {
+        "help",
+        "api",
+        "servers",
+        "config_search",
+        "config_set",
+        "agent",
+        "list",
+    }
     with pytest.raises(ValueError, match="Unknown tool"):
         mcp.handle_tools_call({"name": "shell", "arguments": {"code": "print(1)"}})
     assert "help(command='setup')" in mcp.handle_initialize({})["instructions"]
     guide = mcp.handle_tools_call({"name": "help", "arguments": {"command": "setup"}})["structuredContent"]["stdout"]
     assert "ArchiveBox Server.app" in guide and "/api/v1/personas/sync" in guide and "archivebox persona create" in guide
     empty = mcp.handle_tools_call({"name": "servers"})["structuredContent"]
-    assert empty["records"] == [] and empty["stdout"] == ""
-    for name in ("servers", "setup"):
-        assert not next(t for t in mcp.get_public_tool_definitions() if t["name"] == name)["inputSchema"]["properties"]
-    setup = mcp.handle_tools_call({"name": "setup"})["structuredContent"]["stdout"].split()[-1]
+    assert empty["records"] == []
+    assert not next(t for t in mcp.get_public_tool_definitions() if t["name"] == "servers")["inputSchema"]["properties"]
+    setup = empty["stdout"].split()[-1]
     page = requests.get(setup, timeout=5)
     assert page.ok and "Scan QR code" in page.text
     assert (
@@ -392,7 +402,7 @@ def test_mcp_remote_servers(tmp_path, free_tcp_port_factory):
             notification = {"jsonrpc": "2.0", "method": "notifications/initialized"}
             assert requests.post(endpoint, headers=auth, json=notification, timeout=10).status_code == 202
             inventory = requests.post(endpoint, headers=auth, json={**init, "method": "tools/list"}, timeout=10).json()
-            assert {t["name"] for t in inventory["result"]["tools"]} == {"help", "api", "config", "agent", "list"}
+            assert {t["name"] for t in inventory["result"]["tools"]} == {"help", "api", "config_search", "config_set", "agent", "list"}
             for name_to_reject in ("shell", "servers", "setup"):
                 denied = requests.post(
                     endpoint,
@@ -416,6 +426,9 @@ def test_mcp_remote_servers(tmp_path, free_tcp_port_factory):
         urls = [forms[name]["addresses"][0] for name in names]
         alternate = forms["Reading"]["addresses"][1]
         accounts = requests.get(setup + "servers", timeout=5).json()
+        assert mcp.handle_tools_call({"name": "servers"})["structuredContent"]["records"] == [
+            dict(account, setup_url=setup) for account in accounts
+        ]
         assert all("name" not in account for account in accounts)
         for selector in ({}, {"server": None}, {"server": alternate}):
             response = mcp.handle_tools_call({"name": "list", "arguments": {"path": "/api/v1/core/snapshots", "limit": 1, **selector}})
@@ -438,23 +451,25 @@ def test_mcp_remote_servers(tmp_path, free_tcp_port_factory):
         assert restored.ok and alternate in restored.text and len(restored.json()) == 2
         args = {"server": urls[0], "path": "/api/v1/core/folders", "method": "POST", "name": "Research"}
 
-        def config(**options):
-            return mcp.handle_tools_call({"name": "config", "arguments": {"server": urls[0], **options}})
+        def config(tool, **options):
+            return mcp.handle_tools_call({"name": tool, "arguments": {"server": urls[0], **options}})
 
         for persona in (None, "Default"):
             scope = {"persona": persona} if persona else {}
             if persona:
                 for name in names:
                     run_archivebox_cmd(["persona", "create", persona], cwd=tmp_path / name, check=True)
-            updated = config(**scope, TIMEOUT=167)
+            with pytest.raises(ValueError):
+                config("config_search", **scope, TIMEOUT=167)
+            updated = config("config_set", **scope, key="TIMEOUT", value=167)
             assert not updated["isError"], updated
-            for row in config(**scope, search="TIMEOUT")["structuredContent"]["records"]:
+            for row in config("config_search", **scope, search="TIMEOUT")["structuredContent"]["records"]:
                 assert row["result"]["config"]["TIMEOUT"] == 167
                 assert row["result"]["settings"]["TIMEOUT"]["value"] == 167
                 assert not any("SECRET" in key for key in row["result"]["config"])
-            assert config(**scope, TIMEOUT=-1)["isError"]
-            assert config(**scope, SECRET_KEY="********")["isError"]
-            reset = config(**scope, TIMEOUT=None)
+            assert config("config_set", **scope, key="TIMEOUT", value=-1)["isError"]
+            assert config("config_set", **scope, key="SECRET_KEY", value="********")["isError"]
+            reset = config("config_set", **scope, key="TIMEOUT", value=None)
             for row in reset["structuredContent"]["records"]:
                 assert "TIMEOUT" not in row["result"]["config"]
 
@@ -482,6 +497,27 @@ def test_mcp_remote_servers(tmp_path, free_tcp_port_factory):
         for name in names:
             folders = run_archivebox_cmd(["folder", "list"], cwd=tmp_path / name, check=True)
             assert folders.stdout.count("Research") == 1
+        for path in (
+            "machine/processes",
+            "machine/networkinterfaces",
+            "machine/configsets",
+            "crawls/schedules",
+            "storage/files",
+            "rules",
+            "users",
+            "groups",
+            "apitokens",
+            "core/shareinvitations",
+            "core/snapshottags",
+        ):
+            response = mcp.handle_tools_call({"name": "list", "arguments": {"server": urls[0], "path": "/api/v1/" + path, "limit": 2}})
+            assert not response["isError"], (path, response)
+            result = response["structuredContent"]["records"][0]["result"]
+            assert result["limit"] == 2
+            if path in {"users", "apitokens"}:
+                assert result["items"]
+            for item in result["items"]:
+                assert not item.keys() & {"token", "password", "cmd", "env", "config", "actions"}
         listing = {"server": urls[0], "path": "/api/v1/personas/personas"}
         listed = mcp.handle_tools_call({"name": "list", "arguments": listing})
         assert not listed["isError"], listed
@@ -522,7 +558,7 @@ def test_mcp_remote_servers(tmp_path, free_tcp_port_factory):
         assert result["isError"] and not projects["success"]
         assert "401" in projects["error"] or "403" in projects["error"]
         assert "Literature" not in run_archivebox_cmd(["folder", "list"], cwd=tmp_path / "Projects", check=True).stdout
-        for tool, options in (("config", {"TIMEOUT": 167}), ("agent", {"prompt": "Which snapshots were saved today?"})):
+        for tool, options in (("config_set", {"key": "TIMEOUT", "value": 167}), ("agent", {"prompt": "Which snapshots were saved today?"})):
             denied = mcp.handle_tools_call({"name": tool, "arguments": {"server": urls[1], **options}})
             assert denied["isError"]
             assert denied["structuredContent"]["records"][0]["error"] == projects["error"]

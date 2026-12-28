@@ -426,7 +426,7 @@ See https://archivebox.io/guide/quickstart/ and https://archivebox.io/install/
   Use iPhone Mirroring or authorized Android controls when available.
 
 Use the web wizard while BASE_URL is unset. Prefer Persona.config for crawls. For server defaults
-use Machine.current().config via the config tool, archivebox config --set KEY=VALUE or ArchiveBox.conf.
+use Machine.current().config via config_set, archivebox config --set KEY=VALUE or ArchiveBox.conf.
 Environment variables take precedence. See https://archivebox.io/configuration/
 
 Import locally with archivebox persona create NAME --import chrome --profile PROFILE [--source PATH].
@@ -434,7 +434,7 @@ For ongoing persona sync and sending URLs, recommend archivebox-browser-extensio
 GET /api/v1/personas/personas lists profiles. POST /api/v1/personas/sync takes name, extension_persona_id,
 settings (Chrome fingerprint), cookies_txt (cookies.txt) and auth_json. Omit unchanged auth fields. Empty values clear them.
 
-Verify sign-in and connect the desktop plugin via setup()."""
+Verify sign-in and connect the desktop plugin via the settings link from servers()."""
 
 
 # Only these collection listings can be approved as read-only. The generic
@@ -445,9 +445,21 @@ LIST_PATHS = [
     "/api/v1/core/archiveresults",
     "/api/v1/core/folders",
     "/api/v1/core/tags",
+    "/api/v1/core/snapshottags",
+    "/api/v1/core/shareinvitations",
     "/api/v1/crawls/crawls",
+    "/api/v1/crawls/schedules",
     "/api/v1/machine/machines",
     "/api/v1/machine/binaries",
+    "/api/v1/machine/processes",
+    "/api/v1/machine/networkinterfaces",
+    "/api/v1/machine/configsets",
+    "/api/v1/storage/files",
+    "/api/v1/rules",
+    "/api/v1/users",
+    "/api/v1/groups",
+    "/api/v1/apitokens",
+    "/api/v1/importers/catalog",
     "/api/v1/importers/sources",
     "/api/v1/importers/runs",
 ]
@@ -460,9 +472,9 @@ DISCOVERY = (
 
 def desktop_tools(*, http=False) -> list[dict]:
     def tool(name, description, properties, required=(), *, extra=False):
-        if not http and name not in {"help", "servers", "setup"}:
+        if not http and name not in {"help", "servers"}:
             properties["server"] = {"type": ["string", "null"], "description": "Saved URL. Defaults to the first server in settings."}
-        read_only = name in {"help", "servers", "list", "setup"}
+        read_only = name in {"help", "servers", "list", "config_search"}
         return {
             "name": name,
             "description": description,
@@ -470,9 +482,9 @@ def desktop_tools(*, http=False) -> list[dict]:
             "outputSchema": tool_output_schema(),
             "annotations": {
                 "readOnlyHint": read_only,
-                "idempotentHint": name in {"help", "list", "servers"},
+                "idempotentHint": read_only,
                 "destructiveHint": not read_only,
-                "openWorldHint": name not in {"servers", "setup"},
+                "openWorldHint": name != "servers",
             },
         }
 
@@ -487,8 +499,7 @@ def desktop_tools(*, http=False) -> list[dict]:
                 },
             },
         ),
-        tool("servers", "List saved ArchiveBox servers.", {}),
-        tool("setup", "Get the link to manage ArchiveBox connections by QR code or URL.", {}),
+        tool("servers", "List saved ArchiveBox servers and their settings link.", {}),
         tool(
             "list",
             "List ArchiveBox records. Pass filters directly.",
@@ -502,10 +513,19 @@ def desktop_tools(*, http=False) -> list[dict]:
             extra=True,
         ),
         tool(
-            "config",
-            "Search Machine settings or a named Persona. Pass settings directly (TIMEOUT=120, null to inherit).",
+            "config_search",
+            "Search Machine settings or a named Persona. Omit search to see saved overrides.",
             {"persona": {"type": "string", "minLength": 1}, "search": {"type": "string"}},
-            extra=True,
+        ),
+        tool(
+            "config_set",
+            "Set a Machine or Persona setting. Use null to inherit.",
+            {
+                "persona": {"type": "string", "minLength": 1},
+                "key": {"type": "string", "description": "Setting name from config_search."},
+                "value": {"description": "New setting value, or null to remove the override."},
+            },
+            ("key", "value"),
         ),
         tool(
             "agent",
@@ -523,7 +543,7 @@ def desktop_tools(*, http=False) -> list[dict]:
             extra=True,
         ),
     ]
-    return [item for item in tools if not http or item["name"] not in {"servers", "setup"}]
+    return [item for item in tools if not http or item["name"] != "servers"]
 
 
 def api_arguments(name: str, arguments: dict) -> dict:
@@ -538,13 +558,18 @@ def api_arguments(name: str, arguments: dict) -> dict:
         if not isinstance(path, str) or path == remote.MCP_PATH or path.startswith("/api/v1/auth/"):
             raise ValueError("Choose a collection endpoint from help(command='/api/v1/').")
         return {"path": path, "method": args.pop("method", "GET"), "fields": args}
-    if name == "config":
+    if name in {"config_search", "config_set"}:
         if "persona" in args and (not isinstance(args["persona"], str) or not args["persona"].strip()):
             raise ValueError("Provide a persona name or omit persona for Machine.")
-        settings = args.keys() - {"persona", "search"}
-        if any(not key.isupper() for key in settings):
-            raise ValueError("Pass settings by their uppercase names.")
-        return {"path": "/api/v1/config", "method": "PATCH" if settings else "GET", "fields": args}
+        # Clients grant permissions per tool. Never infer a write from extra
+        # arguments on a search, even when the caller skips schema validation.
+        if name == "config_search":
+            return {"path": "/api/v1/config", "method": "GET", "fields": args}
+        key = args.pop("key")
+        if not isinstance(key, str) or not key.isupper():
+            raise ValueError("Use an uppercase setting name.")
+        args[key] = args.pop("value")
+        return {"path": "/api/v1/config", "method": "PATCH", "fields": args}
     if not args or any(not isinstance(value, str) or not value.strip() for value in args.values()):
         raise ValueError("Provide a prompt or session_id.")
     return {"path": "/api/v1/agent/session", "method": "POST" if "prompt" in args else "GET", "fields": args}
@@ -750,9 +775,10 @@ class MCPServer:
         if name == "help":
             text, records = self.help(**arguments)
         elif name == "servers":
-            records = connections()
-        elif name == "setup":
-            text = f"Open ArchiveBox settings on this computer: {setup_url()}"
+            url = setup_url()
+            records = [dict(account, setup_url=url) for account in connections()]
+            if not records:
+                text = f"Open ArchiveBox settings on this computer: {url}"
         else:
             server = arguments.pop("server", None)
             accounts = remote.servers()

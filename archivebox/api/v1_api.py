@@ -50,6 +50,7 @@ def register_urls(api: NinjaAPI) -> NinjaAPI:
             api.add_router(prefix, router)
     api.add_router("", "archivebox.mcp.views.router")
     api.add_router("", "archivebox.api.v1_config.router")
+    api.add_router("", "archivebox.api.v1_list.router")
     api.add_router("/auth/", "archivebox.api.v1_auth.router")
     api.add_router("/core/", "archivebox.api.v1_core.router")
     api.add_router("/crawls/", "archivebox.api.v1_crawls.router")

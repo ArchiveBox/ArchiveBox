@@ -4,6 +4,7 @@ import json
 import os
 import secrets
 import subprocess
+from functools import cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread, Timer
@@ -31,6 +32,8 @@ def connections() -> list[dict]:
     ]
 
 
+# Repeated server listings should share one listener until the link expires.
+@cache
 def setup_url() -> str:
     """Bind a fresh loopback origin so no public route or server login is needed to configure a client."""
     prefix = f"/{secrets.token_urlsafe(32)}/"
@@ -131,8 +134,12 @@ def setup_url() -> str:
         with server:
             server.serve_forever()
 
+    def expire():
+        setup_url.cache_clear()
+        server.shutdown()
+
     Thread(target=serve, daemon=True).start()
-    expiry = Timer(900, server.shutdown)
+    expiry = Timer(900, expire)
     expiry.daemon = True
     expiry.start()
     return origin + prefix
