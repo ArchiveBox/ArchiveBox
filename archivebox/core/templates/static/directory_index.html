@@ -112,7 +112,6 @@
       }
       table {
         width: 100%;
-        table-layout: fixed;
         border-collapse: collapse;
         text-align: left;
       }
@@ -130,14 +129,15 @@
         border-bottom: 1px solid var(--line);
         padding: 8px 16px;
       }
-      /* Reserve room for a folder estimate like ≈123.4 GB without
-         taking two extra cell paddings away from long filenames. */
-      .size { width: 5em; }
+      /* Let the widest size set its column. A long unbroken filename
+         must truncate inside the space left over instead of widening the table. */
+      td:first-child { max-width: 0; }
+      .size { width: 1px; }
       td.size, th.size button { padding-inline: 0; text-align: right; }
       .date {
         width: 124px;
       }
-      .type { width: 210px; }
+      .type { width: 210px; max-width: 210px; }
       .type, .entry-type {
         white-space: nowrap;
         overflow: hidden;
