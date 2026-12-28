@@ -1,0 +1,81 @@
+.agents/plugins/marketplace.json
+  s_959e1ef5f51cc4::t_4650dc15232f89 7
+.claude-plugin/marketplace.json
+  s_959e1ef5f51cc4::t_0d907ad83bf176 8
+archivebox/api/v1_api.py
+  s_959e1ef5f51cc4::t_e3b9d640857c74 51
+archivebox/api/v1_cli.py
+  s_959e1ef5f51cc4::t_d1eef113c44d88 18,147,221,256,265,303,346-348
+archivebox/cli/__init__.py
+  s_959e1ef5f51cc4::t_de7065ba8f283b 31-58
+archivebox/cli/archivebox_add.py
+  s_959e1ef5f51cc4::t_f89291c22af0bf 18,136,138
+archivebox/cli/archivebox_archiveresult.py
+  s_959e1ef5f51cc4::t_cd132037de53c6 36-37,85,138,185,253,302
+archivebox/cli/archivebox_crawl.py
+  s_959e1ef5f51cc4::t_0b7c90ad8c45bb 40-41,74,194,260,325
+archivebox/cli/archivebox_folder.py
+  s_959e1ef5f51cc4::t_4821b15e1abdbc 7,22,32,54,71,97,121-123
+archivebox/cli/archivebox_importer.py
+  s_959e1ef5f51cc4::t_eec9d00026bf0d 8,32,44,71,111,128,145,162,164,177
+archivebox/cli/archivebox_mcp.py
+  s_959e1ef5f51cc4::t_a7fe28465cfea8 26-28,45
+archivebox/cli/archivebox_schedule.py
+  s_959e1ef5f51cc4::t_1ba6e55f474080 8-9,29,41,68
+archivebox/cli/archivebox_snapshot.py
+  s_959e1ef5f51cc4::t_78ce4735e048bc 41-42,104,134,273-275,280,459,532
+archivebox/cli/archivebox_update.py
+  s_959e1ef5f51cc4::t_9cdf8545f609b8 48,98,156,307,727,740
+archivebox/mcp/.claude-plugin/plugin.json
+  s_94b60963166e6e::t_bc1c4f45eb18a5 3-8,15-17,19-28
+archivebox/mcp/.mcpbignore
+  s_94b60963166e6e::t_17ea3a29699adb 1-2
+archivebox/mcp/README.md
+  s_94b60963166e6e::t_d239f1c88c5100 3,16-23,27,31,36-38,45,58,138
+archivebox/mcp/archivebox.sh
+  s_959e1ef5f51cc4::t_627095ba50b436 3,5-7,10-31,33-55,57-63,65-66
+archivebox/mcp/manifest.json
+  s_94b60963166e6e::t_a7557f99c7765b 5,7-10,14-19,25-27,29-30,32,37-50,53-54,58,60-64,66-83
+archivebox/mcp/plugin.json
+  s_94b60963166e6e::t_a71bf66f16aa24 4,6-9,18,21-24,31-32,36-45
+archivebox/mcp/remote.py
+  s_94b60963166e6e::t_371822d7053961 14-16,31-32,46,125,132,136,150-157,163-222,229-231,236-240,242-256,258
+archivebox/mcp/server.py
+  s_959e1ef5f51cc4::t_6024550779f8c0 8,12-13,19-28,346,357,406-414,423-426,436,439,452,464-473,479-482,484-485,487,527,588-594,597-598,606,611-612,627,629,633-636,639,643-648,695-722,724,763,775-776,832-838
+archivebox/mcp/setup.html
+  s_94b60963166e6e::t_9da9232a4e4b5c 10,38-39,41-63,65,67,71,82,89-92,96-111
+archivebox/mcp/setup.js
+  s_94b60963166e6e::t_a74cd7b1c7e915 13,21,30,44-66,71-74,80,110,116
+archivebox/mcp/setup.py
+  s_959e1ef5f51cc4::t_ab7358663d8f89 4,9,13-16,21-30,40,66-69,86-90,92,94,96,98
+archivebox/mcp/views.py
+  s_94b60963166e6e::t_dfb8bd994881e2 1-131
+archivebox/tests/test_cli_mcp.py
+  s_94b60963166e6e::t_b55ad7cdf4179a 12,46,86,88,110,112,141,143,157-158,173,175,189-213,219,235-240,256,267,272,274,312,322-324,327,351-370,374-375,377-379,388-389,392,396-411,416-532
+docs/codeblocks.toml
+  s_959e1ef5f51cc4::t_7a62f4033ceeed 58-59,64,91-92,352-353,355,429-430,432
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "0c35b5b22859423ab365c031c6d52a5e2457869e",
+  "prompts": {},
+  "sessions": {
+    "s_94b60963166e6e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bdd6-d92a-7a51-bd9c-c9e0f486305b",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    },
+    "s_959e1ef5f51cc4": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bdf9-10dd-75a2-b8e1-14608a9cfb11",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
