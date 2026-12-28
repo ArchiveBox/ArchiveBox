@@ -1,0 +1,19 @@
+archivebox/core/templates/static/directory_index.html
+  s_99b6746b6c0d5b::t_86d60acd8e0e64 463-466,468,475,489
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "9c29cdb6f69f42b4cee81381e62d4e05af28bb54",
+  "prompts": {},
+  "sessions": {
+    "s_99b6746b6c0d5b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a733-6650-7ac0-8504-4d09f6b9a2c9",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
