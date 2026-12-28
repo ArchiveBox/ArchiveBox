@@ -1,0 +1,106 @@
+.github/.readthedocs.yaml
+  s_fd8d2e6184ef9f::t_34da8212071c9e 12-13
+  s_fd8d2e6184ef9f::t_064b442d04f0f4 22
+docs/index.rst
+  s_fd8d2e6184ef9f::t_064b442d04f0f4 4
+docs/conf.py
+  s_fd8d2e6184ef9f::t_064b442d04f0f4 308,325,329,335,338,401-403,441
+.github/scripts/docs_search.py
+  s_fd8d2e6184ef9f::t_ff7c3643bc88d9 24-28,88
+  s_fd8d2e6184ef9f::t_34da8212071c9e 6,14-23,29-32,48-49,64,76-84,89-100,114-116
+  s_fd8d2e6184ef9f::t_ca6310de4c0d29 85,117
+.github/ISSUE_TEMPLATE/1-bug_report.yml
+  s_fd8d2e6184ef9f::t_d58cf78cbde9fc 119
+.github/pages/base/header.html
+  s_fd8d2e6184ef9f::t_3cde7ce41259af 19
+.github/workflows/deploy-publicsite.yml
+  s_fd8d2e6184ef9f::t_9a7b363761444a 246
+.github/workflows/docs-build.yml
+  s_fd8d2e6184ef9f::t_55f543334afe4e 34,40
+README.md
+  s_fd8d2e6184ef9f::t_023e3edc1c2a0f 92,95,817,1243,1269
+archivebox/misc/shell_welcome_message.py
+  s_fd8d2e6184ef9f::t_007ea1abd2324a 54
+archivebox/storage/templates/storage/index.html
+  s_fd8d2e6184ef9f::t_0fd7136d789b13 158
+archivebox/tests/test_storage_update.py
+  s_fd8d2e6184ef9f::t_0a0456a2f43384 741
+docker-compose.yml
+  s_fd8d2e6184ef9f::t_0f9587e6abcf45 148
+docs/ArchiveBox-Architecture-Diagrams.md
+  s_fd8d2e6184ef9f::t_b5c2d142fdd911 51
+docs/ArchiveBox-Plugin-Specification.md
+  s_fd8d2e6184ef9f::t_86890b39db5a4d 62,96,333,412,438
+docs/ArchiveBox-Query-Language.md
+  s_fd8d2e6184ef9f::t_bee6275b6343de 57,61,88,126,145
+docs/Configuration.md
+  s_fd8d2e6184ef9f::t_0f18a49741fbfc 595
+docs/Contents.rst
+  s_fd8d2e6184ef9f::t_8974b8158fed6d 44
+docs/Docker.md
+  s_fd8d2e6184ef9f::t_6a96b060c90c7b 7,203
+docs/Ingress-HTTPS-and-DNS.md
+  s_fd8d2e6184ef9f::t_6b468e42ab3567 7-9,111-113,125,134,136
+docs/OSINT-Preservation.md
+  s_fd8d2e6184ef9f::t_a13697be94bc0b 84
+docs/Production-Setup.md
+  s_fd8d2e6184ef9f::t_c8bdeea0e7cdc7 471,475,477,481
+docs/Release-Notes-v0.9.md
+  s_fd8d2e6184ef9f::t_2cae71fbc62eb4 151
+docs/Setting-up-Authentication.md
+  s_fd8d2e6184ef9f::t_a0fc8b9c7ec93c 1
+docs/Setting-up-Search.md
+  s_fd8d2e6184ef9f::t_47c9db8e929f31 1,5
+docs/Setting-up-Storage.md
+  s_fd8d2e6184ef9f::t_d5199fb7528f70 1
+docs/Sharing-and-Permissions.md
+  s_fd8d2e6184ef9f::t_29fbe59c433f4e 14,36,66
+docs/Tailscale.md
+  s_fd8d2e6184ef9f::t_a1cc0ae4a2a2a7 65
+docs/Usage.md
+  s_fd8d2e6184ef9f::t_a1bf715cb8ce1f 332,394
+docs/_Sidebar.md
+  s_fd8d2e6184ef9f::t_6d44aef5a7ae64 18
+docs/codeblocks.toml
+  s_fd8d2e6184ef9f::t_5f7b9f2722b53e 254
+docs/compare/Browsertrix-vs-ArchiveBox.md
+  s_fd8d2e6184ef9f::t_74b3a85263f429 37
+docs/compare/Karakeep-vs-ArchiveBox.md
+  s_fd8d2e6184ef9f::t_104acfb4f3a3d3 32
+docs/compare/Linkwarden-vs-ArchiveBox.md
+  s_fd8d2e6184ef9f::t_256d07f0b8666a 30
+docs/compare/Mymind-vs-ArchiveBox.md
+  s_fd8d2e6184ef9f::t_eb123b2c65fa22 32
+docs/compare/Raindrop-vs-ArchiveBox.md
+  s_fd8d2e6184ef9f::t_66a49096669f09 32
+docs/compare/Readwise-vs-ArchiveBox.md
+  s_fd8d2e6184ef9f::t_90095ebc6fafcd 33
+publicsite/ar/index.html
+  s_fd8d2e6184ef9f::t_8c5cc1ee0c74c0 78,449,454,543,576
+publicsite/es/index.html
+  s_fd8d2e6184ef9f::t_8d03198c65549b 78,449,454,543,576
+publicsite/fr/index.html
+  s_fd8d2e6184ef9f::t_cf1ff34b777b5e 78,449,454,543,576
+publicsite/index.html
+  s_fd8d2e6184ef9f::t_7700746f2a2160 438,443,533,567
+publicsite/ru/index.html
+  s_fd8d2e6184ef9f::t_c48197e81e76b0 78,449,454,543,576
+publicsite/zh/index.html
+  s_fd8d2e6184ef9f::t_e3bd00a45e94cf 78,449,454,543,576
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "e96f4a8e87af3fac5d45b222226f2d47b163ba55",
+  "prompts": {},
+  "sessions": {
+    "s_fd8d2e6184ef9f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b09c-1ce2-7c93-a79f-895e8722db68",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
