@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "archivebox",
   "display_name": "ArchiveBox",
-  "version": "1.2.4",
+  "version": "1.3.1",
   "description": "Save and search websites, social posts, videos, and PDFs on your server.",
   "author": {
     "name": "ArchiveBox",
@@ -26,41 +26,16 @@
         "${__dirname}/archivebox.sh"
       ],
       "env": {
-        "ARCHIVEBOX_MCP_URLS": "${user_config.server_urls}",
-        "ARCHIVEBOX_MCP_READ_ONLY": "${user_config.read_only}",
-        "ARCHIVEBOX_DATA_DIR": "${user_config.data_dir}",
-        "ARCHIVEBOX_API_KEY": "${user_config.api_key}"
+        "ARCHIVEBOX_DATA_DIR": "${user_config.data_dir}"
       }
     }
   },
   "user_config": {
-    "server_urls": {
-      "type": "string",
-      "title": "Server URLs",
-      "description": "Prefill setup with one server’s addresses, separated by spaces. Ask Claude to connect ArchiveBox to finish sign-in or scan a QR code.",
-      "required": false,
-      "default": ""
-    },
-    "read_only": {
-      "type": "boolean",
-      "title": "Read-only access",
-      "description": "Allow lookups and help across all servers. Keep captures, edits, and local CLI tools off.",
-      "required": false,
-      "default": false
-    },
     "data_dir": {
       "type": "directory",
       "title": "Local data directory",
-      "description": "Enable local CLI tools, including Python shell access, for a collection containing ArchiveBox.conf.",
+      "description": "Select an initialized collection for local CLI and Python shell access. For server URLs, ask “Open ArchiveBox settings” in chat.",
       "required": false,
-      "default": ""
-    },
-    "api_key": {
-      "type": "string",
-      "title": "Local collection API key",
-      "description": "Use an unrestricted superuser key from the local collection if it has no saved connection.",
-      "required": false,
-      "sensitive": true,
       "default": ""
     }
   },
@@ -73,7 +48,7 @@
     "self-hosted",
     "mcp"
   ],
-  "long_description": "ArchiveBox is an open-source app for preserving web content on your own server. Give it a link or import your bookmarks to keep a copy you can search even after the original changes or disappears.\n\nCrawl websites, scrape social media posts, and extract text and metadata. Save photos, audio, video, PDFs, and office documents alongside the pages they came from.\n\nIn chat, ask “Save this article and the pages it links to” or “Find the PDFs about climate policy across all my archives and group them by server.”\n\nTo get started, ask “Connect an ArchiveBox server.” Scan the server app’s QR code or enter its URLs, then sign in or paste a superuser API key. You can save local, Tailscale, and public addresses together for each server.\n\n[Documentation](https://archivebox.io/docs/) · [Tailscale setup](https://archivebox.io/guide/tailscale/) · [GitHub](https://github.com/ArchiveBox/ArchiveBox) · [Report an issue](https://github.com/ArchiveBox/ArchiveBox/issues/new/choose)",
+  "long_description": "ArchiveBox is an open-source app for preserving web content on your own server. Give it a link or import your bookmarks to keep a copy you can search even after the original changes or disappears.\n\nCrawl websites, scrape social media posts, and extract text and metadata. Save photos, audio, video, PDFs, and office documents alongside the pages they came from.\n\nIn chat, ask “Save this article and the pages it links to” or “Find the PDFs about climate policy across all my archives and group them by server.”\n\nNew to ArchiveBox? Ask “Help me set up a new ArchiveBox server”. Ask “Open ArchiveBox settings” to see your servers, connection status and latency. Scan the server app’s QR code or enter its URLs, then sign in or paste a superuser API key. You can save local, Tailscale, and public addresses together for each server.\n\n[Documentation](https://archivebox.io/docs/) · [Tailscale setup](https://archivebox.io/guide/tailscale/) · [GitHub](https://github.com/ArchiveBox/ArchiveBox) · [Report an issue](https://github.com/ArchiveBox/ArchiveBox/issues/new/choose)",
   "repository": {
     "type": "git",
     "url": "https://github.com/ArchiveBox/ArchiveBox"

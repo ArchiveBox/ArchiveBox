@@ -51,6 +51,8 @@ aside { padding:6px 12px }
 aside p, .hint { color:var(--muted); font-size:15px; margin:0 0 17px }
 aside h2 { margin-top:18px }
 aside h2:first-child { margin-top:0 }
+aside code { display:inline-block;max-width:100%;color:inherit;background:var(--tint);padding:2px 4px;border-radius:4px;font:550 14px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif }
+.apps { display:flex;flex-wrap:wrap;gap:7px 14px;padding-bottom:18px;border-bottom:1px solid var(--line);font-size:14px;font-weight:550 }
 aside blockquote { margin:0 0 12px; padding-left:12px; border-left:3px solid #dfb8c7; font-size:15px }
 nav { border-top:1px solid var(--line); margin-top:24px; padding-top:12px }
 nav a { display:flex; justify-content:space-between; align-items:center; padding:7px 0; font-weight:550; font-size:15px }
@@ -85,8 +87,6 @@ a:hover { text-decoration:underline }
 .server[aria-busy=true] { cursor:progress }
 .server[aria-busy=true] .error { color:var(--muted) }
 .server[aria-busy=true] :is(button,.get) { pointer-events:none;opacity:.6 }
-.check { display:flex; align-items:center; gap:9px; margin:14px 0 0 }
-.check input { width:18px; height:18px; margin:0; accent-color:var(--berry) }
 @media(max-width:730px) { main { display:block } body { max-width:570px } aside { padding:10px 6px } }
 @media(max-width:420px) {
     body { padding:18px 12px } .server { padding:15px } .key { gap:7px } .get { padding:9px }
@@ -115,7 +115,6 @@ a:hover { text-decoration:underline }
 </div>
 <div class="editor" hidden>
 <label>Server URLs<textarea name="urls" rows="3" spellcheck="false" required></textarea></label>
-<label class="check"><input type="checkbox" name="read_only">Read-only access</label>
 <div class="row"><button class="remove" type="button">Remove</button><button class="cancel" type="button">Cancel</button><button type="submit">Save</button></div>
 </div>
 <output class="error"></output>
@@ -143,7 +142,6 @@ https://web.archivebox.io" required spellcheck="false"></textarea></label>
 </div>
 <div id="account" hidden>
 <div class="row"><strong id="origin"></strong><button id="back" type="button">Change</button></div>
-<label class="check"><input type="checkbox" name="read_only">Read-only access to this server</label>
 <button type="submit" id="login">Sign in to ArchiveBox</button>
 <small id="loginhelp">Sign in as a superuser to save your API key automatically.</small>
 <details id="manual">
@@ -156,6 +154,15 @@ https://web.archivebox.io" required spellcheck="false"></textarea></label>
 </section>
 </div>
 <aside>
+<h2>New to ArchiveBox?</h2>
+<p>Ask in chat <code>Help me set up a new ArchiveBox server</code>. Your agent will ask you some questions and then set everything up for you.</p>
+<div class="apps">
+<a href="https://archivebox.io/install/" target="_blank" rel="noreferrer">Install ArchiveBox</a>
+<a href="https://archivebox.io/apps/iOS/#archivebox-serverapp" target="_blank" rel="noreferrer">ArchiveBox Server.app</a>
+<a href="https://archivebox.io/apps/iOS/" target="_blank" rel="noreferrer">iOS</a>
+<a href="https://archivebox.io/apps/Android/" target="_blank" rel="noreferrer">Android</a>
+<a href="https://archivebox.io/apps/Extension/" target="_blank" rel="noreferrer">Browser extension</a>
+</div>
 <h2>Use ArchiveBox in chat</h2>
 <p>ArchiveBox saves searchable copies of websites, social posts, media, and documents on your own server. Ask in chat to save a link or search several archives at once.</p>
 <blockquote>“Find articles about web archiving across all my servers.”</blockquote>

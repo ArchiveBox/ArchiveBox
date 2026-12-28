@@ -13,11 +13,14 @@ Remote requests use each server’s OpenAPI schema. Local tool arguments come fr
 
 ## Usage
 
-MCP requires an active staff superuser and an unrestricted API key from
+Remote MCP requires an active staff superuser and an unrestricted API key from
 `/admin/api/apitoken/`. Send the key as a Bearer token to `/api/v1/mcp`.
 On the admin origin you can also use a superuser session with CSRF protection.
-The default HTTP endpoint supports `help` and `api` for the authenticated collection.
-The desktop plugins add QR setup and concurrent requests to multiple servers.
+Use `list` for read-only lookups, `api` for other requests and `help` for reference.
+Use `config` to inspect and edit Machine or Persona settings. With OpenCode enabled,
+`agent` starts a chat in `/admin/agent/`. Pass its `session_id` to read progress
+or include another prompt to continue the conversation.
+The desktop plugins add QR setup and saved connections. Each call targets one server.
 They download a private Python runtime under `~/.config/archivebox/mcp/runtime/`
 on first launch and use REST for older servers. Only selecting a local collection
 directory downloads the ArchiveBox CLI from the dev branch.
@@ -26,16 +29,17 @@ directory downloads the ArchiveBox CLI from the dev branch.
 - In Claude Code, run `/plugin marketplace add ArchiveBox/ArchiveBox#dev`, then `/plugin install archivebox@archivebox`.
 - For Claude Desktop, run `npx @anthropic-ai/mcpb pack archivebox/mcp ArchiveBox.mcpb` from the repository root and open the bundle.
 
-In a new chat, ask to connect an ArchiveBox server. Open the link returned by
-`servers`, scan the server app’s QR code or enter its addresses one per line,
+Ask “Help me set up a new ArchiveBox server” in chat for guided installation.
+Both plugins offer `help(command="setup")` before you connect.
+For an existing server, ask to connect ArchiveBox. Open the link returned by
+`setup`, scan the server app’s QR code or enter its addresses one per line,
 then sign in through the server’s admin page or paste a superuser API key.
 Use HTTPS for network connections. Saved keys are in owner-only files under
-`~/.config/archivebox/mcp/servers/`. Use `servers(configure=true)` to edit or
+`~/.config/archivebox/mcp/servers/`. Use `setup()` to edit or
 remove saved servers. Each setup link lasts up to 15 minutes.
 
-For local stdio, connect the matching collection first or provide its key in
-`ARCHIVEBOX_API_KEY` through the client's secret settings. To enable the
-local CLI tools including Python shell access, select the data
+Local stdio uses the collection owner. To enable local CLI tools including
+Python shell access, select the data
 directory in Claude Desktop or link the initialized collection to
 `~/.config/archivebox/mcp/data`. Restart the client after changing the link.
 
@@ -101,11 +105,10 @@ assert response["result"]["serverInfo"]["name"] == "archivebox-mcp"
 ## Available Tools
 
 Use `help()` for an overview, `help(command="snapshot list")` for one action,
-or `help(server=URL, command="/api/v1/")` to browse live REST paths. Follow
-a path or schema reference with the same help call. Pass the exact path template
-and one saved URL per collection from `servers` to `api`. Each server gets one request
-with the supplied method, path parameters, query and body. Check each result
-before retrying a partial write.
+or `help(command="/api/v1/")` to browse live REST paths. Follow
+a path or schema reference with the same help call. Use `servers()` to list saved URLs.
+The first server in settings is the default. Pass `server` to select another
+for one call. Supply filters and fields alongside the path and method.
 
 The local collection tools are `add`, `search`, `crawl`, `snapshot`, `archiveresult`,
 `folder`, `importer`, and `shell`. Model tools group their native CLI subcommands

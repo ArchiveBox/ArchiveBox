@@ -32,7 +32,7 @@ const supportsLogin = url => url.protocol === 'https:' || ['localhost','127.0.0.
 
 function serverForm(account) {
     const form = el('server').content.firstElementChild.cloneNode(true)
-    const {token, urls, read_only} = form.elements
+    const {token, urls} = form.elements
     const editor = form.querySelector('.editor')
     const pencil = form.querySelector('.edit')
     const error = form.querySelector('.error')
@@ -48,10 +48,8 @@ function serverForm(account) {
         link.rel = 'noreferrer'
         form.querySelector('.urls').append(link)
     }
-    form.querySelector('.meta span').textContent = account.username + (account.read_only ? ' · Read only' : '')
+    form.querySelector('.meta span').textContent = account.username
     urls.defaultValue = account.addresses.join('\n')
-    read_only.defaultChecked = account.read_only
-    read_only.disabled = fields.read_only.disabled
     pencil.onclick = form.querySelector('.cancel').onclick = () => {
         form.reset()
         error.textContent = ''
@@ -89,7 +87,7 @@ function serverForm(account) {
         event.preventDefault()
         if (editor.hidden) return token.onchange()
         const addresses = urls.value.trim().split(/\s+/)
-        update({edit: account.url, addresses, read_only: read_only.checked})
+        update({edit: account.url, addresses})
     }
     return form
 }
@@ -113,11 +111,7 @@ function checkServers() {
     }
 }
 window.addEventListener('focus', checkServers)
-fetch('defaults').then(response => response.json()).then(defaults => {
-    if (!fields.url.value) fields.url.value = defaults.addresses.join('\n')
-    fields.read_only.defaultChecked = fields.read_only.disabled = defaults.read_only
-    return refresh()
-}).catch(error => message(error.message))
+refresh().catch(error => message(error.message))
 
 function start() {
     el('form').reset()
@@ -162,7 +156,7 @@ el('form').onsubmit = async event => {
         if (!login && !token) throw new Error('Paste a superuser API key.')
         el('back').disabled = el('save').disabled = el('login').disabled = true
         if (login) message('Complete sign-in in the ArchiveBox window.')
-        await refresh({...connection, ...(login ? {login} : {token}), read_only: fields.read_only.checked})
+        await refresh({...connection, ...(login ? {login} : {token})})
         start()
         message(connection.url + ' connected.')
     } catch (error) { message(error.message) }

@@ -26,7 +26,6 @@ def connections() -> list[dict]:
             "url": account["url"],
             "addresses": account["addresses"],
             "username": account["username"],
-            "read_only": remote.READ_ONLY or account.get("read_only", False),
         }
         for account in remote.servers()
     ]
@@ -65,10 +64,6 @@ def setup_url() -> str:
             if self.headers.get("Host") != host or not self.path.startswith(prefix):
                 return self.send_error(404)
             resource = self.path.removeprefix(prefix)
-            if resource == "defaults":
-                return self.send_data(
-                    json.dumps({"addresses": os.getenv("ARCHIVEBOX_MCP_URLS", "").split(), "read_only": remote.READ_ONLY}).encode(),
-                )
             if resource == "servers":
                 return self.send_data(json.dumps(connections()).encode())
             if resource not in assets:
@@ -102,10 +97,9 @@ def setup_url() -> str:
                     # after checking the edited addresses against this collection.
                     saved = remote.server_at(remote.servers(), form["edit"])
                     connection = remote.discover(form.get("addresses", saved["addresses"]), saved)
-                    read_only = saved["read_only"] if remote.READ_ONLY else form.get("read_only", saved["read_only"])
                     if not login:
                         connection["token"] = form.get("token") or saved["token"]
-                    form = {**connection, "read_only": read_only}
+                    form = connection
                 if login:
                     url = urlsplit(form["url"])
                     if url.scheme != "https" and not (url.scheme == "http" and url.hostname in {"localhost", "127.0.0.1", "::1"}):

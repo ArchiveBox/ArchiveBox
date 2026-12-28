@@ -7,13 +7,11 @@ import secrets
 import tempfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
-from typing import Any
 from urllib.parse import urlsplit
 
 import requests
 
 MCP_PATH = "/api/v1/mcp"
-READ_ONLY = os.getenv("ARCHIVEBOX_MCP_READ_ONLY", "").lower() in {"true", "1"}
 
 
 def server_dir() -> Path:
@@ -136,7 +134,7 @@ def discover(addresses: list[str], saved: dict | None = None) -> dict:
     return {"url": origin, "addresses": origins, "collection_id": identity}
 
 
-def connect(url: str, addresses: list[str], collection_id: str, token: str, read_only=False) -> None:
+def connect(url: str, addresses: list[str], collection_id: str, token: str) -> None:
     origin = url
     if not isinstance(collection_id, str) or origin not in addresses or probe(origin) != collection_id:
         raise ValueError("Check the selected ArchiveBox server again.")
@@ -167,7 +165,6 @@ def connect(url: str, addresses: list[str], collection_id: str, token: str, read
                 "url": origin,
                 "username": account["username"],
                 "token": token,
-                "read_only": bool(read_only),
             },
             saved,
         )
@@ -179,7 +176,7 @@ def api_path(path: str, path_params) -> str:
         raise ValueError("Choose a collection endpoint from help(command='/api/v1/').")
     params = path_params or {}
     if set(params) != set(re.findall(r"{(\w+)}", path)) or any(not re.fullmatch(r"[\w-]+", str(value)) for value in params.values()):
-        raise ValueError("Supply path_params for the placeholders in the API path.")
+        raise ValueError("Supply each path parameter by name.")
     return re.sub(r"{(\w+)}", lambda match: str(params[match[1]]), path)
 
 
@@ -234,49 +231,41 @@ def mcp_call(origin: str, token: str, name: str = "", arguments: dict | None = N
     return result["structuredContent"]
 
 
-def call_api(accounts: list[dict], servers: list[str], path: str, method="GET", query=None, body=None, path_params=None) -> list[dict]:
-    """Only dispatch explicit targets and methods published by each server."""
-    if not servers or not isinstance(servers, list):
-        raise ValueError("Select one or more saved server URLs.")
-    selected = [server_at(accounts, url) for url in servers]
-    # Resolve every URL before dispatch. Two addresses of the same collection
-    # must never cause a write to run twice.
-    if len({account["file"] for account in selected}) != len(selected):
-        raise ValueError("Specify each server once.")
-    if query is not None and (not isinstance(query, dict) or "api_key" in query):
-        raise ValueError("Use a query object without credentials.")
-    endpoint = api_path(path, path_params)
+def operation(spec: dict, path: str, method: str, fields: dict):
+    """Only split fields into path, query and body at the REST boundary."""
+    validate_operation(spec, path, method)
+    params = spec["paths"][path][method.lower()].get("parameters", [])
+    body = fields.copy()
+    path_params = {p["name"]: body.pop(p["name"]) for p in params if p["in"] == "path" and p["name"] in body}
+    query = {p["name"]: body.pop(p["name"]) for p in params if p["in"] == "query" and p["name"] in body}
+    if body and method == "GET":
+        raise ValueError("Check the query parameters for this endpoint.")
+    return api_path(path, path_params), query, body or None
 
-    def call(url: str, server: dict) -> dict[str, Any]:
-        try:
-            # Apply the preference separately on every target before dispatch.
-            # CLI search uses a POST body to carry filters, but only reads snapshots.
-            lookup = method == "GET" or (method == "POST" and path == "/api/v1/cli/search")
-            if (READ_ONLY or server.get("read_only")) and not lookup:
-                raise ValueError("Read-only access is enabled for this server.")
-            origin, _ = route(server["addresses"], server["collection_id"], server["url"])
-            spec = schema(origin)
-            validate_operation(spec, path, method)
-            # Decide before dispatch. Never replay a write over REST after
-            # an error or lost response from an MCP-capable server.
-            if MCP_PATH in spec["paths"]:
-                args = {"path": path, "method": method, "query": query, "body": body, "path_params": path_params}
-                content = mcp_call(origin, server["token"], "api", {k: v for k, v in args.items() if v is not None})
-                if not isinstance(content, dict) or not isinstance(content.get("records"), list) or len(content["records"]) != 1:
-                    raise ValueError("Invalid ArchiveBox MCP result.")
-                result = content["records"][0]
-                transport = "mcp"
-            else:
-                check_legacy_access(origin, server["token"])
-                result = request(origin, endpoint, method=method, token=server["token"], query=query, body=body)
-                transport = "rest"
-            success = not isinstance(result, dict) or result.get("success") is not False
-            return {"server": url, "transport": transport, "success": success, "result": result}
-        except requests.RequestException:
-            return {"server": url, "success": False, "error": "Could not reach ArchiveBox."}
-        except ValueError as error:
-            return {"server": url, "success": False, "error": str(error)}
 
-    # A slow or offline archive must not block dispatch to the other servers.
-    with ThreadPoolExecutor(max_workers=min(8, len(servers))) as pool:
-        return list(pool.map(call, servers, selected))
+def call_api(server: dict, path: str, fields: dict, method="GET") -> dict:
+    """Dispatch exactly one operation to the selected collection."""
+    url = server["url"]
+    try:
+        origin, _ = route(server["addresses"], server["collection_id"], server["url"])
+        spec = schema(origin)
+        # Decide before dispatch. Never replay a write over REST after
+        # an error or lost response from an MCP-capable server.
+        if MCP_PATH in spec["paths"]:
+            args = {"path": path, "method": method, **fields}
+            content = mcp_call(origin, server["token"], "api", args)
+            if not isinstance(content, dict) or not isinstance(content.get("records"), list) or len(content["records"]) != 1:
+                raise ValueError("Invalid ArchiveBox MCP result.")
+            result = content["records"][0]
+            transport = "mcp"
+        else:
+            endpoint, query, body = operation(spec, path, method, fields)
+            check_legacy_access(origin, server["token"])
+            result = request(origin, endpoint, method=method, token=server["token"], query=query, body=body)
+            transport = "rest"
+        success = not isinstance(result, dict) or result.get("success") is not False
+        return {"server": url, "transport": transport, "success": success, "result": result}
+    except requests.RequestException:
+        return {"server": url, "success": False, "error": "Could not reach ArchiveBox."}
+    except ValueError as error:
+        return {"server": url, "success": False, "error": str(error)}

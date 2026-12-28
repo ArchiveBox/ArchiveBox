@@ -43,7 +43,6 @@ def test_mcp_stdio_handles_handshake_notification_and_ping(initialized_archive):
         ["mcp"],
         cwd=initialized_archive,
         input="".join(json.dumps(request) + "\n" for request in requests),
-        env={"ARCHIVEBOX_API_KEY": create_admin_and_token(initialized_archive)},
         default_cli_env=True,
     )
     responses = [json.loads(line) for line in result.stdout.splitlines()]
@@ -60,8 +59,12 @@ def test_mcp_exposes_local_and_remote_tools():
 
     assert set(tools_by_name) == {
         "help",
+        "list",
         "api",
+        "config",
+        "agent",
         "servers",
+        "setup",
         "add",
         "search",
         "crawl",
@@ -71,9 +74,18 @@ def test_mcp_exposes_local_and_remote_tools():
         "importer",
         "shell",
     }
-    assert len(tools) == 11
+    assert len(tools) == 15
     assert all("outputSchema" in tool for tool in tools)
 
+    for tool in ("help", "list"):
+        assert tools_by_name[tool]["annotations"]["readOnlyHint"]
+        assert tools_by_name[tool]["annotations"]["idempotentHint"]
+    assert not tools_by_name["api"]["annotations"]["readOnlyHint"]
+    assert set(tools_by_name["help"]["inputSchema"]["properties"]) == {"command"}
+    for name in ("list", "api", "config", "agent"):
+        schema = tools_by_name[name]["inputSchema"]
+        assert "server" in schema["properties"] and "server" not in schema["required"]
+        assert not {"servers", "query", "body", "path_params", "patch"}.intersection(schema["properties"])
     crawl_schema = tools_by_name["crawl"]["inputSchema"]
     assert crawl_schema["properties"]["action"]["enum"] == ["create", "delete", "list", "update"]
     assert crawl_schema["properties"]["urls"]["type"] == "array"
@@ -193,7 +205,7 @@ def test_mcp_plugin_bootstraps_without_archivebox(tmp_path):
     messages = [
         {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
         {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
-        {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "servers"}},
+        {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "setup"}},
     ]
     result = subprocess.run(
         ["/bin/sh", str(plugin / "archivebox.sh")],
@@ -232,13 +244,8 @@ def test_mcp_plugin_uses_selected_collection(client, initialized_archive):
     args = [arg.replace("${" + key + "}", str(plugin)) for arg in config["args"]]
     env = {"ARCHIVEBOX_DATA_DIR": str(collection)}
     if client == "desktop":
-        options = {
-            "${user_config.data_dir}": str(collection),
-            "${user_config.api_key}": "",
-            "${user_config.server_urls}": "",
-            "${user_config.read_only}": "false",
-        }
-        env = {key: options[value] for key, value in config["env"].items()}
+        assert config["env"] == {"ARCHIVEBOX_DATA_DIR": "${user_config.data_dir}"}
+        assert set(json.loads((plugin / "manifest.json").read_text())["user_config"]) == {"data_dir"}
     requests = [
         {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
         {"jsonrpc": "2.0", "method": "notifications/initialized"},
@@ -253,7 +260,7 @@ def test_mcp_plugin_uses_selected_collection(client, initialized_archive):
     result = subprocess.run(
         [config["command"], *args],
         cwd=collection.parent,
-        env={**os.environ, **env, "ARCHIVEBOX_BINARY": "archivebox", "ARCHIVEBOX_API_KEY": create_admin_and_token(collection)},
+        env={**os.environ, **env, "ARCHIVEBOX_BINARY": "archivebox"},
         input="".join(json.dumps(item) + "\n" for item in requests),
         capture_output=True,
         text=True,
@@ -262,9 +269,17 @@ def test_mcp_plugin_uses_selected_collection(client, initialized_archive):
     )
     init, inventory, created = map(json.loads, result.stdout.splitlines())
     assert init["result"]["serverInfo"]["name"] == "archivebox-mcp"
-    assert {tool["name"] for tool in inventory["result"]["tools"]} == set(PUBLIC_TOOLS) | {"help", "servers", "api"}
+    assert {tool["name"] for tool in inventory["result"]["tools"]} == set(PUBLIC_TOOLS) | {
+        "help",
+        "servers",
+        "setup",
+        "api",
+        "config",
+        "agent",
+        "list",
+    }
     assert created["result"]["structuredContent"]["success"]
-    assert created["result"]["structuredContent"]["records"][0]["created_by_username"] == "apitestadmin"
+    assert created["result"]["structuredContent"]["records"][0]["created_by_username"] == "system"
     folders = run_archivebox_cmd(["folder", "list"], cwd=collection, check=True)
     assert "Research" in folders.stdout
 
@@ -292,6 +307,11 @@ def test_mcp_help_discovers_commands_actions_and_api(initialized_archive, api_to
     assert "settings" not in schema["properties"]
     assert help_for("shell")["records"][0]["inputSchema"]["required"] == ["code"]
     assert "archivebox persona" in help_for("persona")["stdout"]
+    assert "--set" in help_for("archivebox config --help")["stdout"]
+    assert "persona" in help_for("config")["records"][0]["inputSchema"]["properties"]
+    assert "/api/v1/config" in help_for("/api/v1/")["stdout"].splitlines()
+    config = help_for("/api/v1/config")["records"][0]
+    assert "requestBody" not in config["get"] and "requestBody" in config["patch"]
     assert "/api/v1/core/" in help_for("/api/v1/")["stdout"]
     assert "/api/v1/core/snapshots" in help_for("/api/v1/core/")["stdout"]
     assert "get" in help_for("/api/v1/core/snapshots")["records"][0]
@@ -313,16 +333,28 @@ def test_mcp_remote_servers(tmp_path, free_tcp_port_factory):
 
     os.environ["HOME"] = str(tmp_path)
     mcp = MCPServer(remote_only=True)
-    assert {tool["name"] for tool in mcp.get_public_tool_definitions()} == {"help", "api", "servers"}
+    assert {tool["name"] for tool in mcp.get_public_tool_definitions()} == {"help", "api", "servers", "setup", "config", "agent", "list"}
     with pytest.raises(ValueError, match="Unknown tool"):
         mcp.handle_tools_call({"name": "shell", "arguments": {"code": "print(1)"}})
-    setup = mcp.handle_tools_call({"name": "servers"})["structuredContent"]["stdout"].split()[-1]
+    assert "help(command='setup')" in mcp.handle_initialize({})["instructions"]
+    guide = mcp.handle_tools_call({"name": "help", "arguments": {"command": "setup"}})["structuredContent"]["stdout"]
+    assert "ArchiveBox Server.app" in guide and "/api/v1/personas/sync" in guide and "archivebox persona create" in guide
+    empty = mcp.handle_tools_call({"name": "servers"})["structuredContent"]
+    assert empty["records"] == [] and empty["stdout"] == ""
+    for name in ("servers", "setup"):
+        assert not next(t for t in mcp.get_public_tool_definitions() if t["name"] == name)["inputSchema"]["properties"]
+    setup = mcp.handle_tools_call({"name": "setup"})["structuredContent"]["stdout"].split()[-1]
     page = requests.get(setup, timeout=5)
     assert page.ok and "Scan QR code" in page.text
+    assert (
+        page.text.index("New to ArchiveBox?")
+        < page.text.index("Help me set up a new ArchiveBox server")
+        < page.text.index("Use ArchiveBox in chat")
+    )
     assert "Sign in to ArchiveBox" in page.text and "current-password" not in page.text
     assert "Server name" not in page.text and "Paste an API key" in page.text
     assert "Tailscale setup guide" in page.text and "Report an issue" in page.text
-    assert requests.get(setup + "defaults", timeout=5).json() == {"addresses": [], "read_only": False}
+    assert "Read-only access" not in page.text
     headers = {"Origin": setup.rsplit("/", 2)[0]}
     names = ["Reading", "Projects"]
     forms = {}
@@ -360,8 +392,8 @@ def test_mcp_remote_servers(tmp_path, free_tcp_port_factory):
             notification = {"jsonrpc": "2.0", "method": "notifications/initialized"}
             assert requests.post(endpoint, headers=auth, json=notification, timeout=10).status_code == 202
             inventory = requests.post(endpoint, headers=auth, json={**init, "method": "tools/list"}, timeout=10).json()
-            assert {t["name"] for t in inventory["result"]["tools"]} == {"help", "api"}
-            for name_to_reject in ("shell", "servers"):
+            assert {t["name"] for t in inventory["result"]["tools"]} == {"help", "api", "config", "agent", "list"}
+            for name_to_reject in ("shell", "servers", "setup"):
                 denied = requests.post(
                     endpoint,
                     headers=auth,
@@ -385,6 +417,14 @@ def test_mcp_remote_servers(tmp_path, free_tcp_port_factory):
         alternate = forms["Reading"]["addresses"][1]
         accounts = requests.get(setup + "servers", timeout=5).json()
         assert all("name" not in account for account in accounts)
+        for selector in ({}, {"server": None}, {"server": alternate}):
+            response = mcp.handle_tools_call({"name": "list", "arguments": {"path": "/api/v1/core/snapshots", "limit": 1, **selector}})
+            (row,) = response["structuredContent"]["records"]
+            assert row["server"] == (urls[0] if selector.get("server") else accounts[0]["url"])
+            assert row["result"]["limit"] == 1
+        for invalid in ("", [], False):
+            with pytest.raises(ValueError):
+                mcp.handle_tools_call({"name": "list", "arguments": {"path": "/api/v1/core/tags", "server": invalid}})
         assert {url for account in accounts for url in account["addresses"]} == {*urls, alternate}
         # The pencil edits one collection in place without returning its key to the browser.
         edit = {"edit": urls[0], "addresses": [urls[0]]}
@@ -396,42 +436,96 @@ def test_mcp_remote_servers(tmp_path, free_tcp_port_factory):
             assert rejected.status_code == 400 and all(form["token"] not in rejected.text for form in forms.values())
         restored = requests.post(setup + "servers", headers=headers, json={**edit, "addresses": [urls[0], alternate]}, timeout=10)
         assert restored.ok and alternate in restored.text and len(restored.json()) == 2
-        args = {"servers": urls, "path": "/api/v1/core/folders", "method": "POST", "body": {"name": "Research"}}
-        request = {"name": "api", "arguments": args}
-        result = mcp.handle_tools_call(request)
-        assert not result["isError"], result
-        rows = result["structuredContent"]["records"]
-        assert [row["server"] for row in rows] == urls
-        assert all(row["transport"] == "mcp" for row in rows)
-        assert "Usage:" in mcp.help("snapshot list", server=alternate)[0]
+        args = {"server": urls[0], "path": "/api/v1/core/folders", "method": "POST", "name": "Research"}
+
+        def config(**options):
+            return mcp.handle_tools_call({"name": "config", "arguments": {"server": urls[0], **options}})
+
+        for persona in (None, "Default"):
+            scope = {"persona": persona} if persona else {}
+            if persona:
+                for name in names:
+                    run_archivebox_cmd(["persona", "create", persona], cwd=tmp_path / name, check=True)
+            updated = config(**scope, TIMEOUT=167)
+            assert not updated["isError"], updated
+            for row in config(**scope, search="TIMEOUT")["structuredContent"]["records"]:
+                assert row["result"]["config"]["TIMEOUT"] == 167
+                assert row["result"]["settings"]["TIMEOUT"]["value"] == 167
+                assert not any("SECRET" in key for key in row["result"]["config"])
+            assert config(**scope, TIMEOUT=-1)["isError"]
+            assert config(**scope, SECRET_KEY="********")["isError"]
+            reset = config(**scope, TIMEOUT=None)
+            for row in reset["structuredContent"]["records"]:
+                assert "TIMEOUT" not in row["result"]["config"]
+
+        rows = []
+        for url in urls:
+            result = mcp.handle_tools_call({"name": "api", "arguments": {**args, "server": url}})
+            assert not result["isError"], result
+            (row,) = result["structuredContent"]["records"]
+            assert row["server"] == url and row["transport"] == "mcp"
+            rows.append(row)
+            if url == urls[0]:
+                assert "Research" not in run_archivebox_cmd(["folder", "list"], cwd=tmp_path / "Projects", check=True).stdout
+        folder = mcp.handle_tools_call(
+            {
+                "name": "api",
+                "arguments": {"server": urls[0], "path": "/api/v1/core/folder/{folder_id}", "folder_id": rows[0]["result"]["id"]},
+            },
+        )
+        assert folder["structuredContent"]["records"][0]["result"]["name"] == "Research"
+        assert "Usage:" in mcp.help("snapshot list")[0]
+        assert "get" in mcp.help("/api/v1/personas/personas")[1][0]
         assert len({row["result"]["id"] for row in rows}) == 2
         assert all(row["result"]["name"] == "Research" for row in rows)
         assert all(row["result"]["created_by_username"] == "apitestadmin" for row in rows)
         for name in names:
             folders = run_archivebox_cmd(["folder", "list"], cwd=tmp_path / name, check=True)
             assert folders.stdout.count("Research") == 1
-        # A read-only preference applies to that connection, even in a multi-server call.
-        saved = requests.post(
-            setup + "servers",
-            headers=headers,
-            json={**forms["Projects"], "read_only": True},
-            timeout=10,
-        )
-        assert saved.ok and next(row for row in saved.json() if urls[1] in row["addresses"])["read_only"]
-        result = mcp.handle_tools_call({"name": "api", "arguments": {**args, "body": {"name": "Literature"}}})
-        reading, projects = result["structuredContent"]["records"]
-        assert result["isError"] and reading["success"] and not projects["success"]
-        assert "Read-only" in projects["error"]
-        assert "Literature" not in run_archivebox_cmd(["folder", "list"], cwd=tmp_path / "Projects", check=True).stdout
-        assert not mcp.handle_tools_call({"name": "api", "arguments": {"servers": urls, "path": args["path"]}})["isError"]
-        search = {"path": "/api/v1/cli/search", "method": "POST", "servers": urls, "body": {"limit": 2}}
+        listing = {"server": urls[0], "path": "/api/v1/personas/personas"}
+        listed = mcp.handle_tools_call({"name": "list", "arguments": listing})
+        assert not listed["isError"], listed
+        for row in listed["structuredContent"]["records"]:
+            assert "Default" in [persona["name"] for persona in row["result"]["items"]]
+        for invalid in ({"method": "POST"}, {"path": "/api/v1/personas/sync"}):
+            with pytest.raises(ValueError):
+                mcp.handle_tools_call({"name": "list", "arguments": {**listing, **invalid}})
+        assert not mcp.handle_tools_call({"name": "api", "arguments": {"server": urls[0], "path": args["path"]}})["isError"]
+        search = {"path": "/api/v1/cli/search", "method": "POST", "server": urls[0], "limit": 2}
         assert not mcp.handle_tools_call({"name": "api", "arguments": search})["isError"]
-        with pytest.raises(ValueError, match="once"):
-            mcp.handle_tools_call({"name": "api", "arguments": {**args, "servers": [*urls, alternate]}})
-        with pytest.raises(ValueError, match="once"):
-            mcp.handle_tools_call({"name": "api", "arguments": {**args, "servers": urls * 2}})
+        with pytest.raises(ValueError, match="saved URL"):
+            mcp.handle_tools_call({"name": "api", "arguments": {**args, "server": [*urls, alternate]}})
+        with pytest.raises(ValueError, match="saved URL"):
+            mcp.handle_tools_call({"name": "api", "arguments": {**args, "server": urls * 2}})
+        with pytest.raises(ValueError):
+            mcp.handle_tools_call(
+                {"name": "api", "arguments": {"servers": urls, "method": "POST", "path": args["path"], "name": "Literature"}},
+            )
         with pytest.raises(ValueError, match="collection endpoint"):
             mcp.handle_tools_call({"name": "api", "arguments": {**args, "path": "/api/v1/auth/browser_session"}})
+
+        # Revoking one connection must not prevent another selected server from working.
+        run_archivebox_cmd(
+            [
+                "manage",
+                "shell",
+                "-c",
+                "from archivebox.api.models import APIToken; APIToken.objects.filter(created_by__username='apitestadmin').update(restricted=True)",
+            ],
+            cwd=tmp_path / "Projects",
+            check=True,
+        )
+        result = mcp.handle_tools_call({"name": "api", "arguments": {**args, "name": "Literature"}})
+        assert result["structuredContent"]["records"][0]["success"]
+        result = mcp.handle_tools_call({"name": "api", "arguments": {**args, "server": urls[1], "name": "Literature"}})
+        (projects,) = result["structuredContent"]["records"]
+        assert result["isError"] and not projects["success"]
+        assert "401" in projects["error"] or "403" in projects["error"]
+        assert "Literature" not in run_archivebox_cmd(["folder", "list"], cwd=tmp_path / "Projects", check=True).stdout
+        for tool, options in (("config", {"TIMEOUT": 167}), ("agent", {"prompt": "Which snapshots were saved today?"})):
+            denied = mcp.handle_tools_call({"name": tool, "arguments": {"server": urls[1], **options}})
+            assert denied["isError"]
+            assert denied["structuredContent"]["records"][0]["error"] == projects["error"]
 
 
 @pytest.mark.parametrize("kind", ["restricted", "staff", "inactive", "expired", "nonstaff"])
@@ -475,16 +569,14 @@ def test_mcp_denies_non_superuser_credentials(client, api_token, api_admin_user,
     assert not Folder.objects.filter(name="Denied").exists()
 
 
-def test_stdio_mcp_requires_a_collection_superuser_key(initialized_archive):
+def test_stdio_mcp_uses_collection_owner_or_validates_explicit_key(initialized_archive):
     payload = {"jsonrpc": "2.0", "method": "tools/call", "id": 1, "params": {"name": "folder", "arguments": {"action": "list"}}}
     for key in ("", create_admin_and_token(initialized_archive)):
         result = run_archivebox_cmd(["mcp"], cwd=initialized_archive, input=json.dumps(payload) + "\n", env={"ARCHIVEBOX_API_KEY": key})
         reply = json.loads(result.stdout)
+        assert reply["result"]["structuredContent"]["success"]
         if key:
-            assert reply["result"]["structuredContent"]["success"]
             assert key not in result.stdout + result.stderr
-        else:
-            assert "superuser" in reply["error"]["message"].lower()
 
 
 def test_mcp_rechecks_revoked_key(client, api_token, api_admin_user):

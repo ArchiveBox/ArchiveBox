@@ -9,10 +9,7 @@ config="$HOME/.config/archivebox/mcp"
 data_dir=${ARCHIVEBOX_DATA_DIR:-"$config/data"}
 mkdir -p "$config"
 cd "$config"
-# Read-only desktop mode excludes local tools, including the Python shell.
-case "${ARCHIVEBOX_MCP_READ_ONLY:-}" in
-    [Tt][Rr][Uu][Ee]|1) data_dir= ;;
-esac
+unset ARCHIVEBOX_API_KEY
 if [ -n "$data_dir" ] && { [ -n "${ARCHIVEBOX_DATA_DIR:-}" ] || [ -L "$data_dir" ] || [ -e "$data_dir" ]; }; then
     case "$data_dir" in
         /*) ;;
@@ -23,8 +20,6 @@ if [ -n "$data_dir" ] && { [ -n "${ARCHIVEBOX_DATA_DIR:-}" ] || [ -L "$data_dir"
         exit 1
     fi
     cd "$data_dir"
-    # Explicit --local also makes older CLI builds without the key check
-    # reject startup. Developers can select a checkout with ARCHIVEBOX_BINARY.
     if [ -n "${ARCHIVEBOX_BINARY:-}" ]; then exec "$ARCHIVEBOX_BINARY" mcp --local; fi
 else
     data_dir=
@@ -62,5 +57,4 @@ export UV="$uv" UV_NO_CONFIG=1 UV_MANAGED_PYTHON=1 UV_PYTHON=3.13
 if [ -n "$data_dir" ]; then
     exec "$uv" tool run --prerelease explicit --from 'archivebox @ https://github.com/ArchiveBox/ArchiveBox/archive/refs/heads/dev.tar.gz' archivebox mcp --local
 fi
-unset ARCHIVEBOX_API_KEY
 exec "$uv" run --no-project --with click==8.5.1 --with requests==2.34.2 python -B "$root/server.py"
