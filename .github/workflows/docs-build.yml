@@ -3,9 +3,9 @@ name: Documentation build
 on:
   push:
     branches: [dev, main]
-    paths: ['docs/**', 'README.md', 'archivebox/**', 'bin/screenshot_gallery_helpers.py', '.github/workflows/docs-build.yml', '.github/sync-docs.py', '.github/test_sync_docs.py', '.github/workflows/docs-sync.yml']
+    paths: ['docs/**', 'README.md', 'pyproject.toml', 'archivebox/**', 'bin/screenshot_gallery_helpers.py', '.github/workflows/docs-build.yml', '.github/sync-docs.py', '.github/test_sync_docs.py', '.github/workflows/docs-sync.yml']
   pull_request:
-    paths: ['docs/**', 'README.md', 'archivebox/**', 'bin/screenshot_gallery_helpers.py', '.github/workflows/docs-build.yml', '.github/sync-docs.py', '.github/test_sync_docs.py', '.github/workflows/docs-sync.yml']
+    paths: ['docs/**', 'README.md', 'pyproject.toml', 'archivebox/**', 'bin/screenshot_gallery_helpers.py', '.github/workflows/docs-build.yml', '.github/sync-docs.py', '.github/test_sync_docs.py', '.github/workflows/docs-sync.yml']
   schedule:
     - cron: '37 5 * * *'
   workflow_dispatch:
@@ -34,7 +34,7 @@ jobs:
       - name: Check two-way documentation sync against isolated Git repositories
         run: uv run --no-project --with pytest pytest -q .github/test_sync_docs.py
       - name: Build documentation
-        run: uv run --no-project --python 3.12 --with-requirements docs/requirements.txt sphinx-build -W --keep-going -b dirhtml docs "$RUNNER_TEMP/docs-html"
+        run: uv run --no-project --python 3.12 --with-requirements docs/requirements.txt sphinx-build -j auto -W --keep-going -b dirhtml docs "$RUNNER_TEMP/docs-html"
       - name: Check rendered links and fragments
         run: uv run --no-project --python 3.12 python docs/check_links.py "$RUNNER_TEMP/docs-html"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

@@ -4,14 +4,14 @@ on:
   push:
     branches: [dev]
   pull_request:
+  workflow_call:
   workflow_dispatch:
     inputs:
       capture_run:
         description: Recover validated screenshot bundles from a completed dev run
         type: string
         required: false
-  # Pick up independent README and gallery updates without coupling
-  # their release workflows or giving other repositories deployment access.
+  # Periodically restore captures even when a completion notification was missed.
   schedule:
     - cron: '17 */6 * * *'
   workflow_run:
@@ -263,8 +263,17 @@ jobs:
         run: uv run --no-project python .github/pages/site.py render _site --source publicsite
       # END REPOSITORY-SPECIFIC BUILD
 
+      # Resolve main once and record the exact builder revision in build.json.
+      # The build job only has read access. Deployment stays in its own job.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: ArchiveBox/monorepo
+          ref: main
+          path: _sources/monorepo
+          sparse-checkout: .github/pages
+          persist-credentials: false
       - name: Build archivebox.io
-        uses: ArchiveBox/monorepo/.github/pages@299e1d4351c3b74adfa7af2fa6d9daa063c9fd7e
+        uses: ./_sources/monorepo/.github/pages
         with:
           path: ${{ env.SITE_OUTPUT }}
           output: _combined

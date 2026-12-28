@@ -1,0 +1,44 @@
+name: Check website sources
+
+on:
+  schedule:
+    - cron: '3-58/5 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      changed: ${{ steps.sources.outputs.changed }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: ArchiveBox/monorepo
+          ref: main
+          sparse-checkout: .github/pages
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.14.0"
+          enable-cache: false
+      - id: sources
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          uv run --no-project python .github/pages/revisions.py | tee "$RUNNER_TEMP/changes"
+          grep '^changed=' "$RUNNER_TEMP/changes" >> "$GITHUB_OUTPUT"
+
+  # Unchanged checks must not displace a pending push or gallery publication.
+  publish:
+    needs: check
+    if: needs.check.outputs.changed == 'true'
+    permissions:
+      contents: read
+      actions: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/deploy-publicsite.yml
