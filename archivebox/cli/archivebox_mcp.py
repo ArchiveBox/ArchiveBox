@@ -15,7 +15,7 @@ from archivebox.misc.util import docstring, enforce_types
 
 
 @enforce_types
-def mcp():
+def mcp(remote: bool = False):
     """
     Start the MCP server in stdio mode for AI agent control.
 
@@ -35,14 +35,15 @@ def mcp():
     from archivebox.mcp.server import run_mcp_server
 
     # Run the stdio server (blocks until stdin closes)
-    run_mcp_server()
+    run_mcp_server(remote=remote)
 
 
 @click.command()
+@click.option("--remote", is_flag=True, help="Connect to saved ArchiveBox servers without loading a local collection.")
 @docstring(mcp.__doc__)
 def main(**kwargs):
     """Start the MCP server in stdio mode"""
-    mcp()
+    mcp(**kwargs)
 
 
 if __name__ == "__main__":

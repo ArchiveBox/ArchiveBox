@@ -1,0 +1,12 @@
+{
+  "name": "archivebox",
+  "interface": { "displayName": "ArchiveBox" },
+  "plugins": [
+    {
+      "name": "archivebox",
+      "source": { "source": "local", "path": "./archivebox/mcp/plugin" },
+      "policy": { "installation": "AVAILABLE", "authentication": "ON_INSTALL" },
+      "category": "Productivity"
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "name": "archivebox",
+  "version": "1.0.0",
+  "description": "Search saved pages, archive URLs, and manage your ArchiveBox servers.",
+  "author": { "name": "ArchiveBox", "url": "https://archivebox.io" },
+  "homepage": "https://archivebox.io",
+  "repository": "https://github.com/ArchiveBox/ArchiveBox",
+  "license": "MIT",
+  "mcpServers": {
+    "archivebox": {
+      "command": "/bin/sh",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/archivebox.sh"]
+    }
+  }
+}

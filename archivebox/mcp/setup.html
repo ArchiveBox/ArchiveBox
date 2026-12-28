@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Servers · ArchiveBox</title>
+<link rel="icon" href="icon.png">
+<style>
+* { box-sizing:border-box }
+:root { font: 16px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; color:#271e24; background:#f7f5f6; --berry:#9b2854; --line:#ddd6da }
+body { margin:0 auto; padding:clamp(20px,6vh,68px) 16px; max-width:560px }
+header,.row,button,.choice { display:flex;align-items:center;gap:10px }
+header { font-size:21px;font-weight:700;letter-spacing:-.6px;margin-bottom:24px }
+img { border-radius:9px }
+section { background:white;padding:clamp(18px,4vw,28px);border:1px solid var(--line);border-radius:18px;box-shadow:0 4px 14px #37132306;margin-bottom:16px }
+h1,h2 { margin:0 0 18px; font-size:23px;letter-spacing:-.55px }
+h2 { font-size:18px;margin-bottom:10px }
+textarea { resize:vertical; min-height:68px }
+label { display:block;font-weight:550;font-size:14px;margin-bottom:14px }
+input,textarea,button { width:100%;font:inherit;font-size:16px;padding:11px 13px;border-radius:9px;border:1px solid var(--line);background:white;color:inherit }
+input,textarea { margin-top:5px;font-weight:400 }
+input:focus,textarea:focus,button:focus-visible { outline:3px solid #9b28542b; border-color:var(--berry) }
+button { justify-content:center;cursor:pointer;font-size:15px;font-weight:600;color:var(--berry) }
+button:hover { background:#faf1f5 }
+button[type=submit] { background:var(--berry);color:white;border-color:var(--berry);margin-top:18px }
+button[type=submit]:hover { background:#802248 }
+button:disabled { opacity:.6;cursor:wait }
+.choice { margin:18px 0;color:#746771;font-size:13px }
+.choice:before,.choice:after { content:"";height:1px;flex:1;background:var(--line) }
+small { display:block;color:#71616b;overflow-wrap:anywhere;font-size:14px;font-weight:400 }
+.row { justify-content:space-between;padding:10px 0;overflow-wrap:anywhere }
+.actions { display:flex;gap:6px }
+@media (max-width:490px) { #list .row { align-items:flex-start;flex-direction:column } }
+.row+.row { border-top:1px solid var(--line) }
+.row button { flex:none;white-space:nowrap;font-size:14px;width:auto;padding:7px 10px }
+.qr { padding:0 }
+.qr button { flex:1;min-height:45px }
+a { color:var(--berry) }
+@media (max-width:380px) { .qr { flex-direction:column } .qr button { width:100% } }
+#message { margin:0 0 14px;color:var(--berry);font-size:15px }
+#message:empty,[hidden] { display:none }
+video { width:100%;border-radius:10px;margin:12px 0 0 }
+.tabs { display:flex;padding:4px;background:#f3eff1;border-radius:10px;margin:18px 0 }
+.tabs button { background:transparent;border:none;color:#695860;padding:8px }
+.tabs button[aria-pressed=true] { background:white;color:var(--berry);box-shadow:0 1px 4px #30172316 }
+</style>
+<header><img src="icon.png" width="36" height="36" alt="">ArchiveBox</header>
+<main>
+<section id="saved" hidden><h2>Connected servers</h2><div id="list"></div></section>
+<section>
+<h1>Add server</h1>
+<p role="status" id="message"></p>
+<form id="form">
+<div id="address">
+<div class="row qr">
+<button type="button" id="scan"><svg width="19" height="19" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M2 2h6v6H2zM12 2h6v6h-6zM2 12h6v6H2zM12 11v4h3v3m3-7v3m-7 4h2m4 0h2"/></svg>Scan QR code</button>
+<button type="button" id="upload">Open QR image</button>
+</div>
+<input type="file" id="file" accept="image/*" hidden>
+<video id="video" playsinline muted hidden></video>
+<div class="choice">or</div>
+<label>Server URLs<textarea name="url" rows="2" placeholder="One address per line" required spellcheck="false"></textarea></label>
+
+<button type="submit" id="next">Continue</button>
+</div>
+<div id="account" hidden>
+<div class="row"><strong id="origin"></strong><button id="back" type="button">Change</button></div>
+<label>Server name<input name="name" maxlength="64" autocomplete="off"></label>
+<div class="tabs"><button type="button" id="login">Sign in</button><button type="button" id="key">API key</button></div>
+<div id="credentials">
+<label>Username<input name="username" autocomplete="username"></label>
+<label>Password<input name="password" type="password" autocomplete="current-password"></label>
+</div>
+<label id="token" hidden>API key <a id="getkey" target="_blank" rel="noreferrer">Get key</a><input name="token" type="password" autocomplete="off"></label>
+<button type="submit" id="save">Sign in &amp; save</button>
+</div>
+</form>
+</section>
+</main>
+<script src="jsQR.min.js"></script>
+<script src="setup.js"></script>
+</html>

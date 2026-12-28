@@ -1,0 +1,39 @@
+{
+  "manifest_version": "0.3",
+  "name": "archivebox",
+  "display_name": "ArchiveBox",
+  "version": "1.0.0",
+  "description": "Search saved pages, archive URLs, and manage your ArchiveBox servers.",
+  "author": { "name": "ArchiveBox", "url": "https://archivebox.io" },
+  "homepage": "https://archivebox.io",
+  "license": "MIT",
+  "icon": "assets/icon.png",
+  "compatibility": { "platforms": ["darwin", "linux"] },
+  "server": {
+    "type": "binary",
+    "entry_point": "archivebox.sh",
+    "mcp_config": {
+      "command": "/bin/sh",
+      "args": ["${__dirname}/archivebox.sh"],
+      "env": {
+        "ARCHIVEBOX_DATA_DIR": "${user_config.data_dir}",
+        "ARCHIVEBOX_BINARY": "${user_config.binary}"
+      }
+    }
+  },
+  "user_config": {
+    "data_dir": {
+      "type": "directory",
+      "title": "Local data directory (optional)",
+      "description": "Choose the collection containing ArchiveBox.conf.",
+      "required": false,
+      "default": ""
+    },
+    "binary": {
+      "type": "string",
+      "title": "ArchiveBox executable",
+      "description": "Enter the command name or absolute path to archivebox.",
+      "default": "archivebox"
+    }
+  }
+}

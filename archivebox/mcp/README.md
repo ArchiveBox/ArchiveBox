@@ -4,7 +4,7 @@ ArchiveBox workflow tools over MCP using JSON-RPC 2.0 on stdin/stdout.
 
 ## Overview
 
-Tool arguments come from the selected Click commands. Model tools expose their subcommands through an `action` argument.
+Remote requests use each server’s OpenAPI schema. Local tool arguments come from the selected Click commands. Model tools expose their subcommands through an `action` argument.
 
 ## Features
 
@@ -12,6 +12,25 @@ Tool arguments come from the selected Click commands. Model tools expose their s
 - Returns structured records, stdout, stderr, and exit status.
 
 ## Usage
+
+Install the current ArchiveBox CLI on the computer running ChatGPT or Claude.
+Both desktop plugins launch the same `archivebox mcp --remote` process over stdio.
+They use the ArchiveBox REST API on each server.
+
+- In ChatGPT desktop, add the ArchiveBox repository with `codex plugin marketplace add ArchiveBox/ArchiveBox --ref dev`, then install `archivebox@archivebox` from Plugins.
+- In Claude Code, run `/plugin marketplace add ArchiveBox/ArchiveBox#dev`, then `/plugin install archivebox@archivebox`.
+- For Claude Desktop, run `npx @anthropic-ai/mcpb pack archivebox/mcp/plugin ArchiveBox.mcpb` from the repository root and open the bundle.
+
+In a new chat, ask to connect an ArchiveBox server. Open the link returned by
+`servers`, scan the server app’s QR code or enter its addresses one per line,
+and sign in over HTTPS or loopback. You can also paste an API key into setup.
+Use HTTPS for network connections. Saved keys are in owner-only files under
+`~/.config/archivebox/mcp/servers/`. Use `servers(configure=true)` to edit or
+remove saved servers. Each setup link lasts up to 15 minutes.
+
+To enable the local CLI tools including Python shell access, select the data
+directory in Claude Desktop or link the initialized collection to
+`~/.config/archivebox/mcp/data`. Restart the client after changing the link.
 
 ### Start the MCP Server
 
@@ -74,7 +93,14 @@ assert response["result"]["serverInfo"]["name"] == "archivebox-mcp"
 
 ## Available Tools
 
-The public tools are `add`, `search`, `crawl`, `snapshot`, `archiveresult`,
+Use `help()` for an overview, `help(command="snapshot list")` for one action,
+or `help(server=NAME, command="/api/v1/")` to browse live REST paths. Follow
+a path or schema reference with the same help call. Pass the exact path template
+and a list of names from `servers` to `api`. Each named server gets one request
+with the supplied method, path parameters, query and body. Check each result
+before retrying a partial write.
+
+The local collection tools are `add`, `search`, `crawl`, `snapshot`, `archiveresult`,
 `folder`, `importer`, and `shell`. Model tools group their native CLI subcommands
 under an `action` argument. `folder` includes CRUD, rule discovery, and membership
 moves. `importer` includes CRUD, catalog discovery, source actions, and run history.
