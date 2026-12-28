@@ -1,46 +1,28 @@
 # Tailscale
 
-A collection hosted on one device can be used from all your other devices. You can submit a URL from a browser extension, let the machine running ArchiveBox download it, and read the saved page later on your phone. The files stay on the machine hosting the collection.
+Use the same ArchiveBox library at home and on the go. With [Tailscale](https://tailscale.com/download), your devices can reach your server over a private network called a **tailnet**, even on cellular data.
 
 ## Access a private ArchiveBox server
 
-A local network address like `192.168.1.42` usually only works on the network where you got it. [Tailscale](https://tailscale.com/docs/how-to/quickstart) gives the same machine a private address that works across networks, including over cellular data. Connections are encrypted and you can leave your router’s public ports closed.
-
-Install Tailscale on the device running ArchiveBox and the devices you want to connect from. Sign in with the same account on your own devices to join the same private network (your **tailnet**).
+Install Tailscale on the server and each device you want to use. Sign in to the same tailnet on all of them.
 
 [![Download Tailscale](images/downloads/tailscale.svg)](https://tailscale.com/download) [![Tailscale for macOS](images/downloads/mac.svg)](https://tailscale.com/download/mac) [![Tailscale for Windows](images/downloads/windows.svg)](https://tailscale.com/download/windows) [![Tailscale for Linux](images/downloads/linux.svg)](https://tailscale.com/download/linux) [![Tailscale for iPhone and iPad](images/downloads/ios.svg)](https://tailscale.com/download/ios) [![Tailscale for Android](images/downloads/android.svg)](https://tailscale.com/download/android)
 
-| [Devices on macOS](https://tailscale.com/blog/windowed-macos-ui-beta) | [Tailscale on Windows](https://tailscale.com/docs/install/windows) |
-| --- | --- |
-| ![Tailscale device list and addresses](https://cdn.sanity.io/images/w77i7m8x/production/3fb7d7dbe647e4f1d45e8e00c476af850424d91c-2600x1800.png) | ![Tailscale connected in the Windows system tray](https://tailscale.com/_next/static/media/win-menu.f41333d0.png) |
-
 ### Connecting from another device
 
-Enable **Tailnet** access on the device hosting the collection. You can keep **LAN** access enabled at the same time. If the host is a phone or tablet, keep ArchiveBox open while connecting from another device.
+1. On the device running ArchiveBox, open **Settings** and enable **Tailnet**. Keep **LAN** checked for direct access on your local network. If the server runs on a phone or tablet, keep ArchiveBox open.
+2. Show the server’s **QR code**. It contains all enabled addresses and no API key.
+3. On the other device, select **Scan QR code**. Sign in or enter the server’s API key.
 
-Use the host’s Tailscale address as the **ArchiveBox Server URL**. For example, the Android device below can reach the Docker server at `http://100.64.0.1:5797`. The address stays the same when either device changes networks.
-
-| Tailscale on Android | ArchiveBox QR code |
+| iPhone | Android |
 | --- | --- |
-| ![Tailscale IPs for the Android device and the ArchiveBox Docker container](screenshots/tailscale/ts-connected.png) | ![ArchiveBox QR code showing the LAN address](screenshots/tailscale/android-qr.png) |
+| ![ArchiveBox Settings with Tailnet and LAN selected and Show QR code below](screenshots/tailscale/iphone-servers.png) | ![ArchiveBox Settings showing the QR code for all enabled addresses](screenshots/tailscale/android-qr.png) |
 
-If the server doesn’t appear automatically, try its Tailscale IP or [MagicDNS name](https://tailscale.com/docs/features/magicdns) from [Machines](https://login.tailscale.com/admin/machines). Keep the port number, e.g. `http://archivebox:5797`.
+The server appears once, labeled with its shortest address. When you change networks, the app tries the other saved addresses and uses your key once it confirms the same collection. Each server has its own sign-in.
 
-Open the URL in a browser on the second device. If you see the ArchiveBox index or login page, you can use the same URL in any of the apps below.
+[Mac, iPhone and iPad](https://archivebox.io/apps/iOS/#get-started) · [Windows](https://archivebox.io/apps/Windows/#get-started) · [Android](https://archivebox.io/apps/Android/#get-started) · [ArchiveBox Desktop](https://archivebox.io/apps/Electron/#get-started)
 
-| [![](images/downloads/archivebox.svg) ArchiveBox for Mac](https://archivebox.io/apps/iOS/#get-started) | [![](images/downloads/archivebox.svg) ArchiveBox for Windows](https://archivebox.io/apps/Windows/#get-started) |
-| --- | --- |
-| ![ArchiveBox server discovery on macOS](https://archivebox.io/apps/iOS/screenshots/images/macos/discovery.png) | ![ArchiveBox for Windows with the Remote server option](https://archivebox.io/apps/Windows/screenshots/Welcome.png) |
-
-| [![](images/downloads/archivebox.svg) ArchiveBox for iPhone and iPad](https://archivebox.io/apps/iOS/#get-started) | [![](images/downloads/archivebox.svg) ArchiveBox for Android](https://archivebox.io/apps/Android/#get-started) |
-| --- | --- |
-| ![Localhost and a second ArchiveBox server on iPhone](screenshots/tailscale/iphone-servers.png) | ![ArchiveBox server discovery on Android](https://archivebox.io/apps/Android/screenshots/discovery.png) |
-
-ArchiveBox Desktop and the browser extension use the computer’s Tailscale connection.
-
-| [![](images/downloads/archivebox.svg) ArchiveBox Desktop](https://archivebox.io/apps/Electron/#get-started) | [![](images/downloads/archivebox.svg) ArchiveBox browser extension](https://archivebox.io/apps/Extension/#get-the-extension) |
-| --- | --- |
-| ![Saved servers in ArchiveBox Desktop](screenshots/tailscale/electron-servers.png) | ![Browser extension connected to ArchiveBox at 100.64.0.1 with the server and API key verified](screenshots/tailscale/extension.png) |
+For a browser or the [browser extension](https://archivebox.io/apps/Extension/#get-the-extension), open **Show addresses** and copy the Tailscale URL. For a standalone server, use its [MagicDNS name](https://tailscale.com/docs/features/magicdns) and port, such as `http://archivebox:5797`.
 
 ### 🔗 Share a machine with another Tailscale user
 
