@@ -950,10 +950,16 @@
           for (const key of keys) if (key.startsWith("previewer_")) viewParams.delete(key);
         }
         function selectRenderer(file, mode) {
-          viewParams.delete("card");
-          viewParams.delete("previewer");
-          if (mode === "card" && file.card) viewParams.set("card", file.card);
-          else if (mode) viewParams.set("previewer", mode);
+          // Keep an existing selection in place. Moving it past _abx_rev
+          // makes saveLayout report a navigation even when nothing changed.
+          if (mode === "card" && file.card) {
+            viewParams.delete("previewer");
+            viewParams.set("card", file.card);
+          } else {
+            viewParams.delete("card");
+            if (mode) viewParams.set("previewer", mode);
+            else viewParams.delete("previewer");
+          }
           selectView(mode);
         }
         modeButtons.onclick = event => {

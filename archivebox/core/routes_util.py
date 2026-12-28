@@ -599,6 +599,7 @@ def build_snapshot_files_url(
     browse_sort: str = "",
     browse_type: str = "",
     browse_focus: str = "",
+    card: str = "",
     previewer: str = "",
     previewer_params: dict[str, str] | None = None,
     detail_url: str = "",
@@ -622,6 +623,8 @@ def build_snapshot_files_url(
     if previewer:
         params.append(("previewer", previewer))
         params.extend((f"previewer_{key}", value) for key, value in (previewer_params or {}).items())
+    elif card:
+        params.append(("card", card))
     if detail_url:
         parts = urlsplit(detail_url)
         folder = quote(path.strip("/"), safe=_URL_PATH_SAFE)

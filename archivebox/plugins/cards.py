@@ -52,8 +52,8 @@ def file_references(snapshot, outputs, context, *, largest_only=False):
         }
 
 
-def file_preview_url(folder, filename):
-    """Give the browser a complete embed URL, independent of its layout."""
+def has_file_card(folder, filename) -> bool:
+    """Return whether the file browser offers a full card for this file."""
     from archivebox.plugins.discovery import get_plugin_catalog, get_plugin_template, get_snapshot_role_names
 
     # The plugin preview endpoint already limits full templates to the main
@@ -68,7 +68,14 @@ def file_preview_url(folder, filename):
             and "text/html" in plugin.manifest.get("output_mimetypes", ())
             and filename.lower().endswith((".md", ".markdown", ".txt"))
         ):
-            return f"{quote(filename)}?preview=1&raw=1"
+            return False
+        return True
+    return False
+
+
+def file_preview_url(folder, filename):
+    """Give the browser a complete embed URL, independent of its layout."""
+    if has_file_card(folder, filename):
         return f"{quote(filename)}?preview=1&titlebar=0&card={quote(folder, safe='')}"
     return f"{quote(filename)}?preview=1&raw=1"
 

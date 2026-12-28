@@ -1493,6 +1493,7 @@ def snapshot_preview_url(context, snapshot, path: str = "", result=None, name=No
         return _snapshot_url_for_context(context, snapshot, preview)
     plugin = getattr(result, "plugin", "") if result else ""
     # Focus the file browser on the selected output when a thumbnail opens it.
+    from archivebox.plugins.cards import has_file_card
     from archivebox.plugins.discovery import get_snapshot_role_names
 
     folder, _, filename = path.rpartition("/")
@@ -1516,6 +1517,9 @@ def snapshot_preview_url(context, snapshot, path: str = "", result=None, name=No
                 browse_mode="preview",
                 browse_focus=filename,
                 previewer=view,
+                # Match the file browser's initial selection so opening a card
+                # preserves the plugin anchor in the snapshot URL.
+                card=folder if not view and has_file_card(folder, filename) else "",
             )
             return _version_card_url(context, result or snapshot, url)
     url = _build_snapshot_preview_url(
