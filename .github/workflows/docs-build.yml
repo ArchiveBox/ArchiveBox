@@ -3,10 +3,9 @@ name: Documentation build
 on:
   push:
     branches: [dev, main]
-    paths: ['docs/**', 'README.md', 'archivebox/**', 'bin/screenshot_gallery_helpers.py', '.github/workflows/docs-build.yml', '.github/sync-docs.sh']
+    paths: ['docs/**', 'README.md', 'archivebox/**', 'bin/screenshot_gallery_helpers.py', '.github/workflows/docs-build.yml', '.github/sync-docs.py', '.github/test_sync_docs.py', '.github/workflows/docs-sync.yml']
   pull_request:
-    paths: ['docs/**', 'README.md', 'archivebox/**', 'bin/screenshot_gallery_helpers.py', '.github/workflows/docs-build.yml', '.github/sync-docs.sh']
-  # Also detect edits made directly in the wiki between dev pushes.
+    paths: ['docs/**', 'README.md', 'archivebox/**', 'bin/screenshot_gallery_helpers.py', '.github/workflows/docs-build.yml', '.github/sync-docs.py', '.github/test_sync_docs.py', '.github/workflows/docs-sync.yml']
   schedule:
     - cron: '37 5 * * *'
   workflow_dispatch:
@@ -30,6 +29,8 @@ jobs:
         with:
           version: "0.14.0"
           enable-cache: false
+      - name: Check two-way documentation sync against isolated Git repositories
+        run: uv run --no-project --with pytest pytest -q .github/test_sync_docs.py
       - name: Build documentation
         run: uv run --no-project --python 3.12 --with-requirements docs/requirements.txt sphinx-build -W --keep-going -b dirhtml docs "$RUNNER_TEMP/docs-html"
       - name: Check rendered links and fragments
@@ -40,8 +41,3 @@ jobs:
           name: documentation-dirhtml
           path: ${{ runner.temp }}/docs-html
           retention-days: 7
-      - name: Publish the checked docs tree to ArchiveBox/docs and the GitHub wiki
-        if: github.repository == 'ArchiveBox/ArchiveBox' && github.ref == 'refs/heads/dev' && github.event_name != 'pull_request'
-        env:
-          GH_TOKEN: ${{ secrets.RELEASE_GH_TOKEN }}
-        run: bash .github/sync-docs.sh

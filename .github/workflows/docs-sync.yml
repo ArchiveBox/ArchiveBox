@@ -1,0 +1,39 @@
+name: Sync documentation
+
+on:
+  gollum:
+  push:
+    branches: [dev]
+    paths: ['docs/**', '.github/sync-docs.py', '.github/workflows/docs-sync.yml']
+  # Git pushes to the wiki or ArchiveBox/docs can arrive without a gollum event.
+  schedule:
+    - cron: '8,23,38,53 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Read current heads on every run, including after a partially completed push.
+concurrency:
+  group: docs-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.repository == 'ArchiveBox/ArchiveBox' && github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: dev
+          persist-credentials: false
+          sparse-checkout: .github
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+        with:
+          version: "0.14.0"
+          enable-cache: false
+      - name: Reconcile pages and images
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_GH_TOKEN }}
+        run: uv run --no-project python .github/sync-docs.py
