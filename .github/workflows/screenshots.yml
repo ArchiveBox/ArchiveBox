@@ -39,6 +39,11 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && format('manual-{0}-{1}', inputs.plugin_revision != '' && 'plugin-capture' || 'default', github.run_id) || github.event_name == 'schedule' && 'scheduled' || 'default' }}
   cancel-in-progress: ${{ github.event_name != 'push' }}
 
+env:
+  # Use a separate key pair to identify AWS activity from this repository.
+  AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID_ARCHIVEBOX }}
+  AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY_ARCHIVEBOX }}
+
 jobs:
   changes:
     runs-on: ubuntu-26.04

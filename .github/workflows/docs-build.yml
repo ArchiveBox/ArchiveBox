@@ -19,6 +19,11 @@ concurrency:
   # pending build with the latest push while the active one finishes.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+env:
+  # Use a separate key pair to identify AWS activity from this repository.
+  AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID_ARCHIVEBOX }}
+  AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY_ARCHIVEBOX }}
+
 jobs:
   html:
     runs-on: ubuntu-26.04

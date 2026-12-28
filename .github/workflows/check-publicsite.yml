@@ -8,6 +8,11 @@ on:
 permissions:
   contents: read
 
+env:
+  # Use a separate key pair to identify AWS activity from this repository.
+  AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID_ARCHIVEBOX }}
+  AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY_ARCHIVEBOX }}
+
 jobs:
   check:
     runs-on: ubuntu-latest
@@ -42,3 +47,6 @@ jobs:
       pages: write
       id-token: write
     uses: ./.github/workflows/deploy-publicsite.yml
+    secrets:
+      AWS_ACCESS_KEY_ID_ARCHIVEBOX: ${{ secrets.AWS_ACCESS_KEY_ID_ARCHIVEBOX }}
+      AWS_SECRET_ACCESS_KEY_ARCHIVEBOX: ${{ secrets.AWS_SECRET_ACCESS_KEY_ARCHIVEBOX }}
