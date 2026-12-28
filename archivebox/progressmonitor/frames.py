@@ -28,7 +28,17 @@ async def serve_frames(crawl_id, previews, tmp_dir):
 
     import psycopg
     from psycopg import sql
-    from archivebox.plugins.discovery import get_screenshot_filenames
+    from archivebox.plugins.discovery import get_plugin_name, get_snapshot_role_names
+    from archivebox.storage.workers import list_preview_files
+
+    # The transport takes a filename only. Resolve it locally from the
+    # registered providers and never open an arbitrary path from the request.
+    icons = get_snapshot_role_names("list_icon")
+    paths = {}
+    for plugin, filenames in list_preview_files().items():
+        if plugin == get_plugin_name(plugin):
+            for filename in filenames:
+                paths.setdefault(filename, (plugin, f"{plugin}/{filename}"))
 
     params = connection.settings_dict
     cipher = _cipher()
@@ -69,22 +79,22 @@ async def serve_frames(crawl_id, previews, tmp_dir):
                         # this image. Never accept a file name from the viewer.
                         if preview.image.startswith("data:image/jpeg;base64,"):
                             data = base64.b64decode(preview.image.partition(",")[2])
-                    elif preview and source == "favicon.ico":
+                    elif preview and source in paths and paths[source][0] in icons:
                         # Use the same contained-file checks as snapshot cards.
                         # The admin has already checked the output manifest.
                         from abx_plugins.plugins.base.filesystem import resolve_contained_file
 
                         def read_icon():
-                            with resolve_contained_file(preview.root, "favicon/favicon.ico") as (path, _), path.open("rb") as icon:
+                            with resolve_contained_file(preview.root, paths[source][1]) as (path, _), path.open("rb") as icon:
                                 return icon.read(512 * 1024 + 1)
 
                         data = await asyncio.to_thread(read_icon)
-                    elif preview and source in get_screenshot_filenames("screenshot"):
+                    elif preview and source in paths:
                         # The worker may be the only node with the saved image
                         # until upload finishes. Resize off the capture loop.
                         from archivebox.misc.serve_static import screenshot_thumbnail
 
-                        thumbnail = await asyncio.to_thread(screenshot_thumbnail, None, f"screenshot/{source}", preview.root)
+                        thumbnail = await asyncio.to_thread(screenshot_thumbnail, None, paths[source][1], preview.root)
                         if thumbnail is not None:
                             data = thumbnail.content
                     elif preview:

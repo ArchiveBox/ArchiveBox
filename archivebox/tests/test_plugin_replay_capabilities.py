@@ -13,7 +13,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 
 def test_canonical_html_roles_cover_saved_page_and_article_producers():
-    assert get_snapshot_role_names("canonical_html") == (
+    assert get_snapshot_role_names("html") == (
         "singlefile",
         "chrome_extension_singlefile",
         "dom",
@@ -47,6 +47,34 @@ def test_canonical_html_uses_the_declared_file_order(client, saved_site):
     assert captured_pages([snapshot])[0][3] == "dom/output.html"
     assert client.get("/", HTTP_HOST=DOMAIN_HOST).status_code == 200
     assert output.read_bytes() == body
+
+
+def test_saved_graph_orders_only_recorded_html(saved_site):
+    from archivebox.plugins.discovery import get_snapshot_canonical_html
+
+    snapshot, original, _ = saved_site[0]
+    result = snapshot.archiveresult_set.get()
+    other = original.with_name("selected.html")
+    other.write_bytes(saved_site[1][1].read_bytes())
+    alternative = original.with_name("alternative.html")
+    alternative.write_bytes(saved_site[1][1].read_bytes())
+    result.output_files = {p.name: {"size": p.stat().st_size, "mimetype": "text/html"} for p in (original, other, alternative)}
+    # The hook can nominate a different document than output_str. Unrecorded
+    # files, external URLs and malformed nodes must not displace it.
+    node = {"@type": "MediaObject", "name": "html", "encodingFormat": "text/html", "position": 0}
+    result.output_json = {
+        "@context": "https://schema.org",
+        "@graph": [
+            None,
+            {**node, "contentUrl": "../private.html"},
+            {**node, "contentUrl": "missing.html"},
+            {**node, "contentUrl": snapshot.url},
+            {**node, "contentUrl": alternative.name, "position": 2},
+            {**node, "contentUrl": other.name, "position": 1},
+        ],
+    }
+    result.save(update_fields=["output_files", "output_json"])
+    assert list(get_snapshot_canonical_html(snapshot, snapshot.archiveresult_set.all())) == ["dom/selected.html", "dom/alternative.html"]
 
 
 def test_article_html_opens_in_the_file_browser():

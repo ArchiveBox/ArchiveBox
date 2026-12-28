@@ -51,22 +51,9 @@ def _validate_presentation_metadata(name: str, manifest: dict[str, Any]) -> None
         if key in string_fields:
             if not isinstance(value, str):
                 raise ValueError(f"{name}: {key} must be a string")
-        elif (
-            key in {"icon_hidden", "card_hidden", "card_interactive", "snapshot_files", "snapshot_primary_preview"}
-            and type(value) is not bool
-        ):
+        elif key in {"icon_hidden", "card_hidden", "card_interactive", "snapshot_files"} and type(value) is not bool:
             raise ValueError(f"{name}: {key} must be boolean")
-        elif (
-            key
-            in {
-                "snapshot_output_order",
-                "snapshot_stack_order",
-                "snapshot_thumbnail_order",
-                "snapshot_canonical_html_order",
-                "snapshot_initial_preview_order",
-            }
-            and type(value) is not int
-        ):
+        elif key in {"snapshot_output_order", "snapshot_stack_order"} and type(value) is not int:
             raise ValueError(f"{name}: {key} must be an integer")
 
     aliases = manifest.get("archive_result_aliases", [])
@@ -79,18 +66,6 @@ def _validate_presentation_metadata(name: str, manifest: dict[str, Any]) -> None
     if not isinstance(inputs, list) or not all(isinstance(pattern, str) and pattern for pattern in inputs):
         raise ValueError(f"{name}: inputs must contain file patterns")
 
-    thumbnails = manifest.get("snapshot_thumbnail_cards", [])
-    if not isinstance(thumbnails, list):
-        raise ValueError(f"{name}: snapshot_thumbnail_cards must be a list")
-    for card in thumbnails:
-        if (
-            not isinstance(card, dict)
-            or not isinstance(card.get("archive_result_name"), str)
-            or not card["archive_result_name"].strip()
-            or type(card.get("order")) is not int
-        ):
-            raise ValueError(f"{name}: snapshot_thumbnail_cards requires archive_result_name and integer order")
-
     def relative_path(key, path):
         if (
             not isinstance(path, str)
@@ -101,6 +76,28 @@ def _validate_presentation_metadata(name: str, manifest: dict[str, Any]) -> None
             or ":" in path
         ):
             raise ValueError(f"{name}: {key} has an invalid relative path: {path!r}")
+
+    outputs = manifest.get("canonical_outputs", [])
+    if not isinstance(outputs, list):
+        raise ValueError(f"{name}: canonical_outputs must be a list")
+    seen = set()
+    for node in outputs:
+        if (
+            not isinstance(node, dict)
+            or not isinstance(node.get("@type"), str)
+            or not re.fullmatch(r"[A-Za-z][A-Za-z0-9]*", node["@type"])
+            or not isinstance(node.get("name"), str)
+            or not re.fullmatch(r"[a-z][a-z0-9_]*", node["name"])
+            or type(node.get("position")) is not int
+            or node["position"] < 0
+        ):
+            raise ValueError(f"{name}: canonical_outputs requires @type, name and nonnegative integer position")
+        if "contentUrl" in node:
+            relative_path("canonical_outputs", node["contentUrl"])
+        identity = node["name"], node["position"]
+        if identity in seen:
+            raise ValueError(f"{name}: canonical_outputs repeats {identity}")
+        seen.add(identity)
 
     if "default_output_path" in manifest:
         path = manifest["default_output_path"]
@@ -146,18 +143,12 @@ def _validate_presentation_metadata(name: str, manifest: dict[str, Any]) -> None
 def get_plugin_catalog() -> PluginCatalog:
     catalog = PluginCatalog.discover(extra_plugin_dirs=[USER_PLUGINS_DIR], runtime="archivebox")
     aliases = {}
-    thumbnails = set()
     for plugin in catalog.values():
         _validate_presentation_metadata(plugin.name, plugin.manifest)
         for alias in plugin.manifest.get("archive_result_aliases", []):
             if alias in aliases or (alias in catalog and alias != plugin.name):
                 raise ValueError(f"{plugin.name}: archive_result_aliases conflicts with another plugin: {alias}")
             aliases[alias] = plugin.name
-        for card in plugin.manifest.get("snapshot_thumbnail_cards", []):
-            result_name = card["archive_result_name"]
-            if result_name in thumbnails:
-                raise ValueError(f"{plugin.name}: snapshot_thumbnail_cards duplicates {result_name}")
-            thumbnails.add(result_name)
     # Relative imports in Django apps must use the same roots as the catalog.
     import abx_plugins.plugins as packages
 
@@ -229,14 +220,12 @@ def get_plugin_default_output_path(plugin_name: str) -> str | None:
     return f"{archive_result_name}/{path}" if path else None
 
 
-def get_screenshot_filenames(plugin_name: str) -> tuple[str, ...]:
-    """Keep screenshot lookups within the provider's own output directory."""
-    if get_plugin_name(plugin_name) != "screenshot":
+def get_screenshot_filenames(plugin_name: str, output_name: str | None = None) -> tuple[str, ...]:
+    """Ask only a page image provider about legacy filenames and tiles."""
+    if plugin_name not in get_snapshot_role_names("primary_preview"):
         return ()
-    # The extension's initial viewport may be scrolled partway down the page.
-    if plugin_name != "screenshot":
-        return ("screenshot-1.png", "screenshot.png", "screenshot.jpg")
-    return ("screenshot.png", "screenshot.jpg", "screenshot-1.png")
+    choose = getattr(plugin_module(get_plugin_name(plugin_name), "cards"), "get_screenshot_filenames", None)
+    return choose(plugin_name, output_name) if choose else ()
 
 
 def plugin_output_is_text(plugin_name: str) -> bool:
@@ -260,55 +249,89 @@ def read_plugin_output_text(plugin_name: str, snapshot_dir: Path, output_str: st
     return ""
 
 
-@lru_cache(maxsize=1)
-def get_snapshot_thumbnail_card_order() -> dict[str, int]:
-    """Return plugin-owned ArchiveResult names eligible for snapshot thumbnails."""
-    return {
-        card["archive_result_name"]: card["order"]
-        for plugin in get_plugin_catalog().values()
-        for card in plugin.manifest.get("snapshot_thumbnail_cards", [])
-    }
-
-
 @lru_cache(maxsize=32)
 def get_snapshot_role_names(role: str) -> tuple[str, ...]:
-    """Return ArchiveResult names for a plugin-owned snapshot presentation role."""
-    manifest_key = f"snapshot_{role}"
+    """Index JSON-LD output declarations before projecting a page of saved results."""
     providers = []
     for plugin in get_plugin_catalog().values():
-        enabled = plugin.manifest.get(manifest_key)
-        # For ordered choices the presence of a rank is enough. Zero is
-        # the highest preference and must not be treated as a false flag.
-        if role in {"canonical_html", "initial_preview"}:
-            enabled = f"{manifest_key}_order" in plugin.manifest
-        if role == "files" and enabled is None:
-            # Saved HTML and full cards already have their own links.
-            enabled = not (
-                "snapshot_canonical_html_order" in plugin.manifest
-                or get_plugin_template(plugin.name, "full", fallback=False)
-                or plugin_has_custom_full_response(plugin.name)
-            )
-        order = plugin.manifest.get(f"{manifest_key}_order", 0)
-        if enabled:
-            providers.append((order, plugin.name))
+        outputs = plugin.manifest.get("canonical_outputs", ())
+        if role == "files":
+            # File browser navigation is a UI choice, independent of whether
+            # an extractor produced any saved files for a particular URL.
+            enabled = plugin.manifest.get("snapshot_files")
+            if enabled is None:
+                enabled = not (
+                    any(node["name"] == "html" for node in outputs)
+                    or get_plugin_template(plugin.name, "full", fallback=False)
+                    or plugin_has_custom_full_response(plugin.name)
+                )
+            if enabled:
+                providers.append((0, plugin.name))
+        elif role == "live_preview":
+            if plugin.manifest.get("snapshot_live_preview_route"):
+                providers.append((0, plugin.name))
+        else:
+            providers.extend((node["position"], plugin.name) for node in outputs if node["name"] == role)
+    # Keep each producer's older ArchiveResult names directly after its own.
     return tuple(dict.fromkeys(name for _, plugin in sorted(providers) for name in get_archive_result_names(plugin)))
 
 
 @lru_cache(maxsize=2)
 def get_snapshot_thumbnail_image_names(*, screenshots_only: bool = False) -> tuple[str, ...]:
-    """Prefer primary previews, followed by the declared thumbnail order."""
-    thumbnail_order = get_snapshot_thumbnail_card_order()
-    names = dict.fromkeys((*get_snapshot_role_names("primary_preview"), *sorted(thumbnail_order, key=thumbnail_order.__getitem__)))
-    if not screenshots_only:
-        return tuple(names)
-    # Other thumbnails may show a favicon or a document preview. The admin
-    # list takes the image providers, including their original result aliases.
-    catalog = get_plugin_catalog()
-    return tuple(
-        name
-        for name in names
-        if (plugin := catalog.get(get_plugin_name(name))) and plugin.manifest.get("snapshot_output_group") == "images"
-    )
+    """Admin grids need page images. Other surfaces also accept thumbnail cards."""
+    if screenshots_only:
+        return get_snapshot_role_names("primary_preview")
+    return tuple(dict.fromkeys((*get_snapshot_role_names("primary_preview"), *get_snapshot_role_names("thumbnail"))))
+
+
+@lru_cache(maxsize=256)
+def _canonical_outputs(plugin: str, role: str):
+    producer = get_plugin_catalog().get(get_plugin_name(plugin))
+    return tuple(node for node in producer.manifest.get("canonical_outputs", ()) if node["name"] == role) if producer else ()
+
+
+def get_snapshot_role_outputs(results, role: str):
+    """Yield (result, saved path) by position, then producer, alias and result ID."""
+    from archivebox.core.models import ArchiveResult
+
+    names = get_snapshot_role_names(role)
+    candidates = []
+    for result in results:
+        if result.plugin not in names:
+            continue
+        declared = _canonical_outputs(result.plugin, role)
+        # Deferred fields must stay deferred on list pages. Only the hook's
+        # own result can nominate files, never a graph extracted from the web.
+        metadata = result.output_json if not isinstance(result, ArchiveResult) else result.__dict__.get("output_json")
+        graph = metadata.get("@graph") if isinstance(metadata, dict) and metadata.get("@context") == "https://schema.org" else None
+        nodes = []
+        for node in graph if isinstance(graph, list) else ():
+            if not isinstance(node, dict) or node.get("name") != role:
+                continue
+            if not any(node.get("@type") == shape["@type"] for shape in declared):
+                continue
+            if type(node.get("position")) is int and node["position"] >= 0 and isinstance(node.get("contentUrl"), str):
+                nodes.append(node)
+        # Older records and extension uploads have only output_str and the
+        # manifest. Use the same producer priorities for those captures.
+        for node in nodes or declared:
+            key = (node["position"], names.index(result.plugin), str(result.id))
+            candidates.append((key, result, node.get("contentUrl")))
+
+    for _, result, url in sorted(candidates, key=lambda item: item[0]):
+        if url is None:
+            yield result, None
+            continue
+        if not url or ":" in url or "\\" in url or any(part in {"", ".", ".."} for part in url.split("/")):
+            continue
+        # A producer's pointer is only a preference within its recorded files.
+        # Resolving it must never fetch a URL or probe the archive filesystem.
+        try:
+            path = ArchiveResult._resolve_output_file_path(result.plugin, url, result.output_file_map())
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if path:
+            yield result, path
 
 
 def get_snapshot_role_result(results, role: str):
@@ -319,45 +342,47 @@ def get_snapshot_role_result(results, role: str):
 
 def get_snapshot_canonical_html(snapshot, results):
     """Yield saved paths for the original URL and HTML export, in plugin preference order."""
-    by_name = {}
-    for result in results:
-        if result.status == "succeeded":
-            by_name.setdefault(result.plugin, []).append(result)
-
     seen = set()
-    for name in get_snapshot_role_names("canonical_html"):
-        for result in by_name.get(name, ()):
-            # A plugin may capture an entire site or frames from unrelated
-            # URLs. Only its chosen documents can stand for the snapshot URL.
-            files = result.output_file_map()
-            select = getattr(plugin_module(get_plugin_name(name), "documents"), "get_snapshot_canonical_html", None)
-            output = (result.output_str or "").strip()
-            if select:
-                paths = select(snapshot_root=snapshot.output_dir.resolve(), url=snapshot.url, output_str=output, output_files=files)
-            else:
-                paths = (output, get_plugin_default_output_path(name))
-            for path in paths:
-                if not isinstance(path, str) or not path.lower().endswith((".html", ".htm", ".xhtml")):
-                    continue
-                if files:
-                    path = result.output_file_path(path, files)
-                elif "/" not in path:
-                    # Older captures only stored a filename in output_str.
-                    path = f"{name}/{path}"
-                if not path or path in seen or "\\" in path or ".." in path.split("/") or PurePosixPath(path).is_absolute():
-                    continue
-                if not files and not path.startswith(f"{name}/"):
-                    continue
-                seen.add(path)
-                yield path
+    successful = (r for r in results if r.status == "succeeded")
+    for result, selected in get_snapshot_role_outputs(successful, "html"):
+        name = result.plugin
+        # Explicit nodes are already in order. Inserting output_str between
+        # two of them could select an unrelated frame before the second file.
+        if selected:
+            if selected.lower().endswith((".html", ".htm", ".xhtml")) and selected not in seen:
+                seen.add(selected)
+                yield selected
+            continue
+        # Older captures may need the producer's index to identify the page.
+        files = result.output_file_map()
+        select = getattr(plugin_module(get_plugin_name(name), "documents"), "get_snapshot_canonical_html", None)
+        output = (result.output_str or "").strip()
+        if select:
+            paths = select(snapshot_root=snapshot.output_dir.resolve(), url=snapshot.url, output_str=output, output_files=files)
+        else:
+            paths = (output, get_plugin_default_output_path(name))
+        for path in paths:
+            if not isinstance(path, str) or not path.lower().endswith((".html", ".htm", ".xhtml")):
+                continue
+            if files:
+                path = result.output_file_path(path, files)
+            elif "/" not in path:
+                # Older captures only stored a filename in output_str.
+                path = f"{name}/{path}"
+            if not path or path in seen or "\\" in path or ".." in path.split("/") or PurePosixPath(path).is_absolute():
+                continue
+            if not files and not path.startswith(f"{name}/"):
+                continue
+            seen.add(path)
+            yield path
 
 
 def get_snapshot_role_paths(snapshot, results, role: str):
     """Yield distinct saved output paths in the declared role preference order."""
-    results = list(results)
+    successful = [result for result in results if result.status == "succeeded"]
     seen = set()
-    for name in get_snapshot_role_names(role):
-        path = snapshot.plugin_output_path(name, archive_results=results)
+    for result, selected in get_snapshot_role_outputs(successful, role):
+        path = selected or snapshot.plugin_output_path(result.plugin, archive_results=successful)
         if path and path not in seen:
             seen.add(path)
             yield path

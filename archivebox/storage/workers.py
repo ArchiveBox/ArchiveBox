@@ -52,14 +52,15 @@ def fingerprint(info):
 
 
 def list_preview_files():
-    from archivebox.plugins.discovery import get_archive_result_names, get_screenshot_filenames
+    from archivebox.plugins.discovery import get_plugin_default_output_path, get_screenshot_filenames, get_snapshot_role_names
 
-    # Cards can request any of these covers as soon as a snapshot seals.
-    # Use the same aliases and filenames as replay, leaving later tiles for bulk upload.
-    return {
-        "favicon": ("favicon.ico",),
-        **{name: get_screenshot_filenames(name) for name in get_archive_result_names("screenshot")},
-    }
+    # Prioritize the exact same covers as the grid, including older aliases.
+    files = {}
+    for role in ("list_icon", "primary_preview"):
+        for name in get_snapshot_role_names(role):
+            default = get_plugin_default_output_path(name)
+            files[name] = get_screenshot_filenames(name) or ((default.removeprefix(f"{name}/"),) if default else ())
+    return files
 
 
 def local_outputs(root, base, *, since=0, previews=False, known=None, directories=None, aliases=None):

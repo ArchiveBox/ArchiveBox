@@ -79,8 +79,8 @@
   - ```{autodoc2-docstring} archivebox.plugins.discovery.read_plugin_output_text
     :summary:
     ```
-* - {py:obj}`get_snapshot_thumbnail_card_order <archivebox.plugins.discovery.get_snapshot_thumbnail_card_order>`
-  - ```{autodoc2-docstring} archivebox.plugins.discovery.get_snapshot_thumbnail_card_order
+* - {py:obj}`get_snapshot_role_outputs <archivebox.plugins.discovery.get_snapshot_role_outputs>`
+  - ```{autodoc2-docstring} archivebox.plugins.discovery.get_snapshot_role_outputs
     :summary:
     ```
 * - {py:obj}`get_snapshot_role_names <archivebox.plugins.discovery.get_snapshot_role_names>`
@@ -413,10 +413,10 @@ Bases: {py:obj}`typing.TypedDict`
 ```
 ````
 
-````{py:function} get_snapshot_thumbnail_card_order() -> dict[str, int]
-:canonical: archivebox.plugins.discovery.get_snapshot_thumbnail_card_order
+````{py:function} get_snapshot_role_outputs(results, role: str)
+:canonical: archivebox.plugins.discovery.get_snapshot_role_outputs
 
-```{autodoc2-docstring} archivebox.plugins.discovery.get_snapshot_thumbnail_card_order
+```{autodoc2-docstring} archivebox.plugins.discovery.get_snapshot_role_outputs
 ```
 ````
 

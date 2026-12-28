@@ -42,6 +42,7 @@ from archivebox.plugins.discovery import (
     get_plugin_name,
     get_search_backends,
     get_snapshot_role_names,
+    get_snapshot_role_outputs,
     get_snapshot_role_result,
 )
 from archivebox.plugins.selection import parse_plugin_selection
@@ -209,7 +210,6 @@ def _list_progress(request, *, public=False):
     from archivebox.core.permissions import discoverable_snapshots_queryset
     from archivebox.core.templatetags.core_tags import plugin_card
     from archivebox.core.views import PublicIndexView
-    from archivebox.plugins.discovery import get_snapshot_thumbnail_card_order
 
     # Use the same bounded projection and escaped links as the initial page.
     # Never read archived files or fetch full output manifests here.
@@ -221,9 +221,8 @@ def _list_progress(request, *, public=False):
         rows = scoped_records(request.user, rows)
     rows = rows.select_related("crawl__created_by").only(*PublicIndexView()._base_public_snapshot_fields(), "retry_at")
     summaries = load_snapshot_list_results(rows, images_only=True)
-    order = get_snapshot_thumbnail_card_order()
     primary = get_snapshot_role_names("primary_preview")
-    cards = sorted(order.keys() - set(primary), key=order.__getitem__)
+    cards = [name for name in get_snapshot_role_names("thumbnail") if name not in primary]
     admin = SnapshotAdmin(Snapshot, archivebox_admin)
     admin.request = request
     result = {}
@@ -1100,6 +1099,7 @@ def live_progress_view(request, *, authorized_snapshot=None):
                     "hook_name",
                     "status",
                     "output_str",
+                    "output_json",
                     "output_files",
                     "output_size",
                     "start_ts",
@@ -1348,8 +1348,9 @@ def live_progress_view(request, *, authorized_snapshot=None):
                 # Keep earlier successful outputs available for previews, but
                 # count and display just the latest result for each hook.
                 latest_results = {(ar.plugin, ar.hook_name): ar for ar in snapshot_results}
-                favicon_result = get_snapshot_role_result(snapshot_results, "list_icon")
-                screenshot_result = get_snapshot_role_result(snapshot_results, "primary_preview")
+                successful = [result for result in snapshot_results if result.status == ArchiveResult.StatusChoices.SUCCEEDED]
+                favicon_result, icon_path = next(get_snapshot_role_outputs(successful, "list_icon"), (None, None))
+                screenshot_result, image_path = next(get_snapshot_role_outputs(successful, "primary_preview"), (None, None))
 
                 # Share each path within this response; subsequent requests read
                 # fresh rows, including partial saves that do not touch modified_at.
@@ -1362,9 +1363,9 @@ def live_progress_view(request, *, authorized_snapshot=None):
                     else None
                     for ar in latest_results.values()
                 }
-                for preview in (favicon_result, screenshot_result):
-                    if preview is not None and preview.id not in output_paths:
-                        output_paths[preview.id] = preview.embed_path_db(output_file_map=preview.output_files)
+                for preview, selected in ((favicon_result, icon_path), (screenshot_result, image_path)):
+                    if preview is not None and (selected or preview.id not in output_paths):
+                        output_paths[preview.id] = selected or preview.embed_path_db(output_file_map=preview.output_files)
 
                 plugin_progress_values: list[int] = []
                 all_plugins: list[dict[str, object]] = []

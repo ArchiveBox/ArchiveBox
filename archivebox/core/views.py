@@ -118,6 +118,8 @@ from archivebox.misc.util import (
 )
 from archivebox.plugins.discovery import (
     discover_plugin_configs,
+    get_plugin_default_output_path,
+    get_screenshot_filenames,
     get_plugin_name,
     get_plugin_template,
     get_snapshot_role_names,
@@ -943,19 +945,18 @@ def _resolve_archiveresult_relpath(
     include_all_files: bool = False,
 ) -> tuple[str, ArchiveResult | None, tuple[str, ...]]:
     """Resolve a declared output path and its exact historical fallbacks."""
-    from archivebox.plugins.discovery import get_screenshot_filenames
-
     parts = Path(rel_path).parts
     if len(parts) < 2:
-        if rel_path == "screenshot.png":
-            return rel_path, None, get_screenshot_filenames("screenshot")[1:]
+        for provider in get_snapshot_role_names("primary_preview"):
+            if get_plugin_default_output_path(provider) == f"{provider}/{rel_path}":
+                return rel_path, None, tuple(name for name in get_screenshot_filenames(provider) if name != rel_path)
         return rel_path, None, ()
 
     plugin = parts[0]
     plugin_relpath = posixpath.join(*parts[1:])
     # Old links name the viewport even when only a JPEG or first page
     # survives. Never substitute a different page for an explicit numbered URL.
-    alternatives = get_screenshot_filenames(plugin) if plugin_relpath == "screenshot.png" else ()
+    alternatives = get_screenshot_filenames(plugin) if get_plugin_default_output_path(plugin) == rel_path else ()
     from archivebox.core.list_results_util import _LinkManifest
     from archivebox.plugins.discovery import plugin_output_is_text
 
@@ -987,13 +988,11 @@ def _resolve_archiveresult_relpath(
         # without asking the database to sort potentially large manifests.
         results.sort(key=operator.attrgetter("modified_at", "pk"), reverse=True)
     if not results or (alternatives and not any(result.output_files for result in results)):
-        from archivebox.plugins.discovery import get_plugin_default_output_path
-
         fallbacks = (plugin_relpath,) if get_plugin_default_output_path(plugin) == rel_path else ()
         if alternatives:
             fallbacks += tuple(f"{plugin}/{name}" for name in alternatives if name != plugin_relpath)
             # Only the original server plugin predates per-plugin directories.
-            if plugin == "screenshot":
+            if plugin == get_plugin_name(plugin):
                 fallbacks += tuple(name for name in alternatives if name != plugin_relpath)
         return rel_path, results[0] if results else None, fallbacks
 
@@ -1129,8 +1128,6 @@ def _plugin_full_preview_response(
     # A full card owns the main document and its alternate formats (for
     # example content.md/content.txt), not every file in an exported folder.
     if result and not previewer and not media_preview and (main_output := result.embed_path()):
-        from archivebox.plugins.discovery import get_screenshot_filenames
-
         # A legacy viewport link still opens the whole capture. The raw
         # download keeps its original bytes, even for a scrolled viewport.
         cover = rel_path.removeprefix(f"{result.plugin}/") in get_screenshot_filenames(result.plugin)
@@ -1148,8 +1145,9 @@ def _plugin_full_preview_response(
     output_url = quote(request.path, safe="/!~*'()") if media_preview else request.path
     # A full card opened through an old PNG bookmark needs the resolved
     # image URL, including the snapshot prefix on single-host installations.
-    if plugin == "screenshot" and output_url.endswith("/screenshot.png") and Path(rel_path).name in {"screenshot.jpg", "screenshot-1.png"}:
-        output_url = output_url.removesuffix("screenshot.png") + Path(rel_path).name
+    covers = get_screenshot_filenames(plugin)
+    if covers and output_url.endswith("/" + covers[0]) and Path(rel_path).name in covers:
+        output_url = output_url.removesuffix(covers[0]) + Path(rel_path).name
     if raw_query:
         output_url = f"{output_url}?{raw_query.urlencode()}"
 
@@ -2195,7 +2193,8 @@ class PublicIndexView(ListView):
         # Icons, sizes, favicons, thumbnails and progress come from plain rows
         # plus the few manifest entries their links need (list_results_util).
         list_results = load_snapshot_list_results(snapshots)
-        list_icon_plugins = set(get_snapshot_role_names("list_icon"))
+        from archivebox.core.list_results_util import snapshot_favicon_paths
+
         for snapshot in snapshots:
             summary = list_results[snapshot.id]
             snapshot._admin_output_results = summary.results
@@ -2206,7 +2205,7 @@ class PublicIndexView(ListView):
             snapshot._tags_str_cached = ",".join(tag_names_by_snapshot[str(snapshot.id)])
             snapshot._snapshot_card_results = summary.results
             snapshot._snapshot_thumbnail_result = summary.thumbnail_result
-            snapshot._public_list_icon_paths = summary.succeeded_paths(list_icon_plugins)
+            snapshot._public_list_icon_paths = list(snapshot_favicon_paths(summary.results))
             snapshot._is_archived_cached = bool(snapshot.downloaded_at or snapshot.status == Snapshot.StatusChoices.SEALED)
         context["object_list"] = snapshots
         if self.search_fragment and (hasattr(self, "public_rank_scope") or (public_search_state and not self.selected_folder)):

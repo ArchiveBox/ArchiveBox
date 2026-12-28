@@ -9,8 +9,7 @@ from archivebox.plugins.discovery import (
     get_plugin_catalog,
     get_plugin_name,
     get_screenshot_filenames,
-    get_snapshot_thumbnail_card_order,
-    get_snapshot_thumbnail_image_names,
+    get_snapshot_role_outputs,
 )
 
 # Labels belong to the UI; plugin membership and ordering come from the catalog.
@@ -136,15 +135,10 @@ def order_output_plugins(plugins, sizes: dict[str, int]) -> list[str]:
 
 def snapshot_thumbnail_result(results):
     """Select the first available card using plugin-owned thumbnail priority."""
-    card_order = get_snapshot_thumbnail_card_order()
     # Stop at the first hit: embed_path() can scan a whole output manifest.
-    candidates = sorted(
-        (result for result in results if result.plugin in card_order),
-        key=lambda result: (card_order[result.plugin], str(result.id)),
-    )
-    for result in candidates:
+    for result, selected in get_snapshot_role_outputs(results, "thumbnail"):
         try:
-            path = result.embed_path()
+            path = selected or result.embed_path()
         except (TypeError, ValueError, OverflowError):
             continue
         if path:
@@ -156,16 +150,13 @@ def snapshot_thumbnail_image_paths(results, *, screenshots_only=False):
     """Resolve saved images in the same plugin order as snapshot thumbnails."""
     from archivebox.core.models import ArchiveResult
 
-    order = {name: index for index, name in enumerate(get_snapshot_thumbnail_image_names(screenshots_only=screenshots_only))}
-    candidates = sorted(
-        (result for result in results if result.plugin in order and result.status == ArchiveResult.StatusChoices.SUCCEEDED),
-        key=lambda result: order[result.plugin],
-    )
+    role = "primary_preview" if screenshots_only else "thumbnail"
+    successful = (result for result in results if result.status == ArchiveResult.StatusChoices.SUCCEEDED)
     seen = set()
-    for result in candidates:
+    for result, selected in get_snapshot_role_outputs(successful, role):
         try:
             manifest = result.output_file_map()
-            primary = ArchiveResult.resolve_embed_path(result.plugin, result.output_str, manifest)
+            primary = selected or ArchiveResult.resolve_embed_path(result.plugin, result.output_str, manifest)
         except (TypeError, ValueError, OverflowError):
             continue
         if not primary and not screenshots_only:

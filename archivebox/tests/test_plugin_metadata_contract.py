@@ -13,15 +13,15 @@ pytestmark = pytest.mark.django_db(transaction=True)
     [
         ("snapshot_output_order", True),
         ("inputs", "content.html"),
-        ("snapshot_primary_preview", "true"),
-        ("snapshot_initial_preview_order", True),
-        ("snapshot_canonical_html_order", True),
-        ("snapshot_thumbnail_cards", [{"archive_result_name": "title", "order": "0"}]),
+        ("canonical_outputs", "html"),
+        ("canonical_outputs", [{"@type": "MediaObject", "name": "html", "position": True}]),
+        ("canonical_outputs", [{"@type": "ImageObject", "name": "", "position": 0}]),
+        ("canonical_outputs", [{"name": "thumbnail", "position": 0}]),
+        ("canonical_outputs", [{"@type": "ImageObject", "name": "thumbnail", "position": "0"}]),
         ("default_output_path", "../title.txt"),
         ("static_assets", {"wacz": ["../secret"]}),
         ("archive_result_aliases", ["wget"]),
         ("archive_result_aliases", ["chrome_extension_viewport"]),
-        ("snapshot_thumbnail_cards", [{"archive_result_name": "screenshot", "order": 0}]),
     ],
 )
 def test_cli_rejects_invalid_presentation_metadata_at_discovery(initialized_archive, tmp_path, key, value):
@@ -70,3 +70,26 @@ def test_text_result_rescan_recovers_manifest_without_following_its_value():
         filesystem_index={"report.html": {"size": 14}, "title/title.txt": {"size": 11}},
     )
     assert next(output["path"] for output in outputs if output["name"] == "title") == "title/title.txt"
+
+
+def test_canonical_outputs_include_aliases_in_plugin_order():
+    from archivebox.plugins.discovery import get_snapshot_role_names
+
+    assert get_snapshot_role_names("thumbnail") == (
+        "screenshot",
+        "chrome_extension_screenshot",
+        "chrome_extension_viewport",
+        "seo",
+        "responses",
+        "favicon",
+    )
+    assert get_snapshot_role_names("list_icon") == ("favicon",)
+    assert get_snapshot_role_names("initial_preview") == (
+        "singlefile",
+        "chrome_extension_singlefile",
+        "chrome_mhtml",
+        "chrome_extension_mhtml",
+        "screenshot",
+        "chrome_extension_screenshot",
+        "chrome_extension_viewport",
+    )

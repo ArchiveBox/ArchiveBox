@@ -5315,11 +5315,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             "output_groups": [{"id": group_id, "label": label} for group_id, label in OUTPUT_GROUPS],
             "best_result": best_result,
             "preview_screenshot": next(
-                (
-                    outputs_by_name[name]
-                    for name in ("screenshot", "chrome_extension_screenshot", "chrome_extension_viewport")
-                    if name in outputs_by_name
-                ),
+                (outputs_by_name[name] for name in get_snapshot_role_names("primary_preview") if name in outputs_by_name),
                 None,
             ),
             "snapshot": self,
@@ -6370,9 +6366,7 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
                 # Only reorder the standard tiles and viewport. An explicit
                 # custom output remains the primary file even if a default
                 # screenshot is also present in the same manifest.
-                covers = get_screenshot_filenames(plugin)
-                if covers and (output_path.name in covers or re.fullmatch(r"screenshot-[0-9]+[.]png", output_path.name)):
-                    candidates[:0] = covers
+                candidates[:0] = get_screenshot_filenames(plugin, output_path.name)
                 for relative_path in candidates:
                     resolved_path = cls._resolve_output_file_path(plugin, relative_path, output_file_map)
                     if resolved_path:

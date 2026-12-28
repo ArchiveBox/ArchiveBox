@@ -1328,11 +1328,16 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
             .only("plugin", "output_files", "output_str")
             .order_by("id")
         )
-        from archivebox.plugins.discovery import get_screenshot_filenames
+        from archivebox.plugins.discovery import (
+            get_plugin_default_output_path,
+            get_plugin_name,
+            get_screenshot_filenames,
+            get_snapshot_role_names,
+        )
 
         # Honor exact requests before trying the current screenshot format.
         filenames = [filename]
-        if filename == "screenshot.png":
+        if get_plugin_default_output_path(plugin) == f"{plugin}/{filename}":
             filenames.extend(name for name in get_screenshot_filenames(plugin) if name != filename)
         paths = {}
         for result in results:
@@ -1369,11 +1374,11 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
                 # During capture the DB result can precede shared storage.
                 # Ask the owning runner only for a declared preview, after
                 # the same permission and manifest checks as a local hit.
-                is_favicon = plugin == "favicon" and name == "favicon.ico"
+                is_favicon = plugin in get_snapshot_role_names("list_icon") and get_plugin_default_output_path(plugin) == f"{plugin}/{name}"
                 if (
                     thumbnail
                     and snapshot.status == Snapshot.StatusChoices.STARTED
-                    and (is_favicon or (plugin == "screenshot" and name in get_screenshot_filenames(plugin)))
+                    and (is_favicon or (plugin == get_plugin_name(plugin) and name in get_screenshot_filenames(plugin)))
                 ):
                     if name and is_postgres() and (data := request_frame(snapshot.crawl_id, snapshot.pk, name)):
                         from archivebox.misc.serve_static import favicon_content_type

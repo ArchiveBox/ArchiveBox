@@ -31,7 +31,6 @@ from archivebox.plugins.discovery import (
     get_plugin_list_icon,
     get_plugin_name,
     get_snapshot_role_names,
-    get_snapshot_thumbnail_card_order,
     get_snapshot_thumbnail_image_names,
 )
 from archivebox.plugins.output_groups import plugin_icon_is_hidden, plugin_output_sizes, snapshot_thumbnail_result
@@ -156,6 +155,27 @@ def test_thumbnail_projection_preserves_path_resolution(snapshot, output, files)
     assert summary.results[0].id == str(result.pk)
     assert summary.results[0].embed_path() == expected
     assert summary.output_sizes == {"responses": 10}
+
+
+def test_thumbnail_projection_keeps_the_registered_file(list_collection):
+    from archivebox.core.list_results_util import load_snapshot_list_results
+    from archivebox.plugins.discovery import get_snapshot_role_outputs
+
+    snapshot = list_collection[0]
+    result = snapshot.archiveresult_set.get(plugin="responses")
+    document = "all/20261012T000001__GET__article.html"
+    cover = "all/20261012T000000__GET__1.png"
+    result.output_str = f"responses/{document}"
+    result.output_json = {
+        "@context": "https://schema.org",
+        "@graph": [None, {"@type": "CreativeWork", "name": "thumbnail", "position": 0, "contentUrl": cover}],
+    }
+    result.save(update_fields=["output_str", "output_json"])
+    summary = load_snapshot_list_results([snapshot])[snapshot.pk]
+    row, path = next((row, path) for row, path in get_snapshot_role_outputs(summary.results, "thumbnail") if path)
+    assert row.id == str(result.id)
+    assert path == f"responses/{cover}"
+    assert set(row.output_file_map()) == {document, cover}
 
 
 def test_thumbnail_projection_keeps_shared_file_sizes(list_collection):
@@ -478,7 +498,7 @@ def _manifests_shipped(captured_queries):
             # complete batches, including unchanged manifest projection rules.
             batches = [(snapshot_id, json.loads(batch)) for snapshot_id, batch in rows]
             assert len(batches) == len({snapshot_id for snapshot_id, _ in batches})
-            assert all(batch and all(len(row) == 8 for row in batch) for _, batch in batches)
+            assert all(batch and all(len(row) == 9 for row in batch) for _, batch in batches)
             rows = [(snapshot_id, *row) for snapshot_id, batch in batches for row in batch]
             owners = ArchiveResult.objects.filter(pk__in=[row[1] for row in rows]).values_list("id", "snapshot_id", "hook_name")
             assert {row[1]: (row[0], row[8]) for row in rows} == {pk.hex: (owner.hex, hook) for pk, owner, hook in owners}
@@ -488,7 +508,7 @@ def _manifests_shipped(captured_queries):
 
 def _assert_only_linkable_manifests_shipped(captured_queries, *, images_only=False):
     shipped = _manifests_shipped(captured_queries)
-    card_plugins = set(get_snapshot_thumbnail_image_names(screenshots_only=True) if images_only else get_snapshot_thumbnail_card_order())
+    card_plugins = set(get_snapshot_thumbnail_image_names(screenshots_only=True) if images_only else get_snapshot_role_names("thumbnail"))
     for (plugin, status), manifest in shipped.items():
         linkable = (
             (status == ArchiveResult.StatusChoices.SUCCEEDED and plugin in get_snapshot_role_names("list_icon"))

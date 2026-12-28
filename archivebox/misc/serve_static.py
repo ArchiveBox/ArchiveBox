@@ -2300,6 +2300,7 @@ def _serve_static_response(
                             "plugin",
                             "status",
                             "output_str",
+                            "output_json",
                             "output_files",
                         )
                         if image := next(snapshot_thumbnail_image_paths(results), None):

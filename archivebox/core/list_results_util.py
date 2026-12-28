@@ -54,7 +54,7 @@ from django.db.models.base import DEFERRED
 
 from archivebox.core.models import ArchiveResult, Snapshot
 from archivebox.core.routes_util import build_snapshot_url, domain_favicon_url
-from archivebox.plugins.discovery import get_snapshot_role_names
+from archivebox.plugins.discovery import get_snapshot_role_names, get_snapshot_role_outputs
 from archivebox.uuid_compat import compact_uuid
 
 if TYPE_CHECKING:
@@ -88,7 +88,15 @@ class _LinkManifest(Func):
 
         def project(key, path):
             if not requested:
-                return f"json_object({key}, json_extract({manifest}, {path}))"
+                # A hook may select a different cover from its main output.
+                # Look up those few keys without shipping every saved asset.
+                metadata, params = compiler.compile(self.source_expressions[3])
+                assert not params
+                return f"""(SELECT json_group_object(k, json_extract({manifest}, '$.' || json_quote(k)))
+                    FROM (SELECT {key} AS k UNION ALL
+                          SELECT json_extract(value, '$.contentUrl') FROM json_each({metadata}, '$."@graph"')
+                          WHERE CASE WHEN type = 'object' THEN json_extract(value, '$.contentUrl') <> {key} END)
+                    WHERE typeof(k) = 'text' AND json_type({manifest}, '$.' || json_quote(k)) IS NOT NULL)"""
             # Only an explicit primary needs extra lookups. Keep present JSON
             # nulls distinct from absent keys without scanning json_each().
             return f"""(SELECT json_group_object(k, json_extract({manifest}, '$.' || json_quote(k)))
@@ -115,7 +123,7 @@ class _LinkManifest(Func):
         # SQLite propagates json_object's JSON subtype through CASE. Clear it
         # before packing rows so the manifest stays undecoded text, just like
         # the full-manifest branches, rather than becoming a nested object.
-        return f"({sql} || '')", (*manifest_params * 6, *output_params, self._whitespace, *plugin_params)
+        return f"({sql} || '')", (*manifest_params * 8, *output_params, self._whitespace, *plugin_params)
 
     def as_postgresql(self, compiler, connection, **extra_context):
         manifest, manifest_params = compiler.compile(self.source_expressions[0])
@@ -126,7 +134,14 @@ class _LinkManifest(Func):
 
         def project(key):
             if not requested:
-                return f"jsonb_build_object({key}, {manifest} -> {key})::text"
+                metadata, params = compiler.compile(self.source_expressions[3])
+                assert not params
+                graph = f"{metadata} -> '@graph'"
+                return f"""(SELECT jsonb_object_agg(k, {manifest} -> k)::text
+                    FROM (SELECT {key} AS k UNION ALL SELECT node ->> 'contentUrl'
+                          FROM jsonb_array_elements(CASE WHEN jsonb_typeof({graph}) = 'array'
+                              THEN {graph} ELSE '[]'::jsonb END) AS nodes(node) WHERE node ->> 'contentUrl' <> {key}) AS keys
+                    WHERE {manifest} ? k)"""
             return f"""(SELECT jsonb_object_agg(k, {manifest} -> k)::text
                 FROM unnest(ARRAY[{key}, %s, %s]::text[]) AS keys(k) WHERE {manifest} ? k)"""
 
@@ -145,7 +160,7 @@ class _LinkManifest(Func):
         if requested:
             branch = [*manifest_params * 2, *requested, *manifest_params]
             return sql, (*branch * 2, *manifest_params * 2, *output_params, self._whitespace, *plugin_params)
-        return sql, (*manifest_params * 6, *output_params, self._whitespace, *plugin_params)
+        return sql, (*manifest_params * 8, *output_params, self._whitespace, *plugin_params)
 
 
 class _ListPlugin(Func):
@@ -384,19 +399,17 @@ def favicon_results():
     """Fetch only the archived outputs eligible to be favicons."""
     return (
         ArchiveResult.objects.filter(plugin__in=get_snapshot_role_names("list_icon"), status=ArchiveResult.StatusChoices.SUCCEEDED)
-        .only("id", "snapshot_id", "plugin", "status", "output_str", "output_files")
+        .only("id", "snapshot_id", "plugin", "status", "output_str", "output_files", "output_json")
         .order_by("plugin", "id")
     )
 
 
 def snapshot_favicon_paths(results):
-    icon_plugins = get_snapshot_role_names("list_icon")
     paths = {}
-    for result in results:
-        if result.plugin not in icon_plugins or result.status != ArchiveResult.StatusChoices.SUCCEEDED:
-            continue
+    successful = (result for result in results if result.status == ArchiveResult.StatusChoices.SUCCEEDED)
+    for result, selected in get_snapshot_role_outputs(successful, "list_icon"):
         try:
-            output_path = result.embed_path()
+            output_path = selected or result.embed_path()
         except (TypeError, ValueError, OverflowError):
             continue
         if output_path:
@@ -432,6 +445,7 @@ class ListResult:
     output_files_json: str | None = None
     has_saved_output: int | bool | None = None
     hook_name: str = ""
+    output_json: dict[str, Any] | None = None
     _embed_path: Any = _UNRESOLVED
     _output_files: dict[str, dict[str, Any]] | None = None
     _retain_output_files: bool = True
@@ -494,18 +508,6 @@ class SnapshotListResults:
                 first.setdefault(result.plugin, result)
         return first
 
-    def succeeded_paths(self, plugins: set[str]) -> list[str]:
-        """Distinct successful embed paths in first-result order."""
-        return list(
-            dict.fromkeys(
-                output_path
-                for result in self.results
-                if result.plugin in plugins
-                and result.status == ArchiveResult.StatusChoices.SUCCEEDED
-                and (output_path := result.embed_path())
-            ),
-        )
-
 
 def load_snapshot_list_results(
     snapshots: Iterable[Any],
@@ -518,7 +520,7 @@ def load_snapshot_list_results(
     Embed paths and each snapshot's thumbnail card are resolved here, from the
     same rows, so rendering never queries per snapshot or per result.
     """
-    from archivebox.plugins.discovery import get_snapshot_thumbnail_card_order, get_snapshot_thumbnail_image_names, plugin_output_is_text
+    from archivebox.plugins.discovery import get_snapshot_thumbnail_image_names, plugin_output_is_text
     from archivebox.plugins.output_groups import snapshot_thumbnail_image_paths, snapshot_thumbnail_result
 
     snapshots_by_hex = {snapshot.id.hex: snapshot for snapshot in snapshots}
@@ -526,7 +528,7 @@ def load_snapshot_list_results(
     if not summaries:
         return {}
 
-    card_plugins = get_snapshot_thumbnail_image_names(screenshots_only=True) if images_only else tuple(get_snapshot_thumbnail_card_order())
+    card_plugins = get_snapshot_thumbnail_image_names(screenshots_only=True) if images_only else get_snapshot_role_names("thumbnail")
     # File icons open plugin cards, not individual files. Only favicons and
     # thumbnail candidates need a file path on a list page.
     links_output = Q(plugin__in=list(card_plugins)) | Q(
@@ -640,7 +642,7 @@ def load_snapshot_list_results(
                 # The admin may try another image from the same capture if its
                 # primary image is unavailable. These captures have small manifests.
                 When(plugin__in=list(card_plugins) if images_only else (), then=Cast("output_files", output_field=TextField())),
-                When(links_output & Q(plugin__in=path_plugins), then=_LinkManifest("output_files", "plugin", "output_str")),
+                When(links_output & Q(plugin__in=path_plugins), then=_LinkManifest("output_files", "plugin", "output_str", "output_json")),
                 When(links_output, then=Cast("output_files", output_field=TextField())),
                 default=Value(None),
                 output_field=TextField(),
@@ -656,7 +658,10 @@ def load_snapshot_list_results(
                 output_field=IntegerField(),
             ),
         )
-    columns = (*columns, "hook_name")
+    # Load only the small candidate records. Unrelated result metadata can
+    # include large headers and must not be decoded for every row in the page.
+    metadata = Case(When(links_output, then=Cast("output_json", output_field=TextField())), output_field=TextField())
+    columns = (*columns, "hook_name", metadata)
     if connection.vendor == "sqlite":
         # sqlite3 releases/reacquires the GIL for every fetched row. A page
         # with thousands of hooks is cheap alone but stalls concurrent request
@@ -684,7 +689,7 @@ def load_snapshot_list_results(
         batches = ((row[0].replace("-", ""), (row[1:],)) for row in rows)
     for snapshot_id, batch in batches:
         summary = summaries[snapshot_id]
-        for result_id, plugin, status, output_size, output_str, output_files_json, has_saved_output, hook_name in batch:
+        for result_id, plugin, status, output_size, output_str, output_files_json, has_saved_output, hook_name, metadata_json in batch:
             if not plugin:
                 summary.unnamed_status_counts[status] += 1
                 continue
@@ -700,6 +705,7 @@ def load_snapshot_list_results(
                     output_files_json,
                     has_saved_output,
                     hook_name,
+                    json.loads(metadata_json) if metadata_json else None,
                 ),
             )
 

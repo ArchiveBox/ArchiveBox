@@ -1268,15 +1268,16 @@ def snapshot_thumbnail(context, snapshot, admin=False, width="100px", height="10
     if results is None:
         results = snapshot.__dict__.get("_prefetched_objects_cache", {}).get("archiveresult_set")
     if results is None:
-        from archivebox.plugins.discovery import get_snapshot_thumbnail_card_order, get_snapshot_thumbnail_image_names
+        from archivebox.plugins.discovery import get_snapshot_role_names, get_snapshot_thumbnail_image_names
 
-        names = get_snapshot_thumbnail_image_names(screenshots_only=True) if admin else tuple(get_snapshot_thumbnail_card_order())
+        names = get_snapshot_thumbnail_image_names(screenshots_only=True) if admin else get_snapshot_role_names("thumbnail")
         results = snapshot.archiveresult_set.filter(plugin__in=names).only(
             "id",
             "snapshot_id",
             "plugin",
             "status",
             "output_str",
+            "output_json",
             "output_files",
             "output_size",
         )
