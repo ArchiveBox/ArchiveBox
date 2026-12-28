@@ -1,19 +1,33 @@
 """Short-lived local settings page for desktop clients."""
 
 import json
+import os
 import secrets
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread, Timer
+from typing import TYPE_CHECKING
 
 import requests
 
-from .remote import connect, discover, server_dir, servers
+if __package__ or TYPE_CHECKING:
+    from . import remote
+else:
+    import remote
 
 
 def connections() -> list[dict]:
     # Only public account labels cross the MCP or browser boundary.
-    return [{"name": name, "addresses": account["addresses"], "username": account["username"]} for name, account in servers().items()]
+    return [
+        {
+            "name": name,
+            "url": account["url"],
+            "addresses": account["addresses"],
+            "username": account["username"],
+            "read_only": remote.READ_ONLY or account.get("read_only", False),
+        }
+        for name, account in remote.servers().items()
+    ]
 
 
 def setup_url() -> str:
@@ -23,7 +37,7 @@ def setup_url() -> str:
         "": ("text/html", "setup.html"),
         "setup.js": ("text/javascript", "setup.js"),
         "jsQR.min.js": ("text/javascript", "jsQR.min.js"),
-        "icon.png": ("image/png", "plugin/assets/icon.png"),
+        "icon.png": ("image/png", "assets/icon.png"),
     }
 
     class Handler(BaseHTTPRequestHandler):
@@ -49,6 +63,10 @@ def setup_url() -> str:
             if self.headers.get("Host") != host or not self.path.startswith(prefix):
                 return self.send_error(404)
             resource = self.path.removeprefix(prefix)
+            if resource == "defaults":
+                return self.send_data(
+                    json.dumps({"addresses": os.getenv("ARCHIVEBOX_MCP_URLS", "").split(), "read_only": remote.READ_ONLY}).encode(),
+                )
             if resource == "servers":
                 return self.send_data(json.dumps(connections()).encode())
             if resource not in assets:
@@ -65,14 +83,19 @@ def setup_url() -> str:
                 if not 0 < size <= 16384 or self.headers.get_content_type() != "application/json":
                     return self.send_error(400)
                 form = json.loads(self.rfile.read(size))
+                if "check" in form:
+                    account = remote.servers()[form["check"]]
+                    url, _ = remote.route(account["addresses"], account["collection_id"], account["url"])
+                    transport = remote.check_access(url, account["token"])
+                    return self.send_data(json.dumps({"url": url, "transport": transport}).encode())
                 if "discover" in form:
-                    return self.send_data(json.dumps(discover(form["discover"])).encode())
+                    return self.send_data(json.dumps(remote.discover(form["discover"])).encode())
                 if "remove" in form:
-                    if form["remove"] not in servers():
+                    if form["remove"] not in remote.servers():
                         return self.send_error(404)
-                    (server_dir() / (form["remove"] + ".json")).unlink()
+                    (remote.server_dir() / (form["remove"] + ".json")).unlink()
                 else:
-                    connect(**form)
+                    remote.connect(**form)
                 self.send_data(json.dumps(connections()).encode())
             except requests.RequestException:
                 self.send_data(b'{"error":"Could not reach the ArchiveBox API."}', status=400)

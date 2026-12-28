@@ -11,6 +11,9 @@ from urllib.parse import urlsplit
 
 import requests
 
+MCP_PATH = "/api/v1/mcp"
+READ_ONLY = os.getenv("ARCHIVEBOX_MCP_READ_ONLY", "").lower() in {"true", "1"}
+
 
 def server_dir() -> Path:
     return Path.home() / ".config/archivebox/mcp/servers"
@@ -25,6 +28,8 @@ def request(origin: str, path: str, *, method="GET", token="", query=None, body=
     # from another tool to override the key selected for this archive.
     with requests.Session() as session:
         session.trust_env = False
+        if path == MCP_PATH:
+            session.headers["Accept"] = "application/json, text/event-stream"
         if token:
             session.headers["Authorization"] = f"Bearer {token}"
         with session.request(
@@ -38,7 +43,7 @@ def request(origin: str, path: str, *, method="GET", token="", query=None, body=
         ) as response:
             if not 200 <= response.status_code < 300:
                 raise ValueError(f"ArchiveBox returned HTTP {response.status_code}. Check the server address and account permissions.")
-            if response.status_code == 204:
+            if response.status_code == 204 or (path == MCP_PATH and response.status_code == 202):
                 return {}
             if "application/json" not in response.headers.get("Content-Type", ""):
                 raise ValueError("Expected an ArchiveBox JSON response.")
@@ -117,23 +122,18 @@ def discover(addresses: list[str]) -> dict:
     return {"url": origin, "addresses": origins, "collection_id": identity}
 
 
-def connect(name: str, url: str, addresses: list[str], collection_id: str, username="", password="", token="") -> None:
+def connect(name: str, url: str, addresses: list[str], collection_id: str, token: str, read_only=False) -> None:
     if not re.fullmatch(r"[\w][\w .-]{0,63}", name):
         raise ValueError("Use letters, numbers, spaces, periods or hyphens for the server name.")
     origin = url
-    parsed = urlsplit(origin)
     if origin not in addresses or probe(origin) != collection_id:
         raise ValueError("Check the selected ArchiveBox server again.")
-    if not token and parsed.scheme != "https" and parsed.hostname not in {"localhost", "127.0.0.1", "::1"}:
-        raise ValueError("Use HTTPS to sign in or enter an API key for this server.")
     if not token:
-        login = request(origin, "/api/v1/auth/get_api_token", method="POST", body={"username": username, "password": password})
-        token = login.get("token") if login.get("success") is True else None
-        if not token:
-            raise ValueError("Sign-in failed. Check your administrator username and password.")
+        raise ValueError("Enter an unrestricted superuser API key.")
     account = request(origin, "/api/v1/auth/check_api_token", method="POST", body={"token": token})
     if account.get("success") is not True:
         raise ValueError("Check the API key for this server.")
+    check_access(origin, token)
     # Per-server files avoid lost updates between apps. Atomic replacement keeps
     # readers from observing partial credentials. NamedTemporaryFile uses 0600.
     directory = server_dir()
@@ -147,10 +147,77 @@ def connect(name: str, url: str, addresses: list[str], collection_id: str, usern
             raise ValueError("Choose a different name for this server.")
     with tempfile.NamedTemporaryFile(mode="w", dir=directory, delete=False) as saved:
         json.dump(
-            {"addresses": addresses, "collection_id": collection_id, "url": origin, "username": account["username"], "token": token},
+            {
+                "addresses": addresses,
+                "collection_id": collection_id,
+                "url": origin,
+                "username": account["username"],
+                "token": token,
+                "read_only": bool(read_only),
+            },
             saved,
         )
     os.replace(saved.name, destination)
+
+
+def api_path(path: str, path_params) -> str:
+    if path == MCP_PATH or not re.fullmatch(r"/api/v1/[\w/{}.-]+", path) or ".." in path or path.startswith("/api/v1/auth/"):
+        raise ValueError("Choose a collection endpoint from help(command='/api/v1/').")
+    params = path_params or {}
+    if set(params) != set(re.findall(r"{(\w+)}", path)) or any(not re.fullmatch(r"[\w-]+", str(value)) for value in params.values()):
+        raise ValueError("Supply path_params for the placeholders in the API path.")
+    return re.sub(r"{(\w+)}", lambda match: str(params[match[1]]), path)
+
+
+def validate_operation(spec: dict, path: str, method: str):
+    if method not in {"GET", "PATCH", "POST", "DELETE", "PUT"} or method.lower() not in spec["paths"].get(path, {}):
+        raise ValueError("This operation is unavailable. Check help for this server.")
+
+
+def check_access(origin: str, token: str) -> str:
+    # check_api_token also accepts limited snapshot keys. Check the actual
+    # permission before creating or replacing a saved connection.
+    if MCP_PATH in schema(origin)["paths"]:
+        mcp_call(origin, token)
+        return "MCP"
+    check_legacy_access(origin, token)
+    return "REST"
+
+
+def check_legacy_access(origin: str, token: str):
+    # Older servers have no MCP handshake. The folder rule schema contains
+    # no records and requires the normal unrestricted superuser API auth.
+    request(origin, "/api/v1/core/folders/rules", token=token)
+
+
+def mcp_call(origin: str, token: str, name: str = "", arguments: dict | None = None) -> dict:
+    """Use a new stateless session for each target so address changes are safe."""
+
+    def send(method, params, number=None):
+        message = {"jsonrpc": "2.0", "method": method, "params": params}
+        if number is not None:
+            message["id"] = number
+        reply = request(origin, MCP_PATH, method="POST", token=token, body=message)
+        if number is None:
+            return {}
+        if not isinstance(reply, dict):
+            raise ValueError("Invalid ArchiveBox MCP response.")
+        if "error" in reply:
+            raise ValueError(reply["error"]["message"])
+        if reply.get("id") != number or "result" not in reply:
+            raise ValueError("Invalid ArchiveBox MCP response.")
+        return reply["result"]
+
+    client = json.loads(Path(__file__).with_name("manifest.json").read_text())
+    info = {"name": client["name"], "version": client["version"]}
+    send("initialize", {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": info}, 1)
+    send("notifications/initialized", {})
+    if not name:
+        return {}
+    result = send("tools/call", {"name": name, "arguments": arguments}, 2)
+    if "structuredContent" not in result:
+        raise ValueError("Missing ArchiveBox MCP result.")
+    return result["structuredContent"]
 
 
 def call_api(servers_by_name: dict, servers: list[str], path: str, method="GET", query=None, body=None, path_params=None) -> list[dict]:
@@ -159,23 +226,36 @@ def call_api(servers_by_name: dict, servers: list[str], path: str, method="GET",
         raise ValueError("Select one or more saved names from servers.")
     if len(set(servers)) != len(servers):
         raise ValueError("Specify each server once.")
-    if not re.fullmatch(r"/api/v1/[\w/{}.-]+", path) or ".." in path or path.startswith("/api/v1/auth/"):
-        raise ValueError("Choose a collection endpoint from help(command='/api/v1/').")
-    params = path_params or {}
-    if set(params) != set(re.findall(r"{(\w+)}", path)) or any(not re.fullmatch(r"[\w-]+", str(value)) for value in params.values()):
-        raise ValueError("Supply path_params for the placeholders in the API path.")
-    endpoint = re.sub(r"{(\w+)}", lambda match: str(params[match[1]]), path)
+    if query is not None and (not isinstance(query, dict) or "api_key" in query):
+        raise ValueError("Use a query object without credentials.")
+    endpoint = api_path(path, path_params)
 
     def call(name: str) -> dict[str, Any]:
         server = servers_by_name[name]
         try:
+            # Apply the preference separately on every target before dispatch.
+            # CLI search uses a POST body to carry filters, but only reads snapshots.
+            lookup = method == "GET" or (method == "POST" and path == "/api/v1/cli/search")
+            if (READ_ONLY or server.get("read_only")) and not lookup:
+                raise ValueError("Read-only access is enabled for this server.")
             origin, _ = route(server["addresses"], server["collection_id"], server["url"])
-            operations = schema(origin)["paths"].get(path, {})
-            if method.lower() not in operations or method not in {"GET", "PATCH", "POST", "DELETE", "PUT"}:
-                raise ValueError("This operation is unavailable. Check help for this server.")
-            result = request(origin, endpoint, method=method, token=server["token"], query=query, body=body)
+            spec = schema(origin)
+            validate_operation(spec, path, method)
+            # Decide before dispatch. Never replay a write over REST after
+            # an error or lost response from an MCP-capable server.
+            if MCP_PATH in spec["paths"]:
+                args = {"path": path, "method": method, "query": query, "body": body, "path_params": path_params}
+                content = mcp_call(origin, server["token"], "api", {k: v for k, v in args.items() if v is not None})
+                if not isinstance(content, dict) or not isinstance(content.get("records"), list) or len(content["records"]) != 1:
+                    raise ValueError("Invalid ArchiveBox MCP result.")
+                result = content["records"][0]
+                transport = "mcp"
+            else:
+                check_legacy_access(origin, server["token"])
+                result = request(origin, endpoint, method=method, token=server["token"], query=query, body=body)
+                transport = "rest"
             success = not isinstance(result, dict) or result.get("success") is not False
-            return {"server": name, "success": success, "result": result}
+            return {"server": name, "transport": transport, "success": success, "result": result}
         except requests.RequestException:
             return {"server": name, "success": False, "error": "Could not reach ArchiveBox."}
         except ValueError as error:

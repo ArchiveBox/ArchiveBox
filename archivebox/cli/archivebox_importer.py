@@ -5,6 +5,7 @@ from dataclasses import asdict
 
 import rich_click as click
 
+from archivebox.cli import cli_queryset, get_cli_user_pk
 from archivebox.misc.jsonl import write_record, write_record_table
 
 
@@ -28,7 +29,7 @@ def list_sources(format):
     from archivebox.importers.models import ImporterSource
 
     write_record_table(
-        (source.to_json() for source in ImporterSource.objects.select_related("created_by", "persona", "folder")),
+        (source.to_json() for source in cli_queryset(ImporterSource).select_related("created_by", "persona", "folder")),
         format=format,
     )
 
@@ -40,7 +41,7 @@ def get_source(source_id):
     from archivebox.importers.models import ImporterSource
 
     try:
-        source = ImporterSource.objects.get(pk=source_id)
+        source = cli_queryset(ImporterSource).get(pk=source_id)
     except ImporterSource.DoesNotExist as error:
         raise click.ClickException(f"Importer source not found: {source_id}") from error
     write_record(source.to_json())
@@ -59,7 +60,6 @@ def get_source(source_id):
 def create_source(plugin, feed, name, settings, persona_id, folder_id, schedule, tags, limit):
     """Create a source with the same validation as the importer UI."""
     from django.core.exceptions import ValidationError
-    from archivebox.base_models.models import get_or_create_system_user_pk
     from archivebox.importers.models import ImporterSource
     from archivebox.importers.service import save_source
 
@@ -68,7 +68,7 @@ def create_source(plugin, feed, name, settings, persona_id, folder_id, schedule,
         if not isinstance(settings, dict):
             raise ValueError("Settings must be a JSON object.")
         source = save_source(
-            ImporterSource(created_by_id=get_or_create_system_user_pk()),
+            ImporterSource(created_by_id=get_cli_user_pk()),
             dict(
                 plugin=plugin,
                 feed=feed,
@@ -108,7 +108,7 @@ def update_source(source_id, data):
             "enabled",
         }:
             raise ValueError("Unknown importer fields.")
-        source = save_source(ImporterSource.objects.get(pk=source_id), values)
+        source = save_source(cli_queryset(ImporterSource, "change").get(pk=source_id), values)
     except ImporterSource.DoesNotExist as error:
         raise click.ClickException(f"Importer source not found: {source_id}") from error
     except (ValidationError, ValueError) as error:
@@ -125,7 +125,7 @@ def delete_source(source_id, yes):
     from archivebox.importers.service import delete_source as remove_source
 
     try:
-        remove_source(ImporterSource.objects.get(pk=source_id))
+        remove_source(cli_queryset(ImporterSource, "delete").get(pk=source_id))
     except ImporterSource.DoesNotExist as error:
         raise click.ClickException(f"Importer source not found: {source_id}") from error
     except ValueError as error:
@@ -142,7 +142,7 @@ def source_action(source_id, operation):
     from archivebox.importers.service import source_action as execute
 
     try:
-        result = execute(ImporterSource.objects.get(pk=source_id), operation)
+        result = execute(cli_queryset(ImporterSource, "change").get(pk=source_id), operation)
     except ImporterSource.DoesNotExist as error:
         raise click.ClickException(f"Importer source not found: {source_id}") from error
     except ValueError as error:
@@ -159,9 +159,9 @@ def list_runs(source_id, limit, offset, format):
     """List run history including source, process and crawl IDs."""
     from archivebox.importers.models import ImporterRun, ImporterSource
 
-    runs = ImporterRun.objects.select_related("source")
+    runs = cli_queryset(ImporterRun).select_related("source")
     if source_id:
-        if not ImporterSource.objects.filter(pk=source_id).exists():
+        if not cli_queryset(ImporterSource).filter(pk=source_id).exists():
             raise click.ClickException(f"Importer source not found: {source_id}")
         runs = runs.filter(source_id=source_id)
     write_record_table((run.to_json() for run in runs[offset : offset + limit]), format=format)
@@ -174,7 +174,7 @@ def get_run(run_id):
     from archivebox.importers.models import ImporterRun
 
     try:
-        run = ImporterRun.objects.get(pk=run_id)
+        run = cli_queryset(ImporterRun).get(pk=run_id)
     except ImporterRun.DoesNotExist as error:
         raise click.ClickException(f"Importer run not found: {run_id}") from error
     write_record(run.to_json())

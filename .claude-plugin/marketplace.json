@@ -5,7 +5,7 @@
   "plugins": [
     {
       "name": "archivebox",
-      "source": "./archivebox/mcp/plugin",
+      "source": "./archivebox/mcp",
       "description": "Search saved pages, archive URLs, and manage your ArchiveBox servers."
     }
   ]

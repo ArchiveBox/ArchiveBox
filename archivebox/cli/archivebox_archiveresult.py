@@ -33,6 +33,8 @@ __command__ = "archivebox archiveresult"
 import sys
 
 import rich_click as click
+
+from archivebox.cli import cli_queryset
 from rich import print as rprint
 
 from archivebox.cli.cli_util import apply_filters
@@ -80,7 +82,7 @@ def create_archiveresults(
     # If snapshot_id provided directly, use that
     if snapshot_id:
         try:
-            snapshots = [Snapshot.objects.get(id=snapshot_id)]
+            snapshots = [cli_queryset(Snapshot, "change").get(id=snapshot_id)]
             pass_through_records = []
         except Snapshot.DoesNotExist:
             rprint(f"[red]Snapshot not found: {snapshot_id}[/red]", file=sys.stderr)
@@ -133,7 +135,7 @@ def create_archiveresults(
             rprint("[yellow]No valid Snapshot IDs in input[/yellow]", file=sys.stderr)
             return 1
 
-        snapshots = list(Snapshot.objects.filter(id__in=snapshot_ids))
+        snapshots = list(cli_queryset(Snapshot, "change").filter(id__in=snapshot_ids))
 
     if not snapshots:
         rprint("[yellow]No matching snapshots found[/yellow]", file=sys.stderr)
@@ -180,7 +182,7 @@ def list_archiveresults(
 
     is_tty = sys.stdout.isatty()
 
-    queryset = ArchiveResult.objects.all().order_by("-start_ts")
+    queryset = cli_queryset(ArchiveResult).order_by("-start_ts")
 
     # Apply filters
     filter_kwargs = {
@@ -248,7 +250,7 @@ def update_archiveresults(
             continue
 
         try:
-            result = ArchiveResult.objects.get(id=result_id)
+            result = cli_queryset(ArchiveResult, "change").get(id=result_id)
 
             # Apply updates from CLI flags
             if status:
@@ -297,7 +299,7 @@ def delete_archiveresults(yes: bool = False, dry_run: bool = False) -> int:
         rprint("[yellow]No valid archive result IDs in input[/yellow]", file=sys.stderr)
         return 1
 
-    results = ArchiveResult.objects.filter(id__in=result_ids)
+    results = cli_queryset(ArchiveResult, "delete").filter(id__in=result_ids)
     count = results.count()
 
     if count == 0:

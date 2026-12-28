@@ -1,0 +1,84 @@
+{
+  "manifest_version": "0.3",
+  "name": "archivebox",
+  "display_name": "ArchiveBox",
+  "version": "1.2.1",
+  "description": "Search saved pages, archive URLs, and manage your ArchiveBox servers.",
+  "author": {
+    "name": "ArchiveBox",
+    "url": "https://archivebox.io"
+  },
+  "homepage": "https://archivebox.io",
+  "license": "MIT",
+  "icon": "assets/icon.png",
+  "compatibility": {
+    "platforms": [
+      "darwin",
+      "linux"
+    ]
+  },
+  "server": {
+    "type": "binary",
+    "entry_point": "archivebox.sh",
+    "mcp_config": {
+      "command": "/bin/sh",
+      "args": [
+        "${__dirname}/archivebox.sh"
+      ],
+      "env": {
+        "ARCHIVEBOX_MCP_URLS": "${user_config.server_urls}",
+        "ARCHIVEBOX_MCP_READ_ONLY": "${user_config.read_only}",
+        "ARCHIVEBOX_DATA_DIR": "${user_config.data_dir}",
+        "ARCHIVEBOX_API_KEY": "${user_config.api_key}"
+      }
+    }
+  },
+  "user_config": {
+    "server_urls": {
+      "type": "string",
+      "title": "Server URLs",
+      "description": "Prefill setup with one server’s addresses, separated by spaces. Ask Claude to connect ArchiveBox to finish sign-in or scan a QR code.",
+      "required": false,
+      "default": ""
+    },
+    "read_only": {
+      "type": "boolean",
+      "title": "Read-only access",
+      "description": "Allow lookups and help across all servers. Keep captures, edits, and local CLI tools off.",
+      "required": false,
+      "default": false
+    },
+    "data_dir": {
+      "type": "directory",
+      "title": "Local data directory",
+      "description": "Enable local CLI tools, including Python shell access, for a collection containing ArchiveBox.conf.",
+      "required": false,
+      "default": ""
+    },
+    "api_key": {
+      "type": "string",
+      "title": "Local collection API key",
+      "description": "Use an unrestricted superuser key from the local collection if it has no saved connection.",
+      "required": false,
+      "sensitive": true,
+      "default": ""
+    }
+  },
+  "keywords": [
+    "archivebox",
+    "web archiving",
+    "bookmarks",
+    "snapshots",
+    "full-text search",
+    "self-hosted",
+    "mcp"
+  ],
+  "long_description": "Search archived pages and full text, save URLs, organize snapshots into folders, and check crawl results across your ArchiveBox servers.\n\nAsk “Connect an ArchiveBox server” to open setup. Scan the server app’s QR code or enter its URLs, then sign in to ArchiveBox and copy your superuser API key into setup. Save local network, Tailscale, and public addresses together for each server.\n\nTry “Search all my archives for climate policy and group results by server” or “Show the failed captures from my latest crawl.”\n\n[Documentation](https://archivebox.io/docs/) · [Tailscale setup](https://archivebox.io/guide/tailscale/) · [GitHub](https://github.com/ArchiveBox/ArchiveBox) · [Report an issue](https://github.com/ArchiveBox/ArchiveBox/issues/new/choose)",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ArchiveBox/ArchiveBox"
+  },
+  "documentation": "https://archivebox.io/docs/",
+  "support": "https://github.com/ArchiveBox/ArchiveBox/issues/new/choose",
+  "tools_generated": true
+}

@@ -1,6 +1,6 @@
 # ArchiveBox MCP Server
 
-ArchiveBox workflow tools over MCP using JSON-RPC 2.0 on stdin/stdout.
+ArchiveBox workflow tools over JSON-RPC 2.0 using Streamable HTTP or stdin/stdout.
 
 ## Overview
 
@@ -13,29 +13,36 @@ Remote requests use each server’s OpenAPI schema. Local tool arguments come fr
 
 ## Usage
 
-Install the current ArchiveBox CLI on the computer running ChatGPT or Claude.
-Both desktop plugins launch the same `archivebox mcp --remote` process over stdio.
-They use the ArchiveBox REST API on each server.
+MCP requires an active staff superuser and an unrestricted API key from
+`/admin/api/apitoken/`. Send the key as a Bearer token to `/api/v1/mcp`.
+On the admin origin you can also use a superuser session with CSRF protection.
+The default HTTP endpoint supports `help` and `api` for the authenticated collection.
+The desktop plugins add QR setup and concurrent requests to multiple servers.
+They download a private Python runtime under `~/.config/archivebox/mcp/runtime/`
+on first launch and use REST for older servers. Only selecting a local collection
+directory downloads the ArchiveBox CLI from the dev branch.
 
 - In ChatGPT desktop, add the ArchiveBox repository with `codex plugin marketplace add ArchiveBox/ArchiveBox --ref dev`, then install `archivebox@archivebox` from Plugins.
 - In Claude Code, run `/plugin marketplace add ArchiveBox/ArchiveBox#dev`, then `/plugin install archivebox@archivebox`.
-- For Claude Desktop, run `npx @anthropic-ai/mcpb pack archivebox/mcp/plugin ArchiveBox.mcpb` from the repository root and open the bundle.
+- For Claude Desktop, run `npx @anthropic-ai/mcpb pack archivebox/mcp ArchiveBox.mcpb` from the repository root and open the bundle.
 
 In a new chat, ask to connect an ArchiveBox server. Open the link returned by
 `servers`, scan the server app’s QR code or enter its addresses one per line,
-and sign in over HTTPS or loopback. You can also paste an API key into setup.
+then open the sign-in link and copy your superuser API key into setup.
 Use HTTPS for network connections. Saved keys are in owner-only files under
 `~/.config/archivebox/mcp/servers/`. Use `servers(configure=true)` to edit or
 remove saved servers. Each setup link lasts up to 15 minutes.
 
-To enable the local CLI tools including Python shell access, select the data
+For local stdio, connect the matching collection first or provide its key in
+`ARCHIVEBOX_API_KEY` through the client's secret settings. To enable the
+local CLI tools including Python shell access, select the data
 directory in Claude Desktop or link the initialized collection to
 `~/.config/archivebox/mcp/data`. Restart the client after changing the link.
 
 ### Start the MCP Server
 
 ```bash
-printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' | archivebox mcp
+printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' | archivebox mcp --remote
 ```
 
 The server runs in stdio mode, reading JSON-RPC 2.0 requests from stdin and writing responses to stdout.
@@ -48,7 +55,7 @@ import subprocess
 
 request = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}
 completed = subprocess.run(
-    ["archivebox", "mcp"],
+    ["archivebox", "mcp", "--remote"],
     input=json.dumps(request) + "\n",
     capture_output=True,
     text=True,
@@ -128,7 +135,7 @@ Commands are executed using Click's `CliRunner`:
 ```python
 from archivebox.mcp.server import MCPServer
 
-response = MCPServer().handle_request(
+response = MCPServer(remote_only=True).handle_request(
     {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
 )
 assert response["id"] == 2

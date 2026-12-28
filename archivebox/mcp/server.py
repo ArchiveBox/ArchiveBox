@@ -5,17 +5,27 @@ existing Click CLI and newline-delimited JSON-RPC.
 """
 
 import json
+import os
 import sys
 import traceback
 from dataclasses import dataclass
-from typing import Any
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 import click
 import requests
 from click.testing import CliRunner
 
-from archivebox.config.version import VERSION
-from . import remote
+# Desktop bundles run this same module directly without Django or a collection.
+if __package__ or TYPE_CHECKING:
+    from archivebox.config.version import VERSION
+    from . import remote
+    from .setup import connections, setup_url
+else:
+    import remote
+    from setup import connections, setup_url
+
+    VERSION = json.loads(Path(__file__).with_name("manifest.json").read_text())["version"]
 
 PROTOCOL_VERSION = "2025-11-25"
 PUBLIC_TOOLS = ("add", "search", "crawl", "snapshot", "archiveresult", "folder", "importer", "shell")
@@ -333,7 +343,7 @@ def parse_structured_records(stdout: str) -> list[Any]:
     return parsed if isinstance(parsed, list) else [parsed]
 
 
-def execute_click_command(tool: MCPTool, arguments: dict[str, Any]) -> dict[str, Any]:
+def execute_click_command(tool: MCPTool, arguments: dict[str, Any], *, user) -> dict[str, Any]:
     """Execute one discovered CLI command and return MCP structured content."""
 
     from archivebox.cli import cli
@@ -344,6 +354,7 @@ def execute_click_command(tool: MCPTool, arguments: dict[str, Any]) -> dict[str,
             cli,
             [*tool.command_path, *cli_args],
             input=stdin_text,
+            obj=user,
             prog_name="archivebox",
             catch_exceptions=False,
         )
@@ -392,7 +403,15 @@ def _tool_result(
     }
 
 
-DISCOVERY = "Call help() for an overview, then help(command='snapshot list') or help(command='/api/v1/', server=NAME). Read /docs/ and https://archivebox.io/ for guides."
+def discovery(*, http=False):
+    target = "" if http else ", server=NAME"
+    return (
+        f"Call help() for an overview, then help(command='snapshot list'{target}) or help(command='/api/v1/'{target}). "
+        "Read /docs/ and https://archivebox.io/ for guides."
+    )
+
+
+DISCOVERY = discovery()
 REMOTE = (
     "Call servers first. Share the setup link for QR or URL sign-in when no servers are connected, or use servers(configure=true) to add more. "
     "Keep credentials in setup, never in chat. Target names together with api(servers=[...], path='/api/v1/core/snapshots', query={'limit': 10}). "
@@ -401,7 +420,10 @@ REMOTE = (
 )
 
 
-def desktop_tools() -> list[dict]:
+def desktop_tools(*, http=False) -> list[dict]:
+    target = "" if http else ", server=NAME"
+    scope = "this server" if http else "each named ArchiveBox server"
+
     def tool(name, description, properties, required=()):
         return {
             "name": name,
@@ -411,10 +433,10 @@ def desktop_tools() -> list[dict]:
             "annotations": {"readOnlyHint": name != "api", "destructiveHint": name == "api", "openWorldHint": name != "servers"},
         }
 
-    return [
+    tools = [
         tool(
             "help",
-            DISCOVERY,
+            discovery(http=http),
             {
                 "command": {"type": "string", "description": "CLI path, MCP name, API path or OpenAPI #/components/schemas/ reference."},
                 "server": {"type": "string", "description": "Saved server name for its live REST API documentation."},
@@ -427,7 +449,7 @@ def desktop_tools() -> list[dict]:
         ),
         tool(
             "api",
-            "Call a JSON REST endpoint on each named ArchiveBox server once. Inspect help(command='/api/v1/', server=NAME) first. Confirm destructive operations and their targets.",
+            f"Call a JSON REST endpoint on {scope} once. Inspect help(command='/api/v1/'{target}) first. Confirm destructive operations and their targets.",
             {
                 "servers": {"type": "array", "items": {"type": "string"}, "minItems": 1, "uniqueItems": True},
                 "method": {"type": "string", "enum": ["GET", "POST", "PATCH", "PUT", "DELETE"], "default": "GET"},
@@ -439,16 +461,30 @@ def desktop_tools() -> list[dict]:
             ("servers", "path"),
         ),
     ]
+    if http:
+        # HTTP requests are scoped to the authenticated server. Never expose
+        # its desktop credentials, setup page or other saved destinations.
+        tools = [item for item in tools if item["name"] != "servers"]
+        for item in tools:
+            schema = item["inputSchema"]
+            schema["properties"].pop("server", None)
+            schema["properties"].pop("servers", None)
+            schema["required"] = [key for key in schema["required"] if key != "servers"]
+    return tools
 
 
 class MCPServer:
     """ArchiveBox MCP server using JSON-RPC 2.0 over stdio."""
 
-    def __init__(self, *, remote_only: bool = False):
-        self.remote_only = remote_only
-        from archivebox.cli import ArchiveBoxGroup
+    http = False
 
-        self.cli_group = ArchiveBoxGroup()
+    def __init__(self, *, remote_only: bool = False, api_key: str = ""):
+        self.api_key = api_key
+        self.remote_only = remote_only
+        if __package__:
+            from archivebox.cli import ArchiveBoxGroup
+
+            self.cli_group = ArchiveBoxGroup()
         self.protocol_version = PROTOCOL_VERSION
         self._tools: dict[str, MCPTool] | None = None
 
@@ -488,7 +524,7 @@ class MCPServer:
         """Build the small agent-facing surface from the existing Click tree."""
 
         if self.remote_only:
-            return desktop_tools()
+            return desktop_tools(http=self.http)
         commands = self.get_tools()
         definitions = [
             shell_to_mcp_tool() if name == "shell" else click_command_to_mcp_tool(commands[name])
@@ -549,10 +585,17 @@ class MCPServer:
                     raise ValueError("Choose a saved name from servers.")
                 url, _ = remote.route(account["addresses"], account["collection_id"], account["url"])
                 spec = remote.schema(url)
-            elif self.remote_only:
+                if remote.MCP_PATH in spec["paths"]:
+                    result = remote.mcp_call(url, account["token"], "help", {"command": command})
+                    return result["stdout"], result["records"]
+                remote.check_legacy_access(url, account["token"])
+                if not command.startswith(("/api/", "#/components/schemas/")):
+                    raise ValueError("This server provides REST help. Use /api/v1/ or see /docs/ for CLI commands.")
+            elif self.remote_only and not self.http:
                 raise ValueError("Pass server with a saved name from servers.")
             else:
-                self.get_tools()  # Initialize the local CLI before importing Django's API routers.
+                if not self.remote_only:
+                    self.get_tools()  # Initialize the local CLI before importing Django's API routers.
                 from archivebox.api.v1_api import api
 
                 spec = api.get_openapi_schema()
@@ -560,12 +603,13 @@ class MCPServer:
                 model = spec["components"]["schemas"].get(command.rsplit("/", 1)[-1])
                 if model:
                     return command, [model]
-            paths = spec["paths"]
+            paths = {path: ops for path, ops in spec["paths"].items() if path != remote.MCP_PATH and not path.startswith("/api/v1/auth/")}
             if command in paths:
                 return f"{command} — pass any $ref to help as command for its fields.", [paths[command]]
             prefix = command.rstrip("/") + "/"
             if prefix == "/api/v1/":
-                return "Choose an API path with help(command=..., server=NAME).\n" + "\n".join(
+                target = "" if self.http else ", server=NAME"
+                return f"Choose an API path with help(command=...{target}).\n" + "\n".join(
                     sorted({prefix + path[len(prefix) :].split("/")[0] + "/" for path in paths if path.startswith(prefix)}),
                 ), []
             matches = [f"{path}  {', '.join(ops).upper()}" for path, ops in paths.items() if path.startswith(prefix)]
@@ -579,21 +623,28 @@ class MCPServer:
         if parts and parts[-1] in {"-h", "--help"}:
             parts.pop()
         if not parts:
-            from archivebox.cli.archivebox_help import _command_doc
-
             overview = [
-                DISCOVERY,
-                REMOTE,
+                self.handle_initialize({})["instructions"],
                 "Web: /public/ snapshots, /add/ capture, /admin/ collection, /admin/activity/ progress, /admin/agent/ assistant.",
-                "REST: /api/v1/docs and /api/v1/openapi.json. Pass server and command='/api/v1/' for live routes.",
+                "REST: /api/v1/docs and /api/v1/openapi.json. Use help for live routes.",
                 "MCP: " + ", ".join(tool["name"] for tool in self.get_public_tool_definitions()),
                 "CLI: archivebox COMMAND [ACTION] --help",
             ]
+            if not __package__:
+                return "\n".join(overview + ["Pass a server name for its CLI help and API routes."]), []
+            from archivebox.cli.archivebox_help import _command_doc
+
             overview.extend(f"{name}: {_command_doc(name, path)}" for name, path in self.cli_group.all_subcommands.items())
             return "\n".join(overview), []
-        for tool in desktop_tools():
+        for tool in self.get_public_tool_definitions() if self.remote_only else desktop_tools():
             if parts == [tool["name"]]:
                 return tool["description"], [tool]
+
+        if not __package__:
+            accounts = remote.servers()
+            if len(accounts) == 1:
+                return self.help(command, server=next(iter(accounts)))
+            raise ValueError("Pass server with the saved name for CLI command help.")
 
         # Resolve each segment as a declared Click command, never as argv. This
         # also covers commands contributed by installed plugins and nested groups.
@@ -627,8 +678,6 @@ class MCPServer:
         return formatter.getvalue(), [{"tool": parts[0], "inputSchema": inputs}]
 
     def desktop_call(self, name: str, arguments: dict) -> dict:
-        from .setup import connections, setup_url
-
         text = ""
         records = []
         if name == "help":
@@ -643,7 +692,36 @@ class MCPServer:
         error = f"Failed on {', '.join(failed)}. Check individual results before retrying." if failed else ""
         return _tool_result(name, exit_code=int(bool(failed)), stdout=text, stderr=error, records=records, is_error=bool(failed))
 
+    def local_user(self):
+        """Recheck the key for each request so revocation also affects running clients."""
+        from django.apps import apps
+
+        if not apps.ready:
+            from archivebox.config.django import setup_django
+
+            setup_django()
+        from django.conf import settings
+        from archivebox.api.auth import auth_using_token
+
+        # A matching collection ID only locates a candidate credential. The
+        # local database must independently validate the key and its owner.
+        key = self.api_key
+        if not key and settings.ARCHIVEBOX_COLLECTION_ID:
+            key = next(
+                (
+                    account["token"]
+                    for account in remote.servers().values()
+                    if account["collection_id"] == settings.ARCHIVEBOX_COLLECTION_ID and not account.get("read_only")
+                ),
+                "",
+            )
+        user = auth_using_token(key)
+        if not user or not user.is_superuser:
+            raise ValueError("Local MCP requires an unrestricted superuser API key. Connect this collection or set ARCHIVEBOX_API_KEY.")
+        return user
+
     def handle_tools_call(self, params: dict) -> dict:
+        user = None if self.remote_only else self.local_user()
         tool_name = params.get("name")
         if not tool_name:
             raise ValueError("Missing required parameter: name")
@@ -682,7 +760,7 @@ class MCPServer:
         tool = self.get_tools().get(command_name)
         if tool is None:
             raise ValueError(f"ArchiveBox CLI command is unavailable: {command_name}")
-        return execute_click_command(tool, arguments)
+        return execute_click_command(tool, arguments, user=user)
 
     def handle_request(self, request: dict) -> dict | None:
         method = request.get("method")
@@ -694,6 +772,8 @@ class MCPServer:
             return None
 
         try:
+            if not self.remote_only and method != "tools/call":
+                self.local_user()
             if method == "initialize":
                 result = self.handle_initialize(params)
             elif method == "ping":
@@ -749,4 +829,10 @@ class MCPServer:
 def run_mcp_server(*, remote: bool = False) -> None:
     """Start the ArchiveBox MCP stdio server."""
 
-    MCPServer(remote_only=remote).run_stdio_server()
+    # Keep keys out of command arguments, tool schemas and subprocess environments.
+    key = os.environ.pop("ARCHIVEBOX_API_KEY", "")
+    MCPServer(remote_only=remote, api_key=key).run_stdio_server()
+
+
+if __name__ == "__main__":
+    run_mcp_server(remote=True)

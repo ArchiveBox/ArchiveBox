@@ -38,6 +38,8 @@ from collections.abc import Iterable, Iterator
 from itertools import islice
 
 import rich_click as click
+
+from archivebox.cli import cli_queryset, get_cli_user_pk
 from rich import print as rprint
 from django.db.models import QuerySet
 
@@ -94,13 +96,12 @@ def create_snapshots(
         TYPE_CRAWL,
     )
     from archivebox.misc.util import validate_url
-    from archivebox.base_models.models import get_or_create_system_user_pk
     from archivebox.core.models import Snapshot
     from archivebox.crawls.models import Crawl
 
     if status not in Snapshot.StatusChoices.values:
         raise click.BadParameter(f"Invalid snapshot status: {status}", param_hint="--status")
-    created_by_id = created_by_id or get_or_create_system_user_pk()
+    created_by_id = created_by_id or get_cli_user_pk()
     is_tty = sys.stdout.isatty()
 
     # Collect all input records
@@ -130,7 +131,7 @@ def create_snapshots(
                 crawl_id = record.get("id")
                 if crawl_id:
                     try:
-                        crawl = Crawl.objects.get(id=crawl_id)
+                        crawl = cli_queryset(Crawl, "change").get(id=crawl_id)
                     except Crawl.DoesNotExist:
                         crawl = Crawl.from_json(record, overrides={"created_by_id": created_by_id})
                 else:
@@ -269,11 +270,14 @@ def snapshot_output_options(func):
 
 
 def build_snapshot_queryset(
+    *,
+    user=None,
+    action="view",
     **kwargs,
 ) -> QuerySet:
     from archivebox.core.models import Snapshot
 
-    return Snapshot.objects.all().search(**kwargs)
+    return cli_queryset(Snapshot, action, user=user).search(**kwargs)
 
 
 def list_snapshots(
@@ -452,7 +456,7 @@ def update_snapshots(
             continue
 
         try:
-            snapshot = Snapshot.objects.get(id=snapshot_id)
+            snapshot = cli_queryset(Snapshot, "change").get(id=snapshot_id)
 
             if status:
                 if status not in Snapshot.StatusChoices.values:
@@ -525,7 +529,7 @@ def delete_snapshots(yes: bool = False, dry_run: bool = False) -> int:
         rprint("[yellow]No valid snapshot IDs in input[/yellow]", file=sys.stderr)
         return 1
 
-    snapshots = Snapshot.objects.filter(id__in=snapshot_ids)
+    snapshots = cli_queryset(Snapshot, "delete").filter(id__in=snapshot_ids)
     count = snapshots.count()
 
     if count == 0:

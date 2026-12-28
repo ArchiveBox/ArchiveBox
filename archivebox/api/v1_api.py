@@ -48,6 +48,7 @@ def register_urls(api: NinjaAPI) -> NinjaAPI:
     for module in plugin_modules("api").values():
         for prefix, router in module.routers:
             api.add_router(prefix, router)
+    api.add_router("", "archivebox.mcp.views.router")
     api.add_router("/auth/", "archivebox.api.v1_auth.router")
     api.add_router("/core/", "archivebox.api.v1_core.router")
     api.add_router("/crawls/", "archivebox.api.v1_crawls.router")

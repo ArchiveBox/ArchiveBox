@@ -15,6 +15,7 @@ from typing import Any, TYPE_CHECKING
 
 import rich_click as click
 
+from archivebox.cli import cli_queryset, get_cli_user_pk
 from archivebox.config import CONSTANTS
 from archivebox.misc.util import enforce_types, docstring
 from archivebox.misc.util import parse_filesize_to_bytes
@@ -124,7 +125,6 @@ def add(
 
     # import models once django is set up
     from archivebox.crawls.models import Crawl
-    from archivebox.base_models.models import get_or_create_system_user_pk
     from archivebox.personas.models import Persona
     from archivebox.misc.logging_util import printable_filesize
     from archivebox.misc.system import get_dir_size
@@ -133,9 +133,9 @@ def add(
 
     from archivebox.core.models import Folder, Snapshot
 
-    if folder_id is not None and not Folder.objects.filter(pk=folder_id).exists():
+    if folder_id is not None and not cli_queryset(Folder, "change").filter(pk=folder_id).exists():
         raise ValueError("Folder does not exist")
-    created_by_id = created_by_id or get_or_create_system_user_pk()
+    created_by_id = created_by_id or get_cli_user_pk()
     started_at = timezone.now()
 
     if isinstance(urls, str):

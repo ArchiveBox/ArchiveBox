@@ -7,7 +7,7 @@
 <style>
 * { box-sizing:border-box }
 :root { font: 16px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; color:#271e24; background:#f7f5f6; --berry:#9b2854; --line:#ddd6da }
-body { margin:0 auto; padding:clamp(20px,6vh,68px) 16px; max-width:560px }
+body { margin:0 auto; padding:clamp(20px,5vh,54px) 16px; max-width:960px }
 header,.row,button,.choice { display:flex;align-items:center;gap:10px }
 header { font-size:21px;font-weight:700;letter-spacing:-.6px;margin-bottom:24px }
 img { border-radius:9px }
@@ -28,8 +28,6 @@ button:disabled { opacity:.6;cursor:wait }
 .choice:before,.choice:after { content:"";height:1px;flex:1;background:var(--line) }
 small { display:block;color:#71616b;overflow-wrap:anywhere;font-size:14px;font-weight:400 }
 .row { justify-content:space-between;padding:10px 0;overflow-wrap:anywhere }
-.actions { display:flex;gap:6px }
-@media (max-width:490px) { #list .row { align-items:flex-start;flex-direction:column } }
 .row+.row { border-top:1px solid var(--line) }
 .row button { flex:none;white-space:nowrap;font-size:14px;width:auto;padding:7px 10px }
 .qr { padding:0 }
@@ -37,17 +35,40 @@ small { display:block;color:#71616b;overflow-wrap:anywhere;font-size:14px;font-w
 a { color:var(--berry) }
 @media (max-width:380px) { .qr { flex-direction:column } .qr button { width:100% } }
 #message { margin:0 0 14px;color:var(--berry);font-size:15px }
-#message:empty,[hidden] { display:none }
+output { font-size:14px;color:#695860 }
+output:empty,#message:empty,[hidden] { display:none }
 video { width:100%;border-radius:10px;margin:12px 0 0 }
-.tabs { display:flex;padding:4px;background:#f3eff1;border-radius:10px;margin:18px 0 }
-.tabs button { background:transparent;border:none;color:#695860;padding:8px }
-.tabs button[aria-pressed=true] { background:white;color:var(--berry);box-shadow:0 1px 4px #30172316 }
+main { display:grid; grid-template-columns:minmax(0,1.55fr) minmax(260px,1fr); align-items:start; gap:20px }
+header { margin-bottom:18px }
+header a { font-size:14px; margin-left:auto; font-weight:550; letter-spacing:0 }
+aside { padding:6px 12px }
+aside p, .hint { color:#695860; font-size:15px; margin:0 0 17px }
+aside h2 { margin-top:18px }
+aside h2:first-child { margin-top:0 }
+aside blockquote { margin:0 0 12px; padding-left:12px; border-left:3px solid #dfb8c7; font-size:15px }
+nav { border-top:1px solid var(--line); margin-top:24px; padding-top:12px }
+nav a { display:flex; justify-content:space-between; align-items:center; padding:7px 0; font-weight:550; font-size:15px }
+nav a:after { content:"↗"; font-weight:400 }
+a { text-decoration:none }
+a:hover { text-decoration:underline }
+#list .row { display:grid; gap:12px; grid-template-columns:minmax(0,1fr); justify-content:stretch }
+#list small { margin-top:4px }
+.actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; font-size:14px }
+.actions a { padding:4px }
+.actions button:last-child { margin-left:auto; color:#725661 }
+.check { display:flex; align-items:center; gap:9px; margin:14px 0 0 }
+.check input { width:18px; height:18px; margin:0; accent-color:var(--berry) }
+#address label small { margin-top:4px }
+@media(max-width:730px) { main { display:block } body { max-width:570px } aside { padding:10px 6px } }
+@media(max-width:420px) { .actions { gap:5px } .actions button { padding:6px 8px } }
 </style>
-<header><img src="icon.png" width="36" height="36" alt="">ArchiveBox</header>
+<header><img src="icon.png" width="36" height="36" alt="">ArchiveBox<a target="_blank" rel="noreferrer" href="https://archivebox.io/">archivebox.io ↗</a></header>
 <main>
+<div>
 <section id="saved" hidden><h2>Connected servers</h2><div id="list"></div></section>
 <section>
 <h1>Add server</h1>
+<p class="hint">Scan the QR code from your ArchiveBox server app or enter its addresses.</p>
 <p role="status" id="message"></p>
 <form id="form">
 <div id="address">
@@ -58,23 +79,36 @@ video { width:100%;border-radius:10px;margin:12px 0 0 }
 <input type="file" id="file" accept="image/*" hidden>
 <video id="video" playsinline muted hidden></video>
 <div class="choice">or</div>
-<label>Server URLs<textarea name="url" rows="2" placeholder="One address per line" required spellcheck="false"></textarea></label>
+<label>Server URLs<small>One address per line for the same collection.</small><textarea name="url" rows="2" placeholder="One address per line" required spellcheck="false"></textarea></label>
 
 <button type="submit" id="next">Continue</button>
 </div>
 <div id="account" hidden>
 <div class="row"><strong id="origin"></strong><button id="back" type="button">Change</button></div>
 <label>Server name<input name="name" maxlength="64" autocomplete="off"></label>
-<div class="tabs"><button type="button" id="login">Sign in</button><button type="button" id="key">API key</button></div>
-<div id="credentials">
-<label>Username<input name="username" autocomplete="username"></label>
-<label>Password<input name="password" type="password" autocomplete="current-password"></label>
-</div>
-<label id="token" hidden>API key <a id="getkey" target="_blank" rel="noreferrer">Get key</a><input name="token" type="password" autocomplete="off"></label>
-<button type="submit" id="save">Sign in &amp; save</button>
+<p class="hint"><a id="getkey" target="_blank" rel="noreferrer">Sign in to ArchiveBox ↗</a> and copy an unrestricted API key from your superuser account.</p>
+<label>API key<input name="token" type="password" autocomplete="off" spellcheck="false"></label>
+<label class="check"><input type="checkbox" name="read_only">Read-only access to this server</label>
+<button type="submit" id="save">Save server</button>
 </div>
 </form>
 </section>
+</div>
+<aside>
+<h2>Use ArchiveBox in chat</h2>
+<p>Search saved pages, archive links, organize folders, and review crawl results. Name several servers in one request to compare collections.</p>
+<blockquote>“Find articles about web archiving across all my servers.”</blockquote>
+<blockquote>“Which captures failed in my latest crawl?”</blockquote>
+<h2>Connect from anywhere</h2>
+<p>Save your LAN, Tailscale, and public URLs together. ArchiveBox uses a reachable address for each request.</p>
+<nav aria-label="ArchiveBox resources">
+<a href="https://archivebox.io/guide/tailscale/" target="_blank" rel="noreferrer">Tailscale setup guide</a>
+<a href="https://archivebox.io/docs/" target="_blank" rel="noreferrer">Documentation</a>
+<a href="https://github.com/ArchiveBox/ArchiveBox/blob/dev/archivebox/mcp/README.md" target="_blank" rel="noreferrer">MCP tools and examples</a>
+<a href="https://github.com/ArchiveBox/ArchiveBox" target="_blank" rel="noreferrer">GitHub</a>
+<a href="https://github.com/ArchiveBox/ArchiveBox/issues/new/choose" target="_blank" rel="noreferrer">Report an issue</a>
+</nav>
+</aside>
 </main>
 <script src="jsQR.min.js"></script>
 <script src="setup.js"></script>

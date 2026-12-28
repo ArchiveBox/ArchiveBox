@@ -5,6 +5,8 @@ from uuid import UUID
 __package__ = "archivebox.cli"
 
 import rich_click as click
+
+from archivebox.cli import cli_queryset, get_cli_user_pk
 from rich import print
 
 from archivebox.misc.util import enforce_types, docstring
@@ -24,19 +26,19 @@ def schedule(
     import_path: str | None = None,
     config: dict[str, object] | None = None,
     folder_id: UUID | None = None,
+    created_by_id: int | None = None,
 ):
     """Manage database-backed scheduled crawls processed by the crawl runner."""
 
     from django.utils import timezone
 
-    from archivebox.base_models.models import get_or_create_system_user_pk
     from archivebox.crawls.models import Crawl, CrawlSchedule
     from archivebox.crawls.schedule_util import validate_schedule
     from archivebox.workers.runner import run_pending_crawls
 
     from archivebox.core.models import Folder
 
-    if folder_id is not None and not Folder.objects.filter(pk=folder_id).exists():
+    if folder_id is not None and not cli_queryset(Folder, "change").filter(pk=folder_id).exists():
         raise ValueError("Folder does not exist")
     config_overrides = dict(config or {})
     depth = int(depth)
@@ -63,7 +65,7 @@ def schedule(
         schedule_str = (every or "day").strip()
         validate_schedule(schedule_str)
 
-        created_by_id = get_or_create_system_user_pk()
+        created_by_id = created_by_id or get_cli_user_pk()
         is_update_schedule = not import_path
         template_urls = import_path or ""
         template_label = (f"Scheduled import: {template_urls}" if import_path else "Scheduled ArchiveBox update")[:64]

@@ -10,7 +10,7 @@ async function refresh(payload) {
     })
     const data = await response.json()
     if (!response.ok) throw new Error(data.error)
-    if (payload?.discover) return data
+    if (payload?.discover || payload?.check) return data
     el('saved').hidden = !data.length
     el('list').replaceChildren()
     for (const account of data) {
@@ -18,7 +18,7 @@ async function refresh(payload) {
         row.className = 'row'
         const name = document.createElement('strong')
         const detail = document.createElement('small')
-        name.textContent = account.name
+        name.textContent = account.name + (account.read_only ? ' · Read only' : '')
         detail.textContent = account.username + ' · ' + account.addresses.join(' · ')
         name.append(detail)
         const edit = document.createElement('button')
@@ -27,6 +27,7 @@ async function refresh(payload) {
             start()
             fields.url.value = account.addresses.join('\n')
             fields.name.value = account.name
+            fields.read_only.checked = account.read_only
             fields.url.focus()
             message('')
         }
@@ -40,29 +41,43 @@ async function refresh(payload) {
         }
         const actions = document.createElement('div')
         actions.className = 'actions'
-        actions.append(edit, remove)
-        row.append(name, actions)
+        const check = document.createElement('button')
+        check.textContent = 'Test'
+        const status = document.createElement('output')
+        check.onclick = async () => {
+            status.textContent = 'Checking connection…'
+            check.disabled = true
+            try {
+                const result = await refresh({check: account.name})
+                status.textContent = 'Connected via ' + result.transport + ' at ' + result.url
+            } catch (error) { status.textContent = error.message }
+            finally { check.disabled = false }
+        }
+        actions.append(check, edit)
+        for (const [title, path] of [['Admin','/admin/'], ['API docs','/api/v1/docs']]) {
+            const link = document.createElement('a')
+            link.href = new URL(path, account.url).href
+            link.textContent = title
+            link.target = '_blank'
+            link.rel = 'noreferrer'
+            actions.append(link)
+        }
+        actions.append(remove)
+        row.append(name, actions, status)
         el('list').append(row)
     }
 }
 refresh().catch(error => message(error.message))
+fetch('defaults').then(response => response.json()).then(defaults => {
+    if (!fields.url.value) fields.url.value = defaults.addresses.join('\n')
+    fields.read_only.defaultChecked = fields.read_only.disabled = defaults.read_only
+}).catch(error => message(error.message))
 
-function signIn(login) {
-    el('login').ariaPressed = String(login)
-    el('key').ariaPressed = String(!login)
-    el('credentials').hidden = !login
-    el('token').hidden = login
-    fields.username.required = fields.password.required = login
-    fields.token.required = !login
-    el('save').textContent = login ? 'Sign in & save' : 'Save server'
-}
-el('login').onclick = () => signIn(true)
-el('key').onclick = () => signIn(false)
 function start() {
     el('form').reset()
     el('address').hidden = false
     el('account').hidden = true
-    for (const field of ['username','password','token','name']) fields[field].required = false
+    fields.token.required = fields.name.required = false
 }
 el('back').onclick = () => {
     const urls = fields.url.value
@@ -92,16 +107,13 @@ el('form').onsubmit = async event => {
             el('origin').textContent = url.origin
             el("getkey").href = url.origin + "/admin/api/apitoken/"
             fields.name.value ||= url.host.replaceAll(':', '-').replace(/[[\]]/g, '')
-            fields.name.required = true
-            el('login').disabled = url.protocol !== 'https:' && !['localhost','127.0.0.1','[::1]'].includes(url.hostname)
-            signIn(!el('login').disabled)
+            fields.token.required = fields.name.required = true
             fields.name.select()
             return
         }
         el('save').disabled = true
         const name = fields.name.value.trim()
-        const auth = el('credentials').hidden ? {token: fields.token.value.trim()} : {username: fields.username.value, password: fields.password.value}
-        await refresh({name, ...connection, ...auth})
+        await refresh({name, ...connection, token: fields.token.value.trim(), read_only: fields.read_only.checked})
         start()
         message(name + ' connected.')
     } catch (error) { message(error.message) }

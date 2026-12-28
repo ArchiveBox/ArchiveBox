@@ -15,6 +15,7 @@ from pydantic import Field, model_validator
 
 from archivebox.misc.util import ansi_to_html
 from archivebox.core.models import Folder, SnapshotQuerySet
+from archivebox.cli import cli_queryset
 
 
 # router for API that exposes archivebox cli subcommands as REST endpoints
@@ -143,7 +144,7 @@ def cli_add(request: HttpRequest, args: AddCommandSchema):
     from archivebox.misc.util import validate_url
 
     if args.folder_id is not None:
-        folder = get_object_or_404(Folder, pk=args.folder_id)
+        folder = get_object_or_404(cli_queryset(Folder, "change", user=request.user), pk=args.folder_id)
         if folder.is_smart and not folder.is_container:
             raise HttpError(400, "Choose a regular folder as the destination.")
     config_overrides: dict[str, object] = {}
@@ -217,6 +218,7 @@ def cli_update(request: HttpRequest, args: UpdateCommandSchema):
         raise HttpError(400, str(err)) from err
 
     update_kwargs = snapshot_filter_kwargs(args, default_filter_type="substring")
+    update_kwargs["user"] = request.user
     update_kwargs["status"] = status
     update_kwargs["stop_daemon_stack"] = False
 
@@ -251,7 +253,7 @@ def cli_schedule(request: HttpRequest, args: ScheduleCommandSchema):
     from archivebox.cli.archivebox_schedule import schedule
 
     if args.folder_id is not None:
-        folder = get_object_or_404(Folder, pk=args.folder_id)
+        folder = get_object_or_404(cli_queryset(Folder, "change", user=request.user), pk=args.folder_id)
         if folder.is_smart and not folder.is_container:
             raise HttpError(400, "Choose a regular folder as the destination.")
     config_overrides: dict[str, object] = {}
@@ -260,6 +262,7 @@ def cli_schedule(request: HttpRequest, args: ScheduleCommandSchema):
     if args.update or args.overwrite:
         config_overrides["ONLY_NEW"] = False
     result = schedule(
+        created_by_id=request.user.pk,
         import_path=args.import_path,
         add=args.add,
         show=args.show,
@@ -297,7 +300,7 @@ def cli_search(request: HttpRequest, args: ListCommandSchema):
     as_csv = search_kwargs.pop("as_csv")
     with_headers = search_kwargs.pop("with_headers")
     try:
-        snapshots = build_snapshot_queryset(**search_kwargs).select_related("crawl", "crawl__created_by")
+        snapshots = build_snapshot_queryset(user=request.user, **search_kwargs).select_related("crawl", "crawl__created_by")
     except ValueError as err:
         raise HttpError(400, str(err)) from err
 
@@ -340,7 +343,9 @@ def cli_remove(request: HttpRequest, args: RemoveCommandSchema):
     timeout_arg = remove_kwargs.pop("timeout")
     timeout = min(float(timeout_arg if timeout_arg is not None else 60.0), 60.0)
     try:
-        snapshots_to_remove = cast(SnapshotQuerySet, Snapshot.objects.order_by("-created_at")).search(**remove_kwargs)
+        snapshots_to_remove = cast(SnapshotQuerySet, cli_queryset(Snapshot, "delete", user=request.user).order_by("-created_at")).search(
+            **remove_kwargs,
+        )
     except ValueError as err:
         raise HttpError(400, str(err)) from err
 

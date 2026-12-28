@@ -1,0 +1,46 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "archivebox",
+  "version": "1.2.1",
+  "description": "Search saved pages, archive URLs, and manage your ArchiveBox servers.",
+  "author": {
+    "name": "ArchiveBox",
+    "url": "https://archivebox.io"
+  },
+  "homepage": "https://archivebox.io",
+  "repository": "https://github.com/ArchiveBox/ArchiveBox",
+  "license": "MIT",
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "ArchiveBox",
+        "shortDescription": "Search saved pages, archive URLs, and manage your ArchiveBox servers.",
+        "longDescription": "Search archived pages and full text, save URLs, organize snapshots into folders, and check crawl results across your ArchiveBox servers.\n\nAsk “Connect an ArchiveBox server” to open setup. Scan the server app’s QR code or enter its URLs, then sign in to ArchiveBox and copy your superuser API key into setup. Save local network, Tailscale, and public addresses together for each server.\n\nTry “Search all my archives for climate policy and group results by server” or “Show the failed captures from my latest crawl.”\n\n[Documentation](https://archivebox.io/docs/) · [Tailscale setup](https://archivebox.io/guide/tailscale/) · [GitHub](https://github.com/ArchiveBox/ArchiveBox) · [Report an issue](https://github.com/ArchiveBox/ArchiveBox/issues/new/choose)",
+        "developerName": "ArchiveBox",
+        "category": "Productivity",
+        "capabilities": [
+          "Read",
+          "Write"
+        ],
+        "websiteURL": "https://archivebox.io",
+        "brandColor": "#9b2854",
+        "composerIcon": "./assets/icon.png",
+        "logo": "./assets/icon.png",
+        "defaultPrompt": [
+          "Connect an ArchiveBox server by QR code or URL.",
+          "Search all my archives for web archiving and group results by server.",
+          "Which captures failed in my latest crawl?"
+        ]
+      }
+    }
+  },
+  "keywords": [
+    "archivebox",
+    "web archiving",
+    "bookmarks",
+    "snapshots",
+    "full-text search",
+    "self-hosted",
+    "mcp"
+  ]
+}

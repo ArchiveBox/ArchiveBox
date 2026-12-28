@@ -4,6 +4,7 @@ import json
 
 import rich_click as click
 
+from archivebox.cli import cli_queryset, get_cli_user_pk
 from archivebox.misc.jsonl import write_record, write_record_table
 
 
@@ -18,7 +19,7 @@ def list_folders(format):
     """List folders with rules, parent IDs and names."""
     from archivebox.core.models import Folder
 
-    write_record_table((folder.to_json() for folder in Folder.objects.select_related("parent", "created_by")), format=format)
+    write_record_table((folder.to_json() for folder in cli_queryset(Folder).select_related("parent", "created_by")), format=format)
 
 
 @main.command("get")
@@ -28,7 +29,7 @@ def get_folder(folder_id):
     from archivebox.core.models import Folder
 
     try:
-        folder = Folder.objects.get(pk=folder_id)
+        folder = cli_queryset(Folder).get(pk=folder_id)
     except Folder.DoesNotExist as error:
         raise click.ClickException(f"Folder not found: {folder_id}") from error
     write_record(folder.to_json())
@@ -42,7 +43,6 @@ def get_folder(folder_id):
 def create_folder(name, parent_id, rules, position):
     """Create a regular or smart folder using native rule validation."""
     from django.core.exceptions import ValidationError
-    from archivebox.base_models.models import get_or_create_system_user_pk
     from archivebox.core.models import Folder
 
     try:
@@ -51,7 +51,7 @@ def create_folder(name, parent_id, rules, position):
             parent_id=parent_id,
             rules=json.loads(rules) if rules else None,
             position=position,
-            created_by_id=get_or_create_system_user_pk(),
+            created_by_id=get_cli_user_pk(),
         )
     except (ValueError, ValidationError) as error:
         raise click.ClickException(str(error)) from error
@@ -68,7 +68,7 @@ def update_folder(folder_id, data):
     from archivebox.core.models import Folder
 
     try:
-        folder = Folder.objects.get(pk=folder_id)
+        folder = cli_queryset(Folder, "change").get(pk=folder_id)
         values = json.loads(data)
         if not isinstance(values, dict) or set(values) - {"name", "parent_id", "position", "rules"}:
             raise ValueError("Use name, parent_id, position, or rules.")
@@ -94,7 +94,7 @@ def delete_folder(folder_id, yes):
     from archivebox.core.models import Folder
 
     try:
-        Folder.objects.get(pk=folder_id).delete()
+        cli_queryset(Folder, "delete").get(pk=folder_id).delete()
     except Folder.DoesNotExist as error:
         raise click.ClickException(f"Folder not found: {folder_id}") from error
     except ValidationError as error:
@@ -118,7 +118,9 @@ def move_snapshots(snapshot_ids, destination_id):
     from django.core.exceptions import ValidationError
     from archivebox.core.models import Folder, Snapshot
 
-    snapshots = Snapshot.objects.filter(pk__in=snapshot_ids)
+    snapshots = cli_queryset(Snapshot, "change").filter(pk__in=snapshot_ids)
+    if destination_id and not cli_queryset(Folder, "change").filter(pk=destination_id).exists():
+        raise click.ClickException(f"Destination folder not found: {destination_id}")
     missing = set(snapshot_ids) - set(snapshots.values_list("pk", flat=True))
     if missing:
         raise click.ClickException(f"Snapshots not found: {', '.join(sorted(str(pk) for pk in missing))}")

@@ -45,7 +45,7 @@ def _build_filtered_snapshots_queryset(
     reverse = kwargs.pop("reverse", False)
     from archivebox.core.models import SnapshotQuerySet
 
-    snapshots = cast(SnapshotQuerySet, build_snapshot_queryset(**kwargs))
+    snapshots = cast(SnapshotQuerySet, build_snapshot_queryset(action="change", **kwargs))
     # Keyset paging reads the explicit ordering to choose range predicates.
     # QuerySet.reverse() only flips SQL generation, skipping later pages.
     order = [kwargs.get("sort") or "-created_at", "-id"]
@@ -95,6 +95,7 @@ def update(
     storage: str | None = None,
     reverse: bool = False,
     stop_daemon_stack: bool = True,
+    user=None,
     **options,
 ) -> None:
     """
@@ -152,6 +153,7 @@ def update(
 
     def selected_snapshots():
         return _build_filtered_snapshots_queryset(
+            user=user,
             filter_patterns=filter_patterns,
             filter_type=filter_type,
             status=status,
@@ -302,6 +304,7 @@ def update(
                     if is_filtered_update:
                         print("[*] Processing filtered snapshots from database...")
                         stats = process_filtered_snapshots(
+                            user=user,
                             filter_patterns=filter_patterns,
                             filter_type=filter_type,
                             status=status,
@@ -721,6 +724,7 @@ def process_filtered_snapshots(
     queue_for_archiving: bool = True,
     reverse: bool = False,
     wait_for_turn=None,
+    user=None,
 ) -> dict[str, Any]:
     """Process snapshots matching filters (DB query only)."""
     from archivebox.core.models import Snapshot
@@ -733,6 +737,7 @@ def process_filtered_snapshots(
         stats.update(migrated=0, deferred=0)
 
     snapshots = _build_filtered_snapshots_queryset(
+        user=user,
         filter_patterns=filter_patterns,
         filter_type=filter_type,
         status=status,

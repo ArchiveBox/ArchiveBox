@@ -37,6 +37,8 @@ import sys
 from collections.abc import Iterable
 
 import rich_click as click
+
+from archivebox.cli import cli_queryset, get_cli_user_pk
 from rich import print as rprint
 
 from archivebox.cli.cli_util import apply_filters
@@ -67,10 +69,9 @@ def create_crawl(
     """
     from archivebox.misc.jsonl import read_args_or_stdin, write_record, TYPE_CRAWL
     from archivebox.misc.util import validate_url
-    from archivebox.base_models.models import get_or_create_system_user_pk
     from archivebox.crawls.models import Crawl
 
-    created_by_id = created_by_id or get_or_create_system_user_pk()
+    created_by_id = created_by_id or get_cli_user_pk()
     is_tty = sys.stdout.isatty()
 
     # Collect all input records
@@ -190,7 +191,7 @@ def list_crawls(
 
     is_tty = sys.stdout.isatty()
 
-    queryset = Crawl.objects.all().order_by("-created_at")
+    queryset = cli_queryset(Crawl).order_by("-created_at")
 
     # Apply filters
     filter_kwargs = {
@@ -256,7 +257,7 @@ def update_crawls(
             continue
 
         try:
-            crawl = Crawl.objects.get(id=crawl_id)
+            crawl = cli_queryset(Crawl, "change").get(id=crawl_id)
 
             if status:
                 if status not in Crawl.StatusChoices.values:
@@ -321,7 +322,7 @@ def delete_crawls(yes: bool = False, dry_run: bool = False) -> int:
         rprint("[yellow]No valid crawl IDs in input[/yellow]", file=sys.stderr)
         return 1
 
-    crawls = Crawl.objects.filter(id__in=crawl_ids)
+    crawls = cli_queryset(Crawl, "delete").filter(id__in=crawl_ids)
     count = crawls.count()
 
     if count == 0:

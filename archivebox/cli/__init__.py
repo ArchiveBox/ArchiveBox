@@ -28,6 +28,34 @@ if "--init" in sys.argv or "--quick-init" in sys.argv:
     os.environ["ARCHIVEBOX_WANTS_INIT"] = "1"
 
 
+def get_cli_user():
+    """Only trusted callers pass a validated Django user in the Click context."""
+    from django.contrib.auth.models import User
+
+    context = click.get_current_context(silent=True)
+    return context.find_object(User) if context else None
+
+
+def get_cli_user_pk():
+    from archivebox.base_models.models import get_or_create_system_user_pk
+
+    user = get_cli_user()
+    return user.pk if user else get_or_create_system_user_pk()
+
+
+def cli_queryset(model, action="view", *, user=None):
+    """Apply model permissions and the same row scope as admin before filtering or paging."""
+    from archivebox.core.permissions import scoped_records
+
+    user = user if user is not None else get_cli_user()
+    rows = model.objects.all()
+    if user is None:  # Ordinary CLI invocations run as the collection owner.
+        return rows
+    if not user.has_perm(f"{model._meta.app_label}.{action}_{model._meta.model_name}"):
+        return rows.none()
+    return scoped_records(user, rows, action)
+
+
 class ArchiveBoxGroup(click.Group):
     """lazy loading click group for archivebox commands"""
 

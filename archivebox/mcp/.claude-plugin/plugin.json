@@ -1,0 +1,29 @@
+{
+  "name": "archivebox",
+  "version": "1.2.1",
+  "description": "Search archived pages and full text, save URLs, organize snapshots into folders, and check crawl results across your ArchiveBox servers. Ask “Connect an ArchiveBox server” to open setup. Scan the server app’s QR code or enter its URLs, then sign in to ArchiveBox and copy your superuser API key into setup. Save local network, Tailscale, and public addresses together for each server.",
+  "author": {
+    "name": "ArchiveBox",
+    "url": "https://archivebox.io"
+  },
+  "homepage": "https://archivebox.io",
+  "repository": "https://github.com/ArchiveBox/ArchiveBox",
+  "license": "MIT",
+  "mcpServers": {
+    "archivebox": {
+      "command": "/bin/sh",
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/archivebox.sh"
+      ]
+    }
+  },
+  "keywords": [
+    "archivebox",
+    "web archiving",
+    "bookmarks",
+    "snapshots",
+    "full-text search",
+    "self-hosted",
+    "mcp"
+  ]
+}

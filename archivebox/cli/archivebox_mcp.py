@@ -23,6 +23,9 @@ def mcp(remote: bool = False):
     as tools that AI agents can discover and execute. It communicates via JSON-RPC
     2.0 over stdin/stdout.
 
+    Local tools require an unrestricted superuser API key from a saved
+    connection to this collection or ARCHIVEBOX_API_KEY.
+
     Example usage with an MCP client:
         archivebox mcp < requests.jsonl > responses.jsonl
 
@@ -39,7 +42,7 @@ def mcp(remote: bool = False):
 
 
 @click.command()
-@click.option("--remote", is_flag=True, help="Connect to saved ArchiveBox servers without loading a local collection.")
+@click.option("--remote/--local", default=False, help="Connect to saved servers or use the local collection with a superuser API key.")
 @docstring(mcp.__doc__)
 def main(**kwargs):
     """Start the MCP server in stdio mode"""
