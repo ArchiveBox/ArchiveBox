@@ -25,7 +25,7 @@
         {% if output_path %}
         async function resolveZipImages(root, path, signal) {
           // The projected README has already gone through the snapshot's
-          // replay hooks, including GitHub's canonical URL -> saved image mapping.
+          // document hooks, including GitHub's canonical URL -> saved image mapping.
           // Keep using the ZIP for the source, downloads and repository files.
           const projection = root.nodeType === Node.DOCUMENT_NODE;
           const images = root.querySelectorAll("img[src]");
@@ -99,9 +99,12 @@
             const url = new URL(file.preview);
             if (url.protocol === "file:") url.hash = "previewer=" + mode;
             else {
-              url.searchParams.set("previewer", mode);
-              for (const [key, value] of viewParams) {
-                if (key.startsWith("previewer_")) url.searchParams.append(key, value);
+              if (mode !== "card") {
+                url.searchParams.delete("card");
+                url.searchParams.set("previewer", mode);
+                for (const [key, value] of viewParams) {
+                  if (key.startsWith("previewer_")) url.searchParams.append(key, value);
+                }
               }
               if (mode === "card" || file.previewers.find(item => item.name === mode)?.plugin) {
                 url.searchParams.delete("raw");
@@ -140,7 +143,7 @@
             content.append(player);
             return;
           }
-          // Let staticfiles select and stream its normal viewer, including
+          // Let staticfiles select and stream its normal previewer, including
           // ranged formats larger than the in-memory limit for archive entries.
           if (file.preview) {
             const frame = el("iframe");

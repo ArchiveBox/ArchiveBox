@@ -1073,7 +1073,8 @@ def _plugin_full_preview_response(
     path_parts = Path(rel_path).parts
     plugin = get_plugin_name(result.plugin) if result else (path_parts[0] if len(path_parts) > 1 else "")
     # A playlist link can select any saved track, even one from another extractor.
-    media_preview = request.GET.get("card") == "ytdlp"
+    card = request.GET.get("card")
+    media_preview = card == "ytdlp"
     if media_preview and Path(rel_path).suffix.lower() not in CONSTANTS.VIDEO_FILE_EXTS | FILETYPE_EXTENSIONS["audio"]:
         # The grid also includes extensionless responses identified by their saved MIME type.
         files = result.output_file_map() if result else {}
@@ -1081,7 +1082,7 @@ def _plugin_full_preview_response(
         media_preview = str(info.get("mimetype")).lower().startswith(("video/", "audio/"))
     if media_preview:
         plugin = "ytdlp"
-    elif result and request.GET.get("card"):
+    elif result and card and card != plugin:
         plugin = _output_card_plugin(request, result, rel_path)
     # Previewer selection can already inspect the saved file. Resolve and
     # validate its root once under the same deadline as the preview itself.
@@ -1105,7 +1106,7 @@ def _plugin_full_preview_response(
         _resolve_archive_path(document_root, rel_path, request=request)
 
     previewer = None
-    if not media_preview:
+    if not media_preview and not (card and card == plugin):
         files = result.output_file_map() if result else {}
         info = files.get(rel_path) or files.get(rel_path.removeprefix(f"{plugin}/")) or {}
         previewer = get_file_previewer(
@@ -1165,7 +1166,7 @@ def _plugin_full_preview_response(
             snapshot_details_url=build_snapshot_detail_url(snapshot, request=request),
             context={"request": request},
         )
-    thumbnail = request.GET.get("titlebar") == "0" and not request.GET.get("previewer")
+    thumbnail = request.GET.get("titlebar") == "0" and not card and not request.GET.get("previewer")
     if request.GET.get("titlebar") == "0":
         from archivebox.core.templatetags.core_tags import CARD_TITLEBAR_STYLE, TITLEBAR_STYLE
 

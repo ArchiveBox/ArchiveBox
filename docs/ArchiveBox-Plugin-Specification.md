@@ -326,7 +326,8 @@ A standalone browser uses a directory URL with `?files=1`. On a snapshot detail 
 | `browse_sort`, `browse_type` | Comma-separated columns, with `-` for descending order, and the grid’s file type group. |
 | `browse_zip` | Git repository layout, `repository-tree` or `repository-card`. |
 | `browse_focus` | Filename relative to the open directory, or snapshot-relative path in a selection. |
-| `previewer` | Name of a matching renderer. |
+| `previewer` | Name of a matching renderer for the selected file. |
+| `card` | Name of the full card to open for a saved result. Choose either `card` or `previewer` for a given selection. |
 | `previewer_*` | Parameters for the active renderer, such as `previewer_lineno=96&previewer_highlight=0` for Source or `previewer_paper=0&previewer_filter=Daher` for Citations. |
 
 Read previewer options from `location.search`. To update a permalink, send `parent.postMessage({type: "archivebox-previewer-state", params: {filter: value}, replace: true}, "*")` from the selected frame. The browser prefixes each key with `previewer_` and removes keys set to `null`. Use `replace: true` for continuous changes such as typing.

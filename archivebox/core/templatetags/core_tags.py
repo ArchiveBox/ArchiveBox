@@ -754,7 +754,7 @@ def _build_snapshot_preview_url(
     if plugin and len(path_parts) > 1 and get_plugin_name(path_parts[0]) != plugin and not file_view:
         return f"{url}{separator}preview=1&raw=1"
     # Preserve an extractor's own primary card when another plugin also
-    # offers a format viewer. The file browser selects the latter directly.
+    # offers a file previewer. The file browser selects the latter directly.
     if (
         file_view
         and file_view[0] != plugin
@@ -762,7 +762,7 @@ def _build_snapshot_preview_url(
         and path_part == get_plugin_default_output_path(plugin)
         and get_plugin_template(plugin, "full", fallback=False)
     ):
-        return f"{url}{separator}preview=1&previewer=card"
+        return f"{url}{separator}preview=1&card={quote(plugin, safe='')}"
     return f"{url}{separator}preview=1"
 
 

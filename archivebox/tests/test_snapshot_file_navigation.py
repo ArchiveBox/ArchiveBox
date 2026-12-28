@@ -365,6 +365,10 @@ def test_scoped_file_browser_keeps_originals_and_only_previews_saved_images(snap
         if get_plugin_catalog()["screenshot"].manifest.get("snapshot_files"):
             expect(viewer.locator("body")).to_have_attribute("data-layout", "preview")
             expect(viewer.locator("#entries .entry-name")).to_have_text(["../", "screenshot.png"])
+            card_frame = viewer.locator("#content iframe")
+            expect(card_frame).to_be_visible()
+            frame_url = card_frame.get_attribute("src") or ""
+            assert "card=screenshot" in frame_url and "previewer=" not in frame_url
             viewer = viewer.frame_locator("#content iframe")
             expect(viewer.locator("body")).not_to_have_css("overflow", "clip")
         capture = viewer.locator("img.screenshot-fullscreen")

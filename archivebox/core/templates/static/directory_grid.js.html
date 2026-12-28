@@ -249,7 +249,11 @@
           else viewParams.delete("browse_sort");
           if (lastFile) viewParams.set("browse_focus", lastFile.path);
           else viewParams.delete("browse_focus");
-          if (!selected || modeButtons.hidden) viewParams.delete("previewer");
+          if (!selected || modeButtons.hidden) {
+            viewParams.delete("previewer");
+            viewParams.delete("card");
+            clearPreviewerParams();
+          }
           const url = new URL(location.href);
           // Preserve readable sort separators without decoding filenames.
           const params = viewParams.toString().replace(/(^|&)browse_sort=[^&]*/, part => part.replaceAll("%2C", ","));

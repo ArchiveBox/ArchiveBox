@@ -885,7 +885,11 @@
         }
         function browse(next) {
           if (previewLayout(layout)) closePreview();
-          if (ready) viewParams.delete("previewer");
+          if (ready) {
+            viewParams.delete("previewer");
+            viewParams.delete("card");
+            clearPreviewerParams();
+          }
           if (ready) search.value = "";
           const prefix = next;
           const zip = byId("download-zip");
@@ -945,14 +949,20 @@
           const keys = [...viewParams.keys()];
           for (const key of keys) if (key.startsWith("previewer_")) viewParams.delete(key);
         }
+        function selectRenderer(file, mode) {
+          viewParams.delete("card");
+          viewParams.delete("previewer");
+          if (mode === "card" && file.card) viewParams.set("card", file.card);
+          else if (mode) viewParams.set("previewer", mode);
+          selectView(mode);
+        }
         modeButtons.onclick = event => {
           const mode = event.target.dataset.view;
           if (!mode || !selected) return;
           event.preventDefault();
           if (event.target.getAttribute("aria-pressed") === "true") return;
-          selectView(mode);
           clearPreviewerParams();
-          viewParams.set("previewer", mode);
+          selectRenderer(selected, mode);
           saveLayout();
           if (selected.url && /^(audio|video)\//.test(selected.type)) {
             clearPreview();
@@ -1000,16 +1010,16 @@
             return link;
           }));
           modeButtons.hidden = !choices.length;
-          const requested = viewParams.get("previewer");
+          const requested = file.card && viewParams.get("card") === file.card ? "card" : viewParams.get("previewer");
           const preferred = choices.find(item => item.name === requested)
             || choices.find(item => item.plugin || item.name === "card")
             // SVG also supports Source. Open the image unless another view was requested.
             || choices.find(item => item.name === "image")
             || (choices.find(item => item.name === "{{ initial_view|default:'source'|escapejs }}"))
             || choices[0];
-          if (preferred && (choices.length > 1 || requested || preferred.plugin)) viewParams.set("previewer", preferred.name);
-          else viewParams.delete("previewer");
-          selectView(preferred?.name);
+          if (requested && requested !== preferred?.name) clearPreviewerParams();
+          selectRenderer(file, preferred?.name);
+          if (!requested && choices.length === 1 && !preferred?.plugin && !file.card) viewParams.delete("previewer");
           return preferred?.name;
         }
         let selection = 0;
@@ -1017,6 +1027,7 @@
           const current = ++selection;
           const readyAtSelection = ready;
           if (lastFile && lastFile !== file) {
+            viewParams.delete("card");
             viewParams.delete("previewer");
             clearPreviewerParams();
           }
@@ -1037,13 +1048,14 @@
             // Only probe the selection. Listing a folder never reads its files.
             const options = new URL(file.preview);
             options.searchParams.set("preview", "options");
+            file.card = options.searchParams.get("card");
+            options.searchParams.delete("card");
             options.searchParams.delete("previewer");
             try {
               const response = await fetch(options, {redirect: "error"});
               if (!response.ok) throw Error(response.status);
               choices = await response.json();
-              if (new URL(file.preview).searchParams.get("previewer") === "card")
-                choices.unshift({name:"card", label:"Full card"});
+              if (file.card) choices.unshift({name:"card", label:"Full card"});
             } catch (error) {
               if (selection === current) report(error);
               return;

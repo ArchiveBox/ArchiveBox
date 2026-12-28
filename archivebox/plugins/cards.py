@@ -69,7 +69,7 @@ def file_preview_url(folder, filename):
             and filename.lower().endswith((".md", ".markdown", ".txt"))
         ):
             return f"{quote(filename)}?preview=1&raw=1"
-        return f"{quote(filename)}?preview=1&titlebar=0&previewer=card"
+        return f"{quote(filename)}?preview=1&titlebar=0&card={quote(folder, safe='')}"
     return f"{quote(filename)}?preview=1&raw=1"
 
 
