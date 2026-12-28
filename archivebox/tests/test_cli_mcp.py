@@ -209,6 +209,8 @@ def test_mcp_plugin_bootstraps_without_archivebox(tmp_path):
         {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
         {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
         {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "servers"}},
+        {"jsonrpc": "2.0", "id": 4, "method": "resources/list"},
+        {"jsonrpc": "2.0", "id": 5, "method": "resources/read", "params": {"uri": "ui://archivebox/servers.html"}},
     ]
     result = subprocess.run(
         ["/bin/sh", str(plugin / "archivebox.sh")],
@@ -220,7 +222,15 @@ def test_mcp_plugin_bootstraps_without_archivebox(tmp_path):
         timeout=60,
         check=True,
     )
-    init, inventory, setup = map(json.loads, result.stdout.splitlines())
+    init, inventory, setup, resources, page = map(json.loads, result.stdout.splitlines())
+    assert "resources" in init["result"]["capabilities"]
+    servers = next(tool for tool in inventory["result"]["tools"] if tool["name"] == "servers")
+    resource = resources["result"]["resources"][0]
+    assert resource["uri"] == servers["_meta"]["ui"]["resourceUri"]
+    content = page["result"]["contents"][0]
+    assert content["uri"] == resource["uri"]
+    assert content["mimeType"] == "text/html;profile=mcp-app"
+    assert "ui/notifications/tool-result" in content["text"]
     assert init["result"]["serverInfo"]["name"] == "archivebox-mcp"
     assert inventory["result"]["tools"] == MCPServer(remote_only=True).get_public_tool_definitions()
     assert "servers()" not in init["result"]["instructions"]
@@ -403,6 +413,7 @@ def test_mcp_remote_servers(tmp_path, free_tcp_port_factory):
             response = requests.post(endpoint, headers=auth, json=init, timeout=10)
             assert response.ok, response.text
             assert response.json()["result"]["serverInfo"]["name"] == "archivebox-mcp"
+            assert response.json()["result"]["capabilities"]["resources"] == {}
             notification = {"jsonrpc": "2.0", "method": "notifications/initialized"}
             assert requests.post(endpoint, headers=auth, json=notification, timeout=10).status_code == 202
             inventory = requests.post(endpoint, headers=auth, json={**init, "method": "tools/list"}, timeout=10).json()
@@ -418,6 +429,10 @@ def test_mcp_remote_servers(tmp_path, free_tcp_port_factory):
             connection = requests.post(setup + "servers", headers=headers, json={"discover": addresses}, timeout=10)
             assert connection.ok, connection.text
             assert connection.json()["addresses"] == addresses
+            assert connection.json()["url"] == addresses[0]
+            if len(addresses) > 1:
+                reversed_urls = requests.post(setup + "servers", headers=headers, json={"discover": addresses[::-1]}, timeout=10)
+                assert reversed_urls.json()["url"] == addresses[-1]
             forms[name] = {**connection.json(), "token": token}
             saved = requests.post(setup + "servers", headers=headers, json=forms[name], timeout=10)
             assert saved.ok and token not in saved.text
@@ -510,6 +525,17 @@ def test_mcp_remote_servers(tmp_path, free_tcp_port_factory):
         assert folder["structuredContent"]["records"][0]["result"]["name"] == "Research"
         assert "Usage:" in mcp.help("snapshot list")[0]
         assert "get" in mcp.help("/api/v1/personas/personas")[1][0]
+        page = mcp.resources("resources/list", {})
+        resources = page["resources"] + mcp.resources("resources/list", {"cursor": page["nextCursor"]})["resources"]
+        assert len([r for r in resources if r["uri"].endswith("/core/folders")]) == 2
+        live = mcp.handle_tools_call({"name": "help", "arguments": {"command": "list", "server": alternate}})
+        assert "/api/v1/core/folders" in live["structuredContent"]["records"][0]["inputSchema"]["properties"]["path"]["enum"]
+        folders_uri = next(r["uri"] for r in resources if r["name"] == urls[0] + " · folders")
+        folders_page = mcp.resources("resources/read", {"uri": folders_uri})["contents"][0]
+        assert folders_page["uri"] == folders_uri and "Research" in folders_page["text"]
+        folder_uri = folders_uri.removesuffix("folders") + "folder/" + str(rows[0]["result"]["id"])
+        detail = mcp.resources("resources/read", {"uri": folder_uri})["contents"][0]
+        assert json.loads(detail["text"])["name"] == "Research"
         assert len({row["result"]["id"] for row in rows}) == 2
         assert all(row["result"]["name"] == "Research" for row in rows)
         assert all(row["result"]["created_by_username"] == "apitestadmin" for row in rows)
@@ -696,3 +722,52 @@ def test_mcp_admin_session_requires_csrf(api_admin_user):
     response = call(csrf)
     assert response.status_code == 200
     assert response.json()["result"]["structuredContent"]["success"]
+
+
+def test_mcp_discovery_and_resources(client, api_token, api_admin_user):
+    from archivebox.tests.conftest import api_auth_headers
+
+    meta = {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {}}
+
+    def call(method, *, headers=None, **params):
+        auth = api_auth_headers(api_token.token, django_client=True)
+        auth.update(HTTP_MCP_PROTOCOL_VERSION="2026-07-28", HTTP_MCP_METHOD=method)
+        if method in {"resources/read", "tools/call"}:
+            auth["HTTP_MCP_NAME"] = params["uri"] if method == "resources/read" else params["name"]
+        payload = {"jsonrpc": "2.0", "id": 6, "method": method, "params": {"_meta": meta, **params}}
+        return client.post("/api/v1/mcp", payload, content_type="application/json", **(auth | (headers or {})))
+
+    discovery = call("server/discover").json()["result"]
+    assert discovery["resultType"] == "complete"
+    assert discovery["supportedVersions"] == ["2026-07-28"]
+    assert {"resources", "tools"} <= discovery["capabilities"].keys()
+    assert discovery["_meta"]["io.modelcontextprotocol/serverInfo"]["name"] == "archivebox-mcp"
+    assert discovery["cacheScope"] == "private" and discovery["ttlMs"] == 0
+    assert call("ping").status_code == 404
+    assert call("tools/list", headers={"HTTP_MCP_METHOD": "tools/call"}).json()["error"]["code"] == -32020
+    assert call("resources/list", _meta={}).status_code == 400
+    unknown = "2099-12-31"
+    error = call(
+        "tools/list",
+        headers={"HTTP_MCP_PROTOCOL_VERSION": unknown},
+        _meta={**meta, "io.modelcontextprotocol/protocolVersion": unknown},
+    )
+    assert error.status_code == 400 and error.json()["error"]["code"] == -32022
+    assert error.json()["error"]["data"] == {"requested": unknown, "supported": ["2026-07-28"]}
+    tools = call("tools/list").json()["result"]["tools"]
+    paths = next(t for t in tools if t["name"] == "list")["inputSchema"]["properties"]["path"]["enum"]
+    resources = call("resources/list").json()["result"]["resources"]
+    assert {r["uri"] for r in resources} == {"archivebox://collection" + path for path in paths}
+    uri = "archivebox://collection/api/v1/users"
+    users = call("resources/read", uri=uri).json()["result"]["contents"][0]
+    assert users["uri"] == uri and users["mimeType"] == "application/json"
+    assert api_admin_user.username in [user["username"] for user in json.loads(users["text"])["items"]]
+    assert "password" not in users["text"]
+    assert call("resources/read", uri=uri, headers={"HTTP_MCP_NAME": "archivebox://collection/api/v1/groups"}).status_code == 400
+    templates = call("resources/templates/list").json()["result"]["resourceTemplates"]
+    assert any(t["uriTemplate"].endswith("/core/snapshot/{snapshot_id}") for t in templates)
+    for invalid in ("file:///etc/passwd", "ui://archivebox/servers.html", uri + "/../config", uri + "?method=POST"):
+        assert call("resources/read", uri=invalid).json()["error"]["code"] == -32602
+    api_token.restricted = True
+    api_token.save()
+    assert call("resources/read", uri=uri).status_code == 401

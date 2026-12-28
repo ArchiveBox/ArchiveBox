@@ -5,7 +5,7 @@ import os
 import re
 import secrets
 import tempfile
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import local
 from urllib.parse import urlsplit
@@ -14,6 +14,9 @@ import requests
 from urllib3.exceptions import NewConnectionError
 
 MCP_PATH = "/api/v1/mcp"
+PROTOCOL_VERSION = "2026-07-28"
+PROTOCOL = "io.modelcontextprotocol/protocolVersion"
+CAPABILITIES = "io.modelcontextprotocol/clientCapabilities"
 _http = local()
 
 
@@ -42,8 +45,13 @@ def request(origin: str, path: str, *, method="GET", token="", query=None, body=
     session = _http.session
     session.cookies.clear()
     headers = {}
-    if path == MCP_PATH:
+    if path == MCP_PATH and isinstance(body, dict):
         headers["Accept"] = "application/json, text/event-stream"
+        headers["MCP-Protocol-Version"] = PROTOCOL_VERSION
+        headers["Mcp-Method"] = body["method"]
+        params = body["params"]
+        if body["method"] in {"tools/call", "resources/read"}:
+            headers["Mcp-Name"] = params.get("name") or params["uri"]
     if collection_id:
         headers["X-ArchiveBox-Collection"] = collection_id
     if token:
@@ -58,6 +66,10 @@ def request(origin: str, path: str, *, method="GET", token="", query=None, body=
         timeout=(5, 30),
         stream=True,
     ) as response:
+        if path == MCP_PATH and response.status_code in (400, 404) and "application/json" in response.headers.get("Content-Type", ""):
+            error = response.json().get("error")
+            if isinstance(error, dict):
+                raise ValueError(error.get("message", "Invalid MCP request."))
         if not 200 <= response.status_code < 300:
             raise ValueError(f"ArchiveBox returned HTTP {response.status_code}. Check the server address and account permissions.")
         if response.status_code == 204 or (path == MCP_PATH and response.status_code == 202):
@@ -100,19 +112,18 @@ def probe(origin: str) -> str | None:
 
 
 def route(addresses: list[str], expected: str | None = None, primary: str = "") -> tuple[str, str]:
-    # Race only anonymous probes. Dispatch the actual operation exactly once,
-    # since a lost response to a write does not imply that the write failed.
+    # Probe in parallel, but keep the first reachable URL in the user's order.
+    # Completion order would change the saved URL every time aliases race.
+    candidates = [
+        url
+        for url in addresses
+        if (expected is None or expected or url == primary) and (not primary.startswith("https:") or url.startswith("https:"))
+    ]
     pool = ThreadPoolExecutor(max_workers=8)
     try:
-        probes = {
-            pool.submit(probe, url): url
-            for url in addresses
-            if (expected is None or expected or url == primary) and (not primary.startswith("https:") or url.startswith("https:"))
-        }
-        for future in as_completed(probes):
-            identity = future.result()
+        for url, identity in zip(candidates, pool.map(probe, candidates), strict=True):
             if identity is not None and (expected is None or identity == expected):
-                return probes[future], identity
+                return url, identity
     finally:
         pool.shutdown(wait=False, cancel_futures=True)
     raise ValueError("Could not reach this ArchiveBox collection at its saved addresses.")
@@ -200,14 +211,9 @@ def check_access(origin: str, token: str) -> str:
     # check_api_token also accepts limited snapshot keys. Check the actual
     # permission before creating or replacing a saved connection.
     if MCP_PATH in schema(origin)["paths"]:
-        client = json.loads(Path(__file__).with_name("manifest.json").read_text())
-        info = {"name": client["name"], "version": client["version"]}
-        params = {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": info}
-        init = {"jsonrpc": "2.0", "method": "initialize", "id": 1, "params": params}
-        reply = request(origin, MCP_PATH, method="POST", token=token, body=init)
-        if reply.get("result", {}).get("serverInfo", {}).get("name") != "archivebox-mcp":
+        discovery = mcp_request({"url": origin, "token": token}, "server/discover", {})
+        if discovery.get("_meta", {}).get("io.modelcontextprotocol/serverInfo", {}).get("name") != "archivebox-mcp":
             raise ValueError("Expected an ArchiveBox MCP server.")
-        request(origin, MCP_PATH, method="POST", token=token, body={"jsonrpc": "2.0", "method": "notifications/initialized"})
         return "MCP"
     check_legacy_access(origin, token)
     return "REST"
@@ -219,28 +225,36 @@ def check_legacy_access(origin: str, token: str):
     request(origin, "/api/v1/core/folders/rules", token=token)
 
 
-def mcp_call(server: dict, name: str, arguments: dict) -> dict:
+def mcp_request(server: dict, method: str, params: dict) -> dict:
     # ArchiveBox HTTP MCP is stateless. Setup has already verified the endpoint,
     # so each tool call needs precisely one authenticated POST.
-    message = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": arguments}}
+    meta = {PROTOCOL: PROTOCOL_VERSION, CAPABILITIES: {}}
+    message = {"jsonrpc": "2.0", "id": 1, "method": method, "params": {**params, "_meta": meta}}
     origin = server["url"]
     try:
-        reply = request(origin, MCP_PATH, method="POST", token=server["token"], body=message, collection_id=server["collection_id"])
+        reply = request(origin, MCP_PATH, method="POST", token=server["token"], body=message, collection_id=server.get("collection_id", ""))
     except requests.ConnectionError as exc:
         # Only try another address if no connection was established. A dropped
         # response may mean a write already happened on the primary address.
         if not isinstance(exc, requests.ConnectTimeout) and not isinstance(getattr(exc.args[0], "reason", None), NewConnectionError):
             raise
-        alternatives = [url for url in server["addresses"] if url != origin]
+        alternatives = [url for url in server.get("addresses", []) if url != origin]
         if not alternatives:
             raise
         alternate, _ = route(alternatives, server["collection_id"], origin)
-        reply = request(alternate, MCP_PATH, method="POST", token=server["token"], body=message, collection_id=server["collection_id"])
+        reply = request(
+            alternate,
+            MCP_PATH,
+            method="POST",
+            token=server["token"],
+            body=message,
+            collection_id=server.get("collection_id", ""),
+        )
     if "error" in reply:
         raise ValueError(reply["error"]["message"])
-    if reply.get("id") != 1 or "structuredContent" not in reply.get("result", {}):
+    if reply.get("id") != 1 or not isinstance(reply.get("result"), dict):
         raise ValueError("Invalid ArchiveBox MCP result.")
-    return reply["result"]["structuredContent"]
+    return reply["result"]
 
 
 def operation(spec: dict, path: str, method: str, fields: dict):
@@ -255,20 +269,23 @@ def operation(spec: dict, path: str, method: str, fields: dict):
     return api_path(path, path_params), query, body or None
 
 
-def call_api(server: dict, path: str, fields: dict, method="GET") -> dict:
+def call_api(server: dict, name: str, arguments: dict, *, legacy: dict | None = None) -> dict:
     """Dispatch exactly one operation to the selected collection."""
     url = server["url"]
     try:
-        if server.get("transport") != "REST":
-            args = {"path": path, "method": method, **fields}
-            content = mcp_call(server, "api", args)
+        if legacy is None:
+            # Keep route selection and read/write checks on the server that
+            # owns the API. Desktop installations can outlive many releases.
+            reply = mcp_request(server, "tools/call", {"name": name, "arguments": arguments})
+            content = reply.get("structuredContent")
             if not isinstance(content, dict) or not isinstance(content.get("records"), list) or len(content["records"]) != 1:
                 raise ValueError("Invalid ArchiveBox MCP result.")
             result = content["records"][0]
             transport = "mcp"
         else:
             origin, _ = route(server["addresses"], server["collection_id"], server["url"])
-            endpoint, query, body = operation(schema(origin), path, method, fields)
+            method = legacy.get("method", "GET")
+            endpoint, query, body = operation(schema(origin), legacy["path"], method, legacy["fields"])
             check_legacy_access(origin, server["token"])
             result = request(origin, endpoint, method=method, token=server["token"], query=query, body=body)
             transport = "rest"
@@ -277,4 +294,8 @@ def call_api(server: dict, path: str, fields: dict, method="GET") -> dict:
     except requests.RequestException:
         return {"server": url, "success": False, "error": "Could not reach ArchiveBox."}
     except ValueError as error:
+        # Invalid list paths are rejected by the selected collection's schema,
+        # just as invalid parameters are rejected locally before dispatch.
+        if name == "list":
+            raise
         return {"server": url, "success": False, "error": str(error)}

@@ -15,6 +15,9 @@ Remote requests use each server’s OpenAPI schema. Local tool arguments come fr
 
 Remote MCP requires an active staff superuser and an unrestricted API key from
 `/admin/api/apitoken/`. Send the key as a Bearer token to `/api/v1/mcp`.
+Include `MCP-Protocol-Version: 2026-07-28`, `Mcp-Method` and the matching
+`_meta` fields on each request. For tool calls and resource reads also send
+`Mcp-Name` with the tool name or resource URI. Calls can go directly to the server.
 On the admin origin you can also use a superuser session with CSRF protection.
 Use `list` for read-only lookups, `api` for other requests and `help` for reference.
 Use `config_search` to inspect Machine or Persona settings and `config_set` to change one. With OpenCode enabled,
@@ -45,7 +48,7 @@ directory in Claude Desktop or link the initialized collection to
 ### Start the MCP Server
 
 ```bash
-printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' | archivebox mcp --remote
+printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}' | archivebox mcp --remote
 ```
 
 The server runs in stdio mode, reading JSON-RPC 2.0 requests from stdin and writing responses to stdout.
@@ -56,7 +59,7 @@ The server runs in stdio mode, reading JSON-RPC 2.0 requests from stdin and writ
 import json
 import subprocess
 
-request = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}
+request = {"jsonrpc": "2.0", "id": 1, "method": "server/discover", "params": {"_meta": {"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}
 completed = subprocess.run(
     ["archivebox", "mcp", "--remote"],
     input=json.dumps(request) + "\n",
@@ -67,19 +70,19 @@ completed = subprocess.run(
 )
 response = json.loads(completed.stdout)
 assert response["id"] == 1
-assert response["result"]["serverInfo"]["name"] == "archivebox-mcp"
+assert response["result"]["_meta"]["io.modelcontextprotocol/serverInfo"]["name"] == "archivebox-mcp"
 ```
 
 ### Example Requests
 
-**Initialize:**
+**Discover:**
 ```json
-{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}
+{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}
 ```
 
 **List all available tools:**
 ```json
-{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}
+{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}
 ```
 
 **Call a tool:**
@@ -89,6 +92,7 @@ assert response["result"]["serverInfo"]["name"] == "archivebox-mcp"
   "id":3,
   "method":"tools/call",
   "params":{
+    "_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}},
     "name":"folder",
     "arguments":{"action":"list"}
   }
@@ -97,7 +101,9 @@ assert response["result"]["serverInfo"]["name"] == "archivebox-mcp"
 
 ## Supported MCP Methods
 
-- `initialize` - Handshake and capability negotiation
+- `server/discover` - Inspect supported versions and capabilities when needed
+- `resources/list` and `resources/templates/list` - Browse model listings and record URI templates
+- `resources/read` - Read a listing or record by URI
 - `tools/list` - List the public tools and their schemas
 - `tools/call` - Execute a CLI command with arguments
 
@@ -138,7 +144,7 @@ Commands are executed using Click's `CliRunner`:
 from archivebox.mcp.server import MCPServer
 
 response = MCPServer(remote_only=True).handle_request(
-    {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
+    {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {"_meta": {"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}},
 )
 assert response["id"] == 2
 assert response["result"]["tools"]
@@ -153,10 +159,10 @@ assert all("name" in tool and "inputSchema" in tool for tool in response["result
 
 ## MCP Specification
 
-Implements the [MCP 2025-11-25 specification](https://modelcontextprotocol.io/specification/2025-11-25).
+Uses the [MCP 2026-07-28 specification](https://modelcontextprotocol.io/specification/2026-07-28).
 
 ## Sources
 
-- [MCP Specification](https://modelcontextprotocol.io/specification/2025-11-25)
+- [MCP Specification](https://modelcontextprotocol.io/specification/2026-07-28)
 - [MCP Introduction](https://www.anthropic.com/news/model-context-protocol)
 - [MCP GitHub](https://github.com/modelcontextprotocol/modelcontextprotocol)

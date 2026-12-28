@@ -1,5 +1,6 @@
 """Stateless Streamable HTTP transport on the authenticated ArchiveBox API."""
 
+import base64
 import json
 from io import BytesIO
 from urllib.parse import urlencode
@@ -16,7 +17,7 @@ from archivebox.api.auth import BearerTokenAuth, HeaderTokenAuth, get_or_create_
 from archivebox.core.permissions import is_admin_user, is_superuser
 from archivebox.core.routes_util import get_admin_host, host_matches
 from . import remote
-from .server import MCPJSONEncoder, MCPServer, PROTOCOL_VERSION, _tool_result, api_arguments, validate_arguments
+from .server import LEGACY_VERSIONS, MCPJSONEncoder, MCPServer, _tool_result, api_arguments, validate_arguments
 
 
 def admin_session(request: HttpRequest):
@@ -120,8 +121,6 @@ def mcp(request: HttpRequest):
     origin = request.headers.get("Origin")
     if origin is not None and origin != f"{request.scheme}://{request.get_host()}":
         return HttpResponse(status=403)
-    if request.headers.get("MCP-Protocol-Version", PROTOCOL_VERSION) not in {PROTOCOL_VERSION, "2025-06-18", "2025-03-26"}:
-        return HttpResponse(status=400)
     if request.content_type != "application/json":
         return HttpResponse(status=415)
     try:
@@ -130,9 +129,46 @@ def mcp(request: HttpRequest):
         return HttpResponse(status=400)
     if not isinstance(message, dict) or message.get("jsonrpc") != "2.0" or not isinstance(message.get("params", {}), dict):
         return HttpResponse(status=400)
+    params = message.get("params", {})
+    meta = params.get("_meta", {})
+    method = message.get("method")
+    version = request.headers.get("MCP-Protocol-Version")
+    if not isinstance(meta, dict) or not isinstance(method, str):
+        return HttpResponse(status=400)
+    # Honor the initialization-based clients still shipped in desktop apps.
+    # Modern routing headers must agree with the body before dispatch.
+    modern = (
+        (version is not None and version not in LEGACY_VERSIONS)
+        or method == "server/discover"
+        or remote.PROTOCOL in meta
+        or remote.CAPABILITIES in meta
+    )
+    if modern:
+        name = request.headers.get("Mcp-Name")
+        if name and name.startswith("=?base64?") and name.endswith("?="):
+            try:
+                name = base64.b64decode(name[9:-2], validate=True).decode()
+            except ValueError:
+                name = None
+        field = {"resources/read": "uri", "tools/call": "name", "prompts/get": "name"}.get(method)
+        if (
+            not version
+            or version != meta.get(remote.PROTOCOL)
+            or request.headers.get("Mcp-Method") != method
+            or (field and (not name or name != params.get(field)))
+        ):
+            return JsonResponse(
+                {"jsonrpc": "2.0", "id": message.get("id"), "error": {"code": -32020, "message": "MCP header mismatch"}},
+                status=400,
+            )
     result = HTTPMCPServer(request).handle_request(message)
     if result is None:
         return HttpResponse(status=202)
+    status = 200
     if "error" in result:
-        result["error"].pop("data", None)
-    return JsonResponse(result, encoder=MCPJSONEncoder, headers={"Cache-Control": "no-store"})
+        code = result["error"]["code"]
+        if code != -32022:
+            result["error"].pop("data", None)
+        if modern:
+            status = 404 if code == -32601 else 400 if code in {-32022, -32602, -32600} else 500
+    return JsonResponse(result, status=status, encoder=MCPJSONEncoder, headers={"Cache-Control": "no-store"})

@@ -32,6 +32,16 @@ def connections() -> list[dict]:
     ]
 
 
+def check_server(server: str) -> dict:
+    account = remote.server_at(remote.servers(), server)
+    # Show the health request's round trip separately from checking permissions.
+    start = perf_counter()
+    url, _ = remote.route(account["addresses"], account["collection_id"], account["url"])
+    latency_ms = round((perf_counter() - start) * 1000)
+    transport = remote.check_access(url, account["token"])
+    return {"url": url, "transport": transport, "latency_ms": latency_ms}
+
+
 # Repeated server listings should share one listener until the link expires.
 @cache
 def setup_url() -> str:
@@ -84,14 +94,7 @@ def setup_url() -> str:
                     return self.send_error(400)
                 form = json.loads(self.rfile.read(size))
                 if "check" in form:
-                    account = remote.server_at(remote.servers(), form["check"])
-                    # Show the health request's round trip, not the time spent
-                    # downloading the API schema and negotiating the MCP session.
-                    start = perf_counter()
-                    url, _ = remote.route(account["addresses"], account["collection_id"], account["url"])
-                    latency_ms = round((perf_counter() - start) * 1000)
-                    transport = remote.check_access(url, account["token"])
-                    return self.send_data(json.dumps({"url": url, "transport": transport, "latency_ms": latency_ms}).encode())
+                    return self.send_data(json.dumps(check_server(form["check"])).encode())
                 if "discover" in form:
                     return self.send_data(json.dumps(remote.discover(form["discover"])).encode())
                 login = form.pop("login", False)
