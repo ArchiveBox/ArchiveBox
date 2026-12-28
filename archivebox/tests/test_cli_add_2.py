@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 import psutil
 
-from archivebox.core.models import ArchiveResult, Snapshot
+from archivebox.core.models import ArchiveResult, Snapshot, Tag
 from archivebox.crawls.models import Crawl
 from archivebox.tests.conftest import (
     cli_env,
@@ -162,6 +162,37 @@ def test_add_stdin_import_formats_preserve_metadata_and_crawl_inner_urls(initial
             assert snapshot.bookmarked_at.date().isoformat() == expected["date"]
         if "tags" in expected and expected["tags"]:
             assert expected["tags"] | {"cli-stdin-import"} <= tags_by_url[snapshot.url]
+
+
+@pytest.mark.timeout(180)
+def test_add_bookmarks_import_reuses_tags_in_any_case(initialized_archive, httpserver):
+    for path in ("/one", "/two"):
+        httpserver.expect_request(path).respond_with_data("<title>Saved</title>", content_type="text/html")
+    one, two = httpserver.url_for("/one"), httpserver.url_for("/two")
+    bookmarks = f"""<!DOCTYPE NETSCAPE-Bookmark-file-1>
+<TITLE>Bookmarks</TITLE>
+<H1>Bookmarks</H1>
+<DL><p>
+<DT><A HREF="{one}" ADD_DATE="1700000000" TAGS="python,Linux">One</A>
+<DT><A HREF="{two}" ADD_DATE="1700000100" TAGS="PYTHON,linux">Two</A>
+</DL><p>
+"""
+    run_archivebox_cmd(["tag", "create", "Python"], cwd=initialized_archive, env=cli_env(), check=True)
+
+    result = run_archivebox_cmd(
+        ["add", "--plugins=parse_netscape_urls"],
+        cwd=initialized_archive,
+        env=cli_env(),
+        stdin=bookmarks,
+        timeout=150,
+    )
+
+    assert result.returncode == 0, result.stderr or result.stdout
+    with use_archivebox_db(initialized_archive):
+        tags_by_url = {snapshot.url: set(snapshot.tags.values_list("name", flat=True)) for snapshot in Snapshot.objects.all()}
+        assert tags_by_url == {one: {"Python", "Linux"}, two: {"Python", "Linux"}}
+        assert Tag.objects.filter(name__iexact="python").count() == 1
+        assert Tag.objects.filter(name__iexact="linux").count() == 1
 
 
 def test_add_bg_queues_direct_url_snapshot(initialized_archive):

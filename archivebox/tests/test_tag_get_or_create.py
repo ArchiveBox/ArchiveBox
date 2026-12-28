@@ -123,3 +123,38 @@ def test_snapshot_from_json_only_adds_incoming_tag_ids(snapshot):
 
     Snapshot.from_json(record, overrides, queue_for_extraction=False)
     assert dict(SnapshotTag.objects.filter(snapshot=snapshot).values_list("tag_id", "pk")) == links
+
+
+@pytest.mark.parametrize("depth", [0, 1])
+def test_imported_records_reuse_tags_in_any_case(crawl, snapshot, depth):
+    existing, _ = get_or_create_tag("Python")
+    literal, _ = get_or_create_tag("a &lt;b&gt;")
+    crawl.max_depth = depth
+    records = [
+        {"url": "https://example.org/one", "tags": "python,Linux,a &lt;b&gt;"},
+        {"url": "https://example.org/two", "tags": ["PYTHON", "linux", "&lt;b&gt;"]},
+    ]
+
+    created = crawl.create_discovered_snapshots(snapshot if depth else None, records, depth=depth)
+
+    tags_by_url = {item.url: set(item.tags.values_list("name", flat=True)) for item in created}
+    inherited = set(crawl.current_tag_names())
+    assert tags_by_url == {
+        "https://example.org/one": {"Python", "Linux", "a <b>"} | inherited,
+        "https://example.org/two": {"Python", "Linux", "<b>"} | inherited,
+    }
+    assert Tag.objects.filter(name__iexact="python").get() == existing
+    assert Tag.objects.filter(name__iexact="linux").count() == 1
+    assert SnapshotTag.objects.filter(tag=literal).count() == 1
+
+
+def test_importing_an_overlong_tag_twice_reuses_the_saved_tag(crawl):
+    crawl.tags_str = ""
+    crawl.save(update_fields=["tags_str", "modified_at"])
+    name = "topic " * 20
+
+    for index, tag_name in enumerate((f"{name}one", f"{name}one", f"{name}two")):
+        [created] = crawl.create_discovered_snapshots(None, [{"url": f"https://example.org/{index}", "tags": tag_name}], depth=0)
+        assert list(created.tags.values_list("name", flat=True)) == [name[:100]]
+
+    assert Tag.objects.filter(name__startswith=name[:100]).count() == 1
