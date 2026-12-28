@@ -1,0 +1,19 @@
+docs/Tailscale.md
+  s_557010352b5004::t_87a616fc388daf 3,7,13-15,17,19,21,23,25
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "5887a2d547566d17f9b6fcbc75157d9a1cc29aa2",
+  "prompts": {},
+  "sessions": {
+    "s_557010352b5004": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a272de-befb-7641-b94a-9064172da766",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
