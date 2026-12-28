@@ -1324,11 +1324,9 @@ class Process(ModelWithDeleteAfter, models.Model):
             models.Index(fields=["machine", "status", "process_type"], name="mach_proc_running_idx"),
         ]
         constraints = [
-            # This is deliberately machine-scoped. It prevents two locally
-            # verifiable runners from working the same collection, while not
-            # claiming to coordinate independent hosts that share a database.
-            # Cross-machine work ownership belongs to short Crawl/Snapshot CAS
-            # claims so PostgreSQL deployments can support that model later.
+            # Scope takeover to one machine and data directory so other nodes
+            # can run different crawls in the same collection. Process claims
+            # in crawls/locks.py keep each crawl and its snapshots together.
             models.UniqueConstraint(
                 fields=["machine", "pwd"],
                 condition=Q(status="running", process_type="orchestrator", worker_type="worker_runner"),

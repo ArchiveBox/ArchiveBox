@@ -11,13 +11,10 @@ ArchiveBox is the full self-hosted web archiving app. Use this skill for collect
 
 ## Shared Rules
 
-- Keep this repo on branch `dev`.
-- Use `uv` and `uv run` for Python commands.
-- Do not use system `python`, direct `.venv/bin/python`, or `pip` commands.
-- Use existing ArchiveBox CLI/API/UI/runner paths for setup and side effects.
-- Do not mock, monkeypatch, fake, simulate, skip, xfail, or weaken tests.
-- Verify behavior with real commands, real data dirs, real DB rows, real hooks, real browsers, and real filesystem outputs.
-- Read `README.md` for setup instructions, CLI commands, Docker configuration, API documentation, and release instructions.
+Before starting, read and follow the full `AGENTS.md` in this repo’s root.
+For the plugin contract, read the [ArchiveBox Plugin Specification](https://archivebox.io/reference/archivebox-plugin-specification/).
+
+For related work, see [abx-plugins](https://github.com/ArchiveBox/abx-plugins/blob/main/skills/abx-plugins/SKILL.md) for hooks, [abx-dl](https://github.com/ArchiveBox/abx-dl/blob/main/skills/abx-dl/SKILL.md) for standalone execution, [abxpkg](https://github.com/ArchiveBox/abxpkg/blob/main/skills/abxpkg/SKILL.md) for binaries and [abxbus](https://github.com/ArchiveBox/abxbus/blob/main/skills/abxbus/SKILL.md) for events.
 
 ## Development Setup
 
@@ -89,7 +86,4 @@ archivebox run
 
 ## Verification
 
-Run the test suite with `uv run pytest archivebox/tests -x` and repository checks
-with `uv run prek run --all-files`. For focused work, select the relevant tests.
-
-Releases are published only by `.github/workflows/release.yml` after the complete `dev` CI workflow succeeds. Local development and deployment commands must not publish packages, images, tags, or GitHub releases.
+Follow `Verification` in this repo’s `AGENTS.md` for tests and releases. Release candidates require the complete `dev` CI workflow to pass.
