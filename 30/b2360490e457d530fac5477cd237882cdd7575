@@ -1,0 +1,23 @@
+archivebox/tests/test_cli_extract.py
+  s_5322c8a721b9a7::t_3307d13a0d641c 8,223-228
+archivebox/tests/test_sentry_plugin.py
+  s_5322c8a721b9a7::t_3cc95388370e05 842-846,848,1022-1023
+archivebox/tests/test_snapshot_file_navigation.py
+  s_5322c8a721b9a7::t_7bc38cdf27a162 474,476,478-480
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "30b2360490e457d530fac5477cd237882cdd7575",
+  "prompts": {},
+  "sessions": {
+    "s_5322c8a721b9a7": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b4b2-f7a1-7e02-b74c-0356f28aa81f",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
