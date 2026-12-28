@@ -11,6 +11,7 @@ import pytest
 from lxml.html import fromstring
 
 from archivebox.core.models import ArchiveResult
+from archivebox.core.routes_util import build_snapshot_files_url
 from archivebox.tests.conftest import ADMIN_TEST_HOST, WEB_TEST_HOST, set_machine_config
 
 pytestmark = pytest.mark.django_db
@@ -54,7 +55,8 @@ def test_snapshot_thread_metadata(client, snapshot):
     save_output(snapshot, "wget", "data.json", json.dumps(thread), "application/json")
     assert metadata("wget/data.json").status_code == 404
     # A provider's thread remains browsable even without a page graph.
-    selection = urlsplit(detail(client, snapshot).xpath('//a[contains(@href,"browse_selection=jsonld")]/@href')[0])
+    assert detail(client, snapshot).xpath('//*[@data-output-path="github/DiscussionForumPosting.jsonld"]')
+    selection = urlsplit(build_snapshot_files_url(str(snapshot.pk), browse_selection="jsonld"))
     listing = client.get(selection.path + "?" + selection.query, HTTP_HOST=selection.netloc)
     assert listing.status_code == 200
     assert b"github/DiscussionForumPosting.jsonld" in listing.content and b"wget/data.json" not in listing.content

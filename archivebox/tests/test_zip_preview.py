@@ -236,8 +236,9 @@ def test_directory_filter_and_row_downloads(snapshot, live_server, browser_runti
         expect(names).to_have_text(["nested/", "small.html", "picture.svg", "note.txt", "large.txt"])
         page.get_by_role("searchbox", name="Filter files").fill("NOTE")
         expect(page.locator(".directory-entry:not(.parent):visible")).to_have_count(1)
-        expect(page.locator("#breadcrumbs a")).to_have_text(["", "dropbox", "files"])
-        expect(page.locator("#breadcrumbs").get_by_role("link", name="Files", exact=True).locator("svg")).to_be_visible()
+        expect(page.locator("#breadcrumbs a")).to_have_text(["Files", "dropbox", "files"])
+        expect(page.locator("#breadcrumbs").get_by_role("link", name="Files", exact=True)).to_be_visible()
+        expect(page.locator("[data-snapshot-page] svg")).to_be_visible()
         expect(page.locator("#file-count")).to_have_count(0)
         expect(page.locator("#empty")).to_be_hidden()
         with page.expect_download() as downloaded:

@@ -1106,6 +1106,10 @@ def test_directory_index_has_filter_and_per_entry_downloads(tmp_path: Path):
     assert 'href="note.txt?raw=1" download' in html
     toolbar = html_parser.fromstring(html).find('.//div[@class="toolbar"]')
     assert toolbar is not None
+    head = toolbar.find('./div[@class="preview-head"]')
+    assert head is not None
+    assert head[0].tag == "a" and "data-snapshot-page" in head[0].attrib
+    assert head[1].get("id") == "breadcrumbs"
     assert toolbar.xpath('./div[@id="layouts"]/button/@data-layout') == ["grid", "list", "split", "preview", "fullscreen"]
     assert [item.get("id") or item.get("class") for item in toolbar if item.tag in ("div", "input", "a", "button")] == [
         "preview-head",
@@ -1114,7 +1118,6 @@ def test_directory_index_has_filter_and_per_entry_downloads(tmp_path: Path):
         "layouts",
         "download-zip",
         "download",
-        "toolbar-link",
         "close",
     ]
 

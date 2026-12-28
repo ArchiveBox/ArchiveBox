@@ -80,8 +80,9 @@ def test_snapshot_file_navigation(snapshot, live_server, browser_runtime, surfac
         expect(active).to_have_attribute("data-layout", "split")
         expect(source).to_have_text("saved folder content")
         assert page.context.pages == [page]
-        expect(files.locator("#breadcrumbs a")).to_have_text(["", "ytdlp", nested.name])
-        expect(files.locator("#breadcrumbs").get_by_role("link", name="Files", exact=True).locator("svg")).to_be_visible()
+        expect(files.locator("#breadcrumbs a")).to_have_text(["Files", "ytdlp", nested.name])
+        expect(files.locator("#breadcrumbs").get_by_role("link", name="Files", exact=True)).to_be_visible()
+        expect(files.locator("[data-snapshot-page] svg")).to_be_visible()
         expect(files.locator("#file-count")).to_have_count(0)
         expect(files.locator("#filename")).to_have_text("note.txt")
         expect(files.locator("#filename")).to_be_visible()
