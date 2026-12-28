@@ -1,0 +1,23 @@
+archivebox/core/setup_wizard.py
+  s_23acbe2bbd9768::t_69597c2c5b1473 67-70
+archivebox/tests/test_api_v1_auth_get_api_token.py
+  s_23acbe2bbd9768::t_66b9a9066f9da3 92-94,100,103,109-111,113
+archivebox/workers/runner.py
+  s_23acbe2bbd9768::t_b1c38384aeeb6e 1344-1345,1350,2402,2885
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "f21c544ea5697c9746d3862c933ae7a2837ff991",
+  "prompts": {},
+  "sessions": {
+    "s_23acbe2bbd9768": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b0da-653f-7ba0-a214-ca0bf3b72b6e",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
