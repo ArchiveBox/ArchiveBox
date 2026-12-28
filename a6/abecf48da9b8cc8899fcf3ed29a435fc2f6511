@@ -1,0 +1,25 @@
+archivebox/core/routes_util.py
+  s_5322c8a721b9a7::t_dbdd726d9a9d94 602,626-627
+archivebox/core/templates/static/directory_index.html
+  s_5322c8a721b9a7::t_c14065dac0a580 953-962
+archivebox/core/templatetags/core_tags.py
+  s_5322c8a721b9a7::t_6c836dfe061cb6 1496,1520-1522
+archivebox/plugins/cards.py
+  s_5322c8a721b9a7::t_ff0431c2550211 55-56,71-78
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a6abecf48da9b8cc8899fcf3ed29a435fc2f6511",
+  "prompts": {},
+  "sessions": {
+    "s_5322c8a721b9a7": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b4b2-f7a1-7e02-b74c-0356f28aa81f",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
