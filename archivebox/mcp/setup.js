@@ -138,7 +138,7 @@ function decode(image, width, height) {
     if (link.protocol !== 'archivebox:' || link.host !== 'connect' || !urls.length ||
         [...link.searchParams.keys()].some(k => k !== 'server')) throw new Error('Scan an ArchiveBox server QR code.')
     fields.url.value = urls.join('\n')
-    fields.url.rows = Math.min(6, Math.max(urls.length, 2))
+    fields.url.rows = Math.min(6, Math.max(urls.length, 3))
     message('')
     return true
 }

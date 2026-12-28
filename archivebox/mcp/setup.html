@@ -63,7 +63,6 @@ a:hover { text-decoration:underline }
 .actions button:last-child { margin-left:auto; color:#725661 }
 .check { display:flex; align-items:center; gap:9px; margin:14px 0 0 }
 .check input { width:18px; height:18px; margin:0; accent-color:var(--berry) }
-#address label small { margin-top:4px }
 @media(max-width:730px) { main { display:block } body { max-width:570px } aside { padding:10px 6px } }
 @media(max-width:420px) { .actions { gap:5px } .actions button { padding:6px 8px } }
 </style>
@@ -84,7 +83,9 @@ a:hover { text-decoration:underline }
 <input type="file" id="file" accept="image/*" hidden>
 <video id="video" playsinline muted hidden></video>
 <div class="choice">or</div>
-<label>Server URLs<small>One address per line for the same collection.</small><textarea name="url" rows="2" placeholder="One address per line" required spellcheck="false"></textarea></label>
+<label>Server URLs<textarea name="url" rows="3" placeholder="http://192.168.1.42:5797
+https://archivebox.tailnet-name.ts.net
+https://web.archivebox.io" required spellcheck="false"></textarea></label>
 
 <button type="submit" id="next">Continue</button>
 </div>
@@ -108,7 +109,7 @@ a:hover { text-decoration:underline }
 <blockquote>“Find articles about web archiving across all my servers.”</blockquote>
 <blockquote>“Which pages did I save last week?”</blockquote>
 <h2>Connect from anywhere</h2>
-<p>Save your LAN, Tailscale, and public URLs together. ArchiveBox uses a reachable address for each request.</p>
+<p>Add ArchiveBox servers from your LAN, Tailscale, or any URL.</p>
 <nav aria-label="ArchiveBox resources">
 <a href="https://archivebox.io/guide/tailscale/" target="_blank" rel="noreferrer">Tailscale setup guide</a>
 <a href="https://archivebox.io/docs/" target="_blank" rel="noreferrer">Documentation</a>
