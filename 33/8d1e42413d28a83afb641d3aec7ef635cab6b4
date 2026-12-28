@@ -1,0 +1,21 @@
+.github/workflows/docs-build.yml
+  s_5ec7e1aa914d69::t_0a9e05c2911f92 18-20
+.github/workflows/deploy-publicsite.yml
+  s_5ec7e1aa914d69::t_e93b695d9ead40 267
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "338d1e42413d28a83afb641d3aec7ef635cab6b4",
+  "prompts": {},
+  "sessions": {
+    "s_5ec7e1aa914d69": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a216fa-9135-7f82-9814-886f24937e1b",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
