@@ -158,3 +158,16 @@ def test_importing_an_overlong_tag_twice_reuses_the_saved_tag(crawl):
         assert list(created.tags.values_list("name", flat=True)) == [name[:100]]
 
     assert Tag.objects.filter(name__startswith=name[:100]).count() == 1
+
+
+@pytest.mark.parametrize("name", ["python", "python " * 20 + "3"])
+def test_exact_spelling_wins_when_several_are_saved(crawl, name):
+    crawl.tags_str = ""
+    crawl.save(update_fields=["tags_str", "modified_at"])
+    Tag.objects.create(name=name.upper())
+    exact = Tag.objects.create(name=name)
+
+    [created] = crawl.create_discovered_snapshots(None, [{"url": "https://example.org/one", "tags": name}], depth=0)
+
+    assert created.tags.get() == exact
+    assert Tag.get_or_create_by_name(name) == (exact, False)

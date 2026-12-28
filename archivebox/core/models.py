@@ -612,7 +612,9 @@ class Tag(ModelWithURLs):
             # may still hold longer names from earlier bulk imports.
             max_length = cast(models.CharField, cls._meta.get_field("name")).max_length
             for candidate in dict.fromkeys((stored_name, stored_name[:max_length])):
-                if tag := cls.objects.filter(name__iexact=candidate).first():
+                # Older imports may have saved several spellings: prefer the exact one.
+                matches = cls.objects.filter(name__iexact=candidate).order_by("pk")
+                if tag := min(matches, key=lambda tag: tag.name != candidate, default=None):
                     return tag
             return None
 
