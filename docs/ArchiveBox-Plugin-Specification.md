@@ -268,7 +268,7 @@ Use `templates/full.html` for a full card when the relationship between files ma
 
 ### Previewers and the file browser
 
-The file browser can open the whole snapshot, a plugin directory, a subdirectory or a selection spanning several directories. A previewer handles one selected file. For example, an article previewer can render HTML from Readability, Defuddle or Mercury. Citations renders the bibliography in `scholarly-article.jsonld`. A video previewer plays one video, including a video selected from a playlist.
+The file browser can open the whole snapshot, a plugin directory, a subdirectory or a selection spanning several directories. A previewer handles one selected file. For example, an article previewer can render HTML from Readability, Defuddle or Mercury. Citations renders the bibliography in `ScholarlyArticle.jsonld`. A video previewer plays one video, including a video selected from a playlist.
 
 ArchiveBox discovers each optional module by filename. A package with the same name and an `__init__.py` can contain a larger implementation.
 
@@ -297,7 +297,7 @@ In `config.json`, map each previewer name to the files it accepts. Base register
 
 Each entry can match a snapshot-relative glob, filename, extension such as `.glb`, MIME type or top-level MIME category. Every matching previewer appears in the file browser toolbar. The built-in **Source** previewer displays text, including code and JSON. **Article** renders HTML or Markdown. File browser selections determine which files are listed independently of previewer matching.
 
-For a cheap content check, define `matches_file` in `previewers.py`. The host passes the previewer name, snapshot-relative path, MIME type and a callable that reads at most 4 KiB once per selection. Citation Graph registers `"previewers": {"citations": ["scholarly-article.jsonld"]}` and checks the start of the file for an `@graph` array. For a matching text file, the toolbar offers **Citations**, **JSON-LD** and **Source**. The JSON-LD previewer displays structured records. Source displays the underlying text, including ordinary JSON.
+For a cheap content check, define `matches_file` in `previewers.py`. The host passes the previewer name, snapshot-relative path, MIME type and a callable that reads at most 4 KiB once per selection. Citation Graph registers `"previewers": {"citations": ["ScholarlyArticle.jsonld"]}` and checks the start of the file for an `@graph` array. For a matching text file, the toolbar offers **Citations**, **JSON-LD** and **Source**. The JSON-LD previewer displays structured records. Source displays the underlying text, including ordinary JSON.
 
 ```python
 import re
@@ -314,7 +314,7 @@ See the [URL reference](ArchiveBox-Plugin-URLs.md) for the viewers, previewers, 
 A standalone browser uses a directory URL with `?files=1`. On a snapshot detail page, put the directory and its query after `#`. Use snapshot-relative paths so the same fragment works on web, admin and isolated snapshot hosts and in single-domain mode. The surrounding page owns its query string. ArchiveBox builds both forms with `build_snapshot_files_url`.
 
 ```text
-?header=collapsed#?files=1&browse_mode=split&browse_path=citationgraph%2F&browse_path=papersdl%2F&browse_filter=scholarly-article&browse_focus=citationgraph%2Fscholarly-article.jsonld&previewer=citations&previewer_paper=0&previewer_filter=Daher
+?header=collapsed#?files=1&browse_mode=split&browse_path=citationgraph%2F&browse_path=papersdl%2F&browse_filter=ScholarlyArticle&browse_focus=citationgraph%2FScholarlyArticle.jsonld&previewer=citations&previewer_paper=0&previewer_filter=Daher
 ```
 
 | Parameter | Meaning |

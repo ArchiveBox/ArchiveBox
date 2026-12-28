@@ -354,7 +354,7 @@ def test_viewer_waits_for_scroll_between_pages(live_server, browser_runtime, adm
     folder = Folder.objects.create(name="Discussions", rules={"viewer": "discussions"})
     for item in (1, 2, 3, 4, 5, 6):
         snapshot = Snapshot.objects.create(crawl=crawl, url=f"https://news.ycombinator.com/item?id={item}", title=f"Discussion {item}")
-        output = snapshot.output_dir / "forumdl/discussion-forum-posting.jsonld"
+        output = snapshot.output_dir / "forumdl/DiscussionForumPosting.jsonld"
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_text(
             json.dumps(
@@ -365,7 +365,7 @@ def test_viewer_waits_for_scroll_between_pages(live_server, browser_runtime, adm
             snapshot=snapshot,
             plugin="forumdl",
             status="succeeded",
-            output_files={"discussion-forum-posting.jsonld": {"size": output.stat().st_size}},
+            output_files={"DiscussionForumPosting.jsonld": {"size": output.stat().st_size}},
         )
 
     with sync_playwright() as playwright:

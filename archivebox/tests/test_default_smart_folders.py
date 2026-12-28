@@ -65,7 +65,7 @@ def test_default_smart_folders(admin_user):
                     snapshot=obj,
                     plugin="comments",
                     status="succeeded",
-                    output_files={"social-media-posting.jsonld": {"size": 3400}},
+                    output_files={"SocialMediaPosting.jsonld": {"size": 3400}},
                 )
                 for obj in (discussion, video, small)
             ),
@@ -212,7 +212,7 @@ def test_discussions_folder(admin_client, crawl):
         snapshot=snapshot,
         plugin="forumdl",
         status="succeeded",
-        output_files={"discussion-forum-posting.jsonld": {"size": 3400}},
+        output_files={"DiscussionForumPosting.jsonld": {"size": 3400}},
     )
     Snapshot.objects.create(crawl=crawl, url="https://arstechnica.com/")
     page = admin_client.get(reverse("admin:core_snapshot_changelist"), {"folder": folder.pk}, HTTP_HOST=ADMIN_TEST_HOST)
