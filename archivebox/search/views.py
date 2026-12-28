@@ -24,7 +24,13 @@ from archivebox.search.progress import SearchProgress
 from archivebox.search.config import get_search_mode, get_search_mode_base
 from archivebox.misc.util import equivalent_urls
 from archivebox.search.language import owner_predicate, sql_predicate_cost, url_prefix_upper_bound
-from archivebox.search.query import MAX_SEARCH_RANK_IDS, crawl_config_values_search_wave, iter_query_search_ids, url_search_q
+from archivebox.search.query import (
+    MAX_SEARCH_RANK_IDS,
+    IncompleteSearch,
+    crawl_config_values_search_wave,
+    iter_query_search_ids,
+    url_search_q,
+)
 
 
 SEARCH_RESULT_CACHE_TTL = 60
@@ -366,13 +372,24 @@ def iter_filtered_search_result_ids(iterator, queryset, *, flush_max_delay=0.05)
         yield from flush_batch()
 
 
-def iter_search_result_ids(query, base_queryset, *, search_mode, config, stop_event=None, progress=None):
+def iter_search_result_ids(query, base_queryset, *, search_mode, config, stop_event=None, progress=None, allow_search_fallback=False):
     """Yield filtered Snapshot IDs from the selected search provider."""
     search_mode_base = get_search_mode_base(search_mode, config=config)
     if search_mode_base == "query":
         from archivebox.search.interpreter import SnapshotSearch
 
-        yield from SnapshotSearch(base_queryset, query, config=config, stop_event=stop_event, progress=progress).stream()
+        search = SnapshotSearch(
+            base_queryset,
+            query,
+            config=config,
+            stop_event=stop_event,
+            progress=progress,
+            streaming=True,
+            allow_search_fallback=allow_search_fallback,
+        )
+        yield from search.stream()
+        if search.partial:
+            raise IncompleteSearch
         return
     if search_mode_base == "url":
         chunk_size = 64 if connections[base_queryset.db].vendor == "sqlite" else 1000
@@ -387,6 +404,7 @@ def iter_search_result_ids(query, base_queryset, *, search_mode, config, stop_ev
             stop_event=stop_event,
             scope=base_queryset,
             progress=progress,
+            report_partial=True,
         )
     try:
         # The SQL providers already apply the caller's scope. Rechecking them
@@ -549,9 +567,11 @@ def snapshot_search_stream_response(
         last_cached_at = time.monotonic()
         cached_generation = None
 
+        scan_partial = False
+
         def cache_results(done):
             nonlocal last_cached_at, cached_generation
-            partial = bool(search and search.partial)
+            partial = bool(scan_partial or (search and search.partial))
             state = {"ids": ids, "done": done, "partial": partial}
             if total is not None:
                 state["count"] = total
@@ -592,6 +612,7 @@ def snapshot_search_stream_response(
                 produce()
 
         def produce():
+            nonlocal scan_partial
             iterator = None
             db = raw_sqlite = None
             try:
@@ -674,6 +695,10 @@ def snapshot_search_stream_response(
                         if not stream_fragments and not stop_event.is_set():
                             emit(ranked_query.order_by().values("pk").count())
                         break
+            except IncompleteSearch:
+                # The preview remains useful, but its IDs must never become
+                # authoritative for a later select-across POST.
+                scan_partial = True
             except BaseException as err:
                 emit(err)
             finally:
@@ -728,7 +753,7 @@ def snapshot_search_stream_response(
                     needs_final = done and (not page_token or not fragment_count or bool(added))
                     fragment_due = needs_preview or needs_rows or needs_final
                 if fragment_due or done or (len(ids) != last_sent and (not last_sent or now - last_sent_at >= stream_max_delay)):
-                    if cached_generation != (len(ids), done, bool(search and search.partial)):
+                    if cached_generation != (len(ids), done, bool(scan_partial or (search and search.partial))):
                         await asyncio.to_thread(cache_results, done)
                     first_count = not last_sent and bool(ids)
                     count_line = None

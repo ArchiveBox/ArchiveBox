@@ -47,7 +47,12 @@ from archivebox.misc.logging_util import printable_filesize
 from archivebox.misc.serve_static import serve_static_with_byterange_support
 from archivebox.search.admin import SearchResultsAdminMixin, SearchResultsChangeList, cached_search_rank_page
 from archivebox.search.views import admin_snapshot_search_stream_view, search_row_cursor, streamed_page_ids
-from archivebox.search.query import SNAPSHOT_PROVENANCE_SCOPES, apply_snapshot_filters, require_snapshot_provenance_permissions
+from archivebox.search.query import (
+    SNAPSHOT_PROVENANCE_SCOPES,
+    IncompleteSearch,
+    apply_snapshot_filters,
+    require_snapshot_provenance_permissions,
+)
 from archivebox.core.routes_util import (
     build_snapshot_detail_path,
     build_snapshot_detail_url,
@@ -1171,6 +1176,8 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
                         response.template_name = "admin/core/snapshot/search_rows.html"
                         response["X-ArchiveBox-Search-Retained"] = str(cl.retained_rows)
                 return response
+            except IncompleteSearch:
+                return HttpResponseBadRequest("Search did not finish. The action was cancelled.")
             except Exception as e:
                 self.message_user(request, f"Error occurred while loading the page: {str(e)} {request.GET} {request.POST}")
                 return super().changelist_view(request, GLOBAL_CONTEXT)

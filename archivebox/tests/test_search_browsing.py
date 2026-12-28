@@ -585,3 +585,44 @@ def test_streamed_index_match_is_reconciled_with_the_scoped_page(admin_client, c
     )
     assert streamed_page_ids(current.wsgi_request) == [late.pk, early.pk]
     assert [row.pk for row in current.context["cl"].result_list] == [late.pk, early.pk]
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"q": "meta:python.org"},
+        {"q": "python.org", "search_mode": "meta"},
+        {"q": "meta:python.org OR (url:python.org AND linksto:python.org)"},
+    ],
+)
+def test_bulk_action_after_search_cache_miss(admin_client, crawl, params):
+    matches = [Snapshot.objects.create(crawl=crawl, url=url) for url in ("https://www.python.org/", "https://docs.python.org/3/")]
+    other = Snapshot.objects.create(crawl=crawl, url="https://www.djangoproject.com/")
+    original_tags = set(other.tags.values_list("pk", flat=True))
+    path = complete_search(admin_client, params)
+    # A POST can land on a different machine with an empty local cache.
+    caches["search_results"].clear()
+    response = admin_client.post(
+        path + "?" + urlencode(params),
+        {"action": "add_tags", "index": "0", "tags": "Python", "select_across": "1", "_selected_action": str(matches[0].pk)},
+        HTTP_HOST=ADMIN_TEST_HOST,
+    )
+    assert response.status_code == 302
+    assert set(Snapshot.objects.filter(tags__name="Python").values_list("pk", flat=True)) == {row.pk for row in matches}
+    assert set(other.tags.values_list("pk", flat=True)) == original_tags
+
+
+def test_partial_search_cancels_bulk_action(admin_client, crawl):
+    match = Snapshot.objects.create(crawl=crawl, url="https://www.python.org/")
+    # Without a saved document we cannot rule out links to the target.
+    Snapshot.objects.create(crawl=crawl, url="https://www.djangoproject.com/")
+    params = {"q": "meta:python.org OR linksto:python.org"}
+    path = complete_search(admin_client, params)
+    response = admin_client.post(
+        path + "?" + urlencode(params),
+        {"action": "add_tags", "index": "0", "tags": "Python", "select_across": "1", "_selected_action": str(match.pk)},
+        HTTP_HOST=ADMIN_TEST_HOST,
+    )
+    assert response.status_code == 400
+    assert b"Search did not finish" in response.content
+    assert not Snapshot.objects.filter(tags__name="Python").exists()

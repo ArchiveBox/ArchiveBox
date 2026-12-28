@@ -22,6 +22,10 @@ MAX_SEARCH_RANK_IDS = 500
 SNAPSHOT_PROVENANCE_SCOPES = ("persona", "importer", "crawl_schedule", "crawl", "crawl_date")
 
 
+class IncompleteSearch(Exception):
+    """A bounded search stopped before it could verify all matches."""
+
+
 def filter_search_ids(scope, ids):
     """Intersect provider hits with the live queryset, including its permissions."""
     # A provider supplies IDs, not a SQL predicate. For a large set, expose it
@@ -416,6 +420,7 @@ def iter_query_search_ids(
     scope: QuerySet | None = None,
     stop_event=None,
     progress=None,
+    report_partial=False,
     **config_kwargs: Any,
 ):
     """Yield snapshot IDs from configured search backend modules."""
@@ -433,6 +438,8 @@ def iter_query_search_ids(
 
     backend = get_available_backends(config)[forced_backend] if forced_backend else get_backend(config=config)
     if not backend:
+        if report_partial:
+            raise IncompleteSearch("No search backend available")
         return
     if backend.config.search_scan:
         from itertools import islice
@@ -450,6 +457,8 @@ def iter_query_search_ids(
             progress=progress,
         )
         yield from islice(search.scan_content_ids(backend), max_results)
+        if report_partial and search.partial:
+            raise IncompleteSearch("Incomplete content scan")
         return
     from archivebox.plugins.services import ensure_plugin_services
     from archivebox.plugins.discovery import get_plugin_catalog

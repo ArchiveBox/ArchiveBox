@@ -13,7 +13,7 @@ from archivebox.search.config import (
     get_search_mode_base,
     get_search_mode_options,
 )
-from archivebox.search.query import MAX_SEARCH_RANK_IDS, filter_search_ids, query_search_index, url_search_q
+from archivebox.search.query import MAX_SEARCH_RANK_IDS, IncompleteSearch, filter_search_ids, query_search_index, url_search_q
 from archivebox.search.views import get_cached_admin_search_state, metadata_queryset, ranked_page_ids
 
 
@@ -114,8 +114,15 @@ class SearchResultsAdminMixin(admin.ModelAdmin):
             setattr(request, "_archivebox_search_complete", True)
             return queryset.filter(url_search_q(search_term)), False
         if queryset.model._meta.label_lower == "core.snapshot" and request.GET.get("_embedded") != "crawl":
-            state = get_cached_admin_search_state(request)
-            settled = bool(state and state.get("done"))
+            action = request.method == "POST" and "action" in request.POST
+            # Django builds the changelist and then asks for its queryset again
+            # for the action. Pin one membership for both calls on this request.
+            state = getattr(request, "_archivebox_action_search", None)
+            if state is None:
+                state = get_cached_admin_search_state(request)
+            # SQL streams cache only a preview. An action can evaluate the full
+            # predicate immediately, including when another node served the GET.
+            settled = action or bool(state and state.get("done"))
             ranked = "o" not in request.GET
             filtered = None
             if search_mode == "query":
@@ -132,6 +139,28 @@ class SearchResultsAdminMixin(admin.ModelAdmin):
                     setattr(request, "_archivebox_search_sql", True)
                     setattr(request, "_archivebox_search_rank_scope", queryset)
                 return filtered, False
+            if action:
+                if not state or not state.get("done") or state.get("partial"):
+                    from archivebox.search.views import iter_search_result_ids
+
+                    # Consume the same providers as the streamed GET, including
+                    # its scan limits. Never submit a partial set to the action.
+                    try:
+                        ids = list(
+                            iter_search_result_ids(
+                                search_term,
+                                queryset.order_by(),
+                                search_mode=search_mode,
+                                config=request.archivebox_config,
+                                allow_search_fallback=request.user.is_staff,
+                            ),
+                        )
+                    except IncompleteSearch:
+                        raise
+                    except Exception as exc:
+                        raise IncompleteSearch from exc
+                    state = {"ids": ids, "done": True}
+                request._archivebox_action_search = state
             setattr(request, "_archivebox_search_complete", settled)
             if state is not None:
                 cached_ids = state.get("ids") or []

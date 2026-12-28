@@ -103,3 +103,45 @@ def test_completed_search_browsing(live_server, admin_user, crawl, browser_runti
         print("Completed search: 65 matches, pages50/15, title asc/desc exact, Back/Forward exact, total streams=1")
         browser.close()
     assert Snapshot.objects.get(pk=snapshot_id).permissions == selected
+
+
+@pytest.mark.django_db(transaction=True)
+def test_search_action_after_cache_expiration(live_server, admin_user, crawl, browser_runtime):
+    from playwright.sync_api import expect, sync_playwright
+    from archivebox.core.models import Folder, Snapshot
+    from django.core.cache import caches
+
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{urlsplit(live_server.url).port}")
+    folder = Folder.objects.create(name="Python documentation")
+    matches = [
+        Snapshot.objects.create(crawl=crawl, url=url, status="sealed")
+        for url in (
+            "https://docs.python.org/3/library/asyncio.html",
+            "https://docs.python.org/3/library/pathlib.html",
+        )
+    ]
+    other = Snapshot.objects.create(crawl=crawl, url="https://docs.djangoproject.com/", status="sealed")
+    origin = live_server.url.replace("localhost", "admin.archivebox.localhost")
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
+        page = browser.new_page(viewport={"width": 1440, "height": 780})
+        page.set_default_timeout(9000)
+        page.goto(f"{origin}/admin/login/?next=/admin/core/snapshot/")
+        page.locator('[name="username"]').fill(admin_user.username)
+        page.locator('[name="password"]').fill("testpassword")
+        page.get_by_role("button", name="Log in", exact=True).click()
+        field = page.locator('#changelist-search [role="combobox"]')
+        field.fill("meta:docs.python.org")
+        with page.expect_event("requestfinished", predicate=lambda req: "/search-stream/" in req.url):
+            field.press("Enter")
+        expect(page.locator("#result_list input.action-select")).to_have_count(2)
+        page.locator(".action-total-select").click()
+        expect(page.locator("input.select-across")).to_have_value("1")
+        caches["search_results"].clear()
+        page.locator("#result_list .field-title_str").first.drag_to(page.locator(f'.folder-row[data-folder-id="{folder.pk}"]'))
+        expect(page.locator(".messagelist")).to_contain_text("Moved 2 snapshot(s) to Python documentation")
+        page.wait_for_load_state("networkidle")
+        browser.close()
+    assert set(Snapshot.objects.filter(folder=folder).values_list("pk", flat=True)) == {row.pk for row in matches}
+    other.refresh_from_db()
+    assert other.folder_id is None
