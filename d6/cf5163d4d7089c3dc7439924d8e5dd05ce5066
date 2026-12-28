@@ -1,0 +1,51 @@
+Dockerfile
+  s_5ec7e1aa914d69::t_d39f89d48ee204 342-345,348-350,389,394-397,418
+archivebox/api/v1_auth.py
+  s_557010352b5004::t_dbf726307a3ce5 3,7-8,29-44
+archivebox/config/collection.py
+  s_557010352b5004::t_cbf0a11bd8007b 47-71,78,149,333
+archivebox/core/health.py
+  s_23acbe2bbd9768::t_9738881d24e0f0 3,33-36
+archivebox/core/settings.py
+  s_23acbe2bbd9768::t_df0966438c06bf 446-447
+archivebox/machine/models.py
+  s_557010352b5004::t_29cabe00b2495c 283,285-288
+archivebox/tests/test_api_v1_auth_get_api_token.py
+  s_557010352b5004::t_f1e1d26cf3aefd 71-113
+archivebox/tests/test_health_responsiveness.py
+  s_23acbe2bbd9768::t_27b6e3462b2ac3 30,39-41,43
+archivebox/tests/test_machine_settings_backend.py
+  s_557010352b5004::t_da3d6801c18eca 20-22,35-36
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "d6cf5163d4d7089c3dc7439924d8e5dd05ce5066",
+  "prompts": {},
+  "sessions": {
+    "s_23acbe2bbd9768": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b0da-653f-7ba0-a214-ca0bf3b72b6e",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    },
+    "s_557010352b5004": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a272de-befb-7641-b94a-9064172da766",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    },
+    "s_5ec7e1aa914d69": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a216fa-9135-7f82-9814-886f24937e1b",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
