@@ -151,8 +151,8 @@ class SearchResultsAdminMixin(admin.ModelAdmin):
                                 search_term,
                                 queryset.order_by(),
                                 search_mode=search_mode,
-                                config=request.archivebox_config,
-                                allow_search_fallback=request.user.is_staff,
+                                config=getattr(request, "archivebox_config"),
+                                allow_search_fallback=getattr(request.user, "is_staff", False),
                             ),
                         )
                     except IncompleteSearch:
@@ -160,7 +160,7 @@ class SearchResultsAdminMixin(admin.ModelAdmin):
                     except Exception as exc:
                         raise IncompleteSearch from exc
                     state = {"ids": ids, "done": True}
-                request._archivebox_action_search = state
+                setattr(request, "_archivebox_action_search", state)
             setattr(request, "_archivebox_search_complete", settled)
             if state is not None:
                 cached_ids = state.get("ids") or []
