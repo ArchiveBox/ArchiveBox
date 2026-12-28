@@ -443,6 +443,8 @@ if _secret_from_env and not SECRET_KEY.strip():
 
     raise ImproperlyConfigured("The SECRET_KEY setting must not be empty.")
 _machines = load_db_machine_configs(CONFIG, required=True)
+# Loaded before Uvicorn starts so discovery never waits on the database.
+ARCHIVEBOX_COLLECTION_ID = next((row["_COLLECTION_ID"] for row in _machines if row.get("_COLLECTION_ID")), None)
 _secret_in_db = load_db_secret(CONFIG, configs=_machines)
 SECRET_KEY = CONFIG.SECRET_KEY = _secret_in_db or SECRET_KEY
 

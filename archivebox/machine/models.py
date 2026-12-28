@@ -280,8 +280,12 @@ class Machine(ModelWithHealthStats):
         needs_recheck = changed_version or timezone.now() >= machine.modified_at + timedelta(seconds=MACHINE_RECHECK_INTERVAL)
         # Reconcile before any save can mirror stale DB config over file edits.
         try:
-            from archivebox.config.collection import sync_machine_and_file
+            from archivebox.config.collection import collection_identity, sync_machine_and_file
 
+            # First registration can happen from within the config mirror.
+            # Its recursion guard must not skip collection initialization.
+            if not settings.ARCHIVEBOX_COLLECTION_ID:
+                settings.ARCHIVEBOX_COLLECTION_ID = collection_identity(machine)
             sync_machine_and_file(machine)
         except Exception as err:
             import logging

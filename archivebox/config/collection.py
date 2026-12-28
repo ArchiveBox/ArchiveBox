@@ -44,13 +44,38 @@ class ConfigMirrorError(RuntimeError):
     """The database config was saved, but its ArchiveBox.conf mirror failed."""
 
 
+def collection_identity(machine) -> str:
+    """Assign one public identifier to the database, even during concurrent upgrades."""
+    from uuid import uuid4
+
+    from django.db import transaction
+    from archivebox.misc.db import sqlite_immediate_transaction_mode
+
+    # Older Docker volumes may share both .archivebox_id and the image's
+    # signing key. Neither identifies a destination for a saved API key.
+    # Use the same first-registration lock as storage setup. Only the
+    # first startup needs a write, and there is no file I/O under the lock.
+    machines = type(machine).objects
+    with sqlite_immediate_transaction_mode("default"), transaction.atomic():
+        owner = machines.select_for_update().only("id", "config").order_by("pk").first()
+        existing = machines.filter(config__has_key="_COLLECTION_ID").values_list("config", flat=True).first()
+        if existing:
+            return existing["_COLLECTION_ID"]
+        identity = uuid4().hex
+        owner.config = {**owner.config, "_COLLECTION_ID": identity}
+        machines.filter(pk=owner.pk).update(config=owner.config)
+        if owner.pk == machine.pk:
+            machine.config = owner.config
+        return identity
+
+
 def preserve_db_secret(machine, using) -> None:
     """Ordinary Machine.config replacement must not erase or rotate an adopted key."""
     previous = type(machine).objects.using(using).select_for_update().filter(pk=machine.pk).values_list("config", flat=True).first() or {}
     # The storage connection belongs to the collection. An ordinary
     # machine edit (including a cached save on another worker) cannot set it.
     machine.config = dict(machine.config or {})
-    for key in ("_ARCHIVE_STORAGE_TOKEN", "_ARCHIVE_STORAGE_WORKER"):
+    for key in ("_ARCHIVE_STORAGE_TOKEN", "_ARCHIVE_STORAGE_WORKER", "_COLLECTION_ID"):
         machine.config.pop(key, None)
         if previous.get(key):
             machine.config[key] = previous[key]
@@ -121,7 +146,7 @@ def _render_config_file_content(config: dict[str, str]) -> str:
     """Render a flat config dict to INI text, grouped by inferred section."""
     parser = CaseConfigParser()
     for key, val in sorted(config.items()):
-        if key in {"_ARCHIVE_STORAGE_TOKEN", "_ARCHIVE_STORAGE_WORKER", "_SECRET_KEY_DB"} or (
+        if key in {"_ARCHIVE_STORAGE_TOKEN", "_ARCHIVE_STORAGE_WORKER", "_COLLECTION_ID", "_SECRET_KEY_DB"} or (
             key == "SECRET_KEY" and config.get("_SECRET_KEY_DB")
         ):
             continue
@@ -305,7 +330,7 @@ def sync_machine_and_file(machine: Any = None, *, startup: bool = True) -> None:
         public_config = {
             key: value
             for key, value in flat.items()
-            if key not in {"SECRET_KEY", "_SECRET_KEY_DB", "_ARCHIVE_STORAGE_TOKEN", "_ARCHIVE_STORAGE_WORKER"}
+            if key not in {"SECRET_KEY", "_SECRET_KEY_DB", "_ARCHIVE_STORAGE_TOKEN", "_ARCHIVE_STORAGE_WORKER", "_COLLECTION_ID"}
         }
         if public_config != file_config:
             transaction.on_commit(lambda: _write_file_if_changed(_render_config_file_content(flat)), robust=True)

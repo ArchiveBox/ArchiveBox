@@ -27,6 +27,7 @@ def test_health_through_real_uvicorn(archivebox_daemon_server):
     server = archivebox_daemon_server(SEARCH_BACKEND_ENGINE="sqlite")
     server.wait_for_workers(("worker_uvicorn",))
     elapsed = []
+    identities = set()
     with requests.Session() as client:
         for method in ("GET", "HEAD") * 5:
             started = time.perf_counter()
@@ -35,7 +36,11 @@ def test_health_through_real_uvicorn(archivebox_daemon_server):
             assert response.status_code == 200
             assert response.content == (b"OK" if method == "GET" else b"")
             assert response.headers["X-ArchiveBox-Health"] == "OK"
+            identity = response.headers["X-ArchiveBox-Collection"]
+            assert len(identity) == 32 and int(identity, 16)
+            identities.add(identity)
             assert "no-store" in response.headers["Cache-Control"]
+    assert len(identities) == 1
     print(f"Real Uvicorn health request times (ms): {elapsed}")
 
 

@@ -68,3 +68,46 @@ def test_login_key_lifetime_and_existing_keys(client, api_admin_user, remaining_
     assert payload["expires"] == issued.expires.isoformat()
     if existing is not None:
         assert APIToken.objects.filter(pk=existing.pk).values().get() == before
+
+
+def test_admin_login_issues_the_same_key_only_on_its_own_origin(api_admin_user):
+    from django.conf import settings
+    from django.test import Client
+
+    from archivebox.tests.conftest import ADMIN_TEST_HOST
+
+    client = Client(enforce_csrf_checks=True)
+    origin = f"http://{ADMIN_TEST_HOST}"
+    client.get("/admin/login/", HTTP_HOST=ADMIN_TEST_HOST)
+    login = client.post(
+        "/admin/login/",
+        {"username": api_admin_user.username, "password": "testpass123"},
+        HTTP_HOST=ADMIN_TEST_HOST,
+        HTTP_ORIGIN=origin,
+        HTTP_X_CSRFTOKEN=client.cookies[settings.CSRF_COOKIE_NAME].value,
+    )
+    assert login.status_code == 302
+    path = "/api/v1/auth/get_api_token"
+    headers = {
+        "HTTP_HOST": ADMIN_TEST_HOST,
+        "HTTP_ORIGIN": origin,
+        "HTTP_X_CSRFTOKEN": client.cookies[settings.CSRF_COOKIE_NAME].value,
+    }
+    password = client.post(
+        path,
+        {"username": api_admin_user.username, "password": "testpass123"},
+        content_type="application/json",
+        **headers,
+    )
+    assert password.json()["success"] is True
+    signed_in = client.post(path, {}, content_type="application/json", **headers)
+    assert signed_in.json()["success"] is True
+    assert signed_in.json()["token"] == password.json()["token"]
+    assert signed_in["Cache-Control"] == "no-store"
+    # Failed or incomplete password attempts must never fall back to a session.
+    for payload in ({"username": api_admin_user.username}, {"username": api_admin_user.username, "password": "incorrect"}):
+        assert client.post(path, payload, content_type="application/json", **headers).json()["success"] is False
+    for invalid in ({"HTTP_ORIGIN": ""}, {"HTTP_ORIGIN": f"http://{API_TEST_HOST}"}, {"HTTP_X_CSRFTOKEN": ""}):
+        assert client.post(path, {}, content_type="application/json", **(headers | invalid)).status_code == 403
+    client.logout()
+    assert client.post(path, {}, content_type="application/json", **headers).json()["success"] is False

@@ -339,25 +339,15 @@ RUN --network=none export ABX_DOCKER_PLUGINS="$(/venv/bin/python3 -c 'from abx_d
     bash -c 'uv run --no-project python -c "from abx_plugins.plugins.opencode.image import verify_installed; verify_installed()" && TIMEOUT=600 abx-dl install $ABX_DOCKER_PLUGINS'
 
 WORKDIR "$DATA_DIR"
-RUN echo "[+] Initializing image collection..." \
-    # Base image packages can generate their own IDs during installation.
-    && rm -f /etc/machine-id /var/lib/dbus/machine-id \
-    && find "$DATA_DIR" -mindepth 1 -maxdepth 1 -exec rm -rf {} + \
-    && HOME="$TMP_DIR" archivebox init \
-    && (chown "$DEFAULT_ARCHIVEBOX_UID:$DEFAULT_ARCHIVEBOX_GID" \
-        "$DATA_DIR" "$DATA_DIR"/.archivebox_id "$DATA_DIR"/ArchiveBox.conf "$DATA_DIR"/index.sqlite3 \
-        "$DATA_DIR"/logs "$DATA_DIR"/logs/* "$DATA_DIR"/sources \
-        "$DATA_DIR"/archive "$DATA_DIR"/archive/users "$DATA_DIR"/personas \
-        "$DATA_DIR"/tmp "$DATA_DIR"/tmp/* \
-        "$CONFIG_DIR" "$CONFIG_DIR"/config.env "$CONFIG_DIR"/derived.env \
-        "$TMP_DIR" "$ABXPKG_LIB_DIR" "$XDG_CACHE_HOME" "$PLAYWRIGHT_BROWSERS_PATH" \
-        2>/dev/null || true) \
-    && find "$TMP_DIR" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
-
-RUN chmod +x "$CODE_DIR"/bin/*.sh \
+# Docker copies the image's /data into new volumes. Keep build checks on
+# tmpfs so every install creates its own database, signing key and ID.
+RUN rm -f /etc/machine-id /var/lib/dbus/machine-id \
+    && chmod +x "$CODE_DIR"/bin/*.sh \
     && chmod g+w "$TMP_DIR" "$ABXPKG_LIB_DIR" "$PLAYWRIGHT_BROWSERS_PATH"
 
-RUN <<'EOF'
+RUN --network=none --mount=type=tmpfs,target=/data <<'EOF'
+chown "$DEFAULT_ARCHIVEBOX_UID:$DEFAULT_ARCHIVEBOX_GID" "$DATA_DIR"
+setpriv --reuid="$ARCHIVEBOX_USER" --regid="$ARCHIVEBOX_USER" --init-groups env HOME="$TMP_DIR" archivebox init
 for forbidden_bin in gcc g++ make; do ! abxpkg load --binproviders=env "$forbidden_bin" >/dev/null 2>&1 || (echo "Unexpected build tool in runtime: $forbidden_bin" >&2 && exit 1); done
 test -f "$(/venv/bin/python -c 'import pydantic; print(pydantic.__cached__)')"
 test -f "$(/venv/bin/python -c 'import rich_click; print(rich_click.__cached__)')"
@@ -393,15 +383,17 @@ for record in records.values():
 save_derived_cache(path, records)
 PY
 setpriv --reuid="$ARCHIVEBOX_USER" --regid="$ARCHIVEBOX_USER" --init-groups archivebox version 2>&1 | tee -a /VERSION.txt
-rm -rf /root/.cache /var/cache/apt/* /var/lib/apt/lists/*
-EOF
 
 # Django can start without the LDAP backend when an import fails. Verify the
 # enabled backend offline as the runtime user after removing build dependencies.
-RUN --network=none setpriv --reuid="$ARCHIVEBOX_USER" --regid="$ARCHIVEBOX_USER" --init-groups \
+setpriv --reuid="$ARCHIVEBOX_USER" --regid="$ARCHIVEBOX_USER" --init-groups \
     env LDAP_ENABLED=True LDAP_SERVER_URI=ldap://ldap-test.localhost:389 \
         LDAP_BIND_DN=cn=admin,dc=example,dc=com LDAP_BIND_PASSWORD=test LDAP_USER_BASE=ou=users,dc=example,dc=com \
     archivebox manage shell -c 'from django.contrib.auth import get_backends; from django_auth_ldap.backend import LDAPBackend; assert isinstance(get_backends()[0], LDAPBackend)'
+
+find "$TMP_DIR" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+rm -rf /root/.cache /var/cache/apt/* /var/lib/apt/lists/*
+EOF
 
 # Verify the inherited yt-dlp still loads curl_cffi after the server install.
 RUN --network=none setpriv --reuid="$ARCHIVEBOX_USER" --regid="$ARCHIVEBOX_USER" --init-groups \
@@ -423,6 +415,7 @@ RUN test ! -s /etc/machine-id && test ! -s /var/lib/dbus/machine-id \
     ) | tee -a /VERSION.txt
 
 WORKDIR "$DATA_DIR"
+RUN test -z "$(find "$DATA_DIR" -mindepth 1 -print -quit)"
 VOLUME "$DATA_DIR"
 # Keep disposable runtime files off both the installed toolchain and /data.
 ENV HOME=${TMP_DIR}/home \

@@ -17,6 +17,9 @@ from archivebox.config.constants import CONSTANTS
 from archivebox.machine.models import Machine
 
 machine = Machine.current()
+from django.conf import settings
+identity = settings.ARCHIVEBOX_COLLECTION_ID
+assert identity and identity == machine.config.pop('_COLLECTION_ID')
 machine.config.update(TIMEOUT=113, WGET_USER_AGENT='ArchiveBox config mirror', CUSTOM_SETTING={'keep': ['value']})
 loads = []
 def profile(frame, event, _arg):
@@ -29,6 +32,8 @@ try:
 finally:
     sys.setprofile(previous)
 machine.refresh_from_db()
+assert machine.config['_COLLECTION_ID'] == identity
+assert '_COLLECTION_ID' not in CONSTANTS.CONFIG_FILE.read_text()
 assert machine.config['TIMEOUT'] == 113
 assert machine.config['CUSTOM_SETTING'] == {'keep': ['value']}
 parser = CaseConfigParser()

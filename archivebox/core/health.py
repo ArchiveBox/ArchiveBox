@@ -1,5 +1,6 @@
 """Collection-independent HTTP liveness."""
 
+from django.conf import settings
 from django.http import HttpResponse
 from django.views import View
 
@@ -29,5 +30,9 @@ class HealthCheckView(View):
         response["Access-Control-Allow-Origin"] = "*"
         response["Access-Control-Expose-Headers"] = "X-ArchiveBox-Health"
         response["X-ArchiveBox-Health"] = "OK"
+        # A process that has not registered its collection can report
+        # liveness, but cannot vouch for an alternate login address.
+        if settings.ARCHIVEBOX_COLLECTION_ID:
+            response["X-ArchiveBox-Collection"] = settings.ARCHIVEBOX_COLLECTION_ID
         response["Cache-Control"] = "no-store"
         return response

@@ -1,8 +1,11 @@
 __package__ = "archivebox.api"
 
+from django.contrib.auth.models import User
 from django.http import HttpRequest
 
 from ninja import Router, Schema
+from ninja.errors import HttpError
+from ninja.utils import check_csrf
 
 from archivebox.api.auth import auth_using_token, auth_using_password, get_or_create_api_token, HeaderTokenAuth, BearerTokenAuth
 
@@ -23,11 +26,22 @@ class PasswordAuthSchema(Schema):
     summary="Generate an API token for a given username & password (or currently logged-in user)",
 )  # auth=None because they are not authed yet
 def get_api_token(request: HttpRequest, auth_data: PasswordAuthSchema):
-    user = auth_using_password(
-        username=auth_data.username,
-        password=auth_data.password,
-        request=request,
-    )
+    if not auth_data.model_fields_set and isinstance(request.user, User) and request.user.is_authenticated:
+        from archivebox.core.routes_util import get_admin_host, host_matches
+
+        # Browser sign-in (including SSO) already authenticated this user.
+        # Only the admin origin can turn that session into a portable API key.
+        host = request.get_host()
+        if (
+            not host_matches(host, get_admin_host(request=request))
+            or request.headers.get("Origin") != f"{request.scheme}://{host}"
+            or check_csrf(request) is not None
+        ):
+            raise HttpError(403, "Sign in on the ArchiveBox admin origin.")
+        user = request.user
+    else:
+        # Never let an invalid password fall back to ambient credentials.
+        user = auth_using_password(username=auth_data.username, password=auth_data.password, request=request)
 
     if user and user.is_active and user.is_staff and user.is_superuser:
         api_token = get_or_create_api_token(user)
@@ -79,7 +93,6 @@ def browser_session(request: HttpRequest):
     from django.contrib.auth import login
     from django.http import JsonResponse
     from django.utils import timezone
-    from ninja.errors import HttpError
     from archivebox.core.routes_util import get_admin_base_url
 
     user = getattr(request, "auth")
