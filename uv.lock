@@ -32,7 +32,7 @@ abxpkg = "2100-01-01T00:00:00Z"
 
 [[package]]
 name = "abx-dl"
-version = "1.14.205"
+version = "1.14.206"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "abx-plugins" },
@@ -46,9 +46,9 @@ dependencies = [
     { name = "rich" },
     { name = "rich-click" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/1d/01/bd308cb469e2634a55689fa77e10a02f1fbd07371c54b9ab6a1785e7f467/abx_dl-1.14.205.tar.gz", hash = "sha256:f32150eb7e9afd460c825b8f12f26117e6b0df4e01d544df03eda1645da3d27f", size = 135932, upload-time = "2026-12-28T07:07:36.615Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/6f/86/e4550040e3b7dc517b4bf0cf8ee98641de7916a6fdcd7b1cc6226ae45694/abx_dl-1.14.206.tar.gz", hash = "sha256:6458ce8fc28ae7333470a52abd782633aac27ac6a456b5735deb911788b2ddbe", size = 135941, upload-time = "2026-12-28T21:44:45.63Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/39/40/4e88109a742adbf6cdd4e4b5a62818fdafab8d611574f42185ecff8eebe1/abx_dl-1.14.205-py3-none-any.whl", hash = "sha256:f07a086644ba7f2d7b1af9bd31aacf2f26b46c2cc6116b6a8f584715d6da2b1e", size = 140166, upload-time = "2026-12-28T07:07:35.37Z" },
+    { url = "https://files.pythonhosted.org/packages/01/37/39bc2239b22e1db9c6d1899fb1eacd3a4f709ecd8cbe40505c28fa2c01ad/abx_dl-1.14.206-py3-none-any.whl", hash = "sha256:0f118196b92968d075fe34be807bcbdf413cb9678c42074d989bc12afdf7212e", size = 140168, upload-time = "2026-12-28T21:44:44.498Z" },
 ]
 
 [[package]]
@@ -289,7 +289,7 @@ test = [
 
 [package.metadata]
 requires-dist = [
-    { name = "abx-dl", specifier = "==1.14.205" },
+    { name = "abx-dl", specifier = "==1.14.206" },
     { name = "abx-plugins", extras = ["opencode"], specifier = "==1.14.493" },
     { name = "abxbus", specifier = "==2.5.114" },
     { name = "abxpkg", specifier = "==1.13.251" },
