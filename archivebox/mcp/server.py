@@ -950,7 +950,7 @@ class MCPServer:
         if not self.remote_only or self.http:
             sources["collection"] = None
         if not self.http:
-            sources.update({a["file"].stem: a for a in remote.servers() if a.get("transport") == "MCP"})
+            sources.update({a["file"].stem: a for a in remote.servers() if a.get("transport") != "REST"})
         if method != "resources/read":
             templates = method == "resources/templates/list"
             field = "uriTemplate" if templates else "uri"
