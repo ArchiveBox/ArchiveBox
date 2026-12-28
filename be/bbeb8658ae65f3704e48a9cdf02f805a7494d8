@@ -1,0 +1,47 @@
+archivebox/api/v1_api.py
+  s_959e1ef5f51cc4::t_5f3b09efca2b55 52
+archivebox/api/v1_config.py
+  s_959e1ef5f51cc4::t_9102cb5760f5c8 1-97
+archivebox/cli/archivebox_mcp.py
+  s_959e1ef5f51cc4::t_2fba61014e3c4b 26-27,45
+archivebox/mcp/.claude-plugin/plugin.json
+  s_959e1ef5f51cc4::t_933450552d7a70 3-4
+archivebox/mcp/README.md
+  s_959e1ef5f51cc4::t_ee20f57f1f972a 16,19-23,32-35,38,41-42,108-111
+archivebox/mcp/archivebox.sh
+  s_959e1ef5f51cc4::t_351a637ccfc0d6 12
+archivebox/mcp/manifest.json
+  s_959e1ef5f51cc4::t_f0f521538c081f 5,29,37,51
+archivebox/mcp/plugin.json
+  s_959e1ef5f51cc4::t_cc7159768e2f9a 4,18,30
+archivebox/mcp/remote.py
+  s_959e1ef5f51cc4::t_c288e45926324d 137,179,234-271
+archivebox/mcp/server.py
+  s_959e1ef5f51cc4::t_703e985cd8555b 406-457,462-465,469,471-476,482,484-487,490-491,493-513,517,520,522-523,526-582,663,669,671-672,674-675,689-690,696,699,701-714,754-755,757-772,775,782,784,786-790,804
+archivebox/mcp/setup.html
+  s_959e1ef5f51cc4::t_0c637a3220fab1 54-55,157-165
+archivebox/mcp/setup.js
+  s_959e1ef5f51cc4::t_1de6da07c3c488 35,51,90,114,159
+archivebox/mcp/setup.py
+  s_959e1ef5f51cc4::t_d477f0216eaee1 102
+archivebox/mcp/views.py
+  s_959e1ef5f51cc4::t_787eca31c562ff 18,46,48,52,56,59,90-97
+archivebox/tests/test_cli_mcp.py
+  s_959e1ef5f51cc4::t_2c6e6345e972f5 62,64-65,67,77,80-88,208,247-248,263,272-280,282,310-314,336,339-346,349-353,357,395-396,420-427,439-478,485-494,496-503,507-529,572,577
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "bebbeb8658ae65f3704e48a9cdf02f805a7494d8",
+  "prompts": {},
+  "sessions": {
+    "s_959e1ef5f51cc4": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bdf9-10dd-75a2-b8e1-14608a9cfb11",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
