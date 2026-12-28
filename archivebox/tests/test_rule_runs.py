@@ -82,8 +82,13 @@ def test_plugin_rule_ownership(editor):
     rule.enabled = False
     rule.save()
     custom = Rule.objects.create(name=name, ref=rule.ref, signal=rule.signal, actions=rule.actions)
-    default = Rule.objects.get(name="🏷️ Tag-blocked-snapshots")
-    default.name = "Review blocked pages"
+    # Chrome now supplies the blocked-page rule. Rename both it and a
+    # built-in rule to check that the editor still identifies each by ID.
+    blocked = Rule.objects.get(name="🏷️ Tag-blocked-snapshots")
+    blocked.name = "Review blocked pages"
+    blocked.save()
+    default = Rule.objects.get(name="↻ Auto-retry-failed-snapshots")
+    default.name = "Retry failed captures"
     default.save()
     response = editor.get(BASE + "data/", HTTP_HOST=HOST)
     assert response.status_code == 200
@@ -91,7 +96,8 @@ def test_plugin_rule_ownership(editor):
     defaults = {row["id"] for row in response.json()["hooks"] if row["is_default"] and not row["plugin"]}
     assert default.is_default and str(default.pk) in defaults
     assert not custom.is_default and str(custom.pk) not in defaults
-    assert len(defaults) == 10 - sum(2 for plugin in ("github", "papersdl") if plugin in apps)
+    assert len(defaults) == 3
+    assert blocked.is_default and blocked.plugin == owners[str(blocked.pk)] == "chrome"
     assert custom.plugin is None and owners[str(custom.pk)] is None
     assert rule.plugin == owners[str(rule.pk)] == ("github" if "github" in apps else None)
     page = editor.get(BASE, HTTP_HOST=HOST).content.decode()
@@ -100,7 +106,9 @@ def test_plugin_rule_ownership(editor):
         assert f'href="https://plugins.archivebox.io/#{plugin}"' in page
         assert f"abx-output-icon--{plugin}" in page
     assert sorted(owner for owner in owners.values() if owner) == sorted(
-        plugin for plugin in ("github", "github", "papersdl", "papersdl", "twocaptcha", "twocaptcha", "twocaptcha") if plugin in apps
+        plugin
+        for plugin in ("amazon", "amazon", "chrome", "github", "github", "papersdl", "papersdl", "twocaptcha", "twocaptcha", "twocaptcha")
+        if plugin in apps
     )
 
 

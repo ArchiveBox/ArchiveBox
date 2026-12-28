@@ -334,7 +334,8 @@ def test_membership_rule_pickers_in_browser(live_server, browser_runtime, admin_
         page.locator("#id_password").fill("testpassword")
         page.locator('input[type="submit"]').click()
         page.goto(f"{admin_url}/admin/rules/")
-        page.locator("#hook-rows tr").filter(has_text=fixture.NAME).click()
+        # The center of the row can land on the link to the plugin documentation.
+        page.get_by_role("button", name=f"Edit {fixture.NAME}", exact=True).click()
         expect(page.get_by_role("radio", name="Capture completed", exact=True)).to_be_checked()
         expect(page.locator("#match-count")).to_have_text("1 match")
         expect(page.locator("#preview")).to_contain_text("Add tags: blocked")

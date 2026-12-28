@@ -461,8 +461,11 @@ def test_citation_previewer_search_and_permalinks(snapshot, live_server, browser
         for query, count in (("", len(authors)), ("Arbic", 1), ("", len(authors))):
             search.fill(query)
             expect(viewer.locator(".author")).to_have_count(count)
+            # Chromium can pause animation frames when the search results
+            # move this iframe below the viewport. Measure layout on a timer.
             graph.wait_for_function(
                 "Math.abs(innerHeight - document.body.getBoundingClientRect().height) <= 1 && document.documentElement.scrollHeight <= innerHeight + 1",
+                polling=100,
                 timeout=5000,
             )
         listing = frame.content_frame
