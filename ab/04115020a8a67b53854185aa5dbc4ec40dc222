@@ -1,0 +1,59 @@
+.agents/plugins/marketplace.json
+  s_959e1ef5f51cc4::t_f04658185cc822 1-12
+.claude-plugin/marketplace.json
+  s_959e1ef5f51cc4::t_ed1f459d10b9b8 1-12
+archivebox/cli/archivebox_mcp.py
+  s_959e1ef5f51cc4::t_f5836e260cad6d 18,38,42,46
+archivebox/mcp/README.md
+  s_959e1ef5f51cc4::t_5c90148c0c450b 7,16-34,96-103
+archivebox/mcp/jsQR.LICENSE
+  s_959e1ef5f51cc4::t_ac60efc4c7f589 1-201
+archivebox/mcp/jsQR.min.js
+  s_959e1ef5f51cc4::t_0427828b331ebc 1
+archivebox/mcp/plugin/.claude-plugin/plugin.json
+  s_959e1ef5f51cc4::t_2cff94b9b34923 1-15
+archivebox/mcp/plugin/archivebox.sh
+  s_959e1ef5f51cc4::t_e1e9046b3eda1b 1-26
+archivebox/mcp/plugin/manifest.json
+  s_959e1ef5f51cc4::t_2a2dee5c7b4076 1-39
+archivebox/mcp/plugin/mcp.json
+  s_959e1ef5f51cc4::t_ae7a236b0ba882 1-10
+archivebox/mcp/plugin/plugin.json
+  s_959e1ef5f51cc4::t_72e4681e305e75 1-31
+archivebox/mcp/remote.py
+  s_959e1ef5f51cc4::t_7bbd7911f93fb9 1-186
+archivebox/mcp/server.py
+  s_959e1ef5f51cc4::t_cbd86bfb9ff06d 14,18,32,126-128,368,374,380,384,395-443,447-448,490-491,506-508,519-532,539-645,654-664,749,752
+archivebox/mcp/setup.html
+  s_959e1ef5f51cc4::t_b6d8d66ed36c2d 1-81
+archivebox/mcp/setup.js
+  s_959e1ef5f51cc4::t_2176141f3f63ea 1-164
+archivebox/mcp/setup.py
+  s_959e1ef5f51cc4::t_4a3c5eaefa4ef4 1-94
+archivebox/tests/test_cli_mcp.py
+  s_eeff9a43a5d551::t_c3c1c116adc4d4 6-7,11,56,60-73,186-337
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "ab04115020a8a67b53854185aa5dbc4ec40dc222",
+  "prompts": {},
+  "sessions": {
+    "s_959e1ef5f51cc4": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bdf9-10dd-75a2-b8e1-14608a9cfb11",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    },
+    "s_eeff9a43a5d551": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b9b3-db92-77c2-951e-24d23c5317cb",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
