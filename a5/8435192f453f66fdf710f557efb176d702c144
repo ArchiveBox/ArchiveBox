@@ -1,0 +1,43 @@
+.github/workflows/deploy-publicsite.yml
+  s_5ec7e1aa914d69::t_9e7e7afca8471f 104-111,159,251,253-257,259-261
+  s_5ec7e1aa914d69::t_fd8ac7b090eefc 252,258
+  s_5ec7e1aa914d69::t_bbf8ef91e8de2f 154,158
+bin/screenshot_gallery_helpers.py
+  s_5ec7e1aa914d69::t_fd8ac7b090eefc 2135-2148,2176,2225
+  s_5ec7e1aa914d69::t_f2389ddf06659e 15,1357-1366,1368-1369,1373,1849,1856,2149-2150,2155,2157-2158,2160,2162-2163,2187-2192,2208-2220,2237-2248
+  s_557010352b5004::t_42214b4dd2f825 2249-2250
+bin/collect_ui_screenshots.sh
+  s_5ec7e1aa914d69::t_bbf8ef91e8de2f 404
+archivebox/config/views.py
+  s_5ec7e1aa914d69::t_8828ad846930b8 460-466,468
+.github/workflows/screenshots.yml
+  s_5ec7e1aa914d69::t_bbf8ef91e8de2f 527-528,672-673
+archivebox/tests/test_gallery_recipe_availability.py
+  s_557010352b5004::t_6efa1ac2575784 5,317-330
+archivebox/tests/test_runtime_logging.py
+  s_557010352b5004::t_bb13764b3002c4 153-176
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a58435192f453f66fdf710f557efb176d702c144",
+  "prompts": {},
+  "sessions": {
+    "s_557010352b5004": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a272de-befb-7641-b94a-9064172da766",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    },
+    "s_5ec7e1aa914d69": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a216fa-9135-7f82-9814-886f24937e1b",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
