@@ -95,7 +95,8 @@ On macOS, Linux, or BSD, `get.archivebox.io` is a shortcut for the `uv` install 
 ```bash
 curl -fsSL 'https://get.archivebox.io' | bash
 # shortcut to run https://raw.githubusercontent.com/ArchiveBox/ArchiveBox/dev/bin/setup.sh
-``` 
+```
+
 The script installs `uv` when needed, then runs the same `uv tool install` command documented below. It does not initialize a collection, install runtime dependencies, or start a server; continue with the Quickstart after it finishes.
 
 <img src="https://imgur.zervice.io/VMTzm0G.png" width="99%"/>
