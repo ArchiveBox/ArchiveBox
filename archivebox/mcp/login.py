@@ -6,12 +6,9 @@
 
 import json
 import sys
+from importlib import import_module
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
-
-# Only the desktop sign-in process installs WebKit bindings via the script
-# dependencies above. The Django server has no GUI runtime.
-import webview  # ty: ignore[import-not-found]
 
 if __package__ or TYPE_CHECKING:
     from . import remote
@@ -20,6 +17,9 @@ else:
 
 
 def sign_in(connection):
+    # Only the desktop process has the script dependencies declared above.
+    # Keep the web view out of the server's imports and runtime requirements.
+    webview = import_module("webview")
     origin = connection["url"]
     url = urlsplit(origin)
     # Match the Apple client. Only this control origin or its exact admin
