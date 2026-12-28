@@ -1,4 +1,4 @@
-# Setting Up Storage
+# Setting up Storage
 
 ArchiveBox saves captures locally by default. Keep `./data` on a persistent local disk. To upload completed captures to a bucket or another server, open **Admin → Machine → Storage setup** in the Admin UI. Docker users can keep the standard `./data:/data` volume.
 

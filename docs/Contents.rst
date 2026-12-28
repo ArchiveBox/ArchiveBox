@@ -41,7 +41,7 @@ Guides
 .. toctree::
     :maxdepth: 1
 
-    Setting-Up-Storage.md
+    Setting-up-Storage.md
     Setting-up-Authentication.md
     Setting-up-Search.md
     Tailscale.md

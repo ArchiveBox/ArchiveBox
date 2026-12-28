@@ -48,7 +48,7 @@ SQLite stores the queue and metadata in `index.sqlite3` by default. A [PostgreSQ
 
 New snapshots use `archive/users/<username>/snapshots/YYYYMMDD/<domain>/<uuid>/`. Older collections may have timestamp-named directories. During cleanup, ArchiveBox writes the snapshot metadata and results to `index.jsonl` before sealing the database row.
 
-With [automatic uploads](https://github.com/ArchiveBox/ArchiveBox/wiki/Setting-Up-Storage) enabled, [storage workers](https://github.com/ArchiveBox/ArchiveBox/blob/dev/archivebox/storage/workers.py) copy completed captures to the configured destination. Replay reads local files first and can fetch missing files from remote storage.
+With [automatic uploads](https://github.com/ArchiveBox/ArchiveBox/wiki/Setting-up-Storage) enabled, [storage workers](https://github.com/ArchiveBox/ArchiveBox/blob/dev/archivebox/storage/workers.py) copy completed captures to the configured destination. Replay reads local files first and can fetch missing files from remote storage.
 
 ## `Crawl` Queue Lifecycle
 

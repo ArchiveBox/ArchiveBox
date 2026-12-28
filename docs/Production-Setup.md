@@ -468,17 +468,17 @@ on each host after edits. Setting `ARCHIVEBOX_STORAGE_PROVIDER` overrides the en
 connection on that host.
 
 To configure storage through the admin instead, leave `ARCHIVEBOX_STORAGE_PROVIDER` unset.
-As a superuser, open [Admin → Machine → Storage setup](Setting-Up-Storage), choose a destination and click **Continue**. Enter the destination and credentials, then check the list time and upload and download speeds. Leave the local cache limit at `0` to keep all local copies.
+As a superuser, open [Admin → Machine → Storage setup](Setting-up-Storage), choose a destination and click **Continue**. Enter the destination and credentials, then check the list time and upload and download speeds. Leave the local cache limit at `0` to keep all local copies.
 
 ![Choosing a storage provider in the Admin UI](screenshots/storage/storage-provider.png)
 
-Enable **Automatic uploads**, click **Save connection** and run `docker compose restart archivebox` on each host. Capture a URL and check that the files appear in the destination. For an existing archive, [catalog or restore files](Setting-Up-Storage) before removing any existing mounts.
+Enable **Automatic uploads**, click **Save connection** and run `docker compose restart archivebox` on each host. Capture a URL and check that the files appear in the destination. For an existing archive, [catalog or restore files](Setting-up-Storage) before removing any existing mounts.
 
-For existing mounts, see the [rclone cache settings](https://github.com/ArchiveBox/ArchiveBox/wiki/Setting-Up-Storage#existing-rclone-mounts) and [ArchiveBox/rclone mount instructions](https://github.com/ArchiveBox/rclone#mount).
+For existing mounts, see the [rclone cache settings](https://github.com/ArchiveBox/ArchiveBox/wiki/Setting-up-Storage#existing-rclone-mounts) and [ArchiveBox/rclone mount instructions](https://github.com/ArchiveBox/rclone#mount).
 
 <a name="zfs"></a>
 
-See [Setting Up Storage](https://github.com/ArchiveBox/ArchiveBox/wiki/Setting-Up-Storage#zfs) for ZFS pool creation, dataset compression and Linux ARC settings. The [OpenZFS fork](https://github.com/pirate/zfs) includes [write benchmarks](https://github.com/pirate/zfs/tree/benchmarks).
+See [Setting Up Storage](https://github.com/ArchiveBox/ArchiveBox/wiki/Setting-up-Storage#zfs) for ZFS pool creation, dataset compression and Linux ARC settings. The [OpenZFS fork](https://github.com/pirate/zfs) includes [write benchmarks](https://github.com/pirate/zfs/tree/benchmarks).
 
 On TrueNAS 27, let ZFS merge adjacent writes on each NVMe device with
 `sudo zpool set scheduler=on POOL VDEV`.

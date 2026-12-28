@@ -11,7 +11,7 @@
 
 Only give **Staff status** to people you trust with the server. For example, staff who can add URLs can send requests from your server to other machines on your network.
 
-ArchiveBox assumes **Superusers** already have root access to the machine. Run ArchiveBox itself as an [unprivileged user](https://archivebox.io/docs/dev/Security-Overview.html#run-archivebox-as-an-unprivileged-user).
+ArchiveBox assumes **Superusers** already have root access to the machine. Run ArchiveBox itself as an [unprivileged user](https://archivebox.io/docs/dev/Security-Overview/#run-archivebox-as-an-unprivileged-user).
 
 ## Staff permissions
 
@@ -33,7 +33,7 @@ Click the permission icon next to a Snapshot in the Library.
 | 🔗 **Unlisted** | Anyone with the full URL. |
 | 🔒 **Private** | The Owner, Superusers and anyone granted access directly or through a Folder. |
 
-[`PUBLIC_INDEX=False`](https://archivebox.io/docs/dev/Configuration.html#public-index-public-add-view) requires sign-in to browse the index. Public and Unlisted links open without signing in.
+[`PUBLIC_INDEX=False`](https://archivebox.io/docs/dev/Configuration/#public-index-public-add-view) requires sign-in to browse the index. Public and Unlisted links open without signing in.
 
 Public link | Private share
 --- | ---
@@ -63,7 +63,7 @@ The strongest role applies. An **Editor** on a parent Folder keeps **Editor** ac
 
 ## Crawls and Personas
 
-[`PERMISSIONS`](https://archivebox.io/docs/dev/Configuration.html#permissions) sets the default visibility for new Crawls. Snapshots inherit the Crawl’s visibility. Changing a Crawl’s visibility updates Snapshots that match its previous visibility. Choose **Edit individual snapshot permissions** to change specific Snapshots.
+[`PERMISSIONS`](https://archivebox.io/docs/dev/Configuration/#permissions) sets the default visibility for new Crawls. Snapshots inherit the Crawl’s visibility. Changing a Crawl’s visibility updates Snapshots that match its previous visibility. Choose **Edit individual snapshot permissions** to change specific Snapshots.
 
 Logged-in captures can contain session cookies and API tokens that let viewers impersonate you. On **Save**, ArchiveBox checks the captured domains against the Persona’s cookies and asks you to confirm sharing affected Snapshots.
 

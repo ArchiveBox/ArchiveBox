@@ -1,8 +1,8 @@
-# Setting Up Search
+# Setting up Search
 
 ## How to Search in ArchiveBox
 
-See [ArchiveBox Query Language](https://archivebox.io/docs/dev/ArchiveBox-Query-Language.html) for search operators, examples and advanced filters.
+See [ArchiveBox Query Language](https://archivebox.io/docs/dev/ArchiveBox-Query-Language/) for search operators, examples and advanced filters.
 
 ### Results, ranking and limits
 

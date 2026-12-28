@@ -62,7 +62,7 @@ tailscale serve status
 ```
 
 - The first run may require [HTTPS certificates](https://tailscale.com/docs/how-to/set-up-https-certificates) to be enabled for the tailnet. `tailscale serve` prints the authorization link.
-- `tailscale serve status` prints the HTTPS URL. Use it for [`BASE_URL`](https://archivebox.io/docs/dev/Ingress-HTTPS-and-DNS.html) so ArchiveBox permalinks work from other devices on the tailnet.
+- `tailscale serve status` prints the HTTPS URL. Use it for [`BASE_URL`](https://archivebox.io/docs/dev/Ingress-HTTPS-and-DNS/) so ArchiveBox permalinks work from other devices on the tailnet.
 
 [![Enable HTTPS for Tailscale Serve](https://tailscale.com/_next/static/media/enable-serve.835c9b8e.png)](https://tailscale.com/docs/features/tailscale-serve)
 

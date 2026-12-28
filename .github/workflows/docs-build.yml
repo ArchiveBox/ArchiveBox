@@ -31,13 +31,13 @@ jobs:
           version: "0.14.0"
           enable-cache: false
       - name: Build documentation
-        run: uv run --no-project --python 3.12 --with-requirements docs/requirements.txt sphinx-build -W --keep-going -b html docs "$RUNNER_TEMP/docs-html"
+        run: uv run --no-project --python 3.12 --with-requirements docs/requirements.txt sphinx-build -W --keep-going -b dirhtml docs "$RUNNER_TEMP/docs-html"
       - name: Check rendered links and fragments
         run: uv run --no-project --python 3.12 python docs/check_links.py "$RUNNER_TEMP/docs-html"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
-          name: documentation-html
+          name: documentation-dirhtml
           path: ${{ runner.temp }}/docs-html
           retention-days: 7
       - name: Publish the checked docs tree to ArchiveBox/docs and the GitHub wiki

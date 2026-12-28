@@ -59,7 +59,7 @@ For example, [yt-dlp](https://github.com/ArchiveBox/abx-plugins/blob/main/abx_pl
 ```
 
 - `x-aliases` accepts other names for the same setting. In the same environment, `YTDLP_TIMEOUT` takes precedence over `MEDIA_TIMEOUT`.
-- `x-fallback` uses an explicitly set [`TIMEOUT`](https://archivebox.io/docs/dev/Configuration.html#timeout) when both names are unset. With all three unset, the timeout is 120 seconds.
+- `x-fallback` uses an explicitly set [`TIMEOUT`](https://archivebox.io/docs/dev/Configuration/#timeout) when both names are unset. With all three unset, the timeout is 120 seconds.
 - `enum`, `pattern`, `minimum` and `maximum` constrain values. [Chrome](https://github.com/ArchiveBox/abx-plugins/blob/main/abx_plugins/plugins/chrome/config.json) accepts `crawl` or `snapshot` for `CHROME_ISOLATION`. The default, `crawl`, shares one browser across the Crawl. With `snapshot`, each Snapshot gets its own browser.
 
 | Manifest field | Purpose |
@@ -93,7 +93,7 @@ Use `urls` in `config.json` when a plugin understands a particular site or URL p
 {"urls": ["https://*.bsky.app/*"]}
 ```
 
-The wildcard `*.` includes the domain itself and subdomains. The runner considers the requested URL and observed URLs in `chrome/navigation.json`. It skips the hook only when it can rule out a match. A hook can override the plugin’s list in `hooks.<action>.urls`. To filter which URLs enter a crawl, use [`URL_ALLOWLIST` and `URL_DENYLIST`](https://archivebox.io/docs/dev/Configuration.html#url-allowlist).
+The wildcard `*.` includes the domain itself and subdomains. The runner considers the requested URL and observed URLs in `chrome/navigation.json`. It skips the hook only when it can rule out a match. A hook can override the plugin’s list in `hooks.<action>.urls`. To filter which URLs enter a crawl, use [`URL_ALLOWLIST` and `URL_DENYLIST`](https://archivebox.io/docs/dev/Configuration/#url-allowlist).
 
 ## 🪝 Hook lifecycle
 
@@ -330,7 +330,7 @@ Read previewer options from `location.search`. To update a permalink, send `pare
 
 ## 🎞️ Viewers
 
-A viewer receives the authorized snapshots for the current search, smart folder, tag, domain or other filter. It can reuse thumbnail cards, full cards and previewers. Define the URL name and optional default [search query](https://archivebox.io/docs/dev/ArchiveBox-Query-Language.html) in `viewers.py`.
+A viewer receives the authorized snapshots for the current search, smart folder, tag, domain or other filter. It can reuse thumbnail cards, full cards and previewers. Define the URL name and optional default [search query](https://archivebox.io/docs/dev/ArchiveBox-Query-Language/) in `viewers.py`.
 
 ```python
 VIEWERS = {"vidgrid": {"title": "Video Grid", "query": "filetype:video"}}
@@ -409,7 +409,7 @@ Use `host.authenticate(request)` and check access in the view before returning t
 
 Give each installed app a unique `label`. For an app rooted in `app/`, define Django models in `app/models.py` and include their [migrations](https://docs.djangoproject.com/en/6.0/topics/migrations/) in `app/migrations/`. Call `register_webhooks(model)` from `AppConfig.ready()` to register [Webhooks](https://archivebox.io/reference/webhooks/) for model changes.
 
-[2Captcha](https://github.com/ArchiveBox/abx-plugins/tree/main/abx_plugins/plugins/twocaptcha/app) defines `AppConfig` in `app/__init__.py` with the label `abx_twocaptcha`. It installs three [Rules](https://archivebox.io/docs/dev/Rules-Engine.html) on `CAPTURE_COMPLETED`.
+[2Captcha](https://github.com/ArchiveBox/abx-plugins/tree/main/abx_plugins/plugins/twocaptcha/app) defines `AppConfig` in `app/__init__.py` with the label `abx_twocaptcha`. It installs three [Rules](https://archivebox.io/docs/dev/Rules-Engine/) on `CAPTURE_COMPLETED`.
 
 1. `fixtures.py` defines `TAG_RULES` with stable IDs from `rule_id()`. Each Rule searches the capture output and adds `captcha`, `captcha-solved` or `captcha-failed`.
 2. `0001_default_rules.py` depends on `api.0009_default_url_rules`. Its `RunPython` operation gets the historical model with `apps.get_model("api", "Rule")` and creates each missing Rule once. An existing ID or name takes precedence.
@@ -435,4 +435,4 @@ Put executable commands in `commands/`. The filename stem is the command name, s
 
 Sonic declares `x-runtimes: ["archivebox"]` and `x-auto-run: false`. ArchiveBox schedules indexing explicitly. Its [application module](https://github.com/ArchiveBox/abx-plugins/blob/main/abx_plugins/plugins/search_backend_sonic/app.py) provides search functions and indexing jobs through `get_update_jobs(host)`. Its `services.py` registers `worker_sonic` through `get_services(host, config)`. `hidden: true` keeps Sonic out of the [plugin catalog](https://archivebox.io/plugins/).
 
-[Plugin layouts](https://archivebox.io/plugins/resources/specification/) · [Runtime configuration](https://archivebox.io/plugins/resources/runtime-configuration/) · [Lifecycle and hooks](https://archivebox.io/plugins/resources/lifecycle-and-hooks/) · [Setting up Search](https://archivebox.io/docs/dev/Setting-up-Search.html)
+[Plugin layouts](https://archivebox.io/plugins/resources/specification/) · [Runtime configuration](https://archivebox.io/plugins/resources/runtime-configuration/) · [Lifecycle and hooks](https://archivebox.io/plugins/resources/lifecycle-and-hooks/) · [Setting up Search](https://archivebox.io/docs/dev/Setting-up-Search/)

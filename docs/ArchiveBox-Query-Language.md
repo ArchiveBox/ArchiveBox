@@ -54,11 +54,11 @@ To exclude both titles, use `site:*.nasa.gov ~(title:Webb OR title:Hubble)`. To 
 | `folder:"Media Types / News"` | A Folder or Smart Folder by name or path |
 | `tags:astronomy,infrared` | Both tag names. Use `tag:astronomy OR tag:infrared` for either. |
 | `owner:alice` | Text in the owner’s username |
-| [`permissions:public`](https://archivebox.io/docs/dev/Sharing-and-Permissions.html) | Visibility (`public`, `unlisted` or `private`) |
+| [`permissions:public`](https://archivebox.io/docs/dev/Sharing-and-Permissions/) | Visibility (`public`, `unlisted` or `private`) |
 | `status:queued` | Snapshot state |
 | `after:2026-01-01 before:2026-04-01` | Bookmarks from January through March, inclusive (UTC) |
 | `bookmarked:2026-03` | A whole year, month or day (UTC) |
-| [`plugins:screenshot,singlefile`](https://archivebox.io/docs/dev/ArchiveBox-Plugin-Specification.html) | Both plugins succeeded |
+| [`plugins:screenshot,singlefile`](https://archivebox.io/docs/dev/ArchiveBox-Plugin-Specification/) | Both plugins succeeded |
 | `filetype:pdf,png` | Either saved file extension |
 | `linksto:arxiv.org` | Pages linking to a URL containing `arxiv.org` |
 | `linkedfrom:news.ycombinator.com` | Pages linked from a matching URL |
@@ -85,7 +85,7 @@ A comma between plugin names requires both to succeed. A comma between file type
 | `filetype:podcast` | An episode identified by the `podcast_archiver` plugin, source URL, title or filename |
 | `filetype:music` | Music saved by yt-dlp, over 150,000 bytes per audio file |
 
-**Snapshot view → Video Grid** starts with `filetype:video`. Add `permissions:public` to see [public videos in Video Grid](https://archivebox.io/docs/dev/ArchiveBox-Plugin-Specification.html#viewers). The **PDFs** view starts with `filetype:paper`.
+**Snapshot view → Video Grid** starts with `filetype:video`. Add `permissions:public` to see [public videos in Video Grid](https://archivebox.io/docs/dev/ArchiveBox-Plugin-Specification/#viewers). The **PDFs** view starts with `filetype:paper`.
 
 ## 🔗 Follow links
 
@@ -123,7 +123,7 @@ In the public index, use advanced filters on `title`, `url`, `bookmarked_at`, `c
 3. Under **Advanced rules**, add `created_at__past_days:30`. **Matching snapshots** shows pages that match both the search and the rule.
 4. Click **Save folder**. The folder follows the last 30 days automatically.
 
-Use metadata filters for Smart Folders and [Rules](https://archivebox.io/docs/dev/Rules-Engine.html). Search within a folder to narrow the results by page text, saved files or links.
+Use metadata filters for Smart Folders and [Rules](https://archivebox.io/docs/dev/Rules-Engine/). Search within a folder to narrow the results by page text, saved files or links.
 
 ## ⌨️ CLI and REST API
 
@@ -142,4 +142,4 @@ curl --get 'http://api.archivebox.localhost:5797/api/v1/core/snapshots' \
     --data-urlencode 'search=site:*.nasa.gov (title:Webb OR title:Hubble)'
 ```
 
-[Setting up Search](https://archivebox.io/docs/dev/Setting-up-Search.html) · [Search configuration](https://archivebox.io/docs/dev/Configuration.html#search-backend-engine)
+[Setting up Search](https://archivebox.io/docs/dev/Setting-up-Search/) · [Search configuration](https://archivebox.io/docs/dev/Configuration/#search-backend-engine)

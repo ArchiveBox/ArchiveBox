@@ -4,9 +4,9 @@ Open **First-time server setup → Ingress** as an Admin. Choose where ArchiveBo
 
 | Setting | What to enter |
 | --- | --- |
-| [`BIND_ADDR`](https://archivebox.io/docs/dev/Configuration.html#bind-addr) | The address and port ArchiveBox listens on. The default is `127.0.0.1:5797`. |
-| [`BASE_URL`](https://archivebox.io/docs/dev/Configuration.html#base-url) | The address used for permalinks, including the scheme and any custom port, e.g. `https://archive.example.com`. Leave off `admin.` and `/admin/`. |
-| [`SERVER_SECURITY_MODE`](https://archivebox.io/docs/dev/Configuration.html#server-security-mode) | Where the admin, API and saved pages open, and whether archived JavaScript runs. |
+| [`BIND_ADDR`](https://archivebox.io/docs/dev/Configuration/#bind-addr) | The address and port ArchiveBox listens on. The default is `127.0.0.1:5797`. |
+| [`BASE_URL`](https://archivebox.io/docs/dev/Configuration/#base-url) | The address used for permalinks, including the scheme and any custom port, e.g. `https://archive.example.com`. Leave off `admin.` and `/admin/`. |
+| [`SERVER_SECURITY_MODE`](https://archivebox.io/docs/dev/Configuration/#server-security-mode) | Where the admin, API and saved pages open, and whether archived JavaScript runs. |
 
 ## 🧭 Choose an address
 
@@ -108,9 +108,9 @@ location / {
 | --- | --- |
 | `ALLOWED_HOSTS` | Comma-separated hostnames, e.g. `archive.example.com` for a single domain. The default is `*`. |
 | `CSRF_TRUSTED_ORIGINS` | Comma-separated origins including the scheme and any custom port. ArchiveBox adds the configured admin and API origins. |
-| [`PUBLIC_INDEX`](https://archivebox.io/docs/dev/Configuration.html#public-index-public-add-view) | Allow visitors to browse public Snapshots without signing in. |
-| [`PUBLIC_ADD_VIEW`](https://archivebox.io/docs/dev/Configuration.html#public-index-public-add-view) | Offer staff sign-in when a visitor opens the Add page. |
-| [`PERMISSIONS`](https://archivebox.io/docs/dev/Configuration.html#permissions) | Default visibility of new captures. |
+| [`PUBLIC_INDEX`](https://archivebox.io/docs/dev/Configuration/#public-index-public-add-view) | Allow visitors to browse public Snapshots without signing in. |
+| [`PUBLIC_ADD_VIEW`](https://archivebox.io/docs/dev/Configuration/#public-index-public-add-view) | Offer staff sign-in when a visitor opens the Add page. |
+| [`PERMISSIONS`](https://archivebox.io/docs/dev/Configuration/#permissions) | Default visibility of new captures. |
 
 ## 🔒 Server security mode
 
@@ -122,7 +122,7 @@ location / {
 | `unsafe-onedomain-noadmin` | Read-only public archive with full JavaScript replay on one host. Manage it from the CLI. |
 | `danger-onedomain-fullreplay` | Trusted development content only. Archived scripts share the admin origin and can act with your session. |
 
-For proxy sign-in, set [`REVERSE_PROXY_WHITELIST`](https://archivebox.io/docs/dev/Configuration.html#reverse-proxy-whitelist) to the trusted proxy’s IP and [`REVERSE_PROXY_USER_HEADER`](https://archivebox.io/docs/dev/Configuration.html#reverse-proxy-user-header) to the username header it sets (default `Remote-User`). Have the proxy overwrite that header after authentication.
+For proxy sign-in, set [`REVERSE_PROXY_WHITELIST`](https://archivebox.io/docs/dev/Configuration/#reverse-proxy-whitelist) to the trusted proxy’s IP and [`REVERSE_PROXY_USER_HEADER`](https://archivebox.io/docs/dev/Configuration/#reverse-proxy-user-header) to the username header it sets (default `Remote-User`). Have the proxy overwrite that header after authentication.
 
 ## 🔍 Check the setup
 
@@ -131,6 +131,6 @@ For proxy sign-in, set [`REVERSE_PROXY_WHITELIST`](https://archivebox.io/docs/de
 | Admin loads, Snapshot host fails | Resolve the `snap-…` hostname shown in the wizard. Check wildcard DNS, certificate coverage and the proxy’s host rule. |
 | Browser reports a certificate error on the base URL | Check that the certificate includes the base name alongside the wildcard. |
 | Preview links use HTTP or the wrong port | Compare `BASE_URL` with the address bar. Check `Host` and `X-Forwarded-Proto` at the proxy. |
-| Public index opens a login page | Check `PUBLIC_INDEX`. For an individual capture, check its [sharing settings](https://archivebox.io/docs/dev/Sharing-and-Permissions.html). |
+| Public index opens a login page | Check `PUBLIC_INDEX`. For an individual capture, check its [sharing settings](https://archivebox.io/docs/dev/Sharing-and-Permissions/). |
 
-[Production Setup](https://archivebox.io/docs/dev/Production-Setup.html#domain-and-dns) · [Setting up Authentication](https://archivebox.io/docs/dev/Setting-up-Authentication.html) · [Security Overview](https://archivebox.io/docs/dev/Security-Overview.html) · [Sharing and Permissions](https://archivebox.io/docs/dev/Sharing-and-Permissions.html)
+[Production Setup](https://archivebox.io/docs/dev/Production-Setup/#domain-and-dns) · [Setting up Authentication](https://archivebox.io/docs/dev/Setting-up-Authentication/) · [Security Overview](https://archivebox.io/docs/dev/Security-Overview/) · [Sharing and Permissions](https://archivebox.io/docs/dev/Sharing-and-Permissions/)

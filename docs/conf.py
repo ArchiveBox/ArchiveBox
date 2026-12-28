@@ -305,7 +305,7 @@ def _heading_slugs(path):
     return slugs
 
 
-def _resolve_wiki_target(target, html=False):
+def _resolve_wiki_target(target, uri=None):
     """Return a local page target only when that page and fragment exist."""
     target = unquote(target).strip().replace("\\", "/")
     page, separator, fragment = target.partition("#")
@@ -322,20 +322,20 @@ def _resolve_wiki_target(target, html=False):
             if len(matches) != 1:
                 return None
             resolved_fragment = matches[0]
-    result = path.name if not html else f"{path.stem}.html"
+    result = uri(path.stem) if uri else path.name
     return result + (f"#{resolved_fragment}" if resolved_fragment else "")
 
 
-def _wiki_url_target(url, html=False):
+def _wiki_url_target(url, uri=None):
     parsed = urlsplit(url)
     if parsed.netloc.casefold() not in {"github.com", "www.github.com"} or not parsed.path.startswith("/ArchiveBox/ArchiveBox/wiki/"):
         return None
     page = parsed.path.removeprefix("/ArchiveBox/ArchiveBox/wiki/")
     target = page + (f"#{parsed.fragment}" if parsed.fragment else "")
-    return _resolve_wiki_target(target, html=html)
+    return _resolve_wiki_target(target, uri=uri)
 
 
-def render_wiki_links(text):
+def render_wiki_links(text, uri):
     """Localize resolvable wiki links while preserving examples and external targets."""
     lines = text.splitlines(keepends=True)
     output = []
@@ -398,7 +398,9 @@ def render_wiki_links(text):
 
         def html_target(match):
             target = match.group(2)
-            local = _wiki_url_target(target, html=True)
+            # Raw HTML bypasses MyST's document resolver. Ask Sphinx for the
+            # same relative URL it would use for a Markdown link.
+            local = _wiki_url_target(target, uri=uri)
             return match.group(1) + (local or target) + match.group(3)
 
         value = re.sub(r'(href=["\'])([^"\']+)(["\'])', html_target, value)
@@ -436,7 +438,7 @@ def escape_api_html(app, docname, source):
         # wiki links absolute here since these tables are one directory deeper.
         source[0] = f"# {Path(docname).name.replace('-', ' ')}\n\n" + source[0]
     elif Path(app.env.doc2path(docname)).suffix == ".md":
-        source[0] = render_wiki_links(source[0])
+        source[0] = render_wiki_links(source[0], lambda target: app.builder.get_relative_uri(docname, target))
         if docname == "Screenshots":
             if "latest published screenshot gallery" not in source[0]:
                 source[0] = re.sub(

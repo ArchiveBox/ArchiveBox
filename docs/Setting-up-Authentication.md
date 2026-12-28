@@ -1,4 +1,4 @@
-# Setting Up Authentication
+# Setting up Authentication
 
 ArchiveBox supports several types of authentication for users logging in via the Admin Web UI or REST API.
 

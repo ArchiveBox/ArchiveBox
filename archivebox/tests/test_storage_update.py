@@ -738,7 +738,7 @@ def test_storage_setup(admin_client, settings):
     assert CONSTANTS.ARCHIVE_DIR.is_absolute()
     assert b"Local filesystem (default)" in picker.content and local_path in picker.content
     assert set(BACKENDS) == {"local", "s3", "azure", "gcloud", "dropbox", "sftp", "ftp"}
-    rclone = b'href="https://github.com/ArchiveBox/ArchiveBox/wiki/Setting-Up-Storage#rclone:~:text=Existing%20rclone%20mounts"'
+    rclone = b'href="https://github.com/ArchiveBox/ArchiveBox/wiki/Setting-up-Storage#rclone:~:text=Existing%20rclone%20mounts"'
     assert picker.content.count(rclone) == 3
     for drive in (b"Google Drive", b"OneDrive", b"iCloud Drive"):
         assert drive in picker.content

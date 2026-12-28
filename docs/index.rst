@@ -1,7 +1,7 @@
 .. sidebar:: Welcome to ArchiveBox!
     
     Just getting started?
-        Check out the `Quickstart <Quickstart.html>`_ guide.
+        Check out the :doc:`Quickstart` guide.
     Need help with something?
         Open an issue on `Github <https://github.com/ArchiveBox/ArchiveBox/issues>`_ or chat on `Zulip <https://zulip.archivebox.io>`_.
     Want to join the community?

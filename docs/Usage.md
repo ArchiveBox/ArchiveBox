@@ -329,7 +329,7 @@ More info:
 
 Explore the Python API a bit to see what's available using the archivebox shell:
 
-**Python API Documentation:** https://docs.archivebox.io/dev/apidocs/index.html
+**Python API Documentation:** https://archivebox.io/docs/dev/apidocs/
 
 ```bash
 $ archivebox shell
@@ -391,6 +391,6 @@ print(crawl.id, list(snapshots.values_list("id", flat=True)))
 ```
 
 For more information see:
-- [ArchiveBox Python API Reference (ReadTheDocs)](https://docs.archivebox.io/dev/apidocs/index.html)
+- [ArchiveBox Python API Reference (ReadTheDocs)](https://docs.archivebox.io/dev/apidocs/)
 - [ArchiveBox Developer Documentation](https://github.com/ArchiveBox/ArchiveBox#archivebox-development)
 - [ArchiveBox Python source code](https://github.com/ArchiveBox/ArchiveBox/blob/dev/archivebox/)

@@ -9,6 +9,8 @@ submodules:
 
 build:
   jobs:
+    pre_build:
+      - uv run --no-project python .github/scripts/docs_search.py --prepare docs
     post_build:
       - uv run --no-project python .github/scripts/docs_search.py
   os: ubuntu-24.04
@@ -17,6 +19,7 @@ build:
     #nodejs: "20"     # not needed unless we need the full archivebox to run while building docs for some reason
 
 sphinx:
+  builder: dirhtml
   configuration: docs/conf.py
 
 formats:

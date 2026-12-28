@@ -145,7 +145,7 @@ services:
 
 
 ### Optional: Open Admin → Machine → Storage setup to upload completed captures.
-#   https://github.com/ArchiveBox/ArchiveBox/wiki/Setting-Up-Storage
+#   https://github.com/ArchiveBox/ArchiveBox/wiki/Setting-up-Storage
 
 volumes:      # if you run multiple archivebox containers (or run multiple "docker run" commands)
     tmp:      # this lets them share a single orchestrator instead of fighting over which one is the leader
