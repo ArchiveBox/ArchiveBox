@@ -247,11 +247,13 @@ Choose the component based on what it needs to display. A video player needs one
 | Thumbnail card | One snapshot | Summarize an output on the detail page and choose what opens when clicked. |
 | Full card | One snapshot | Let the user work with related outputs together, as in a playlist, a Git repository or an archived website in a WACZ. |
 | File browser | A directory or selection of files | Navigate, sort, filter, select, preview and download files. It owns breadcrumbs, layout, fullscreen and URL state. |
-| Viewer | An authorized queryset of snapshots | Present a collection, such as Music, Vidgrid, Articles, PDFs, Social or Graph. |
+| Viewer | An authorized queryset of snapshots | Present a collection, such as Music, Vidgrid, Articles, PDFs, Discussions or Graph. |
 
 ### Thumbnail cards and full cards
 
 ArchiveBox can generate a thumbnail card from an output. Supply `templates/icon.html` for the icon and `templates/card.html` for a custom thumbnail, image or metadata summary. Most thumbnail cards open the file browser with a file selected in preview mode. A card can also open a directory, a selection of files or a full card.
+
+A plugin can also provide cards for other plugins’ results. For example, Graph declares `"inputs": ["parse_dom_outlinks/urls.jsonl", "*/urls.jsonl"]` at the top level of `config.json`. These patterns select saved outputs for the card. Scheduling dependencies belong in `hooks.<action>.inputs`.
 
 Use `templates/full.html` for a full card when the relationship between files matters. For example, yt-dlp can present tracks, subtitles, thumbnails and metadata together. A full card can embed individual previewers or the file browser. Set `snapshot_files: true` to open the file browser from the thumbnail even when a full card is available.
 
@@ -266,7 +268,7 @@ Use `templates/full.html` for a full card when the relationship between files ma
 
 ### Previewers and the file browser
 
-The file browser can open the whole snapshot, a plugin directory, a subdirectory or a selection spanning several directories. A previewer handles one selected file. For example, an article previewer can render HTML from Readability, Defuddle or Mercury. Citation Graph renders `works.json`. A video previewer plays one video, including a video selected from a playlist.
+The file browser can open the whole snapshot, a plugin directory, a subdirectory or a selection spanning several directories. A previewer handles one selected file. For example, an article previewer can render HTML from Readability, Defuddle or Mercury. Citations renders the bibliography in `papers.jsonld`. A video previewer plays one video, including a video selected from a playlist.
 
 ArchiveBox discovers each optional module by filename. A package with the same name and an `__init__.py` can contain a larger implementation.
 
@@ -278,7 +280,7 @@ ArchiveBox discovers each optional module by filename. A package with the same n
 | `staticfiles.py` | Serve installed assets with `serve_static_asset_response`. Declare paths for portable exports in `static_assets` by format. Ordinary scripts, styles and images go in `static/`. |
 | `documents.py` | Resolve saved resources with `saved_page_roots` and `saved_resource_path`. Apply `rewrite_document` to saved HTML and CSS matching `document_patterns`. |
 
-Add a named selection to the [file browser](https://github.com/ArchiveBox/ArchiveBox/tree/dev/archivebox/templates/snapshot_files) with `templates/snapshot_files/<name>/filetypes.txt`. Enter one MIME type (`application/pdf`), top-level type (`image`) or path glob (`*.glb`) per line. `title.txt` sets the label. `layout.txt` selects `list`, `grid` or `preview`.
+A named selection controls the files listed in the browser. Previewer matching runs separately when a user selects a file. Add a named selection to the [file browser](https://github.com/ArchiveBox/ArchiveBox/tree/dev/archivebox/templates/snapshot_files) with `templates/snapshot_files/<name>/filetypes.txt`. Enter one MIME type (`application/pdf`), top-level type (`image`) or path glob (`*.glb`) per line. `title.txt` sets the label. `layout.txt` selects `list`, `grid` or `preview`.
 
 ### Register a previewer
 
@@ -295,11 +297,14 @@ In `config.json`, map each previewer name to the files it accepts. Base register
 
 Each entry can match a snapshot-relative glob, filename, extension such as `.glb`, MIME type or top-level MIME category. Every matching previewer appears in the file browser toolbar. The built-in **Source** previewer displays text, including code and JSON. **Article** renders HTML or Markdown. File browser selections determine which files are listed independently of previewer matching.
 
-For a cheap content check, define `matches_file` in `previewers.py`. The host passes the previewer name, snapshot-relative path, MIME type and a callable that reads at most 4 KiB once per selection. Citation Graph registers `"previewers": {"citations": ["works.json"]}` and recognizes an array of papers.
+For a cheap content check, define `matches_file` in `previewers.py`. The host passes the previewer name, snapshot-relative path, MIME type and a callable that reads at most 4 KiB once per selection. Citation Graph registers `"previewers": {"citations": ["papers.jsonld"]}` and checks the start of the file for an `@graph` array. For a matching text file, the toolbar offers **Citations**, **JSON-LD** and **Source**. The JSON-LD previewer displays structured records. Source displays the underlying text, including ordinary JSON.
 
 ```python
+import re
+
+
 def matches_file(name, *, path, mimetype, read_prefix):
-    return read_prefix().removeprefix(b"\xef\xbb\xbf").lstrip().startswith(b"[")
+    return bool(re.search(rb'"@graph"\s*:\s*\[', read_prefix()))
 ```
 
 ### File browser links
@@ -309,7 +314,7 @@ See the [URL reference](ArchiveBox-Plugin-URLs.md) for the viewers, previewers, 
 A standalone browser uses a directory URL with `?files=1`. On a snapshot detail page, put the directory and its query after `#`. Use snapshot-relative paths so the same fragment works on web, admin and isolated snapshot hosts and in single-domain mode. The surrounding page owns its query string. ArchiveBox builds both forms with `build_snapshot_files_url`.
 
 ```text
-?header=collapsed#?files=1&browse_mode=split&browse_path=citationgraph%2F&browse_path=papersdl%2F&browse_filter=works&browse_focus=citationgraph%2Fworks.json&previewer=citations&previewer_paper=0&previewer_filter=Daher
+?header=collapsed#?files=1&browse_mode=split&browse_path=citationgraph%2F&browse_path=papersdl%2F&browse_filter=papers&browse_focus=citationgraph%2Fpapers.jsonld&previewer=citations&previewer_paper=0&previewer_filter=Daher
 ```
 
 | Parameter | Meaning |
