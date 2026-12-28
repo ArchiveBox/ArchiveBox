@@ -15,7 +15,9 @@ permissions:
 
 concurrency:
   group: docs-build-${{ github.ref }}
-  cancel-in-progress: true
+  # Keep producing checked manuals on busy branches. GitHub replaces the
+  # pending build with the latest push while the active one finishes.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   html:
