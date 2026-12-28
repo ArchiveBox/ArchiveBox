@@ -1,0 +1,19 @@
+archivebox/search/admin.py
+  s_e528547c190989::t_ecad86c23f0d51 154-155,163
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "16723bf070312611e298a6272fc2bbdeb2e4b573",
+  "prompts": {},
+  "sessions": {
+    "s_e528547c190989": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2beae-0817-7c01-b2ae-464232dc4d07",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
