@@ -406,7 +406,7 @@ def test_citation_previewer_search_and_permalinks(snapshot, live_server, browser
         "doi": "https://doi.org/10.1029/2021je006875",
         "authorships": [{"author": {"display_name": name}} for name in authors],
     }
-    output = snapshot.output_dir / "citationgraph/papers.jsonld"
+    output = snapshot.output_dir / "citationgraph/scholarly-article.jsonld"
     output.parent.mkdir(parents=True)
     output.write_text(
         json.dumps(
@@ -438,12 +438,12 @@ def test_citation_previewer_search_and_permalinks(snapshot, live_server, browser
             args=[*browser_runtime["chrome_args"], "--host-resolver-rules=MAP *.archivebox.localhost 127.0.0.1"],
         )
         page = browser.new_page(viewport={"width": 844, "height": 390})
-        page.goto(f"http://web.archivebox.localhost:{port}{snapshot.get_absolute_url()}#citationgraph/papers.jsonld")
+        page.goto(f"http://web.archivebox.localhost:{port}{snapshot.get_absolute_url()}#citationgraph/scholarly-article.jsonld")
         frame = page.locator("#main-frame")
         viewer = frame.content_frame
         assert "citationgraph" in get_snapshot_role_names("files")
         expect(viewer.locator("body")).to_have_attribute("data-layout", "preview")
-        expect(viewer.locator("#filename")).to_have_text("papers.jsonld")
+        expect(viewer.locator("#filename")).to_have_text("scholarly-article.jsonld")
         expect(viewer.locator(".preview-mode a")).to_have_text(["Citations", "JSON-LD", "Source"])
         viewer = viewer.frame_locator('iframe[name="file-preview"]')
         expect(viewer.locator("body > header")).to_be_hidden()

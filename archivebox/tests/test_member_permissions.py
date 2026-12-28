@@ -803,7 +803,7 @@ def test_shared_paper_uses_snapshot_scope_for_collection_and_pdf_metadata(member
     member.save(update_fields=["is_staff"])
     grant(member, "core.view_snapshot")
     snapshot = capture(admin_user, "https://doi.org/10.1109/FOCS.2017.78")
-    output = snapshot.output_dir / "citationgraph/papers.jsonld"
+    output = snapshot.output_dir / "citationgraph/scholarly-article.jsonld"
     output.parent.mkdir(parents=True, exist_ok=True)
     title = "Approximating the Held-Karp Bound for Metric TSP in Nearly-Linear Time"
     doi = "https://doi.org/10.1109/focs.2017.78"

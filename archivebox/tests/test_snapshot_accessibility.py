@@ -40,13 +40,13 @@ def test_snapshot_thread_metadata(client, snapshot):
     snapshot.save()
     assert snapshot.permissions == "public"
     thread = {"url": snapshot.url, "comment": [{"text": "Saved reply"}]}
-    capture = save_output(snapshot, "github", "thread.jsonld", json.dumps(thread), "application/ld+json")
+    capture = save_output(snapshot, "github", "discussion-forum-posting.jsonld", json.dumps(thread), "application/ld+json")
     url = snapshot.get_absolute_url() + "/index.html"
 
     def metadata(path):
         return client.get(url, {"preview_metadata": path}, HTTP_HOST=WEB_TEST_HOST)
 
-    response = metadata("github/thread.jsonld")
+    response = metadata("github/discussion-forum-posting.jsonld")
     assert response.status_code == 200
     assert response.json() == thread
     assert response["X-Content-Type-Options"] == "nosniff"
@@ -57,19 +57,19 @@ def test_snapshot_thread_metadata(client, snapshot):
     selection = urlsplit(detail(client, snapshot).xpath('//a[contains(@href,"browse_selection=jsonld")]/@href')[0])
     listing = client.get(selection.path + "?" + selection.query, HTTP_HOST=selection.netloc)
     assert listing.status_code == 200
-    assert b"github/thread.jsonld" in listing.content and b"wget/data.json" not in listing.content
-    options = client.get(selection.path + "github/thread.jsonld?preview=options", HTTP_HOST=selection.netloc)
+    assert b"github/discussion-forum-posting.jsonld" in listing.content and b"wget/data.json" not in listing.content
+    options = client.get(selection.path + "github/discussion-forum-posting.jsonld?preview=options", HTTP_HOST=selection.netloc)
     assert options.json()[0] == {"name": "discussions", "label": "Discussions", "plugin": True}
     assert {"name": "jsonld", "label": "JSON-LD", "plugin": True} in options.json()
     capture.status = "failed"
     capture.save(update_fields=["status"])
-    assert metadata("github/thread.jsonld").status_code == 404
+    assert metadata("github/discussion-forum-posting.jsonld").status_code == 404
     capture.status = "succeeded"
     capture.save(update_fields=["status"])
     snapshot.config = {**snapshot.config, "PERMISSIONS": "private"}
     snapshot.save()
     assert snapshot.permissions == "private"
-    assert metadata("github/thread.jsonld").status_code != 200
+    assert metadata("github/discussion-forum-posting.jsonld").status_code != 200
 
 
 def test_snapshot_social_metadata(client, snapshot):

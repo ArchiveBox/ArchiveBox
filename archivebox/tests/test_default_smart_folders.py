@@ -61,7 +61,12 @@ def test_default_smart_folders(admin_user):
             ArchiveResult(snapshot=video, plugin="ytdlp", status="succeeded", output_files={"zoo.mp4": {"size": 2000000}}),
             ArchiveResult(snapshot=discussion, plugin="ytdlp", status="failed"),
             *(
-                ArchiveResult(snapshot=obj, plugin="comments", status="succeeded", output_files={"thread.jsonld": {"size": 3400}})
+                ArchiveResult(
+                    snapshot=obj,
+                    plugin="comments",
+                    status="succeeded",
+                    output_files={"social-media-posting.jsonld": {"size": 3400}},
+                )
                 for obj in (discussion, video, small)
             ),
             ArchiveResult(snapshot=small, plugin="calendar", status="succeeded"),
@@ -203,7 +208,12 @@ def test_discussions_folder(admin_client, crawl):
         crawl=crawl,
         url="https://arstechnica.com/civis/threads/watch-militarized-microbes-use-some-sophisticated-weapons-to-snare-prey.1380035/",
     )
-    ArchiveResult.objects.create(snapshot=snapshot, plugin="forumdl", status="succeeded", output_files={"thread.jsonld": {"size": 3400}})
+    ArchiveResult.objects.create(
+        snapshot=snapshot,
+        plugin="forumdl",
+        status="succeeded",
+        output_files={"discussion-forum-posting.jsonld": {"size": 3400}},
+    )
     Snapshot.objects.create(crawl=crawl, url="https://arstechnica.com/")
     page = admin_client.get(reverse("admin:core_snapshot_changelist"), {"folder": folder.pk}, HTTP_HOST=ADMIN_TEST_HOST)
     assert page.status_code == 200
