@@ -112,10 +112,10 @@ The first server is the default.
 
 <img width="720" alt="ArchiveBox settings shared by ChatGPT Desktop and Claude Desktop showing three servers, their addresses and latency" src="https://github.com/user-attachments/assets/9c387e8e-54db-46e2-8692-f7dad1123dab">
 
-**API keys** — On first connection ArchiveBox creates a persistent key or reuses
-a valid one. The plugins save it in `~/.config/archivebox/mcp/servers/` with
-access restricted to your user account. Removing a server deletes the local file.
-To revoke the key for all apps using it, delete it in `/admin/api/apitoken/`.
+**API keys** — On first connection ArchiveBox helps create a persistent key or can use one you provide.
+The plugins save it in `~/.config/archivebox/mcp/servers/`. To revoke the key for all apps using it or change the permissions for any key, see `/admin/api/apitoken/` on your server.
+
+The plugins download their Python dependencies on first use. ArchiveBox itself will also be installed if you elect to run a server locally on the same device as you're running the plugin.
 
 For local CLI and Python shell access, enter the full path to your existing
 collection under **Local data directory** in ArchiveBox settings and restart
