@@ -331,6 +331,10 @@ jobs:
         run: |
           set -Eeuo pipefail
           echo "Running pytest with $CI_TEST_WORKERS workers on $CI_RUNNER_ENVIRONMENT"
+          # OpenCode auto-selects Bedrock when it inherits the repository's AWS keys.
+          if [[ "$TEST_PATHS" == *test_opencode_* ]]; then
+            unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY
+          fi
           read -r -a test_paths <<< "$TEST_PATHS"
           test_args=()
           for test_path in "${test_paths[@]}"; do

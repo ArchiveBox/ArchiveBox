@@ -501,6 +501,8 @@ jobs:
 
       - name: Build UI screenshot gallery
         run: |
+          # The gallery starts OpenCode, which discovers Bedrock from AWS credentials.
+          unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY
           # A partial capture keeps existing PNGs. Package only this run's
           # files so a checked-in screenshot cannot stand in for a failed recipe.
           if [[ "$UI_SCREENSHOT_SPLIT_PUBLIC" == 1 ]]; then
