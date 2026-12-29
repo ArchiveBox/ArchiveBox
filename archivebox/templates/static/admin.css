@@ -1522,8 +1522,8 @@ body.model-crawl.change-list #result_list td.field-short_id a {
 .files-icon-pile > .files-icon-pile-cover {
     z-index: 200;
 }
-.files-icon-pile a[data-tooltip]::after,
-.files-icon-pile span[data-tooltip]::after {
+/* The popup caption already names the stack. Only its individual outputs need tooltips. */
+.files-icon-pile-popup > a[data-tooltip]::after {
     position: absolute;
     bottom: calc(100% + 7px);
     left: 0;
@@ -1544,9 +1544,7 @@ body.model-crawl.change-list #result_list td.field-short_id a {
     visibility: hidden;
     white-space: nowrap;
 }
-.files-icon-pile a[data-tooltip]:hover::after,
-.files-icon-pile a[data-tooltip]:focus-visible::after,
-.files-icon-pile span[data-tooltip]:hover::after {
+.files-icon-pile-popup > a[data-tooltip]:is(:hover, :focus-visible)::after {
     opacity: 1;
     transition-delay: .08s, 0s;
     visibility: visible;

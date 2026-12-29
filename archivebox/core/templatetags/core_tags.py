@@ -1463,7 +1463,7 @@ def snapshot_index_row(context, link, files=None) -> str:
         {status_html}
     </td>
     <td class="snapshot-files-cell">
-        <span data-number-for="{escape(url)}" title="{num_outputs} successful outputs">
+        <span data-number-for="{escape(url)}">
             {icons_cell}
         </span>
     </td>
@@ -1471,7 +1471,7 @@ def snapshot_index_row(context, link, files=None) -> str:
         <a href="{escape(files_url)}" title="View archived file manifest">
             {size_cell}
         </a>
-        <small>{num_outputs} result{output_plural}</small>
+        <small title="{num_outputs} successful outputs">{num_outputs} result{output_plural}</small>
     </td>
 </tr>
 """

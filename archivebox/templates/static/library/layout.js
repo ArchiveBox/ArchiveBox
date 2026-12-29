@@ -450,9 +450,11 @@
       if (icons && files != null) {
         const n = parseInt(count, 10);
         icons.innerHTML = files;
-        icons.title = n + ' successful outputs';
         const size = row.querySelector('.snapshot-size-cell small');
-        if (size) size.textContent = n + (n === 1 ? ' result' : ' results');
+        if (size) {
+          size.title = n + ' successful outputs';
+          size.textContent = n + (n === 1 ? ' result' : ' results');
+        }
       }
       tile.dataset.saved = count;
       if (src && kind === 'card') {

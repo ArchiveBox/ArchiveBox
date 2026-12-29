@@ -138,9 +138,16 @@ def test_public_icon_pile_popover_is_created_on_hover(snapshot, live_server, bro
         pile = page.locator(".files-icon-pile--html").first
         expect(pile.locator(":scope > a")).to_have_count(1)
         expect(pile.locator(".files-icon-pile-popup")).to_have_count(0)
-        pile.locator(".files-icon-pile-cover").hover()
+        cover = pile.locator(".files-icon-pile-cover")
+        cover.hover()
         popup = pile.locator(".files-icon-pile-popup")
         expect(popup).to_be_visible()
+        expect(popup.locator(".files-icon-pile-label")).to_have_text("Web")
+        assert cover.evaluate("el => getComputedStyle(el, '::after').content") == "none"
+        assert not cover.evaluate("el => el.closest('[title]')?.title")
+        # Rotating the full hover bridge instead of the square caret draws a stripe across the row.
+        caret = popup.evaluate("el => { const {width, height} = getComputedStyle(el, '::before'); return [width, height]; }")
+        assert caret == ["8px", "8px"]
         assert popup.locator("a").count() >= 5
         card = popup.bounding_box()
         for icon in popup.locator("a").all():
@@ -149,9 +156,11 @@ def test_public_icon_pile_popover_is_created_on_hover(snapshot, live_server, bro
             assert card is not None
             assert card["x"] <= box["x"] and box["x"] + box["width"] <= card["x"] + card["width"]
             assert card["y"] <= box["y"] and box["y"] + box["height"] <= card["y"] + card["height"]
-        popup.locator(".files-icon-plugin--singlefile").hover()
+        singlefile = popup.locator(".files-icon-plugin--singlefile")
+        singlefile.hover()
         expect(popup).to_be_visible()
-        assert "#singlefile" in require(popup.locator(".files-icon-plugin--singlefile").get_attribute("href"))
+        assert singlefile.evaluate("el => getComputedStyle(el, '::after').content") == '"singlefile"'
+        assert "#singlefile" in require(singlefile.get_attribute("href"))
         browser.close()
 
 
