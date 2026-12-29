@@ -17,6 +17,7 @@
         <link rel="canonical" href="{{ url }}">
         <link rel="original" href="{{ url }}">
         <meta name="robots" content="noindex, follow">
+        {# OUTER SNAPSHOT PAGE — DB context only. No archive I/O or slow queries. Cards fetch their own data. #}
         {% plugin_ui "snapshot_head" %}
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <style>
@@ -1201,6 +1202,7 @@
             </div>
             {% endif %}
             {% endif %}
+            {# OUTER SNAPSHOT PAGE — DB context only. No archive I/O or slow queries. Cards fetch their own data. #}
             {% if has_outputs %}{% plugin_ui "snapshot_header" %}{% endif %}
             </div>
             {% if has_outputs %}

@@ -5111,7 +5111,12 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         static_export_dir: Path | None = None,
         discover_files: bool = False,
     ) -> dict[str, Any]:
-        """Build the one context used by both served and on-disk snapshot pages."""
+        """Build the context for served and on-disk snapshot pages.
+
+        OUTER SNAPSHOT PAGE — DB ONLY. Use the already loaded result metadata.
+        No archive I/O, remote lookups or per-card queries on the initial GET.
+        Cards own their data requests. Explicit discovery and export run separately.
+        """
         from archivebox.config.common import get_request_config
         from archivebox.core.middleware import admin_login_hint
         from archivebox.core.permissions import discoverable_snapshots_queryset, get_snapshot_permissions, render_permission_icon

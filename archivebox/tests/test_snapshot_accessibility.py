@@ -36,7 +36,10 @@ def detail(client, snapshot):
     return fromstring(response.content.decode())
 
 
-def test_reader_header_restores_only_its_catalogued_metadata(client, snapshot, settings, tmp_path):
+def test_outer_snapshot_page_does_not_restore_remote_outputs(client, snapshot, settings, tmp_path):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
     from archivebox.config import CONSTANTS
     from archivebox.storage.models import File
 
@@ -62,10 +65,11 @@ def test_reader_header_restores_only_its_catalogued_metadata(client, snapshot, s
         remote.parent.mkdir(parents=True, exist_ok=True)
         File.objects.bulk_create([File(snapshot=snapshot, path=key.as_posix(), size=path.stat().st_size)])
         path.replace(remote)
-    soup = detail(client, snapshot)
-    assert soup.xpath('//meta[@property="og:title"]/@content') == ["crontab guru"]
-    assert soup.get_element_by_id("snapshot-article").get("data-outputs")
-    assert (snapshot.output_dir / "seo/seo.json").exists()
+    with CaptureQueriesContext(connection) as queries:
+        soup = detail(client, snapshot)
+    assert soup.xpath('//*[@data-output-path="readability/content.html"]')
+    assert not [q["sql"] for q in queries if File._meta.db_table in q["sql"]]
+    assert not (snapshot.output_dir / "seo/seo.json").exists()
     assert not (snapshot.output_dir / "readability/content.html").exists()
 
 

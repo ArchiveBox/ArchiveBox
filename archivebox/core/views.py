@@ -518,6 +518,9 @@ class SnapshotView(View):
             return response
         request.archivebox_cache_policy = "public" if snapshot.permissions == PERMISSIONS_PUBLIC else "private"
         with measure_replay_phase(request, "render"):
+            # OUTER SNAPSHOT PAGE — DB ONLY. Never stat, open or restore archive
+            # files or run slow/per-card queries here, including in template tags.
+            # Every card waits for this response. Cards load their own files later.
             context = snapshot.get_html_details_context(request=request)
             # web.* only has the one-bit login hint. Never check the Django
             # session here. Keep personalized links out of shared replay caches.
