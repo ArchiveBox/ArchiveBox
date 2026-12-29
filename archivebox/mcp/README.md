@@ -1,57 +1,60 @@
 # ArchiveBox MCP Server
 
-ArchiveBox workflow tools over JSON-RPC 2.0 using Streamable HTTP or stdin/stdout.
+Search saved pages, start crawls and manage ArchiveBox collections in ChatGPT or Claude.
+Ask “Help me set up a new ArchiveBox server” or “Which pages did I save across my servers this week?”
 
 ## Overview
 
-Remote requests use each server’s OpenAPI schema. Local tool arguments come from the selected Click commands. Model tools expose their subcommands through an `action` argument.
+The [desktop plugins](#usage) share one list of servers on your computer. Each server
+runs its own MCP endpoint. For guided workflows, see [ArchiveBox Agent](https://archivebox.io/agent/#tools)
+and the [ArchiveBox skill](https://github.com/ArchiveBox/ArchiveBox/blob/dev/skills/archivebox/SKILL.md).
+For one-off captures to a directory, see the [abx-dl skill](https://github.com/ArchiveBox/abx-dl/blob/main/skills/abx-dl/SKILL.md).
 
 ## Features
 
-- Reuses CLI command definitions, validation, and execution.
-- Returns structured records, stdout, stderr, and exit status.
+- Browse model lists as resources and read individual records using URI templates.
+- Query and edit a collection with [tools](#available-tools) backed by its live API.
+- Start or continue an OpenCode session in `/admin/agent/`.
 
 ## Usage
 
-Remote MCP requires an active staff superuser and an unrestricted API key from
-`/admin/api/apitoken/`. Send the key as a Bearer token to `/api/v1/mcp`.
-Include `MCP-Protocol-Version: 2026-07-28`, `Mcp-Method` and the matching
-`_meta` fields on each request. For tool calls and resource reads also send
-`Mcp-Name` with the tool name or resource URI. Calls can go directly to the server.
-On the admin origin you can also use a superuser session with CSRF protection.
-Use `list` for read-only lookups, `api` for other requests and `help` for reference.
-Use `config_search` to inspect Machine or Persona settings and `config_set` to change one. With OpenCode enabled,
-`agent` starts a chat in `/admin/agent/`. Pass its `session_id` to read progress
-or include another prompt to continue the conversation.
-The desktop plugins add QR setup and saved connections. Each call targets one server.
-They download a private Python runtime under `~/.config/archivebox/mcp/runtime/`
-on first launch and use REST for older servers. Only selecting a local collection
-directory downloads the ArchiveBox CLI from the dev branch.
+From the root of an [ArchiveBox dev checkout](https://github.com/ArchiveBox/ArchiveBox/tree/dev),
+use the directory `archivebox/mcp` as the marketplace. Keep it in place for updates.
 
-- In ChatGPT desktop, add the ArchiveBox repository with `codex plugin marketplace add ArchiveBox/ArchiveBox --ref dev`, then install `archivebox@archivebox` from Plugins.
-- In Claude Code, run `/plugin marketplace add ArchiveBox/ArchiveBox#dev`, then `/plugin install archivebox@archivebox`.
-- For Claude Desktop, run `npx @anthropic-ai/mcpb pack archivebox/mcp ArchiveBox.mcpb` from the repository root and open the bundle.
+| Client | Install |
+| --- | --- |
+| ChatGPT desktop / Codex | `codex plugin marketplace add ./archivebox/mcp` then `codex plugin add archivebox@archivebox` |
+| Claude Code | `claude plugin marketplace add ./archivebox/mcp` then `claude plugin install archivebox@archivebox` |
+| Claude Desktop | Run `npx @anthropic-ai/mcpb pack archivebox/mcp ArchiveBox.mcpb` and open the bundle. |
 
-Ask “Help me set up a new ArchiveBox server” in chat for guided installation.
-Both plugins offer `help(command="setup")` before you connect.
-For an existing server, ask to connect ArchiveBox. Open the settings link returned by
-`servers()`, scan the server app’s QR code or enter its addresses one per line,
-then sign in through the server’s admin page or paste a superuser API key.
-Use HTTPS for network connections. Saved keys are in owner-only files under
-`~/.config/archivebox/mcp/servers/`. Each settings link lasts up to 15 minutes.
+Ask “Open ArchiveBox settings”. Scan a server QR code or enter its base URLs.
+Group the LAN, [Tailscale](https://archivebox.io/guide/tailscale/) and public addresses
+of one collection together. Add other collections separately. Sign in through the
+server’s admin page with an active staff superuser account. ArchiveBox creates a
+persistent API key on first connection or reuses an existing valid key. You can
+also paste an unrestricted superuser key in settings. Use HTTPS for network
+connections. The plugins share owner-only files in `~/.config/archivebox/mcp/servers/`.
+Removing a connection deletes its local file. Revoke the key on the server under
+`/admin/api/apitoken/` to end access for all clients using it.
 
-Local stdio uses the collection owner. To enable local CLI tools including
-Python shell access, select the data
-directory in Claude Desktop or link the initialized collection to
-`~/.config/archivebox/mcp/data`. Restart the client after changing the link.
+The first server in settings is the default. Pass any saved address as `server`
+to target another collection for one call. For a comparison, issue one call per
+collection. The client can run independent calls in parallel. No server switch is needed.
 
-### Start the MCP Server
+**Direct HTTP.** Send each JSON-RPC request to `POST /api/v1/mcp` using
+`Authorization: Bearer` with the server’s key. Every request requires an active
+staff superuser. The admin site also accepts a same-origin superuser session with
+CSRF protection. Send `Accept: application/json, text/event-stream`,
+`Content-Type: application/json`, `MCP-Protocol-Version: 2026-07-28`,
+`Mcp-Method` and matching request metadata. Set `Mcp-Name` to the tool name
+or resource URI for `tools/call` or `resources/read`. Discovery is optional.
 
-```bash
-printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}' | archivebox mcp --remote
-```
-
-The server runs in stdio mode, reading JSON-RPC 2.0 requests from stdin and writing responses to stdout.
+**Local stdio.** The desktop launcher downloads a private Python runtime on first
+use. Only a local data directory requires the full ArchiveBox CLI. Select an
+initialized directory in Claude Desktop or link it to `~/.config/archivebox/mcp/data`
+and restart the client. This enables local CLI and Python shell access as the
+collection owner. With the CLI installed, run `archivebox mcp` in the collection
+or `archivebox mcp --remote` for saved servers only. Send one JSON-RPC message per line.
 
 ### Example Client
 
@@ -75,17 +78,17 @@ assert response["result"]["_meta"]["io.modelcontextprotocol/serverInfo"]["name"]
 
 ### Example Requests
 
-**Discover:**
+**Discover capabilities**
 ```json
 {"jsonrpc":"2.0","id":1,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}
 ```
 
-**List all available tools:**
+**List tools**
 ```json
 {"jsonrpc":"2.0","id":2,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}
 ```
 
-**Call a tool:**
+**Read snapshots over HTTP or through a saved connection**
 ```json
 {
   "jsonrpc":"2.0",
@@ -93,8 +96,8 @@ assert response["result"]["_meta"]["io.modelcontextprotocol/serverInfo"]["name"]
   "method":"tools/call",
   "params":{
     "_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}},
-    "name":"folder",
-    "arguments":{"action":"list"}
+    "name":"list",
+    "arguments":{"path":"/api/v1/core/snapshots","limit":5}
   }
 }
 ```
@@ -105,15 +108,23 @@ assert response["result"]["_meta"]["io.modelcontextprotocol/serverInfo"]["name"]
 - `resources/list` and `resources/templates/list` - Browse model listings and record URI templates
 - `resources/read` - Read a listing or record by URI
 - `tools/list` - List the public tools and their schemas
-- `tools/call` - Execute a CLI command with arguments
+- `tools/call` - Run a tool with the arguments from its schema
+
+Follow `nextCursor` by passing it unchanged as `cursor` to the same listing method.
+The desktop plugins page by collection. Use the returned URI for `resources/read`.
+For example, a direct HTTP client can read `archivebox://collection/api/v1/core/snapshots`.
+Use `list` with the endpoint’s filters and pagination options for more records.
 
 ## Available Tools
 
-Use `help()` for an overview, `help(command="snapshot list")` for one action,
-or `help(command="/api/v1/")` to browse live REST paths. Follow
-a path or schema reference with the same help call. With multiple servers, `servers()` refreshes the list of saved URLs.
-The first server in settings is the default. Pass `server` to select another
-for one call. Supply filters and fields alongside the path and method.
+| Tool | When to use it |
+| --- | --- |
+| `list` | Read records from an approved listing. Pass filters alongside `path`. |
+| `config_search` / `config_set` | Inspect or change Machine defaults or a named Persona’s settings. Set a value to `null` to inherit. |
+| `api` | Call another JSON operation using its OpenAPI path, method and fields. Check the scope before a write. |
+| `agent` | Pass a prompt to start a session. Reuse `session_id` on the same server to read progress or send another prompt. |
+| `servers` | In a desktop client, manage connections or check which URLs are saved. Text-only clients get a local settings link valid for up to 15 minutes. |
+| `help` | Optional reference. Try `setup`, `snapshot list`, `/api/v1/` or a schema reference as `command`. |
 
 The local collection tools are `add`, `search`, `crawl`, `snapshot`, `archiveresult`,
 `folder`, `importer`, and `shell`. Model tools group their native CLI subcommands
@@ -126,7 +137,12 @@ exports using the same options as the CLI.
 
 ### Dynamic Introspection
 
-Inspect the public tool definitions:
+The server validates JSON operations against its OpenAPI schema. New JSON routes
+are available through `api` and `help` without rebuilding either plugin. Register
+readable model listings and detail templates in `LIST_PATHS` and `DETAIL_PATHS`
+on the server. Authentication endpoints and binary downloads stay outside these tools.
+
+Inspect the local tool definitions in an initialized collection.
 
 ```python
 from archivebox.mcp.server import MCPServer
@@ -138,7 +154,7 @@ assert all("inputSchema" in tool for tool in tools)
 
 ### Tool Execution
 
-Commands are executed using Click's `CliRunner`:
+HTTP operations use the registered Django Ninja views. Local commands use Click’s `CliRunner`. This check lists tools without executing them.
 
 ```python
 from archivebox.mcp.server import MCPServer
@@ -153,7 +169,10 @@ assert all("name" in tool and "inputSchema" in tool for tool in response["result
 
 ## Files
 
-- `server.py` - Core MCP server with Click introspection
+- `server.py` - Discovery, tools, model resources and local CLI execution
+- `views.py` - Authenticated Streamable HTTP endpoint
+- `remote.py` - Saved connections and HTTP requests
+- `archivebox.sh`, `setup.py` and `login.py` - Desktop launcher, settings and sign-in
 - `archivebox/cli/archivebox_mcp.py` - CLI entry point
 - `apps.py`, `__init__.py` - Django app boilerplate
 
@@ -163,6 +182,6 @@ Uses the [MCP 2026-07-28 specification](https://modelcontextprotocol.io/specific
 
 ## Sources
 
-- [MCP Specification](https://modelcontextprotocol.io/specification/2026-07-28)
-- [MCP Introduction](https://www.anthropic.com/news/model-context-protocol)
-- [MCP GitHub](https://github.com/modelcontextprotocol/modelcontextprotocol)
+- [ArchiveBox development guide](https://github.com/ArchiveBox/ArchiveBox/blob/dev/AGENTS.md) and [abx-dl development guide](https://github.com/ArchiveBox/abx-dl/blob/main/AGENTS.md)
+- [OpenAI plugin guidelines](https://developers.openai.com/plugins/plugin-guidelines) and [skills](https://developers.openai.com/plugins/build/skills)
+- [Anthropic tool design](https://www.anthropic.com/research/writing-tools-for-agents) and [skill authoring](https://platform.claude.com/docs/en/agents-and-tools/agent-skills/best-practices)

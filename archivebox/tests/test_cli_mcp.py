@@ -203,7 +203,9 @@ def test_mcp_shell_runs_python_through_archivebox_shell(initialized_archive, api
 
 def test_mcp_plugin_bootstraps_without_archivebox(tmp_path):
     """A GUI host can start the plugin with only OS utilities and a fresh home."""
-    root = Path(__file__).resolve().parents[2]
+    root = Path(__file__).resolve().parents[1] / "mcp"
+    for market in (".agents/plugins", ".claude-plugin"):
+        assert not (root.parents[1] / market / "marketplace.json").exists()
     plugin = root / json.loads((root / ".agents/plugins/marketplace.json").read_text())["plugins"][0]["source"]["path"]
     messages = [
         {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
@@ -240,15 +242,16 @@ def test_mcp_plugin_bootstraps_without_archivebox(tmp_path):
 @pytest.mark.parametrize("client", ["chatgpt", "claude", "desktop"])
 def test_mcp_plugin_uses_selected_collection(client, initialized_archive):
     """Launch the installed command from outside the collection, as desktop clients do."""
-    root = Path(__file__).resolve().parents[2]
+    root = Path(__file__).resolve().parents[1] / "mcp"
     if client == "desktop":
-        plugin = root / "archivebox/mcp"
+        plugin = root
         config = json.loads((plugin / "manifest.json").read_text())["server"]["mcp_config"]
     else:
         market = ".agents/plugins" if client == "chatgpt" else ".claude-plugin"
         entries = json.loads((root / market / "marketplace.json").read_text())["plugins"]
         source = next(entry["source"] for entry in entries if entry["name"] == "archivebox")
         plugin = root / (source["path"] if client == "chatgpt" else source)
+        assert plugin.resolve() == root
         manifest = "mcp.json" if client == "chatgpt" else ".claude-plugin/plugin.json"
         config = json.loads((plugin / manifest).read_text())["mcpServers"]["archivebox"]
 

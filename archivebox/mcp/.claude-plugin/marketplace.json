@@ -5,7 +5,7 @@
   "plugins": [
     {
       "name": "archivebox",
-      "source": "./archivebox/mcp",
+      "source": "./",
       "description": "Save and search websites, social posts, videos, and PDFs on your server."
     }
   ]
