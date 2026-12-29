@@ -1,0 +1,57 @@
+archivebox/storage/replay.py
+  s_3904e21b37ea98::t_483fa49aa44c01 161
+archivebox/tests/test_storage_files.py
+  s_3904e21b37ea98::t_665fbbe2deacd9 1096,1170
+  s_94b60963166e6e::t_7c24caee9160b4 1183
+archivebox/storage/maintenance.py
+  s_94b60963166e6e::t_9011c28192c5ee 205,221,229-230,234-242
+archivebox/storage/workers.py
+  s_3904e21b37ea98::t_56696798f4cc8e 929-936,939,972-977
+  s_3904e21b37ea98::t_144363d5aea808 132,305,314-315,329,334,618,636-638,912,919,952-953,1231
+archivebox/core/collection_dedupe.py
+  s_3904e21b37ea98::t_604366ee824b55 274,292,329
+  s_3904e21b37ea98::t_f0b2420bbadae3 245,322-326
+archivebox/storage/s3.py
+  s_94b60963166e6e::t_74c51a0d69cd24 466,502
+archivebox/storage/backends.py
+  s_94b60963166e6e::t_b13336e473a67a 32,240,242,251,263
+archivebox/misc/serve_static.py
+  s_3904e21b37ea98::t_50fba193310f09 266-267
+archivebox/tests/test_collection_dedupe.py
+  s_3904e21b37ea98::t_24ce4dbe1571cd 203
+  s_3904e21b37ea98::t_7316d66082ea1a 223-245
+archivebox/storage/inventory.py
+  s_52394cca06c6f3::t_63c7dbc5380e9a 24-44
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "af308ba604743b0d70150198db11590aa94bb11e",
+  "prompts": {},
+  "sessions": {
+    "s_3904e21b37ea98": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c31c-cb8c-7201-9667-d0880fd7ef89",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    },
+    "s_52394cca06c6f3": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c33f-a54e-7ec2-a242-041e5c21fc71",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    },
+    "s_94b60963166e6e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bdd6-d92a-7a51-bd9c-c9e0f486305b",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
