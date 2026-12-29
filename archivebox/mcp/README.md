@@ -1,7 +1,7 @@
 # ArchiveBox MCP Server
 
 Search saved pages, start crawls and manage ArchiveBox collections in ChatGPT or Claude.
-Ask “Help me set up a new ArchiveBox server” or “Which pages did I save across my servers this week?”
+Ask “Help me set up a new ArchiveBox server” or “Which original PDFs would I lose if I retired my local server?”
 
 ## Overview
 
@@ -18,16 +18,31 @@ For one-off captures to a directory, see the [abx-dl skill](https://github.com/A
 
 ## Usage
 
-From the root of an [ArchiveBox dev checkout](https://github.com/ArchiveBox/ArchiveBox/tree/dev),
-use the directory `archivebox/mcp` as the marketplace. Keep it in place for updates.
+Run the commands for your app from the root of an [ArchiveBox dev checkout](https://github.com/ArchiveBox/ArchiveBox/tree/dev).
+Keep the checkout in place for marketplace updates.
 
-| Client | Install |
-| --- | --- |
-| ChatGPT desktop / Codex | `codex plugin marketplace add ./archivebox/mcp` then `codex plugin add archivebox@archivebox` |
-| Claude Code | `claude plugin marketplace add ./archivebox/mcp` then `claude plugin install archivebox@archivebox` |
-| Claude Desktop | Run `npx @anthropic-ai/mcpb pack archivebox/mcp ArchiveBox.mcpb` and open the bundle. |
+**ChatGPT Desktop / Codex** — Install the plugin, then start a new local chat.
 
-Ask “Open ArchiveBox settings”. Scan a server QR code or enter its base URLs.
+```sh
+codex plugin marketplace add ./archivebox/mcp
+codex plugin add archivebox@archivebox
+```
+
+**Claude Desktop** — Build the bundle, open `ArchiveBox.mcpb` and choose **Install**.
+Leave **Local data directory** empty when connecting by URL.
+
+```sh
+npx @anthropic-ai/mcpb pack archivebox/mcp ArchiveBox.mcpb
+```
+
+<p>
+  <img align="top" width="49%" alt="ArchiveBox in the Claude Desktop Extensions list" src="https://github.com/user-attachments/assets/a376e6fa-4d3e-4b3e-8b30-4cfda4308abe">
+  <img align="top" width="49%" alt="ArchiveBox enabled in Claude Desktop with Local data directory empty" src="https://github.com/user-attachments/assets/a62cabfe-b7a8-4313-a5ff-d74e60751092">
+</p>
+
+**Claude Code** — Run `claude plugin marketplace add ./archivebox/mcp` then `claude plugin install archivebox@archivebox`.
+
+**Connect a server** — Ask “Open ArchiveBox settings” in either app. Scan a server QR code or enter its base URLs.
 Group the LAN, [Tailscale](https://archivebox.io/guide/tailscale/) and public addresses
 of one collection together. Add other collections separately. Sign in through the
 server’s admin page with an active staff superuser account. ArchiveBox creates a
@@ -37,9 +52,22 @@ connections. The plugins share owner-only files in `~/.config/archivebox/mcp/ser
 Removing a connection deletes its local file. Revoke the key on the server under
 `/admin/api/apitoken/` to end access for all clients using it.
 
-The first server in settings is the default. Pass any saved address as `server`
+<img width="720" alt="ArchiveBox settings shared by ChatGPT Desktop and Claude Desktop showing three servers, their addresses and latency" src="https://github.com/user-attachments/assets/9c387e8e-54db-46e2-8692-f7dad1123dab">
+
+The first server in **Servers** is the default. Pass any saved address as `server`
 to target another collection for one call. For a comparison, issue one call per
 collection. The client can run independent calls in parallel. No server switch is needed.
+
+> If I retired localhost:18941 and kept web.archivebox.io, which pages would I lose?
+> Check what’s actually saved for each one and give me a short recovery plan. Don’t change anything yet.
+
+<img width="800" alt="Claude Desktop comparing eight pages on two servers and identifying a PDF saved only locally" src="https://github.com/user-attachments/assets/98ea1e29-9535-4299-9aed-8b138e78aff9">
+
+For the National Security Archive’s [Amtrunk briefing](https://nsarchive.gwu.edu/briefing-book/cuba/2026-11-17/cias-covert-playbook-cuba-amtrunk-precedent), try these requests in order.
+
+- “Archive the briefing and follow Documents 1 and 2 to their original PDF scans. Skip unrelated links. Tag the crawl `amtrunk`.”
+- “Create a [Rules Engine](https://github.com/ArchiveBox/ArchiveBox/wiki/Rules-Engine) rule that tags those two scans `primary-source` when capture completes. Preview the matches before applying it.”
+- “Build a custom importer for the briefing. Keep each scan’s document number, title and catalog link. Compare the Dry Run with the saved PDFs and flag missing scans.”
 
 **Direct HTTP.** Send each JSON-RPC request to `POST /api/v1/mcp` using
 `Authorization: Bearer` with the server’s key. Every request requires an active
