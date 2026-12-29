@@ -7,17 +7,17 @@ from urllib.parse import urlsplit
 from django.contrib.admin.options import IncorrectLookupParameters
 from django.urls import reverse
 from django.db.models import Case, Exists, OuterRef, When
+from django.db.models.functions import Coalesce
 
 from django.http import HttpResponseForbidden, JsonResponse
 from django.shortcuts import render
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET
 
-from archivebox.core.permissions import scoped_records
 from archivebox.config.common import get_request_config
 from archivebox.core.domain_grouping import domain_authority_from_key
 from archivebox.core.models import ArchiveResult, Folder, Snapshot, Tag, SnapshotQuerySet
-from archivebox.core.permissions import discoverable_snapshots_queryset, is_admin_user
+from archivebox.core.permissions import can_view_snapshots, discoverable_snapshots_queryset, is_admin_user, is_superuser, scoped_records
 from archivebox.search.language import ALIASES, FILETYPE_EXTENSIONS, literal_pattern, substring
 
 
@@ -49,17 +49,19 @@ def suggestions(request):
     if needs_scope:
         scope = discoverable_snapshots_queryset(request, scope)
     list_url = request.GET.get("search_url", "")
+    public = not is_admin_user(request)
     if list_url:
         from archivebox.core.admin_site import archivebox_admin
         from archivebox.search.views import snapshot_view_scope
 
         path = urlsplit(list_url).path
         if path == reverse("public-index"):
+            public = True
             if needs_scope:
                 scope = snapshot_view_scope(request, list_url)
         elif path in (reverse("admin:core_snapshot_changelist"), reverse("admin:grid")):
             model_admin = archivebox_admin.get_model_admin(Snapshot)
-            if not is_admin_user(request) or not model_admin.has_view_or_change_permission(request):
+            if not can_view_snapshots(request):
                 return HttpResponseForbidden()
             try:
                 if needs_scope:
@@ -78,7 +80,7 @@ def suggestions(request):
     if key == "tags":
         values = choices(Tag.objects.filter(Exists(scope.filter(tags=OuterRef("pk")))), "name")
     elif key == "folder":
-        if is_admin_user(request):
+        if not public and request.user.has_perm("core.view_folder"):
             folders = scoped_records(request.user, Folder.objects.all())
             values = [choice["name"] for choice in folders.picker_page(limit=20, term=prefix)]
         else:
@@ -86,7 +88,7 @@ def suggestions(request):
             values = [folder.path_label for folder in folders[:20]]
     elif key == "plugins":
         names = [name for name in snapshot_plugin_choices() if literal_pattern(prefix).search(name)]
-        if is_admin_user(request) and not list_url:
+        if not public and is_superuser(request) and not list_url:
             values = names
         else:
             # Probe the plugin index and stop at the first visible success.
@@ -103,9 +105,12 @@ def suggestions(request):
                     values.append(name)
                     if len(values) == 12:
                         break
-    elif key in ("owner", "title", "status", "permissions"):
-        field = "crawl__created_by__username" if key == "owner" else key
-        values = choices(scope.filter(**{field + "__isnull": False}), field)
+    elif key == "owner":
+        # Transfers leave the original crawl intact. Match owner_predicate
+        # so a visible snapshot cannot disclose the previous owner's name.
+        values = choices(scope.annotate(owner_name=Coalesce("owner__username", "crawl__created_by__username")), "owner_name")
+    elif key in ("title", "status", "permissions"):
+        values = choices(scope.filter(**{key + "__isnull": False}), key)
     elif key == "domain":
         hosts = scope.exclude(reversed_domain="")
         if prefix:

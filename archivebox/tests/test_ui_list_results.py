@@ -538,6 +538,102 @@ def _assert_hook_progress(container):
     assert "2/3" not in container.text_content()
 
 
+@pytest.mark.django_db(transaction=True)
+def test_live_status_and_counts_match_on_desktop_and_phone(live_server, browser_runtime, admin_user, list_collection):
+    from urllib.parse import urlsplit
+    from playwright.sync_api import expect, sync_playwright
+
+    # A rounded "50 MB" label alone cannot tell us which side of the
+    # admin threshold the stored size is on.
+    sealed, started = list_collection
+    Snapshot.objects.filter(pk=sealed.pk).update(output_size=50 * 1024**2 + 1)
+    Snapshot.objects.filter(pk=started.pk).update(output_size=50 * 1024**2)
+    port = urlsplit(live_server.url).port
+    set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}", PUBLIC_INDEX=True)
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
+        public = browser.new_page()
+        admin = browser.new_page()
+        with public.expect_response(lambda response: "/progress.json?rows=" in response.url) as progress:
+            public.goto(f"http://web.archivebox.localhost:{port}/public/")
+        assert progress.value.ok
+        admin.goto(f"http://admin.archivebox.localhost:{port}/admin/login/?next=/admin/core/snapshot/")
+        admin.locator("[name=username]").fill(admin_user.username)
+        admin.locator("[name=password]").fill("testpassword")
+        admin.get_by_role("button", name="Log in", exact=True).click()
+        for width in (1440, 390):
+            dimensions = []
+            for page in (admin, public):
+                page.set_viewport_size({"width": width, "height": 800})
+                bar = page.locator("#result_list .field-status_with_progress progress")
+                expect(bar).to_be_visible()
+                expect(bar).to_have_attribute("title", "2/3")
+                dimensions.append(bar.evaluate("el => [el.offsetWidth, el.offsetHeight]"))
+                counter = page.locator(".action-match-count-static" if width == 1440 else "[data-mobile-count]")
+                expect(counter).to_be_visible()
+                expect(counter).to_have_text("2")
+                if width == 1440:
+                    for snapshot, weight in ((started, "400"), (sealed, "700")):
+                        size = page.locator(f'tr[data-snapshot-id="{snapshot.pk}"] .field-size_with_stats')
+                        amount = size.locator("a b" if snapshot == sealed else "a")
+                        expect(amount).to_have_css("font-weight", weight)
+                        expect(size.locator("small")).to_be_visible()
+                        expect(size.locator("small")).to_have_css("font-weight", "400")
+                        expect(size.locator("small")).to_have_css("font-size", "10px")
+            assert dimensions[0] == dimensions[1]
+        empty_text = []
+        for page in (admin, public):
+            page.set_viewport_size({"width": 1440, "height": 800})
+            editor = page.locator("#changelist-search .query")
+            editor.fill("domain:arxiv.org")
+            editor.press("Enter")
+            expect(page.locator(".library-empty h2")).to_be_visible()
+            expect(page.locator("#result_list")).to_have_count(0)
+            expect(page.locator(".action-match-count-static")).to_have_text("0")
+            # Staff may also have plugin actions below the common empty state.
+            empty = page.locator(".library-empty")
+            empty_text.append(empty.locator(":scope > h2, :scope > p, :scope > a[href]").all_inner_texts()[:3])
+            assert len(empty_text[-1]) == 3
+            if page == public:
+                expect(empty.locator('[href*="/admin/"]')).to_have_count(0)
+            editor.fill("domain:sqlite.org")
+            editor.press("Enter")
+            expect(page.locator("#result_list tr[data-snapshot-id]")).to_have_count(2)
+            expect(page.locator(".library-empty")).to_have_count(0)
+        assert empty_text[0] == empty_text[1]
+        # The tablet toolbar leaves space for the admin view selector. On the
+        # public list the sidebar switcher must occupy that slot and work.
+        public.set_viewport_size({"width": 850, "height": 800})
+        toggle = public.locator(".snapshot-mobile-mode")
+        expect(toggle.locator("svg")).to_be_visible()
+        assert toggle.bounding_box()["x"] < public.locator(".library-root-link").bounding_box()["x"]
+        toggle.click()
+        expect(public.locator("#library-mode-menu")).to_be_visible()
+        browser.close()
+
+
+@override_settings(PUBLIC_INDEX=True)
+def test_snapshot_rows_share_columns_without_public_admin_controls(client, admin_user, list_collection):
+    public = fromstring(client.get("/public/", HTTP_HOST=WEB_TEST_HOST).content.decode()).get_element_by_id("result_list")
+    client.force_login(admin_user)
+    admin = fromstring(client.get(reverse("admin:core_snapshot_changelist"), HTTP_HOST=ADMIN_TEST_HOST).content.decode()).get_element_by_id(
+        "result_list",
+    )
+    headers = [th.text_content().strip() for th in public.xpath("./thead/tr/th")]
+    assert headers == ["Date", "Preview", "Title", "Tags", "Status", "Files Saved", "Size"]
+    assert headers == [th.text_content().strip() for th in admin.xpath("./thead/tr/th/div[@class='text']")][-7:]
+    assert public.xpath("./tbody/tr/@data-snapshot-id") == admin.xpath("./tbody/tr/@data-snapshot-id")
+    for snapshot in list_collection:
+        selector = f"./tbody/tr[@data-snapshot-id='{snapshot.pk}']"
+        (row,) = public.xpath(selector)
+        (editable,) = admin.xpath(selector)
+        assert [cell.attrib["class"].split()[0] for cell in row] == [cell.attrib["class"] for cell in editable][-7:]
+        for field in ("created_at_display", "title_str", "status_with_progress", "size_with_stats"):
+            assert row.find_class(f"field-{field}")[0].text_content() == editable.find_class(f"field-{field}")[0].text_content()
+        assert not row.xpath(".//input | .//button | .//*[@role='button'] | .//a[contains(@href, '/admin/')]")
+        assert editable.find_class("action-select") and editable.find_class("snapshot-row-permission")
+
+
 @override_settings(PUBLIC_INDEX=True)
 def test_public_index_links_match_model_instances_and_skip_unrendered_manifests(client, list_collection):
     sealed, started = list_collection
@@ -562,6 +658,7 @@ def test_public_index_links_match_model_instances_and_skip_unrendered_manifests(
     assert 'favicon/favicon.ico" data-fallbacks=""' in sealed_row
     succeeded = sealed.archiveresult_set.filter(status=ArchiveResult.StatusChoices.SUCCEEDED).count()
     assert f'title="{succeeded} successful outputs"' in sealed_row
+    assert f">{succeeded} results</small>" in sealed_row
     # Sizes are each plugin's summed output_size, as stored.
     assert sizes["chrome"] == sum(sealed.archiveresult_set.filter(plugin="chrome").values_list("output_size", flat=True)) == 100
 

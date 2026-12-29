@@ -1341,30 +1341,8 @@ def snapshot_thumbnail(context, snapshot, admin=False, width="100px", height="10
 
 
 @register.simple_tag(takes_context=True)
-def snapshot_index_rows(context, links) -> str:
-    from archivebox.core.admin_site import archivebox_admin
-    from archivebox.core.admin_snapshots import SnapshotAdmin
-    from archivebox.core.models import Snapshot
-    from archivebox.core.settings_stream import FIRST_SNAPSHOT_ROWS
-
-    # Render inside the stream so deferred rows don't delay the first paint.
-    # One request shares the icon templates across all public rows.
-    admin = SnapshotAdmin(Snapshot, archivebox_admin)
-    admin.request = context["request"]
-
-    def render(rows):
-        return "".join(snapshot_index_row(context, link, files=admin.files(link)) for link in rows)
-
-    if defer := context.get("defer_snapshot_rows"):
-        # Django pops the request context after rendering the page. Keep it
-        # available so later rows build the same detail and replay URLs.
-        context = context.new(context.flatten())
-        return mark_safe(render(links[:FIRST_SNAPSHOT_ROWS]) + defer(lambda: render(links[FIRST_SNAPSHOT_ROWS:])))
-    return mark_safe(render(links))
-
-
-@register.simple_tag(takes_context=True)
-def snapshot_index_row(context, link, files=None) -> str:
+def snapshot_index_row(context, link) -> str:
+    """Render the self-contained static and minimal exports."""
     detail_url = snapshot_detail_url(context, link)
 
     status = getattr(link, "status", None) or "unknown"
@@ -1398,11 +1376,7 @@ def snapshot_index_row(context, link, files=None) -> str:
 
     num_outputs = int(getattr(link, "num_outputs", 0) or 0)
     status_html = f'<span class="snapshot-status">{escape(status)}</span>'
-    if files is not None:
-        icons = files
-        if status == "started":
-            status_html = link.progress_bar(link._icons_progress_stats)
-    elif context.get("STATIC_EXPORT") and callable(getattr(link, "icons", None)):
+    if context.get("STATIC_EXPORT") and callable(getattr(link, "icons", None)):
         icons = link.icons(path=quote(link.static_archive_path, safe=_STATIC_URL_SAFE), prefix="./", quote_paths=True)
     else:
         icons = link.icons() if callable(getattr(link, "icons", None)) else getattr(link, "icons", "")
@@ -1412,8 +1386,7 @@ def snapshot_index_row(context, link, files=None) -> str:
     output_plural = "" if num_outputs == 1 else "s"
     files_url = snapshot_files_url(context, link)
 
-    defer_preview = files is not None
-    preview_html = snapshot_thumbnail(context, link, defer_preview=defer_preview)
+    preview_html = snapshot_thumbnail(context, link)
 
     if "_public_list_icon_paths" in link.__dict__:
         favicon_urls = [_snapshot_url_for_context(context, link, path) for path in (link._public_list_icon_paths or ())]
@@ -1429,14 +1402,6 @@ def snapshot_index_row(context, link, files=None) -> str:
             'onerror="nextPublicSnapshotPreview(this)" '
             'class="link-favicon" alt="" decoding="async" loading="lazy">'
         )
-        if defer_preview:
-            # Stream fragments are parsed by JavaScript, not navigated to as
-            # documents. Their noscript children would become live media.
-            no_script = "" if context.get("search_fragment") else f"<noscript>{favicon_html}</noscript>"
-            favicon_html = (
-                '<span class="snapshot-favicon-slot" aria-hidden="true">'
-                f"<template data-public-snapshot-media>{favicon_html}</template>{no_script}</span>"
-            )
     else:
         favicon_html = '<span class="link-favicon link-favicon-empty" aria-hidden="true"></span>'
 
@@ -2547,16 +2512,34 @@ def snapshot_result_list(context, cl):
     # The stock table consists entirely of HTML-producing admin methods.
     # Django's generic lookup_field otherwise probes model metadata and raises
     # FieldDoesNotExist for every cell. Bind the methods once for both chunks.
-    admin = cl.model_admin
-    names = tuple(cl.list_display)
-    if cl.formset or cl.is_popup or names not in (tuple(admin.list_display), ("action_checkbox", *admin.list_display)):
-        return result_list(cl)
+    # Mode comes from the template invoking this tag, never from the user's
+    # login. Even an admin visiting /public/ gets the read-only columns.
+    public = context.get("public", False)
+    if public:
+        from archivebox.core.admin_site import archivebox_admin
+        from archivebox.core.admin_snapshots import SnapshotAdmin
+        from archivebox.core.models import Snapshot
+
+        admin = SnapshotAdmin(Snapshot, archivebox_admin)
+        admin.request = context["request"]
+        # The second stream chunk runs after the original context is popped.
+        admin.public_context = context.new(context.flatten())
+        names = admin.public_list_display
+    else:
+        admin = cl.model_admin
+        names = tuple(cl.list_display)
+        if cl.formset or cl.is_popup or names not in (tuple(admin.list_display), ("action_checkbox", *admin.list_display)):
+            return result_list(cl)
+
+    links = admin.list_display_links if public else cl.list_display_links
     columns = []
     for name in names:
         method = getattr(admin, name)
         empty_value = getattr(method, "empty_value_display", admin.get_empty_value_display())
         css = "action-checkbox" if name == "action_checkbox" else f"field-{name}"
-        columns.append((method, empty_value, css, name in cl.list_display_links))
+        if public and name == "preview_icon":
+            css += " snapshot-preview-cell"
+        columns.append((method, empty_value, css, name in links))
 
     def render_rows(objects):
         rows = []
@@ -2565,16 +2548,37 @@ def snapshot_result_list(context, cl):
             for method, empty_value, css, link in columns:
                 value = display_for_value(method(obj), empty_value)
                 if link:
-                    # These links always target the change form. Django has
-                    # already encoded the return filters for that destination.
-                    url = cl.url_for_result(obj)
-                    if cl.preserved_filters:
-                        url += "?" + cl.preserved_filters
+                    if public:
+                        url = admin.get_snapshot_view_url(obj)
+                    else:
+                        url = cl.url_for_result(obj)
+                        if cl.preserved_filters:
+                            url += "?" + cl.preserved_filters
                     row.append(format_html('<th class="{}"><a href="{}">{}</a></th>', css, url, value))
                 else:
                     row.append(format_html('<td class="{}">{}</td>', css, value))
             rows.append(row)
         return rows
+
+    if public:
+        # Share the column descriptions and row partial. Only the admin has
+        # sortable headers, saved action selections and a rendered row cache.
+        objects = cl["result_list"]
+        data = {
+            "public": True,
+            "public_snapshot_count": context.get("public_snapshot_count"),
+            "result_headers": [
+                {"text": getattr(admin, name).short_description, "class_attrib": format_html(' class="column-{}"', name)} for name in names
+            ],
+        }
+        if (defer := context.get("defer_snapshot_rows")) and len(objects) > FIRST_SNAPSHOT_ROWS:
+            rest = objects[FIRST_SNAPSHOT_ROWS:]
+            objects = objects[:FIRST_SNAPSHOT_ROWS]
+            row_template = get_template("admin/change_list_results.html#snapshot_rows")
+            data["snapshot_row_boundary"] = defer(
+                lambda: row_template.render({"public": True, "cl": {**cl, "result_list": rest}, "results": render_rows(rest)}),
+            )
+        return {**data, "cl": cl, "results": render_rows(objects)}
 
     # Keep Django's sort links and headers on every request.
     empty = copy(cl)

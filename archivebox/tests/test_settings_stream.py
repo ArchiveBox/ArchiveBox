@@ -375,7 +375,7 @@ def test_public_index_stream_preserves_rows_and_media(client, crawl):
     assert buffered.status_code == 200 and not buffered.streaming
     browser = AsyncClient()
     chunks = _snapshot_chunks(browser, path, WEB_TEST_HOST)
-    selector = '//table[@id="table-bookmarks"]/tbody/tr[@data-snapshot-id]'
+    selector = '//table[@id="result_list"]/tbody/tr[@data-snapshot-id]'
     expected = html.fromstring(buffered.content).xpath(selector)
     assert len(expected) == 50
     assert [row.get("data-snapshot-id") for row in html.fromstring(chunks[0]).xpath(selector)] == [

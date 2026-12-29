@@ -112,7 +112,7 @@ def test_real_uvicorn_observer_http_and_graceful_shutdown(initialized_archive, f
                 time.sleep(1.1)  # Default 1 Hz observer runs during ordinary server idle.
                 public = client.get(f"http://127.0.0.1:{port}/public/", headers=headers, timeout=10)
                 assert public.status_code == 200
-                assert b"table-bookmarks" in public.content
+                assert b"result_list" in public.content
             assert process.is_running()
             worker.send_signal(signal.SIGTERM)
             returncode = worker.wait(timeout=10)

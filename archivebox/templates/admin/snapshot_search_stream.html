@@ -1,4 +1,4 @@
-{% if opts.app_label == "core" and opts.model_name == "snapshot" and not embedded_changelist %}
+{% if public or opts.app_label == "core" and opts.model_name == "snapshot" and not embedded_changelist %}
 <script>
   (function() {
     if (window.archiveboxSnapshotSearchStreamReady) return;
@@ -173,7 +173,12 @@
 
       // These controls describe the old membership (and its selection).
       // The first result fragment restores the normal controls for this query.
+      {% if public %}
+      changelist.querySelector('.public-pagination')?.replaceChildren();
+      changelist.querySelectorAll('.action-total-count, [data-mobile-count]').forEach(node => node.replaceChildren());
+      {% else %}
       changelist.querySelectorAll(".paginator, .actions, .action-summary").forEach(node => node.remove());
+      {% endif %}
       return message;
     }
 
@@ -184,20 +189,28 @@
       var {controller, listUrl} = search;
       controller.progress = searchProgress({{ cl.list_per_page }});
       setSearchLoading(controller);
-      var requestedStart = Math.max(0, (Number(listUrl.searchParams.get("p")) - 1) * {{ cl.list_per_page }});
+      var requestedStart = Math.max(0, (Number(listUrl.searchParams.get("{% if public %}page{% else %}p{% endif %}")) - 1) * {{ cl.list_per_page }});
       // A later page can already be populated by the previous stream. Keep
       // it usable while this navigation resumes the search from its beginning.
-      var searchMessage = !requestedStart || !document.querySelector("#result_list tbody tr[data-snapshot-id], .cards > .card, [data-snapshot-rows] > [data-snapshot-id]")
+      var searchMessage = !requestedStart || !document.querySelector(".results tbody tr[data-snapshot-id], .cards > .card, [data-snapshot-rows] > [data-snapshot-id]")
         ? setChangelistSearchingState(controller) : null;
       var resultVersion = 0;
       var token;
       var failed = false;
       var renderedRows = null;
       var finished = false;
+      {% if public %}
+      function replaceRegionFromDocument(doc, selector) {
+        const next = doc.querySelector(selector);
+        const current = document.querySelector(selector);
+        if (next && current && !next.isEqualNode(current)) current.replaceChildren(...next.childNodes);
+      }
+      {% else %}
       var previousSize = 0;
       // Django Actions closes over this array for shift-click and select-all.
       // Keep that binding valid when the stream adds or removes checkboxes.
       var actionCheckboxes = [];
+      {% endif %}
 
       function failSearch(error) {
         if (activeSearch !== controller || controller.signal.aborted || error.name === "AbortError") return;
@@ -243,6 +256,30 @@
             var doc = searchFragment(html);
             var nextMain = doc.getElementById("content-main");
             var currentMain = document.getElementById("content-main");
+            {% if public %}
+            if (!renderedRows) window.archiveboxRefreshLibraryExportLinks?.(doc, listUrl.searchParams);
+            // The count menu is already bound to the live trigger.
+            // Update its labels in place so it survives successive searches.
+            replaceRegionFromDocument(doc, '.action-total-count');
+            replaceRegionFromDocument(doc, '[data-mobile-count]');
+            Object.assign(currentMain.querySelector('.action-summary').dataset, nextMain.querySelector('.action-summary').dataset);
+            replaceRegionFromDocument(doc, '.public-snapshot-count');
+            // Empty states and tables share the results container. Only
+            // reconcile rows when both responses contain an actual table.
+            renderedRows = currentMain.querySelector('#result_list tbody');
+            if (renderedRows && nextMain.querySelector('#result_list tbody')) {
+              replaceRegionFromDocument(doc, '#result_list caption');
+              const added = syncSearchRows(renderedRows, nextMain.querySelector('#result_list tbody'), retained);
+              window.archiveboxInitLibraryRows?.(added);
+            } else {
+              currentMain.querySelector('.results').replaceWith(nextMain.querySelector('.results'));
+              renderedRows = currentMain.querySelector('#result_list tbody');
+              if (renderedRows) window.archiveboxInitLibraryRows?.(Array.from(renderedRows.children));
+            }
+            const footer = nextMain.querySelector('.public-pagination');
+            if (footer) currentMain.querySelector('.public-pagination')?.replaceWith(footer);
+            setSearchLoading(controller);
+            {% else %}
             var rowsSelector = '#result_list tbody, .cards, [data-snapshot-rows]';
             var nextRows = nextMain?.querySelector(rowsSelector);
             if (renderedRows?.isConnected && nextRows && renderedRows.tagName === nextRows.tagName) {
@@ -322,6 +359,7 @@
             } else {
               throw new Error("Missing snapshot results");
             }
+            {% endif %}
             updateCount();
             window.archiveboxLoadPagination?.();
         });

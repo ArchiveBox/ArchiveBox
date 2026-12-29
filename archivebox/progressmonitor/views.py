@@ -232,7 +232,7 @@ def _list_progress(request, *, public=False):
             continue
         summary = summaries[row.pk]
         row._admin_output_results = summary.results
-        row._admin_progress_stats = row.get_progress_stats(counts=summary.status_counts)
+        row._admin_progress_stats = row.get_progress_stats(counts=summary.status_counts + summary.unnamed_status_counts)
         _, title, path = row.live_preview
         # The bar counts hooks. The file pile counts saved results and can
         # change when an already-completed hook publishes another output.

@@ -40,6 +40,25 @@ class AcceleratedPaginator(Paginator):
 
         return super().count
 
+    def page_links(self, page_num, page_url):
+        page_links = {}
+        for width, neighbors in (("compact", 1), ("medium", 4), ("wide", 8)):
+            # Merge Django's ranges so each page link is rendered once.
+            # The left and right ellipses occupy separate positions.
+            before_current = True
+            for number in self.get_elided_page_range(page_num, on_each_side=neighbors, on_ends=1):
+                if isinstance(number, int):
+                    position = (number, 0)
+                    before_current = before_current and number != page_num
+                else:
+                    position = (1, 1) if before_current else (self.num_pages, -1)
+                page_links.setdefault(position, {"number": number, "widths": []})["widths"].append(width)
+        links = [link for _, link in sorted(page_links.items())]
+        for link in links:
+            number = link["number"]
+            link["url"] = page_url(number) if isinstance(number, int) else None
+        return links
+
 
 def field_has_index(field):
     return (

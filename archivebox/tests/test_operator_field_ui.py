@@ -361,19 +361,22 @@ def test_search_toolbar_aligns_with_sidebar(live_server, admin_user, browser_run
             editor.press("Escape")
             page.wait_for_function(
                 """([wrapped, stacked]) => {
-                    const bar = document.querySelector('.public-snapshot-toolbar, #changelist #toolbar');
+                    const bar = document.querySelector('#changelist #toolbar');
+                    const field = bar.querySelector('.abx-search-field');
+                    const editor = field.querySelector('.abx-query-control');
+                    if (Math.abs(editor.offsetWidth - field.clientWidth) > 1) return false;
                     const library = bar.closest('.snapshot-library');
                     const standard = parseFloat(getComputedStyle(library).getPropertyValue('--library-toolbar-height'));
                     const sidebar = library.querySelector('.folder-sidebar');
                     const header = sidebar.querySelector('.folder-section-heading').getBoundingClientRect();
                     const row = bar.getBoundingClientRect();
-                    // At tablet widths the admin places the folder bar directly above search.
+                    // At tablet widths both lists place the folder bar directly above search.
                     const aligned = stacked
                         ? Math.abs(sidebar.getBoundingClientRect().bottom - row.top) < 1 && Math.abs(header.height - standard) < 1
                         : Math.abs(row.top - header.top) < 1 && Math.abs(row.bottom - header.bottom) < 1;
                     return aligned && (wrapped ? row.height > standard : Math.abs(row.height - standard) < 1);
                 }""",
-                arg=[wrapped, surface == "admin" and width <= 1024],
+                arg=[wrapped, width <= 1024],
             )
         browser.close()
 
@@ -423,7 +426,7 @@ def test_editor_searches_only_within_active_view(live_server, admin_user, crawl,
             base = f"http://web.archivebox.localhost:{port}/public/"
         page.goto(base + "?" + urlencode(params))
         editor = page.locator("#changelist-search [role=combobox]")
-        rows = page.locator("#result_list tbody tr" if surface == "admin" else "#table-bookmarks tbody tr")
+        rows = page.locator("#result_list tbody tr")
         expected = ["Match", "Other result"] + (["Wrong status"] if surface == "public" else [])
         expect(rows).to_have_count(len(expected))
         editor.fill("title:")
@@ -483,7 +486,10 @@ def test_editor_searches_only_within_active_view(live_server, admin_user, crawl,
             expect(page.locator(".public-snapshot-toolbar")).not_to_have_attribute("aria-busy", "true")
             expect(page.get_by_text("Showing confirmed matches", exact=False)).to_have_count(0)
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-            assert editor.evaluate("el => el.scrollHeight > el.clientHeight && el.scrollWidth <= el.clientWidth")
+            # Both lists use the one-line phone editor. Overflow scrolls
+            # inside the focused query without widening the document.
+            expect(editor).to_be_focused()
+            assert editor.evaluate("el => el.scrollWidth > el.clientWidth && el.scrollHeight <= el.clientHeight")
         browser.close()
 
 
@@ -539,7 +545,7 @@ def test_progress_stays_visible_until_late_file_hit(archivebox_daemon_server, br
         page = browser.new_page()
         if view == "public":
             page.goto(f"http://web.archivebox.localhost:{port}/public/")
-            row_selector = "#table-bookmarks tbody tr[data-snapshot-id]"
+            row_selector = "#result_list tbody tr[data-snapshot-id]"
         else:
             origin = f"http://admin.archivebox.localhost:{port}"
             path = "/admin/core/snapshot/grid/" if view == "grid" else "/admin/core/snapshot/"

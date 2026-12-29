@@ -291,10 +291,14 @@ def can_view_crawl(request: HttpRequest, crawl, *, direct: bool) -> bool:
 
 
 def public_snapshots_queryset(queryset: QuerySet) -> QuerySet:
-    return queryset.filter(permissions=PERMISSIONS_PUBLIC)
+    return queryset.filter(permissions=PERMISSIONS_PUBLIC).exclude(status=queryset.model.DELETING_STATE)
 
 
 def discoverable_snapshots_queryset(request: HttpRequest | None, queryset: QuerySet, *, direct=False) -> QuerySet:
+    # Storage cleanup can take several passes. Stop listing a snapshot as
+    # soon as deletion is queued, including when a share still grants access.
+    if not direct:
+        queryset = queryset.exclude(status=queryset.model.DELETING_STATE)
     # Only a complete, direct reference includes unlisted captures. Local exports have no request.
     if request is None or (is_admin_user(request) and cast("User", request.user).is_superuser):
         return queryset

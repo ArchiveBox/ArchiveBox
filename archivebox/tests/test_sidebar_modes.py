@@ -395,7 +395,7 @@ def test_sidebar_modes_in_browser(live_server, admin_user, browser_runtime, tmp_
             expect(public_sidebar.locator("[draggable=true]")).to_have_count(0)
             public.screenshot(path=str(evidence / f"public-{mode}.png"))
         public.locator(".folder-sidebar").get_by_role("link", name="djangoproject.com", exact=True).click()
-        expect(public.locator("#table-bookmarks tbody tr")).to_have_count(2)
+        expect(public.locator("#result_list tbody tr")).to_have_count(2)
         page.goto(f"{origin}/admin/core/snapshot/?sidebar=tags")
         sidebar.get_by_role("button", name="Add tag", exact=True).click()
         new_tag = sidebar.get_by_role("textbox", name="New tag name")
@@ -634,6 +634,6 @@ def test_public_pagination_counts_only_visible_sidebar_matches(client, sidebar_d
         assert response.status_code == 200
         footer = fromstring(response.content)
         assert footer.get("class") == "public-pagination"
-        assert f"of {total} total" in footer.text_content()
+        assert f"{total} snapshots" in " ".join(footer.text_content().split())
         assert "Page 1 of 2" in footer.text_content()
-        assert footer.xpath('.//a[contains(., "last") and contains(@href, "page=2")]')
+        assert footer.xpath('.//a[@aria-label="Page 2" and contains(@href, "page=2")]')

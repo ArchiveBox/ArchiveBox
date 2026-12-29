@@ -325,6 +325,17 @@ def metadata_queryset(queryset, query, *, ranked, public=False):
     return matches.alias(search_rank=rank).order_by("search_rank", "url", "pk")
 
 
+def snapshot_search_queryset(queryset, query, *, search_mode, ranked, settled, public):
+    """Use the full SQL predicate when available. A cached preview alone may omit later pages."""
+    if search_mode == "query":
+        from archivebox.search.interpreter import sql_snapshot_search
+
+        return sql_snapshot_search(queryset, query, public=public, ranked=ranked, settled=settled)
+    if search_mode == "meta" and settled:
+        return metadata_queryset(queryset, query, public=public, ranked=ranked)
+    return None
+
+
 def normalize_search_result_id(snapshot_id) -> str | None:
     """Return a compact Snapshot ID string from a search provider result."""
     if isinstance(snapshot_id, UUID):
@@ -891,38 +902,13 @@ def wants_streamed_page(request, list_url):
     return request.headers.get("X-ArchiveBox-Search-Page") == "first" and not any(k in params for k in ("all", "page", "p"))
 
 
-def admin_snapshot_search_stream_view(model_admin, request):
-    """Stream admin Snapshot search progress and cache matching IDs."""
-    query = (request.GET.get("q") or "").strip()
-    config = request.archivebox_config
-    search_mode = get_search_mode(request.GET.get("search_mode") or "query", config=config)
-
-    search_url = request.GET.get("search_url") or request.get_full_path()
-    if not stream_target_matches(request, search_url, query, search_mode):
-        return HttpResponseBadRequest("Search expression and result URL disagree.", content_type="text/plain")
-    ordered = wants_streamed_page(request, search_url)
-    base_queryset = snapshot_view_scope(request, search_url, model_admin=model_admin, ordered=ordered)
-
-    return snapshot_search_stream_response(
-        query,
-        base_queryset,
-        search_mode=search_mode,
-        config=config,
-        cache_key=get_admin_search_cache_key(request, search_url),
-        thread_name="admin-snapshot-search-stream",
-        allow_search_fallback=request.user.is_authenticated and request.user.is_staff,
-        list_request=(request, search_url),
-        ordered_page=ordered,
-        report_work=request.headers.get("X-ArchiveBox-Search-Progress"),
-    )
-
-
-def public_snapshot_search_stream_view(request):
-    """Stream public Snapshot search progress and cache matching IDs."""
+def snapshot_search_stream_view(request, *, model_admin=None):
+    """Use the route's trusted admin instance to scope both search and cache."""
     from archivebox.config.common import get_request_config
 
+    public = model_admin is None
     config = getattr(request, "archivebox_config", None) or get_request_config(request, resolve_plugins=False)
-    if not request.user.is_authenticated and not config.PUBLIC_INDEX:
+    if public and not request.user.is_authenticated and not config.PUBLIC_INDEX:
         return HttpResponseForbidden("Public index is disabled")
 
     query = (request.GET.get("q") or "").strip()
@@ -931,16 +917,18 @@ def public_snapshot_search_stream_view(request):
     if not stream_target_matches(request, search_url, query, search_mode):
         return HttpResponseBadRequest("Search expression and result URL disagree.", content_type="text/plain")
     ordered = wants_streamed_page(request, search_url)
-    base_queryset = snapshot_view_scope(request, search_url, ordered=ordered)
+    base_queryset = snapshot_view_scope(request, search_url, model_admin=model_admin, ordered=ordered)
+    cache_key = get_public_search_cache_key if public else get_admin_search_cache_key
 
     return snapshot_search_stream_response(
         query,
         base_queryset,
         search_mode=search_mode,
         config=config,
-        cache_key=get_public_search_cache_key(request, search_url),
-        thread_name="public-snapshot-search-stream",
-        public=True,
+        cache_key=cache_key(request, search_url),
+        thread_name="public-snapshot-search-stream" if public else "admin-snapshot-search-stream",
+        public=public,
+        allow_search_fallback=not public and request.user.is_authenticated and request.user.is_staff,
         list_request=(request, search_url),
         ordered_page=ordered,
         report_work=request.headers.get("X-ArchiveBox-Search-Progress"),

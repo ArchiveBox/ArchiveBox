@@ -3,7 +3,7 @@ from django import template
 from archivebox.search.language import ALIASES, OPERATORS, plugin_operators
 from archivebox.search.advanced import search_lookups
 from archivebox.search.fields import snapshot_plugin_choices
-from archivebox.core.permissions import is_admin_user
+from archivebox.core.permissions import can_view_snapshots, is_admin_user, is_superuser
 
 register = template.Library()
 
@@ -13,8 +13,13 @@ def search_field(context, value="", name="q", field_id="searchbar", placeholder=
     # Django's admin search_form inclusion tag drops context processor values
     # but keeps the request on RequestContext. Use it to scope plugin operators.
     request = context.get("request") or getattr(context, "request", None)
+    admin = bool(
+        request
+        and is_admin_user(request)
+        and (name in {"folder_query", "rule_query"} or ((plugin_search or context.get("admin_target")) and can_view_snapshots(request))),
+    )
     operator_definitions = OPERATORS
-    if plugin_search and request and is_admin_user(request) and (plugins := plugin_operators()):
+    if plugin_search and admin and (plugins := plugin_operators()):
         from archivebox.config.common import get_request_config
 
         config = get_request_config(request, resolve_plugins=True)
@@ -30,13 +35,12 @@ def search_field(context, value="", name="q", field_id="searchbar", placeholder=
         }
         for key, (icon, description) in operator_definitions.items()
     ]
-    # A global admin search can complete registered plugins locally, including
-    # installed plugins that have yet to produce their first successful output.
-    if request and is_admin_user(request) and not any(key not in {"q", "p", "page", "search_mode", "o", "sidebar"} for key in request.GET):
+    # Only unrestricted administrators can complete the entire catalog
+    # locally. Other viewers need live choices from their visible outputs.
+    if admin and is_superuser(request) and not any(key not in {"q", "p", "page", "search_mode", "o", "sidebar"} for key in request.GET):
         next(op for op in operators if op["key"] == "plugins")["choices"] = snapshot_plugin_choices()
     # Public search restricts advanced fields.
     examples = ["tags__name__istartswith:retried", "created_at__past_days:7", "output_size__gte:50MB"]
-    admin = request and is_admin_user(request) and (plugin_search or context.get("admin_target") or name in {"folder_query", "rule_query"})
     if admin:
         examples.insert(0, "failed_plugins__gt:5")
     return {
@@ -45,7 +49,7 @@ def search_field(context, value="", name="q", field_id="searchbar", placeholder=
         "name": name,
         "field_id": field_id,
         "operators": json.dumps(operators),
-        "lookups": search_lookups(bool(admin)),
+        "lookups": search_lookups(admin, catalog=admin and is_superuser(request)),
         "examples": json.dumps(examples),
         "assets_in_head": context.get("search_field_assets_in_head"),
     }

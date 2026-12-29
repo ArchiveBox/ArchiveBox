@@ -395,6 +395,9 @@ def collection_summary(user, *, public=False, refresh=True):
                         totals = snapshots.filter(permissions__gte=PERMISSIONS_PUBLIC, permissions__lte=PERMISSIONS_PUBLIC).aggregate(
                             snapshots=Count("permissions"),
                         )
+                        # Count the much smaller deletion queue separately so
+                        # the main count can still use the permissions index.
+                        totals["snapshots"] -= snapshots.filter(permissions=PERMISSIONS_PUBLIC, status=Snapshot.DELETING_STATE).count()
                 else:
                     if user_id is not None:
                         from archivebox.core.permissions import scoped_records

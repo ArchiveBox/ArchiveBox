@@ -77,6 +77,7 @@ from archivebox.core.permissions import (
     can_view_snapshots,
     can_view_snapshot,
     discoverable_snapshots_queryset,
+    public_snapshots_queryset,
     can_read_private_snapshot,
     can_add_crawl,
 )
@@ -142,7 +143,13 @@ from archivebox.search.config import (
     get_search_mode_options,
 )
 from archivebox.search.query import url_search_q
-from archivebox.search.views import get_cached_public_search_state, metadata_queryset, ranked_page_ids, search_row_cursor, streamed_page_ids
+from archivebox.search.views import (
+    get_cached_public_search_state,
+    ranked_page_ids,
+    search_row_cursor,
+    snapshot_search_queryset,
+    streamed_page_ids,
+)
 
 
 @never_cache
@@ -1945,7 +1952,6 @@ class PublicIndexView(ListView):
 
     template_name = "public_index.html"
     model = Snapshot
-    ordering = ["-bookmarked_at", "-created_at"]
     paginator_class = AcceleratedPaginator
     public_search_uses_sql = False
     search_fragment = None
@@ -1957,6 +1963,26 @@ class PublicIndexView(ListView):
             # still works with the browser's existing DOM region selectors.
             return [f"{self.template_name}#search-results", *templates]
         return templates
+
+    def pagination_context(self, page, count):
+        def page_url(number):
+            params = self.request.GET.copy()
+            params[self.page_kwarg] = str(number)
+            return "?" + params.urlencode()
+
+        # The page's paginator counts only the rows seen by the lookahead.
+        # Numbered links require an independent, permission-scoped total.
+        display = AcceleratedPaginator(range(count), page.paginator.per_page) if count is not None else None
+        return {
+            "opts": Snapshot._meta,
+            "page_num": page.number,
+            "display_num_pages": display.num_pages if display else None,
+            "display_page_links": display.page_links(page.number, page_url) if display else [],
+            "previous_page_url": page_url(page.previous_page_number()) if page.has_previous() else None,
+            "next_page_url": page_url(page.next_page_number()) if page.has_next() else None,
+            "display_result_count": count if count is not None else page.end_index(),
+            "result_count_exact": count is not None,
+        }
 
     def get_paginate_by(self, queryset):
         runtime_config = self.__dict__.get("runtime_config")
@@ -1988,7 +2014,7 @@ class PublicIndexView(ListView):
         # avoiding related-object/large-field loads for skipped snapshots.
         start = (page_number - 1) * page_size
         if self.folder_query is None:
-            snapshots = Snapshot.objects.all()
+            snapshots = Snapshot.objects.exclude(status=Snapshot.DELETING_STATE)
             if connection.vendor == "sqlite":
                 # A direct permissions equality can make SQLite scan that
                 # low-cardinality index and sort every public snapshot before
@@ -2004,7 +2030,7 @@ class PublicIndexView(ListView):
             # Folder/smart-folder predicates can prefer their own indexes or
             # custom ordering. Keep the bounded probe and fallback for them.
             page_ids = snapshot_page(
-                Snapshot.objects.filter(self.folder_query, permissions=PERMISSIONS_PUBLIC)
+                public_snapshots_queryset(Snapshot.objects.filter(self.folder_query))
                 .order_by(*(self.ordering or ()), "id")
                 .values_list("id", flat=True),
                 base_queryset=Snapshot.objects.values_list("id", flat=True),
@@ -2012,7 +2038,7 @@ class PublicIndexView(ListView):
                 size=page_size + 1,
             )
         return list(
-            Snapshot.objects.filter(pk__in=page_ids, permissions=PERMISSIONS_PUBLIC)
+            public_snapshots_queryset(Snapshot.objects.filter(pk__in=page_ids))
             .select_related("crawl__created_by")
             .order_by(*(self.ordering or ()), "id")
             .only(*self._base_public_snapshot_fields()),
@@ -2085,7 +2111,7 @@ class PublicIndexView(ListView):
         # the rows we just observed. Cached overestimates are acceptable here.
         observed_count = start + len(snapshots)
         self.public_snapshot_count = observed_count
-        if preview:
+        if preview and len(snapshots) == limit:
             self.public_snapshot_count = None
         elif len(snapshots) > page_size:
             summary = (
@@ -2126,6 +2152,7 @@ class PublicIndexView(ListView):
             "WEB_BASE_URL": build_web_url(request=self.request, config=runtime_config),
             "search_mode": search_mode,
             "search_mode_options": get_search_mode_options(config=runtime_config),
+            "public": True,
             "public_search_stream_pending": public_search_pending,
             # Tag/Domain sidebars and retained fragments do not need folder visibility checks.
             "folder_tree": self.folder_tree if settings.CUSTOM_TEMPLATES_ENABLED else SimpleLazyObject(lambda: self.folder_tree),
@@ -2150,9 +2177,8 @@ class PublicIndexView(ListView):
         )
         context["public_snapshot_count"] = None if public_search_pending else self.public_snapshot_count
         count = context["public_snapshot_count"]
-        context["public_page_count"] = (
-            max(1, (count + context["paginator"].per_page - 1) // context["paginator"].per_page) if count is not None else None
-        )
+        pagination = self.pagination_context(context["page_obj"], count)
+        context["public_page_count"] = pagination["display_num_pages"]
         context["search_fragment"] = self.search_fragment
         objects = context.get("object_list")
         self.preview_has_more = False
@@ -2183,6 +2209,25 @@ class PublicIndexView(ListView):
                 folder_tree=context["folder_tree"],
                 public=True,
             )
+        # Supply the same search form and stream with the public list's scope.
+        # Only the admin changelist supplies actions, sort URLs and plugin operators.
+        context["cl"] = {
+            **pagination,
+            "search_fields": True,
+            "clear_all_filters_qs": self.request.path,
+            "result_count": pagination["display_result_count"],
+            "show_search_index_hint": context["show_search_index_hint"],
+            "has_active_filters": self.folder_query is not None,
+            "query": query,
+            "params": self.request.GET,
+            "filter_params": dict(self.request.GET.lists()),
+            "search_mode": search_mode,
+            "search_placeholder": context.get("search_placeholder"),
+            "list_per_page": context["paginator"].per_page,
+            "result_list": snapshots,
+            "retained_rows": context.get("search_retained", 0),
+            "search_stream_complete": not public_search_pending,
+        }
         tag_names_by_snapshot: dict[str, list[str]] = {str(snapshot.id): [] for snapshot in snapshots}
         if snapshots:
             for snapshot_id, tag_name in (
@@ -2196,19 +2241,17 @@ class PublicIndexView(ListView):
         # Icons, sizes, favicons, thumbnails and progress come from plain rows
         # plus the few manifest entries their links need (list_results_util).
         list_results = load_snapshot_list_results(snapshots)
-        from archivebox.core.list_results_util import snapshot_favicon_paths
 
         for snapshot in snapshots:
             summary = list_results[snapshot.id]
             snapshot._admin_output_results = summary.results
             counts = summary.status_counts
             snapshot.num_outputs_cached = counts["succeeded"]
-            if snapshot.status == Snapshot.StatusChoices.STARTED:
-                snapshot._icons_progress_stats = snapshot.get_progress_stats(counts=counts)
-            snapshot._tags_str_cached = ",".join(tag_names_by_snapshot[str(snapshot.id)])
+            snapshot._admin_progress_stats = snapshot.get_progress_stats(counts=counts + summary.unnamed_status_counts)
+            snapshot._public_tags = tag_names_by_snapshot[str(snapshot.id)]
+            snapshot._tags_str_cached = ",".join(snapshot._public_tags)
             snapshot._snapshot_card_results = summary.results
             snapshot._snapshot_thumbnail_result = summary.thumbnail_result
-            snapshot._public_list_icon_paths = list(snapshot_favicon_paths(summary.results))
             snapshot._is_archived_cached = bool(snapshot.downloaded_at or snapshot.status == Snapshot.StatusChoices.SEALED)
         context["object_list"] = snapshots
         if self.search_fragment and (hasattr(self, "public_rank_scope") or (public_search_state and not self.selected_folder)):
@@ -2227,6 +2270,11 @@ class PublicIndexView(ListView):
         return Folder.tree(public=True, request=self.request, folders=self._folder_rules.folders.values() if self.selected_folder else None)
 
     def get_queryset(self, **kwargs):
+        from archivebox.core.admin_snapshots import SnapshotAdmin
+
+        # Match ChangeList's descending primary-key tie break. A single add
+        # can give every snapshot in the batch the same creation timestamp.
+        self.ordering = [*SnapshotAdmin.ordering, "-pk"]
         self.selected_folder = self.request.GET.get("folder", "")
         self.folder_query = None
         self.folder_breadcrumbs = []
@@ -2274,25 +2322,20 @@ class PublicIndexView(ListView):
         search_mode = get_search_mode(self.request.GET.get("search_mode") or "query", config=getattr(self.request, "archivebox_config"))
         if search_mode == "url":
             return qs.filter(url_search_q(query))
-        if search_mode == "query":
-            from archivebox.search.interpreter import sql_snapshot_search
-
-            filtered = sql_snapshot_search(qs, query, public=True, ranked="o" not in self.request.GET)
-            if filtered is not None:
-                self.public_search_uses_sql = True
-                return filtered.order_by(*(self.ordering or ()), "pk")
-
         cached_state = get_cached_public_search_state(self.request)
         self.public_search_state = cached_state
-        if cached_state is not None and cached_state.get("done") and search_mode in {"query", "meta"}:
-            if search_mode == "meta":
-                filtered = metadata_queryset(qs, query, ranked=not folder_sort, public=True)
-            else:
-                from archivebox.search.interpreter import sql_snapshot_search
-
-                filtered = sql_snapshot_search(qs, query, public=True, ranked=not folder_sort, settled=True)
-            if filtered is not None:
-                return filtered.order_by(*(self.ordering or ()), "pk") if folder_sort else filtered
+        settled = bool(cached_state and cached_state.get("done"))
+        filtered = snapshot_search_queryset(
+            qs,
+            query,
+            search_mode=search_mode,
+            ranked=not folder_sort and "o" not in self.request.GET,
+            settled=settled,
+            public=True,
+        )
+        if filtered is not None:
+            self.public_search_uses_sql = True
+            return filtered.order_by(*(self.ordering or ()), "pk") if folder_sort else filtered
         if cached_state is not None:
             cached_ids = cached_state.get("ids") or []
             if not cached_ids:
@@ -2327,8 +2370,8 @@ class PublicIndexView(ListView):
                     raise Http404 from exc
                 response = render(
                     self.request,
-                    f"{self.template_name}#pagination",
-                    {"page_obj": page, "public_snapshot_count": paginator.count, "public_page_count": paginator.num_pages},
+                    "admin/change_list_panel.html#pagination",
+                    {"public": True, "cl": self.pagination_context(page, total)},
                 )
             else:
                 self.search_fragment = phase if phase in {"preview", "rows"} and self.request.GET.get("q") else None

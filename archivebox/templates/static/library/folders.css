@@ -3,9 +3,7 @@
   #result_list .field-title_str > a,
   #result_list .field-created_at_display > a,
   .cards .card-title > a,
-  .cards a.card-date,
-  #table-bookmarks .snapshot-title,
-  #table-bookmarks .snapshot-time > a
+  .cards a.card-date
 ):any-link {
   text-decoration: none;
 }
@@ -14,8 +12,7 @@
 }
 .snapshot-library :is(
   #result_list .snapshot-original-url > code,
-  .cards .card-url > code,
-  #table-bookmarks .snapshot-url > .snapshot-url-text
+  .cards .card-url > code
 ) {
   text-decoration-line: underline;
   text-decoration-color: transparent;
@@ -24,8 +21,7 @@
 @media (hover: hover) {
   .snapshot-library :is(
     #result_list .snapshot-original-url:hover > code,
-    .cards .card-url:hover > code,
-    #table-bookmarks .snapshot-url:hover > .snapshot-url-text
+    .cards .card-url:hover > code
   ) {
     text-decoration-color: var(--snapshot-url-underline, color-mix(in srgb, currentColor 45%, transparent));
   }
@@ -33,8 +29,7 @@
 @media (prefers-reduced-motion: no-preference) {
   .snapshot-library :is(
     #result_list .snapshot-original-url > code,
-    .cards .card-url > code,
-    #table-bookmarks .snapshot-url > .snapshot-url-text
+    .cards .card-url > code
   ) {
     transition: text-decoration-color 70ms ease-in-out;
   }
@@ -45,10 +40,7 @@
   #result_list .snapshot-original-url,
   .cards .card-title > a,
   .cards a.card-date,
-  .cards a.card-url,
-  #table-bookmarks .snapshot-title,
-  #table-bookmarks .snapshot-time > a,
-  #table-bookmarks .snapshot-url
+  .cards a.card-url
 ):focus-visible {
   outline: 2px solid var(--archivebox-accent, #a51c50);
   outline-offset: -2px;
@@ -264,7 +256,7 @@ body.model-snapshot.change-list .snapshot-library #changelist #changelist-form>.
 .snapshot-library .changelist-footer:has(.snapshot-list-exports){flex-wrap:wrap}.snapshot-library .changelist-footer>.snapshot-list-exports{flex:0 0 100%;margin:0}
 
 .snapshot-library.sidebar-hidden .snapshot-list-exports{display:block}
-.public-library #table-bookmarks thead th{border-top:0;border-bottom:1px solid var(--hairline-color,#e4e7ec)}
+.public-pagination { width: 100%; }
 .folder-drop-status:empty{display:none}.folder-drop-status{padding:6px 12px;font-size:11px;color:var(--archivebox-accent)}
 .folder-menu{box-sizing:border-box;position:fixed;inset:auto;margin:0;padding:4px;width:216px;max-width:calc(100vw - 16px);max-height:calc(100dvh - 16px);overflow:auto;border:1px solid var(--border-color,#d0d5dd);border-radius:6px;background:var(--body-bg,#fff);color:var(--body-fg,#1d2939);box-shadow:0 6px 20px #10182826}
 @media(scripting:enabled){.folder-menu[popover]:not([data-positioned]){visibility:hidden}}
@@ -368,12 +360,9 @@ body.model-snapshot.change-list .snapshot-library #changelist #changelist-form>.
 .folder-sidebar-reopen span{max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @media(min-width:768px){
   .snapshot-library{--library-column-header-height:var(--library-toolbar-height)}
-  .public-library{--library-column-header-height:36px}
   .folder-section-heading{height:var(--library-toolbar-height);min-height:var(--library-toolbar-height)}
   .snapshot-library #result_list thead tr{height:var(--library-column-header-height)}
   body.model-snapshot.change-list .snapshot-library #changelist #result_list thead th{border-top:0;border-bottom:1px solid var(--hairline-color,#e4e7ec)}
-  .public-library #table-bookmarks{border:0;border-collapse:separate;border-spacing:0}
-  .public-library #table-bookmarks thead th{box-sizing:border-box;height:var(--library-column-header-height);padding-top:6px;padding-bottom:6px;line-height:18px;white-space:nowrap}
 
   .snapshot-library.sidebar-hidden{grid-template-columns:minmax(0,1fr)}.snapshot-library.sidebar-hidden>.folder-sidebar{display:none}
   body.snapshot-library-page #container{height:100dvh;overflow:hidden}
@@ -801,8 +790,56 @@ body.model-snapshot.change-list .snapshot-library #changelist #changelist-form>.
    losing listeners, or waiting for JavaScript before the first paint. */
 .snapshot-mobile-mode, .snapshot-mobile-views, .snapshot-count-toggle,
 .library-mode-folder-mobile, .folder-search-filter { display: none !important; }
+/* On tablets the view picker normally occupies the first slot. Without it,
+   keep the sidebar menu accessible from the same button used on phones. */
+@media (min-width: 768px) and (max-width: 1024px) {
+  body.model-snapshot.change-list #content .snapshot-library:not(:has(.snapshot-view-icon-toggle)) {
+    .snapshot-mobile-mode {
+      display: flex !important;
+      position: absolute;
+      z-index: 1; /* The positioned sidebar follows this button in the DOM. */
+      inset-inline-start: var(--folder-bar-gap);
+      top: calc((var(--library-toolbar-height) - var(--library-control-size)) / 2);
+    }
+    .library-mode-heading .library-mode-toggle { display: none; }
+  }
+}
+@media (max-width: 1024px) {
+  body.model-snapshot.change-list:not(.embedded-change-list) #content .snapshot-library {
+    #library-mode-menu .library-mode-folder-default { display: none; }
+    #library-mode-menu .library-mode-folder-mobile { display: block !important; }
+    .snapshot-mobile-mode {
+      grid-area: mode;
+      align-self: center;
+      justify-self: center;
+      padding: 6px;
+      width: 32px;
+      height: 32px;
+      box-sizing: border-box;
+    }
+    .snapshot-mobile-mode, #changelist .snapshot-count-toggle {
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      border: 1px solid light-dark(#d0d5dd, var(--line));
+      border-radius: 4px;
+      background: light-dark(#f7f8fa, var(--base));
+      color: light-dark(#667085, var(--muted));
+      margin: 0;
+      font: 12px/1.2 var(--font-family-primary);
+    }
+    /* Extend vertical hit areas inside the 44px row; the visible border stays
+       on the 32px control, including on hover and tap. */
+    .snapshot-mobile-mode::after, .snapshot-count-toggle::after { content: ''; position: absolute; inset: -6px 0; }
+    .snapshot-mobile-mode svg, .snapshot-count-icon svg {
+      width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round;
+    }
+  }
+}
 @media (max-width: 767px) {
   body.model-snapshot.change-list:not(.embedded-change-list) #content .snapshot-library {
+    .snapshot-mobile-mode { display: flex !important; }
+    .snapshot-mobile-mode, #changelist .snapshot-count-toggle { position: relative; }
     --library-control-size: 32px;
     --library-toolbar-height: 44px;
     grid-template-columns: max-content minmax(0, 1fr) 44px !important;
@@ -851,34 +888,6 @@ body.model-snapshot.change-list .snapshot-library #changelist #changelist-form>.
     }
     #changelist-search .query:focus .filter-badge { max-inline-size: none; }
     #changelist-search .abx-query-clear { height: 100%; }
-    .snapshot-mobile-mode {
-      display: flex !important;
-      grid-area: mode;
-      align-self: center;
-      justify-self: center;
-      padding: 6px;
-      width: 32px;
-      height: 32px;
-      box-sizing: border-box;
-    }
-    .snapshot-mobile-mode, #changelist .snapshot-count-toggle {
-      align-items: center;
-      justify-content: center;
-      gap: 5px;
-      border: 1px solid light-dark(#d0d5dd, var(--line));
-      border-radius: 4px;
-      background: light-dark(#f7f8fa, var(--base));
-      color: light-dark(#667085, var(--muted));
-      margin: 0;
-      font: 12px/1.2 var(--font-family-primary);
-    }
-    /* Extend vertical hit areas inside the 44px row; the visible border stays
-       on the 32px control, including on hover and tap. */
-    .snapshot-mobile-mode, #changelist .snapshot-count-toggle { position: relative; }
-    .snapshot-mobile-mode::after, .snapshot-count-toggle::after { content: ''; position: absolute; inset: -6px 0; }
-    .snapshot-mobile-mode svg, .snapshot-count-icon svg {
-      width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round;
-    }
     #changelist #changelist-form > .actions-top .action-summary {
       grid-area: counts !important;
       padding: 6px !important;
@@ -958,8 +967,6 @@ body.model-snapshot.change-list .snapshot-library #changelist #changelist-form>.
     .folder-actions, .folder-actions .snapshot-export-block, .folder-actions .snapshot-export-links { min-height: 33px; }
     .folder-actions :is(.library-import-toggle, .library-export-toggle) { height: 33px; min-height: 33px; padding-block: 3px; }
     #library-mode-menu > [role="menuitem"] { min-height: 40px; }
-    #library-mode-menu .library-mode-folder-default { display: none; }
-    #library-mode-menu .library-mode-folder-mobile { display: block !important; }
     #library-mode-menu { width: 280px; }
     .snapshot-mobile-views {
       display: flex !important;

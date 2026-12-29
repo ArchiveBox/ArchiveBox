@@ -64,8 +64,7 @@ def thread_activity() -> tuple[dict[str, int], dict[str, int]]:
                 elif module == "archivebox.core.admin_snapshots" and name in {"changelist_view", "get_queryset", "get_results"}:
                     family = "admin"
                 elif module == "archivebox.search.views" and name in {
-                    "admin_snapshot_search_stream_view",
-                    "public_snapshot_search_stream_view",
+                    "snapshot_search_stream_view",
                     "run_search",
                     "iter_search_result_ids",
                     "iter_meta_search_ids",

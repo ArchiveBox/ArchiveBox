@@ -66,6 +66,8 @@ window.archiveboxLoadPagination = async () => {
       set('[data-public-total]', ' of ' + total);
       set('[data-public-pages]', ' of ' + pages);
       set('[data-public-snapshots]', ' (' + total + ')');
+      set('.action-match-count-static', footer.querySelector('[data-pagination-count]').textContent);
+      set('[data-mobile-count]', total);
     } else {
       const count = footer?.querySelector('[data-pagination-count]')?.textContent;
       if (!footer?.matches('.snapshot-pagination[data-total]') || !count) return;
@@ -718,7 +720,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const menu = document.getElementById(id);
       // Popovers share one menu style even when their trigger is in Django's
       // action bar, whose form-control styles would otherwise leak into items.
-      if (menu.closest('.actions')) menu.closest('form').after(menu);
+      if (menu.closest('.actions')) menu.closest('#changelist-form').after(menu);
       if (menu.dataset.initialized) return;
       menu.dataset.initialized = 'true';
       const exports = menu.querySelectorAll('[data-export-format]');

@@ -28,7 +28,7 @@ from archivebox.core.views import (
 )
 from archivebox.progressmonitor.views import live_progress_view
 from archivebox.search.fields import field_page, suggestions
-from archivebox.search.views import public_snapshot_search_stream_view
+from archivebox.search.views import snapshot_search_stream_view
 from archivebox.plugins.discovery import plugin_modules
 from archivebox.config.rule_views import persona_exclusions, url_rules_preview
 
@@ -62,7 +62,7 @@ urlpatterns = [
     path("admin/domains/", include("archivebox.domains.urls")),
     path("public/search-field/", field_page, name="search-field"),
     path("public/search-suggestions/", suggestions, name="search-suggestions"),
-    path("public/search-stream/", public_snapshot_search_stream_view, name="public-search-stream"),
+    path("public/search-stream/", snapshot_search_stream_view, name="public-search-stream"),
     path("public/", PublicIndexView.as_view(), name="public-index"),
     path("public.html", RedirectView.as_view(url="/public/"), name="public-index-html"),
     path("archive/", RedirectView.as_view(url="/")),

@@ -397,8 +397,8 @@
     let menuTimer;
     let requestKey = '', controller;
     function abortSuggestions() {
-      if (!controller) return;
-      controller.abort();
+      // A share may be revoked between openings of the same menu.
+      controller?.abort();
       controller = null;
       requestKey = '';
     }
@@ -471,7 +471,8 @@
       // list editors inherit them; the separate Smart Folder builder has its own scope.
       const params = new URLSearchParams(location.search);
       for (const name of ['q','search_mode','p','page','o','sidebar']) params.delete(name);
-      const view = root.closest('.snapshot-library #changelist-search') && params.size ? location.pathname + '?' + params : '';
+      const view = root.closest('.snapshot-library #changelist-search')
+        ? location.pathname + (params.size ? '?' + params : '') : '';
       const key = JSON.stringify([op.key,needle,view]);
       if (key === requestKey) return;
       abortSuggestions();

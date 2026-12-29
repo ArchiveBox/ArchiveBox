@@ -438,19 +438,19 @@
       const tile = document.querySelector(`[data-live-snapshot="${id}"]`);
       if (!tile) continue;
       const row = tile.closest('[data-snapshot-id]');
-      const cell = row.querySelector('.field-status_with_progress, .card-status, .snapshot-status-cell');
+      const cell = row.querySelector('.field-status_with_progress, .card-status');
       // Only these two fragments come from our existing server renderers.
       // A captured title is always text, never HTML.
       if (!['started', 'queued'].includes(status)) delete tile.dataset.liveSnapshot;
       if (status === 'sealed' && cell?.matches('.card-status')) cell.remove();
       else if (cell && cell.innerHTML !== bar) cell.innerHTML = bar;
-      const heading = row.querySelector('.title-text, .snapshot-title, .snapshot-title-fallback b');
+      const heading = row.querySelector('.title-text, .field-title_str > a b');
       if (title && heading && heading.textContent !== title) heading.textContent = title;
-      const icons = row.querySelector('.field-files, .snapshot-files-cell > span');
+      const icons = row.querySelector('.field-files');
       if (icons && files != null) {
         const n = parseInt(count, 10);
         icons.innerHTML = files;
-        const size = row.querySelector('.snapshot-size-cell small');
+        const size = row.querySelector('.field-size_with_stats small');
         if (size) {
           size.title = n + ' successful outputs';
           size.textContent = n + (n === 1 ? ' result' : ' results');
@@ -473,13 +473,22 @@
       }
     }
   }
-  // Public lists have no monitor. Only sample a visible, unfinished page.
-  if (document.querySelector('.public-snapshot-list')) (async function refresh() {
+  // The shared layout script loads in the head, before either table exists.
+  // Public pages have no admin monitor and a search may reveal new live rows.
+  let polling = false;
+  async function refresh() {
     const ids = liveRows();
-    if (!ids.length) return;
+    polling = !!ids.length;
+    if (!polling) return;
     if (!document.hidden) updateRows(await (await fetch('/progress.json?rows=' + ids)).json());
     setTimeout(refresh, performance.now() < 4500 ? 1000 : 5000);
-  })();
+  }
+  document.addEventListener('DOMContentLoaded', () => {
+    const rows = document.querySelector('.public-snapshot-list #result_list tbody');
+    if (!rows) return;
+    new MutationObserver(() => { if (!polling) refresh(); }).observe(rows, {childList: true});
+    refresh();
+  }, {once: true});
   window.archiveboxLibraryLayout = {
     liveRows, updateRows,
     get leaving() { return departure && !departure.aborted; },

@@ -46,7 +46,7 @@ from archivebox.misc.paginators import (
 from archivebox.misc.logging_util import printable_filesize
 from archivebox.misc.serve_static import serve_static_with_byterange_support
 from archivebox.search.admin import SearchResultsAdminMixin, SearchResultsChangeList, cached_search_rank_page
-from archivebox.search.views import admin_snapshot_search_stream_view, search_row_cursor, streamed_page_ids
+from archivebox.search.views import search_row_cursor, snapshot_search_stream_view, streamed_page_ids
 from archivebox.search.query import (
     SNAPSHOT_PROVENANCE_SCOPES,
     IncompleteSearch,
@@ -63,6 +63,7 @@ from archivebox.core.routes_util import (
     get_snapshot_output_anchor,
 )
 from archivebox.core.exports import SIDEBAR_LABEL_PARAMS
+from archivebox.core.tag_colors import tag_color_style
 from archivebox.core.tag_util import get_or_create_tag
 from archivebox.core.templatetags.core_tags import snapshot_thumbnail, snapshot_url_text
 from archivebox.plugins.hooks import discover_hooks
@@ -473,22 +474,10 @@ class SnapshotChangeList(SearchResultsChangeList):
             return
         display_paginator = AcceleratedPaginator(range(self.display_result_count), self.list_per_page)
         self.display_num_pages = display_paginator.num_pages
-        page_links = {}
-        for width, neighbors in (("compact", 1), ("medium", 4), ("wide", 8)):
-            # Merge Django's ranges so each page link is rendered once.
-            # The left and right ellipses occupy separate positions.
-            before_current = True
-            for number in display_paginator.get_elided_page_range(self.page_num, on_each_side=neighbors, on_ends=1):
-                if isinstance(number, int):
-                    position = (number, 0)
-                    before_current = before_current and number != self.page_num
-                else:
-                    position = (1, 1) if before_current else (self.display_num_pages, -1)
-                page_links.setdefault(position, {"number": number, "widths": []})["widths"].append(width)
-        self.display_page_links = [link for _, link in sorted(page_links.items())]
-        for link in self.display_page_links:
-            number = link["number"]
-            link["url"] = self.get_query_string({"p": number}, remove=["all"]) if isinstance(number, int) else None
+        self.display_page_links = display_paginator.page_links(
+            self.page_num,
+            lambda number: self.get_query_string({"p": number}, remove=["all"]),
+        )
 
     def get_results(self, request):
         ignored = {"p", "o", "sidebar", "sidebar_sort", *SIDEBAR_LABEL_PARAMS}
@@ -801,8 +790,10 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
             created_by=request.user if request.user.is_authenticated else None,
         )
 
-    list_display = (
-        "permissions_badge",
+    # Public rows use a request-local instance and an explicit list of fields
+    # so admin actions and permission controls cannot leak onto the public page.
+    public_context: Context | None = None
+    public_list_display = (
         "created_at_display",
         "preview_icon",
         "title_str",
@@ -811,6 +802,7 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
         "files",
         "size_with_stats",
     )
+    list_display = ("permissions_badge", *public_list_display)
     list_display_links = ("created_at_display",)
     sort_fields = ("title_str", "created_at", "status", "crawl")
     readonly_fields = (
@@ -943,16 +935,22 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
         formatted = DateFormat(created_at)
         date = created_at.date().isoformat()
         time = f"{formatted.g()}:{formatted.i()} {formatted.A()}"
-        permissions = normalize_permissions(obj.__dict__.get("snapshot_permissions", obj.permissions))
-        permission_icon, permission_label, _, _ = SNAPSHOT_PERMISSION_META[permissions]
+        permission = ""
+        if self.public_context is None:
+            permissions = normalize_permissions(obj.__dict__.get("snapshot_permissions", obj.permissions))
+            permission_icon, permission_label, _, _ = SNAPSHOT_PERMISSION_META[permissions]
+            permission = format_html(
+                '<span class="snapshot-row-permission" role="button" tabindex="0" aria-haspopup="dialog" title="{}" aria-label="{}">{}</span>',
+                permission_label,
+                permission_label,
+                permission_icon,
+            )
         return format_html(
-            '<span class="snapshot-created-at{}"><span class="snapshot-row-permission" role="button" tabindex="0" aria-haspopup="dialog" title="{}" aria-label="{}">{}</span>'
+            '<span class="snapshot-created-at{}">{}'
             '<span class="snapshot-created-at__date">{}</span><span class="snapshot-created-at__time">{}</span>'
             '<span class="snapshot-created-at__relative" title="{}">{}</span></span>',
             " snapshot-created-at--today" if created_at.date() == timezone.localdate(now) else "",
-            permission_label,
-            permission_label,
-            permission_icon,
+            permission,
             date,
             time,
             f"{date} {time} {formatted.T()}",
@@ -1406,7 +1404,7 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
         return response
 
     def search_stream_view(self, request):
-        return admin_snapshot_search_stream_view(self, request)
+        return snapshot_search_stream_view(request, model_admin=self)
 
     @admin.action(description="Permissions ▾", permissions=["change"])
     def set_snapshot_permissions(self, request, queryset):
@@ -1623,7 +1621,7 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
         title_html = ""
         if show_title:
             title_html = format_html(
-                '<a href="{}" title="{}"><b class="status-{}">{}</b></a>',
+                '<a href="{}" class="snapshot-title" title="{}"><b class="status-{}">{}</b></a>',
                 detail_url,
                 urldecode(htmldecode(title_raw)),
                 css_class,
@@ -1647,30 +1645,57 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
             )
 
         favicon = self._get_favicon_data(obj) or {}
-        favicon_html = (
-            format_html(
-                '<img class="snapshot-url-favicon" src="{}" alt="" loading="lazy" decoding="async" onerror="this.hidden=true">',
-                favicon["url"],
-            )
-            if favicon.get("url")
-            else ""
-        )
+        favicon_html = ""
+        if favicon.get("url"):
+            if self.public_context is None:
+                favicon_html = format_html(
+                    '<img class="snapshot-url-favicon" src="{}" alt="" loading="lazy" decoding="async" onerror="this.hidden=true">',
+                    favicon["url"],
+                )
+            else:
+                # Keep public media inert until the row enters the viewport.
+                # A noscript image in a parsed search fragment loads twice.
+                image = format_html(
+                    '<img src="{}" data-fallbacks="{}" onerror="nextPublicSnapshotPreview(this)" '
+                    'class="link-favicon" alt="" decoding="async" loading="lazy">',
+                    favicon["url"],
+                    favicon["fallbacks"],
+                )
+                fallback = "" if self.public_context.get("search_fragment") else format_html("<noscript>{}</noscript>", image)
+                favicon_html = format_html(
+                    '<span class="snapshot-favicon-slot" aria-hidden="true"><template data-public-snapshot-media>{}</template>{}</span>',
+                    image,
+                    fallback,
+                )
         return format_html(
             '<a class="snapshot-title-detail-hitbox" href="{}" aria-label="Open snapshot details"></a>'
             "{}"
             '<div class="snapshot-title-url">'
-            '<a class="snapshot-original-url" href="{}" data-original-url="{}">{}<code style="user-select: all;">{}</code></a>'
+            '<a class="snapshot-original-url snapshot-url" href="{}" data-original-url="{}"{}>{}<code style="user-select: all;">{}</code></a>'
             "</div>",
             detail_url,
             title_html,
-            (url_raw or obj.url) if show_title else detail_url,
+            (url_raw or obj.url) if show_title or self.public_context is not None else detail_url,
             url_raw or obj.url,
+            mark_safe(' target="_blank" rel="noopener noreferrer"') if self.public_context is not None else "",
             favicon_html,
             snapshot_url_text(url_raw or obj.url),
         )
 
     @admin.display(description="Tags", ordering="tag_count")
     def tags_inline(self, obj):
+        if self.public_context is not None:
+            # The editor links tags to the admin. Public rows only need the
+            # names loaded with the page, including tags containing commas.
+            pills = "".join(
+                f'<span class="tag-pill snapshot-tag" style="{tag_color_style(name)}" title="{escape(name)}">'
+                f'<span class="tag-link">{escape(name)}</span></span>'
+                for name in obj._public_tags
+            )
+            return mark_safe(
+                '<span class="tags-inline-editor tags-inline-editor--compact"><span class="tag-editor-inline readonly">'
+                f'<span class="tag-pills-inline">{pills}</span></span></span>',
+            )
         widget = InlineTagEditorWidget(snapshot_id=str(obj.pk), editable=True)
         tags = self._get_prefetched_tags(obj)
         tags_html = widget.render(
@@ -1738,10 +1763,18 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
 
     @admin.display(description="Preview", empty_value="")
     def preview_icon(self, obj):
+        # Admin images use the authenticated preview endpoint. Public cards
+        # stay sandboxed on their snapshot origin, including in search results.
+        preview = (
+            snapshot_thumbnail(self.public_context, obj, height="38px", defer_preview=True)
+            if self.public_context is not None
+            else self._render_thumbnail(obj, height="38px")
+        )
         return format_html(
-            '<a href="{}" title="Open snapshot details">{}</a>',
+            '<a href="{}" title="Open snapshot details" aria-label="Open archived snapshot: {}">{}</a>',
             self.get_snapshot_view_url(obj),
-            self._render_thumbnail(obj, height="38px"),
+            obj.title or obj.url,
+            preview,
         )
 
     @staticmethod
@@ -1932,7 +1965,7 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
         if obj.status == obj.StatusChoices.STARTED:
             return obj.progress_bar(stats)
 
-        if obj.status == obj.StatusChoices.QUEUED:
+        if obj.status == obj.StatusChoices.QUEUED and self.public_context is None:
             from archivebox.progressmonitor.collection import rate_limit_until
 
             if until := rate_limit_until(self.request, obj.crawl_id, obj.pk, obj.retry_at):
@@ -1980,22 +2013,19 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
         empty_value="",
     )
     def size_with_stats(self, obj):
-        """Show archive size with output size from archive results."""
-        stats = self._get_progress_stats(obj)
-        output_size = stats["output_size"]
-        size_bytes = output_size or 0
-
-        if size_bytes:
-            size_txt = printable_filesize(size_bytes)
-            if size_bytes > 52428800:  # 50MB
-                size_txt = mark_safe(f"<b>{size_txt}</b>")
-        else:
-            return ""
-
+        """Keep the admin size link and its large-file threshold intact."""
+        # One hook can save several results. Match the live file count,
+        # while progress continues to count each completed hook only once.
+        results = self._get_prefetched_results(obj)
+        count = (
+            sum(result.status == "succeeded" for result in results) if results is not None else self._get_progress_stats(obj)["succeeded"]
+        )
         return format_html(
-            '<a href="{}" title="View all files">{}</a>',
-            self.get_snapshot_files_url(obj),
-            size_txt,
+            '{}<small title="{} successful outputs">{} result{}</small>',
+            self.size(obj) or "—",
+            count,
+            count,
+            "" if count == 1 else "s",
         )
 
     def _get_progress_stats(self, obj):

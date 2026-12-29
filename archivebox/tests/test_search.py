@@ -717,8 +717,8 @@ class TestPublicIndexSearch:
 
         assert response.status_code == 200
         assert b"replaceRegionFromDocument(doc, '.public-snapshot-count')" in response.content
-        assert b"syncSearchRows(document.querySelector('#table-bookmarks tbody')" in response.content
-        assert b"replaceRegionFromDocument(doc, '#table-bookmarks tbody')" not in response.content
+        assert b"syncSearchRows(renderedRows, nextMain.querySelector('#result_list tbody')" in response.content
+        assert b"replaceRegionFromDocument(doc, '#result_list tbody')" not in response.content
         assert b"currentList.replaceWith(nextList)" not in response.content
 
     def test_public_search_stream_populates_public_results_cache(self, client, public_snapshot):
@@ -786,7 +786,7 @@ class TestPublicIndexSearch:
         initial_response = client.get("/public/", HTTP_HOST=WEB_HOST)
         assert initial_response.status_code == 200
         assert initial_response.context["public_snapshot_count"] is None
-        assert b"last &raquo;" not in initial_response.content
+        assert b'aria-label="Page 3"' not in initial_response.content
         deadline = time.monotonic() + 5
         while cache.get(key) is None and time.monotonic() < deadline:
             time.sleep(0.01)
@@ -802,7 +802,7 @@ class TestPublicIndexSearch:
         assert "1-50 of 125" in content
         assert "page 1 of 3" in content
         assert "Snapshot (125)" in content
-        assert "last &raquo;" in content
+        assert 'aria-label="Page 3"' in content
         assert "private-page-test" not in content
 
         last_response = client.get("/public/", {"page": 3}, HTTP_HOST=WEB_HOST)
@@ -815,7 +815,7 @@ class TestPublicIndexSearch:
         last_content = last_response.content.decode()
         assert "101-125 of 125" in last_content
         assert "Page 3 of 3" in last_content
-        assert "last &raquo;" not in last_content
+        assert 'aria-label="Page 3"' not in last_content
         assert "private-page-test" not in last_content
 
     def test_public_index_preview_respects_root_relative_screenshot_output(self, client, public_snapshot):

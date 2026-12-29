@@ -64,7 +64,7 @@ def test_public_date_search_paginates_without_stream_cache(client, crawl):
 
     def table_rows(response):
         doc = html.fromstring(response.content.decode(response.charset))
-        rows = doc.xpath('//table[@id="table-bookmarks"]/tbody/tr')
+        rows = doc.xpath('//table[@id="result_list"]/tbody/tr')
         # The full page duplicates the deferred favicon for browsers without
         # JS. Fragments must only have the template or they load images twice.
         for row in rows:
@@ -121,8 +121,8 @@ def test_public_completed_search_pages_expiry_and_scope(client, crawl):
     assert footer.status_code == 200
     assert b'data-total="65" data-pages="2"' in footer.content
     assert not first.context["public_search_stream_pending"]
-    assert b"const initialForm =" not in first.content
-    assert b"document.addEventListener('submit', streamPublicSnapshotSearch)" in first.content
+    assert b"var initialForm =" not in first.content
+    assert b'document.addEventListener("submit", streamSnapshotSearch)' in first.content
     second = client.get("/public/", {**params, "page": "2"}, HTTP_HOST=HOST)
     assert second.status_code == 200
     assert second.context["page_obj"].number == 2
@@ -143,7 +143,7 @@ def test_public_completed_search_pages_expiry_and_scope(client, crawl):
         assert switched.context["sidebar_mode"] == sidebar
         assert not switched.context["public_search_stream_pending"]
         assert [row.pk for row in switched.context["object_list"]] == [row.pk for row in second.context["object_list"]]
-        assert b"const initialForm =" not in switched.content
+        assert b"var initialForm =" not in switched.content
     folder = Folder.objects.create(name="Other public scope")
     Snapshot.objects.create(url="https://archive.org/", crawl=crawl, folder=folder, config={"PERMISSIONS": "public"})
     scoped = client.get("/public/", {**params, "folder": str(folder.pk)}, HTTP_HOST=HOST)
@@ -156,7 +156,7 @@ def test_public_completed_search_pages_expiry_and_scope(client, crawl):
     expired = client.get("/public/", {**params, "page": "2"}, HTTP_HOST=HOST)
     assert expired.status_code == 200
     assert expired.context["public_search_stream_pending"]
-    assert b"const initialForm =" in expired.content
+    assert b"var initialForm =" in expired.content
     complete(client, {**params, "page": "2"})
     resumed = client.get("/public/", {**params, "page": "2"}, HTTP_HOST=HOST)
     assert resumed.status_code == 200
@@ -169,7 +169,7 @@ def test_public_completed_search_pages_expiry_and_scope(client, crawl):
     assert url_page.context["page_obj"].number == 2
     assert len(url_page.context["object_list"]) == 15
     assert not url_page.context["public_search_stream_pending"]
-    assert b"const initialForm =" not in url_page.content
+    assert b"var initialForm =" not in url_page.content
 
     # The browser's stream needs only the first page and one lookahead.
     # A later permission change must be reflected in the independent footer.
@@ -235,13 +235,13 @@ def test_public_search_actual_http_next_and_expired_page(live_server, client, cr
     path = "/public/?" + urlencode(params)
     initial = session.get(live_server.url + path, timeout=20)
     assert initial.status_code == 200
-    assert "const initialForm =" in initial.text
+    assert "var initialForm =" in initial.text
     stream = session.get(live_server.url + "/public/search-stream/", params={**params, "search_url": path}, timeout=20)
     assert stream.status_code == 200
     first = session.get(live_server.url + path, timeout=20)
     assert first.status_code == 200
-    assert "const initialForm =" not in first.text
-    next_href = re.search(r'<a href="([^"]+)">next</a>', first.text)
+    assert "var initialForm =" not in first.text
+    next_href = re.search(r'<a class="snapshot-pagination-control" href="([^"]+)" rel="next">Next</a>', first.text)
     assert next_href is not None
     next_url = urljoin(first.url, html.unescape(next_href[1]))
     second = session.get(next_url, timeout=20)
@@ -252,12 +252,12 @@ def test_public_search_actual_http_next_and_expired_page(live_server, client, cr
     assert len(second_ids) == 15
     assert first_ids.isdisjoint(second_ids)
     assert first_ids | second_ids == {r.pk for r in rows}
-    assert "const initialForm =" not in second.text
+    assert "var initialForm =" not in second.text
     lookup = client.get("/public/", params, HTTP_HOST=HOST)
     expire_results(lookup.wsgi_request, stream.headers["X-ArchiveBox-Search-Generation"])
     expired = session.get(next_url, timeout=20)
     assert expired.status_code == 200
-    assert "const initialForm =" in expired.text
+    assert "var initialForm =" in expired.text
     rebuilt = session.get(
         live_server.url + "/public/search-stream/",
         params={**params, "search_url": urlsplit(next_url).path + "?" + urlsplit(next_url).query},
@@ -270,7 +270,7 @@ def test_public_search_actual_http_next_and_expired_page(live_server, client, cr
     url_page = session.get(live_server.url + "/public/", params={**params, "search_mode": "url", "page": "2"}, timeout=20)
     assert url_page.status_code == 200
     assert len({r.pk for r in rows if r.url in url_page.text}) == 15
-    assert "const initialForm =" not in url_page.text
+    assert "var initialForm =" not in url_page.text
     session.close()
 
 

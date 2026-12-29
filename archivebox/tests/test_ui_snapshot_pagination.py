@@ -604,6 +604,6 @@ def test_live_smart_folder_totals_in_list_grid_and_public(live_server, browser_r
         public.goto(f"http://web.archivebox.localhost:{port}/public/?domain=*.example.com&sidebar=domains")
         expect(public.locator(".public-pagination")).to_contain_text("Page 1 of 3")
         expect(public.locator(".public-snapshot-count")).to_contain_text("1-50 of 123 (page 1 of 3)")
-        public.get_by_role("link", name="last »").click()
+        public.get_by_role("link", name="Page 3", exact=True).click()
         expect(public.locator("tr.snapshot-row")).to_have_count(23)
         browser.close()

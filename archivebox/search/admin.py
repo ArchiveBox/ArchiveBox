@@ -14,7 +14,7 @@ from archivebox.search.config import (
     get_search_mode_options,
 )
 from archivebox.search.query import MAX_SEARCH_RANK_IDS, IncompleteSearch, filter_search_ids, query_search_index, url_search_q
-from archivebox.search.views import get_cached_admin_search_state, metadata_queryset, ranked_page_ids
+from archivebox.search.views import get_cached_admin_search_state, ranked_page_ids, snapshot_search_queryset
 
 
 class CachedSearchRank(Expression):
@@ -123,14 +123,14 @@ class SearchResultsAdminMixin(admin.ModelAdmin):
             # SQL streams cache only a preview. An action can evaluate the full
             # predicate immediately, including when another node served the GET.
             settled = action or bool(state and state.get("done"))
-            ranked = "o" not in request.GET
-            filtered = None
-            if search_mode == "query":
-                from archivebox.search.interpreter import sql_snapshot_search
-
-                filtered = sql_snapshot_search(queryset, search_term, ranked=ranked, settled=settled)
-            elif search_mode == "meta" and settled:
-                filtered = metadata_queryset(queryset, search_term, ranked=ranked)
+            filtered = snapshot_search_queryset(
+                queryset,
+                search_term,
+                search_mode=search_mode,
+                ranked="o" not in request.GET,
+                settled=settled,
+                public=False,
+            )
             if filtered is not None:
                 setattr(request, "_archivebox_search_complete", True)
                 if settled:

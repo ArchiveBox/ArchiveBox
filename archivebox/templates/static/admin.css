@@ -1020,6 +1020,14 @@ body.change-list:not(.model-snapshot) #changelist #changelist-form > .results {
     opacity: 0.75;
 }
 
+#result_list tbody .field-size_with_stats small {
+    display: block;
+    color: light-dark(#94a3b8, var(--muted));
+    font-size: 10px;
+    font-weight: 400;
+    line-height: 1.2;
+}
+
 #result_list tbody td.field-preview_icon {
     position: relative;
 }
@@ -2276,6 +2284,14 @@ tbody .output-link:hover {opacity: 1;}
             "check url preview preview"
             ". tags date date";
     }
+    /* Read-only rows have no checkbox. Reclaim its track and the adjoining gap. */
+    .model-snapshot.change-list #result_list tbody tr:not(:has(td.action-checkbox)) {
+        grid-template-columns: minmax(0, 1fr) max-content max-content;
+        grid-template-areas: "title preview preview" "url preview preview" "tags date status";
+    }
+    .model-snapshot.change-list #result_list tbody tr:not(:has(td.action-checkbox)):has(.snapshot-status-sealed:not(.snapshot-status-no-outputs)) {
+        grid-template-areas: "title preview preview" "url preview preview" "tags date date";
+    }
     .model-snapshot.change-list #result_list tbody tr:has(.tag-inline-input-sm:focus) {
         grid-template-areas:
             ". title preview preview"
@@ -2407,6 +2423,11 @@ tbody .output-link:hover {opacity: 1;}
     .model-snapshot.change-list #result_list tbody td.field-status_with_progress {
         align-self: center;
         justify-self: end;
+    }
+    /* A percentage-width progress element contributes zero to the grid's
+       intrinsic track. Keep its track as wide as the preview above it. */
+    .model-snapshot.change-list #result_list tbody td.field-status_with_progress:has(progress) {
+        width: 68px !important;
     }
     .model-snapshot.change-list #result_list tbody td.field-status_with_progress > span {
         padding: 0 !important;

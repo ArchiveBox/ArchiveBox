@@ -65,7 +65,7 @@ def test_public_index_loads_media_on_scroll_and_streamed_search(crawl, live_serv
         page.goto(f"{origin}/public/", wait_until="load")
         rows = page.locator("tr.snapshot-row")
         expect(rows).to_have_count(50)
-        next_page = page.get_by_role("navigation", name="Snapshot pages").get_by_role("link", name="next", exact=True).get_attribute("href")
+        next_page = page.get_by_role("navigation", name="Snapshot pages").get_by_role("link", name="Next", exact=True).get_attribute("href")
         below_fold = rows.last
         assert below_fold.evaluate("row => row.getBoundingClientRect().top > innerHeight")
         expect(below_fold.locator("iframe, img.link-favicon")).to_have_count(0)

@@ -4,11 +4,14 @@
 {% for item in result_hidden_fields %}{{ item }}{% endfor %}
 </div>
 {% endif %}
-{% if results %}
+{% if results or cl.retained_rows %}
 <div class="results">
-<table id="result_list">
+<table id="result_list"{% if public %} aria-label="Archived snapshots"{% endif %}>
+{% if public %}
+<caption class="visually-hidden">Snapshot{% if public_snapshot_count != None %} ({{ public_snapshot_count }}){% else %}<span data-public-snapshots></span>{% endif %}</caption>
+{% endif %}
 {% if not cl.retained_rows %}
-{% if cl.opts.model_name == "snapshot" %}
+{% if not public and cl.opts.model_name == "snapshot" %}
 <colgroup>
   <col class="snapshot-selection-col">
   <col class="snapshot-permissions-col">
@@ -48,11 +51,13 @@
     <tr><td colspan="{{ result|length }}">{{ result.form.non_field_errors }}</td></tr>
 {% endif %}
 {% with row_obj=cl.result_list|index:forloop.counter0 %}
-<tr{% if cl.opts.model_name == "snapshot" %} data-snapshot-id="{{ row_obj.pk }}"{% endif %}{% if row_obj and row_obj.search_rank is not None %} class="search-rank-{{ row_obj.search_rank }}"{% endif %}>{% for item in result %}{{ item }}{% endfor %}</tr>
+<tr{% if cl.opts.model_name == "snapshot" %} data-snapshot-id="{{ row_obj.pk }}"{% endif %}{% if public %} class="snapshot-row"{% elif row_obj and row_obj.search_rank is not None %} class="search-rank-{{ row_obj.search_rank }}"{% endif %}>{% for item in result %}{{ item }}{% endfor %}</tr>
 {% endwith %}
 {% endfor %}
 {% endpartialdef %}
-{% if snapshot_row_boundary %}
+{% if public %}
+{% if snapshot_row_boundary %}{{ snapshot_row_boundary }}{% endif %}
+{% elif snapshot_row_boundary %}
 <template>{% for widget in snapshot_tag_probes %}<tr inert aria-hidden="true" style="visibility:collapse"><td colspan="{{ snapshot_tag_column }}"></td><td class="field-tags_inline">{{ widget }}</td></tr>{% endfor %}</template>
 <script>window.archiveboxLibraryLayout?.startSnapshotRows(document.currentScript.previousElementSibling);</script>
 {{ snapshot_row_boundary }}

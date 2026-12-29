@@ -13,8 +13,10 @@
         <link rel="preload" as="style" href="{% static 'fonts/open-sans/font.css' %}">
 
         <link rel="stylesheet" href="{% static 'admin/css/base.css' %}">
+        {% block stylesheet %}
         <link rel="stylesheet" href="{% static 'admin/css/responsive.css' %}">
         <link rel="stylesheet" href="{% static 'bootstrap.min.css' %}">
+        {% endblock %}
         <link rel="stylesheet" href="{% static 'admin.css' %}">
         {% plugin_page_head %}
         {% api_token as api_token %}

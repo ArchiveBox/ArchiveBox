@@ -33,8 +33,8 @@ def regex_fields():
     return {name: multi for name, (field, multi) in fields.items() if isinstance(field, (models.CharField, models.TextField))}
 
 
-@lru_cache(maxsize=2)
-def search_lookups(admin):
+@lru_cache(maxsize=3)
+def search_lookups(admin, *, catalog):
     """Share lookup sets and expand plugin paths only as the user types."""
     fields = {}
     for spec in RuleQuery.schema():
@@ -45,11 +45,12 @@ def search_lookups(admin):
     if admin:
         for name in regex_fields():
             fields[name] = (*fields.get(name, ()), *REGEX_LOOKUPS)
-        choices["plugins"] = {
-            name: [hook.path.stem.lower() for hook in hooks]
-            for name, plugin in sorted(get_plugin_catalog().items())
-            if (hooks := plugin.filter_hooks("Snapshot"))
-        }
+        if catalog:
+            choices["plugins"] = {
+                name: [hook.path.stem.lower() for hook in hooks]
+                for name, plugin in sorted(get_plugin_catalog().items())
+                if (hooks := plugin.filter_hooks("Snapshot"))
+            }
         choices["statuses"] = ArchiveResult.StatusChoices.values
         choices["json"] = [name for name, (field, _) in model_fields().items() if isinstance(field, models.JSONField)]
         choices["regex"] = REGEX_LOOKUPS

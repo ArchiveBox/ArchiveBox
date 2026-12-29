@@ -87,7 +87,7 @@ function finishSearch(controller, failed) {
     if (!failed) clearSearchLoading(controller);
     if (controller.timedOut) {
         interrupted = true;
-        const status = document.querySelector('.search-empty-state p, .public-search-empty')
+        const status = document.querySelector('.search-empty-state p')
             || document.querySelector('.archivebox-search-stream-status');
         if (status) {
             status.textContent = 'Search timed out. Press Enter to retry.';

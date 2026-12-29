@@ -1,13 +1,15 @@
 {% load i18n static search_field core_tags %}
 {% if cl.search_fields %}
-<div id="toolbar">
+<div id="toolbar"{% if public %} class="public-snapshot-toolbar"{% endif %}>
 <h2 id="changelist-search-form" class="visually-hidden">{% blocktranslate with name=cl.opts.verbose_name_plural %}Search {{ name }}{% endblocktranslate %}</h2>
 <div class="changelist-toolbar-row">
 {% if cl.opts.model_name == 'snapshot' and not cl.embedded_changelist %}
+    {% if not public %}
     <span class="button snapshot-view-icon-toggle">
       {{ cl.snapshot_view_icon }}
       {% include "admin/core/snapshot/view_select.html" with select_id="snapshot-view-toggle" %}
     </span>
+    {% endif %}
     {% include "core/folder_context.html" with admin_sidebar=True %}
 {% endif %}
 {% if cl.inline_tag_create %}<div class="tag-list-create">{{ cl.inline_tag_create }}</div>{% endif %}
@@ -18,7 +20,7 @@
 {% endif %}
 <div><!-- DIV needed for valid HTML -->
 {% if cl.opts.model_name == 'snapshot' and not cl.embedded_changelist %}
-{% with search_field_assets_in_head=True %}{% search_field cl.query placeholder=cl.search_placeholder plugin_search=True %}{% endwith %}
+{% with search_field_assets_in_head=True %}{% search_field cl.query placeholder=cl.search_placeholder plugin_search=cl.model_admin %}{% endwith %}
 {% if cl.params.search_mode %}<input type="hidden" name="search_mode" value="{{ cl.search_mode }}">{% endif %}
 {% else %}
 <span class="search-input-wrap">
@@ -33,7 +35,7 @@
     <span class="small quiet">{% blocktranslate count counter=cl.result_count %}{{ counter }} result{% plural %}{{ counter }} results{% endblocktranslate %} (<a href="?{% if cl.is_popup %}{{ is_popup_var }}=1{% if cl.add_facets %}&{% endif %}{% endif %}{% if cl.add_facets %}{{ is_facets_var }}{% endif %}">{% if cl.show_full_result_count %}{% blocktranslate with full_result_count=cl.full_result_count %}{{ full_result_count }} total{% endblocktranslate %}{% else %}{% translate "Show all" %}{% endif %}</a>)</span>
 {% endif %}
 {% for key, values in cl.filter_params.items %}
-    {% if key != search_var and key != "search_mode" and key != "p" %}{% for value in values %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}{% endif %}
+    {% if key != search_var and key != "search_mode" and key != "p" and key != "page" %}{% for value in values %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}{% endif %}
 {% endfor %}
 </div>
 {% if cl.search_help_text %}

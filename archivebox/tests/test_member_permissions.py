@@ -137,6 +137,37 @@ def test_member_autocomplete_uses_visible_snapshots(member, admin_user, library)
     assert library.get(url + "&public_only=1", HTTP_HOST=API_TEST_HOST).json()["tags"] == []
 
 
+def test_search_suggestions_follow_snapshot_grants_and_transfers(member, admin_user, library, client):
+    from archivebox.tests.conftest import WEB_TEST_HOST
+
+    set_machine_config(PUBLIC_INDEX=True)
+    shared = capture(admin_user, "https://www.djangoproject.com/start/")
+    hidden = capture(admin_user, "https://docs.python.org/3/", "unlisted")
+    shared.save_tags(["Django"])
+    hidden.save_tags(["Python"])
+    shared.shared_with.add(member)
+    endpoint = "/public/search-suggestions/"
+    for key, expected in (("url", shared.url), ("tags", "Django"), ("domain", "www.djangoproject.com"), ("owner", admin_user.username)):
+        params = {"operator": key, "search_url": "/public/"}
+        assert client.get(endpoint, params, HTTP_HOST=WEB_TEST_HOST).json()["values"] == []
+        response = library.get(endpoint, params)
+        assert response.json()["values"] == [expected]
+        assert "no-store" in response["Cache-Control"]
+        shared.shared_with.remove(member)
+        assert library.get(endpoint, params).json()["values"] == []
+        shared.shared_with.add(member)
+    params = {"operator": "tags", "search_url": "/admin/core/snapshot/"}
+    assert library.get(endpoint, params).status_code == 403
+    member.is_staff = True
+    member.save(update_fields=["is_staff"])
+    assert library.get(endpoint, params).status_code == 403
+    grant(member, "core.view_snapshot")
+    assert library.get(endpoint, params).json()["values"] == ["Django"]
+    Snapshot.objects.filter(pk=shared.pk).update(owner=member)
+    assert library.get(endpoint, {**params, "operator": "owner"}).json()["values"] == [member.username]
+    assert library.get(endpoint, {"operator": "plugins"}).json()["values"] == []
+
+
 def test_member_add_uses_only_public_personas(member, library):
     from archivebox.personas.models import Persona
     from archivebox.tests.test_ui_add_view import ADD_FORM_DEFAULTS
