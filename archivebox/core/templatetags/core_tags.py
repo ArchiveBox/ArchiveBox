@@ -362,6 +362,7 @@ def local_previewers():
 @register.simple_tag(takes_context=True)
 def plugin_ui(context, plugin: str, slot: str | None = None):
     """Render a named plugin fragment, or discover all fragments for a UI slot."""
+    from django.conf import settings
     from archivebox.plugins.discovery import plugin_module
 
     plugins = [plugin] if slot is not None else sorted(get_plugin_catalog())
@@ -375,6 +376,9 @@ def plugin_ui(context, plugin: str, slot: str | None = None):
             if getattr(context.get("request"), "archivebox_viewer_nonce", None):
                 source = _viewer_template(source, context)
             values = context.flatten()
+            # A remote collection may have no files on this web node.
+            # Expose only the storage capability, never the backend config.
+            values["archive_remote"] = "archive_remote" in settings.STORAGES
             module = plugin_module(name, "cards")
             # OUTER SNAPSHOT PAGE — snapshot_head and snapshot_header block every
             # card. Use only the supplied context. Never inspect archived files,

@@ -4134,9 +4134,12 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
                     # recent window. Cache paths only nominate IDs. Regenerate
                     # every path after a fresh DB check of the live access scope.
                     from abx_plugins.plugins.base.download_cache import cached_snapshot_dirs
+                    from archivebox.plugins.discovery import plugin_modules
 
+                    # Only the downloader knows which URL and options identify
+                    # its output. Host policy here is limited to access checks.
                     ids = set()
-                    for name in cached_snapshot_dirs(config, self.url):
+                    for name in cached_snapshot_dirs(config, self.url, plugin_modules("download_cache")):
                         if isinstance(name, str) and re.fullmatch(r"[0-9a-f]{32}", Path(name).name):
                             ids.add(uuid.UUID(hex=Path(name).name))
                     if ids:
