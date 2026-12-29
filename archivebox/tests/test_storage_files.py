@@ -1093,7 +1093,7 @@ def test_reconcile_heals_previous_upload_after_target_eviction(snapshot, setting
     reconcile(storage, {}, max_bytes=1, min_age=0)
     assert not body.exists()
     # Reproduce the old worker's exact failure state. The index is already
-    # published and the only remaining local reference is a dangling link.
+    # published and the only remaining local reference is a dangling symlink.
     alias = root / "readability/images/archivebox.io/notebook"
     alias.parent.mkdir(parents=True)
     alias.symlink_to(os.path.relpath(body, alias.parent))
@@ -1167,7 +1167,7 @@ def test_uploaded_relative_links_replay_after_local_eviction(snapshot, settings,
     reconcile(storage, {})
     remote = bucket / root.relative_to(CONSTANTS.ARCHIVE_DIR)
     for name in ("private", "outside", "loop", "missing"):
-        # Mirror even broken links as link text. Never dereference them
+        # Mirror even broken symlinks as symlink text. Never dereference them
         # into readable copies of unrelated files or private browser state.
         marker = remote / image.parent.relative_to(root) / (name + ".rclonelink")
         assert marker.read_text() == os.readlink(image.parent / name)
@@ -1180,7 +1180,7 @@ def test_uploaded_relative_links_replay_after_local_eviction(snapshot, settings,
     assert not body.exists()
     assert not direct.is_symlink()
     assert not image.is_symlink()
-    # A peer reindexing a bucket without local receipts must reconstruct
+    # Rescanning the bucket after losing storage_file rows must restore
     # both aliases and their MIME type, never expose a marker as content.
     from archivebox.storage.maintenance import rescan_snapshot
 

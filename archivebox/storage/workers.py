@@ -129,7 +129,7 @@ def local_outputs(root, base, *, since=0, previews=False, known=None, directorie
                 dirs.append((entry.path, prefix + entry.name + "/"))
             elif aliases is not None and entry.is_symlink():
                 # lstat/readlink also work after cache eviction. Following the
-                # link would silently lose exactly the paths a peer needs most
+                # symlink would lose paths whose targets exist only remotely
                 # and could walk outside this snapshot or into a directory loop.
                 relative = entry.path[len(os.fspath(root)) + 1 :]
                 aliases[relative] = (os.readlink(entry.path), fingerprint(os.lstat(entry.path)))
@@ -302,7 +302,7 @@ def upload_file(storage, name, expected, existing, replacement=None, source_name
 
 
 def upload_link(storage, name, target, existing, source_name):
-    """Preserve link text independently of whether the target is cached here."""
+    """Preserve symlink text independently of whether the target is cached here."""
     from django.core.files.base import ContentFile
     from django.core.files.storage import FileSystemStorage
     from archivebox.storage.s3 import ArchiveS3Storage
@@ -311,8 +311,8 @@ def upload_link(storage, name, target, existing, source_name):
     data = os.fsencode(target)
     digest = hashlib.sha256(data).hexdigest()
     if isinstance(remote, FileSystemStorage) and source_name:
-        # Only verified in-snapshot relative links can be native on another
-        # filesystem. A copied absolute link could read that host's own files.
+        # Only verified in-snapshot relative symlinks can be native on another
+        # filesystem. A copied absolute symlink could read that host's own files.
         path = Path(remote.path(name))
         path.parent.mkdir(parents=True, exist_ok=True)
         if path.parent.resolve() != path.parent:
@@ -326,12 +326,12 @@ def upload_link(storage, name, target, existing, source_name):
 
     # The existing rclone representation stores a symlink as one small
     # object. Keep the exact target, even for a chain, directory, cycle or
-    # broken link. Only readers resolve it, checking containment at each hop.
+    # broken symlink. Only readers resolve it, checking containment at each hop.
     link = name + ArchiveS3Storage.link_suffix
     if link in existing if existing is not None else remote.exists(link):
         compare_remote(remote, link, digest)
     elif name in existing if existing is not None else remote.exists(name):
-        # A materialized object at this name would mask the link forever.
+        # A materialized object at this name would mask the symlink forever.
         raise FileExistsError(name)
     elif remote.save(link, ContentFile(data)) != link:
         raise OSError(f"Storage changed the archive key: {link}")
@@ -615,7 +615,7 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
                 failure = failure or exc
             else:
                 # A symlink's lstat size is the length of its target string.
-                # HTTP ranges need the body size. Dangling links still belong
+                # HTTP ranges need the body size. Dangling symlinks still belong
                 # in the mirror, but there are no bytes to serve under them.
                 size = link_sizes.get(relative, signature[2])
                 if size is not None and known is not None and name not in known:
@@ -633,9 +633,9 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
                             fields["archiveresult_id"] = replacement[0]
                             fields["process_id"] = file_process_id(processes, relative, replacement[0])
                         catalog.filter(snapshot=capture, path=name).update(**fields)
-                # A missing body can arrive after its link. Keep the upload
-                # receipt, but reconsider its catalog entry when the target
-                # first appears even though the link's lstat never changed.
+                # The target may upload after its symlink. Save the checkpoint
+                # but create the storage_file row when the target appears,
+                # even though lstat on the symlink has not changed.
                 completed[relative] = [*signature, digest if size is not None else ""]
                 checkpoint_changed = True
             if len(jobs) <= keep:
@@ -909,14 +909,14 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
     if aliases:
         from .backends import valid_name
 
-        # Reconcile links on the ordinary background pass, even if every
+        # Reconcile symlinks on the ordinary background pass, even if every
         # regular file was checkpointed by a previous version. No new seal,
         # recapture, page visit or operator action should be required.
         finish_uploads()
         for alias, (target, signature) in aliases.items():
             missing.discard(alias)
             # Work on names only. A body can already be remote-only. Following
-            # a dangling link locally cannot distinguish eviction from loss.
+            # a dangling symlink locally cannot distinguish eviction from loss.
             key = alias
             seen = set()
             while key in aliases and key not in seen:
@@ -926,9 +926,17 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
                     key = ""
                     break
             previous = completed.get(alias, [])
+            # If the target belongs to an older snapshot, a previous upload
+            # may have saved the symlink without creating a storage_file row.
+            # Check again even if the symlink itself has not changed.
+            shared = ""
+            if not key and isinstance(capture, Snapshot) and not os.path.isabs(target):
+                destination = os.path.normpath(os.path.join(os.path.dirname(prefix + alias), target))
+                if valid_name(destination) and not destination.startswith(prefix):
+                    shared = destination
             if key in completed and key not in seen and "/" in key and "/" in alias:
                 links.setdefault(key, []).append((root / alias, root / alias.split("/", 1)[0], target))
-            if (previous[:5] == signature and (previous[5] or key not in completed)) or failure or permitted is not None:
+            if (previous[:5] == signature and (previous[5] or (not shared and key not in completed))) or failure or permitted is not None:
                 continue
             if claim is None:
                 claim = stack.enter_context(upload_claim(capture))
@@ -941,8 +949,8 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
                     return False
             if claim.is_set():
                 raise UploadBusy(str(capture.pk))
-            # A claim can be needed solely for repairing old links. Load
-            # the existing catalog once, including evicted targets, and reuse
+            # A scan may only need to upload missing symlinks. Load
+            # storage_file rows once, including evicted targets, and reuse
             # the same publication/checkpoint machinery as regular files.
             if isinstance(capture, Snapshot) and (known is None or partial_catalog):
                 known = {}
@@ -961,6 +969,12 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
                 if size is not None:
                     mime = output_mimetype(key, owners.get(key, (None, {}))[1])
                     owners[alias] = (owners.get(alias, (None,))[0], {"mimetype": mime})
+            elif shared:
+                from .inventory import shared_file_size
+
+                # Keep the portable marker even on filesystem stores. A
+                # native symlink here could bypass the other snapshot's policy.
+                size = shared_file_size(prefix, name, shared, {name: target})
             link_sizes[alias] = size
             job = _small_s3_uploads.submit(upload_link, storage, name, target, existing, source_name if size is not None else None)
             jobs[job] = (name, signature, None, alias)
@@ -1214,7 +1228,7 @@ def trim_snapshot(storage, pk, checkpoint, excess, cutoff, *, native_paths=None,
         return 0
     completed = read_checkpoint(checkpoint)
     # The upload walk already validated the target and recorded the original
-    # link text. Recheck that text before unlinking, even for multi-hop aliases.
+    # symlink text. Recheck that text before unlinking, even for multi-hop aliases.
     links = aliases or {}
     # Walk trusted catalog rows, never paths supplied by a cache file. Keep
     # manifests, crawl metadata, hardlinks and uncatalogued outputs local.

@@ -200,7 +200,7 @@ def test_shared_download_replays_and_exports_without_original(admin_user, client
 
     # An older download can be on a different host. Use the same two
     # completed captures for each placement so the real inventories and
-    # current access scope, rather than a synthetic link, decide access.
+    # current permissions decide access.
     from django.core.files.storage import storages
     from archivebox.storage.workers import reconcile
 
@@ -220,6 +220,29 @@ def test_shared_download_replays_and_exports_without_original(admin_user, client
     body = bucket / source.relative_to(CONSTANTS.ARCHIVE_DIR)
     assert os.fsdecode(marker.read_bytes()) == target
     assert body.read_bytes() == image
+    # The downloader may run on a node where neither file exists. An
+    # explicit GET can discover an unlisted key, but directory listings,
+    # HEAD and a subsequent re-run all need the symlink path in storage_file.
+    from archivebox.storage.backends import restore_snapshot
+
+    link.unlink()
+    source.unlink()
+    assert storage.exists(key)
+    assert storage.size(key) == len(image)
+    with closing(client.head(replay.path, {"raw": "1"}, HTTP_HOST=replay.netloc)) as response:
+        assert response.status_code == 200
+        assert int(response["Content-Length"]) == len(image)
+    from archivebox.storage.maintenance import rescan_snapshot
+    from archivebox.storage.models import File
+
+    File.objects.filter(snapshot=later, path=key).delete()
+    later.refresh_from_db()
+    rescan_snapshot(later, storage)
+    assert storage.size(key) == len(image)
+    assert not source.exists() and not link.is_symlink()
+    restore_snapshot(later, "gallerydl")
+    assert link.is_symlink() and os.readlink(link) == target
+    assert link.samefile(source) and link.read_bytes() == image
     for local_link, local_body in ((False, False), (True, False), (False, True), (True, True)):
         if not local_link:
             link.unlink(missing_ok=True)

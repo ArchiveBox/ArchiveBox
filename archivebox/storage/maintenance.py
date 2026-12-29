@@ -101,7 +101,7 @@ def rescan_snapshot(snapshot, storage, *, migrate=False, restore=False):
         sizes = dict(remote_files(remote, prefix, links=links, listed=listed))
         from .s3 import ArchiveS3Storage
 
-        # Non-S3 stores also use rclone markers for links without a
+        # Non-S3 stores also use rclone markers for symlinks without a
         # native representation. Never index their text as a document.
         if not isinstance(remote, ArchiveS3Storage):
             for name in list(sizes):
@@ -195,13 +195,14 @@ def register_inventory(snapshot, prefix, sizes, links, claim, live, remote):
                 changes.append((pk, name, *metadata))
         elif name in links:
             recorded_links.add(name)
-    # A fresh catalog has no receipt for aliases omitted by capture
-    # manifests. Resolve only missing links against the same listing. Never
+    # A symlink can lack a storage_file row if omitted from the
+    # output manifest. Check the same remote listing for its target. Never
     # expose the marker length as a media size or fetch the body to index it.
-    # Broken links remain mirrored without inventing a readable output.
+    # Broken symlinks remain mirrored without inventing a readable output.
     from .s3 import ArchiveS3Storage
 
     destinations = {}
+    link_text = {}
     for name in links - recorded_links - sizes.keys():
         target = name
         for _ in range(16):
@@ -217,7 +218,7 @@ def register_inventory(snapshot, prefix, sizes, links, claim, live, remote):
             if target not in destinations:
                 try:
                     if isinstance(remote, ArchiveS3Storage):
-                        destinations[target] = remote.linked_output(target)
+                        destinations[target] = remote.linked_output(target, links=link_text)
                     else:
                         path = Path(remote.path(target)) if isinstance(remote, FileSystemStorage) else None
                         if path is not None and path.is_symlink():
@@ -225,10 +226,20 @@ def register_inventory(snapshot, prefix, sizes, links, claim, live, remote):
                         else:
                             with remote.open(target + ArchiveS3Storage.link_suffix, "rb") as marker:
                                 text = marker.read(4096).decode()
-                        destinations[target] = link_destination(target, text)
+                        link_text[target] = text
+                        destinations[target] = link_destination(target, text, restoring=True)
                 except (SuspiciousFileOperation, UnicodeError):
                     break
             target = destinations[target]
+            if not target.startswith(prefix):
+                from .inventory import shared_file_size
+
+                # Use the same checks during upload and rescan.
+                # The S3 path alone cannot authorize access to another snapshot.
+                size = shared_file_size(prefix, name, target, link_text)
+                if size is not None:
+                    sizes[name] = size
+                break
     for name, size in sizes.items():
         if name not in seen:
             changes.append((None, name, size, ""))

@@ -21,6 +21,27 @@ from archivebox.uuid_compat import uuid7
 from .backends import valid_name
 
 
+def shared_file_size(prefix, name, target, links):
+    """Check both snapshots before using the size of a shared file."""
+    from archivebox.core.collection_dedupe import permitted_shared_file
+    from .backends import archive_storage
+
+    # The target belongs to another snapshot, outside this S3 prefix.
+    # The length of the symlink text and the size of a sibling file
+    # cannot tell us the size of the saved file. Never follow a symlink
+    # here, including on a filesystem backend shared by different owners.
+    root = CONSTANTS.ARCHIVE_DIR
+    entry = permitted_shared_file(
+        root / prefix,
+        root / name,
+        root / target,
+        storage=archive_storage(),
+        links=links,
+        metadata_only=True,
+    )
+    return entry["size"] if entry else None
+
+
 def output_mimetype(name, info, *, fallback=""):
     # .ots is also an OpenDocument spreadsheet template. Only the proof
     # produced by OpenTimestamps has a known type independent of the host.

@@ -158,7 +158,7 @@ class RemoteFileReader(RangedFileReader):
             raise FileNotFoundError(self.name)
         name = self.name
         if isinstance(remote, FileSystemStorage):
-            # FileSystemStorage.open follows arbitrary native links. Apply
+            # FileSystemStorage.open follows arbitrary native symlinks. Apply
             # the same per-hop boundary as S3 before opening the final body.
             for _ in range(16):
                 path = Path(remote.path(name))

@@ -463,7 +463,7 @@ class ArchiveS3Storage(S3Storage):
         from .backends import link_destination
 
         # B2 encodes long keys after the suffix is added. Appending the
-        # suffix to an already encoded key can silently lose a valid link.
+        # suffix to an already encoded key can silently lose a valid symlink.
         target = self.read_link(self._normalize_name(name + self.link_suffix), suffix=False)
         if not target:
             raise FileNotFoundError(name)
@@ -499,7 +499,7 @@ class ArchiveS3Storage(S3Storage):
                 if old != root and self.snapshot_root(root, refresh=True) != old:
                     continue
             # Streaming can follow the body directly. A restore must see
-            # each original link so it can reuse a local target and recreate
+            # each original symlink so it can reuse a local target and recreate
             # the same relative names on a different machine.
             if not follow_links:
                 raise FileNotFoundError(name)

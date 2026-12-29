@@ -263,8 +263,8 @@ def _open_archive_path(
         # A cold miss can use recorded metadata for HEAD, listings and ranges.
         # Local hits continue through the pinned inode path below.
         if not fullpath.exists() and fullpath.is_symlink():
-            # A local link can outlive its cached target. A remote range
-            # request for the link name would miss a local-only entry.
+            # A local symlink can outlive its cached target. A remote range
+            # request for the symlink name would miss a local-only entry.
             from archivebox.storage.backends import archive_storage
 
             storage = archive_storage()

@@ -242,7 +242,7 @@ def deduplicate_sealed(pk):
         close_old_connections()
 
 
-def permitted_shared_file(root, path, target, *, authorize=None, storage=None, links=None):
+def permitted_shared_file(root, path, target, *, authorize=None, storage=None, links=None, metadata_only=False):
     """Allow retained files between sealed snapshots in the same live access scope."""
     try:
         if not same_archive_owner(CONSTANTS.USERS_DIR, root, target):
@@ -271,7 +271,7 @@ def permitted_shared_file(root, path, target, *, authorize=None, storage=None, l
             if not eligible(name) or path.parent.resolve(strict=storage is None) != path.parent:
                 return False
             # Restoration checks the exact same chain before creating any
-            # links. A path in object storage is never an access grant.
+            # symlinks. A path in object storage is never an access grant.
             link = path.readlink() if links is None else Path(links[path.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()])
             if link.is_absolute():
                 return False
@@ -289,7 +289,7 @@ def permitted_shared_file(root, path, target, *, authorize=None, storage=None, l
 
             storage = archive_storage()
         if storage is not None:
-            # Both manifests may be cold on a web-only peer. Fetch them
+            # Both hashes.json files may be remote. Fetch them
             # only after checking the current scope on both sealed rows.
             # Neither an inventory nor its checksum may itself be an alias.
             for directory_path in (dst, src):
@@ -319,9 +319,14 @@ def permitted_shared_file(root, path, target, *, authorize=None, storage=None, l
             icon = output_inventory.get(str(requested.relative_to(dst)), {})
             if icon.get("hash") != other_entry["hash"]:
                 return False
+        if metadata_only:
+            # File.size must describe the target even before this server
+            # downloads it. Read its size from the two hashes.json files.
+            # Opening the file still checks permissions and verifies its bytes.
+            return entry
         if storage is not None and links is not None:
             # Download only the exact inventoried file. Recursing through
-            # another shared link here would skip a snapshot's scope check.
+            # another shared symlink here would skip a snapshot's scope check.
             storage.restore(target.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix(), regular_only=True)
             verified(src, other, bytes.fromhex(digest), entry["size"])
         return True

@@ -29,7 +29,7 @@ def valid_name(name):
 
 
 def link_destination(name, target, *, restoring=False):
-    """Validate each hop, even when a later link would return to this capture."""
+    """Validate each hop, even when a later symlink would return to this capture."""
     from archivebox.misc.archive_ownership import snapshot_location
 
     root, _ = snapshot_location(CONSTANTS.ARCHIVE_DIR / name)
@@ -237,9 +237,9 @@ class ArchiveStorage(FileSystemStorage):
         # django-storages issues two HEADs and spools the GET. A sequential
         # reader can stream a single GET unless it needs decoding or options.
         if isinstance(backend, ArchiveS3Storage) and not backend.gzip and not backend.get_object_parameters(name):
-            # During restore a missing key can be a stored link. Check that
+            # During restore a missing key can be a stored symlink. Check that
             # representation before waiting on an upload, otherwise rescan
-            # waits on its own claim for every successfully uploaded link.
+            # waits on its own claim for every successfully uploaded symlink.
             stream = read_remote(name, lambda: backend.open_body(name)) if follow_links else backend.open_body(name, follow_links=False)
             with stream as body:
                 yield body.iter_chunks(chunk_size=1024 * 1024)
@@ -248,7 +248,7 @@ class ArchiveStorage(FileSystemStorage):
                 yield remote.chunks()
 
     def restore(self, name, *, recorded=True, authorize=None, regular_only=False):
-        """Restore the original storage tree, publishing the body before its links."""
+        """Restore the original storage tree, publishing the body before its symlinks."""
         from archivebox.misc.archive_ownership import snapshot_location
         from .s3 import ArchiveS3Storage
 
@@ -260,7 +260,7 @@ class ArchiveStorage(FileSystemStorage):
             raise FileNotFoundError(name)
         # Link and body can be evicted independently. Resolve each edge using
         # the local directory entry first, then the remote one. Never copy a
-        # target's bytes into the link name or create a file through a link.
+        # target's bytes into the symlink name or create a file through a symlink.
         links = {}
         remote = self.remote
         for _ in range(16):
@@ -270,7 +270,7 @@ class ArchiveStorage(FileSystemStorage):
             if not current.is_relative_to(root):
                 from archivebox.core.collection_dedupe import permitted_shared_file
 
-                # Only the existing retained-file policy can authorize a
+                # Only permitted_shared_file can authorize a
                 # different snapshot. A plain S3 reader must never do so.
                 if not permitted_shared_file(root, path, current, storage=self, links=links, authorize=authorize):
                     raise PermissionError(name)
@@ -325,13 +325,13 @@ class ArchiveStorage(FileSystemStorage):
         else:
             raise SuspiciousFileOperation("Excessive archive links")
 
-        # A concurrent producer wins. Check the exact link before reusing
-        # it, including when the reader began with a dangling local link.
+        # A concurrent producer wins. Check the exact symlink before reusing
+        # it, including when the reader began with a dangling local symlink.
         for alias, target in reversed(links.items()):
             link = Path(self.location) / alias
             if not link.parent.is_dir():
                 link.parent.mkdir(parents=True, exist_ok=True)
-            # A component followed by ".." may itself be a link. The
+            # A component followed by ".." may itself be a symlink. The
             # kernel must reach precisely the body we just validated.
             if link.parent.resolve() != link.parent or (link.parent / target).resolve() != current:
                 raise SuspiciousFileOperation(alias)
