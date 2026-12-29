@@ -460,16 +460,20 @@ def storage_claim(job):
     # stores milliseconds, so comparing modified_at against a Python datetime
     # with six fractional digits can strand failed jobs after lease expiry.
     pending = Process.objects.filter(pk=job.pk, status="queued", started_at=job.started_at, retry_at__lte=Now())
-    if not pending.update(started_at=started, modified_at=Now(), retry_at=lease):
+    # A reclaimed page starts at the beginning. Clear the previous
+    # worker's count in the same write that replaces its claim.
+    job.stdout = ""
+    if not pending.update(started_at=started, modified_at=Now(), retry_at=lease, stdout=job.stdout):
         yield None
         return
     owner = Process.objects.filter(pk=job.pk, status="queued", started_at=started)
-    with renew_process_claim(owner, name=f"{job.worker_type}-heartbeat") as lost:
+    with renew_process_claim(owner, name=f"{job.worker_type}-heartbeat", process=job) as lost:
         yield lost
         if not lost.is_set():
             owner.filter(retry_at__gt=Now()).update(
                 status="exited",
                 exit_code=job.exit_code or 0,
+                stdout="",
                 ended_at=Now(),
                 retry_at=None,
                 modified_at=Now(),

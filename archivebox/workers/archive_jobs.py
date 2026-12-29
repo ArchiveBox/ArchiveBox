@@ -1,5 +1,6 @@
 """Launch the fixed archive operations accepted by the admin."""
 
+import json
 import sys
 import time
 from contextlib import suppress
@@ -81,19 +82,22 @@ def _archive_processes(*statuses, kinds=None):
     local = Q(machine_id=parent.machine_id if parent else machine)
     # Shared databases can have independent local indexes and archive roots.
     accepted = Q(process_type=Process.TypeChoices.WORKER, worker_type__in=kinds or worker_types())
-    accepted &= local | ~Q(worker_type__in=(*worker_types(scanned=True), UPLOAD_WORKER_TYPE, PREVIEW_WORKER_TYPE))
+    # Only the admin monitor requests upload jobs here. Their counters
+    # travel with the batch. queued_uploads still claims local work only.
+    accepted &= local | ~Q(worker_type__in=worker_types(scanned=True))
     return Process.objects.filter(Case(When(accepted, then=True), default=False), status__in=statuses).order_by()
 
 
 def archive_progress(key, done, total, *, detail="", queued=False, **stats):
-    # One cache entry per active batch. Queued rows survive worker restarts
-    # in the database and never need a second copy of the queue on disk.
+    sample = dict(done=done, total=total, at=time.time(), detail=detail, queued=queued, **stats)
+    if isinstance(key, Process):
+        # The storage worker owns this batch until the claim ends. Publish
+        # just its latest sample on renewal, without a write per capture.
+        # Web-only machines cannot read the worker's local progress cache.
+        key.stdout = json.dumps(sample)
+        return
     with suppress(OSError):
-        caches["progress"].set(
-            f"archive-job:{key}",
-            dict(done=done, total=total, at=time.time(), detail=detail, queued=queued, **stats),
-            timeout=120,
-        )
+        caches["progress"].set(f"archive-job:{key}", sample, timeout=120)
 
 
 def advance_archive_progress(key, count, *, queued=False):
@@ -115,8 +119,12 @@ def clear_archive_progress(key):
 
 
 def archive_job_progress():
-    """One measured sample per queue, including waiting batches."""
+    """Show active uploads per batch and group waiting work by queue."""
+    from archivebox.storage.cleanup import destination
+
     now = time.time()
+    target = destination()
+    uploads = []
     cache = caches["progress"]
     jobs = archive_jobs()
     rows = {}
@@ -138,18 +146,43 @@ def archive_job_progress():
     # commands for an entire account deletion queue would defeat batching.
     statuses = (Process.StatusChoices.QUEUED, Process.StatusChoices.RUNNING)
     scanned = worker_types(scanned=True)
-    active = _archive_processes(*statuses, kinds=(*scanned, UPLOAD_WORKER_TYPE, PREVIEW_WORKER_TYPE))
-    for item in active.values("pk", "worker_type", "status", "cmd", "started_at"):
+    storage = (UPLOAD_WORKER_TYPE, PREVIEW_WORKER_TYPE)
+    active = _archive_processes(*statuses, kinds=(*scanned, *storage))
+    # A load balancer may switch servers on every poll. Read the same
+    # claimed batches on all of them, including the uploading node itself.
+    # Only upload jobs have bounded JSON output. Never fetch rescan logs.
+    active = active.annotate(progress=Case(When(worker_type__in=storage, then="stdout")))
+    for item in active.values("pk", "worker_type", "status", "cmd", "started_at", "retry_at", "progress", "machine__hostname"):
         kind = item["worker_type"]
         queued = item["status"] == Process.StatusChoices.QUEUED
+        if kind in storage:
+            if item["cmd"][0] != target:
+                continue
+            total = len(item["cmd"]) - 1
+            if not item["started_at"] or not item["retry_at"] or item["retry_at"].timestamp() <= now:
+                add(kind, dict(done=0, total=total, at=now, queued=True))
+                continue
+            # The claim is live even before its first heartbeat or during a
+            # single long transfer. The timestamp on the count can be older.
+            sample = json.loads(item["progress"]) if item["progress"] else {}
+            uploads.append(
+                dict(
+                    label=jobs[kind]["label"],
+                    unit=jobs[kind]["unit"],
+                    at=now,
+                    start=item["started_at"].timestamp(),
+                    queued=False,
+                    total=total,
+                    done=sample.get("done", 0),
+                    detail=" · ".join(filter(None, (item["machine__hostname"], sample.get("detail")))),
+                ),
+            )
+            continue
         sample = cache.get(f"archive-job:{item['pk']}")
         if not sample:
             # A launched command also contains the executable prefix and
             # trailing process ID. Count only validated positional inputs.
-            if kind in (UPLOAD_WORKER_TYPE, PREVIEW_WORKER_TYPE):
-                args = item["cmd"][1:]
-            else:
-                args = item["cmd"][2:] if queued else item["cmd"][5:-2]
+            args = item["cmd"][2:] if queued else item["cmd"][5:-2]
             sample = dict(done=0, total=sum(not arg.startswith("--") for arg in args), at=now, queued=queued)
         if item["started_at"]:
             sample["start"] = item["started_at"].timestamp()
@@ -181,7 +214,8 @@ def archive_job_progress():
     for kind, row in rows.items():
         if row["queued"] and not row["done"] and not row.get("start"):
             row["unit"] = jobs[kind].get("queued_unit", row["unit"])
-    return [rows[kind] for kind in jobs if kind in rows]
+    uploads.sort(key=lambda row: row["start"])
+    return uploads + [rows[kind] for kind in jobs if kind in rows]
 
 
 def enqueue_crawl_owner_transfer(crawl, owner_id: int, *, snapshot_id=None) -> Process:

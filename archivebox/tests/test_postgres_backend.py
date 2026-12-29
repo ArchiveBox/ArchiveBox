@@ -1828,9 +1828,62 @@ assert (p.path / "cookies.txt").read_text() == "# Netscape HTTP Cookie File"
         result = run_archivebox_cmd(["manage", "shell", "-c", publish + replicate], cwd=data, env=env)
         assert result.returncode == 0, result.stderr
 
+    # Hold a real upload page open across a heartbeat. A web-only peer has
+    # its own empty cache and must see the same counter without taking work.
+    page = (
+        common
+        + """
+import sys
+from archivebox.storage.workers import queued_uploads, scan_uploads
+snapshot = Snapshot.objects.get()
+for job, capture, _ in queued_uploads(scan_uploads([snapshot, snapshot.crawl])):
+    if isinstance(capture, Snapshot):
+        upload("snapshot", capture.pk)
+    else:
+        print("UPLOADING", flush=True)
+        sys.stdin.readline()
+"""
+    )
+    data, env = nodes[1]
+    running = run_archivebox_cmd(["manage", "shell", "-c", page], cwd=data, env=env, wait=False, stdin=subprocess.PIPE)
+    try:
+        assert running.stdout is not None and running.stderr is not None
+        assert any(line.strip() == "UPLOADING" for line in running.stdout), running.stderr.read()
+        data, env = nodes[0]
+        monitor = (
+            common
+            + """
+import time
+from archivebox.workers.archive_jobs import archive_job_progress
+from archivebox.storage.workers import queued_uploads
+with override_settings(ARCHIVE_STORAGE_UPLOAD=False):
+    deadline = time.monotonic() + 20
+    while True:
+        rows = [row for row in archive_job_progress() if row["label"] == "Uploading captures"]
+        assert len(rows) == 1, rows
+        row = rows[0]
+        if row["done"] == 1:
+            break
+        assert time.monotonic() < deadline, rows
+        time.sleep(0.2)
+    assert row["total"] == 2 and not row["queued"], row
+    from archivebox.machine.models import Process
+    worker = Process.objects.get(worker_type="storage-upload", status="queued")
+    assert row["detail"] == worker.machine.hostname + " · www.postgresql.org", row
+    assert not list(queued_uploads([]))
+"""
+        )
+        result = run_archivebox_cmd(["manage", "shell", "-c", monitor], cwd=data, env=env)
+        assert result.returncode == 0, result.stderr
+    finally:
+        running.communicate(input="done\n", timeout=15)
+    assert running.returncode == 0, running.stderr
+
     cold = (
         common
         + """
+from archivebox.workers.archive_jobs import archive_job_progress
+assert not any(row["label"] == "Uploading captures" for row in archive_job_progress())
 from archivebox.storage.backends import archive_storage
 entry = File.objects.get(path__endswith="/title/title.txt")
 assert not Path(entry.path.path).exists()

@@ -1391,7 +1391,6 @@ def queued_uploads(jobs, *, previews=False):
         UPLOAD_WORKER_TYPE,
         PREVIEW_WORKER_TYPE,
         archive_progress,
-        clear_archive_progress,
     )
 
     # Resume a worker interrupted after enqueue, including a page claimed
@@ -1420,17 +1419,22 @@ def queued_uploads(jobs, *, previews=False):
                     ready = settled(model).filter(pk__in=keys)
                     ready = with_snapshot_paths(ready) if model is Snapshot else ready.select_related("created_by")
                     rows.update(((model._meta.label_lower, row.pk), row) for row in ready)
-            try:
-                for done, (label, pk) in enumerate(ids):
-                    if lost.is_set():
-                        raise UploadBusy(str(job.pk))
-                    if capture := rows.get((label, UUID(pk))):
-                        # Report captures visited in this batch. A page can
-                        # include outputs already verified on a previous pass.
-                        archive_progress(job.pk, done, len(ids), detail=pk)
-                        yield job, capture, interrupted is None or capture.pk in interrupted
-            finally:
-                clear_archive_progress(job.pk)
+            for done, (label, pk) in enumerate(ids):
+                if lost.is_set():
+                    raise UploadBusy(str(job.pk))
+                if capture := rows.get((label, UUID(pk))):
+                    # Report captures visited in this batch. A page can
+                    # include outputs already verified on a previous pass.
+                    # The worker already loaded the URL. Send only its
+                    # domain so admin polls never need a lookup per batch
+                    # or display credentials and query strings.
+                    url = (
+                        capture.url
+                        if isinstance(capture, Snapshot)
+                        else next((url for _, url in Crawl.iter_url_lines(capture.urls) if url), "")
+                    )
+                    archive_progress(job, done, len(ids), detail=Snapshot.extract_domain_from_url(url))
+                    yield job, capture, interrupted is None or capture.pk in interrupted
 
 
 def reconcile(storage, verified, *, since=None, retry=None, max_bytes=0, min_age=300, wait=None):

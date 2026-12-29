@@ -395,7 +395,7 @@ def _claim_crawl(key, process, *, temporary, concurrent=False, affinity=None):
         return owners.filter(pk=process.pk) if claimed else None
 
 
-def _renew_claim(owner, stop, lost):
+def _renew_claim(owner, stop, lost, process):
     from django.db import connections
     from django.db.models.functions import Now
 
@@ -413,9 +413,13 @@ def _renew_claim(owner, stop, lost):
                     lost.set()
                     break
                 continue
+            # A batch can report its latest output on the same guarded
+            # write. A worker that lost its claim cannot overwrite a new
+            # attempt's progress, even if its last upload finally returns.
             renewed = owner.filter(retry_at__gt=Now()).update(
                 retry_at=Now() + timedelta(seconds=ACTIVE_STATE_LEASE_SECONDS),
                 modified_at=Now(),
+                **({"stdout": process.stdout} if process is not None else {}),
             )
             if not renewed:
                 lost.set()
@@ -428,11 +432,11 @@ def _renew_claim(owner, stop, lost):
 
 
 @contextmanager
-def renew_process_claim(owner, *, name):
+def renew_process_claim(owner, *, name, process=None):
     """Renew a specific running Process claim without holding a transaction."""
     stop = threading.Event()
     lost = threading.Event()
-    worker = threading.Thread(target=_renew_claim, args=(owner, stop, lost), name=name, daemon=True)
+    worker = threading.Thread(target=_renew_claim, args=(owner, stop, lost, process), name=name, daemon=True)
     try:
         worker.start()
         yield lost
