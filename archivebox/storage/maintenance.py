@@ -3,15 +3,18 @@
 import logging
 from collections import defaultdict
 from itertools import batched
+from pathlib import Path
 
 import click
+from django.core.exceptions import SuspiciousFileOperation
+from django.core.files.storage import FileSystemStorage
 from django.db import connections, transaction
 from django.db.models import Exists, F, OuterRef
 
 from archivebox.config.constants import CONSTANTS
 from archivebox.misc.db import sqlite_immediate_transaction_mode
 
-from .backends import archive_storage, valid_name
+from .backends import archive_storage, link_destination, valid_name
 from .inventory import (
     backfill_file_processes,
     file_process_id,
@@ -50,8 +53,18 @@ def remote_files(remote, prefix, *, links=None, listed=None):
             children, names = remote.listdir(directory)
         except FileNotFoundError:
             continue
+        # A directory symlink is a single entry. Traversing it here can
+        # list unrelated files, or walk a cycle before validation even runs.
+        if isinstance(remote, FileSystemStorage):
+            for child in tuple(children):
+                if Path(remote.path(directory + child)).is_symlink():
+                    children.remove(child)
+                    names.append(child)
         directories.extend(directory + child + "/" for child in children if valid_name(child))
         for child in names:
+            if links is not None and isinstance(remote, FileSystemStorage) and Path(remote.path(directory + child)).is_symlink():
+                links.add(directory + child)
+                continue
             if valid_name(child):
                 yield directory + child, remote.size(directory + child)
 
@@ -86,6 +99,15 @@ def rescan_snapshot(snapshot, storage, *, migrate=False, restore=False):
             raise ValueError(f"Snapshot {snapshot.pk} requires storage migration")
         links = set()
         sizes = dict(remote_files(remote, prefix, links=links, listed=listed))
+        from .s3 import ArchiveS3Storage
+
+        # Non-S3 stores also use rclone markers for links without a
+        # native representation. Never index their text as a document.
+        if not isinstance(remote, ArchiveS3Storage):
+            for name in list(sizes):
+                if name.endswith(ArchiveS3Storage.link_suffix):
+                    links.add(name.removesuffix(ArchiveS3Storage.link_suffix))
+                    del sizes[name]
         index = prefix + CONSTANTS.JSONL_INDEX_FILENAME
         legacy = prefix + CONSTANTS.JSON_INDEX_FILENAME
         if migrate and index not in sizes and sizes.get(legacy):
@@ -113,7 +135,7 @@ def rescan_snapshot(snapshot, storage, *, migrate=False, restore=False):
         if not sizes.get(index):
             raise FileNotFoundError(f"Missing index.jsonl for {snapshot.pk}")
         observe_layout("Storage", snapshot._fs_current_version())
-        recorded_links = register_inventory(snapshot, prefix, sizes, links, lost, live)
+        recorded_links = register_inventory(snapshot, prefix, sizes, links, lost, live, remote)
         if restore:
             # Catalog rows may outlive temporary files removed before upload.
             # Restore the listed objects and recorded links from this exact
@@ -133,7 +155,7 @@ def rescan_snapshot(snapshot, storage, *, migrate=False, restore=False):
         return prefix.rstrip("/")
 
 
-def register_inventory(snapshot, prefix, sizes, links, claim, live):
+def register_inventory(snapshot, prefix, sizes, links, claim, live, remote):
     from archivebox.core.models import ArchiveResult
 
     index = prefix + CONSTANTS.JSONL_INDEX_FILENAME
@@ -173,6 +195,40 @@ def register_inventory(snapshot, prefix, sizes, links, claim, live):
                 changes.append((pk, name, *metadata))
         elif name in links:
             recorded_links.add(name)
+    # A fresh catalog has no receipt for aliases omitted by capture
+    # manifests. Resolve only missing links against the same listing. Never
+    # expose the marker length as a media size or fetch the body to index it.
+    # Broken links remain mirrored without inventing a readable output.
+    from .s3 import ArchiveS3Storage
+
+    destinations = {}
+    for name in links - recorded_links - sizes.keys():
+        target = name
+        for _ in range(16):
+            if target in sizes:
+                relative = name[len(prefix) :]
+                source = target[len(prefix) :]
+                mime = output_mimetype(source, owners.get(source, (None, {}))[1])
+                owners[relative] = (owners.get(relative, (None,))[0], {"mimetype": mime})
+                sizes[name] = sizes[target]
+                break
+            if target not in links:
+                break
+            if target not in destinations:
+                try:
+                    if isinstance(remote, ArchiveS3Storage):
+                        destinations[target] = remote.linked_output(target)
+                    else:
+                        path = Path(remote.path(target)) if isinstance(remote, FileSystemStorage) else None
+                        if path is not None and path.is_symlink():
+                            text = str(path.readlink())
+                        else:
+                            with remote.open(target + ArchiveS3Storage.link_suffix, "rb") as marker:
+                                text = marker.read(4096).decode()
+                        destinations[target] = link_destination(target, text)
+                except (SuspiciousFileOperation, UnicodeError):
+                    break
+            target = destinations[target]
     for name, size in sizes.items():
         if name not in seen:
             changes.append((None, name, size, ""))

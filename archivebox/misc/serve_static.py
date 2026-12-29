@@ -23,6 +23,7 @@ from urllib.parse import parse_qsl, quote, urlencode, urljoin, urlsplit
 
 from django.conf import settings
 from django.contrib.staticfiles import finders
+from django.core.exceptions import SuspiciousFileOperation
 from django.http import Http404, HttpResponse, HttpResponseNotModified, JsonResponse, StreamingHttpResponse
 from django.template import TemplateDoesNotExist, loader
 from django.template.backends.django import Template as DjangoTemplate
@@ -149,6 +150,23 @@ def _resolve_existing_path(path: Path, *, request=None, operation=None, strict: 
     return path.resolve(strict=True) if strict else None
 
 
+def _authorize_shared_file(request):
+    from archivebox.core.permissions import PERMISSIONS_PRIVATE, can_view_snapshot, get_snapshot_permissions
+
+    def authorize(source):
+        # A grant on the requested host only covers its own snapshot.
+        # Background directory walks have no private replay authority.
+        if get_snapshot_permissions(source) != PERMISSIONS_PRIVATE:
+            return True
+        if request is None:
+            return False
+        from archivebox.core.views import _has_replay_cookie
+
+        return (hasattr(request, "user") and can_view_snapshot(request, source)) or _has_replay_cookie(request, source)
+
+    return authorize
+
+
 def _resolve_contained_path(root: Path, path: Path, *, resolved: Path | None = None, request=None, operation=None) -> Path:
     """Resolve links before reading outputs, including during an active capture."""
     # Capture tools can create links before post-processing cleans them up, so
@@ -187,20 +205,7 @@ def _resolve_contained_path(root: Path, path: Path, *, resolved: Path | None = N
         if not resolved.is_relative_to(root):
             from archivebox.core.collection_dedupe import permitted_shared_file
 
-            from archivebox.core.permissions import PERMISSIONS_PRIVATE, can_view_snapshot, get_snapshot_permissions
-
-            def authorize(source):
-                # A grant on the requested host only covers its own snapshot.
-                # Background directory walks have no private replay authority.
-                if get_snapshot_permissions(source) != PERMISSIONS_PRIVATE:
-                    return True
-                if request is None:
-                    return False
-                from archivebox.core.views import _has_replay_cookie
-
-                return (hasattr(request, "user") and can_view_snapshot(request, source)) or _has_replay_cookie(request, source)
-
-            if permitted_shared_file(root, path, resolved, authorize=authorize):
+            if permitted_shared_file(root, path, resolved, authorize=_authorize_shared_file(request)):
                 return resolved
         relative = resolved.relative_to(root)
     except (OSError, RuntimeError, ValueError) as err:
@@ -257,6 +262,13 @@ def _open_archive_path(
     if "archive_remote" in settings.STORAGES and request is not None and (snapshot := request.__dict__.get("archivebox_snapshot")):
         # A cold miss can use recorded metadata for HEAD, listings and ranges.
         # Local hits continue through the pinned inode path below.
+        if not fullpath.exists() and fullpath.is_symlink():
+            # A local link can outlive its cached target. A remote range
+            # request for the link name would miss a local-only entry.
+            from archivebox.storage.backends import archive_storage
+
+            storage = archive_storage()
+            storage.restore(fullpath.relative_to(storage.location).as_posix(), recorded=False, authorize=_authorize_shared_file(request))
         if not fullpath.exists():
             from archivebox.storage.replay import recorded_output
 
@@ -287,7 +299,11 @@ def _open_archive_path(
                     fullpath, rel_path = local_match
                 else:
                     storage = archive_storage()
-                    storage.restore(fullpath.relative_to(storage.location).as_posix(), recorded=False)
+                    storage.restore(
+                        fullpath.relative_to(storage.location).as_posix(),
+                        recorded=False,
+                        authorize=_authorize_shared_file(request),
+                    )
     with ExitStack() as handles:
         with measure_replay_phase(request if measure_output_lookup else None, "output_lookup"):
             if hasattr(os, "O_PATH"):
@@ -1586,10 +1602,10 @@ def serve_static_with_byterange_support(
                     from archivebox.storage.backends import archive_storage
 
                     storage = archive_storage()
-                    storage.restore(fullpath.relative_to(storage.location).as_posix())
+                    storage.restore(fullpath.relative_to(storage.location).as_posix(), authorize=_authorize_shared_file(request))
                     # Pin the actual materialized inode under the same containment
                     # checks as a local request, including aliases and symlinks.
-                    with _open_archive_path(document_root, path, case_sensitive=True) as (_, _, _, local, _):
+                    with _open_archive_path(document_root, path, case_sensitive=True, request=request) as (_, _, _, local, _):
                         if local is None:
                             raise FileNotFoundError(path)
                         source = local.open("rb")
@@ -1626,7 +1642,7 @@ def serve_static_with_byterange_support(
                     open_source=open_source,
                 )
             return response
-    except (FileNotFoundError, NotADirectoryError, PermissionError) as error:
+    except (FileNotFoundError, NotADirectoryError, PermissionError, SuspiciousFileOperation) as error:
         raise Http404("Archive output is unavailable") from error
     except OSError as error:
         from archivebox.storage.backends import UploadPending
@@ -2468,7 +2484,7 @@ def _serve_static_response(
                 response["Content-Length"] = stop - start
                 response.status_code = 206
         if remote_reader is not None:
-            remote_reader.open()
+            remote_reader.open(open_source)
         if (
             is_archive_replay
             and ranged_file is not None

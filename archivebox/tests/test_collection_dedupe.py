@@ -152,7 +152,7 @@ def test_dedup_keeps_surviving_file_when_storage_cannot_share(admin_user, client
 
 
 @pytest.mark.django_db(transaction=True)
-def test_shared_download_replays_and_exports_without_original(admin_user, client, tmp_path):
+def test_shared_download_replays_and_exports_without_original(admin_user, client, tmp_path, settings):
     import json
     from pathlib import Path
     from zipfile import ZipFile
@@ -197,3 +197,55 @@ def test_shared_download_replays_and_exports_without_original(admin_user, client
         inventory = json.loads(archive.read(f"{root}/hashes/hashes.json"))
         assert any(item["path"] == relative and item["hash"] == hashlib.sha256(image).hexdigest() for item in inventory["files"])
         assert b"image.png" in archive.read(f"{root}/index.html")
+
+    # An older download can be on a different host. Use the same two
+    # completed captures for each placement so the real inventories and
+    # current access scope, rather than a synthetic link, decide access.
+    from django.core.files.storage import storages
+    from archivebox.storage.workers import reconcile
+
+    bucket = tmp_path / "bucket"
+    settings.STORAGES = {
+        **settings.STORAGES,
+        "archive_remote": {"BACKEND": "django.core.files.storage.FileSystemStorage", "OPTIONS": {"location": bucket}},
+    }
+    settings.ARCHIVE_STORAGE_CACHE_MAX_BYTES = 0
+    storage = storages["archive"]
+    reconcile(storage, {})
+    source = original.output_dir / relative
+    link = later.output_dir / relative
+    target = os.readlink(link)
+    key = link.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
+    marker = bucket / (key + ".rclonelink")
+    body = bucket / source.relative_to(CONSTANTS.ARCHIVE_DIR)
+    assert os.fsdecode(marker.read_bytes()) == target
+    assert body.read_bytes() == image
+    for local_link, local_body in ((False, False), (True, False), (False, True), (True, True)):
+        if not local_link:
+            link.unlink(missing_ok=True)
+        if not local_body:
+            source.unlink(missing_ok=True)
+        for snapshot in (later, original):
+            for filename in ("hashes.json", "hashes.sha256"):
+                (snapshot.output_dir / "hashes" / filename).unlink(missing_ok=True)
+        with closing(client.get(replay.path, {"raw": "1"}, HTTP_HOST=replay.netloc, HTTP_RANGE="bytes=1-3")) as response:
+            assert response.status_code == 206, (local_link, local_body)
+            assert b"".join(response.streaming_content) == image[1:4]
+        assert os.readlink(link) == target and link.samefile(source)
+        assert link.read_bytes() == image
+        if not local_link and not local_body:
+            marker.rename(tmp_path / "alias")
+        elif local_link and not local_body:
+            (tmp_path / "alias").rename(marker)
+            body.rename(tmp_path / "body")
+        elif not local_link and local_body:
+            marker.rename(tmp_path / "alias")
+    (tmp_path / "alias").rename(marker)
+    (tmp_path / "body").rename(body)
+    link.unlink()
+    source.unlink()
+    original.config = {"PERMISSIONS": "private"}
+    original.save(update_fields=["config"])
+    with closing(client.get(replay.path, {"raw": "1"}, HTTP_HOST=replay.netloc, HTTP_RANGE="bytes=1-3")) as response:
+        assert response.status_code == 404
+    assert not source.exists() and not link.is_symlink()

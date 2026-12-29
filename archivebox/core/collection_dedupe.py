@@ -17,6 +17,7 @@ import uuid
 from collections import Counter, defaultdict
 from pathlib import Path
 
+from django.conf import settings
 from django.db import close_old_connections
 
 from archivebox.config.constants import CONSTANTS
@@ -194,10 +195,10 @@ def index_snapshot(snapshot_id, snapshot, index, scope, authorized_roots):
     return counts
 
 
-def directory(row):
+def directory(row, *, strict=True):
     path = row.output_dir.absolute()
     path.relative_to(CONSTANTS.ARCHIVE_DIR)
-    if path not in row.storage_path_candidates() or path.resolve(strict=True) != path:
+    if path not in row.storage_path_candidates() or path.resolve(strict=strict) != path:
         raise ValueError("unexpected snapshot directory symlink")
     return path
 
@@ -241,17 +242,17 @@ def deduplicate_sealed(pk):
         close_old_connections()
 
 
-def permitted_shared_file(root, path, target, *, authorize=None):
+def permitted_shared_file(root, path, target, *, authorize=None, storage=None, links=None):
     """Allow retained files between sealed snapshots in the same live access scope."""
     try:
         if not same_archive_owner(CONSTANTS.USERS_DIR, root, target):
             return False
         dst, dst_filter = snapshot_location(root)
         src, src_filter = snapshot_location(target)
-        if not target.is_file():
+        if storage is None and not target.is_file():
             return False
         rows = Snapshot.objects.filter(dst_filter | src_filter, status="sealed", retry_at__isnull=True).select_related("crawl__created_by")
-        snapshots = {directory(row): row for row in rows}
+        snapshots = {directory(row, strict=storage is None): row for row in rows}
         if dst not in snapshots or src not in snapshots:
             return False
         link_scope, target_scope = scope(snapshots[dst]), scope(snapshots[src])
@@ -267,9 +268,14 @@ def permitted_shared_file(root, path, target, *, authorize=None):
         for _ in range(16):
             path.relative_to(root)
             name = str(path.relative_to(dst))
-            if not eligible(name) or not path.is_symlink() or path.parent.resolve(strict=True) != path.parent:
+            if not eligible(name) or path.parent.resolve(strict=storage is None) != path.parent:
                 return False
-            next_path = Path(os.path.normpath(path.parent / path.readlink()))
+            # Restoration checks the exact same chain before creating any
+            # links. A path in object storage is never an access grant.
+            link = path.readlink() if links is None else Path(links[path.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()])
+            if link.is_absolute():
+                return False
+            next_path = Path(os.path.normpath(path.parent / link))
             if next_path == target:
                 break
             path = next_path
@@ -278,6 +284,19 @@ def permitted_shared_file(root, path, target, *, authorize=None):
         other = str(target.relative_to(src))
         if not eligible(other):
             return False
+        if storage is None and "archive_remote" in settings.STORAGES:
+            from archivebox.storage.backends import archive_storage
+
+            storage = archive_storage()
+        if storage is not None:
+            # Both manifests may be cold on a web-only peer. Fetch them
+            # only after checking the current scope on both sealed rows.
+            # Neither an inventory nor its checksum may itself be an alias.
+            for directory_path in (dst, src):
+                for filename in ("hashes/hashes.json", "hashes/hashes.sha256"):
+                    key = (directory_path / filename).relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
+                    if not (directory_path / filename).is_file() and storage.exists(key):
+                        storage.restore(key, regular_only=True)
         output_inventory = inventory(dst)
         entry = output_inventory.get(name, {})
         other_entry = inventory(src).get(other, {})
@@ -298,7 +317,13 @@ def permitted_shared_file(root, path, target, *, authorize=None):
         # reuse the captured icon bytes, never publish another private output.
         if requested.stem.lower() == "favicon":
             icon = output_inventory.get(str(requested.relative_to(dst)), {})
-            return icon.get("hash") == other_entry["hash"]
+            if icon.get("hash") != other_entry["hash"]:
+                return False
+        if storage is not None and links is not None:
+            # Download only the exact inventoried file. Recursing through
+            # another shared link here would skip a snapshot's scope check.
+            storage.restore(target.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix(), regular_only=True)
+            verified(src, other, bytes.fromhex(digest), entry["size"])
         return True
-    except (OSError, TypeError, ValueError, RuntimeError):
+    except (KeyError, OSError, TypeError, ValueError, RuntimeError):
         return False

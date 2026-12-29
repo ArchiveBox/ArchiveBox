@@ -467,7 +467,7 @@ class ArchiveS3Storage(S3Storage):
         target = self.read_link(self._normalize_name(name + self.link_suffix), suffix=False)
         if not target:
             raise FileNotFoundError(name)
-        destination = link_destination(name, target)
+        destination = link_destination(name, target, restoring=links is not None)
         if links is not None:
             links[name] = target
         return destination

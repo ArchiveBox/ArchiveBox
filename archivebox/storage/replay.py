@@ -1,14 +1,17 @@
 """Use recorded snapshot metadata until replay actually needs bytes."""
 
 import asyncio
+import os
 import stat
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
 from abx_plugins.plugins.base.django import RangedFileReader
+from django.core.exceptions import SuspiciousFileOperation
+from django.core.files.storage import FileSystemStorage
 
-from .backends import archive_storage, read_remote, valid_name
+from .backends import archive_storage, link_destination, read_remote, valid_name
 
 
 @dataclass(frozen=True)
@@ -153,13 +156,26 @@ class RemoteFileReader(RangedFileReader):
         remote = archive_storage().remote
         if remote is None:
             raise FileNotFoundError(self.name)
-        chunks = iter(RangedFileReader(remote.open(self.name, "rb"), self.start, self.stop))
+        name = self.name
+        if isinstance(remote, FileSystemStorage):
+            # FileSystemStorage.open follows arbitrary native links. Apply
+            # the same per-hop boundary as S3 before opening the final body.
+            for _ in range(16):
+                path = Path(remote.path(name))
+                if path.parent.resolve() != path.parent:
+                    raise SuspiciousFileOperation(name)
+                if not path.is_symlink():
+                    break
+                name = link_destination(name, os.readlink(path))
+            else:
+                raise SuspiciousFileOperation(name)
+        chunks = iter(RangedFileReader(remote.open(name, "rb"), self.start, self.stop))
         first = next(chunks, None)
         if first is None:
             raise FileNotFoundError(self.name)
         return first, chunks
 
-    def open(self):
+    def open(self, open_source=None):
         # Some storage backends don't check for missing bytes until the first
         # read. Start that read before committing headers, but keep at most one
         # chunk and use the same iterator to deliver the rest.
@@ -167,10 +183,21 @@ class RemoteFileReader(RangedFileReader):
             return
         remote = archive_storage().remote
         open_range = getattr(remote, "open_range", None)
-        if open_range is not None:
-            self.body = read_remote(self.name, lambda: _downloads.submit(open_range, self.name, self.start, self.stop).result())
-        else:
-            self.first_chunk, self.iterator = read_remote(self.name, lambda: _downloads.submit(self._prime).result())
+        try:
+            if open_range is not None:
+                self.body = read_remote(self.name, lambda: _downloads.submit(open_range, self.name, self.start, self.stop).result())
+            else:
+                self.first_chunk, self.iterator = read_remote(self.name, lambda: _downloads.submit(self._prime).result())
+        except (FileNotFoundError, SuspiciousFileOperation):
+            # The bucket cannot resolve a local-only target or authorize
+            # another snapshot. Only the request's normal pinned open can
+            # do both. Keep its range and validate before sending headers.
+            if open_source is None:
+                raise
+            self.iterator = iter(RangedFileReader(open_source(), self.start, self.stop))
+            self.first_chunk = next(self.iterator, None)
+            if self.first_chunk is None:
+                raise FileNotFoundError(self.name)
 
     def __iter__(self):
         if self.stop <= self.start:

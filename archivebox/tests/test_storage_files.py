@@ -1038,6 +1038,16 @@ def test_restore_preserves_link_across_nodes(snapshot, settings, tmp_path, clien
     name = link.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
     (bucket / name if local_link else link).unlink()
     (bucket / body.relative_to(CONSTANTS.ARCHIVE_DIR) if local_target else body).unlink()
+    # Exercise the real range reader first. A full restore before the
+    # request would conceal mixed local/remote failures on media seeks.
+    response = client.get(
+        "/" + link.relative_to(root).as_posix(),
+        {"raw": "1"},
+        HTTP_HOST=get_snapshot_host(str(snapshot.id)),
+        HTTP_RANGE="bytes=12-33",
+    )
+    assert response.status_code == 206
+    assert b"".join(response.streaming_content) == data[12:34]
     assert storage.restore(name) == link
     assert os.readlink(link) == target
     assert link.samefile(body) and link.read_bytes() == data
@@ -1170,8 +1180,22 @@ def test_uploaded_relative_links_replay_after_local_eviction(snapshot, settings,
     assert not body.exists()
     assert not direct.is_symlink()
     assert not image.is_symlink()
+    # A peer reindexing a bucket without local receipts must reconstruct
+    # both aliases and their MIME type, never expose a marker as content.
+    from archivebox.storage.maintenance import rescan_snapshot
+
+    for path in (image, direct):
+        File.objects.filter(snapshot=snapshot, path=path.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()).delete()
+        stored = remote / path.relative_to(root)
+        contents = os.fsencode(os.readlink(stored))
+        stored.unlink()
+        stored.with_name(stored.name + ".rclonelink").write_bytes(contents)
+    rescan_snapshot(snapshot, storage)
+    assert not File.objects.filter(snapshot=snapshot, path__endswith=".rclonelink").exists()
     settings.ARCHIVE_STORAGE_CACHE_MAX_BYTES = 0
     for path in (image, direct):
+        entry = File.objects.get(snapshot=snapshot, path=path.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix())
+        assert (entry.size, entry.mimetype) == (len(original), "image/svg+xml")
         url = "/" + path.relative_to(root).as_posix() + "?raw=1"
         response = client.get(url, HTTP_HOST=get_snapshot_host(str(snapshot.id)), HTTP_RANGE="bytes=12-33")
         assert response.status_code == 206
