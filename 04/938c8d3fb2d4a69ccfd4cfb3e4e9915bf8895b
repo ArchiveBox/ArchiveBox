@@ -1,0 +1,43 @@
+archivebox/core/collection_dedupe.py
+  s_3904e21b37ea98::t_f0b2420bbadae3 245,322-326
+archivebox/storage/inventory.py
+  s_52394cca06c6f3::t_63c7dbc5380e9a 24-44
+archivebox/storage/maintenance.py
+  s_94b60963166e6e::t_9011c28192c5ee 205,221,229-230,234-242
+archivebox/storage/workers.py
+  s_3904e21b37ea98::t_56696798f4cc8e 929-936,939,972-977
+archivebox/tests/test_collection_dedupe.py
+  s_3904e21b37ea98::t_7316d66082ea1a 223-245
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "04938c8d3fb2d4a69ccfd4cfb3e4e9915bf8895b",
+  "prompts": {},
+  "sessions": {
+    "s_3904e21b37ea98": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c31c-cb8c-7201-9667-d0880fd7ef89",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    },
+    "s_52394cca06c6f3": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c33f-a54e-7ec2-a242-041e5c21fc71",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    },
+    "s_94b60963166e6e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bdd6-d92a-7a51-bd9c-c9e0f486305b",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
