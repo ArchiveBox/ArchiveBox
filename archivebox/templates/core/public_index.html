@@ -251,6 +251,15 @@
         height: 100% !important;
     }
 
+    /* Give card layouts room for their contents even in a one-line row.
+       Scaling the frame's parent also scales the plugin's own typography. */
+    .snapshot-preview-cell .snapshot-thumbnail > [inert] {
+        width: 220%;
+        height: 220%;
+        transform: scale(calc(1 / 2.2));
+        transform-origin: top left;
+    }
+
     #content .public-snapshot-list .snapshot-preview-cell .snapshot-preview,
     #content .public-snapshot-list .snapshot-preview-cell img.snapshot-preview.screenshot {
         box-sizing: border-box;

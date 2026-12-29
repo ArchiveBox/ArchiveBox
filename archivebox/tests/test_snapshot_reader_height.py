@@ -3,6 +3,7 @@
 from archivebox.tests import require
 import gzip
 import hashlib
+import re
 import shutil
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -53,6 +54,13 @@ def test_article_card_is_visible_on_a_single_origin(snapshot, live_server, brows
             # across that boundary or relaxing the sandbox to make it work.
             assert reader.evaluate("e => e.contentDocument === null")
             assert require(reader.bounding_box())["height"] >= 100
+            # Old output bookmarks should enter the same file browser as a card click.
+            page.goto(f"{live_server.url}{snapshot.get_absolute_url()}/index.html#{plugin}/content.html", wait_until="domcontentloaded")
+            frame = page.locator("#main-frame")
+            expect(frame).to_have_attribute("src", re.compile(r"files=1.*browse_focus=content.html.*previewer=article"))
+            nested = frame.content_frame.locator('iframe[name="file-preview"]').content_frame.locator("#reader")
+            expect(nested.content_frame.locator("body")).to_contain_text("crontab guru", use_inner_text=True)
+            assert nested.evaluate("e => e.contentDocument === null")
             assert output.read_bytes() == original
         finally:
             browser.close()

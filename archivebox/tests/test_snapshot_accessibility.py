@@ -36,6 +36,39 @@ def detail(client, snapshot):
     return fromstring(response.content.decode())
 
 
+def test_reader_header_restores_only_its_catalogued_metadata(client, snapshot, settings, tmp_path):
+    from archivebox.config import CONSTANTS
+    from archivebox.storage.models import File
+
+    settings.STORAGES = {
+        **settings.STORAGES,
+        "archive_remote": {"BACKEND": "django.core.files.storage.FileSystemStorage", "OPTIONS": {"location": tmp_path / "bucket"}},
+    }
+    settings.ARCHIVE_STORAGE_CACHE_MAX_BYTES = 1024 * 1024
+    snapshot.permissions = "public"
+    snapshot.save(update_fields=["permissions"])
+    save_output(
+        snapshot,
+        "readability",
+        "content.html",
+        (Path(__file__).parent / "fixtures/crontab-resources/page.html").read_bytes(),
+        "text/html",
+    )
+    save_output(snapshot, "seo", "seo.json", json.dumps({"og:title": "crontab guru"}), "application/json")
+    for name in ("seo/seo.json", "readability/content.html"):
+        path = snapshot.output_dir / name
+        key = path.relative_to(CONSTANTS.ARCHIVE_DIR)
+        remote = tmp_path / "bucket" / key
+        remote.parent.mkdir(parents=True, exist_ok=True)
+        File.objects.bulk_create([File(snapshot=snapshot, path=key.as_posix(), size=path.stat().st_size)])
+        path.replace(remote)
+    soup = detail(client, snapshot)
+    assert soup.xpath('//meta[@property="og:title"]/@content') == ["crontab guru"]
+    assert soup.get_element_by_id("snapshot-article").get("data-outputs")
+    assert (snapshot.output_dir / "seo/seo.json").exists()
+    assert not (snapshot.output_dir / "readability/content.html").exists()
+
+
 def test_snapshot_thread_metadata(client, snapshot):
     snapshot.config = {**snapshot.config, "PERMISSIONS": "public"}
     snapshot.save()
