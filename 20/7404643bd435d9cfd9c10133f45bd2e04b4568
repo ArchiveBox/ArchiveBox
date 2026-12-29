@@ -1,0 +1,103 @@
+archivebox/core/admin_snapshots.py
+  s_52394cca06c6f3::t_23e818fbdec757 49,66,477-480,793-796,805,938-947,949,953,1407,1624,1648-1669,1674,1678,1680,1687-1698,1766-1772,1774,1776-1777,1968,2016-2022,2024-2028
+archivebox/core/permissions.py
+  s_3904e21b37ea98::t_650de501aee699 294,298-301
+archivebox/core/templatetags/core_tags.py
+  s_52394cca06c6f3::t_0a3181f860c610 1344-1345,1379,1389,2515-2534,2540-2542,2551-2556,2563-2582
+archivebox/core/templatetags/search_field.py
+  s_52394cca06c6f3::t_d30d3444191624 6,16-20,22,38-40,52
+archivebox/core/urls.py
+  s_3904e21b37ea98::t_60e684284e62a1 31,65
+archivebox/core/views.py
+  s_52394cca06c6f3::t_b0dca3fe18e8b2 80,146-152,1967-1986,2017,2033,2041,2114,2155,2180-2181,2212-2230,2250-2252,2273-2277,2327-2338,2373-2374
+archivebox/misc/paginators.py
+  s_3904e21b37ea98::t_fbbb4791797116 43-61
+archivebox/progressmonitor/collection.py
+  s_52394cca06c6f3::t_32e76079e40268 398-400
+archivebox/progressmonitor/views.py
+  s_52394cca06c6f3::t_de8ecdab65e291 235
+archivebox/search/admin.py
+  s_52394cca06c6f3::t_eabd377d199e06 17,126-133
+archivebox/search/advanced.py
+  s_3904e21b37ea98::t_912181427f1909 36-37,48-53
+archivebox/search/fields.py
+  s_3904e21b37ea98::t_bd9d18f7265360 10,20,52,59,64,83,91,108-113
+archivebox/search/views.py
+  s_52394cca06c6f3::t_8d80e17c250d61 328-338,905-906,909,911,920-921,928-931
+archivebox/templates/admin/change_list_panel.html
+  s_52394cca06c6f3::t_364b4756f9baf9 16,23,26-44,55-66,74-76,78-79,88
+archivebox/templates/admin/change_list_results.html
+  s_52394cca06c6f3::t_21d6d9ee976426 7,9-12,14,54,58-60
+archivebox/templates/admin/search_form.html
+  s_52394cca06c6f3::t_a2831d2637cd68 3,7,12,23,38
+archivebox/templates/admin/snapshot_search_stream.html
+  s_52394cca06c6f3::t_e37a99d20693f9 1,176-179,181,192,195,202-208,213,259-282,362
+archivebox/templates/core/base.html
+  s_3904e21b37ea98::t_29b07d520a2afe 16,19
+archivebox/templates/core/folder_sidebar.html
+  s_3904e21b37ea98::t_5f128ec7e16a18 27
+archivebox/templates/core/public_index.html
+  s_3904e21b37ea98::t_c91232a42044c8 3,6-9,11-14,16-21,68-69,71,76-77,100
+archivebox/templates/includes/search_stream.js
+  s_52394cca06c6f3::t_881a7a3d8ba58f 90
+archivebox/templates/includes/search_stream_head.html
+  s_52394cca06c6f3::t_0bd6037259d909 1-2
+archivebox/templates/static/admin.css
+  s_3904e21b37ea98::t_df38758e5f546d 1023-1030,2287-2294,2427-2431
+archivebox/templates/static/library/folders.css
+  s_52394cca06c6f3::t_4a3c06d1749968 6,15,24,32,43,259,793-838,841-842
+archivebox/templates/static/library/folders.js
+  s_3904e21b37ea98::t_af505a635f2150 69-70,723
+archivebox/templates/static/library/layout.js
+  s_3904e21b37ea98::t_69672b80191896 441,447,449,453,476-479,481-482,485-491
+archivebox/templates/static/search/field.js
+  s_3904e21b37ea98::t_86e350818a0182 400-401,474-475
+archivebox/tests/test_member_permissions.py
+  s_3904e21b37ea98::t_a3f088256b8d0a 140-170
+archivebox/tests/test_memory_observer.py
+  s_3904e21b37ea98::t_9e7abbfd974cdf 115
+archivebox/tests/test_operator_field_ui.py
+  s_3904e21b37ea98::t_ab2c32dffc5176 364-367,373,379,429,489-492,548
+archivebox/tests/test_public_index_preview_loading.py
+  s_3904e21b37ea98::t_d67a5b6cc46724 68
+archivebox/tests/test_public_page_ordering.py
+  s_3904e21b37ea98::t_65d08ee4dd459a 12,48,66-96
+archivebox/tests/test_public_search_browsing.py
+  s_3904e21b37ea98::t_d33fe56a72035e 67,124-125,146,159,172,238,243-244,255,260,273
+archivebox/tests/test_search.py
+  s_3904e21b37ea98::t_6e12509425f1f0 720-721,789,805,818
+archivebox/tests/test_settings_stream.py
+  s_3904e21b37ea98::t_68a6bdb81d620d 378
+archivebox/tests/test_sidebar_modes.py
+  s_3904e21b37ea98::t_4b5813cdce6fca 398,637,639
+archivebox/tests/test_ui_list_results.py
+  s_52394cca06c6f3::t_05fbe03a3ee16d 541-636,661
+archivebox/tests/test_ui_snapshot_pagination.py
+  s_3904e21b37ea98::t_e53e9b548c1045 607
+archivebox/workers/memory_observer.py
+  s_3904e21b37ea98::t_597f10c9da87dd 67
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "207404643bd435d9cfd9c10133f45bd2e04b4568",
+  "prompts": {},
+  "sessions": {
+    "s_3904e21b37ea98": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c31c-cb8c-7201-9667-d0880fd7ef89",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    },
+    "s_52394cca06c6f3": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c33f-a54e-7ec2-a242-041e5c21fc71",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
