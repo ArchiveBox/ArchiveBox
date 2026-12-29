@@ -14,15 +14,13 @@ read them years after the originals disappear.
 
 ## Features
 
-Archive the sources you cite as you write a report, find an earlier version of
-a story after a correction, or compare two archives before retiring a server.
+Your agent can use the [ArchiveBox API](#available-tools) to manage your
+collection. When you upgrade ArchiveBox, your agent can discover new API
+calls without waiting for a plugin update.
 
-- **Crawl a site recursively.** Follow links to articles and PDFs, set a depth
-  limit and skip login pages and calendars.
-- **Back up your bookmarks, social media posts, photos & videos.** Schedule
-  recurring imports to pick up new posts.
-- **Check what actually got saved.** Find pages that returned a login screen
-  and retry them with a browser profile signed in to the site.
+For example, if you're writing a report, your agent can archive every page
+you cite and follow links to the original PDFs. If a site requires a login,
+it can retry failed downloads with a browser profile signed in to that site.
 
 ## ChatGPT Desktop Plugin
 
