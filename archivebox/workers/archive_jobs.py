@@ -257,7 +257,7 @@ def rescan_command() -> list[str]:
     from django.conf import settings
     from archivebox.storage.cleanup import destination
 
-    command = list(RESCAN_COMMAND)
+    command: list[str] = list(RESCAN_COMMAND)
     if "archive_remote" in settings.STORAGES:
         command.append(f"--storage={destination()}")
     return command

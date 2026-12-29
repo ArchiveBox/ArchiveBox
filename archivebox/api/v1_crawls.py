@@ -330,7 +330,7 @@ def patch_crawl(request: HttpRequest, crawl_id: str, data: CrawlUpdateSchema):
     updates = _crawl_updates(data)
     config = updates.pop("config", {})
     permissions = get_config(persona=updates["persona"]).PERMISSIONS if "persona" in updates else None
-    action = data.action or {"paused": "pause", "sealed": "cancel", "started": "resume", "queued": "resume"}.get(data.status)
+    action = data.action or {"paused": "pause", "sealed": "cancel", "started": "resume", "queued": "resume"}.get(data.status or "")
 
     # Compare against stored values under the same lock as the pause. A form
     # may echo the depth and persona on every tag edit.
@@ -359,6 +359,7 @@ def patch_crawl(request: HttpRequest, crawl_id: str, data: CrawlUpdateSchema):
     # run outside the DB transaction and finish before changing the persona.
     with crawl_lifecycle_lock(str(crawl.pk)) if capture_edit else nullcontext():
         expected_status = crawl.status
+        processes = None
         if delete:
             if not Crawl.objects.filter(pk=crawl.pk, status=expected_status).exists():
                 raise HttpError(409, "Crawl status changed during update")
@@ -369,7 +370,7 @@ def patch_crawl(request: HttpRequest, crawl_id: str, data: CrawlUpdateSchema):
             crawl = get_object_or_404(Crawl.objects.select_for_update(no_key=True), pk=crawl.pk)
             if capture_edit and crawl.status != expected_status:
                 raise HttpError(409, "Crawl status changed during update")
-            if delete:
+            if processes is not None:
                 processes.delete()
             if permissions and not permits_snapshot_link(config.get("PERMISSIONS", crawl.permissions), permissions):
                 config["PERMISSIONS"] = permissions

@@ -386,7 +386,8 @@ def transfer_inactive_crawl_owner(
                         if index_key in objects:
                             index = Path(temporary) / CONSTANTS.JSONL_INDEX_FILENAME
                             with remote.open(index_key, "rb") as source, index.open("wb") as out:
-                                shutil.copyfileobj(source, out)
+                                for chunk in source.chunks():
+                                    out.write(chunk)
                             if _rewrite_index(index, crawl_id, owner_id, new_owner.get_username(), moves, replacement):
                                 with index.open("rb") as src:
                                     replace_output(remote, index_key, src, objects, time(), hashlib.sha256(index.read_bytes()).digest())

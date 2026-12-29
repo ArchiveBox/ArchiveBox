@@ -96,6 +96,7 @@ def is_missing(error, storage=None, name=None):
         if name and isinstance(storage, ArchiveFTPStorage) and str(error).startswith(("550 ", "551 ")):
             parent, _, child = name.rpartition("/")
             storage._start_connection()
+            assert storage._connection is not None
             try:
                 entries = storage._connection.nlst(parent)
             except ftplib.error_perm as listing_error:
@@ -110,7 +111,8 @@ def is_missing(error, storage=None, name=None):
         if isinstance(error, ApiError):
             reason = error.error
             if isinstance(reason, DeleteError):
-                return reason.is_path_lookup() and reason.get_path_lookup().is_not_found()
+                lookup = reason.get_path_lookup() if reason.is_path_lookup() else None
+                return lookup is not None and lookup.is_not_found()
             return hasattr(reason, "is_path") and reason.is_path() and reason.get_path().is_not_found()
     if backend == BACKENDS["azure"][1]:
         from azure.core.exceptions import ResourceNotFoundError
@@ -130,6 +132,7 @@ def delete_if_exists(storage, name, *, directory=False):
     try:
         if isinstance(storage, ArchiveFTPStorage):
             storage._start_connection()
+            assert storage._connection is not None
             (storage._connection.rmd if directory else storage._connection.delete)(name)
         elif hasattr(storage, "sftp"):
             (storage.sftp.rmdir if directory else storage.sftp.remove)(storage._remote_path(name))
@@ -195,6 +198,7 @@ def delete_marked_outputs(storage, root, marker, lost):
             if not token:
                 return
             page = object_page(storage, prefix, token, recursive=False)
+            assert page is not None
     else:
         # FTP and SFTP delete files separately from directories. Drain
         # leaves first so empty plugin directories cannot retrigger the job.
@@ -326,6 +330,7 @@ class ArchiveFTPStorage(FTPStorage):
             # BytesIO. Spool one object at a time without buffering it in RAM.
             self._start_connection()
             assert self._connection is not None
+            assert content.name is not None
             with tempfile.TemporaryFile() as temp:
                 self._connection.retrbinary("RETR " + content.name, temp.write)
                 temp.seek(0)

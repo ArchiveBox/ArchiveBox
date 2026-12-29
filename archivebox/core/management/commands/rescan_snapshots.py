@@ -20,7 +20,7 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         process = Process.objects.get(pk=options["process_id"], worker_type__in=worker_types(scanned=True))
-        prefix = list(RESCAN_COMMAND)
+        prefix: list[str] = list(RESCAN_COMMAND)
         if options["storage"]:
             prefix.append(f"--storage={options['storage']}")
         expected = [*prefix, *options["paths"]]

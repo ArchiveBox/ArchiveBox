@@ -285,9 +285,11 @@ def _add_telemetry(payload, request, *, background=False):
     if request.user.is_superuser:
         from archivebox.workers.archive_jobs import archive_job_progress
 
-        # Share the sample across tabs without counting archive files or
-        # waiting for the minute-spaced collection aggregates.
-        if not getattr(request, "migration_warning", None):
+        # Only the visible admin monitor drives queue sampling. A background
+        # heartbeat must never start a count, and collection/metrics clients
+        # have no job bars to refresh. Both compact and expanded monitors
+        # send poll, including the immediate poll=0 after an admin action.
+        if not background and "poll" in request.GET and not getattr(request, "migration_warning", None):
             payload["archive_jobs"] = cache.get_or_set("archive-job-progress", archive_job_progress, timeout=1)
         payload["server_hostname"] = os.environ.get("ARCHIVEBOX_MACHINE_ID", "").strip() or socket.gethostname()
     if not background and request.GET.get("rows"):

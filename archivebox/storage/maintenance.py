@@ -58,6 +58,7 @@ def remote_files(remote, prefix, *, links=None, listed=None, sizes=True):
             if not token:
                 return
             page = object_page(remote, prefix, token)
+            assert page is not None
 
     directories = [prefix]
     while directories:

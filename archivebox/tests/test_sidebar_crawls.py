@@ -61,7 +61,7 @@ def test_crawl_sidebar_dates_and_snapshot_membership(admin_user, admin_client, z
             assert exported_ids(export, "csv") == ids
 
 
-@pytest.mark.django_db
+@pytest.mark.django_db(transaction=True)
 def test_crawl_sidebar_pages_and_permissions(admin_user, django_user_model, client):
     from django.contrib.auth.models import Permission
 
@@ -81,7 +81,21 @@ def test_crawl_sidebar_pages_and_permissions(admin_user, django_user_model, clie
     )
 
     assert client.get(sidebar, params, HTTP_HOST=ADMIN_TEST_HOST).json()["choices"] == []
+    from archivebox.cli.archivebox_crawl import transfer_owner_cmd
+    from archivebox.machine.models import Process
+    from archivebox.workers.archive_jobs import TRANSFER_WORKER_TYPE
+
+    # A queued transfer cannot grant access until the worker has moved
+    # the archive. Exercise both sides of that boundary before paginating.
+    Process.current()
     Crawl.objects.filter(pk__in=[row.pk for row in crawls]).update(created_by=staff)
+    assert client.get(sidebar, params, HTTP_HOST=ADMIN_TEST_HOST).json()["choices"] == []
+    jobs = list(Process.objects.filter(worker_type=TRANSFER_WORKER_TYPE, status="queued"))
+    assert len(jobs) == len(crawls)
+    for job in jobs:
+        transfer_owner_cmd.main(args=[*job.cmd[2:], "--process-id", str(job.pk)], standalone_mode=False)
+        job.refresh_from_db()
+        assert job.exit_code == 0
     selected = str(crawls[-1].pk)
     params.update(sidebar_sort="name", crawl=selected)
     page = client.get(sidebar, params, HTTP_HOST=ADMIN_TEST_HOST).json()

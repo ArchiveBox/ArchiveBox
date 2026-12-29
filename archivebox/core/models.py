@@ -1553,6 +1553,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
     emoji: str = "📄"
     BROWSER_EXTENSION_UPLOAD_HOOK_NAME = "on_Snapshot__archivebox_browser_extension_upload"
     DELETING_STATE = "deleting"
+    owner_id: int | None
 
     id = CompactUUIDField(primary_key=True, default=uuid7, editable=False, unique=True)
     created_at = models.DateTimeField(default=timezone.now, db_index=True)
@@ -1849,7 +1850,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         for snapshot in pending:
             if monotonic() >= report_at:
                 if not total:
-                    total = queryset.count() if drain else len(pending)
+                    total = len(pending) if isinstance(pending, list) else queryset.count()
                 report_accounts()
                 archive_progress(cls.DELETING_STATE, done, total, detail=cls.extract_domain_from_url(snapshot.url))
                 report_at = monotonic() + 1

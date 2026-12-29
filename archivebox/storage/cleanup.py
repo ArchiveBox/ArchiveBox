@@ -467,7 +467,13 @@ def storage_claim(job):
     with renew_process_claim(owner, name=f"{job.worker_type}-heartbeat") as lost:
         yield lost
         if not lost.is_set():
-            owner.filter(retry_at__gt=Now()).update(status="exited", exit_code=0, ended_at=Now(), retry_at=None, modified_at=Now())
+            owner.filter(retry_at__gt=Now()).update(
+                status="exited",
+                exit_code=job.exit_code or 0,
+                ended_at=Now(),
+                retry_at=None,
+                modified_at=Now(),
+            )
 
 
 def drain_deletions(storage, *, local_only=False):

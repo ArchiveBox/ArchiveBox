@@ -882,6 +882,62 @@ def test_remote_track_metadata_preview(admin_client, snapshot, settings, tmp_pat
 
 
 @pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("symlink", [False, True])
+def test_read_after_capture_moves_to_another_machine(snapshot, client, settings, tmp_path, symlink):
+    from django.utils import timezone
+    from archivebox.core.routes_util import get_snapshot_host
+    from archivebox.machine.models import Machine, Process
+
+    bucket = tmp_path / "bucket"
+    settings.STORAGES = {
+        **settings.STORAGES,
+        "archive_remote": {"BACKEND": "django.core.files.storage.FileSystemStorage", "OPTIONS": {"location": bucket}},
+    }
+    snapshot.config = {"PERMISSIONS": "public"}
+    snapshot.save(update_fields=["config"])
+    path = snapshot.output_dir / "title/title.txt"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # Equal lengths reproduce the stale read even when HEAD looks correct.
+    old, current = snapshot.url.encode(), snapshot.url.upper().encode()
+    assert old != current
+    if symlink:
+        path.with_name("previous.txt").write_bytes(old)
+        path.symlink_to("previous.txt")
+    else:
+        path.write_bytes(old)
+    name = path.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
+    remote = bucket / name
+    remote.parent.mkdir(parents=True)
+    hook = Process.objects.create(machine=Machine.current(), process_type="hook", status="exited", started_at=timezone.now())
+    if symlink:
+        remote.with_name("current.txt").write_bytes(current)
+        remote.symlink_to("current.txt")
+    else:
+        remote.write_bytes(current)
+    result = ArchiveResult.objects.create(
+        snapshot=snapshot,
+        plugin="title",
+        process=hook,
+        status="succeeded",
+        start_ts=hook.started_at,
+        end_ts=timezone.now(),
+    )
+    assert snapshot.seal()
+    entry = File.objects.create(snapshot=snapshot, archiveresult=result, path=name)
+    host = get_snapshot_host(str(snapshot.pk))
+    url = "/title/title.txt?raw=1"
+    response = client.get(url, HTTP_HOST=host, HTTP_RANGE="bytes=0-4")
+    assert response.status_code == 206
+    assert b"".join(response.streaming_content) == current[:5]
+    response = client.get(url, HTTP_HOST=host)
+    assert response.status_code == 200
+    assert b"".join(response.streaming_content) == current
+    assert path.read_bytes() == old and remote.read_bytes() == current
+    entry.refresh_from_db()
+    assert entry.process_id == hook.pk
+
+
+@pytest.mark.django_db(transaction=True)
 def test_cloud_replay_uses_catalog_for_range_head_and_directory(snapshot, client, settings, tmp_path):
     from archivebox.core.routes_util import get_snapshot_host
     from archivebox.storage.workers import reconcile
@@ -1033,7 +1089,9 @@ def test_restore_preserves_link_across_nodes(snapshot, settings, tmp_path, clien
     link.symlink_to(target)
     snapshot.write_index_jsonl()
     assert snapshot.seal()
-    storage = storages["archive"]
+    from archivebox.storage.backends import archive_storage
+
+    storage = archive_storage()
     reconcile(storage, {})
     name = link.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
     (bucket / name if local_link else link).unlink()
@@ -1101,13 +1159,27 @@ def test_delayed_upload_uses_the_last_capture_process(snapshot, settings, tmp_pa
     assert remote.read_bytes() == pages[0].read_bytes()
     prepare_rerun(snapshot)
     result.process = Process.objects.create(machine=Machine.current(), parent=Process.current(), process_type="hook", status="exited")
+    # Use a child process like a real hook. An immediate in-process
+    # write on Linux can receive a ctime from before start_ts, correctly
+    # disqualifying that inode from replacing an existing object.
+    import subprocess
+    import sys
+
     result.start_ts = timezone.now()
     path.unlink()
-    if symlink:
-        path.symlink_to(pages[1].name)
-    else:
-        path.write_bytes(pages[1].read_bytes())
+    write = "output.symlink_to(page.name)" if symlink else "output.write_bytes(page.read_bytes())"
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            f"from pathlib import Path; import sys; output, page = map(Path, sys.argv[1:]); {write}",
+            str(path),
+            str(pages[1]),
+        ],
+        check=True,
+    )
     result.end_ts = timezone.now()
+    assert result.start_ts.timestamp() <= path.lstat().st_ctime_ns / 1e9 <= result.end_ts.timestamp()
     result.output_files = {"index.html": {"size": path.stat().st_size}}
     result.save()
     snapshot.write_index_jsonl()
@@ -2247,7 +2319,7 @@ def test_scanner_queues_only_and_worker_rechecks_seal(snapshot, settings, tmp_pa
     snapshot.write_index_jsonl()
     assert snapshot.seal()
     remote = bucket / output.relative_to(CONSTANTS.ARCHIVE_DIR)
-    (job,) = scan_uploads([snapshot])
+    ((job, _),) = scan_uploads([snapshot])
     assert job.status == "queued"
     assert job.machine_id == Process.current().machine_id
     assert not remote.exists()
@@ -2262,7 +2334,7 @@ def test_scanner_queues_only_and_worker_rechecks_seal(snapshot, settings, tmp_pa
     assert (job.status, job.exit_code) == ("exited", 0)
     assert not remote.exists()
     assert snapshot.seal()
-    (job,) = scan_uploads([snapshot])
+    ((job, _),) = scan_uploads([snapshot])
     from django.utils import timezone
 
     reconcile(storages["archive"], {}, since=timezone.now())
@@ -2372,6 +2444,10 @@ def test_published_manifest_conflict_rechecks_only_the_index(snapshot, settings,
     with CaptureQueriesContext(connection) as queries:
         reconcile(storage, {})
     assert "FileExistsError" in caplog.text
+    from archivebox.machine.models import Process
+    from archivebox.workers.archive_jobs import UPLOAD_WORKER_TYPE
+
+    assert Process.objects.filter(worker_type=UPLOAD_WORKER_TYPE, status="exited", exit_code=1).exists()
     assert "index.jsonl" not in read_checkpoint(checkpoint)
     assert local.read_bytes() == changed and (bucket / name).read_bytes() == published
     assert File.objects.get(snapshot=snapshot, path=str(name)).size == len(published)
@@ -2438,6 +2514,12 @@ def test_restart_publishes_interrupted_snapshots_before_rechecking_completed_one
     # newer seals, even if the preview worker had nothing to publish.
     assert order.index(static.pk) < order.index(interrupted.pk)
     assert order.index(interrupted.pk) < order.index(later.pk) < order.index(untouched.pk)
+    from archivebox.storage.workers import queued_uploads, scan_uploads
+
+    # Discovery and execution read different model instances. The worker
+    # must preserve the interrupted uploads' priority across that boundary.
+    resumed = {row.pk for _, row, resuming in queued_uploads(scan_uploads(sealed_captures(None, set()))) if resuming}
+    assert resumed == {static.pk, interrupted.pk, later.pk, untouched.pk}
     reconcile(storage, {})
     for snap in pages:
         index = snap.output_dir / "index.jsonl"

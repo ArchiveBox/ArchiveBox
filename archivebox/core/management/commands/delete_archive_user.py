@@ -22,7 +22,7 @@ from django.utils import timezone
 
 from archivebox.base_models.models import ModelWithOutputDir
 from archivebox.config import CONSTANTS
-from archivebox.core.models import Folder, Snapshot, Tag
+from archivebox.core.models import Folder, Snapshot, SnapshotQuerySet, Tag
 from archivebox.core.permissions import personal_snapshots
 from archivebox.crawls.locks import crawl_lifecycle_lock
 from archivebox.crawls.models import Crawl, CrawlSchedule
@@ -137,7 +137,7 @@ def delete_archive_user(
                 raise PermissionDenied(f"Missing permission to delete {model._meta.verbose_name}.")
         return collector
 
-    snapshots = Snapshot.objects.using(using).filter(personal_snapshots(user))
+    snapshots = cast(SnapshotQuerySet, Snapshot.objects.using(using).filter(personal_snapshots(user)))
     crawls = Crawl.objects.using(using).filter(created_by_id=user_id)
     personas = Persona.objects.using(using).filter(created_by_id=user_id)
     if resume and user.is_active:
@@ -318,6 +318,7 @@ class Command(BaseCommand):
             raise CommandError("The Process does not belong to this account deletion.")
 
         code = 1
+        retry_at = None
         next_command = [*args, "--resume"]
         try:
             retry_at = delete_archive_user(

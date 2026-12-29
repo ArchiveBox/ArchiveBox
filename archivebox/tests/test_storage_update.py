@@ -2410,8 +2410,8 @@ def test_queued_cleanup_requires_original_marker(snapshot, replace):
     assert scan_page({}, 20) <= 20
     job = Process.objects.get(worker_type="storage-delete-local", status="queued")
     marker.unlink()
+    updated = timezone.now().isoformat()
     if replace:
-        updated = timezone.now().isoformat()
         marker.write_text(updated)
     drain_deletions(archive_storage())
     job.refresh_from_db()

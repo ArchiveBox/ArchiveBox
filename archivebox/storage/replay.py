@@ -20,6 +20,7 @@ class RecordedOutput:
     st_size: int
     st_mtime: float
     mimetype: str = ""
+    superseded: bool = False
 
 
 def recorded_replay_files(root):
@@ -152,7 +153,7 @@ class RemoteFileReader(RangedFileReader):
         self.first_chunk = None
         self.iterator = None
 
-    def _prime(self):
+    def open_file(self):
         remote = archive_storage().remote
         if remote is None:
             raise FileNotFoundError(self.name)
@@ -169,7 +170,10 @@ class RemoteFileReader(RangedFileReader):
                 name = link_destination(name, os.readlink(path))
             else:
                 raise SuspiciousFileOperation(name)
-        chunks = iter(RangedFileReader(remote.open(name, "rb"), self.start, self.stop))
+        return remote.open(name, "rb")
+
+    def _prime(self):
+        chunks = iter(RangedFileReader(self.open_file(), self.start, self.stop))
         first = next(chunks, None)
         if first is None:
             raise FileNotFoundError(self.name)

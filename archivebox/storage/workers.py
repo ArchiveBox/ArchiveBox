@@ -744,7 +744,7 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
 
     def pending_files():
         nonlocal total, last_used
-        for source_name, info in chain((first,) if first else (), paths):
+        for source_name, info in chain((first,), paths) if first is not None else paths:
             signature = fingerprint(info)
             # Checkpoints describe the actual local directory entry, even
             # when the catalog needs a UTF-8 representation for that path.
@@ -1374,7 +1374,10 @@ def scan_uploads(captures, *, previews=False):
         # Standalone storage workers need the same registered parent as
         # the runner. Empty incremental scans must not write Process rows.
         Process.current()
-        yield enqueue_storage_upload(page, previews=previews)
+        job = enqueue_storage_upload(page, previews=previews)
+        # The query annotation is a scheduling hint only. A recovered job
+        # was itself interrupted, so prioritize its whole page on restart.
+        yield job, {row.pk for row in page if hasattr(row, "resume_from")}
 
 
 def queued_uploads(jobs, *, previews=False):
@@ -1405,7 +1408,7 @@ def queued_uploads(jobs, *, previews=False):
     # Evaluate before enqueue so a new page cannot appear in both streams.
     # The worker pulls one page at a time, keeping the queue bounded even
     # when discovery is much faster than a multi-gigabyte transfer.
-    for job in chain(list(pending[:50]), jobs):
+    for job, interrupted in chain(((job, None) for job in list(pending[:50])), jobs):
         with storage_claim(job) as lost:
             if lost is None:
                 continue
@@ -1425,7 +1428,7 @@ def queued_uploads(jobs, *, previews=False):
                         # Report captures visited in this batch. A page can
                         # include outputs already verified on a previous pass.
                         archive_progress(job.pk, done, len(ids), detail=pk)
-                        yield capture
+                        yield job, capture, interrupted is None or capture.pk in interrupted
             finally:
                 clear_archive_progress(job.pk)
 
@@ -1461,11 +1464,10 @@ def reconcile(storage, verified, *, since=None, retry=None, max_bytes=0, min_age
     # Finish each set of snapshot pages before discovering crawl directories.
     # A restart during crawl discovery must not postpone cache eviction.
     jobs = chain.from_iterable(scan_uploads(sealed_captures(since, retry, models=(model,))) for model in (Snapshot, Crawl))
-    for capture in queued_uploads(jobs):
+    for job, capture, resuming in queued_uploads(jobs):
         # Each incremental pass drains an entire batch of newer seals. Don't
         # let that queue jump ahead of every interrupted upload after restart.
         # Imports and cache checks still yield, and previews run independently.
-        resuming = getattr(capture, "resume_from", None) is not None
         if since is None and not resuming and time.monotonic() >= next_poll:
             started = incremental(started)
             next_poll = time.monotonic() + 2
@@ -1495,6 +1497,9 @@ def reconcile(storage, verified, *, since=None, retry=None, max_bytes=0, min_age
             # Leave the watermark alone so late files on this node are retried.
             continue
         except Exception as error:
+            # Continue the rest of this page, but never report a failed
+            # transfer as a successful worker exit.
+            job.exit_code = 1
             # A regenerated index or an earlier worker's output can differ
             # from the sealed copy. Retain both and recheck on a change or
             # full pass. An unrelated seal cannot resolve that collision.
@@ -1580,12 +1585,13 @@ def run(*, previews=False, catalog=False):
                 ids = wait(2)
                 close_old_connections()
                 captures = settled(Snapshot).filter(pk__in=ids).only("pk")
-                for capture in queued_uploads(scan_uploads(captures, previews=True), previews=True):
+                for job, capture, _ in queued_uploads(scan_uploads(captures, previews=True), previews=True):
                     try:
                         upload_capture(capture, storage, previews=True)
                     except UploadBusy:
                         continue
                     except Exception:
+                        job.exit_code = 1
                         logger.exception("Preview upload failed for Snapshot %s", capture.pk)
 
     # Remote-only captures never reach the local upload walk. Check their

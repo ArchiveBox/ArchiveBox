@@ -364,8 +364,9 @@ def test_worker_can_delete_the_account_that_queued_its_own_deletion(
 
     Process.current()
     client.force_login(admin_user)
+    from archivebox.core.models import Snapshot
+
     if with_snapshot:
-        from archivebox.core.models import Snapshot
         from archivebox.crawls.models import Crawl
 
         crawl = Crawl.objects.create(created_by=admin_user, urls=recursive_test_site["root_url"])

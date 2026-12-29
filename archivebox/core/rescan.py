@@ -619,7 +619,7 @@ def scan_page(state: dict, budget: int, listings: dict | None = None) -> int:
     sizes = {}
     used = 0
 
-    def mark(path, mtime=0, sibling=None):
+    def mark(path, mtime: float = 0, sibling=None):
         nonlocal used
         # A fresh marker by itself only needs a database check for a
         # deletion from a peer. Never budget a read for an absent row.
@@ -762,6 +762,7 @@ def scan_page(state: dict, budget: int, listings: dict | None = None) -> int:
             return False
         try:
             relative = directory.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
+            info = None
             if remote is None:
                 used += 1
                 info = directory.lstat()
@@ -784,6 +785,7 @@ def scan_page(state: dict, budget: int, listings: dict | None = None) -> int:
                             sizes[directory] = remote.size(key)
                             candidates[directory] = (0, 0)
                     return True
+                assert info is not None
                 try:
                     marker = (directory / DELETED_AT).lstat()
                 except FileNotFoundError:
@@ -839,6 +841,7 @@ def scan_page(state: dict, budget: int, listings: dict | None = None) -> int:
             name = names.pop()
             key = (*parts, name)
             path = directory / name
+            changed = False
             if not parts and remote is not None:
                 path /= CONSTANTS.SNAPSHOTS_DIR_NAME
             elif not parts:
@@ -852,13 +855,14 @@ def scan_page(state: dict, budget: int, listings: dict | None = None) -> int:
                     user_stat = path.lstat()
                     is_directory = stat.S_ISDIR(user_stat.st_mode)
                 except OSError:
-                    is_directory = False
+                    state["cursor"] = key
+                    continue
                 if not is_directory:
                     state["cursor"] = key
                     continue
                 path /= CONSTANTS.SNAPSHOTS_DIR_NAME
+                changed = user_stat.st_mtime >= state.get("walked", 0)
             if not parts and (not cursor or key != cursor[:1]):
-                changed = remote is None and user_stat.st_mtime >= state.get("walked", 0)
                 if not collect_account_marker(path.parent, changed=changed):
                     names.append(name)
                     return False
@@ -1122,7 +1126,8 @@ def reconcile_rescan(directories: list[Path], process_id=None) -> None:
                 with tempfile.TemporaryDirectory() as tmp:
                     manifest = Path(tmp) / CONSTANTS.JSONL_INDEX_FILENAME
                     with remote.open(name, "rb") as source, manifest.open("wb") as dest:
-                        shutil.copyfileobj(source, dest)
+                        for chunk in source.chunks():
+                            dest.write(chunk)
                     outcome = _reconcile_directory(path, parents, automatic=True, manifest=manifest)
                 if outcome != "Skipped":
                     rescan_snapshot(Snapshot.objects.get(pk=pk), storage)
@@ -1229,6 +1234,7 @@ def scan_plugins(config, scanner, history=None):
             seen.intersection_update(recent)
             fresh = [pk for pk in recent if pk not in seen]
             page = []
+            size = 0
             # Limit *before* checking leases, even for millions of queued
             # bookmarks. Reserve at least half of each page for storage.
             key = ":".join(task)
@@ -1377,7 +1383,8 @@ def continuous_rescan(listings: dict | None = None, *, config=None, state=None, 
         # to another account after a storage configuration change.
         target = destination() if "archive_remote" in settings.STORAGES else None
         if target != state.get("target"):
-            state = {"target": target}
+            state.clear()
+            state["target"] = target
             if listings is not None:
                 listings.clear()
         state["previous_since"] = state.get("since", now - SETTLE_SECONDS)

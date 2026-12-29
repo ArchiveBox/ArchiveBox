@@ -259,7 +259,8 @@ def _open_archive_path(
     fullpath = Path(safe_join(root, rel_path))
     if any(part.casefold() == ".persona" for part in Path(rel_path).parts):
         raise Http404("Browser runtime files are not archive outputs")
-    if "archive_remote" in settings.STORAGES and request is not None and (snapshot := request.__dict__.get("archivebox_snapshot")):
+    snapshot = request.__dict__.get("archivebox_snapshot") if request is not None and "archive_remote" in settings.STORAGES else None
+    if request is not None and snapshot is not None:
         # A cold miss can use recorded metadata for HEAD, listings and ranges.
         # Local hits continue through the pinned inode path below.
         if not fullpath.exists() and fullpath.is_symlink():
@@ -364,6 +365,30 @@ def _open_archive_path(
                 pinned = fullpath
             if not (stat.S_ISREG(info.st_mode) or stat.S_ISDIR(info.st_mode)):
                 raise Http404("Archive output is not a file or directory")
+        # A paused crawl can finish on a different machine. The old hook's
+        # output may still exist here, even with the exact same size. Only
+        # an already published file whose producer started AFTER this inode
+        # changed can supersede it. Directory times, scan order and upload
+        # times cannot establish that. Never replace files during a read.
+        # This check belongs on an actual file request, never the snapshot
+        # detail page. Restored copies newer than the seal need no query.
+        if snapshot is not None and stat.S_ISREG(info.st_mode) and info.st_ctime < snapshot.modified_at.timestamp():
+            from archivebox.storage.backends import archive_storage
+            from archivebox.storage.models import File
+            from archivebox.storage.replay import RecordedOutput
+
+            requested = root / rel_path
+            name = requested.relative_to(archive_storage().location).as_posix()
+            changed = datetime.fromtimestamp(info.st_ctime, UTC)
+            newer = (
+                File.objects.filter(snapshot=snapshot, path=name, process__started_at__gt=changed)
+                .values_list("size", "mimetype", "process__started_at")
+                .first()
+            )
+            if newer:
+                size, mime, started = newer
+                yield requested, rel_path, root, None, RecordedOutput(stat.S_IFREG, size, started.timestamp(), mime, superseded=True)
+                return
         # procfs opens this checked inode even if the capture concurrently replaces
         # its filename. Keep the descriptor alive until the response owns a reader.
         yield fullpath, rel_path, root, pinned, info
@@ -1598,7 +1623,13 @@ def serve_static_with_byterange_support(
             # Delay payload I/O until the representation actually needs bytes:
             # HEAD, 304, and viewer wrappers only need the pinned metadata.
             with measure_replay_io(request, "source_open"):
-                if pinned is None:
+                if getattr(statobj, "superseded", False):
+                    from archivebox.storage.replay import RemoteFileReader
+
+                    # Document renderers need a seekable source. A restore
+                    # would return the very same superseded local file.
+                    source = RemoteFileReader(fullpath).open_file()
+                elif pinned is None:
                     from archivebox.storage.backends import archive_storage
 
                     storage = archive_storage()
@@ -2399,10 +2430,10 @@ def _serve_static_response(
 
     # HEAD must not open the payload: a FUSE open can start remote downloads,
     # and ASGI consumes a streaming iterator even when no wire body is needed.
-    remote_stream = pinned is None and request.method != "HEAD" and statobj.st_size and not enrich_document and not fullpath.is_file()
+    remote_stream = pinned is None and request.method != "HEAD" and statobj.st_size and not enrich_document
     # Cache small complete reads only when a worker is configured to reclaim
     # them. Media seeks must never turn into full-object downloads.
-    if remote_stream and request.method == "GET" and "HTTP_RANGE" not in request.META:
+    if remote_stream and not statobj.superseded and request.method == "GET" and "HTTP_RANGE" not in request.META:
         remote_stream = statobj.st_size > min(settings.ARCHIVE_STORAGE_CACHE_MAX_BYTES, 8 * 1024 * 1024)
     remote_reader = None
     if remote_stream:
