@@ -1,0 +1,27 @@
+archivebox/crawls/locks.py
+  s_3904e21b37ea98::t_aee91fd41dbb43 398,416-418,422,435,439
+archivebox/storage/cleanup.py
+  s_3904e21b37ea98::t_131d8a8dcf3701 463-466,470,476
+archivebox/storage/workers.py
+  s_3904e21b37ea98::t_b2c83fa058f217 1422-1437
+archivebox/tests/test_postgres_backend.py
+  s_3904e21b37ea98::t_0cd26a5b7743c0 1831-1881,1885-1886
+archivebox/workers/archive_jobs.py
+  s_3904e21b37ea98::t_6afe76d2f8bc7f 3,85-87,92-98,100,122-124,126-127,149-155,158-180,185,217-218
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "ea79c55e748d04402ea76d9b9e44cce21930bb8c",
+  "prompts": {},
+  "sessions": {
+    "s_3904e21b37ea98": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c31c-cb8c-7201-9667-d0880fd7ef89",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
