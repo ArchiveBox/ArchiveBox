@@ -1,0 +1,41 @@
+archivebox/core/list_results_util.py
+  s_295407bc7af648::t_ff2c054e0801b0 278-279,324,347,366-367,369,371-375
+archivebox/core/templates/static/directory_index.html
+  s_295407bc7af648::t_6f06acf2bdc382 987,1007-1011
+archivebox/core/templates/static/preview_mode.html
+  s_295407bc7af648::t_a3979c6dc667c5 1-2,43,101,196
+archivebox/core/templatetags/core_tags.py
+  s_295407bc7af648::t_b4c0ac9238d1c6 43,360-365,444,446,450-451,455,476-477,890-891,893,1829
+archivebox/core/views.py
+  s_295407bc7af648::t_04e4ce002185df 1079,1086-1089,1091-1093,1150-1155
+archivebox/misc/serve_static.py
+  s_295407bc7af648::t_b14f0bbc5816fe 56,956,1052,2141,2187,2330
+archivebox/plugins/cards.py
+  s_295407bc7af648::t_d5d05abe2776c1 57,59-62,122
+archivebox/plugins/discovery.py
+  s_295407bc7af648::t_c7c5923ea1d8ca 409-419,458-460,462,1010,1027,1036
+archivebox/search/language.py
+  s_295407bc7af648::t_785bcb977b45e8 668-670,672-680,684-688,699-706,726,728,735,739-753,844-848,856,973
+archivebox/templates/core/viewer_theme.html
+  s_295407bc7af648::t_8d86a93b545c9c 22,60
+archivebox/tests/test_operator_search.py
+  s_295407bc7af648::t_bd128099e4bb5c 282-290,292,339
+archivebox/tests/test_plugin_replay_capabilities.py
+  s_295407bc7af648::t_1c97dc7d1dbd5c 225-236
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "969238071ccff7fa1e6c50238026c7ce1cb73ebb",
+  "prompts": {},
+  "sessions": {
+    "s_295407bc7af648": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c3e4-3cac-7133-815a-950c0aa0bd44",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
