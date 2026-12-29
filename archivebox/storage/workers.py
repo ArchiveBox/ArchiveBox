@@ -519,13 +519,13 @@ def local_upload_results(snapshot, prefix, *, other_processes=None):
     return {pk for pk, machine, _ in writers if machine == local}
 
 
-def upload_capture(capture, storage, since=0, *, candidates=None, previews=False, automatic=False, retry_since=None) -> bool:
+def upload_capture(capture, storage, since=0, *, candidates=None, previews=False, automatic=False, retry_since=None, progress=None) -> bool:
     """Return whether the worker can advance this directory's incremental scan."""
     with ExitStack() as stack:
-        return _upload_capture(capture, storage, since, candidates, stack, previews, automatic or previews, retry_since)
+        return _upload_capture(capture, storage, since, candidates, stack, previews, automatic or previews, retry_since, progress)
 
 
-def _upload_capture(capture, storage, since, candidates, stack, previews, automatic, retry_since):
+def _upload_capture(capture, storage, since, candidates, stack, previews, automatic, retry_since, progress):
     from abx_dl.output_files import guess_mimetype
     from archivebox.core.models import ArchiveResult, Snapshot
     from archivebox.crawls.models import Crawl
@@ -535,6 +535,17 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
     from archivebox.storage.s3 import ArchiveS3Storage
 
     from archivebox.config.constants import CONSTANTS
+
+    def report_work():
+        # Checkpoint hits, cached previews and rejected ownership never
+        # reach this point. Publish only while the worker is doing I/O.
+        if progress and isinstance(capture, Snapshot):
+            from archivebox.workers.archive_jobs import archive_progress
+
+            job, counts = progress
+            if not job.stdout:
+                counts.setdefault("start", time.time())
+                archive_progress(job, detail=Snapshot.extract_domain_from_url(capture.url), **counts)
 
     legacy = []
     upgrading = False
@@ -551,6 +562,7 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
             if previews:
                 return False
             with upload_claim(capture):
+                report_work()
                 root = migrate_local(capture, automatic=automatic)
                 if root is None:
                     return False
@@ -911,6 +923,7 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
                 batch = tuple(item for item in batch if written_here(item[2].removeprefix(prefix)))
                 if not batch:
                     continue
+        report_work()
         # Reuse the prefix inventory across batches, including the empty
         # inventory for a first upload.
         if existing is None and hasattr(storage.remote, "existing_outputs"):
@@ -1000,6 +1013,7 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
                 partial_catalog = False
             if not written_here(alias):
                 continue
+            report_work()
             if existing is None and hasattr(storage.remote, "existing_outputs"):
                 existing = storage.remote.existing_outputs(prefix)
             name = storage_name(prefix + alias)
@@ -1116,7 +1130,7 @@ def with_snapshot_paths(rows):
     )
 
 
-def local_capture_pages(rows):
+def local_capture_pages(rows, progress=None):
     from uuid import UUID
     from archivebox.config.constants import CONSTANTS
     from archivebox.core.models import Snapshot
@@ -1129,7 +1143,7 @@ def local_capture_pages(rows):
     kind = CONSTANTS.SNAPSHOTS_DIR_NAME if snapshots else CONSTANTS.CRAWLS_DIR_NAME
     from django.db.models import Exists, F, OuterRef
 
-    unpublished = None
+    candidates = None
     if snapshots:
         from .maintenance import root_indexes
         from .models import File
@@ -1141,7 +1155,7 @@ def local_capture_pages(rows):
         # The root manifest is published without an ArchiveResult. Exclude
         # plugin output before evaluating the path suffix on large captures.
         manifests = root_indexes(files.filter(archiveresult_id=None))
-        unpublished = rows.filter(~Exists(manifests)).order_by()
+        candidates = rows.annotate(published=Exists(manifests)).order_by()
     seen = {}
     interrupted = {}
     for batch in batched(capture_directories(kind), 256):
@@ -1153,17 +1167,29 @@ def local_capture_pages(rows):
                 continue
             if pk not in seen:
                 paths[pk] = path
-        seen.update(dict.fromkeys(paths))
-        if unpublished is not None:
+        if candidates is not None:
             # Static files may have no preview at all. Resume when the local
             # manifest is ready but unpublished. Only stat missing manifests,
             # so imports and empty directories still yield to live seals.
-            for pk, modified in unpublished.filter(pk__in=paths).values_list("pk", "modified_at"):
-                if (paths[pk] / CONSTANTS.JSONL_INDEX_FILENAME).is_file():
+            for pk, modified, retry, published in candidates.filter(pk__in=paths).values_list(
+                "pk",
+                "modified_at",
+                "has_retry_plugins",
+                "published",
+            ):
+                if retry:
+                    continue
+                seen[pk] = None
+                if not published and (paths[pk] / CONSTANTS.JSONL_INDEX_FILENAME).is_file():
                     interrupted[pk] = modified
         else:
+            seen.update(dict.fromkeys(paths))
             yield rows.filter(pk__in=paths)
     if snapshots:
+        # Discovery already has the local working set. Give every page
+        # the same total without another walk, SQL count or job history.
+        if progress is not None:
+            progress["total"] = len(seen)
         # Keep only IDs between queries. Recheck eligibility when loading the
         # page because another worker may have requeued a capture meanwhile.
         for batch in batched(sorted(interrupted, key=interrupted.__getitem__), 256):
@@ -1175,10 +1201,13 @@ def local_capture_pages(rows):
         # so its bytes are counted only once toward cache eviction.
         timestamps = (p.name for p in _directories(CONSTANTS.ARCHIVE_DIR) if p.name.replace(".", "", 1).isdigit())
         for batch in batched(timestamps, 256):
-            yield [row for row in rows.filter(timestamp__in=batch) if row.pk not in seen]
+            page = [row for row in rows.filter(timestamp__in=batch) if row.pk not in seen]
+            if progress is not None:
+                progress["total"] += len(page)
+            yield page
 
 
-def sealed_captures(since, retry, *, models=None):
+def sealed_captures(since, retry, *, models=None, progress=None):
     from django.db.models import Q
     from archivebox.core.models import Snapshot
     from archivebox.crawls.models import Crawl
@@ -1199,14 +1228,29 @@ def sealed_captures(since, retry, *, models=None):
             rows = rows.select_related("created_by").only("id", "created_at", "urls", "created_by__username")
         rows = rows.order_by("-pk")
         if since is None:
-            for page in local_capture_pages(rows):
+            for page in local_capture_pages(rows, progress):
                 yield from (capture for capture in page if not capture.has_retry_plugins)
             continue
         remaining = rows
         while page := list(remaining[:256]):
             # A whole page may be awaiting reruns. Advance past the last row
             # read, even if no row on this page was eligible for upload.
-            yield from (capture for capture in page if not capture.has_retry_plugins)
+            # A seal reaches every machine sharing the database. Unlike
+            # the periodic walk, this query has no evidence of local files.
+            # Check only directory presence here. Deep changes (even late
+            # symlinks) need a worker walk, never infer them from root mtime.
+            from .inventory import snapshot_roots
+
+            for capture in page:
+                if capture.has_retry_plugins:
+                    continue
+                paths = snapshot_roots(capture) if model is Snapshot else (capture.output_dir,)
+                if any(path.is_dir() and not path.is_symlink() for path in paths):
+                    if progress is not None and model is Snapshot:
+                        progress["total"] += 1
+                    yield capture
+                else:
+                    retry.discard((model, capture.pk))
             remaining = rows.filter(pk__lt=page[-1].pk)
 
 
@@ -1390,7 +1434,6 @@ def queued_uploads(jobs, *, previews=False):
     from archivebox.workers.archive_jobs import (
         UPLOAD_WORKER_TYPE,
         PREVIEW_WORKER_TYPE,
-        archive_progress,
     )
 
     # Resume a worker interrupted after enqueue, including a page claimed
@@ -1419,22 +1462,15 @@ def queued_uploads(jobs, *, previews=False):
                     ready = settled(model).filter(pk__in=keys)
                     ready = with_snapshot_paths(ready) if model is Snapshot else ready.select_related("created_by")
                     rows.update(((model._meta.label_lower, row.pk), row) for row in ready)
-            for done, (label, pk) in enumerate(ids):
+            for label, pk in ids:
                 if lost.is_set():
                     raise UploadBusy(str(job.pk))
                 if capture := rows.get((label, UUID(pk))):
-                    # Report captures visited in this batch. A page can
-                    # include outputs already verified on a previous pass.
-                    # The worker already loaded the URL. Send only its
-                    # domain so admin polls never need a lookup per batch
-                    # or display credentials and query strings.
-                    url = (
-                        capture.url
-                        if isinstance(capture, Snapshot)
-                        else next((url for _, url in Crawl.iter_url_lines(capture.urls) if url), "")
-                    )
-                    archive_progress(job, done, len(ids), detail=Snapshot.extract_domain_from_url(url))
-                    yield job, capture, interrupted is None or capture.pk in interrupted
+                    try:
+                        yield job, capture, interrupted is None or capture.pk in interrupted
+                    finally:
+                        # The next item may be entirely checkpointed.
+                        job.stdout = ""
 
 
 def reconcile(storage, verified, *, since=None, retry=None, max_bytes=0, min_age=300, wait=None):
@@ -1467,7 +1503,8 @@ def reconcile(storage, verified, *, since=None, retry=None, max_bytes=0, min_age
 
     # Finish each set of snapshot pages before discovering crawl directories.
     # A restart during crawl discovery must not postpone cache eviction.
-    jobs = chain.from_iterable(scan_uploads(sealed_captures(since, retry, models=(model,))) for model in (Snapshot, Crawl))
+    counts = {"done": 0, "total": 0}
+    jobs = chain.from_iterable(scan_uploads(sealed_captures(since, retry, models=(model,), progress=counts)) for model in (Snapshot, Crawl))
     for job, capture, resuming in queued_uploads(jobs):
         # Each incremental pass drains an entire batch of newer seals. Don't
         # let that queue jump ahead of every interrupted upload after restart.
@@ -1491,7 +1528,10 @@ def reconcile(storage, verified, *, since=None, retry=None, max_bytes=0, min_age
                 candidates=candidates,
                 automatic=True,
                 retry_since=since if identity in retry else None,
+                progress=(job, counts),
             ):
+                if isinstance(capture, Snapshot):
+                    counts["done"] += 1
                 verified[key] = before
             else:
                 verified.pop(key, None)
@@ -1588,10 +1628,18 @@ def run(*, previews=False, catalog=False):
             while True:
                 ids = wait(2)
                 close_old_connections()
-                captures = settled(Snapshot).filter(pk__in=ids).only("pk")
+                # A peer's seal is delivered here too. Don't create a
+                # preview job for an absent or already published tree.
+                captures = (
+                    row
+                    for row in with_snapshot_paths(settled(Snapshot).filter(pk__in=ids))
+                    if row.output_dir.is_dir() and not checkpoint_path(storage, row).exists()
+                )
+                counts = {"done": 0, "total": len(ids)}
                 for job, capture, _ in queued_uploads(scan_uploads(captures, previews=True), previews=True):
                     try:
-                        upload_capture(capture, storage, previews=True)
+                        if upload_capture(capture, storage, previews=True, progress=(job, counts)):
+                            counts["done"] += 1
                     except UploadBusy:
                         continue
                     except Exception:

@@ -1847,18 +1847,28 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         # deletions independently of how fast the backing storage responds.
         total = done = 0
         report_at = 0.0
+        started = None
         for snapshot in pending:
-            if monotonic() >= report_at:
-                if not total:
-                    total = len(pending) if isinstance(pending, list) else queryset.count()
-                report_accounts()
-                archive_progress(cls.DELETING_STATE, done, total, detail=cls.extract_domain_from_url(snapshot.url))
-                report_at = monotonic() + 1
             try:
                 # A peer may already be stopping writers or deleting the
                 # same objects. Recheck the request after admission.
                 with crawl_lifecycle_lock(str(snapshot.crawl_id), blocking=False) as claimed:
                     if claimed and cls.objects.filter(pk=snapshot.pk, status=cls.DELETING_STATE).exists():
+                        if monotonic() >= report_at:
+                            # Waiting for another writer is not deletion work.
+                            # Count the queue once, regardless of page size.
+                            if not total:
+                                total = cls.objects.filter(status=cls.DELETING_STATE).count()
+                                started = timezone.now().timestamp()
+                            report_accounts()
+                            archive_progress(
+                                cls.DELETING_STATE,
+                                done,
+                                total,
+                                detail=cls.extract_domain_from_url(snapshot.url),
+                                start=started,
+                            )
+                            report_at = monotonic() + 1
                         owner = snapshot.owner or snapshot.crawl.created_by
                         snapshot.delete()
                         done += 1

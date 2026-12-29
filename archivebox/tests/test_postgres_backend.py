@@ -1683,8 +1683,7 @@ published(second)
         worker.communicate(timeout=15)
 
 
-@pytest.mark.parametrize("engine", ["sqlite", "postgres"])
-def test_storage_workers_share_upload_claims(request, tmp_path, engine):
+def _storage_nodes(request, tmp_path, engine):
     dbname = unique_dbname()
     nodes = []
     for machine in ("cabbage", "lime", "lemon", "retired"):
@@ -1733,6 +1732,91 @@ register_storage_worker()
     # All three storage workers have started before the first deletion.
     for data, env in nodes:
         run_archivebox_cmd(["manage", "shell", "-c", common], cwd=data, env=env, check=True)
+    return nodes, common
+
+
+@pytest.mark.parametrize("engine", ["sqlite", "postgres"])
+def test_storage_progress_across_workers(request, tmp_path, engine):
+    # Block an actual remote comparison across a heartbeat. The web server
+    # shares only the database. The first file must finish before the
+    # worker can report it, and the bar must disappear on completion.
+    nodes, common = _storage_nodes(request, tmp_path, engine)
+    data, env = nodes[1]
+    page = (
+        common
+        + """
+import os
+from django.utils import timezone
+from archivebox.storage.workers import reconcile
+from archivebox.storage.backends import archive_storage
+storage = archive_storage()
+crawl = Crawl.objects.create(urls="https://www.postgresql.org/docs/current/")
+for index, url in enumerate((crawl.urls, "https://www.postgresql.org/about/")):
+    snapshot = Snapshot.objects.create(crawl=crawl, url=url, status="started", downloaded_at=timezone.now())
+    path = snapshot.output_dir / "title/title.txt"
+    path.parent.mkdir(parents=True)
+    path.write_text(url)
+    snapshot.write_index_jsonl()
+    assert snapshot.seal()
+    if index:
+        remote = bucket / path.relative_to(storage.location)
+        remote.parent.mkdir(parents=True)
+        os.mkfifo(remote)
+        print("UPLOADING " + str(remote), flush=True)
+reconcile(storage, {})
+assert File.objects.filter(snapshot=snapshot, path__endswith="/title/title.txt").exists()
+"""
+    )
+    running = run_archivebox_cmd(["manage", "shell", "-c", page], cwd=data, env=env, wait=False)
+    assert running.stdout is not None and running.stderr is not None
+    remote = next((line.strip().split(" ", 1)[1] for line in running.stdout if line.startswith("UPLOADING ")), None)
+    assert remote, running.stderr.read()
+    try:
+        data, env = nodes[0]
+        monitor = (
+            common
+            + """
+import time
+from archivebox.workers.archive_jobs import archive_job_progress
+from archivebox.storage.workers import queued_uploads
+from archivebox.machine.models import Process
+with override_settings(ARCHIVE_STORAGE_UPLOAD=False):
+    deadline = time.monotonic() + 22
+    while True:
+        rows = archive_job_progress(live=True)
+        if rows:
+            break
+        assert time.monotonic() < deadline, rows
+        time.sleep(0.2)
+    row, = rows
+    assert row["unit"] == "snapshot paths", row
+    assert row["label"] == "Verifying storage" and row["done"] == 1 and row["total"] == 2 and not row["queued"], row
+    worker = Process.objects.get(worker_type="storage-upload", status="queued")
+    assert row["detail"] == worker.machine.hostname + " · www.postgresql.org", row
+    assert not list(queued_uploads([]))
+"""
+        )
+        result = run_archivebox_cmd(["manage", "shell", "-c", monitor], cwd=data, env=env)
+        assert result.returncode == 0, result.stderr
+    finally:
+        if running.poll() is None:
+            Path(remote).write_bytes(b"https://www.postgresql.org/about/")
+        running.communicate(timeout=15)
+    assert running.returncode == 0, running.stderr
+    completed = (
+        common
+        + """
+from archivebox.workers.archive_jobs import archive_job_progress
+assert not archive_job_progress(live=True)
+assert File.objects.filter(path__endswith="/title/title.txt").count() == 2
+"""
+    )
+    run_archivebox_cmd(["manage", "shell", "-c", completed], cwd=data, env=env, check=True)
+
+
+@pytest.mark.parametrize("engine", ["sqlite", "postgres"])
+def test_storage_workers_share_upload_claims(request, tmp_path, engine):
+    nodes, common = _storage_nodes(request, tmp_path, engine)
     owner = (
         common
         + """
@@ -1828,62 +1912,9 @@ assert (p.path / "cookies.txt").read_text() == "# Netscape HTTP Cookie File"
         result = run_archivebox_cmd(["manage", "shell", "-c", publish + replicate], cwd=data, env=env)
         assert result.returncode == 0, result.stderr
 
-    # Hold a real upload page open across a heartbeat. A web-only peer has
-    # its own empty cache and must see the same counter without taking work.
-    page = (
-        common
-        + """
-import sys
-from archivebox.storage.workers import queued_uploads, scan_uploads
-snapshot = Snapshot.objects.get()
-for job, capture, _ in queued_uploads(scan_uploads([snapshot, snapshot.crawl])):
-    if isinstance(capture, Snapshot):
-        upload("snapshot", capture.pk)
-    else:
-        print("UPLOADING", flush=True)
-        sys.stdin.readline()
-"""
-    )
-    data, env = nodes[1]
-    running = run_archivebox_cmd(["manage", "shell", "-c", page], cwd=data, env=env, wait=False, stdin=subprocess.PIPE)
-    try:
-        assert running.stdout is not None and running.stderr is not None
-        assert any(line.strip() == "UPLOADING" for line in running.stdout), running.stderr.read()
-        data, env = nodes[0]
-        monitor = (
-            common
-            + """
-import time
-from archivebox.workers.archive_jobs import archive_job_progress
-from archivebox.storage.workers import queued_uploads
-with override_settings(ARCHIVE_STORAGE_UPLOAD=False):
-    deadline = time.monotonic() + 20
-    while True:
-        rows = [row for row in archive_job_progress() if row["label"] == "Uploading captures"]
-        assert len(rows) == 1, rows
-        row = rows[0]
-        if row["done"] == 1:
-            break
-        assert time.monotonic() < deadline, rows
-        time.sleep(0.2)
-    assert row["total"] == 2 and not row["queued"], row
-    from archivebox.machine.models import Process
-    worker = Process.objects.get(worker_type="storage-upload", status="queued")
-    assert row["detail"] == worker.machine.hostname + " · www.postgresql.org", row
-    assert not list(queued_uploads([]))
-"""
-        )
-        result = run_archivebox_cmd(["manage", "shell", "-c", monitor], cwd=data, env=env)
-        assert result.returncode == 0, result.stderr
-    finally:
-        running.communicate(input="done\n", timeout=15)
-    assert running.returncode == 0, running.stderr
-
     cold = (
         common
         + """
-from archivebox.workers.archive_jobs import archive_job_progress
-assert not any(row["label"] == "Uploading captures" for row in archive_job_progress())
 from archivebox.storage.backends import archive_storage
 entry = File.objects.get(path__endswith="/title/title.txt")
 assert not Path(entry.path.path).exists()

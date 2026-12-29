@@ -38,7 +38,7 @@ def archive_jobs():
     jobs = {
         # These use the existing dedicated storage workers so a slow transfer
         # never occupies the runner that processes ownership changes.
-        UPLOAD_WORKER_TYPE: dict(label="Uploading captures", unit="captures", command=None),
+        UPLOAD_WORKER_TYPE: dict(label="Verifying storage", unit="snapshot paths", command=None),
         PREVIEW_WORKER_TYPE: dict(label="Uploading previews", unit="snapshots", command=None),
         Snapshot.DELETING_STATE: dict(
             label="Deleting snapshots",
@@ -118,19 +118,23 @@ def clear_archive_progress(key):
         caches["progress"].delete(f"archive-job:{key}")
 
 
-def archive_job_progress():
-    """Show active uploads per batch and group waiting work by queue."""
+def archive_job_progress(*, live=False):
+    """One row per operation. The queue also includes work that has not started."""
     from archivebox.storage.cleanup import destination
 
     now = time.time()
     target = destination()
-    uploads = []
     cache = caches["progress"]
     jobs = archive_jobs()
     rows = {}
 
     def add(kind, sample):
         if not sample or sample["at"] < now - 120 or sample["done"] >= sample["total"]:
+            return
+        # The admin header is for sustained work. Only a worker knows
+        # when it actually began I/O. Queue age, process startup and
+        # scanner page size tell us nothing about that.
+        if live and (sample.get("queued") or not sample.get("start") or now - sample["start"] < 3):
             return
         if kind not in rows:
             job = jobs[kind]
@@ -151,44 +155,38 @@ def archive_job_progress():
     # A load balancer may switch servers on every poll. Read the same
     # claimed batches on all of them, including the uploading node itself.
     # Only upload jobs have bounded JSON output. Never fetch rescan logs.
-    active = active.annotate(progress=Case(When(worker_type__in=storage, then="stdout")))
-    for item in active.values("pk", "worker_type", "status", "cmd", "started_at", "retry_at", "progress", "machine__hostname"):
+    # Filter by destination inside SQL. The live monitor only needs
+    # counters, never hundreds of paths from each command.
+    active = active.annotate(progress=Case(When(worker_type__in=storage, cmd__0=target, retry_at__gt=timezone.now(), then="stdout")))
+    fields = ("pk", "worker_type", "status", "progress", "machine__hostname")
+    if not live:
+        fields += ("cmd",)
+    for item in active.values(*fields):
         kind = item["worker_type"]
         queued = item["status"] == Process.StatusChoices.QUEUED
         if kind in storage:
-            if item["cmd"][0] != target:
-                continue
-            total = len(item["cmd"]) - 1
-            if not item["started_at"] or not item["retry_at"] or item["retry_at"].timestamp() <= now:
-                add(kind, dict(done=0, total=total, at=now, queued=True))
-                continue
-            # The claim is live even before its first heartbeat or during a
-            # single long transfer. The timestamp on the count can be older.
-            sample = json.loads(item["progress"]) if item["progress"] else {}
-            uploads.append(
-                dict(
-                    label=jobs[kind]["label"],
-                    unit=jobs[kind]["unit"],
-                    at=now,
-                    start=item["started_at"].timestamp(),
-                    queued=False,
-                    total=total,
-                    done=sample.get("done", 0),
-                    detail=" · ".join(filter(None, (item["machine__hostname"], sample.get("detail")))),
-                ),
-            )
-            continue
-        sample = cache.get(f"archive-job:{item['pk']}")
+            # Remote workers send the same sample on their existing lease
+            # renewal. An expired lease cannot keep an idle bar visible.
+            sample = json.loads(item["progress"]) if item["progress"] else None
+            if sample:
+                # An unchanged counter may represent one very large file.
+                # The current lease confirms that this sample is still live.
+                sample["at"] = now
+                sample["detail"] = " · ".join(filter(None, (item["machine__hostname"], sample.get("detail"))))
+        else:
+            sample = cache.get(f"archive-job:{item['pk']}")
         if not sample:
+            if live or kind in storage:
+                continue
             # A launched command also contains the executable prefix and
             # trailing process ID. Count only validated positional inputs.
             args = item["cmd"][2:] if queued else item["cmd"][5:-2]
             sample = dict(done=0, total=sum(not arg.startswith("--") for arg in args), at=now, queued=queued)
-        if item["started_at"]:
-            sample["start"] = item["started_at"].timestamp()
         add(kind, sample)
 
     requests = _archive_processes(*statuses, kinds=set(worker_types()) - set(scanned))
+    if live:
+        requests = requests.filter(status=Process.StatusChoices.RUNNING)
     # A worker can yield to another queue and resume on the same Process.
     # Only started requests can have a sample. Keep untouched bulk requests
     # grouped in SQL instead of fetching every command or opening a cache
@@ -208,14 +206,13 @@ def archive_job_progress():
             sample = cache.get(f"archive-job:{kind}")
             # A queued batch can outlive the disposable progress cache.
             # Count the indexed status until a worker reports its own totals.
-            if job.get("pending") and (not sample or sample.get("queued")):
+            if not live and job.get("pending") and (not sample or sample.get("queued")):
                 sample = dict(done=0, total=job["pending"](), at=now, queued=True)
             add(kind, sample)
     for kind, row in rows.items():
         if row["queued"] and not row["done"] and not row.get("start"):
             row["unit"] = jobs[kind].get("queued_unit", row["unit"])
-    uploads.sort(key=lambda row: row["start"])
-    return uploads + [rows[kind] for kind in jobs if kind in rows]
+    return [rows[kind] for kind in jobs if kind in rows]
 
 
 def enqueue_crawl_owner_transfer(crawl, owner_id: int, *, snapshot_id=None) -> Process:

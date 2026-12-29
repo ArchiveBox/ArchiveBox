@@ -1087,14 +1087,24 @@ def reconcile_rescan(directories: list[Path], process_id=None) -> None:
     cache = caches["progress"]
     errors = 0
     parents = {}
-    for done, path in enumerate(directories):
+    # Start the shared timer only after rechecking eligibility. A busy
+    # scanner can spend a long time ruling out directories without a
+    # single import, migration or file transfer.
+    started = None
+
+    def report():
+        nonlocal started
         if process_id:
+            started = started or time.time()
             archive_progress(
                 process_id,
                 done,
                 len(directories),
-                detail=path.parent.name if path.parent != CONSTANTS.ARCHIVE_DIR else path.name,
+                detail=path.parent.name if path.parent != CONSTANTS.ARCHIVE_DIR else "",
+                start=started,
             )
+
+    for done, path in enumerate(directories):
         try:
             require_writable()
             # Ownership transfers, deletions and cloud placeholders can all
@@ -1106,6 +1116,7 @@ def reconcile_rescan(directories: list[Path], process_id=None) -> None:
             ):
                 continue
             if path.parent == CONSTANTS.ARCHIVE_DIR:
+                report()
                 if remote is None:
                     from archivebox.cli.archivebox_update import drain_old_archive_dirs
 
@@ -1123,6 +1134,7 @@ def reconcile_rescan(directories: list[Path], process_id=None) -> None:
                 if snapshot and not settled(Snapshot).filter(pk=pk, crawl__status="sealed").exists():
                     continue
                 name = (path / CONSTANTS.JSONL_INDEX_FILENAME).relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
+                report()
                 with tempfile.TemporaryDirectory() as tmp:
                     manifest = Path(tmp) / CONSTANTS.JSONL_INDEX_FILENAME
                     with remote.open(name, "rb") as source, manifest.open("wb") as dest:
@@ -1132,6 +1144,7 @@ def reconcile_rescan(directories: list[Path], process_id=None) -> None:
                 if outcome != "Skipped":
                     rescan_snapshot(Snapshot.objects.get(pk=pk), storage)
             elif snapshot is None:
+                report()
                 outcome = _reconcile_directory(path, parents, automatic=True)
             else:
                 crawl_id = snapshot.crawl_id
@@ -1149,6 +1162,7 @@ def reconcile_rescan(directories: list[Path], process_id=None) -> None:
                 with crawl_lifecycle_lock(str(crawl_id), blocking=False, concurrent=True) as claimed:
                     if not claimed or not ready.filter(modified_at=snapshot.modified_at).exists():
                         continue
+                    report()
                     outcome = _reconcile_directory(path, parents, automatic=True)
                     if outcome != "Skipped":
                         path = snapshot.get_storage_path_for_version(Snapshot._fs_current_version())
@@ -1288,11 +1302,11 @@ def reconcile_plugin(task, ids, process_id=None):
     eligible = _scan_candidates()
     missing = set(job["scan"](env, ids))
     errors = 0
-    for done, pk in enumerate(ids):
+    # A peer may have finished some or all of this page since discovery.
+    started = time.time()
+    for done, pk in enumerate(pk for pk in ids if pk in missing):
         if process_id:
-            archive_progress(process_id, done, len(ids))
-        if pk not in missing:
-            continue
+            archive_progress(process_id, done, len(missing), start=started)
         try:
             process_snapshot(eligible, pk, job, task[0], env)
         except UploadPending:

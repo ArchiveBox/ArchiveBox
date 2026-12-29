@@ -2292,8 +2292,12 @@ def test_storage_pages_past_pending_plugin_retries(crawl):
     # using the last row read even when the worker can publish none of them.
     expected = [ordered[1].pk, ordered[0].pk]
     assert list(settled(Snapshot).order_by("-pk").values_list("pk", flat=True)) == expected
+    progress = {}
     with CaptureQueriesContext(connection) as queries:
-        assert [row.pk for row in sealed_captures(None, set()) if isinstance(row, Snapshot)] == expected
+        assert [row.pk for row in sealed_captures(None, set(), progress=progress) if isinstance(row, Snapshot)] == expected
+    # Exclude pending retries across page boundaries. Discovery knows
+    # the eligible total but cannot advance worker completion.
+    assert progress == {"total": len(expected)}
     # Applying the JSON lookup in WHERE causes a full scan and sort per
     # page on PostgreSQL even with an index on the pagination key.
     for query in queries:
@@ -2324,7 +2328,9 @@ def test_scanner_queues_only_and_worker_rechecks_seal(snapshot, settings, tmp_pa
     assert job.machine_id == Process.current().machine_id
     assert not remote.exists()
     assert not File.objects.filter(snapshot=snapshot).exists()
-    assert any(row["queued"] and row["total"] == 1 and row["label"] == "Uploading captures" for row in archive_job_progress())
+    assert job.cmd[1:] == [f"core.snapshot:{snapshot.pk}"]
+    # Queuing a page and even opening a local cache do not imply an upload.
+    assert not archive_job_progress()
     # A restart separates discovery from execution. A queued ID grants no
     # right to publish a directory a runner has since reopened for writing.
     snapshot.status = snapshot.StatusChoices.STARTED
@@ -2341,7 +2347,7 @@ def test_scanner_queues_only_and_worker_rechecks_seal(snapshot, settings, tmp_pa
     job.refresh_from_db()
     assert (job.status, job.exit_code) == ("exited", 0)
     assert remote.read_bytes() == output.read_bytes()
-    assert not any(row["label"] == "Uploading captures" for row in archive_job_progress())
+    assert not archive_job_progress()
 
 
 def test_periodic_upload_only_loads_local_captures(crawl):
@@ -2370,6 +2376,13 @@ def test_periodic_upload_only_loads_local_captures(crawl):
     (CONSTANTS.ARCHIVE_DIR / local.timestamp).mkdir()
     found = [row.pk for row in sealed_captures(None, set()) if isinstance(row, Snapshot)]
     assert peer.pk not in found
+    # A seal notification is visible on every machine. A peer with no
+    # local tree has nothing to verify, even when it sees the same DB row.
+    from archivebox.storage.workers import scan_uploads
+    from django.utils import timezone
+
+    recent = sealed_captures(timezone.now(), {(Snapshot, peer.pk)}, models=(Snapshot,))
+    assert not list(scan_uploads(recent))
     assert sorted(found) == sorted(page.pk for page in (local, legacy, dashed))
 
 

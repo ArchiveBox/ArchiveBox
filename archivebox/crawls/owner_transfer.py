@@ -259,6 +259,7 @@ def transfer_inactive_crawl_owner(
     *,
     expected_owner_id: int | None = None,
     snapshot_id: UUID | None = None,
+    process_id: UUID | None = None,
 ) -> None:
     """Move one inactive Crawl from an explicit collection maintenance worker."""
     from uuid import uuid4, uuid5
@@ -312,6 +313,11 @@ def transfer_inactive_crawl_owner(
                 modified_at=timezone.now(),
                 config={"PERMISSIONS": snapshot.permissions or "private"},
             )
+        # A revoked request or waiting for the crawl lock moves no files.
+        if process_id:
+            from archivebox.workers.archive_jobs import archive_progress
+
+            archive_progress(process_id, 0, 1, detail=new_owner.get_username(), start=time())
         # Legacy timestamp directories have no owner component. Reuse the
         # verified layout migration before calculating either owner's paths.
         storage = archive_storage()

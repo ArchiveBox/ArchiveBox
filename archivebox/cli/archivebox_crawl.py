@@ -434,12 +434,21 @@ def transfer_owner_cmd(crawl_id, expected_owner_id, new_owner_id, process_id, sn
 
     code = 1
     try:
-        transfer_inactive_crawl_owner(crawl_id, new_owner_id, expected_owner_id=expected_owner_id, snapshot_id=snapshot_id)
+        transfer_inactive_crawl_owner(
+            crawl_id,
+            new_owner_id,
+            expected_owner_id=expected_owner_id,
+            snapshot_id=snapshot_id,
+            process_id=process.pk,
+        )
         code = 0
     except (ObjectDoesNotExist, ValidationError, OSError) as error:
         Process.objects.filter(pk=process.pk).update(stderr=str(error))
         raise click.ClickException(str(error)) from error
     finally:
+        from archivebox.workers.archive_jobs import clear_archive_progress
+
+        clear_archive_progress(process.pk)
         process.refresh_from_db()
         process.mark_exited(exit_code=code)
 
