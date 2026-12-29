@@ -427,7 +427,7 @@ def test_public_add_does_not_resolve_hidden_plugin_settings(client, add_staff, a
         config={"PERMISSIONS": "public", "TIMEOUT": 123, "CRAWL_MAX_CONCURRENT_SNAPSHOTS": 2, "ONLY_NEW": False},
     )
     effective = get_config(persona=persona)
-    public_keys = {"CRAWL_MAX_CONCURRENT_SNAPSHOTS", "DELETE_AFTER", "ONLY_NEW", "PERMISSIONS", "TIMEOUT"}
+    public_keys = {"CRAWL_AFFINITY", "CRAWL_MAX_CONCURRENT_SNAPSHOTS", "DELETE_AFTER", "ONLY_NEW", "PERMISSIONS", "TIMEOUT"}
     profiler = cProfile.Profile()
     response = profiler.runcall(client.get, reverse("add"), HTTP_HOST=ADMIN_HOST)
     assert response.status_code == 200
@@ -1744,7 +1744,24 @@ def test_crawl_affinity(client, admin_user, initialized_persona, add_staff):
     assert Crawl.objects.get(urls=data["url"]).config["CRAWL_AFFINITY"] == ""
 
     client.force_login(add_staff)
-    assert client.get(reverse("add"), {"preview_affinity": ""}, HTTP_HOST=ADMIN_HOST).status_code == 403
-    data.update(url="https://docs.archivebox.io/", crawl_affinity="")
+    page = client.get(reverse("add"), HTTP_HOST=ADMIN_HOST)
+    assert fromstring(page.content).xpath('//div[@id="crawl-affinity"]//input/@value') == [other]
+    assert b"search/field.js" in page.content and b"search/field.css" in page.content
+    selected = client.get(reverse("add"), {"persona_config": initialized_persona.name}, HTTP_HOST=ADMIN_HOST)
+    assert selected.json()["effective_config"]["CRAWL_AFFINITY"] == other
+    pin = f'os_arch__iexact:"{machine.os_arch}"'
+    assert client.get(reverse("add"), {"preview_affinity": pin}, HTTP_HOST=ADMIN_HOST).status_code == 200
+    assert client.get(reverse("add"), {"crawl_affinity": pin}, HTTP_HOST=ADMIN_HOST).context["form"]["crawl_affinity"].value() == pin
+    for restricted in ("config__isnull:true", "iface__machine__config__isnull:true", "process_set__isnull:true"):
+        assert client.get(reverse("add"), {"preview_affinity": restricted}, HTTP_HOST=ADMIN_HOST).status_code == 400
+        rejected = client.post(reverse("add"), data={**data, "crawl_affinity": restricted}, HTTP_HOST=ADMIN_HOST)
+        assert rejected.status_code == 200 and rejected.context["form"].errors["crawl_affinity"]
+    data.update(url="https://docs.archivebox.io/", crawl_affinity=pin)
     assert client.post(reverse("add"), data=data, HTTP_HOST=ADMIN_HOST).status_code == 302
-    assert Crawl.objects.get(urls=data["url"]).config["CRAWL_AFFINITY"] == other
+    assert Crawl.objects.get(urls=data["url"]).config["CRAWL_AFFINITY"] == pin
+    data.update(url="https://www.djangoproject.com/", crawl_affinity="")
+    assert client.post(reverse("add"), data=data, HTTP_HOST=ADMIN_HOST).status_code == 302
+    assert Crawl.objects.get(urls=data["url"]).config["CRAWL_AFFINITY"] == ""
+
+    add_staff.user_permissions.clear()
+    assert client.get(reverse("add"), {"preview_affinity": ""}, HTTP_HOST=ADMIN_HOST).status_code == 403

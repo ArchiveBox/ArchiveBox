@@ -2383,6 +2383,8 @@ class AddView(UserPassesTestMixin, FormView):
             url = self.request.GET.get("url", None)
             if url:
                 initial["url"] = url if "://" in url else f"https://{url}"
+            if "crawl_affinity" in self.request.GET:
+                initial["crawl_affinity"] = self.request.GET["crawl_affinity"]
             if self._can_override_crawl_config():
                 for field in (
                     "folder",
@@ -2392,7 +2394,6 @@ class AddView(UserPassesTestMixin, FormView):
                     "max_urls",
                     "crawl_timeout",
                     "crawl_max_concurrent_snapshots",
-                    "crawl_affinity",
                     "schedule",
                 ):
                     if field in self.request.GET:
@@ -2425,10 +2426,9 @@ class AddView(UserPassesTestMixin, FormView):
         if "preview_affinity" in request.GET:
             from archivebox.crawls.affinity import preview
 
-            if not self._can_override_crawl_config():
-                return HttpResponseForbidden()
             try:
-                return JsonResponse({"matches": preview(request.GET["preview_affinity"].strip())})
+                matches = preview(request.GET["preview_affinity"].strip(), can_override=self._can_override_crawl_config())
+                return JsonResponse({"matches": matches})
             except ValueError as error:
                 return JsonResponse({"error": str(error)}, status=400)
         if "persona_config" not in request.GET:
@@ -2649,7 +2649,7 @@ class AddView(UserPassesTestMixin, FormView):
     @staticmethod
     def _persona_config_data(persona, config, binary_urls, *, can_override):
         # Both the initial page and later selections expose the same fields.
-        public_keys = {"CRAWL_MAX_CONCURRENT_SNAPSHOTS", "DELETE_AFTER", "ONLY_NEW", "PERMISSIONS", "TIMEOUT"}
+        public_keys = {"CRAWL_AFFINITY", "CRAWL_MAX_CONCURRENT_SNAPSHOTS", "DELETE_AFTER", "ONLY_NEW", "PERMISSIONS", "TIMEOUT"}
         effective_config = redact_sensitive_config(config.model_dump(mode="json", include=None if can_override else public_keys))
         raw_config = {}
         config_binary_urls = {}
@@ -2763,7 +2763,7 @@ class AddView(UserPassesTestMixin, FormView):
                 if settings.CUSTOM_TEMPLATES_ENABLED
                 else {}
             ),
-            **(affinity_fields() if can_override_crawl_config else {}),
+            **affinity_fields(can_override=can_override_crawl_config),
             "recent_personas": recent_personas,
             "can_override_crawl_config": can_override_crawl_config,
             "stdout": "",
@@ -2833,7 +2833,7 @@ class AddView(UserPassesTestMixin, FormView):
             config["TIMEOUT"] = int(timeout)
         config.update(plugin_config)
         config.update(custom_config)
-        if can_override_crawl_config and form.add_prefix("crawl_affinity") in form.data:
+        if not anonymous and form.add_prefix("crawl_affinity") in form.data:
             affinity = form.cleaned_data["crawl_affinity"]
             if affinity != effective_config.CRAWL_AFFINITY:
                 config["CRAWL_AFFINITY"] = affinity

@@ -413,16 +413,13 @@ class AddLinkForm(PluginConfigFormMixin, forms.Form):
         self.fields["permissions"].initial = default_config.PERMISSIONS
         self.fields["timeout"].initial = default_config.TIMEOUT
         for field, key in (
+            ("crawl_affinity", "CRAWL_AFFINITY"),
             ("max_urls", "CRAWL_MAX_URLS"),
             ("crawl_max_size", "CRAWL_MAX_SIZE"),
             ("crawl_timeout", "CRAWL_TIMEOUT"),
             ("snapshot_max_size", "SNAPSHOT_MAX_SIZE"),
         ):
             self.fields[field].initial = default_config[key]
-        if self.can_override_crawl_config:
-            self.fields["crawl_affinity"].initial = default_config.CRAWL_AFFINITY
-        else:
-            self.fields.pop("crawl_affinity")
         self.fields["crawl_max_concurrent_snapshots"].initial = default_config.CRAWL_MAX_CONCURRENT_SNAPSHOTS
         self.fields["delete_after"].initial = default_config.DELETE_AFTER
         # Only the admin form can expose a persona's custom config. Keep the
@@ -585,7 +582,7 @@ class AddLinkForm(PluginConfigFormMixin, forms.Form):
         query = self.cleaned_data["crawl_affinity"]
         if query:
             try:
-                matching_machines(query)
+                matching_machines(query, can_override=self.can_override_crawl_config)
             except ValueError as error:
                 raise forms.ValidationError(str(error)) from error
         return query
