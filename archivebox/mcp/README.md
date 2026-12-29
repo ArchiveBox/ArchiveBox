@@ -1,19 +1,21 @@
 # ArchiveBox MCP Server
 
-**Archive websites and search your saved copies from ChatGPT, Claude, or any other app that supports the Model Context Protocol (MCP).**
-
-## Overview
-
 [ArchiveBox](https://archivebox.io/) is an open source, self-hosted web archiving app.
-Give it a URL and it saves a copy on your own server in several formats
-(HTML, PDF, screenshot, WARC, etc.). Years later you can still read the page
-as it appeared when you saved it, even if the original has disappeared.
+Save pages as HTML, PDFs, screenshots and more so you can still search and
+read them years after the originals disappear.
 
-With the [ArchiveBox plugins for ChatGPT and Claude](#usage), you can save
-every page cited in a report as you write it, find an earlier version of a
-story after a correction, or compare two archives before retiring a server.
+## Usage
+
+- **[archivebox SKILL.md](https://github.com/ArchiveBox/ArchiveBox/blob/dev/skills/archivebox/SKILL.md)** — Set up ArchiveBox, import bookmarks, schedule crawls and manage your collection.
+- **[abx-dl SKILL.md](https://github.com/ArchiveBox/abx-dl/blob/main/skills/abx-dl/SKILL.md)** — Save a single page and its files to a directory without setting up a server.
+- **[`archivebox mcp`](#archivebox-mcp)** — Connect Claude Code, Codex, OpenCode, Pi or any other agent that supports the Model Context Protocol (MCP).
+- **[ChatGPT Desktop Plugin](#chatgpt-desktop-plugin)** — Install ArchiveBox in ChatGPT and connect your servers from a local chat.
+- **[Claude Desktop Plugin](#claude-desktop-plugin)** — Install the ArchiveBox extension in Claude and connect a server or open a local collection.
 
 ## Features
+
+Archive the sources you cite as you write a report, find an earlier version of
+a story after a correction, or compare two archives before retiring a server.
 
 - **Crawl a site recursively.** Follow links to articles and PDFs, set a depth
   limit and skip login pages and calendars.
@@ -22,25 +24,33 @@ story after a correction, or compare two archives before retiring a server.
 - **Check what actually got saved.** Find pages that returned a login screen
   and retry them with a browser profile signed in to the site.
 
-<img width="100%" alt="Claude Desktop compares eight pages across two ArchiveBox servers and identifies a PDF and page images saved only locally." src="https://github.com/user-attachments/assets/0094b9b8-da5d-476e-9cd8-79e7f7239b2a">
+## ChatGPT Desktop Plugin
 
-## Usage
-
-If you already run ArchiveBox on another machine, you can connect to it
-without installing ArchiveBox again. [New to ArchiveBox?](https://github.com/ArchiveBox/ArchiveBox#quickstart)
-
-From the root of an [ArchiveBox dev checkout](https://github.com/ArchiveBox/ArchiveBox/tree/dev),
-run the commands for your app. Keep the checkout for marketplace updates.
-
-**ChatGPT Desktop / Codex** — Install the plugin, then start a new local chat.
+Run these commands with the Codex CLI from the root of an
+[ArchiveBox dev checkout](https://github.com/ArchiveBox/ArchiveBox/tree/dev).
+Keep the checkout for marketplace updates.
 
 ```sh
 codex plugin marketplace add ./archivebox/mcp
 codex plugin add archivebox@archivebox
 ```
 
-**Claude Desktop** — Build the bundle, open `ArchiveBox.mcpb` and choose **Install**.
-Leave **Local data directory** empty when connecting by URL.
+<p>
+  <img align="top" width="42%" alt="ArchiveBox in ChatGPT Desktop Plugins" src="https://github.com/user-attachments/assets/abcd7c41-d729-4cc5-920a-56fa6763ee3d">
+  <img align="top" width="56%" alt="ArchiveBox plugin settings in ChatGPT Desktop" src="https://github.com/user-attachments/assets/417f4734-ac25-49cb-82f5-b18d37a75824">
+</p>
+
+Start a new local chat with ArchiveBox. If you're new to ArchiveBox, ChatGPT
+can help you [set up a server](https://github.com/ArchiveBox/ArchiveBox#quickstart).
+If you already run one, open [ArchiveBox settings](#connect-to-archivebox) from chat.
+
+<img width="720" alt="Starting ArchiveBox setup in a local ChatGPT Desktop chat" src="https://github.com/user-attachments/assets/aeded320-6504-458c-afdb-df9820ac3e39">
+
+## Claude Desktop Plugin
+
+Build the extension from the root of an
+[ArchiveBox dev checkout](https://github.com/ArchiveBox/ArchiveBox/tree/dev),
+then open `ArchiveBox.mcpb` in Claude Desktop and choose **Install**.
 
 ```sh
 npx @anthropic-ai/mcpb pack archivebox/mcp ArchiveBox.mcpb
@@ -51,12 +61,54 @@ npx @anthropic-ai/mcpb pack archivebox/mcp ArchiveBox.mcpb
   <img align="top" width="49%" alt="ArchiveBox enabled in Claude Desktop with Local data directory empty" src="https://github.com/user-attachments/assets/a62cabfe-b7a8-4313-a5ff-d74e60751092">
 </p>
 
-**Claude Code** — Run `claude plugin marketplace add ./archivebox/mcp` then `claude plugin install archivebox@archivebox`.
+To use a server, leave **Local data directory** empty and open
+[ArchiveBox settings](#connect-to-archivebox) from chat. To work directly
+with files on this computer, select an initialized ArchiveBox data directory.
+This gives Claude access to the ArchiveBox CLI and Python shell as the collection owner.
 
-**Connect to ArchiveBox** — Ask your chat app to open ArchiveBox settings.
-Scan the QR code from the ArchiveBox server app or enter your server URL.
-Use HTTPS for network connections. Sign in to ArchiveBox as a superuser
-to get an API key automatically, or paste an existing unrestricted superuser key.
+<img width="100%" alt="Claude Desktop compares eight pages across two ArchiveBox servers and identifies a PDF and page images saved only locally." src="https://github.com/user-attachments/assets/0094b9b8-da5d-476e-9cd8-79e7f7239b2a">
+
+## `archivebox mcp`
+
+Connect your agent directly to ArchiveBox over HTTP, or have it start
+`archivebox mcp` on your computer. Both give your agent access to the
+[tools](#available-tools) and [resources](#supported-mcp-methods) in your archive.
+See the [MCP specification](#mcp-specification) for the HTTP headers and JSON-RPC format.
+
+[Claude Code](https://code.claude.com/docs/en/mcp) · [Codex](https://developers.openai.com/codex/mcp/) · [OpenCode](https://opencode.ai/docs/mcp-servers) · [Pi with pi-mcp-adapter](https://pi.dev/packages/pi-mcp-adapter)
+
+**HTTP** — Append `/api/v1/mcp` to your ArchiveBox URL and
+choose Streamable HTTP. Use an unrestricted superuser API key as the bearer
+token. You can connect without installing ArchiveBox on your computer.
+
+**Saved servers** — With the ArchiveBox CLI installed, configure your
+agent to run `archivebox mcp --remote` over stdio. It uses the servers in
+[ArchiveBox settings](#connect-to-archivebox). In Codex, run the following command once.
+
+```sh
+codex mcp add archivebox -- archivebox mcp --remote
+```
+
+<img width="100%" alt="ArchiveBox servers in MCP Inspector" src="https://github.com/user-attachments/assets/a1188cc3-074d-4065-8f5d-47b675a328f4">
+
+**Local collection** — Set your agent's working directory to the initialized
+ArchiveBox data directory and use `archivebox mcp` as its stdio command.
+The agent can run local CLI commands and Python as the collection owner.
+
+**Claude Code** also supports installing the plugin from the root of the
+[ArchiveBox dev checkout](https://github.com/ArchiveBox/ArchiveBox/tree/dev).
+
+```sh
+claude plugin marketplace add ./archivebox/mcp
+claude plugin install archivebox@archivebox
+```
+
+### Connect to ArchiveBox
+
+Open ArchiveBox settings from chat. Scan the QR code from the ArchiveBox
+server app or enter your server URL. Use HTTPS for network connections.
+Sign in as a superuser to get an API key automatically, or paste an existing
+unrestricted superuser key.
 
 If you use the same server at home and on the road, enter its LAN,
 [Tailscale](https://archivebox.io/guide/tailscale/) and public URLs together.
@@ -70,6 +122,15 @@ a valid one. The plugins save it in `~/.config/archivebox/mcp/servers/` with
 access restricted to your user account. Removing a server deletes the local file.
 To revoke the key for all apps using it, delete it in `/admin/api/apitoken/`.
 
+The plugins download a private Python runtime on first use. Only a local
+data directory requires the full ArchiveBox CLI. To use one outside Claude
+Desktop, link it to `~/.config/archivebox/mcp/data` and restart the plugin.
+
+### MCP Specification
+
+ArchiveBox implements the [MCP 2026-07-28 specification](https://modelcontextprotocol.io/specification/2026-07-28).
+Over stdio, send one JSON-RPC message per line.
+
 **Direct HTTP.** Send each JSON-RPC request to `POST /api/v1/mcp` using
 `Authorization: Bearer` with the server’s key. Every request requires an active
 staff superuser. The admin site also accepts a same-origin superuser session with
@@ -77,13 +138,6 @@ CSRF protection. Send `Accept: application/json, text/event-stream`,
 `Content-Type: application/json`, `MCP-Protocol-Version: 2026-07-28`,
 `Mcp-Method` and matching request metadata. Set `Mcp-Name` to the tool name
 or resource URI for `tools/call` or `resources/read`. Discovery is optional.
-
-**Local stdio.** The desktop launcher downloads a private Python runtime on first
-use. Only a local data directory requires the full ArchiveBox CLI. Select an
-initialized directory in Claude Desktop or link it to `~/.config/archivebox/mcp/data`
-and restart the client. This enables local CLI and Python shell access as the
-collection owner. With the CLI installed, run `archivebox mcp` in the collection
-or `archivebox mcp --remote` for saved servers only. Send one JSON-RPC message per line.
 
 ### Example Client
 
@@ -131,7 +185,7 @@ assert response["result"]["_meta"]["io.modelcontextprotocol/serverInfo"]["name"]
 }
 ```
 
-## Supported MCP Methods
+### Supported MCP Methods
 
 - `server/discover` - Inspect supported versions and capabilities when needed
 - `resources/list` - Find the URIs for snapshots, crawls, tags, folders, Personas and other resources
@@ -146,7 +200,7 @@ Use the returned URI for `resources/read`.
 For example, a direct HTTP client can read `archivebox://collection/api/v1/core/snapshots`.
 Use `list` with the endpoint’s filters and pagination options for more records.
 
-## Available Tools
+### Available Tools
 
 To use a server other than the first one in settings, pass any of its saved URLs
 as `server`. A client comparing two collections can make one call to each in parallel.
@@ -170,9 +224,9 @@ With a local data directory you can also use `add`, `search`, `crawl`, `snapshot
 sources or check their run history. Use `snapshot` with `action=list` to export
 a folder as a static ZIP or unified WACZ.
 
-## Architecture
+### Architecture
 
-### Dynamic Introspection
+#### Dynamic Introspection
 
 The server validates JSON operations against its OpenAPI schema. New JSON routes
 are available through `api` and `help` without rebuilding either plugin. To expose
@@ -190,7 +244,7 @@ assert {tool["name"] for tool in tools}
 assert all("inputSchema" in tool for tool in tools)
 ```
 
-### Tool Execution
+#### Tool Execution
 
 HTTP operations use the registered Django Ninja views. Local commands use Click’s `CliRunner`. This check lists tools without executing them.
 
@@ -205,7 +259,7 @@ assert response["result"]["tools"]
 assert all("name" in tool and "inputSchema" in tool for tool in response["result"]["tools"])
 ```
 
-## Files
+### Files
 
 - `server.py` - Discovery, tools, resources and local CLI execution
 - `views.py` - Authenticated Streamable HTTP endpoint
@@ -214,14 +268,8 @@ assert all("name" in tool and "inputSchema" in tool for tool in response["result
 - `archivebox/cli/archivebox_mcp.py` - CLI entry point
 - `apps.py`, `__init__.py` - Django app boilerplate
 
-## MCP Specification
-
-Uses the [MCP 2026-07-28 specification](https://modelcontextprotocol.io/specification/2026-07-28).
-
 ## Sources
 
-- [ArchiveBox skill](https://github.com/ArchiveBox/ArchiveBox/blob/dev/skills/archivebox/SKILL.md) for setting up a server and managing a collection
-- [abx-dl skill](https://github.com/ArchiveBox/abx-dl/blob/main/skills/abx-dl/SKILL.md) for archiving URLs directly to a directory without running a server
 - [ArchiveBox development guide](https://github.com/ArchiveBox/ArchiveBox/blob/dev/AGENTS.md) and [abx-dl development guide](https://github.com/ArchiveBox/abx-dl/blob/main/AGENTS.md)
 - [OpenAI plugin guidelines](https://developers.openai.com/plugins/plugin-guidelines) and [skills](https://developers.openai.com/plugins/build/skills)
 - [Anthropic tool design](https://www.anthropic.com/research/writing-tools-for-agents) and [skill authoring](https://platform.claude.com/docs/en/agents-and-tools/agent-skills/best-practices)
