@@ -58,10 +58,7 @@ The first server in **Servers** is the default. Pass any saved address as `serve
 to target another collection for one call. For a comparison, issue one call per
 collection. The client can run independent calls in parallel. No server switch is needed.
 
-> If I retired localhost:18941 and kept web.archivebox.io, which pages would I lose?
-> Check what’s actually saved for each one and give me a short recovery plan. Don’t change anything yet.
-
-<img width="800" alt="Claude Desktop comparing eight pages on two servers and identifying a PDF saved only locally" src="https://github.com/user-attachments/assets/98ea1e29-9535-4299-9aed-8b138e78aff9">
+<img width="100%" alt="Asked what would be lost by retiring localhost:18941, Claude Desktop compares eight pages with web.archivebox.io and finds a PDF and page images saved only locally." src="https://github.com/user-attachments/assets/0094b9b8-da5d-476e-9cd8-79e7f7239b2a">
 
 For the National Security Archive’s [Amtrunk briefing](https://nsarchive.gwu.edu/briefing-book/cuba/2026-11-17/cias-covert-playbook-cuba-amtrunk-precedent), try these requests in order.
 
