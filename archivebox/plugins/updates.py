@@ -4,7 +4,6 @@ import asyncio
 import json
 import logging
 import re
-import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
@@ -28,6 +27,21 @@ def get_update_jobs():
                 raise ValueError(f"Conflicting update flag {flag} in {plugin}")
             group[plugin] = job
     return jobs
+
+
+def scan_jobs(config):
+    """Only local managed services and explicitly enabled plugins may catch up."""
+    import os
+    from archivebox.plugins.discovery import get_enabled_plugins
+
+    managed = os.environ.get("ARCHIVEBOX_MANAGED_SERVICES", "").split()
+    enabled = get_enabled_plugins(config=config)
+    return {
+        (plugin, flag): job
+        for flag, jobs in get_update_jobs().items()
+        for plugin, job in jobs.items()
+        if plugin in enabled and callable(job.get("scan")) and (not job.get("service") or job["service"] in managed)
+    }
 
 
 def snapshot_inputs(snapshot, scratch, accepts):
@@ -108,8 +122,23 @@ async def execute(snapshot, job, plugin, env, root, output):
         await bus.destroy(clear=True)
 
 
-def run_jobs(snapshots, flags=None, *, batch_size=500, command=None, wait_for_turn=None, follow=None):
-    from django.db import close_old_connections
+def process_snapshot(eligible, pk, job, plugin, env):
+    from archivebox.storage.workers import with_snapshot_paths
+
+    # Recheck eligibility after the plugin's lookup. A deletion or rerun
+    # can start while a remote service is answering the membership query.
+    snapshot = with_snapshot_paths(eligible).filter(pk=pk).first()
+    if snapshot is None:
+        return False
+    # Finish synchronous ORM and storage work before entering asyncio.
+    with tempfile.TemporaryDirectory() as directory:
+        scratch = Path(directory)
+        root = snapshot_inputs(snapshot, scratch, job["inputs"])
+        asyncio.run(execute(snapshot, job, plugin, env, root, scratch / plugin))
+    return True
+
+
+def run_jobs(snapshots, flags=None, *, batch_size=500, command=None, wait_for_turn=None):
     from archivebox.config.common import get_config
     from archivebox.config.constants import CONSTANTS
     from archivebox.core.models import Snapshot
@@ -117,26 +146,15 @@ def run_jobs(snapshots, flags=None, *, batch_size=500, command=None, wait_for_tu
     from archivebox.plugins.discovery import get_enabled_plugins
     from archivebox.plugins.services import ensure_plugin_services
     from archivebox.plugins.host import plugin_command_env
-    from archivebox.storage.backends import UploadPending
-    from archivebox.storage.workers import settled, with_snapshot_paths
 
     config = get_config()
     env = {**plugin_command_env(config), "DATA_DIR": str(CONSTANTS.DATA_DIR)}
     enabled = get_enabled_plugins(config=config)
     failed = completed = 0
-    eligible = settled(Snapshot) if follow else Snapshot.objects.filter(status=Snapshot.StatusChoices.SEALED)
-
-    def recent(*, since=None, before=None, limit=None):
-        close_old_connections()
-        rows = eligible.filter(downloaded_at__isnull=False)
-        if since:
-            rows = rows.filter(downloaded_at__gte=since)
-        if before:
-            rows = rows.filter(pk__lt=before)
-        return [pk.hex for pk in rows.order_by("-pk").values_list("pk", flat=True)[:limit]]
+    eligible = Snapshot.objects.filter(status=Snapshot.StatusChoices.SEALED)
 
     def run(flag, plugin, job):
-        service = job.get("service") and not follow
+        service = job.get("service")
 
         def owns():
             return command is None or (
@@ -178,46 +196,24 @@ def run_jobs(snapshots, flags=None, *, batch_size=500, command=None, wait_for_tu
             nonlocal failed, completed
             try:
                 with admission():
-                    snapshot = with_snapshot_paths(eligible).filter(pk=pk).first()
-                    if snapshot is None:
+                    if not process_snapshot(eligible, pk, job, plugin, env):
                         return False
-                    # Storage can resolve remote files and deferred metadata
-                    # through synchronous ORM calls. Finish staging before asyncio.
-                    with tempfile.TemporaryDirectory() as directory:
-                        scratch = Path(directory)
-                        root = snapshot_inputs(snapshot, scratch, job["inputs"])
-                        asyncio.run(execute(snapshot, job, plugin, env, root, scratch / plugin))
                 completed += 1
                 return True
             except Exception as error:
-                # A follower observes the seal before publication. Leave the ID
-                # for its normal next scan. An explicit update still reports it.
-                if follow and isinstance(error, UploadPending):
-                    return False
                 failed += 1
                 logging.error("%s failed for %s: %s", plugin, pk, error)
                 return False
 
-        if follow:
-            job["follow"](env, recent, process)
-        else:
-            print(f"[*] Running {flag} for {plugin}", flush=True)
-            ready()
-            job["run"](env, batches(), process)
+        print(f"[*] Running {flag} for {plugin}", flush=True)
+        ready()
+        job["run"](env, batches(), process)
 
     for flag, plugins in get_update_jobs().items():
         for plugin, job in plugins.items():
-            if plugin not in enabled or (follow and follow != plugin):
+            if plugin not in enabled:
                 continue
             if (flags is None and job.get("scheduled")) or (flags and flag in flags):
                 run(flag, plugin, job)
-    if not follow:
-        print(f"Completed update jobs: {completed}\nFailed update jobs: {failed}")
+    print(f"Completed update jobs: {completed}\nFailed update jobs: {failed}")
     return failed
-
-
-if __name__ == "__main__":
-    from archivebox.config.django import setup_django
-
-    setup_django(check_db=True)
-    run_jobs(None, [sys.argv[2]], follow=sys.argv[1])

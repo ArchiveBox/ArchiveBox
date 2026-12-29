@@ -2,11 +2,15 @@
 
 import hashlib
 import json
+import os
 import shutil
+import time
 import uuid
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
+from django.utils import timezone
 
 from archivebox.core.models import Snapshot
 from archivebox.tests.conftest import cli_env, run_archivebox_cmd, run_queued_crawls
@@ -375,3 +379,246 @@ def test_rescan_keeps_unresolved_copies_and_restores_other_unlisted_captures(ini
             imported = Snapshot.objects.get()
             assert imported.url == urls[1]
             assert imported.permissions == "unlisted"
+
+
+def test_continuous_rescan_imports_and_repairs_without_requeue(initialized_archive, tmp_path_factory, recursive_test_site):
+    import subprocess
+    import sys
+
+    from threading import Thread
+
+    from django.db import connection, transaction
+    from archivebox.core.rescan import continuous_rescan, scan_page
+    from archivebox.machine.models import Process
+    from archivebox.workers.archive_jobs import RESCAN_WORKER_TYPE
+
+    def drain_queue():
+        job = Process.objects.get(worker_type=RESCAN_WORKER_TYPE, status=Process.StatusChoices.QUEUED)
+        assert job.cmd == ["manage", "rescan_snapshots", target.relative_to(initialized_archive / "archive").as_posix()]
+        logfile = initialized_archive / "daemon.log"
+        with logfile.open("wb") as logs:
+            with subprocess.Popen(
+                [sys.executable, "-m", "archivebox", "run", "--daemon", "--no-stdin"],
+                cwd=initialized_archive,
+                stdout=logs,
+                stderr=logs,
+            ) as child:
+                try:
+                    for _ in range(200):
+                        job.refresh_from_db()
+                        if job.status == Process.StatusChoices.EXITED or child.poll() is not None:
+                            break
+                        time.sleep(0.1)
+                finally:
+                    if child.poll() is None:
+                        child.terminate()
+        assert job.status == Process.StatusChoices.EXITED, logfile.read_text()
+        assert job.exit_code == 0, (job.cmd, job.stdout, job.stderr, logfile.read_text())
+
+    source = tmp_path_factory.mktemp("completed-crawl")
+    env = cli_env(disable_extractors=True, wget=True, SEARCH_BACKEND_SONIC_ENABLED="False")
+    run_archivebox_cmd(["init", "--quick"], cwd=source, env=env, check=True)
+    run_archivebox_cmd(["add", "--tag=portable", recursive_test_site["root_url"]], cwd=source, env=env, check=True)
+    run_queued_crawls(source, env)
+    (index,) = (source / "archive/users").glob("*/snapshots/*/*/*/index.jsonl")
+    records = [json.loads(line) for line in index.read_text().splitlines()]
+    snapshot = next(row for row in records if row["type"] == "Snapshot")
+    # Older versions of the same hook can survive in the manifest. Compare
+    # to the live source rows, including their IDs and final status.
+    with use_archivebox_db(source):
+        results = set(Snapshot.objects.get().archiveresult_set.values_list("pk", "status"))
+    assert results
+    target = initialized_archive / index.parent.relative_to(source)
+    shutil.copytree(index.parent, target)
+    old = time.time() - 7200
+    for path in (target / "index.jsonl", target):
+        os.utime(path, (old, old))
+    state = {}
+    with use_archivebox_db(initialized_archive):
+        process = Process.current()
+        # Hold a real SQLite write lock. The optional scan must return
+        # before we commit, leaving this connection and cursor unchanged.
+        with transaction.atomic(), connection.cursor() as cursor:
+            timeout = cursor.execute("PRAGMA busy_timeout").fetchone()
+            cursor.execute("UPDATE machine_process SET status=status WHERE id=%s", [str(process.pk)])
+            scanner = Thread(target=continuous_rescan, daemon=True)
+            scanner.start()
+            scanner.join(timeout=3)
+            assert not scanner.is_alive()
+            assert cursor.execute("PRAGMA busy_timeout").fetchone() == timeout
+        assert not Process.objects.filter(worker_type=RESCAN_WORKER_TYPE).exists()
+        checkpoint = json.loads((initialized_archive / "cache/storage/rescan.json").read_text())
+        assert "next" in checkpoint and "cursor" not in checkpoint and "since" not in checkpoint
+        # The user marker can arrive ahead of the individual snapshot
+        # marker. An import must never recreate the deleted account.
+        from archivebox.core.rescan import reconcile_rescan
+        from archivebox.storage.cleanup import deletion_marker, write_deletion_marker
+
+        account = target.parents[3]
+        write_deletion_marker(account, deletion_marker())
+        reconcile_rescan([target])
+        assert not Snapshot.objects.exists()
+        assert (target / "index.jsonl").read_bytes() == index.read_bytes()
+        (account / "DELETED_AT.txt").unlink()
+        assert scan_page(state, 20) <= 20
+        assert not Snapshot.objects.exists()
+        drain_queue()
+        imported = Snapshot.objects.get(pk=snapshot["id"])
+        assert imported.status == imported.crawl.status == "sealed"
+        assert imported.retry_at is None and imported.crawl.retry_at is None
+        assert imported.tags_str() == "portable"
+        assert set(imported.archiveresult_set.values_list("pk", "status")) == results
+        link = imported.crawl.output_dir / "snapshots" / target.parent.name / target.name
+        assert link.is_symlink() and link.resolve() == target
+        scan_page(state, 20)
+        assert not Process.objects.filter(worker_type=RESCAN_WORKER_TYPE, status=Process.StatusChoices.QUEUED).exists()
+        link.unlink()
+        (target / "index.jsonl").unlink()
+        os.utime(target, (old, old))
+        Snapshot.objects.filter(pk=imported.pk).update(modified_at=timezone.now() - timedelta(hours=2))
+        scan_page(state, 20)
+        assert not link.is_symlink()
+        drain_queue()
+        assert link.is_symlink() and link.resolve() == target
+        assert json.loads((target / "index.jsonl").read_text().splitlines()[0])["id"] == snapshot["id"]
+        assert Snapshot.objects.count() == 1
+
+
+def test_continuous_rescan_pages_past_symlinks_and_resumes(initialized_archive):
+    from archivebox.core.rescan import SCAN_BUDGET, SCAN_INTERVAL, continuous_rescan, scan_page
+
+    users = initialized_archive / "archive/users"
+    date = users / "system/snapshots/20261228"
+    domains = [f"{i}.archive.org" for i in range(50)]
+    for domain in domains:
+        (date / domain).mkdir(parents=True)
+    # A full page of skipped entries must advance the cursor as well.
+    for i in range(24):
+        (users / f"z{i}").symlink_to(date.parent.parent, target_is_directory=True)
+
+    checkpoint = initialized_archive / "cache/storage/rescan.json"
+    with use_archivebox_db(initialized_archive):
+        before = time.time()
+        continuous_rescan()
+        state = json.loads(checkpoint.read_text())
+        assert state["next"] >= before + SCAN_INTERVAL
+        # The legacy root now gets a turn before a deep current layout
+        # can use up the page. Its single listing counts against the cap.
+        assert state["next_legacy"] >= before + 3600
+        assert state["cursor"] == [sorted((f"z{i}" for i in range(24)), reverse=True)[SCAN_BUDGET - 4]]
+        continuous_rescan()
+        assert json.loads(checkpoint.read_text()) == state
+        seen = set()
+        for _ in range(48):
+            used = scan_page(state, SCAN_BUDGET)
+            assert 0 < used <= SCAN_BUDGET
+            if "cursor" not in state:
+                break
+            state = json.loads(json.dumps(state))
+            cursor = tuple(state["cursor"])
+            assert cursor not in seen
+            seen.add(cursor)
+        assert "cursor" not in state and "since" in state
+        assert len(seen) >= len(domains) * 2 // SCAN_BUDGET
+        assert all(key[0] == "system" for key in seen)
+        assert (86400 // SCAN_INTERVAL + 1) * SCAN_BUDGET <= 1000
+
+
+def test_continuous_rescan_discards_evicted_directories(initialized_archive):
+    from archivebox.core.rescan import scan_page
+
+    date = initialized_archive / "archive/users/system/snapshots/20261228"
+    for i in range(12):
+        domain = date / f"{i:02}.archive.org"
+        domain.mkdir(parents=True)
+        for _ in range(10):
+            (domain / uuid.uuid4().hex).mkdir()
+
+    state, listings = {}, {}
+    with use_archivebox_db(initialized_archive):
+        for _ in range(12):
+            assert scan_page(state, 20, listings) <= 20
+            # A sync client can evict the directory between ticks. Only
+            # the current branch should survive.
+            assert len(listings) <= 4
+            if "cursor" not in state:
+                break
+            domain = date / state["cursor"][2]
+            shutil.rmtree(domain)
+        # The last removal is visible on the following page.
+        assert scan_page(state, 20, listings) <= 20
+        assert not listings and "cursor" not in state
+
+
+def test_continuous_rescan_mixed_archive_directories(initialized_archive):
+    from archivebox.core.rescan import scan_page, rescan_paths, reconcile_rescan
+    from archivebox.machine.models import Process
+    from archivebox.workers.archive_jobs import MIGRATE_WORKER_TYPE, RESCAN_WORKER_TYPE, archive_job_progress
+
+    archive = initialized_archive / "archive"
+    legacy = archive / "1710000000"
+    legacy.mkdir()
+    record = {"timestamp": legacy.name, "url": "https://archivebox.io/", "title": "ArchiveBox", "history": {}}
+    (legacy / "index.json").write_text(json.dumps(record))
+    payload = legacy / "singlefile.html"
+    payload.write_text(record["title"])
+    # The scanner should reuse one bounded listing over several ticks,
+    # including when the modern tree completes between legacy batches.
+    for number in range(1, 8):
+        (archive / str(1710000000 + number)).mkdir()
+    unrelated = archive / "1710000001"
+    (unrelated / "notes.txt").write_text(record["url"])
+    with use_archivebox_db(initialized_archive):
+        Process.current()
+        state = {}
+        listings = {}
+        for tick in range(5):
+            assert scan_page(state, 20, listings) <= 20
+            if tick == 0:
+                assert len(listings[archive][0]) == 5
+            if "jobs" in state:
+                break
+        job = Process.objects.get(pk=state["jobs"][MIGRATE_WORKER_TYPE], worker_type=MIGRATE_WORKER_TYPE)
+        assert job.cmd[2:] == [legacy.name]
+        reconcile_rescan(rescan_paths(job.cmd[2:]))
+        imported = Snapshot.objects.get(timestamp=legacy.name)
+        assert imported.url == record["url"] and not legacy.exists()
+        root = imported.output_dir
+        assert (root / payload.name).read_text() == record["title"]
+        assert (unrelated / "notes.txt").read_text() == record["url"]
+        assert imported.retry_at is None and imported.crawl.retry_at is None
+        duplicate = root.parents[2] / "20240101" / root.parent.name / root.name
+        shutil.copytree(root, duplicate)
+        wrong = duplicate.with_name("f" * 32)
+        wrong.mkdir()
+        (wrong / "index.jsonl").write_bytes(b"bad metadata")
+        hidden = root / "notes.txt"
+        hidden.write_text("preserve this")
+        # A duplicate can repair a missing file, but a broken sibling
+        # must remain intact even if it fails earlier in the same batch.
+        (root / payload.name).unlink()
+        old = time.time() - 7200
+        for path in (duplicate / "index.jsonl", duplicate, root / "index.jsonl", root):
+            os.utime(path, (old, old))
+        Snapshot.objects.filter(pk=imported.pk).update(modified_at=timezone.now() - timedelta(hours=2))
+        found = []
+        for _ in range(3):
+            state.pop("jobs", None)
+            assert scan_page(state, 20, listings) <= 20
+            if "jobs" in state:
+                found.extend(rescan_paths(Process.objects.get(pk=state["jobs"][RESCAN_WORKER_TYPE]).cmd[2:]))
+            if "cursor" not in state:
+                break
+        assert wrong in found and duplicate in found
+        # Both batches use the same command. Their Process types must still
+        # produce independent rows, even when discovery spans several pages.
+        queues = {row["label"]: row for row in archive_job_progress()}
+        for label, total in (("Upgrading storage", 1), ("Reading changes from disk", len(found))):
+            assert queues[label]["queued"]
+            assert (queues[label]["done"], queues[label]["total"]) == (0, total)
+        with pytest.raises(ValueError, match="1 snapshot"):
+            reconcile_rescan(found)
+        assert Snapshot.objects.count() == 1
+        assert (wrong / "index.jsonl").read_bytes() == b"bad metadata"
+        assert not duplicate.exists() and (root / payload.name).read_text() == record["title"]
+        assert hidden.read_text() == "preserve this"

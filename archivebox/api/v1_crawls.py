@@ -345,6 +345,15 @@ def patch_crawl(request: HttpRequest, crawl_id: str, data: CrawlUpdateSchema):
         if delete:
             crawl.snapshot_set.filter(status=Snapshot.StatusChoices.STARTED).request_delete()
         paused_here = capture_edit and crawl.pause()
+        if "CRAWL_AFFINITY" in config and config["CRAWL_AFFINITY"] != (crawl.config or {}).get("CRAWL_AFFINITY") and crawl.is_paused:
+            from archivebox.crawls.locks import _queued_crawls
+
+            # Pause normally reserves the next attempt for the old machine,
+            # including across a restart. Explicit reassignment supersedes
+            # that reservation. Under the crawl lock drop ONLY the unstarted
+            # request, never the running process or a parented claim. The
+            # lifecycle lock below must still wait for actual hook teardown.
+            _queued_crawls().filter(env__CRAWL_ID=str(crawl.pk), parent_id__isnull=True).delete()
 
     # Stop admission before waiting on the runner. Filesystem deletion must
     # run outside the DB transaction and finish before changing the persona.
@@ -398,7 +407,11 @@ def patch_crawl(request: HttpRequest, crawl_id: str, data: CrawlUpdateSchema):
             urls = crawl.direct_urls(str((crawl.config or {}).get("PARSER") or "auto").strip().lower())
             if urls:
                 crawl.create_discovered_snapshots(
-                    None, ({"url": url} for url in urls), depth=0, refresh_seeds=True, retry_at=crawl.retry_at
+                    None,
+                    ({"url": url} for url in urls),
+                    depth=0,
+                    refresh_seeds=True,
+                    retry_at=crawl.retry_at,
                 )
 
     setattr(crawl, "delete_existing_snapshots", delete)

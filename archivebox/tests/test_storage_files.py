@@ -2230,6 +2230,48 @@ def test_storage_pages_past_pending_plugin_retries(crawl):
     assert [row.pk for row in sealed_captures(timezone.now(), retry) if isinstance(row, Snapshot)] == expected
 
 
+@pytest.mark.django_db(transaction=True)
+def test_scanner_queues_only_and_worker_rechecks_seal(snapshot, settings, tmp_path):
+    from archivebox.machine.models import Process
+    from archivebox.storage.workers import scan_uploads, reconcile
+    from archivebox.workers.archive_jobs import archive_job_progress
+
+    bucket = tmp_path / "bucket"
+    settings.STORAGES = {
+        **settings.STORAGES,
+        "archive_remote": {"BACKEND": "django.core.files.storage.FileSystemStorage", "OPTIONS": {"location": bucket}},
+    }
+    output = snapshot.output_dir / "title/title.txt"
+    output.parent.mkdir(parents=True)
+    output.write_text(snapshot.url)
+    snapshot.write_index_jsonl()
+    assert snapshot.seal()
+    remote = bucket / output.relative_to(CONSTANTS.ARCHIVE_DIR)
+    (job,) = scan_uploads([snapshot])
+    assert job.status == "queued"
+    assert job.machine_id == Process.current().machine_id
+    assert not remote.exists()
+    assert not File.objects.filter(snapshot=snapshot).exists()
+    assert any(row["queued"] and row["total"] == 1 and row["label"] == "Uploading captures" for row in archive_job_progress())
+    # A restart separates discovery from execution. A queued ID grants no
+    # right to publish a directory a runner has since reopened for writing.
+    snapshot.status = snapshot.StatusChoices.STARTED
+    snapshot.save(update_fields=["status"])
+    reconcile(storages["archive"], {})
+    job.refresh_from_db()
+    assert (job.status, job.exit_code) == ("exited", 0)
+    assert not remote.exists()
+    assert snapshot.seal()
+    (job,) = scan_uploads([snapshot])
+    from django.utils import timezone
+
+    reconcile(storages["archive"], {}, since=timezone.now())
+    job.refresh_from_db()
+    assert (job.status, job.exit_code) == ("exited", 0)
+    assert remote.read_bytes() == output.read_bytes()
+    assert not any(row["label"] == "Uploading captures" for row in archive_job_progress())
+
+
 def test_periodic_upload_only_loads_local_captures(crawl):
     from uuid import UUID
 

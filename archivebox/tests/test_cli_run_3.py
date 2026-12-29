@@ -390,6 +390,8 @@ class TestRunDaemonMode:
                     pid=proc.pid,
                 ).exists()
             assert started
+            # Discovery must not compete with daemon startup or the first crawl.
+            assert not (initialized_archive / "cache/storage/rescan.json").exists()
             if snapshot_url is not None:
                 with use_archivebox_db(initialized_archive):
                     assert not Snapshot.objects.filter(url=snapshot_url).exists()

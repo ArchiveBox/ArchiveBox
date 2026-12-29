@@ -109,7 +109,10 @@ def test_cli_remove_api_removes_rows_and_respects_snapshot_filters(client, tmp_p
     assert exact_payload["result"]["removed_snapshot_ids"] == [str(exact.id)]
     assert exact_payload["result"]["not_removed_count"] == 0
     assert not Snapshot.objects.filter(pk=exact.pk).exists()
-    assert not exact_dir.exists()
+    assert list(exact_dir.iterdir()) == [exact_dir / "DELETED_AT.txt"]
+    lines = (exact_dir / "DELETED_AT.txt").read_text().splitlines()
+    assert lines[1] == f"user: id={api_admin_user.pk} username={api_admin_user.username}"
+    assert lines[3] == 'method: api=rest cmd="POST /api/v1/cli/remove"'
 
     filtered_response = _post_remove(
         client,
@@ -133,7 +136,7 @@ def test_cli_remove_api_removes_rows_and_respects_snapshot_filters(client, tmp_p
     assert filtered_payload["result"]["removed_snapshot_ids"] == [str(keep.id)]
     assert filtered_payload["result"]["not_removed_count"] == 0
     assert not Snapshot.objects.filter(pk=keep.pk).exists()
-    assert not keep_dir.exists()
+    assert list(keep_dir.iterdir()) == [keep_dir / "DELETED_AT.txt"]
     assert Snapshot.objects.filter(pk=wrong_status.pk).exists()
     assert Snapshot.objects.filter(pk=other_crawl.pk).exists()
     assert wrong_status_dir.exists()
@@ -202,4 +205,4 @@ def test_cli_remove_api_reports_timeout_and_clamps_timeout_to_sixty_seconds(clie
     assert clamp_payload["result"]["timeout"] == 60.0
     assert clamp_payload["result"]["removed_snapshot_ids"] == [str(clamp_snapshot.id)]
     assert not Snapshot.objects.filter(pk=clamp_snapshot.pk).exists()
-    assert not clamp_dir.exists()
+    assert list(clamp_dir.iterdir()) == [clamp_dir / "DELETED_AT.txt"]

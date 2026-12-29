@@ -1,7 +1,7 @@
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required
-from django.contrib.auth.forms import UserCreationForm
+from archivebox.auth.forms import ArchiveBoxUserCreationForm
 from django.contrib.auth.views import redirect_to_login
 from django.core import signing
 from django.db import transaction
@@ -87,7 +87,7 @@ def accept_share(request, token):
                 request.get_full_path(),
                 "/accounts/signup/" if settings.ACCOUNT_SIGNUP_ENABLED else settings.LOGIN_URL,
             )
-        form = UserCreationForm(request.POST if request.method == "POST" else None)
+        form = ArchiveBoxUserCreationForm(request.POST if request.method == "POST" else None)
     elif not user.is_active or user.email.casefold() != invite.email.casefold():
         return HttpResponseForbidden("Sign in with the invited email address.")
 

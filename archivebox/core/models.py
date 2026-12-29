@@ -757,6 +757,12 @@ class SnapshotQuerySet(PagedQuerySet):
         from archivebox.api.webhook_membership import track_membership
 
         with track_membership(lambda: self.values_list("pk", flat=True)):
+            if "owner" in kwargs or "owner_id" in kwargs:
+                from archivebox.workers.archive_jobs import queue_owner_changes
+
+                with transaction.atomic(using=self.db):
+                    queue_owner_changes(self, "owner", kwargs.get("owner", kwargs.get("owner_id")))
+                    return super().update(**kwargs)
             return super().update(**kwargs)
 
     def bulk_update(self, objs, fields, *args, **kwargs):
@@ -773,11 +779,36 @@ class SnapshotQuerySet(PagedQuerySet):
         with track_membership(lambda: [obj.pk for obj in objs]):
             return super().bulk_update(objs, fields, *args, **kwargs)
 
-    def request_delete(self) -> int:
-        # Admin and API deletion share this durable command. Keep the row until
-        # the runner stops its writers and verifies removal from remote storage;
-        # RETRY_AT_MAX prevents capture scheduling while cleanup is pending.
-        return self.update(status=self.model.DELETING_STATE, retry_at=RETRY_AT_MAX, modified_at=timezone.now())
+    def request_delete(self, *, bulk=False, marker_text=None) -> int:
+        from archivebox.storage.cleanup import deletion_marker, write_deletion_marker
+
+        # Store the original request with the existing durable queue transition.
+        # No per-snapshot queries, new tables or disk writes for bulk actions.
+        when = timezone.now()
+        text = marker_text or deletion_marker(when)
+        queued = self.exclude(status=self.model.DELETING_STATE)
+        single = [] if bulk else list(queued.select_related("crawl__created_by")[:2])
+        if connections[self.db].vendor == "postgresql":
+            config = models.Func(
+                F("config"),
+                Value("{_DELETED_AT}"),
+                Value(text, output_field=models.JSONField()),
+                function="jsonb_set",
+                output_field=models.JSONField(),
+            )
+        else:
+            config = models.Func(F("config"), Value("$._DELETED_AT"), Value(text), function="json_set", output_field=models.JSONField())
+        count = queued.update(status=self.model.DELETING_STATE, retry_at=RETRY_AT_MAX, modified_at=when, config=config)
+        if count == 1 and len(single) == 1:
+            # on_commit runs inline in autocommit and only after the outer
+            # transaction releases its locks otherwise. Cleanup can retry I/O.
+            snapshot = single[0]
+            transaction.on_commit(
+                lambda: write_deletion_marker(snapshot.get_storage_path_for_version(snapshot._fs_current_version()), text),
+                using=self.db,
+                robust=True,
+            )
+        return count
 
     def delete(self):
         # Finish the SELECT before filesystem work, so no read cursor or SQLite
@@ -1703,6 +1734,40 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
     def output_paths_for_delete(self) -> tuple[Path, ...]:
         return tuple(dict.fromkeys((Path(self.output_dir), *self.output_dir_candidates)))
 
+    @classmethod
+    def delete_output_paths(cls, paths, *, marker_text=None) -> None:
+        from django.db import connection
+        from archivebox.storage.cleanup import DELETED_AT, deletion_marker, write_deletion_marker
+
+        if not connection.get_autocommit():
+            raise RuntimeError("Snapshot filesystem deletion must run outside a database transaction")
+        # With remote storage this is only a cache. The storage deletion
+        # job owns the persistent marker on that backend.
+        if "archive_remote" in settings.STORAGES:
+            return super().delete_output_paths(paths)
+        paths = set(cls.validate_output_paths_for_delete(paths))
+        for path in tuple(paths):
+            # Includes cascade cleanup (on_commit) and peer cleanup. Only an
+            # actual snapshot directory can publish a deletion, never a link,
+            # individual file, plugin directory or timestamp alias.
+            if not path.is_relative_to(CONSTANTS.USERS_DIR):
+                continue
+            parts = path.relative_to(CONSTANTS.USERS_DIR).parts
+            if len(parts) != 5 or parts[1] != CONSTANTS.SNAPSHOTS_DIR_NAME or not re.fullmatch("[0-9a-f]{32}", path.name):
+                continue
+            # A queued bulk deletion still needs its marker if a sync client
+            # has evicted this directory. Peer cache cleanup has no request
+            # text and must never recreate a missing directory.
+            if path.is_symlink() or (not path.is_dir() and (not marker_text or path.exists())):
+                continue
+            write_deletion_marker(path, marker_text or deletion_marker())
+            # Leave the marker continuously visible, even during a retry.
+            paths.remove(path)
+            super().delete_output_paths(child for child in path.iterdir() if child.name != DELETED_AT)
+            if list(path.iterdir()) != [path / DELETED_AT]:
+                raise OSError(f"Snapshot changed during deletion: {path}")
+        super().delete_output_paths(paths)
+
     def delete(self, using=None, keep_parents=False):
         from django.db import connections
 
@@ -1711,9 +1776,12 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             raise RuntimeError("Snapshot filesystem deletion must run outside a database transaction")
         # A queued row is already durable. Rewriting modified_at here would
         # turn every failed filesystem attempt into a fresh deletion request.
+        from archivebox.storage.cleanup import deletion_marker
+
         if self.status != self.DELETING_STATE:
             type(self).objects.get_queryset().using(using).filter(pk=self.pk).request_delete()
-            self.status = self.DELETING_STATE
+            self.refresh_from_db(using=using, fields=["status", "modified_at", "config"])
+        marker_text = self.config.get("_DELETED_AT") or deletion_marker(self.modified_at)
         from archivebox.machine.models import Process
 
         process_ids = self.archiveresult_set.filter(process__status=Process.StatusChoices.RUNNING).values_list("process_id", flat=True)
@@ -1722,13 +1790,13 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             if process.is_running:
                 raise OSError(f"Snapshot output writer is still running: {process.pk}")
         paths = self.output_paths_for_delete()
-        self.delete_output_paths(paths)
+        self.delete_output_paths(paths, marker_text=marker_text)
         # Cascaded ArchiveResults share this directory. Their normal post-commit
         # cleanup would repeat filesystem work and update an already-deleted row.
         from archivebox.misc.db import sqlite_immediate_transaction_mode
         from archivebox.storage.cleanup import delete_snapshot_files
 
-        removed = delete_snapshot_files(self, using)
+        removed = delete_snapshot_files(self, using, marker=marker_text)
         self._output_files_deleted = True
         # Signals read before the first UPDATE. Reserve SQLite's writer
         # only after filesystem work and the bounded File batches finish.
@@ -1751,15 +1819,58 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         # The daemon's existing filesystem job can drain successive pages.
         # Keyset iteration advances past failed rows, attempting each only once.
         pending = queryset.paged_iterator(chunk_size=batch_size) if drain else list(queryset[:batch_size])
+        from archivebox.workers.archive_jobs import (
+            advance_archive_progress,
+            archive_progress,
+            clear_archive_progress,
+            pending_account_deletion,
+        )
+        from collections import Counter
+        from contextlib import suppress
+        from django.db import DatabaseError
+        from time import monotonic
+
+        # Account cleanup uses this same queue. Attribute only successful
+        # removals, batching with the existing once-per-second report. Normal
+        # snapshot deletions need no extra queries or cache writes.
+        accounts = Counter()
+
+        def report_accounts():
+            for user_id, count in accounts.items():
+                with suppress(DatabaseError):
+                    if job := pending_account_deletion(user_id, queryset.db):
+                        advance_archive_progress(job, count)
+            accounts.clear()
+
+        # Count once, only after finding work. Throttle progress on large
+        # deletions independently of how fast the backing storage responds.
+        total = done = 0
+        report_at = 0.0
         for snapshot in pending:
+            if monotonic() >= report_at:
+                if not total:
+                    total = queryset.count() if drain else len(pending)
+                report_accounts()
+                archive_progress(cls.DELETING_STATE, done, total, detail=cls.extract_domain_from_url(snapshot.url))
+                report_at = monotonic() + 1
             try:
                 # A peer may already be stopping writers or deleting the
                 # same objects. Recheck the request after admission.
                 with crawl_lifecycle_lock(str(snapshot.crawl_id), blocking=False) as claimed:
                     if claimed and cls.objects.filter(pk=snapshot.pk, status=cls.DELETING_STATE).exists():
+                        owner = snapshot.owner or snapshot.crawl.created_by
                         snapshot.delete()
+                        done += 1
+                        if not owner.is_active:
+                            accounts[owner.pk] += 1
             except (OSError, ValueError):
                 logging.getLogger(__name__).exception("Snapshot %s file deletion failed; keeping its database row", snapshot.pk)
+        if total:
+            report_accounts()
+            if done < total:
+                archive_progress(cls.DELETING_STATE, done, total, queued=True)
+            else:
+                clear_archive_progress(cls.DELETING_STATE)
 
     @classmethod
     def crawl_count_subquery(cls, *, status: str | None = None, outer_ref: str = "pk") -> QuerySet:
@@ -1924,10 +2035,17 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         self.retry_at = RETRY_AT_MAX
 
     @staticmethod
-    def _has_capture_files(directory: Path) -> bool:
+    def _has_capture_files(directory: Path, *, remote=None) -> bool:
         # A bookmark can have generated indexes before any extractor ran.
         # Keep arbitrary payloads, including files with no matching plugin.
         generated = {CONSTANTS.JSON_INDEX_FILENAME, CONSTANTS.JSONL_INDEX_FILENAME, CONSTANTS.HTML_INDEX_FILENAME, ".DS_Store"}
+        if remote is not None:
+            from archivebox.storage.maintenance import remote_files
+
+            # Legacy ingestion stages only the index. Check for real remote
+            # outputs before classifying a snapshot without history as paused.
+            prefix = directory.name + "/"
+            return any(name.removeprefix(prefix) not in generated for name, _ in remote_files(remote, prefix))
         try:
             return any(entry.name not in generated for entry in directory.iterdir())
         except FileNotFoundError:
@@ -2279,7 +2397,14 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
                 self.notes = sanitize_html_text(self.notes)
 
             if not creating:
-                super().save(*args, **kwargs)
+                if (update_fields is None or {"owner", "owner_id"}.intersection(update_fields)) and self.owner_id:
+                    from archivebox.workers.archive_jobs import queue_owner_changes
+
+                    with transaction.atomic(using=kwargs.get("using")):
+                        queue_owner_changes(type(self).objects.filter(pk=self.pk), "owner", self.owner_id)
+                        super().save(*args, **kwargs)
+                else:
+                    super().save(*args, **kwargs)
                 return
 
             # Copy defaults once, before callers can edit tags. A deferred callback
@@ -2904,7 +3029,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             return cls.objects.select_related("crawl__created_by").filter(url=url, timestamp=timestamp).first()
 
     @classmethod
-    def create_from_directory(cls, snapshot_dir: Path, *, crawl=None, preserve_identity: bool = False) -> Optional["Snapshot"]:
+    def create_from_directory(cls, snapshot_dir: Path, *, crawl=None, preserve_identity: bool = False, remote=None) -> Optional["Snapshot"]:
         """
         Create new Snapshot from orphaned directory.
 
@@ -2996,11 +3121,19 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             system_user_id = get_or_create_system_user_pk()
             catchall_crawl, _ = Crawl.objects.get_or_create(
                 label="[migration] orphaned snapshots",
-                defaults={"urls": f"# Orphaned snapshot: {url}", "max_depth": 0, "created_by_id": system_user_id},
+                defaults={
+                    "urls": f"# Orphaned snapshot: {url}",
+                    "max_depth": 0,
+                    "created_by_id": system_user_id,
+                    "status": "sealed",
+                    "retry_at": None,
+                },
             )
         if not preserve_identity and cls.objects.filter(crawl=catchall_crawl, url=url).exists():
             catchall_crawl = Crawl.objects.create(
                 label=f"[migration] orphaned snapshot {timestamp}",
+                status="sealed",
+                retry_at=None,
                 urls=url,
                 max_depth=0,
                 created_by_id=catchall_crawl.created_by_id,
@@ -3043,7 +3176,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             or data.get("archive_results")
             or (isinstance(history, dict) and any(history.values()))
             or any(record.get("type") == "ArchiveResult" for record in records)
-            or cls._has_capture_files(snapshot_dir)
+            or cls._has_capture_files(snapshot_dir, remote=remote)
         ):
             snapshot.status = cls.StatusChoices.SEALED
             snapshot.retry_at = None

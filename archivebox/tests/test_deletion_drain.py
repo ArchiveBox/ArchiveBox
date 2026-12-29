@@ -39,7 +39,9 @@ def test_snapshot_cascade_reserves_writer_after_filesystem_cleanup(snapshot):
         # a real independent commit in that read-to-write window. No query or
         # signal is replaced. WAL otherwise allows this to stale the reader.
         if connection.in_atomic_block and sql.lstrip().upper().startswith("SELECT") and not attempted:
-            assert not output.exists(), "Filesystem work must finish before the cascade reserves its writer"
+            assert list(output.iterdir()) == [output / "DELETED_AT.txt"], (
+                "Filesystem work must finish before the cascade reserves its writer"
+            )
             writer = sqlite3.connect(connection.settings_dict["NAME"], timeout=0, isolation_level=None)
             try:
                 writer.execute("UPDATE crawls_crawl SET notes=? WHERE id=?", ("competing commit", crawl.pk.hex))
@@ -55,7 +57,7 @@ def test_snapshot_cascade_reserves_writer_after_filesystem_cleanup(snapshot):
         snapshot.delete()
     assert attempted == ["reserved"]
     assert not Snapshot.objects.filter(pk=snapshot_id).exists()
-    assert not output.exists()
+    assert list(output.iterdir()) == [output / "DELETED_AT.txt"]
     assert getattr(connection, "transaction_mode") == previous_mode
     crawl.refresh_from_db()
     assert crawl.notes != "competing commit"
@@ -111,7 +113,7 @@ def test_crawl_cascade_survives_concurrent_writer(snapshot, monkeypatch):
     assert getattr(connection, "transaction_mode") == previous_mode
     assert not Crawl.objects.filter(pk=crawl_id).exists()
     assert not type(snapshot).objects.filter(pk=snapshot.pk).exists()
-    assert not output.exists()
+    assert list(output.iterdir()) == [output / "DELETED_AT.txt"]
     run.refresh_from_db()
     assert run.crawl_id is None
     assert Crawl.objects.filter(pk=unrelated.pk).exists()

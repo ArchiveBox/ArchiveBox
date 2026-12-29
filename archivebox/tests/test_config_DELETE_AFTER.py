@@ -208,7 +208,7 @@ print(json.dumps({{
     remaining = json.loads(stdout.strip().splitlines()[-1])
     assert remaining == {"crawl": 0, "snapshot": 0, "archiveresult": 0, "process": 0}
     assert not Path(retained["crawl_dir"]).exists()
-    assert not Path(retained["snapshot_dir"]).exists()
+    assert list(Path(retained["snapshot_dir"]).iterdir()) == [Path(retained["snapshot_dir"]) / "DELETED_AT.txt"]
     assert not Path(retained["archiveresult_dir"]).exists()
 
 

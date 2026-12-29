@@ -387,8 +387,21 @@ class ArchiveS3Storage(S3Storage):
             if not objects:
                 return
             result = client.delete_objects(Bucket=self.bucket_name, Delete={"Objects": objects, "Quiet": True})
-            if result.get("Errors"):
+            if any(error.get("Code") not in {"NoSuchKey", "NoSuchVersion"} for error in result.get("Errors", ())):
                 raise OSError(f"Could not delete all versions in {prefix}")
+
+    def list_page(self, prefix, token, *, limit=1000):
+        # Discovery only needs root filenames and listing metadata. In
+        # particular, never HEAD individual objects to decode payload names.
+        root = self._normalize_name(prefix, resolve=False)
+        page = self.transfer_client.list_objects_v2(
+            Bucket=self.bucket_name,
+            Prefix=root,
+            MaxKeys=limit,
+            **({"ContinuationToken": token} if token else {}),
+        )
+        objects = [(prefix + obj["Key"].removeprefix(root), obj["LastModified"], obj["Size"]) for obj in page.get("Contents", ())]
+        return objects, page.get("NextContinuationToken")
 
     def iter_objects(self, prefix, *, resolve=True):
         # Keep the logical name even when a legacy snapshot has a directory link.
@@ -406,7 +419,13 @@ class ArchiveS3Storage(S3Storage):
                     # Only the oversized keys need a HEAD. Never let malformed
                     # metadata silently remove a file from a rescan or redirect
                     # a read into a sibling snapshot.
-                    head = self.transfer_client.head_object(Bucket=self.bucket_name, Key=obj["Key"])
+                    try:
+                        head = self.transfer_client.head_object(Bucket=self.bucket_name, Key=obj["Key"])
+                    except ClientError as exc:
+                        # A peer can remove an object between LIST and HEAD.
+                        if exc.response["Error"]["Code"] in {"NoSuchKey", "404"}:
+                            continue
+                        raise
                     decoder = zlib.decompressobj()
                     data = base64.b64decode(head["Metadata"]["archivebox-path"], validate=True)
                     # File.path holds at most 4096 characters (four UTF-8 bytes each).

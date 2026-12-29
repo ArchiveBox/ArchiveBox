@@ -188,6 +188,34 @@ def test_start_queued_crawl_prioritizes_pending_work(client, api_admin_user, api
     assert fresh.status == "paused"
 
 
+def test_affinity_edit_releases_only_the_previous_reservation(client, api_admin_user, api_headers):
+    from archivebox.crawls.locks import queue_crawl_on_machine
+    from archivebox.machine.models import Machine, Process
+
+    machine = Machine.current()
+    crawl = Crawl.objects.create(urls="https://sbcl.org/news.html", created_by=api_admin_user)
+    snapshot = Snapshot.objects.create(crawl=crawl, url=crawl.urls)
+    assert crawl.pause()
+    queue_crawl_on_machine(str(crawl.pk), machine.pk)
+    reservation = Process.objects.get(status="queued", env__CRAWL_ID=str(crawl.pk))
+    assert reservation.parent_id is None
+    pin = f"~guid:{machine.guid}"
+    started = monotonic()
+    response = client.patch(
+        f"/api/v1/crawls/crawl/{crawl.pk}",
+        data={"action": "pause", "config": {"CRAWL_AFFINITY": pin}, "delete_existing_snapshots": False},
+        content_type="application/json",
+        **api_headers,
+    )
+    assert response.status_code == 200, response.content
+    assert monotonic() - started < 5
+    assert not Process.objects.filter(pk=reservation.pk).exists()
+    crawl.refresh_from_db()
+    snapshot.refresh_from_db()
+    assert crawl.config["CRAWL_AFFINITY"] == pin
+    assert crawl.is_paused and snapshot.status == Snapshot.StatusChoices.PAUSED
+
+
 def test_crawl_pause_wins_over_concurrent_runner_lease(api_admin_user):
     crawl = Crawl.objects.create(urls="https://example.com/crawl-pause-race", created_by=api_admin_user)
     claimed_until = timezone.now() + timedelta(seconds=60)
@@ -616,7 +644,7 @@ def test_rest_crawl_delete_removes_crawl_and_snapshot_output_dirs(client, api_ad
     assert not Snapshot.objects.filter(pk=snapshot.pk).exists()
     assert not ArchiveResult.objects.filter(pk=result.pk).exists()
     assert not crawl_dir.exists()
-    assert not snapshot_dir.exists()
+    assert list(snapshot_dir.iterdir()) == [snapshot_dir / "DELETED_AT.txt"]
 
 
 @pytest.mark.timeout(120)
@@ -745,7 +773,8 @@ def test_rest_crawl_delete_stops_active_capture_without_waiting_for_origin(initi
         with use_archivebox_db(initialized_archive):
             assert not Crawl.objects.filter(id=crawl_id).exists()
             assert not Snapshot.objects.filter(pk=snapshot.pk).exists()
-        assert not any(path.exists() for path in paths)
+        assert not paths[0].exists()
+        assert list(paths[1].iterdir()) == [paths[1] / "DELETED_AT.txt"]
     finally:
         blocking_http_server.release_response.set()
         stop_server(initialized_archive)

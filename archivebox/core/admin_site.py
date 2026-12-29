@@ -17,7 +17,7 @@ from django.conf import settings
 from django.contrib import admin
 from django.contrib.auth import REDIRECT_FIELD_NAME, get_user_model, login as auth_login
 from django.contrib.auth.decorators import login_not_required
-from django.contrib.auth.forms import UserCreationForm
+from archivebox.auth.forms import ArchiveBoxUserCreationForm
 from django.contrib.auth.views import LoginView
 from django.db import connection, transaction
 from django.http import HttpResponseRedirect
@@ -42,8 +42,8 @@ if TYPE_CHECKING:
     from django.urls import URLResolver
 
 
-class FirstAdminForm(UserCreationForm):
-    class Meta(UserCreationForm.Meta):
+class FirstAdminForm(ArchiveBoxUserCreationForm):
+    class Meta(ArchiveBoxUserCreationForm.Meta):
         fields = ("username", "email")
         labels = {"email": _("Recovery email (optional)")}
         help_texts = {

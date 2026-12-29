@@ -186,5 +186,12 @@ run_pending_crawls(daemon=True, maintenance_only=True)
         run_daemon(delete_job)
         assert not django_user_model.objects.filter(pk=recipient.pk).exists()
         assert django_user_model.objects.filter(pk=owner.pk).exists()
-        assert not target.exists()
+        # Retain only the tombstone so a delayed peer cannot resurrect
+        # a snapshot after its account and crawl have been removed.
+        marker = target / "DELETED_AT.txt"
+        assert list(target.iterdir()) == [marker]
+        lines = marker.read_text().splitlines()
+        assert lines[0] == delete_job.created_at.isoformat()
+        assert lines[1] == f"user: id={admin.pk} username={admin.username}"
+        assert lines[3].startswith("method: api=admin ")
         assert not alias.is_symlink()

@@ -6,7 +6,7 @@ import logging
 import os
 import stat
 from contextlib import contextmanager
-from datetime import timedelta
+from datetime import datetime, timedelta
 from itertools import batched
 
 from django.conf import settings
@@ -17,16 +17,140 @@ from django.db.models.functions import Now
 from django.utils import timezone
 
 from .backends import valid_name
+from .connection import delete_if_exists, is_missing
 from archivebox.misc.db import require_writable, sqlite_immediate_transaction_mode
 
 from .models import File
 
 logger = logging.getLogger(__name__)
+DELETED_AT = "DELETED_AT.txt"
+
+
+def deletion_marker(when=None, request=None):
+    """Only the first line is machine-readable. Never log raw argv, queries or credentials."""
+    import socket
+    import click
+    from django.contrib.auth import get_user_model
+    from archivebox.cli import get_cli_user
+    from archivebox.core.middleware import current_request
+    from archivebox.machine.models import Machine
+
+    when = when or timezone.now()
+    user = machine = None
+    username = cmd = "unknown"
+    api = "python"
+    try:
+        request = request or current_request.get()
+        ctx = click.get_current_context(silent=True)
+        if request:
+            user = request.user
+            api = "mcp" if request.path == "/api/v1/mcp" else "rest" if request.path.startswith("/api/") else "admin"
+            cmd = f"{request.method} {request.path}"
+        elif ctx and (ctx.info_name in ("remove", "delete") or get_cli_user()):
+            user = get_cli_user()
+            api = "mcp" if user else "cli"
+            cmd = ctx.command_path
+            if ctx.params.get("yes"):
+                cmd += " --yes"
+            if not user:
+                username = ctx.params.get("user") or "system"
+                if username != "system":
+                    cmd += f" --user={username}"
+                user = get_user_model().objects.filter(username=username).only("pk", "username").first()
+        machine = Machine.current_readonly(fields=("pk", "hostname"))
+    except Exception:
+        # Diagnostic attribution must never prevent a deletion.
+        logger.debug("Could not identify deletion caller", exc_info=True)
+
+    def field(value):
+        return " ".join(str(value or "unknown").split())[:256]
+
+    return (
+        f"{when.isoformat()}\n"
+        f"user: id={field(getattr(user, 'pk', None))} username={field(getattr(user, 'username', username))}\n"
+        f"machine: id={machine.pk.hex if machine else 'unknown'} hostname={field(machine.hostname if machine else socket.gethostname())}\n"
+        f"method: api={api} cmd={json.dumps(field(cmd), ensure_ascii=False)}\n"
+    )
+
+
+def read_deletion_marker(directory, remote, *, limit=100):
+    """Read a bounded prefix. Only the original UTC timestamp directs cleanup."""
+    from archivebox.config.constants import CONSTANTS
+
+    marker = directory / DELETED_AT
+    key = marker.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
+    try:
+        if remote and hasattr(remote, "open_range"):
+            source = remote.open_range(key, 0, limit)
+        else:
+            source = remote.open(key, "rb") if remote else marker.open("rb")
+        with source:
+            data = source.read(limit)
+    except Exception as exc:
+        # Some providers fetch on the first read. A peer can collect the
+        # file at either step. Other I/O failures must keep the job queued.
+        if is_missing(exc, remote, key):
+            return None
+        if remote and not isinstance(exc, OSError):
+            raise OSError(f"Could not read {key}") from exc
+        raise
+    first = data.split(b"\n", 1)[0]
+    if len(first) >= 100:
+        return None
+    try:
+        when = datetime.fromisoformat(first.decode("ascii").strip())
+    except ValueError:
+        return None
+    if not timezone.is_aware(when) or when > timezone.now():
+        return None
+    return when, data.decode("utf-8", errors="replace").replace("\x00", "")
+
+
+def write_deletion_marker(directory, text):
+    from django.core.files.base import ContentFile
+    from archivebox.config.constants import CONSTANTS
+    from .backends import archive_storage
+
+    if not transaction.get_autocommit():
+        raise RuntimeError("Snapshot filesystem deletion must run outside a database transaction")
+    key = (directory / DELETED_AT).relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
+    if not valid_name(key):
+        raise ValueError("Invalid snapshot path")
+    remote = archive_storage().remote
+    if remote:
+        if not remote.exists(key):
+            require_writable()
+            try:
+                saved = remote.save(key, ContentFile(text.encode()))
+            except FileExistsError:
+                if not remote.exists(key):
+                    raise
+            else:
+                # Another node may have won the create since exists(). Django
+                # can give the losing write a unique name. Remove only our
+                # extra copy, never overwrite or retime the original.
+                if saved != key:
+                    if not remote.exists(key):
+                        raise FileExistsError(key)
+                    delete_if_exists(remote, saved)
+        return
+    if directory.resolve() != CONSTANTS.ARCHIVE_DIR.resolve() / directory.relative_to(CONSTANTS.ARCHIVE_DIR):
+        raise ValueError("Snapshot deletion traverses a symlink")
+    directory.mkdir(parents=True, exist_ok=True)
+    try:
+        with (directory / DELETED_AT).open("x", encoding="utf-8") as marker:
+            marker.write(text)
+    except FileExistsError:
+        pass  # Retrying a deletion never restarts the retention period.
 
 
 def destination():
     # Job signatures are readable. Never serialize a connection URL or
     # credentials into the queue, even for providers without a bucket name.
+    if "archive_remote" not in settings.STORAGES:
+        from archivebox.config.constants import CONSTANTS
+
+        return hashlib.sha256(str(CONSTANTS.ARCHIVE_DIR).encode()).hexdigest()
     config = settings.STORAGES["archive_remote"]
     options = config.get("OPTIONS", {})
     target = {
@@ -53,9 +177,12 @@ def register_storage_worker():
             Machine.objects.filter(pk=row.pk).update(config={**row.config, "_ARCHIVE_STORAGE_WORKER": target})
 
 
-def cleanup_command(worker_type, capture, plugin, names, *, target=None):
+def cleanup_command(worker_type, capture, plugin, names, *, target=None, marker=None):
     # Bind delayed jobs to their original destination, even after a restore.
     payload = [target or destination(), capture._meta.label_lower, str(capture.pk), plugin, names]
+    if marker:
+        # Bind the original request time to the same signed job as its keys.
+        payload.append(marker)
     return [signing.dumps(payload, salt=worker_type, compress=True)]
 
 
@@ -65,6 +192,9 @@ def queue_persona_deletion(sender, instance, using, **kwargs):
     # Django clears instance.pk before an outer admin transaction commits.
     # Capture identity only. Resolving persona.path would already read disk.
     pk, name = instance.pk.hex, instance.name
+    from archivebox.workers.archive_jobs import pending_account_deletion
+
+    parent_id = None if instance.created_by.is_active else pending_account_deletion(instance.created_by_id, using)
     local = Machine.current_readonly(fields=("pk",))
     workers = Machine.objects.using(using).filter(config__has_key="_ARCHIVE_STORAGE_WORKER")
     peers = dict(workers.values_list("pk", "config___ARCHIVE_STORAGE_WORKER"))
@@ -75,7 +205,10 @@ def queue_persona_deletion(sender, instance, using, **kwargs):
     remote = [cleanup_command("storage-delete", instance, "", [], target=target) for target in targets if target]
 
     def enqueue(machine):
-        jobs = [Process(machine=machine, process_type=Process.TypeChoices.WORKER, worker_type="storage-delete", cmd=cmd) for cmd in remote]
+        jobs = [
+            Process(machine=machine, parent_id=parent_id, process_type=Process.TypeChoices.WORKER, worker_type="storage-delete", cmd=cmd)
+            for cmd in remote
+        ]
         # A peer may have been offline since its last profile download. Its
         # local cleanup is independent of the currently configured bucket.
         for peer in set(peers) | {machine.pk}:
@@ -83,7 +216,16 @@ def queue_persona_deletion(sender, instance, using, **kwargs):
             cmd = signing.dumps([str(peer), pk, name], salt=kind)
             # The on-commit drain compares against database Now(). Python's
             # extra microseconds can put a new job ahead of SQLite's clock.
-            jobs.append(Process(machine_id=peer, process_type=Process.TypeChoices.WORKER, worker_type=kind, cmd=[cmd], retry_at=Now()))
+            jobs.append(
+                Process(
+                    machine_id=peer,
+                    parent_id=parent_id if peer == machine.pk else None,
+                    process_type=Process.TypeChoices.WORKER,
+                    worker_type=kind,
+                    cmd=[cmd],
+                    retry_at=Now(),
+                ),
+            )
         Process.objects.using(using).bulk_create(jobs)
         # Local-only installations may have no storage worker. Try this
         # machine after commit and leave failed removals for the runner.
@@ -96,10 +238,13 @@ def queue_persona_deletion(sender, instance, using, **kwargs):
         enqueue(local)
 
 
-def pending_persona_deletions(*, due=True):
+def pending_persona_deletions(*, due=True, include_storage=False):
     from archivebox.machine.models import Machine, Process
 
-    pending = Process.objects.filter(worker_type="persona-delete-local", status="queued")
+    kinds = ["persona-delete-local"]
+    if include_storage and "archive_remote" not in settings.STORAGES:
+        kinds.append("storage-delete-local")
+    pending = Process.objects.filter(worker_type__in=kinds, status="queued")
     if due:
         return pending.filter(machine=Machine.current(), retry_at__lte=Now())
     return pending.filter(machine=Machine.current_readonly(fields=("pk",)))
@@ -122,7 +267,7 @@ def drain_persona_deletions():
             peer, pk, name = signing.loads(job.cmd[0], salt=job.worker_type)
             if peer != str(job.machine_id):
                 raise ValueError("Persona deletion belongs to another machine")
-            with deletion_claim(job) as lost:
+            with storage_claim(job) as lost:
                 if lost is not None:
                     delete_local_persona(pk, name, lost)
         except Exception:
@@ -157,14 +302,14 @@ def queue_peer_cleanup(capture, *, plugin="", replaced=None, using="default"):
     )
 
 
-def delete_snapshot_files(snapshot, using):
+def delete_snapshot_files(snapshot, using, marker=None):
     """Drain a durable snapshot deletion before Django collects its children."""
     from archivebox.machine.models import Machine
 
     if "archive_remote" in settings.STORAGES:
         # The snapshot is already marked for deletion. Publish all keys
         # before dropping their only catalog record, even on a fresh CLI.
-        queue_remote_deletion(snapshot, using, machine=Machine.current())
+        queue_remote_deletion(snapshot, using, machine=Machine.current(), marker=marker)
 
     # Global Django delete receivers cause the collector to instantiate and
     # signal every File in a single transaction. Limit each collector instead.
@@ -215,7 +360,7 @@ def queue_deletion(sender, instance, using, origin, **kwargs):
     queue_remote_deletion(capture, using, result=instance if plugin else None)
 
 
-def queue_remote_deletion(capture, using, *, result=None, machine=None):
+def queue_remote_deletion(capture, using, *, result=None, machine=None, marker=None):
     from archivebox.config.constants import CONSTANTS
     from archivebox.core.models import ArchiveResult, Snapshot
     from archivebox.machine.models import Machine, Process
@@ -231,8 +376,16 @@ def queue_remote_deletion(capture, using, *, result=None, machine=None):
     machine = machine or Machine.current_readonly(fields=("pk",))
     jobs = Process.objects.using(using)
 
+    if isinstance(capture, Snapshot) and not plugin and not marker:
+        marker = deletion_marker()
+
+    from archivebox.workers.archive_jobs import pending_account_deletion
+
+    owner = (capture.owner if isinstance(capture, Snapshot) else None) or capture.created_by
+    parent_id = None if plugin or owner.is_active else pending_account_deletion(owner.pk, using)
+
     def enqueue(batches):
-        commands = [cleanup_command("storage-delete", capture, plugin, names) for names in batches]
+        commands = [cleanup_command("storage-delete", capture, plugin, names, marker=marker) for names in batches]
         if not commands:
             return
 
@@ -240,7 +393,13 @@ def queue_remote_deletion(capture, using, *, result=None, machine=None):
             owner = machine or Machine.current()
             jobs.bulk_create(
                 [
-                    Process(machine=owner, process_type=Process.TypeChoices.WORKER, worker_type="storage-delete", cmd=cmd)
+                    Process(
+                        machine=owner,
+                        parent_id=parent_id,
+                        process_type=Process.TypeChoices.WORKER,
+                        worker_type="storage-delete",
+                        cmd=cmd,
+                    )
                     for cmd in commands
                 ],
             )
@@ -275,6 +434,11 @@ def queue_remote_deletion(capture, using, *, result=None, machine=None):
             key = (root / name).relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
             if valid_name(key):
                 entries.setdefault(key, None)
+    # A peer may have published a manifest while our catalog was still
+    # empty. Publish only the marker here. The scanner queues any leftovers
+    # after it has verified that the marker and the objects coexist.
+    if not plugin and not entries and roots[0].name == capture.pk.hex:
+        entries[prefixes[0] + DELETED_AT] = None
     enqueue(batched(entries, 500))
     if plugin:
         for batch in batched((pk for pk in entries.values() if pk is not None), 500):
@@ -282,7 +446,7 @@ def queue_remote_deletion(capture, using, *, result=None, machine=None):
 
 
 @contextmanager
-def deletion_claim(job):
+def storage_claim(job):
     from archivebox.crawls.locks import renew_process_claim
     from archivebox.machine.models import Process
     from archivebox.workers.models import ACTIVE_STATE_LEASE_SECONDS
@@ -300,26 +464,29 @@ def deletion_claim(job):
         yield None
         return
     owner = Process.objects.filter(pk=job.pk, status="queued", started_at=started)
-    with renew_process_claim(owner, name="storage-delete-heartbeat") as lost:
+    with renew_process_claim(owner, name=f"{job.worker_type}-heartbeat") as lost:
         yield lost
         if not lost.is_set():
             owner.filter(retry_at__gt=Now()).update(status="exited", exit_code=0, ended_at=Now(), retry_at=None, modified_at=Now())
 
 
-def drain_deletions(storage):
+def drain_deletions(storage, *, local_only=False):
     drain_persona_deletions()
-    if storage.remote is None:
+    if local_only and "archive_remote" in settings.STORAGES:
         return
     from archivebox.machine.models import Machine, Process
     from .workers import active_upload
     from archivebox.core.models import Snapshot
 
     # Filter before limiting so an offline peer cannot stall other workers.
-    eligible = Q(worker_type="storage-delete") | Q(worker_type__in=["storage-delete-local", "storage-refresh"], machine=Machine.current())
+    machine = Machine.current()
+    eligible = Q(worker_type="storage-delete-local", machine=machine)
+    if storage.remote is not None:
+        eligible |= Q(worker_type="storage-delete") | Q(worker_type="storage-refresh", machine=machine)
     pending = Process.objects.filter(eligible, status="queued", retry_at__lte=Now()).order_by("retry_at")
     for job in list(pending[:50]):
         try:
-            target, model, pk, plugin, names = signing.loads(job.cmd[0], salt=job.worker_type)
+            target, model, pk, plugin, names, *details = signing.loads(job.cmd[0], salt=job.worker_type)
             if target != destination():
                 job.safe_update({"retry_at": Now() + timedelta(seconds=10)}, refresh=False)
                 continue
@@ -331,19 +498,58 @@ def drain_deletions(storage):
                 # pick them up immediately after the upload releases its claim.
                 job.safe_update({"retry_at": Now()}, refresh=False)
                 continue
-            with deletion_claim(job) as lost:
+            with storage_claim(job) as lost:
                 if lost is not None:
-                    delete_outputs(model, pk, plugin, names, job, lost, storage)
+                    delete_outputs(model, pk, plugin, names, job, lost, storage, *details)
         except Exception:
             logger.exception("Storage deletion %s remains queued", job.pk)
 
 
-def delete_outputs(model, pk, plugin, names, job, lost, storage):
+def queue_marked_deletion(directory, marker, remote):
+    from archivebox.config.constants import CONSTANTS
+    from archivebox.core.models import Snapshot
+    from archivebox.core.rescan import rescan_paths
+    from archivebox.machine.models import Machine, Process
+    from .maintenance import pending_deletions
+
+    # No Snapshot row survives the original delete. Sign the exact marker
+    # and canonical directory instead of reconstructing a row from stale data.
+    name = directory.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
+    rescan_paths([name])
+    kind = "storage-delete" if remote else "storage-delete-local"
+    cmd = cleanup_command(kind, Snapshot(id=directory.name), "", {name: marker})
+    machine = Machine.current_readonly(fields=("pk",)) or Machine.current()
+    with transaction.atomic():
+        if directory.name not in pending_deletions({directory.name}) and not Snapshot.objects.filter(pk=directory.name).exists():
+            Process.objects.create(machine=machine, process_type=Process.TypeChoices.WORKER, worker_type=kind, cmd=cmd, retry_at=Now())
+
+
+def delete_outputs(model, pk, plugin, names, job, lost, storage, marker_text=None):
     from django.apps import apps
     from archivebox.config.constants import CONSTANTS
     from .maintenance import remote_files
 
     capture = apps.get_model(model)
+    if model == "core.snapshot" and isinstance(names, dict):
+        from .connection import delete_marked_outputs
+
+        if not transaction.get_autocommit():
+            raise RuntimeError("Snapshot filesystem deletion must run outside a database transaction")
+        ((root, expected),) = names.items()
+        marker = root + "/" + DELETED_AT
+        backend = storage.remote or storage
+        if root.split("/")[-1] != pk:
+            return
+        # A delayed worker must never recreate a missing marker, extend its
+        # lifetime, or apply an earlier deletion to a replacement snapshot.
+        result = read_deletion_marker(CONSTANTS.ARCHIVE_DIR / root, storage.remote)
+        if not result or result[1].split("\n", 1)[0] != expected.split("\n", 1)[0]:
+            return
+        if not lost.is_set() and not capture.objects.filter(pk=pk).exists():
+            require_writable()
+            delete_marked_outputs(backend, root, marker, lost)
+        return
+
     paths = {}
     local = job.worker_type != "storage-delete"
     refresh = job.worker_type == "storage-refresh"
@@ -388,9 +594,31 @@ def delete_outputs(model, pk, plugin, names, job, lost, storage):
             require_writable()
             capture.delete_output_paths((path,))
     else:
+        if model == "core.snapshot" and not plugin:
+            from django.db import connection
+            from pathlib import PurePosixPath
+
+            if not connection.get_autocommit():
+                raise RuntimeError("Snapshot filesystem deletion must run outside a database transaction")
+
+            # A signed job can span several batches. Publish the intent before
+            # removing any objects and leave it for peers with stale listings.
+            # Never create a marker for plugin cleanup or a legacy alias.
+            roots = {PurePosixPath(*name.split("/")[:6]) for name in names}
+            markers = set()
+            for root in roots:
+                if len(root.parts) != 6 or root.parts[2] != CONSTANTS.SNAPSHOTS_DIR_NAME or root.name != pk.replace("-", ""):
+                    continue
+                marker = str(root / DELETED_AT)
+                markers.add(marker)
+                if lost.is_set():
+                    return
+                text = marker_text or deletion_marker(job.created_at)
+                write_deletion_marker(CONSTANTS.ARCHIVE_DIR / root, text)
+            names = [name for name in names if name not in markers]
         if model == "crawls.crawl":
-            names = [key for prefix in names for key, _ in remote_files(storage.remote, prefix)]
+            names = [key for prefix in names for key, _ in remote_files(storage.remote, prefix, sizes=False)]
         for name in names:
             if lost.is_set():
                 return
-            storage.remote.delete(name)
+            delete_if_exists(storage.remote, name)

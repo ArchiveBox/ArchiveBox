@@ -396,11 +396,15 @@ class UploadBusy(RuntimeError):
     """Another worker is already publishing this capture."""
 
 
-def active_upload(key):
+def active_upload(key, *, local=False):
     from django.db.models.functions import Now
-    from archivebox.machine.models import Process
+    from archivebox.machine.models import Machine, Process
 
-    return Process.objects.filter(status=Process.StatusChoices.RUNNING, env__STORAGE_UPLOAD=key, retry_at__gt=Now()).exists()
+    rows = Process.objects.filter(status=Process.StatusChoices.RUNNING, env__STORAGE_UPLOAD=key, retry_at__gt=Now())
+    if local:
+        machine = Machine.current_readonly(fields=["id"])
+        return machine is not None and rows.filter(machine_id=machine.pk).exists()
+    return rows.exists()
 
 
 def settled_capture(capture):
@@ -417,7 +421,7 @@ def settled_capture(capture):
 
 
 @contextmanager
-def upload_claim(capture):
+def upload_claim(capture, *, local=False):
     from archivebox.misc.db import notify_storage_upload, sqlite_immediate_transaction_mode
     from django.db import transaction
     from django.db.models.functions import Now
@@ -435,6 +439,12 @@ def upload_claim(capture):
     process = Process.current()
     running = Process.objects.filter(status=Process.StatusChoices.RUNNING)
     owners = running.filter(env__STORAGE_UPLOAD=key)
+    if local:
+        # Only local workers share a checkpoint. Capture processes determine
+        # the files each machine may publish, independently of scan order.
+        # Deletion, moves and explicit maintenance still need to know about
+        # all active writes before removing or renaming shared objects.
+        owners = owners.filter(machine_id=process.machine_id)
     eligible = settled_capture(capture)
     with sqlite_immediate_transaction_mode("default"), transaction.atomic():
         if not eligible.select_for_update(no_key=True).exists():
@@ -586,7 +596,7 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
         # The main worker may have won the race since the notification.
         # Recheck under the same Process claim. Only a first publication
         # can start here, never resume, prune or replace an earlier upload.
-        claim = stack.enter_context(upload_claim(capture))
+        claim = stack.enter_context(upload_claim(capture, local=automatic))
         if checkpoint.exists() or marker.exists():
             return False
     # Only an unfiltered walk can establish that a previously uploaded file
@@ -784,7 +794,7 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
             finish_uploads()
             return False
         if claim is None:
-            claim = stack.enter_context(upload_claim(capture))
+            claim = stack.enter_context(upload_claim(capture, local=automatic))
             if isinstance(capture, Crawl) and crawl_taken_over(capture):
                 return False
             request = read_checkpoint(marker)
@@ -970,7 +980,7 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
             if (previous[:5] == signature and (previous[5] or (not shared and key not in completed))) or failure:
                 continue
             if claim is None:
-                claim = stack.enter_context(upload_claim(capture))
+                claim = stack.enter_context(upload_claim(capture, local=automatic))
                 if not settled_capture(capture).exists():
                     return False
                 if isinstance(capture, Snapshot):
@@ -1168,12 +1178,12 @@ def local_capture_pages(rows):
             yield [row for row in rows.filter(timestamp__in=batch) if row.pk not in seen]
 
 
-def sealed_captures(since, retry):
+def sealed_captures(since, retry, *, models=None):
     from django.db.models import Q
     from archivebox.core.models import Snapshot
     from archivebox.crawls.models import Crawl
 
-    for model in (Snapshot, Crawl):
+    for model in models or (Snapshot, Crawl):
         # PostgreSQL drastically underestimates how many rows lack a JSON
         # key. Filtering on it here can scan and sort the entire collection
         # for every page. Project just the flag so the primary key drives LIMIT.
@@ -1355,8 +1365,74 @@ def trim_snapshot(storage, pk, checkpoint, excess, cutoff, *, native_paths=None,
     return freed
 
 
+def scan_uploads(captures, *, previews=False):
+    """Discovery only. Persist one local job per page, never one per file."""
+    from archivebox.machine.models import Process
+    from archivebox.workers.archive_jobs import enqueue_storage_upload
+
+    for page in batched(captures, 256):
+        # Standalone storage workers need the same registered parent as
+        # the runner. Empty incremental scans must not write Process rows.
+        Process.current()
+        yield enqueue_storage_upload(page, previews=previews)
+
+
+def queued_uploads(jobs, *, previews=False):
+    from uuid import UUID
+    from django.db.models.functions import Now
+    from archivebox.core.models import Snapshot
+    from archivebox.crawls.models import Crawl
+    from archivebox.machine.models import Process
+    from archivebox.storage.cleanup import destination, storage_claim
+    from archivebox.workers.archive_jobs import (
+        UPLOAD_WORKER_TYPE,
+        PREVIEW_WORKER_TYPE,
+        archive_progress,
+        clear_archive_progress,
+    )
+
+    # Resume a worker interrupted after enqueue, including a page claimed
+    # before a restart. Never take a page from another machine or bucket.
+    kind = PREVIEW_WORKER_TYPE if previews else UPLOAD_WORKER_TYPE
+    target = destination()
+    pending = Process.objects.filter(
+        machine_id=Process.current().machine_id,
+        worker_type=kind,
+        status="queued",
+        retry_at__lte=Now(),
+        cmd__0=target,
+    ).order_by("retry_at", "pk")
+    # Evaluate before enqueue so a new page cannot appear in both streams.
+    # The worker pulls one page at a time, keeping the queue bounded even
+    # when discovery is much faster than a multi-gigabyte transfer.
+    for job in chain(list(pending[:50]), jobs):
+        with storage_claim(job) as lost:
+            if lost is None:
+                continue
+            ids = [item.split(":", 1) for item in job.cmd[1:]]
+            rows = {}
+            for model in (Snapshot, Crawl):
+                keys = [UUID(pk) for label, pk in ids if label == model._meta.label_lower]
+                if keys:
+                    ready = settled(model).filter(pk__in=keys)
+                    ready = with_snapshot_paths(ready) if model is Snapshot else ready.select_related("created_by")
+                    rows.update(((model._meta.label_lower, row.pk), row) for row in ready)
+            try:
+                for done, (label, pk) in enumerate(ids):
+                    if lost.is_set():
+                        raise UploadBusy(str(job.pk))
+                    if capture := rows.get((label, UUID(pk))):
+                        # Report captures visited in this batch. A page can
+                        # include outputs already verified on a previous pass.
+                        archive_progress(job.pk, done, len(ids), detail=pk)
+                        yield capture
+            finally:
+                clear_archive_progress(job.pk)
+
+
 def reconcile(storage, verified, *, since=None, retry=None, max_bytes=0, min_age=300, wait=None):
     from archivebox.config.constants import CONSTANTS
+    from archivebox.core.models import Snapshot
     from archivebox.crawls.models import Crawl
     from django.utils import timezone
 
@@ -1372,8 +1448,6 @@ def reconcile(storage, verified, *, since=None, retry=None, max_bytes=0, min_age
         # A full scan can last minutes. Drain seals that arrived after their
         # page passed, even if their index timestamp precedes this scan.
         if wait is not None:
-            from archivebox.core.models import Snapshot
-
             retry.update((Snapshot, pk) for pk in wait(0))
         return reconcile(storage, verified, since=since, retry=retry)
 
@@ -1383,7 +1457,11 @@ def reconcile(storage, verified, *, since=None, retry=None, max_bytes=0, min_age
     excess = -max_bytes
     cutoff = started.timestamp() - min_age
     next_poll = time.monotonic() + 2
-    for capture in sealed_captures(since, retry):
+
+    # Finish each set of snapshot pages before discovering crawl directories.
+    # A restart during crawl discovery must not postpone cache eviction.
+    jobs = chain.from_iterable(scan_uploads(sealed_captures(since, retry, models=(model,))) for model in (Snapshot, Crawl))
+    for capture in queued_uploads(jobs):
         # Each incremental pass drains an entire batch of newer seals. Don't
         # let that queue jump ahead of every interrupted upload after restart.
         # Imports and cache checks still yield, and previews run independently.
@@ -1500,11 +1578,9 @@ def run(*, previews=False, catalog=False):
         with listen_for_snapshot_seals() as wait:
             while True:
                 ids = wait(2)
-                if not ids:
-                    continue
                 close_old_connections()
-                captures = with_snapshot_paths(settled(Snapshot).filter(pk__in=ids))
-                for capture in captures:
+                captures = settled(Snapshot).filter(pk__in=ids).only("pk")
+                for capture in queued_uploads(scan_uploads(captures, previews=True), previews=True):
                     try:
                         upload_capture(capture, storage, previews=True)
                     except UploadBusy:

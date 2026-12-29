@@ -594,9 +594,10 @@ def update_cmd(status: str | None, tag: str | None, folder_id, unfile):
 
 
 @main.command("delete")
+@click.option("--user", default="system", help="Username to record in deletion markers.")
 @click.option("--yes", "-y", is_flag=True, help="Confirm deletion")
 @click.option("--dry-run", is_flag=True, help="Show what would be deleted")
-def delete_cmd(yes: bool, dry_run: bool):
+def delete_cmd(yes: bool, dry_run: bool, user: str):
     """Delete Snapshots from stdin JSONL."""
     sys.exit(delete_snapshots(yes=yes, dry_run=dry_run))
 

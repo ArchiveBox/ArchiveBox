@@ -661,13 +661,18 @@ def test_rest_snapshot_delete_removes_output_dir(tmp_path, recursive_test_site):
         assert response.status_code == 200, response.text
         assert response.json()["queued_count"] == 1
         assert response.json()["deleted_count"] == 0
+        marker = state["snapshot_dir"] / "DELETED_AT.txt"
+        requested = marker.read_bytes()
         deadline = time.monotonic() + 75
         with use_archivebox_db(tmp_path):
             while Snapshot.objects.filter(pk=snapshot_id).exists() and time.monotonic() < deadline:
                 assert server.poll() is None
                 time.sleep(0.1)
             assert not Snapshot.objects.filter(pk=snapshot_id).exists()
-        assert not state["snapshot_dir"].exists()
+        assert list(state["snapshot_dir"].iterdir()) == [state["snapshot_dir"] / "DELETED_AT.txt"]
+        assert marker.read_bytes() == requested
+        lines = marker.read_text().splitlines()
+        assert lines[3] == f'method: api=rest cmd="DELETE /api/v1/core/snapshot/{snapshot_id}"'
         assert not state["crawl_link"].is_symlink()
         missing = live_api_request(port, "get", f"/api/v1/core/snapshot/{snapshot_id}", api_token=token)
         assert missing.status_code == 404

@@ -8,7 +8,7 @@ import shutil
 import stat
 import tarfile
 import tempfile
-from contextlib import nullcontext
+from contextlib import nullcontext, suppress
 from pathlib import Path
 
 from atomicwrites import atomic_write
@@ -335,7 +335,13 @@ def delete_local_persona(pk, name, lost):
             continue
         lock = path / ".archivebox-crawl-profile.lock"
         if not lock.is_symlink() and lock.is_file():
-            with lock.open("rb") as stream:
+            try:
+                stream = lock.open("rb")
+            except FileNotFoundError:
+                if os.path.lexists(path):
+                    raise
+                continue
+            with stream:
                 owner = stream.read(33)
                 if owner != pk.encode() and (owner or not named):
                     continue
@@ -373,7 +379,7 @@ def delete_remote_persona(remote, pk, lost):
     from archivebox.misc.db import require_writable
     from archivebox.uuid_compat import compact_uuid
     from django.core.files.storage import FileSystemStorage
-    from .connection import BACKENDS
+    from .connection import BACKENDS, delete_if_exists, remove_tree
     from .maintenance import remote_files
     from .s3 import ArchiveS3Storage
 
@@ -388,55 +394,55 @@ def delete_remote_persona(remote, pk, lost):
         if path.parent.is_symlink():
             raise ValueError("Linked remote personas directory")
         if path.is_symlink():
-            path.unlink()
-        elif path.exists():
-            shutil.rmtree(path)
+            path.unlink(missing_ok=True)
+        else:
+            remove_tree(path)
         return
     if isinstance(remote, ArchiveS3Storage):
         remote.delete_persona(prefix, lost)
         return
     backend = settings.STORAGES["archive_remote"]["BACKEND"]
     if backend == BACKENDS["gcloud"][1]:
+        from google.api_core.exceptions import NotFound
+
         # Deleting the live key alone leaves noncurrent generations intact.
         root = remote._normalize_name(prefix).rstrip("/") + "/"
         for blob in remote.bucket.list_blobs(prefix=root, versions=True):
             if lost.is_set():
                 return
-            blob.delete()
+            with suppress(NotFound):
+                blob.delete()
         if next(iter(remote.bucket.list_blobs(prefix=root, versions=True)), None) is not None:
             raise OSError(f"Remote generations remain in {prefix}")
         return
     if backend == BACKENDS["azure"][1]:
+        from azure.core.exceptions import ResourceNotFoundError
+
         # Azure listdir returns full blob names including the location.
         # Deleting a current blob can turn it into a historical version.
         root = remote._get_valid_path(prefix) + "/"
         for blob in remote.client.list_blobs(name_starts_with=root):
             if lost.is_set():
                 return
-            remote.client.delete_blob(blob.name, delete_snapshots="include")
+            with suppress(ResourceNotFoundError):
+                remote.client.delete_blob(blob.name, delete_snapshots="include")
         for blob in remote.client.list_blobs(name_starts_with=root, include=["versions"]):
             if lost.is_set():
                 return
-            remote.client.delete_blob(blob.name, version_id=blob.version_id)
+            with suppress(ResourceNotFoundError):
+                remote.client.delete_blob(blob.name, version_id=blob.version_id)
         if next(iter(remote.client.list_blobs(name_starts_with=root, include=["versions"])), None) is not None:
             raise OSError(f"Remote versions remain in {prefix}")
         return
     if backend == BACKENDS["dropbox"][1]:
-        from dropbox.exceptions import ApiError
-
-        # Dropbox deletes a folder recursively, while listdir returns only
-        # one page. Treat a missing folder as success on a repeated attempt.
-        try:
-            remote.delete(prefix.rstrip("/"))
-        except ApiError as exc:
-            if not (exc.error.is_path_lookup() and exc.error.get_path_lookup().is_not_found()):
-                raise
+        # Dropbox deletes a folder recursively, while listdir returns only one page.
+        delete_if_exists(remote, prefix.rstrip("/"))
         return
 
-    for name, _ in remote_files(remote, prefix):
+    for name, _ in remote_files(remote, prefix, sizes=False):
         if lost.is_set():
             return
-        remote.delete(name)
-    # Some backends (including SFTP) suppress errors from delete().
-    if next(remote_files(remote, prefix), None) is not None:
+        delete_if_exists(remote, name)
+    # A late upload can still appear while we drain the listing.
+    if next(remote_files(remote, prefix, sizes=False), None) is not None:
         raise OSError(f"Remote files remain in {prefix}")

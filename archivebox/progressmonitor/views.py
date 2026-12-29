@@ -283,6 +283,12 @@ def _add_telemetry(payload, request, *, background=False):
         return
     # A load balancer can switch web servers between minute-long node samples.
     if request.user.is_superuser:
+        from archivebox.workers.archive_jobs import archive_job_progress
+
+        # Share the sample across tabs without counting archive files or
+        # waiting for the minute-spaced collection aggregates.
+        if not getattr(request, "migration_warning", None):
+            payload["archive_jobs"] = cache.get_or_set("archive-job-progress", archive_job_progress, timeout=1)
         payload["server_hostname"] = os.environ.get("ARCHIVEBOX_MACHINE_ID", "").strip() or socket.gethostname()
     if not background and request.GET.get("rows"):
         payload["rows"] = _list_progress(request)

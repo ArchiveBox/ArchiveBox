@@ -160,7 +160,11 @@
             {% endif %}
 
             {# Popups and setup pages also need the upgrade instructions, even without a navbar. #}
-            {% if migration_notice %}{% include "admin/migration_notice.html" with m=migration_notice only %}{% endif %}
+            {% if request.user.is_superuser and not request.migration_warning and not is_popup and not setup_editor %}
+                {% include "admin/migration_notice.html" with m=migration_notice archive_jobs=True only %}
+            {% elif migration_notice %}
+                {% include "admin/migration_notice.html" with m=migration_notice only %}
+            {% endif %}
 
             {% if not is_popup and not setup_editor %}
                 {% if has_permission %}

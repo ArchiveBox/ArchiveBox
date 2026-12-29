@@ -433,7 +433,13 @@ def update(
             stop_own_supervisord_process()
 
 
-def drain_old_archive_dirs(resume_from: str | None = None, batch_size: int = 500, reverse: bool = False) -> dict[str, int]:
+def drain_old_archive_dirs(
+    resume_from: str | None = None,
+    batch_size: int = 500,
+    reverse: bool = False,
+    *,
+    directories: list[Path] | None = None,
+) -> dict[str, int]:
     """
     Drain old archive/ directories (0.8.x → 0.9.x migration).
 
@@ -459,8 +465,10 @@ def drain_old_archive_dirs(resume_from: str | None = None, batch_size: int = 500
     if not archive_dir.exists():
         return stats
 
+    # The background scanner already selected a bounded batch. Don't repeat
+    # collection-wide discovery or backfill unrelated crawls for each page.
     last_crawl_id = None
-    while True:
+    while directories is None:
         crawl_qs = Crawl.objects.filter(label__startswith="[migration] orphaned").order_by("id")
         if last_crawl_id is not None:
             crawl_qs = crawl_qs.filter(id__gt=last_crawl_id)
@@ -483,7 +491,7 @@ def drain_old_archive_dirs(resume_from: str | None = None, batch_size: int = 500
 
     # Compatibility timestamp projections are harmful in portable exports and
     # duplicate the obsolete 0.7.x-looking namespace without containing data.
-    all_entries = list(track(os.scandir(archive_dir), "Scanning archive", unit="entries"))
+    all_entries = list(track(os.scandir(archive_dir), "Scanning archive", unit="entries")) if directories is None else []
     for entry in track(all_entries, "Checking", len(all_entries), "entries"):
         entry_path = Path(entry.path)
         if entry.is_symlink() and Snapshot.is_legacy_archive_dir(entry_path):
@@ -511,6 +519,20 @@ def drain_old_archive_dirs(resume_from: str | None = None, batch_size: int = 500
         for e in all_entries
         if e.is_dir(follow_symlinks=False) and Snapshot.is_legacy_archive_dir(Path(e.path))  # Skip symlinks and 0.9.x roots
     ]
+    if directories is not None:
+        from archivebox.storage.cleanup import DELETED_AT
+
+        for path in directories:
+            # Recheck after queueing. Never follow a new alias or consume
+            # metadata that appeared alongside a deletion.
+            if path.parent != archive_dir or not Snapshot.is_legacy_archive_dir(path) or path.is_symlink() or not path.is_dir():
+                continue
+            if os.path.lexists(path / DELETED_AT) or any(
+                (path / name).is_symlink() for name in ("index.json", "index.jsonl", "archive.org.txt")
+            ):
+                continue
+            if (path / "index.json").is_file():
+                entries.append((float(path.name), str(path)))
     entries.sort(reverse=not reverse)  # Newest first
     print(f"[*] Found {len(entries)} old directories to drain")
 
@@ -525,6 +547,11 @@ def drain_old_archive_dirs(resume_from: str | None = None, batch_size: int = 500
 
         # Try to load existing snapshot from DB
         snapshot = Snapshot.load_from_directory(entry_path)
+        # An old copy may arrive while the runner is deleting or archiving
+        # this same snapshot. Background discovery must leave that work alone.
+        if directories is not None and snapshot and (snapshot.status != Snapshot.StatusChoices.SEALED or snapshot.retry_at is not None):
+            stats["skipped"] += 1
+            continue
 
         if not snapshot:
             # Not in DB - create new snapshot record
@@ -546,6 +573,12 @@ def drain_old_archive_dirs(resume_from: str | None = None, batch_size: int = 500
                     for name, value in snapshot._imported_dates.items():
                         setattr(snapshot, name, value)
                 snapshot.write_index_jsonl()
+                if directories is not None:
+                    # Finish registration like a current-format import. An
+                    # uncatalogued index looks interrupted on every later walk.
+                    from archivebox.storage.inventory import register_local_snapshot
+
+                    register_local_snapshot(snapshot)
 
                 crawl = _get_snapshot_crawl(snapshot)
                 if crawl is not None:

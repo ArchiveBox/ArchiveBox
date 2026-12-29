@@ -1382,10 +1382,55 @@
             data.snapshots_queued || data.snapshots_active || data.archiveresults_queued || data.archiveresults_active;
     }
 
+    const jobs = document.getElementById('archivebox-jobs');
+    const jobTemplate = document.getElementById('archivebox-job');
+    let jobExpiry;
+    function updateArchiveJobs(samples) {
+        if (!jobs || !jobTemplate || !samples) return;
+        clearTimeout(jobExpiry);
+        const now = serverNowMs() / 1000;
+        const active = samples.filter(s => s.done < s.total && now < s.at + 120);
+        jobs.hidden = !active.length;
+        const notice = jobs.closest('#archivebox-migrations');
+        if (notice) notice.hidden = jobs.hidden;
+        // Keep the same elements across polls so the activity indicators
+        // don't restart and an empty queue removes only its own row.
+        while (jobs.childElementCount > active.length) jobs.lastElementChild.remove();
+        active.forEach(({label, done, total, unit, queued, detail, start, rate}, index) => {
+            if (!jobs.children[index]) jobs.append(jobTemplate.content.cloneNode(true));
+            const row = jobs.children[index];
+            const heading = row.querySelector('b');
+            heading.textContent = label;
+            heading.classList.toggle('running', !queued);
+            row.querySelector('[data-status]').textContent = queued ? 'Queued' : 'In progress';
+            const bar = row.querySelector('progress');
+            bar.setAttribute('aria-label', label);
+            // Before the worker measures a batch we only know how many
+            // requests are waiting. Don't present that as a measured 0%.
+            const waiting = queued && !done;
+            if (waiting) bar.removeAttribute('value');
+            else bar.value = done / total;
+            row.querySelector('strong').textContent = waiting ? '' : Math.floor(100 * done / total) + '%';
+            const count = (waiting ? '' : done.toLocaleString() + '/') + total.toLocaleString();
+            const stats = [count + ' ' + (total === 1 ? unit.replace(/s$/, '') : unit)];
+            const elapsed = start ? Math.max(0, now - start) : 0;
+            if (elapsed >= 1) stats.push(formatDuration(elapsed));
+            if (!rate && done && elapsed > 0) rate = done / elapsed;
+            if (!queued && rate > 0) stats.push('ETA ~' + formatDuration(Math.max(1, (total - done) / rate)));
+            row.querySelector('.abx-count').textContent = stats.join(' · ');
+            row.querySelector('.abx-name').textContent = detail || '';
+        });
+        if (active.length) {
+            const expires = Math.min(...active.map(s => s.at + 120));
+            jobExpiry = setTimeout(() => updateArchiveJobs(active), (expires - now) * 1000 + 1);
+        }
+    }
+
     function updateProgress(data) {
         const serverMs = Date.parse(data.server_time || '');
         if (Number.isFinite(serverMs)) serverClockOffsetMs = serverMs - Date.now();
         if (data.is_admin) {
+            updateArchiveJobs(data.archive_jobs);
             if (data.collection) document.dispatchEvent(new CustomEvent('archivebox:collection', {detail: data.collection}));
             latestMetrics = data.metrics || latestMetrics;
             latestCollection = data.collection || latestCollection;

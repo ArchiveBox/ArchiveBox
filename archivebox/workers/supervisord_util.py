@@ -107,7 +107,12 @@ def _cgroup_available_memory_bytes(cgroup_root: Path) -> int | None:
 
 
 def effective_available_memory_bytes() -> int:
-    available = psutil.virtual_memory().available + psutil.swap_memory().free
+    available = psutil.virtual_memory().available
+    try:
+        available += psutil.swap_memory().free
+    except OSError:
+        # macOS can expose RAM but deny the swap sysctl. Count only measured capacity.
+        pass
     cgroup_available = _cgroup_available_memory_bytes(Path("/sys/fs/cgroup"))
     return available if cgroup_available is None else min(available, cgroup_available)
 
@@ -1504,25 +1509,10 @@ def build_server_worker_plan(
     services = plugin_service_workers(config, context="server", supervisor=supervisor)
     from django.conf import settings
 
-    from archivebox.plugins.updates import get_update_jobs
-
-    # Only follow services managed by this supervisor. External services are
-    # already shared and must not acquire competing local workers.
-    managed = {service["name"] for service in services}
-    for flag, jobs in get_update_jobs().items():
-        for plugin, job in jobs.items():
-            if job.get("follow") and job.get("service") in managed:
-                name = f"{job['service']}_sync"
-                command = [sys.executable, "-m", "archivebox.plugins.updates", plugin, flag]
-                services.append(
-                    {
-                        **RUNNER_WORKER(),
-                        "name": name,
-                        "command": _shell_join(command),
-                        "environment": archivebox_worker_environment(command, PYTHONUNBUFFERED="1"),
-                        "stdout_logfile": f"logs/{name}.log",
-                    },
-                )
+    # Only the supervisor that owns a service should scan it. External
+    # indexes may already be maintained by a different machine.
+    managed = " ".join(service["name"] for service in services)
+    bg_workers[0][0]["environment"] += f",ARCHIVEBOX_MANAGED_SERVICES={json.dumps(managed)}"
 
     # Manual uploads still need a worker to remove deleted remote files.
     if "archive_remote" in settings.STORAGES:

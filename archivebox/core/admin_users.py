@@ -21,6 +21,7 @@ from django.utils.safestring import mark_safe
 from django.template.loader import render_to_string
 from django.urls import reverse
 
+from archivebox.auth.forms import validate_archive_username
 from archivebox.core.models import Snapshot
 from archivebox.core.permissions import can_view_snapshots, is_superuser, scoped_records
 from archivebox.core.routes_util import build_snapshot_export_urls
@@ -44,6 +45,27 @@ class CustomUserAdmin(UserAdmin):
     list_display = ["username", "snapshot_count_column", "id", "email", "is_superuser", "last_login", "date_joined"]
     readonly_fields = ("snapshot_set", "archiveresult_set", "tag_set", "apitoken_set", "rule_set")
     change_form_template = "admin/auth/user/change_form.html"
+
+    def _check_username(self, request, object_id=None):
+        # UserAdmin starts an atomic block before it even builds the form.
+        # Check storage first so a remote HEAD never holds a database lock.
+        if request.method != "POST" or not self.has_change_permission(request):
+            return None
+        username = request.POST.get("username", "").strip()
+        if not username or (object_id and getattr(self.get_object(request, unquote(object_id)), "username", None) == username):
+            return None
+        try:
+            validate_archive_username(username)
+        except ValidationError as exc:
+            self.message_user(request, exc.messages[0], messages.ERROR)
+            return redirect(request.path)
+        return None
+
+    def add_view(self, request, form_url="", extra_context=None):
+        return self._check_username(request) or super().add_view(request, form_url, extra_context)
+
+    def change_view(self, request, object_id, form_url="", extra_context=None):
+        return self._check_username(request, object_id) or super().change_view(request, object_id, form_url, extra_context)
 
     # Preserve Django's default user creation form and fieldsets
     # This ensures passwords are properly hashed and permissions are set correctly

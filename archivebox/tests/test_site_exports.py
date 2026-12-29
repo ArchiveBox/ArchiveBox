@@ -246,10 +246,20 @@ def test_wacz_export_fills_limit_across_accessible_owners(saved_site, admin_user
     large = (fixtures / "responsive-images/google-drive.wacz").read_bytes()
     assert len(large) > 2 * len(small) + 4096
 
+    from archivebox.cli.archivebox_crawl import transfer_owner_cmd
+    from archivebox.machine.models import Process
+    from archivebox.workers.archive_jobs import TRANSFER_WORKER_TYPE
+
+    Process.current()
     owner = user_manager().create_user(username="recording-owner")
     crawl = saved_site[0][0].crawl
+    # Ownership and the export paths change together when the worker finishes.
     crawl.created_by = owner
     crawl.save(update_fields=["created_by"])
+    job = Process.objects.get(worker_type=TRANSFER_WORKER_TYPE, status="queued")
+    transfer_owner_cmd.main(args=[*job.cmd[2:], "--process-id", str(job.pk)], standalone_mode=False)
+    crawl.refresh_from_db()
+    assert crawl.created_by == owner
     sources = []
     for index, (snapshot, _, _) in enumerate(saved_site):
         snapshot.crawl = crawl

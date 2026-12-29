@@ -394,11 +394,17 @@ class ModelWithOutputDir(ModelWithUUID):
     def output_dir(self) -> Path:
         raise NotImplementedError(f"{self.__class__.__name__} must implement output_dir property")
 
-    def output_paths_for_delete(self) -> tuple[Path, ...]:
+    @property
+    def output_dir_candidates(self) -> tuple[Path, ...]:
         return (Path(self.output_dir),)
+
+    def output_paths_for_delete(self) -> tuple[Path, ...]:
+        return self.output_dir_candidates
 
     @classmethod
     def validate_output_paths_for_delete(cls, paths) -> tuple[Path, ...]:
+        from archivebox.misc.archive_ownership import archive_path_owner
+
         data_dir = CONSTANTS.DATA_DIR.resolve()
         safe_paths = []
         for raw_path in paths:
@@ -408,6 +414,11 @@ class ModelWithOutputDir(ModelWithUUID):
             candidate = Path(os.path.abspath(path.parent.resolve() / path.name))
             if candidate == data_dir or not candidate.is_relative_to(data_dir):
                 raise ValueError(f"Refusing to delete output path outside DATA_DIR: {path}")
+            # Bulk account cleanup uses the normal snapshot queue. Check
+            # the owner here while the parent is already resolved, so a
+            # redirected subtree cannot delete another user's files.
+            if archive_path_owner(CONSTANTS.USERS_DIR, path) != archive_path_owner(CONSTANTS.USERS_DIR, candidate):
+                raise ValueError(f"Refusing to delete output belonging to another archive owner: {path}")
             safe_paths.append(path)
         return tuple(safe_paths)
 
@@ -440,15 +451,14 @@ class ModelWithOutputDir(ModelWithUUID):
                 continue
             raise OSError(f"Output path still exists after deletion: {path}")
 
-    def _delete_cleanup_paths(self) -> tuple[Path, ...]:
-        paths = getattr(self, "_prepared_delete_paths", None)
-        if paths is None:
-            return self.validate_output_paths_for_delete(self.output_paths_for_delete())
-        return paths
-
     def schedule_delete_cleanup(self, *, using: str | None = None) -> None:
         """Capture output paths before DB deletion and remove them after commit."""
-        paths = self._delete_cleanup_paths()
+        paths = getattr(self, "_prepared_delete_paths", None)
+        if paths is None:
+            # Cascades run pre_delete inside atomic(). Capture only the paths
+            # derived from DB fields. delete_output_paths validates containment
+            # after commit, before touching any of the selected files.
+            paths = self.output_dir_candidates
         transaction.on_commit(lambda: self.delete_output_paths(paths), using=using)
 
     @classmethod

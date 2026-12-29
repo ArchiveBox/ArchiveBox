@@ -68,16 +68,17 @@ def read_remote(name, open_file):
             raise
         key = f"core.snapshot:{snapshot.pk}"
         recent = settings.ARCHIVE_STORAGE_UPLOAD and snapshot.modified_at > timezone.now() - timedelta(seconds=5)
-        if not recent and not active_upload(key):
+        # Reading on a web server must not wait on a different machine's
+        # background scan. The shared object itself determines availability.
+        if not recent and not active_upload(key, local=True):
             raise
-        # Only a cold miss can wait. Local opens never touch the database.
-        wait_for_storage_upload(snapshot.pk, lambda: active_upload(key), recent=recent)
+        wait_for_storage_upload(snapshot.pk, lambda: active_upload(key, local=True), recent=recent)
         try:
             return open_file()
         except FileNotFoundError:
             # The claim covers the capture, not each file. Other uploads can
             # still hold it after the requested object becomes readable.
-            if active_upload(key):
+            if recent or active_upload(key, local=True):
                 raise UploadPending(name) from None
             raise
 
@@ -90,6 +91,18 @@ def local_storage(**options):
 
 
 _clients = local()
+
+
+def close_thread_storage():
+    # SFTP transports own a reader thread. A short-lived scanner must
+    # explicitly close its own session without touching shared SDK pools.
+    remote = getattr(_clients, "remote", None)
+    if remote is not None:
+        vars(_clients).clear()
+        if hasattr(remote, "close"):
+            remote.close()
+        elif remote._connection is not None:
+            remote._connection.close()
 
 
 class ArchiveStorage(FileSystemStorage):

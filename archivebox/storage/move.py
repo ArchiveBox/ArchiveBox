@@ -14,7 +14,7 @@ from .backends import valid_name
 from .s3 import ArchiveS3Storage, linked_snapshot
 
 
-def move_snapshot(remote, prefixes, *, check, require_index):
+def move_snapshot(remote, prefixes, *, check, require_index, manifest=None, staged=None):
     from .maintenance import remote_files
     from .workers import _small_s3_uploads
 
@@ -66,6 +66,15 @@ def move_snapshot(remote, prefixes, *, check, require_index):
     else:
         current = listing(target)
         old = {p: listing(p) for p in dict.fromkeys(sources) if p != target}
+    if staged is not None and (current or alias):
+        raise FileExistsError(target)
+    if manifest is not None or staged is not None:
+        from .cleanup import DELETED_AT
+
+        # LIST can be newer than discovery. An intervening deletion vetoes
+        # the copy even if the worker already read the old index.
+        if any(prefix + DELETED_AT in objects for prefix, objects in [(target, current), *old.items()]):
+            raise ValueError("Snapshot deletion is pending")
     if not any(old.values()) and alias is None:
         if s3:
             remote._remember_root(root, root)
@@ -82,8 +91,15 @@ def move_snapshot(remote, prefixes, *, check, require_index):
             body = remote.transfer_client.get_object(Bucket=remote.bucket_name, Key=obj["Key"])["Body"]
             with closing(body):
                 return remote._body_digest(body)
+        if hasattr(remote, "sha256"):
+            return remote.sha256(obj["Key"])
         with remote.open(obj["Key"], "rb") as body:
-            return hashlib.file_digest(body, "sha256").digest()
+            # Some Django backends only open the actual stream on read().
+            # file_digest can bypass that via readinto on an empty buffer.
+            digest = hashlib.sha256()
+            while chunk := body.read(1024 * 1024):
+                digest.update(chunk)
+            return digest.digest()
 
     def verify(source, dest):
         if source["Size"] != dest["Size"]:
@@ -159,12 +175,29 @@ def move_snapshot(remote, prefixes, *, check, require_index):
             if len(remaining) != len(objects) or not unchanged(objects, remaining):
                 raise OSError(f"Source changed during migration: {prefix}")
     check()
+    if staged is not None:
+        # Ownership changes span a database commit. Keep the old keys until
+        # the worker publishes the new owner and all File paths together.
+        staged.extend(
+            (name, target + name.removeprefix(prefix)) for prefix, objects in old.items() for name in objects if not name.endswith("/")
+        )
+        return published
     if base is not None and alias is not None:
         if remote.read_link(base) != alias or not published:
             raise OSError(f"Changed or empty directory link: {target}")
         remote.transfer_client.delete_object(Bucket=remote.bucket_name, Key=base + remote.link_suffix)
     if s3:
         remote._remember_root(root, root)
+    if manifest is not None and (index := target + manifest.name) not in published:
+        from django.core.files import File
+
+        # Publish the converted index last, before retiring the old prefix.
+        # If publication fails the timestamp stays discoverable for retry.
+        check()
+        with manifest.open("rb") as body:
+            if remote.save(index, File(body)) != index:
+                raise FileExistsError(index)
+        published[index] = {"Size": remote.size(index)}
     # A failed delete leaves the verified target intact. Repeating the
     # move checks it again and retires only the remaining source keys.
     for prefix, objects in old.items():

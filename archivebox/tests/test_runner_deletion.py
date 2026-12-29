@@ -88,7 +88,7 @@ def test_runner_retries_failed_deletion_without_blocking_captures(initialized_ar
             while Snapshot.objects.filter(pk=fresh.pk).exists() and time.monotonic() < deadline:
                 time.sleep(0.1)
             assert not Snapshot.objects.filter(pk=fresh.pk).exists()
-            assert not path.exists()
+            assert list(path.iterdir()) == [path / "DELETED_AT.txt"]
             previous.refresh_from_db()
             assert previous.status == Snapshot.DELETING_STATE
             assert worker_log.read_text().count("file deletion failed; keeping its database row") == 1
@@ -125,7 +125,7 @@ def test_runner_retries_failed_deletion_without_blocking_captures(initialized_ar
                 time.sleep(0.1)
             assert not Snapshot.objects.filter(pk=fixture["id"]).exists(), worker_log.read_text()
             assert not ArchiveResult.objects.filter(snapshot_id=fixture["id"]).exists()
-        assert not protected.parent.exists()
+        assert list(protected.parent.iterdir()) == [protected.parent / "DELETED_AT.txt"]
     finally:
         if protected.exists():
             protected.chmod(0o700)
@@ -169,17 +169,29 @@ def test_deletion_releases_database_before_filesystem_io(initialized_archive, en
                     snapshot = Snapshot.objects.create(url=f'https://example.com/delete/{i}', crawl=crawl, status='deleting')
                     path = snapshot.output_dir
                     path.mkdir(parents=True, exist_ok=True)
-                    (path / 'saved.html').write_text('real saved output')
+                    (path / 'wget').mkdir()
+                    (path / 'wget' / 'saved.html').write_text('real saved output')
                     ArchiveResult.objects.create(snapshot=snapshot, plugin='wget', status='succeeded')
                     paths.add(str(path))
                     snapshot_ids.append(snapshot.pk)
                 checked = set()
+                marked = set()
 
                 def inspect_filesystem_operation(event, args):
-                    if event != 'shutil.rmtree' or str(args[0]) not in paths:
+                    if event == 'open' and isinstance(args[0], str) and args[0].endswith('/DELETED_AT.txt'):
+                        directory = str(Path(args[0]).parent)
+                        if directory not in paths or args[1] != 'x':
+                            return
+                        marked.add(directory)
+                    elif event == 'shutil.rmtree' and str(Path(args[0]).parent) in paths:
+                        directory = str(Path(args[0]).parent)
+                        assert directory in marked
+                        assert (Path(directory) / 'DELETED_AT.txt').stat().st_size
+                        checked.add(directory)
+                    else:
                         return
                     assert not connection.in_atomic_block
-                    # Observe the real rmtree call without replacing it. An
+                    # Observe the real marker and removal calls. An
                     # independent writer must acquire its lock immediately.
                     writer = sqlite3.connect(connection.settings_dict['NAME'], timeout=0, isolation_level=None)
                     try:
@@ -188,14 +200,13 @@ def test_deletion_releases_database_before_filesystem_io(initialized_archive, en
                         writer.execute('COMMIT')
                     finally:
                         writer.close()
-                    checked.add(str(args[0]))
 
                 sys.addaudithook(inspect_filesystem_operation)
                 RUN_DELETION()
-                assert checked == paths
+                assert marked == checked == paths
                 assert not Snapshot.objects.filter(crawl=crawl).exists()
                 assert not ArchiveResult.objects.filter(snapshot_id__in=snapshot_ids).exists()
-                assert all(not Path(path).exists() for path in paths)
+                assert all(list(Path(path).iterdir()) == [Path(path) / "DELETED_AT.txt"] for path in paths)
                 crawl.refresh_from_db()
                 assert crawl.notes == 'concurrent write succeeded'
                 print(json.dumps({'verified_deletions': len(checked)}))

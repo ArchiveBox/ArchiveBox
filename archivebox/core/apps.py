@@ -63,8 +63,10 @@ class CoreConfig(AppConfig):
         # CharField values on save so writes behave the same on both backends.
         from django.db.models.signals import pre_save
 
+        from archivebox.auth.forms import check_new_user
         from archivebox.misc.db import truncate_overlong_charfields
 
+        pre_save.connect(check_new_user, sender="auth.User")
         pre_save.connect(truncate_overlong_charfields, dispatch_uid="archivebox_truncate_overlong_charfields")
 
         def _should_prepare_runtime() -> bool:

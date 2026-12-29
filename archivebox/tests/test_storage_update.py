@@ -88,6 +88,33 @@ def test_index_only_reads_remote_files_without_restoring_or_rewriting(snapshot, 
     assert run_jobs(selected, ["--index-only"]) == 0
     with sqlite3.connect(initialized_archive / "search.sqlite3") as db:
         assert db.execute("SELECT snapshot_id FROM search_index WHERE search_index MATCH 'clementine'").fetchall() == [(snapshot.pk.hex,)]
+    # Losing an FTS row can leave its lookup entry behind. The scanner
+    # must find that hole even for an import with no download timestamp.
+    from archivebox.core.rescan import reconcile_plugin, scan_plugins
+    from archivebox.machine.models import Process
+    from archivebox.config.common import get_config
+
+    with sqlite3.connect(initialized_archive / "search.sqlite3") as db:
+        db.execute("DELETE FROM search_index")
+    selected.update(downloaded_at=None)
+    before["downloaded_at"] = None
+    Process.current()
+    scanner = {}
+    assert scan_plugins(get_config(), scanner, history={}) == 1
+    from archivebox.workers.archive_jobs import archive_job_progress
+
+    job = Process.objects.get(worker_type="search_backend_sqlite")
+    row = next(row for row in archive_job_progress() if row["label"] == "Updating SQLite FTS5 index")
+    assert (row["queued"], row["done"], row["total"]) == (True, 0, 1)
+    assert job.cmd[-1:] == [snapshot.pk.hex]
+    assert scan_plugins(get_config(), scanner, history={}) == 0
+    assert Process.objects.filter(worker_type="search_backend_sqlite").count() == 1
+    with sqlite3.connect(initialized_archive / "search.sqlite3") as db:
+        assert not db.execute("SELECT 1 FROM search_index").fetchall()
+    reconcile_plugin(("search_backend_sqlite", "--index-only"), [snapshot.pk.hex])
+    with sqlite3.connect(initialized_archive / "search.sqlite3") as db:
+        assert db.execute("SELECT snapshot_id FROM search_index WHERE search_index MATCH 'clementine'").fetchall() == [(snapshot.pk.hex,)]
+        assert db.execute("SELECT count(*) FROM search_index_lookup").fetchone() == (1,)
     assert selected.values().get() == before
     assert list(File.objects.filter(snapshot=snapshot).order_by("pk").values()) == files
     assert not snapshot.archiveresult_set.exists()
@@ -495,7 +522,7 @@ def test_local_deletion_needs_no_storage_worker(snapshot, settings):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(snapshot.url)
     snapshot.delete()
-    assert not path.parent.parent.exists()
+    assert list(path.parent.parent.iterdir()) == [path.parent.parent / "DELETED_AT.txt"]
     assert not Process.objects.filter(worker_type__in=["storage-delete", "storage-delete-local"]).exists()
 
 
@@ -564,6 +591,7 @@ def test_storage_delete_queued_and_scoped(snapshot, bucket, settings, expired, a
     assert remote.exists()
     drain_deletions(storages["archive"])
     assert not remote.exists() and retained.exists()
+    assert not (remote_index.parent / "DELETED_AT.txt").exists()
     assert not File.objects.filter(snapshot=snapshot, path__endswith="/title.txt").exists()
     upload("snapshot", snapshot.pk)
     assert remote_index.read_bytes() == index.read_bytes()
@@ -1855,6 +1883,171 @@ def test_capture_and_reimport_files(initialized_archive, browser_runtime, httpse
 
 
 @pytest.mark.django_db(transaction=True)
+def test_account_deletion_waits_for_storage(snapshot, bucket, admin_client, admin_user, django_user_model):
+    from django.core.management import call_command
+    from django.urls import reverse
+    from archivebox.core.models import Snapshot
+    from archivebox.crawls.models import Crawl
+    from archivebox.machine.models import Process
+    from archivebox.personas.models import Persona
+    from archivebox.storage.cleanup import drain_deletions
+    from archivebox.tests.conftest import ADMIN_TEST_HOST
+    from archivebox.workers.archive_jobs import DELETE_WORKER_TYPE
+
+    Process.current()
+    user = django_user_model.objects.create_user(username="archive-delete-target")
+    persona = Persona.objects.create(name="Work", created_by=user)
+    persona.ensure_dirs()
+    profile = persona.path
+    crawl = Crawl.objects.create(created_by=user, urls=snapshot.url, persona=persona)
+    target = Snapshot.objects.create(crawl=crawl, url=snapshot.url, fs_version=Snapshot._fs_current_version())
+    remote = bucket / target.output_dir.relative_to(CONSTANTS.ARCHIVE_DIR)
+    crawl_root = bucket / crawl.output_dir.relative_to(CONSTANTS.ARCHIVE_DIR)
+    crawl_root.mkdir(parents=True)
+    (crawl_root / "urls.txt").write_text(snapshot.url)
+    response = admin_client.post(reverse("admin:auth_user_delete", args=[user.pk]), {"post": "yes"}, HTTP_HOST=ADMIN_TEST_HOST)
+    assert response.status_code == 302
+    job = Process.objects.get(worker_type=DELETE_WORKER_TYPE)
+    call_command("delete_archive_user", user.pk, admin_user.pk, process_id=job.pk)
+    marker = bucket / "users" / user.username / "DELETED_AT.txt"
+    text = marker.read_text()
+    Snapshot.delete_requested(drain=True)
+    assert job.children.filter(worker_type="storage-delete", status="queued").exists()
+    call_command("delete_archive_user", user.pk, admin_user.pk, process_id=job.pk)
+    assert django_user_model.objects.filter(pk=user.pk, is_active=False).exists()
+    assert not profile.exists() and (crawl_root / "urls.txt").exists()
+    assert job.children.filter(worker_type="storage-delete", status="queued").count() == 3
+    # A second admin request cannot bypass the first job's storage queue.
+    from django.core.management.base import CommandError
+
+    response = admin_client.post(reverse("admin:auth_user_delete", args=[user.pk]), {"post": "yes"}, HTTP_HOST=ADMIN_TEST_HOST)
+    assert response.status_code == 302
+    duplicate = Process.objects.filter(worker_type=DELETE_WORKER_TYPE).exclude(pk=job.pk).get()
+    with pytest.raises(CommandError, match="already queued"):
+        call_command("delete_archive_user", user.pk, admin_user.pk, process_id=duplicate.pk)
+    assert django_user_model.objects.filter(pk=user.pk, is_active=False).exists()
+    drain_deletions(archive_storage())
+    assert (remote / "DELETED_AT.txt").read_text() == text
+    assert not (crawl_root / "urls.txt").exists()
+    call_command("delete_archive_user", user.pk, admin_user.pk, process_id=job.pk)
+    assert not django_user_model.objects.filter(pk=user.pk).exists()
+    assert marker.read_text() == text
+    assert Snapshot.objects.filter(pk=snapshot.pk).exists()
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("remote", [False, True])
+def test_rescan_queues_user_deletion(request, remote, admin_user, django_user_model, recursive_test_site):
+    from datetime import timedelta
+    from django.core.management import call_command
+    from django.utils import timezone
+    from archivebox.core.models import Snapshot
+    from archivebox.core.rescan import scan_page
+    from archivebox.crawls.models import Crawl
+    from archivebox.machine.models import Process
+    from archivebox.storage.cleanup import deletion_marker, drain_deletions, write_deletion_marker
+    from archivebox.workers.archive_jobs import DELETE_WORKER_TYPE
+
+    Process.current()
+    root = request.getfixturevalue("bucket") if remote else CONSTANTS.ARCHIVE_DIR
+    user = django_user_model.objects.create_user(username="archive-delete-target", is_active=False)
+    crawl = Crawl.objects.create(created_by=user, urls=recursive_test_site["root_url"])
+    snapshot = Snapshot.objects.create(crawl=crawl, url=crawl.urls, fs_version=Snapshot._fs_current_version())
+    directory = CONSTANTS.USERS_DIR / user.username
+    marker = root / directory.relative_to(CONSTANTS.ARCHIVE_DIR) / "DELETED_AT.txt"
+    output = root / snapshot.output_dir.relative_to(CONSTANTS.ARCHIVE_DIR)
+    text = deletion_marker(timezone.now() - timedelta(hours=2))
+    jobs = Process.objects.filter(worker_type=DELETE_WORKER_TYPE)
+    write_deletion_marker(directory, "incomplete")
+    assert scan_page({}, 20) <= 20
+    assert not jobs.exists()
+    marker.unlink()
+    write_deletion_marker(directory, text)
+    for _ in range(2):
+        assert scan_page({}, 20) <= 20
+    job = jobs.get()
+    assert job.status == Process.StatusChoices.QUEUED
+    assert job.cmd[2] == str(user.pk)
+    assert snapshot.status != Snapshot.DELETING_STATE
+
+    def run():
+        job.refresh_from_db()
+        call_command("delete_archive_user", *job.cmd[2:], process_id=job.pk)
+
+    run()
+    snapshot.refresh_from_db()
+    assert snapshot.status == Snapshot.DELETING_STATE
+    assert snapshot.config["_DELETED_AT"] == text
+    assert scan_page({}, 20) <= 20 and jobs.count() == 1
+    # The other database may have drained the same snapshot first.
+    write_deletion_marker(snapshot.output_dir, text)
+    Snapshot.delete_requested(drain=True)
+    run()
+    if remote:
+        drain_deletions(archive_storage())
+        run()
+    job.refresh_from_db()
+    assert job.exit_code == 0
+    assert not django_user_model.objects.filter(pk=user.pk).exists()
+    assert django_user_model.objects.filter(pk=admin_user.pk).exists()
+    assert not Crawl.objects.filter(pk=crawl.pk).exists()
+    assert not Snapshot.objects.filter(pk=snapshot.pk).exists()
+    assert marker.read_text() == (output / "DELETED_AT.txt").read_text() == text
+    assert scan_page({}, 20) <= 20
+    assert jobs.count() == 1
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("remote", [False, True])
+@pytest.mark.parametrize("reused", [False, True])
+def test_rescan_expires_only_account_marker(request, remote, admin_user, reused):
+    from django.core.exceptions import ValidationError
+    from datetime import timedelta
+    from django.utils import timezone
+    from archivebox.core.rescan import scan_page
+    from archivebox.storage.cleanup import deletion_marker, write_deletion_marker
+
+    from archivebox.machine.models import Process
+    from archivebox.workers.archive_jobs import DELETE_WORKER_TYPE
+
+    Process.current()
+    root = request.getfixturevalue("bucket") if remote else CONSTANTS.ARCHIVE_DIR
+    directory = CONSTANTS.USERS_DIR / (admin_user.username if reused else "archive-delete-target")
+    marker = root / directory.relative_to(CONSTANTS.ARCHIVE_DIR) / "DELETED_AT.txt"
+    for days in (89, 91):
+        when = timezone.now() - timedelta(days=days)
+        write_deletion_marker(directory, deletion_marker(when))
+        if not reused:
+            # Only collection of the actual file releases the username.
+            with pytest.raises(ValidationError, match="DELETED_AT.txt"):
+                type(admin_user).objects.create_user(username=directory.name)
+        os.utime(marker, (when.timestamp(), when.timestamp()))
+        # The scanner queues only the user. It never recursively deletes the directory.
+        keep = marker.parent / "notes.txt"
+        keep.write_text(admin_user.username)
+        assert scan_page({}, 20) <= 20
+        assert marker.exists() == (days < 90)
+        assert keep.read_text() == admin_user.username
+        jobs = Process.objects.filter(worker_type=DELETE_WORKER_TYPE)
+        assert jobs.count() == int(reused)
+        if days < 90:
+            marker.unlink()
+            if reused:
+                # Another node can collect or withdraw the file after
+                # discovery. The delayed command must recheck before acting.
+                from django.core.management import call_command
+
+                job = jobs.get()
+                call_command("delete_archive_user", *job.cmd[2:], process_id=job.pk)
+                job.refresh_from_db()
+                admin_user.refresh_from_db()
+                assert job.exit_code == 0 and admin_user.is_active
+                assert not marker.exists()
+    if not reused:
+        assert type(admin_user).objects.create_user(username=directory.name).is_active
+
+
+@pytest.mark.django_db(transaction=True)
 def test_persona_bulk_deletion_removes_replica_history_and_runtimes(snapshot, bucket, settings, admin_client):
     from django.urls import reverse
     from archivebox.machine.models import Process
@@ -1951,3 +2144,361 @@ def test_persona_deletion_retries_busy_profile_and_late_upload(bucket, settings)
     drain_deletions(archive_storage())
     assert not list(bucket.rglob("cookies.txt"))
     assert jar.read_text() == "# Netscape HTTP Cookie File"
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("history", [True, False])
+def test_continuous_storage_rescan_imports_timestamp_directory(bucket, history):
+    import json
+    from archivebox.core.models import Snapshot
+    from archivebox.core.rescan import reconcile_rescan, rescan_paths, scan_page
+    from archivebox.machine.models import Process
+    from archivebox.workers.archive_jobs import MIGRATE_WORKER_TYPE
+
+    Process.current()
+    old = bucket / "1710000000"
+    old.mkdir(parents=True)
+    record = {
+        "url": "https://archivebox.io/",
+        "timestamp": old.name,
+        "title": "ArchiveBox",
+        "history": {"title": [{"status": "succeeded", "output": "ArchiveBox"}]},
+    }
+    if not history:
+        record["history"] = {}
+    (old / "index.json").write_text(json.dumps(record))
+    (old / "title.txt").write_text(record["title"])
+    state = {}
+    assert 0 < scan_page(state, 20) <= 20
+    job = Process.objects.get(pk=state["jobs"][MIGRATE_WORKER_TYPE], worker_type=MIGRATE_WORKER_TYPE)
+    assert job.cmd[-1:] == [old.name]
+    assert not Snapshot.objects.filter(timestamp=old.name).exists()
+    paths = rescan_paths(job.cmd[3:])
+    # A deletion arriving between LIST and ingest must win.
+    marker = old / "DELETED_AT.txt"
+    marker.write_text("2026-01-01T00:00:00+00:00")
+    reconcile_rescan(paths)
+    assert marker.exists() and not Snapshot.objects.filter(timestamp=old.name).exists()
+    marker.unlink()
+    reconcile_rescan(paths)
+    snapshot = Snapshot.objects.get(timestamp=old.name)
+    assert snapshot.url == record["url"] and snapshot.status == "sealed"
+    assert not snapshot.fs_migration_needed and snapshot.retry_at is None
+    if history:
+        assert snapshot.archiveresult_set.get(plugin="title").output_str == record["title"]
+    else:
+        assert not snapshot.archiveresult_set.exists()
+    current = bucket / snapshot.output_dir.relative_to(CONSTANTS.ARCHIVE_DIR)
+    assert (current / "title.txt").read_text() == record["title"]
+    assert not (snapshot.output_dir / "title.txt").exists()
+    assert not (old / "index.json").exists()
+    manifest = json.loads((current / "index.jsonl").read_text().splitlines()[0])
+    assert manifest["fs_version"] == snapshot.fs_version and manifest["status"] == "sealed"
+    assert File.objects.filter(snapshot=snapshot, path=str((current / "title.txt").relative_to(bucket))).exists()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_continuous_storage_rescan_honors_deletion(snapshot, bucket):
+    from datetime import timedelta
+    from django.utils import timezone
+    from archivebox.core.rescan import reconcile_rescan, scan_page
+    from archivebox.machine.models import Process
+    from archivebox.storage.cleanup import drain_deletions
+
+    Process.current()
+    assert snapshot.seal()
+    assert snapshot.crawl.seal()
+    snapshot.write_index_jsonl()
+    root = snapshot.output_dir
+    remote = bucket / root.relative_to(CONSTANTS.ARCHIVE_DIR)
+    remote.mkdir(parents=True)
+    index = remote / "index.jsonl"
+    index.write_bytes((root / index.name).read_bytes())
+    settled = timezone.now() - timedelta(hours=2)
+    os.utime(index, (settled.timestamp(), settled.timestamp()))
+    File.objects.filter(snapshot=snapshot).delete()
+    pk = snapshot.pk
+    rows = type(snapshot).objects.filter(pk=pk)
+    rows.update(modified_at=settled)
+    state = {}
+    assert 0 < scan_page(state, 20) <= 20
+    assert state["jobs"]["snapshot-rescan"]
+    # Another writer begins deleting after the listing but before ingestion.
+    marker = remote / "DELETED_AT.txt"
+    for invalid in ("", (settled - timedelta(hours=1)).isoformat()):
+        marker.write_text(invalid)
+        reconcile_rescan([root])
+        assert rows.get().status == "sealed"
+    marker.write_text(timezone.now().isoformat())
+    reconcile_rescan([root])
+    assert rows.get().status == snapshot.DELETING_STATE
+    state = {}
+    scan_page(state, 20)
+    assert "jobs" not in state
+    saved = index.read_bytes()
+    marker.unlink()
+    File.objects.bulk_create([File(snapshot=snapshot, path=index.relative_to(bucket).as_posix(), size=index.stat().st_size)])
+    snapshot.refresh_from_db()
+    snapshot.delete()
+    assert index.exists()
+    scan_page(state, 20)
+    assert "jobs" not in state
+    reconcile_rescan([root])
+    assert not rows.exists()
+    drain_deletions(archive_storage())
+    assert marker.is_file() and not index.exists()
+    # An offline sync client restores an older copy after the job exits.
+    index.write_bytes(saved)
+    scan_page(state, 20)
+    assert "jobs" not in state
+    reconcile_rescan([root])
+    assert not rows.exists()
+    original = marker.read_bytes()
+    drain_deletions(archive_storage())
+    assert not index.exists() and marker.read_bytes() == original
+
+
+@pytest.mark.django_db(transaction=True)
+def test_delete_before_catalog_registration_blocks_remote_import(snapshot, bucket):
+    from archivebox.core.rescan import scan_page
+    from archivebox.machine.models import Machine
+    from archivebox.storage.cleanup import drain_deletions
+
+    Machine.current()
+    assert snapshot.seal()
+    snapshot.write_index_jsonl()
+    root = snapshot.output_dir
+    remote = bucket / root.relative_to(CONSTANTS.ARCHIVE_DIR)
+    remote.mkdir(parents=True)
+    index = remote / "index.jsonl"
+    index.write_bytes((root / index.name).read_bytes())
+    assert not File.objects.filter(snapshot=snapshot).exists()
+    snapshot.delete()
+    state = {}
+    scan_page(state, 20)
+    assert "jobs" not in state
+    drain_deletions(archive_storage())
+    # Only keys in the signed deletion job may be removed.
+    assert index.is_file() and (remote / "DELETED_AT.txt").is_file()
+    lines = (remote / "DELETED_AT.txt").read_text().splitlines()
+    machine = Machine.current()
+    assert lines[2] == f"machine: id={machine.pk.hex} hostname={machine.hostname}"
+    assert lines[3] == 'method: api=python cmd="unknown"'
+    original = (remote / "DELETED_AT.txt").read_bytes()
+    scan_page(state, 20)
+    assert "jobs" not in state
+    drain_deletions(archive_storage())
+    assert not index.exists() and (remote / "DELETED_AT.txt").read_bytes() == original
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("remote", [False, True])
+def test_rescan_expires_only_deleted_snapshots(snapshot, request, remote):
+    from datetime import timedelta
+    from django.utils import timezone
+    from archivebox.core.rescan import scan_page
+    from archivebox.machine.models import Machine, Process
+    from archivebox.storage.cleanup import drain_deletions
+
+    Machine.current()
+    root = snapshot.output_dir
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "index.jsonl").write_text(snapshot.url)
+    if remote:
+        root = request.getfixturevalue("bucket") / root.relative_to(CONSTANTS.ARCHIVE_DIR)
+    snapshot.delete()
+    if remote:
+        drain_deletions(archive_storage())
+    marker = root / "DELETED_AT.txt"
+    assert list(root.iterdir()) == [marker]
+    state = {}
+    for days in (89, 91):
+        when = timezone.now() - timedelta(days=days)
+        marker.write_text(when.isoformat())
+        # A sync client can assign a fresh mtime to an expired marker.
+        if days < 90:
+            os.utime(marker, (when.timestamp(), when.timestamp()))
+        # Even a plugin-only restore must be cleaned up before the marker
+        # expires. Repeated discovery should leave a single durable request.
+        original = marker.stat()
+        leftover = root / ("index.jsonl" if days == 91 else "wget/images/late.png")
+        leftover.parent.mkdir(parents=True, exist_ok=True)
+        leftover.write_text(snapshot.url)
+        jobs = Process.objects.filter(worker_type__in=["storage-delete", "storage-delete-local"], status="queued")
+        for _ in range(2):
+            assert scan_page(state, 20) <= 20
+            assert leftover.is_file() and marker.is_file()
+            assert jobs.count() == 1
+            assert "jobs" not in state
+        drain_deletions(archive_storage())
+        assert not jobs.exists()
+        assert list(root.iterdir()) == [marker]
+        assert marker.read_text() == when.isoformat()
+        assert marker.stat().st_mtime_ns == original.st_mtime_ns
+        assert scan_page(state, 20) <= 20
+        assert marker.exists() == (days < 90)
+        assert "jobs" not in state
+        if days < 90:
+            # Only the normal directory walk. No repeated marker reads,
+            # sibling probes or extra page reservations on the idle pass.
+            assert scan_page(state, 20) == (5 if remote else 11)
+    if not remote:
+        assert not root.exists()
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("remote", [False, True])
+def test_queued_cleanup_concurrent_removal(snapshot, request, remote):
+    import shutil
+    import sys
+    from archivebox.core.rescan import scan_page
+    from archivebox.machine.models import Machine, Process
+    from archivebox.storage.cleanup import drain_deletions
+
+    Machine.current()
+    root = snapshot.output_dir
+    root.mkdir(parents=True, exist_ok=True)
+    if remote:
+        root = request.getfixturevalue("bucket") / root.relative_to(CONSTANTS.ARCHIVE_DIR)
+    snapshot.delete()
+    drain_deletions(archive_storage())
+    marker = root / "DELETED_AT.txt"
+    original = marker.read_bytes()
+    folder = root / "wget"
+    folder.mkdir()
+    (root / "index.jsonl").write_text(snapshot.url)
+    assert scan_page({}, 20) <= 20
+    job = Process.objects.get(worker_type="storage-delete" if remote else "storage-delete-local", status="queued")
+
+    # Remove the real directory just before rmtree's final syscall, so
+    # the race is reproducible without replacing any filesystem operations.
+    removed = False
+
+    def remove_first(frame, event, arg):
+        nonlocal removed
+        if event == "c_call" and arg is os.rmdir and frame.f_globals is vars(shutil) and not removed:
+            folder.rmdir()
+            removed = True
+
+    previous = sys.getprofile()
+    try:
+        sys.setprofile(remove_first)
+        drain_deletions(archive_storage())
+    finally:
+        sys.setprofile(previous)
+    job.refresh_from_db()
+    assert removed
+    assert job.exit_code == 0
+    assert list(root.iterdir()) == [marker]
+    assert marker.read_bytes() == original
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("replace", [False, True])
+def test_queued_cleanup_requires_original_marker(snapshot, replace):
+    from django.utils import timezone
+    from archivebox.core.rescan import scan_page
+    from archivebox.machine.models import Machine, Process
+    from archivebox.storage.cleanup import drain_deletions
+
+    Machine.current()
+    root = snapshot.output_dir
+    root.mkdir(parents=True, exist_ok=True)
+    snapshot.delete()
+    marker = root / "DELETED_AT.txt"
+    (root / "title").mkdir()
+    assert scan_page({}, 20) <= 20
+    job = Process.objects.get(worker_type="storage-delete-local", status="queued")
+    marker.unlink()
+    if replace:
+        updated = timezone.now().isoformat()
+        marker.write_text(updated)
+    drain_deletions(archive_storage())
+    job.refresh_from_db()
+    assert job.exit_code == 0
+    assert (root / "title").is_dir()
+    assert marker.exists() == replace
+    if replace:
+        assert marker.read_text() == updated
+
+
+@pytest.mark.django_db(transaction=True)
+def test_marker_listing_across_pages(snapshot):
+    from datetime import UTC, datetime
+    import json
+    from archivebox.core.rescan import _snapshot_objects
+
+    root = snapshot.output_dir
+    root.mkdir(parents=True, exist_ok=True)
+    snapshot.delete()
+    marker = root / "DELETED_AT.txt"
+    (root / "title").mkdir()
+    title = root / "title/title.txt"
+    title.write_text(snapshot.url)
+    index = root / "index.jsonl"
+    index.write_text(snapshot.url)
+
+    def entry(path):
+        info = path.stat()
+        return path.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix(), datetime.fromtimestamp(info.st_mtime, UTC), info.st_size
+
+    parent = root.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
+    for first, second in ((marker, title), (title, marker), (marker, index)):
+        # The scanner may restart between the two provider pages.
+        _, edge = _snapshot_objects([entry(first)], None)
+        groups, edge = _snapshot_objects([entry(second)], json.loads(json.dumps(edge)))
+        assert groups[parent][0] == entry(marker)[1].timestamp()
+        assert groups[parent][1] is True
+        groups, _ = _snapshot_objects([entry(index)], edge)
+        assert parent not in groups
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("operation", ["save", "update", "bulk_update", "crawl"])
+def test_owner_changes_move_saved_files_after_commit(snapshot, bucket, django_user_model, operation):
+    import json
+    from django.db import transaction
+    from archivebox.cli.archivebox_crawl import transfer_owner_cmd
+    from archivebox.core.models import Snapshot
+    from archivebox.machine.models import Process
+    from archivebox.workers.archive_jobs import TRANSFER_WORKER_TYPE
+
+    Process.current()
+    snapshot.crawl.status = "sealed"
+    snapshot.crawl.retry_at = None
+    snapshot.crawl.save(update_fields=["status", "retry_at"])
+    snapshot.status = "sealed"
+    snapshot.retry_at = None
+    snapshot.fs_version = Snapshot._fs_current_version()
+    snapshot.save(update_fields=["status", "retry_at", "fs_version"])
+    original = snapshot.output_dir
+    before = bucket / original.relative_to(CONSTANTS.ARCHIVE_DIR)
+    before.mkdir(parents=True)
+    snapshot.write_index_jsonl(output_dir=before)
+    (before / "title.txt").write_text(snapshot.url)
+    owner = django_user_model.objects.create_user(username="queue-new-owner")
+    target = bucket / "users" / owner.username / original.relative_to(CONSTANTS.USERS_DIR / snapshot.created_by.username)
+    with transaction.atomic():
+        if operation == "crawl":
+            snapshot.crawl.created_by = owner
+            snapshot.crawl.save(update_fields=["created_by"])
+        elif operation == "update":
+            Snapshot.objects.filter(pk=snapshot.pk).update(owner=owner)
+        elif operation == "bulk_update":
+            snapshot.owner = owner
+            Snapshot.objects.bulk_update([snapshot], ["owner"])
+        else:
+            snapshot.owner = owner
+            snapshot.save(update_fields=["owner"])
+        job = Process.objects.get(worker_type=TRANSFER_WORKER_TYPE, status="queued")
+        assert not target.exists()
+        assert (before / "title.txt").read_text() == snapshot.url
+    transfer_owner_cmd.main(args=[*job.cmd[2:], "--process-id", str(job.pk)], standalone_mode=False)
+    snapshot.refresh_from_db()
+    assert snapshot.created_by == owner
+    assert (target / "title.txt").read_text() == snapshot.url
+    assert not (before / "title.txt").exists()
+    records = [json.loads(line) for line in (target / "index.jsonl").read_text().splitlines()]
+    assert records[0]["created_by_username"] == owner.username
+    assert records[0]["crawl_id"] == str(snapshot.crawl_id)
+    assert next(r for r in records if r["type"] == "Crawl")["created_by"] == owner.username

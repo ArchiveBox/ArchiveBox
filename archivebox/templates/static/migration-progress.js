@@ -68,40 +68,6 @@ if (servers) {
     document.addEventListener('archivebox:collection', updatePeers);
 }
 
-for (const stage of document.querySelectorAll('#archivebox-migrations .abx-stage, #archivebox-migration-eta')) {
-    if (!stage.classList.contains('abx-fs')) {
-        showMigrationProgress(stage, stage.dataset);
-        continue;
-    }
-
-    const notice = stage.closest('#archivebox-migrations');
-    let at = 0, timer, expiry;
-    function hideStorage() {
-        clearInterval(timer);
-        clearTimeout(expiry);
-        notice.hidden = true;
-    }
-    function updateStorage(sample) {
-        if (!sample || !(sample.at > at)) return;
-        at = Number(sample.at);
-        hideStorage();
-        // The collection is sampled once a minute. Never let a stalled poll
-        // keep showing an old rate after two missed refreshes.
-        const remaining = (at + 120) * 1000 - Date.now();
-        if (!(sample.rate > 0) || remaining <= 0) return;
-        notice.hidden = false;
-        timer = showMigrationProgress(stage, {...sample, unit: 'snapshots', start: sample.started ?? sample.start});
-        expiry = setTimeout(hideStorage, remaining);
-    }
-    updateStorage(stage.dataset);
-    document.addEventListener('archivebox:collection', function updateLayout({detail}) {
-        if (detail.migration === null && detail.sampled_at > at) {
-            hideStorage();
-            document.removeEventListener('archivebox:collection', updateLayout);
-            document.removeEventListener('archivebox:collection', updatePeers);
-            notice.remove();
-            return;
-        }
-        updateStorage(detail.migration);
-    });
+for (const stage of document.querySelectorAll('#archivebox-migrations .abx-db.abx-stage, #archivebox-migration-eta')) {
+    showMigrationProgress(stage, stage.dataset);
 }

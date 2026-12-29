@@ -130,6 +130,7 @@ MIDDLEWARE = [
     "archivebox.core.middleware.ReverseProxyAuthMiddleware",
     "archivebox.core.middleware.ServerSecurityModeMiddleware",
     "archivebox.core.middleware.HostRoutingMiddleware",
+    "archivebox.core.middleware.CurrentRequestMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     # Additional middlewares from plugins (if any)
 ]

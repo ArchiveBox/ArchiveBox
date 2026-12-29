@@ -2322,7 +2322,11 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
             # each durable status update still uses a short bounded statement.
             with track_membership(lambda: ids):
                 for start in range(0, len(ids), 400):
-                    total += queryset.filter(pk__in=ids[start : start + 400]).exclude(status=Snapshot.DELETING_STATE).request_delete()
+                    total += (
+                        queryset.filter(pk__in=ids[start : start + 400])
+                        .exclude(status=Snapshot.DELETING_STATE)
+                        .request_delete(bulk=len(ids) > 1)
+                    )
             messages.success(request, f"Queued {total} snapshots for deletion. The background runner will remove and verify their files.")
             return None
 

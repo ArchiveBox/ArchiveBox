@@ -3291,12 +3291,17 @@ def run_pending_crawls(
     idle_seconds = 2.0
     last_optimize_at = 0.0
     orchestrator_started_at = time.monotonic()
+    # New peer downloads can be indexed promptly. Historical and storage
+    # discovery wait until the daemon has been running for ten minutes.
+    scanner = {}
+    next_rescan = orchestrator_started_at + 5.0
 
     def delete_in_background(requested_after: datetime | None) -> None:
         from django.db import connections
 
-        from archivebox.storage.cleanup import drain_persona_deletions
-        from archivebox.workers.archive_jobs import run_next_archive_job
+        from archivebox.storage.backends import archive_storage
+        from archivebox.storage.cleanup import drain_deletions
+        from archivebox.workers.archive_jobs import pending_archive_jobs, run_next_archive_job
 
         try:
             try:
@@ -3304,8 +3309,12 @@ def run_pending_crawls(
                     Snapshot.delete_requested(batch_size=100, drain=True, requested_after=requested_after)
             finally:
                 draining_deletions.clear()
-            drain_persona_deletions()
+            drain_deletions(archive_storage(), local_only=True)
             run_next_archive_job()
+            # After a restart only the durable queue knows about the rest
+            # of the batches. Keep draining it on the existing idle cadence.
+            if pending_archive_jobs().exists():
+                scanner["queued"] = True
         finally:
             connections.close_all()
 
@@ -3350,7 +3359,11 @@ def run_pending_crawls(
                     pending = Snapshot.objects.filter(status=Snapshot.DELETING_STATE)
                     if requested_after is not None:
                         pending = pending.filter(modified_at__gt=requested_after)
-                    if pending.exists() or (retention_due and (pending_archive_jobs().exists() or pending_persona_deletions().exists())):
+                    if (
+                        pending.exists()
+                        or scanner.pop("queued", False)
+                        or (retention_due and (pending_archive_jobs().exists() or pending_persona_deletions(include_storage=True).exists()))
+                    ):
                         last_deletion_started = timezone.now()
                         deletion_thread = threading.Thread(
                             target=delete_in_background,
@@ -3589,6 +3602,21 @@ def run_pending_crawls(
 
             if daemon:
                 now_monotonic = time.monotonic()
+                # Only idle collection daemons get a turn. Schedule from
+                # now so a backlog or a slow mount never earns catch-up pages.
+                if crawl_id is None and not maintenance_only and now_monotonic >= next_rescan:
+                    try:
+                        from archivebox.core.rescan import SCAN_INTERVAL, start_continuous_rescan
+
+                        history = now_monotonic - orchestrator_started_at >= 600
+                        interval = 5 if scanner.get("jobs", True) else SCAN_INTERVAL
+                        next_rescan = now_monotonic + interval
+                        if not history:
+                            next_rescan = min(next_rescan, orchestrator_started_at + 600)
+                        start_continuous_rescan(runtime_config, scanner, history=history)
+                    except Exception:
+                        next_rescan = now_monotonic + 1800.0
+                        logging.getLogger(__name__).exception("Could not start background snapshot rescan")
                 # Consider planner statistics at most daily, after an hour of uptime
                 # and only while idle. SQLite decides which tables need refreshing;
                 # unchanged history must not pay for repeated full index-page counts.

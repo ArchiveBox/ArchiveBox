@@ -400,9 +400,10 @@ def update_cmd(status: str | None, max_depth: int | None):
 
 
 @main.command("delete")
+@click.option("--user", default="system", help="Username to record in deletion markers.")
 @click.option("--yes", "-y", is_flag=True, help="Confirm deletion")
 @click.option("--dry-run", is_flag=True, help="Show what would be deleted")
-def delete_cmd(yes: bool, dry_run: bool):
+def delete_cmd(yes: bool, dry_run: bool, user: str):
     """Delete Crawls from stdin JSONL."""
     sys.exit(delete_crawls(yes=yes, dry_run=dry_run))
 
@@ -412,7 +413,8 @@ def delete_cmd(yes: bool, dry_run: bool):
 @click.argument("expected_owner_id", type=click.IntRange(min=1))
 @click.argument("new_owner_id", type=click.IntRange(min=1))
 @click.option("--process-id", type=click.UUID, required=True, hidden=True)
-def transfer_owner_cmd(crawl_id, expected_owner_id, new_owner_id, process_id):
+@click.option("--snapshot-id", type=click.UUID, hidden=True)
+def transfer_owner_cmd(crawl_id, expected_owner_id, new_owner_id, process_id, snapshot_id):
     """Move a completed Crawl to another collection user."""
     from django.core.exceptions import ObjectDoesNotExist, ValidationError
 
@@ -422,11 +424,17 @@ def transfer_owner_cmd(crawl_id, expected_owner_id, new_owner_id, process_id):
 
     process = Process.objects.get(pk=process_id, worker_type=WORKER_TYPE)
     expected = [*COMMAND, str(crawl_id), str(expected_owner_id), str(new_owner_id)]
-    if process.cmd not in (expected, [sys.executable, "-m", "archivebox", *expected, "--process-id", str(process.pk)]):
+    if snapshot_id:
+        expected.append(f"--snapshot-id={snapshot_id.hex}")
+    if process.cmd not in (
+        [*COMMAND, crawl_id.hex, *expected[3:]],
+        [sys.executable, "-m", "archivebox", *expected, "--process-id", str(process.pk)],
+    ):
         raise click.ClickException("The Process does not belong to this Crawl transfer.")
+
     code = 1
     try:
-        transfer_inactive_crawl_owner(crawl_id, new_owner_id, expected_owner_id=expected_owner_id)
+        transfer_inactive_crawl_owner(crawl_id, new_owner_id, expected_owner_id=expected_owner_id, snapshot_id=snapshot_id)
         code = 0
     except (ObjectDoesNotExist, ValidationError, OSError) as error:
         Process.objects.filter(pk=process.pk).update(stderr=str(error))

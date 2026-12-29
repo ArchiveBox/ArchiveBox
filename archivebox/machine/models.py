@@ -1190,8 +1190,7 @@ class Process(ModelWithDeleteAfter, models.Model):
         blank=True,
         help_text="Command as array of arguments",
     )
-    # Lookups start at Process. ConfigSet is append-only, so there is no
-    # reverse deletion scan to justify indexing millions of existing rows.
+    # Reverse lookups are unindexed. Batch them when deleting capture history.
     config_set = models.ForeignKey(
         "ConfigSet",
         null=True,
@@ -2776,7 +2775,7 @@ class Process(ModelWithDeleteAfter, models.Model):
         """
         cleaned = 0
 
-        from archivebox.workers.archive_jobs import WORKER_TYPES
+        from archivebox.workers.archive_jobs import archive_jobs
 
         # Select active IDs through the existing status index first. Combining
         # type/status directly let SQLite prefer the historical type index and
@@ -2800,7 +2799,7 @@ class Process(ModelWithDeleteAfter, models.Model):
             # Transfers and account deletions own their exit status. Marking a
             # live job as orphaned can admit a second writer to the same files
             # while the first is still moving or removing them.
-            if proc.process_type == cls.TypeChoices.WORKER and proc.worker_type in WORKER_TYPES:
+            if proc.process_type == cls.TypeChoices.WORKER and proc.worker_type in archive_jobs():
                 continue
 
             # A supervised server can outlive a killed runner. Its surviving
@@ -2923,12 +2922,67 @@ class ConfigSet(models.Model):
     def delete(self, *args, **kwargs):
         raise ValueError("ConfigSet is append-only")
 
+    @staticmethod
+    def collect_result_processes(instance, origin, **kwargs):
+        # Django sends all pre_delete signals before deleting a model's rows.
+        # Collect once per cascade, not one reverse ConfigSet scan per plugin.
+        if instance.process_id:
+            vars(origin).setdefault("_result_processes", set()).add(instance.process_id)
+
+    @classmethod
+    def delete_result_processes(cls, origin, using, **kwargs):
+        ids = vars(origin).pop("_result_processes", None)
+        if ids:
+            cls.delete_capture_history(using, ids, set())
+
+    @classmethod
+    def delete_capture_history(cls, using, process_ids, config_ids):
+        from itertools import batched
+
+        processes = Process.objects.using(using)
+        configs = cls.objects.using(using)
+        for batch in batched(process_ids, 500):
+            # A transferred snapshot can still use its original crawl's
+            # environment. ConfigSet.process is the writer (often the runner),
+            # not the hook that consumed it. Never cascade back to that writer.
+            rows = processes.filter(pk__in=batch, archiveresult__isnull=True, config_sets__isnull=True)
+            config_ids.update(rows.exclude(config_set=None).values_list("config_set_id", flat=True))
+            rows.only("pk").delete()
+        # Configuration is shared by concurrent hooks. Remove unused leaves
+        # first, revisiting their parents only when the last child disappears.
+        while config_ids:
+            parents = set()
+            for batch in batched(config_ids, 500):
+                used = processes.filter(config_set_id__in=batch).values("config_set_id")
+                leaves = configs.filter(pk__in=batch, children__isnull=True).exclude(pk__in=used)
+                candidates = dict(leaves.values_list("pk", "parent_id"))
+                if candidates:
+                    # Normal edits and standalone deletes remain forbidden.
+                    models.QuerySet.delete(configs.filter(pk__in=candidates))
+                    parents.update(parent for parent in candidates.values() if parent)
+            config_ids = parents
+
     @classmethod
     def clear_created_from(cls, sender, instance, using, **kwargs):
-        # GenericForeignKey has no SET_NULL. A reverse GenericRelation would
-        # cascade instead. Only this link can be cleared, inside the source delete.
         source_type = ContentType.objects.db_manager(using).get_for_model(sender)
         matches = cls.objects.using(using).filter(created_from_type=source_type, created_from_id=str(instance.pk))
+        if sender._meta.label in ("crawls.Crawl", "core.Snapshot"):
+            ids = set(matches.values_list("pk", flat=True))
+            if sender._meta.label == "crawls.Crawl":
+                # QuerySet.delete() bypasses Crawl.delete(). The setup hooks
+                # and binary processes have no ArchiveResult of their own.
+                executions = instance.capture_processes().using(using)
+            else:
+                # Earlier attempts and hooks without a result still have
+                # their exact snapshot directory in pwd on each machine.
+                executions = Process.objects.using(using).filter(
+                    Q(config_set_id__in=ids) | Q(pwd__endswith=f"/{instance.pk}") | Q(pwd__contains=f"/{instance.pk}/"),
+                    process_type__in=("hook", "binary"),
+                    created_at__gte=instance.created_at,
+                )
+            cls.delete_capture_history(using, set(executions.values_list("pk", flat=True)), ids)
+        # A surviving consumer still needs the exact inherited configuration.
+        # GenericForeignKey has no SET_NULL, so clear only the source link.
         models.QuerySet.update(matches, created_from_type=None, created_from_id=None)
 
     @staticmethod

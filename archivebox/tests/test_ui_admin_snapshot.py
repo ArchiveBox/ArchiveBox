@@ -28,7 +28,8 @@ pytestmark = pytest.mark.django_db(transaction=True)
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
-def test_bulk_snapshot_delete_keeps_rows_until_worker_verifies_files(client, admin_user, crawl):
+@pytest.mark.parametrize("evicted", [False, True])
+def test_bulk_snapshot_delete_keeps_rows_until_worker_verifies_files(client, admin_user, crawl, evicted):
     from archivebox.core.models import ArchiveResult, Snapshot
     from archivebox.workers.runner import run_pending_crawls
 
@@ -47,15 +48,25 @@ def test_bulk_snapshot_delete_keeps_rows_until_worker_verifies_files(client, adm
     )
     assert response.status_code == 302
     assert Snapshot.objects.filter(pk__in=ids, status="deleting").count() == 2
+    requested = {row.pk: row.modified_at.isoformat() for row in Snapshot.objects.filter(pk__in=ids)}
     assert ArchiveResult.objects.filter(snapshot_id__in=ids).count() == 2
     assert all((path / "wget" / "index.html").is_file() for path in output_dirs)
+    assert all(not (path / "DELETED_AT.txt").exists() for path in output_dirs)
     pending = client.get(reverse("admin:core_snapshot_changelist"), HTTP_HOST=ADMIN_TEST_HOST)
     assert pending.status_code == 200
     assert "Deleting" in pending.content.decode()
+    if evicted:
+        # A peer can sync the payload back later even if it is currently absent.
+        shutil.rmtree(output_dirs[0])
     run_pending_crawls(maintenance_only=True)
     assert not Snapshot.objects.filter(pk__in=ids).exists()
     assert not ArchiveResult.objects.filter(snapshot_id__in=ids).exists()
-    assert not any(path.exists() for path in output_dirs)
+    assert all(list(path.iterdir()) == [path / "DELETED_AT.txt"] for path in output_dirs)
+    for pk, path in zip(ids, output_dirs):
+        lines = (path / "DELETED_AT.txt").read_text().splitlines()
+        assert lines[0] == requested[pk]
+        assert lines[1] == f"user: id={admin_user.pk} username={admin_user.username}"
+        assert lines[3] == f'method: api=admin cmd="POST {reverse("admin:core_snapshot_changelist")}"'
 
 
 def test_snapshot_delete_preserves_rows_when_real_filesystem_cleanup_fails(snapshot):
@@ -84,7 +95,7 @@ def test_snapshot_delete_preserves_rows_when_real_filesystem_cleanup_fails(snaps
         protected.chmod(0o700)
     run_pending_crawls(maintenance_only=True)
     assert not Snapshot.objects.filter(pk=snapshot_id).exists()
-    assert not output_dir.exists()
+    assert list(output_dir.iterdir()) == [output_dir / "DELETED_AT.txt"]
 
 
 def test_failed_hook_partial_file_does_not_become_successful_card(snapshot, cached_abxpkg_lib_dir, recursive_test_site):

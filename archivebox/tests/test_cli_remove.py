@@ -29,7 +29,7 @@ print(json.dumps([
     return json.loads(result.stdout.strip().splitlines()[-1])
 
 
-def test_remove_yes_deletes_database_row_and_directory_without_confirmation(initialized_archive):
+def test_remove_yes_deletes_database_row_and_outputs_without_confirmation(initialized_archive):
     """Verify the DB, filesystem, exit code and summary of one confirmed removal."""
     env = cli_env(disable_extractors=True)
 
@@ -46,6 +46,8 @@ def test_remove_yes_deletes_database_row_and_directory_without_confirmation(init
     snapshot_dir = find_snapshot_dir(initialized_archive, snapshot_id)
     assert snapshot_dir is not None, f"Snapshot output directory not found for {snapshot_id}"
 
+    # The crawl link goes away, but its canonical target keeps the marker.
+    root = snapshot_dir.resolve(strict=True)
     # Remove with --yes must finish without interaction.
     result = run_archivebox_cmd(
         ["remove", "https://example.com", "--yes"],
@@ -56,7 +58,12 @@ def test_remove_yes_deletes_database_row_and_directory_without_confirmation(init
     assert "Index now contains 0 links." in result.stdout + result.stderr
 
     assert len(_snapshot_rows(initialized_archive, env)) == 0
-    assert not snapshot_dir.exists()
+    assert not snapshot_dir.is_symlink()
+    assert list(root.iterdir()) == [root / "DELETED_AT.txt"]
+    lines = (root / "DELETED_AT.txt").read_text().splitlines()
+    assert lines[1].endswith(" username=system")
+    assert lines[3] == 'method: api=cli cmd="archivebox remove --yes"'
+    assert len(lines) == 4 and "https://" not in lines[3]
 
 
 def test_remove_without_yes_prompts_and_keeps_snapshot(initialized_archive):
@@ -188,6 +195,7 @@ def test_remove_after_flag(initialized_archive):
     snapshot_dir = find_snapshot_dir(initialized_archive, rows[0]["id"])
     assert snapshot_dir is not None, f"Snapshot output directory not found for {rows[0]['id']}"
 
+    root = snapshot_dir.resolve(strict=True)
     result = run_archivebox_cmd(
         ["remove", "--after=1577836800", "--yes"],
         env=env,
@@ -199,4 +207,5 @@ def test_remove_after_flag(initialized_archive):
     assert "Removed 1 out of 1 links" in output
     assert "Index now contains 0 links." in output
     assert len(_snapshot_rows(initialized_archive, env)) == 0
-    assert not snapshot_dir.exists()
+    assert not snapshot_dir.is_symlink()
+    assert list(root.iterdir()) == [root / "DELETED_AT.txt"]

@@ -187,6 +187,12 @@ class CrawlQuerySet(PagedQuerySet):
             track_lifecycle_update(self, kwargs),
             track_membership(lambda: Snapshot.objects.filter(crawl__in=self).values_list("pk", flat=True)),
         ):
+            if "created_by" in kwargs or "created_by_id" in kwargs:
+                from archivebox.workers.archive_jobs import queue_owner_changes
+
+                with transaction.atomic(using=self.db):
+                    count = queue_owner_changes(self, "created_by", kwargs.pop("created_by", kwargs.pop("created_by_id", None)))
+                    return super().update(**kwargs) if kwargs else count
             return super().update(**kwargs)
 
 
@@ -360,7 +366,8 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
         # processes created since submission, even for a newly queued crawl.
         owned = Q(config_set_id__in=configs)
         for directory in self.output_dir_candidates:
-            owned |= Q(pwd=str(directory)) | Q(pwd__startswith=f"{directory}/")
+            # Match the UUID component on other collection mounts too.
+            owned |= Q(pwd__endswith=f"/{directory.name}") | Q(pwd__contains=f"/{directory.name}/")
         ids.update(executions.filter(owned, created_at__gte=self.created_at).values_list("pk", flat=True))
         children = ids
         while children:
@@ -381,7 +388,6 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
         collector = Collector(using=using, origin=self)
         # Django indexes this list positionally. Its stub also requires a keyword index.
         collector.collect(cast("_IndexableCollection[models.Model | None]", [self]), keep_parents=keep_parents)
-        collector.collect(self.capture_processes().using(using))
         prepared = []
         try:
             # Resolving an archive path can touch remote storage. Preserve the
@@ -507,7 +513,19 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
             if update_fields is not None:
                 kwargs["update_fields"] = tuple(dict.fromkeys([*update_fields, "config"]))
 
-        super().save(*args, **kwargs)
+        if (
+            old_crawl
+            and old_crawl.created_by_id != self.created_by_id
+            and (update_fields is None or {"created_by", "created_by_id"}.intersection(update_fields))
+        ):
+            from archivebox.workers.archive_jobs import queue_owner_changes
+
+            with transaction.atomic(using=kwargs.get("using")):
+                queue_owner_changes(type(self).objects.filter(pk=self.pk), "created_by", self.created_by_id)
+                self.created_by_id = old_crawl.created_by_id
+                super().save(*args, **kwargs)
+        else:
+            super().save(*args, **kwargs)
         if is_new and self.status == self.StatusChoices.QUEUED:
             from archivebox.misc.db import notify_db_change
 

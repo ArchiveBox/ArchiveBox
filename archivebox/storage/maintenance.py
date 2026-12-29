@@ -32,7 +32,7 @@ from .models import File
 logger = logging.getLogger(__name__)
 
 
-def remote_files(remote, prefix, *, links=None, listed=None):
+def remote_files(remote, prefix, *, links=None, listed=None, sizes=True):
     if listed is not None or hasattr(remote, "iter_objects"):
         objects = listed.items() if listed is not None else remote.iter_objects(prefix)
         for name, obj in objects:
@@ -45,6 +45,19 @@ def remote_files(remote, prefix, *, links=None, listed=None):
             elif valid_name(name):
                 yield name, obj["Size"]
         return
+
+    from .connection import object_page
+
+    page = object_page(remote, prefix, None)
+    if page is not None:
+        while True:
+            entries, token = page
+            for name, _, size in entries:
+                if valid_name(name) and name.startswith(prefix):
+                    yield name, size
+            if not token:
+                return
+            page = object_page(remote, prefix, token)
 
     directories = [prefix]
     while directories:
@@ -66,10 +79,12 @@ def remote_files(remote, prefix, *, links=None, listed=None):
                 links.add(directory + child)
                 continue
             if valid_name(child):
-                yield directory + child, remote.size(directory + child)
+                # Deletion only needs names. A separate stat per file is
+                # expensive and can race a peer draining the same listing.
+                yield directory + child, remote.size(directory + child) if sizes else None
 
 
-def rescan_snapshot(snapshot, storage, *, migrate=False, restore=False):
+def rescan_snapshot(snapshot, storage, *, migrate=False, restore=False, manifest=None):
     """Register one verified listing under the same claim as uploads and moves."""
     from archivebox.misc.progress import observe_layout
     from django.utils import timezone
@@ -94,7 +109,7 @@ def rescan_snapshot(snapshot, storage, *, migrate=False, restore=False):
 
         listed = None
         if migrate:
-            listed = move_snapshot(remote, prefixes, check=check, require_index=True)
+            listed = move_snapshot(remote, prefixes, check=check, require_index=True, manifest=manifest)
         elif snapshot.fs_migration_needed or hasattr(remote, "snapshot_root") and remote.snapshot_root(prefix[:-1]) != prefix[:-1]:
             raise ValueError(f"Snapshot {snapshot.pk} requires storage migration")
         links = set()
@@ -282,20 +297,31 @@ def register_inventory(snapshot, prefix, sizes, links, claim, live, remote):
     return recorded_links
 
 
-def pending_deletions():
+def pending_deletions(snapshot_ids=None):
+    from django.conf import settings
     from django.core import signing
     from archivebox.machine.models import Process
     from .cleanup import destination
 
     # Result deletion removes the File rows before the remote objects. Don't
     # import those objects again while the signed cleanup job is outstanding.
-    jobs = Process.objects.filter(process_type="worker", worker_type="storage-delete", status="queued")
+    # An offline peer may still need to clear its local cache. Its job
+    # must not block cleanup of the shared storage indefinitely.
+    kind = "storage-delete" if "archive_remote" in settings.STORAGES else "storage-delete-local"
+    jobs = Process.objects.filter(process_type="worker", worker_type=kind, status__in=["queued", "running"])
     target = destination()
     pending = set()
-    for cmd in jobs.values_list("cmd", flat=True).iterator():
-        owner, model, pk, _, _ = signing.loads(cmd[0], salt="storage-delete")
-        if owner == target and model == "core.snapshot":
+    if snapshot_ids == set():
+        return pending
+    # A bulk delete can have many signed batches of 500 paths apiece.
+    # Never collect unrelated IDs or materialize thousands of commands.
+    for cmd in jobs.values_list("cmd", flat=True).iterator(chunk_size=8):
+        owner, model, pk, *_ = signing.loads(cmd[0], salt=kind)
+        pk = pk.replace("-", "")
+        if owner == target and model == "core.snapshot" and (snapshot_ids is None or pk in snapshot_ids):
             pending.add(pk)
+            if pending == snapshot_ids:
+                break
     return pending
 
 

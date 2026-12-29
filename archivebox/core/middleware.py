@@ -1,5 +1,6 @@
 __package__ = "archivebox.core"
 
+from contextvars import ContextVar
 import ipaddress
 import re
 from gzip import GzipFile
@@ -239,6 +240,24 @@ def detect_timezone(request, activate: bool = True):
         if activate:
             timezone.activate(tz)
     return tz
+
+
+current_request = ContextVar("current_request", default=None)
+
+
+def CurrentRequestMiddleware(get_response):
+    """Keep the authenticated actor available through model deletion cascades."""
+
+    def middleware(request):
+        if request.method in ("GET", "HEAD", "OPTIONS"):
+            return get_response(request)
+        token = current_request.set(request)
+        try:
+            return get_response(request)
+        finally:
+            current_request.reset(token)
+
+    return middleware
 
 
 def TimezoneMiddleware(get_response):

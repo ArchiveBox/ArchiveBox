@@ -40,6 +40,9 @@ def test_configset_source_deletion_preserves_history(crawl, django_user_model):
     user = django_user_model.objects.create_user(username="config-author")
     first = ConfigSet.objects.create(created_from=user, created_from_label="User", config={"TIMEOUT": 20})
     last = ConfigSet.objects.create(parent=first, created_from=crawl, created_from_label="Crawl", config={"PLUGINS": "title"})
+    # Another process still needs the complete saved history after the
+    # source disappears. Unreferenced capture history is tested separately.
+    Process.objects.create(machine=first.machine, status="exited", config_set=last)
     assert ConfigSet.objects.get(pk=first.pk).created_from == user
     user.delete()
     first.refresh_from_db()
@@ -454,3 +457,31 @@ def test_paused_crawl_does_not_record_unused_config(crawl):
     crawl.save(update_fields=["status"])
     assert CrawlRunner(crawl).load_run_state() == []
     assert not ConfigSet.objects.exists()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_capture_deletion_prunes_only_unshared_process_history(snapshot):
+    from archivebox.core.models import ArchiveResult
+
+    writer = Process.current()
+    crawl = snapshot.crawl
+    base = ConfigSet.objects.create(created_from=writer.machine, created_from_label="Machine.config")
+    shared = ConfigSet.objects.create(parent=base, created_from=crawl, created_from_label="Crawl.config")
+    leaf = ConfigSet.objects.create(parent=shared, created_from=snapshot, created_from_label="env vars")
+    first, second = (
+        Process.objects.create(machine=writer.machine, process_type="hook", status="exited", config_set=leaf) for _ in range(2)
+    )
+    setup = Process.objects.create(machine=writer.machine, process_type="hook", status="exited", config_set=shared)
+    result = ArchiveResult.objects.create(snapshot=snapshot, plugin="title", process=first)
+    ArchiveResult.objects.create(snapshot=snapshot, plugin="wget", process=second)
+    result.delete()
+    assert not Process.objects.filter(pk=first.pk).exists()
+    assert Process.objects.get(pk=second.pk).config_set == leaf
+    snapshot.delete()
+    assert not Process.objects.filter(pk=second.pk).exists()
+    assert not ConfigSet.objects.filter(pk=leaf.pk).exists()
+    assert Process.objects.get(pk=setup.pk).config_set == shared
+    crawl.delete()
+    assert not Process.objects.filter(pk=setup.pk).exists()
+    assert not ConfigSet.objects.filter(pk__in=[base.pk, shared.pk, leaf.pk]).exists()
+    assert Process.objects.filter(pk=writer.pk).exists()

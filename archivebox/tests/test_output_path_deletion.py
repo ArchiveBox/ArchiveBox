@@ -32,6 +32,21 @@ def test_delete_rejects_intermediate_symlink_escape(tmp_path, tmp_path_factory):
     assert alias.is_symlink()
 
 
+def test_delete_rejects_intermediate_link_to_another_archive_owner():
+    from archivebox.config import CONSTANTS
+
+    alias = CONSTANTS.USERS_DIR / "archive-delete-target" / "snapshots"
+    other = CONSTANTS.USERS_DIR / "archive-delete-other" / "snapshots"
+    alias.parent.mkdir(parents=True, exist_ok=True)
+    other.mkdir(parents=True, exist_ok=True)
+    alias.symlink_to(other, target_is_directory=True)
+    saved = other / "index.html"
+    saved.write_bytes(b"keep archive")
+    with pytest.raises(ValueError, match="archive owner"):
+        ModelWithOutputDir.delete_output_paths([alias / saved.name])
+    assert saved.read_bytes() == b"keep archive"
+
+
 def test_delete_only_unlinks_final_symlink_to_external_directory(tmp_path, tmp_path_factory):
     outside = tmp_path_factory.mktemp("external-final-target")
     sentinel = outside / "saved.txt"
@@ -114,7 +129,7 @@ def test_crawl_deletion_does_not_hold_locks_during_removal(snapshot, api_token, 
     observations = []
 
     def observe_removal(frame, event, arg):
-        if event == "c_call" and arg is os.rmdir:
+        if event == "c_call" and arg in (os.rmdir, os.unlink):
             observations.append((connection.in_atomic_block, lifecycle_locks_held()))
 
     previous = sys.getprofile()
@@ -124,7 +139,7 @@ def test_crawl_deletion_does_not_hold_locks_during_removal(snapshot, api_token, 
     finally:
         sys.setprofile(previous)
     assert response.status_code == 200, response.content
-    assert not path.exists()
+    assert list(path.iterdir()) == [path / "DELETED_AT.txt"]
     assert observations and set(observations) == {(False, False)}
 
 
@@ -174,12 +189,19 @@ def test_scheduled_deletion_preserves_unsafe_row_and_continues_next_page(admin_u
     safe_path.mkdir(parents=True)
     (safe_path / "saved.txt").write_bytes(b"remove this capture")
 
+    from archivebox.workers.archive_jobs import archive_job_progress
+
+    def queued_deletions():
+        return next(row for row in archive_job_progress() if row["label"] == "Deleting snapshots")
+
+    assert queued_deletions()["total"] == 2
     Snapshot.delete_requested(batch_size=1, drain=True)
+    assert queued_deletions()["total"] == 1 and queued_deletions()["queued"]
 
     assert Snapshot.objects.filter(pk=unsafe.pk, status="deleting").exists()
     assert (external / "saved.txt").read_bytes() == b"preserve outside"
     assert not Snapshot.objects.filter(pk=safe.pk).exists()
-    assert not safe_path.exists()
+    assert list(safe_path.iterdir()) == [safe_path / "DELETED_AT.txt"]
 
 
 @pytest.mark.parametrize("recreate_root", [False, True])
@@ -193,7 +215,8 @@ def test_scheduled_deletion_verifies_root_after_real_rmdir_race(admin_user, recr
 
     crawl = Crawl.objects.create(urls="https://archivebox.io/tests/rmdir-race", created_by=admin_user)
     snapshot = Snapshot.objects.create(url=crawl.urls, crawl=crawl, status="deleting", fs_version=Snapshot._fs_current_version())
-    path = snapshot.output_dir
+    # The snapshot root retains its marker. Race the actual plugin subtree removal.
+    path = snapshot.output_dir / "wget"
     path.mkdir(parents=True)
     removed = False
     rmdir_failed = False

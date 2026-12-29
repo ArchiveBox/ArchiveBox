@@ -124,12 +124,13 @@ def remove(
 
 
 @click.command()
+@click.option("--user", default="system", help="Username to record in deletion markers.")
 @click.option("--yes", is_flag=True, help="Remove links instantly without prompting to confirm")
 @click.option("--delete", is_flag=True, help="Compatibility no-op; archived content is deleted automatically")
 @click.option("--timeout", type=float, default=None, help="Maximum seconds to spend deleting snapshots")
 @snapshot_filter_options(default_filter_type="exact")
 @docstring(remove.__doc__)
-def main(**kwargs):
+def main(user, **kwargs):
     """Remove the specified URLs from the archive"""
     result = remove(**kwargs)
     if not result["success"]:

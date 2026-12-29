@@ -609,7 +609,7 @@ def test_crawl_admin_delete_snapshot_action_removes_snapshot_and_url(client, adm
     assert response.status_code == 200
     assert response.json()["ok"] is True
     assert not Snapshot.objects.filter(pk=snapshot.pk).exists()
-    assert not output_dir.exists()
+    assert list(output_dir.iterdir()) == [output_dir / "DELETED_AT.txt"]
 
     crawl.refresh_from_db()
     assert "https://example.com/remove-me" not in crawl.urls
@@ -656,7 +656,7 @@ def test_crawl_admin_exclude_domain_action_prunes_urls_and_pending_snapshots(cli
     assert "https://example.com/root" in crawl.urls
     assert not Snapshot.objects.filter(pk=queued_snapshot.pk).exists()
     assert Snapshot.objects.filter(pk=preserved_snapshot.pk).exists()
-    assert not removed_dir.exists()
+    assert list(removed_dir.iterdir()) == [removed_dir / "DELETED_AT.txt"]
     assert preserved_file.read_text() == "preserved capture"
 
 

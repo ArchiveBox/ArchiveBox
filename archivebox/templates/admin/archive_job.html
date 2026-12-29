@@ -1,0 +1,9 @@
+<div class="abx-row abx-stage abx-job"{% if row %} data-done="{{ s.done }}" data-total="{{ s.total }}"{% endif %}>
+    <b>{{ row.label }}</b>
+    <span data-status>{% if row %}v{{ row.source }} → v{{ row.value }}{% endif %}</span>
+    <div class="abx-info">
+        {% include "admin/migration_meter.html" with meter=row.meter only %}
+        <span class="abx-count"></span>
+        <span class="abx-name"></span>
+    </div>
+</div>

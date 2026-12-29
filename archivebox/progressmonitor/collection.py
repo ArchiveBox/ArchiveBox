@@ -430,6 +430,8 @@ def collection_summary(user, *, public=False, refresh=True):
                         target = Snapshot._fs_current_version()
                         layouts = snapshots.order_by("fs_version").values_list("fs_version", flat=True)
                         oldest = layouts.first()
+                        from archivebox.workers.archive_jobs import MIGRATE_WORKER_TYPE, archive_progress, clear_archive_progress
+
                         if oldest and oldest < target:
                             remaining = snapshots.filter(fs_version__lt=target).count()
                             done = totals["snapshots"] - remaining
@@ -456,9 +458,22 @@ def collection_summary(user, *, public=False, refresh=True):
                             # The initial HTML and the next live progress response
                             # must use the same sample, even on a cold page load.
                             totals["migration"] = sample
+                            if sample.get("rate"):
+                                archive_progress(
+                                    MIGRATE_WORKER_TYPE,
+                                    done,
+                                    totals["snapshots"],
+                                    detail=f"v{oldest} → v{target}",
+                                    start=sample["started"],
+                                    rate=sample["rate"],
+                                )
+                            elif previous and previous.get("rate"):
+                                clear_archive_progress(MIGRATE_WORKER_TYPE)
                         elif not oldest or oldest == target == layouts.last():
                             # Only a fresh collection sample can confirm completion.
                             totals["migration"] = None
+                            if (summary or {}).get("migration"):
+                                clear_archive_progress(MIGRATE_WORKER_TYPE)
                 totals["bytes"] = totals.get("bytes") or 0
                 totals["sampled_at"] = time()
                 # Retain old totals longer than the 60s refresh interval so a
