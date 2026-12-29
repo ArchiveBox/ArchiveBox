@@ -39,7 +39,13 @@ from archivebox.core.models import Folder, Snapshot, SnapshotQuerySet, ArchiveRe
 from archivebox.core.permissions import discoverable_snapshots_queryset, is_admin_user, personal_snapshots, public_snapshots_queryset
 from archivebox.api.auth import API_AUTH_METHODS, authenticated_user_from_request, snapshot_token_auth
 from archivebox.config.common import get_request_config
-from archivebox.core.routes_util import build_snapshot_detail_path, build_web_url, get_snapshot_base_url
+from archivebox.core.routes_util import (
+    build_snapshot_detail_path,
+    build_web_url,
+    get_admin_base_url,
+    get_api_base_url,
+    get_snapshot_base_url,
+)
 from archivebox.misc.util import equivalent_urls, validate_url_length
 from archivebox.core.tag_util import (
     add_snapshot_counts,
@@ -869,7 +875,10 @@ class _SpooledSnapshotRssFeed(Rss201rev2Feed):
 
 
 def _snapshots_rss_feed(request, *, snapshots, title, feed_factory: Callable[..., Rss201rev2Feed] = Rss201rev2Feed):
-    web_base_url = build_web_url("/", request=request).rstrip("/")
+    config = get_request_config(request)
+    # A feed can outlive the LAN or tailnet used to download it. Keep both
+    # its self link and every archived item on the canonical server.
+    web_base_url = build_web_url("/", request=None if config.BASE_URL else request, config=config).rstrip("/")
     from archivebox.core.exports import CREDENTIAL_PARAMETERS
 
     feed_query = request.GET.copy()
@@ -878,6 +887,9 @@ def _snapshots_rss_feed(request, *, snapshots, title, feed_factory: Callable[...
             feed_query.pop(key)
     feed_path = request.path
     feed_url = request.build_absolute_uri(f"{feed_path}?{feed_query.urlencode()}" if feed_query else feed_path)
+    if "," in config.BASE_URL:
+        base_url = get_admin_base_url(config=config) if feed_path.startswith("/admin/") else get_api_base_url(config=config)
+        feed_url = base_url + feed_path + (f"?{feed_query.urlencode()}" if feed_query else "")
 
     feed = feed_factory(
         title=title,

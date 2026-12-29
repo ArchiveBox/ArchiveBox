@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 from typing import Any, TYPE_CHECKING
 from urllib.parse import parse_qsl, quote, urlencode, urlparse, urlsplit, urlunsplit
 
@@ -102,7 +103,28 @@ def _normalize_base_url(value: str | None) -> str:
 
 
 def normalize_base_url(value: str | None) -> str:
-    return _normalize_base_url(value)
+    return _normalize_base_url((value or "").partition(",")[0])
+
+
+@lru_cache(maxsize=64)
+def configured_base_urls(value: str) -> tuple[str, ...]:
+    """Preserve operator order so exports always use the first origin."""
+    return tuple(dict.fromkeys(url for entry in value.split(",") if (url := normalize_base_url(entry))))
+
+
+def request_base_url(request, config: ArchiveBoxBaseConfig) -> str:
+    """Only explicitly configured origins can carry an admin session."""
+    if request is None or not config.BASE_URL:
+        return ""
+    host, port = split_host_port(request.get_host())
+    default = 443 if request.is_secure() else 80
+    for url in configured_base_urls(config.BASE_URL):
+        base = urlsplit(url)
+        if request.scheme != base.scheme or int(port or default) != (base.port or default):
+            continue
+        if host == base.hostname or (config.USES_SUBDOMAIN_ROUTING and host.endswith(f".{base.hostname}")):
+            return url
+    return ""
 
 
 def _csrf_trusted_origins(config) -> list[str]:
@@ -200,9 +222,8 @@ def _root_host_from_listen(config: ArchiveBoxBaseConfig | None = None, **config_
 
 def get_base_url(request=None, config: ArchiveBoxBaseConfig | None = None, **config_kwargs: Any) -> str:
     config = config or (get_request_config(request) if request is not None else get_config(**config_kwargs))
-    override = _normalize_base_url(config.BASE_URL)
-    if override:
-        return override
+    if origins := configured_base_urls(config.BASE_URL):
+        return origins[0]
 
     # A) Implicit BASE_URL from a single CSRF_TRUSTED_ORIGINS entry. Catches
     # 0.7.3 → 0.9.0 upgrades where users already set CSRF_TRUSTED_ORIGINS
@@ -234,7 +255,9 @@ def get_base_url(request=None, config: ArchiveBoxBaseConfig | None = None, **con
 
 
 def get_base_host(request=None, config: ArchiveBoxBaseConfig | None = None, **config_kwargs: Any) -> str:
-    return urlparse(get_base_url(request=request, config=config, **config_kwargs)).netloc.lower()
+    config = config or (get_request_config(request) if request is not None else get_config(**config_kwargs))
+    base = request_base_url(request, config) or get_base_url(request=request, config=config)
+    return urlparse(base).netloc.lower()
 
 
 def _build_base_host(subdomain: str | None, request=None, config: ArchiveBoxBaseConfig | None = None, **config_kwargs: Any) -> str:
@@ -335,11 +358,15 @@ def get_public_host_patterns(config: ArchiveBoxBaseConfig) -> list[str]:
     hosts = [host.strip().lower() for host in config.ALLOWED_HOSTS.split(",") if host.strip()]
     # Do not derive admission from request Host: that would bless every caller.
     # The implicit CSRF base keeps older single-domain collections working.
-    if config.BASE_URL or derive_base_url_from_csrf(config):
-        for host in (get_base_host(config=config), get_web_host(config=config)):
+    origins = configured_base_urls(config.BASE_URL) or _csrf_trusted_origins(config)
+    if config.BASE_URL or len(origins) == 1:
+        for url in origins:
+            host = urlsplit(url).netloc
             hostname, _port = split_domain_port(host)
             if hostname and hostname not in hosts:
                 hosts.append(hostname)
+            if hostname and config.USES_SUBDOMAIN_ROUTING and f"web.{hostname}" not in hosts:
+                hosts.append(f"web.{hostname}")
     return hosts
 
 
@@ -364,6 +391,7 @@ def get_public_viewer_origins(request=None, config: ArchiveBoxBaseConfig | None 
         build_web_url(request=request, config=config),
         build_admin_url(request=request, config=config),
         get_base_url(request=request, config=config),
+        *configured_base_urls(config.BASE_URL),
     ]
     base = urlsplit(get_base_url(request=request, config=config))
     port = str(base.port) if base.port else None
@@ -406,7 +434,7 @@ def is_allowed_archivebox_redirect_url(url: str | None, request=None, config: Ar
         return False
 
     config = config or get_config()
-    base_url = _normalize_base_url(config.BASE_URL)
+    base_url = request_base_url(request, config) or normalize_base_url(config.BASE_URL)
     if not base_url:
         return False
 
@@ -429,7 +457,7 @@ def is_allowed_archivebox_redirect_url(url: str | None, request=None, config: Ar
 
 def _scheme_from_request(request=None, config: ArchiveBoxBaseConfig | None = None) -> str:
     config = config or get_config()
-    override = _normalize_base_url(config.BASE_URL)
+    override = request_base_url(request, config) or normalize_base_url(config.BASE_URL)
     if override:
         return urlparse(override).scheme
     if request:
@@ -447,7 +475,7 @@ def _build_base_url_for_host(host: str, request=None, config: ArchiveBoxBaseConf
 def get_admin_base_url(request=None, config: ArchiveBoxBaseConfig | None = None, **config_kwargs: Any) -> str:
     config = config or (get_request_config(request) if request is not None else get_config(**config_kwargs))
     if not config.USES_SUBDOMAIN_ROUTING:
-        return get_base_url(request=request, config=config)
+        return request_base_url(request, config) or get_base_url(request=request, config=config)
     return _build_base_url_for_host(_build_base_host("admin", request=request, config=config), request=request, config=config)
 
 
@@ -461,7 +489,7 @@ def get_web_base_url(request=None, config: ArchiveBoxBaseConfig | None = None, *
 def get_api_base_url(request=None, config: ArchiveBoxBaseConfig | None = None, **config_kwargs: Any) -> str:
     config = config or (get_request_config(request) if request is not None else get_config(**config_kwargs))
     if not config.USES_SUBDOMAIN_ROUTING:
-        return get_base_url(request=request, config=config)
+        return request_base_url(request, config) or get_base_url(request=request, config=config)
     return _build_base_url_for_host(_build_base_host("api", request=request, config=config), request=request, config=config)
 
 

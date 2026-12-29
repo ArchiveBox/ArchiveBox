@@ -1172,7 +1172,9 @@ def get_config(
             config_data[key] = deep_update(prop.get("default", {}), values)
 
     config = ArchiveBoxConfig.model_validate(config_data)
-    if config.SERVER_SECURITY_MODE == "auto":
+    # A wildcard localhost origin and a bare IP can coexist. Let the request
+    # resolve auto mode for its own host when the collection has multiple URLs.
+    if config.SERVER_SECURITY_MODE == "auto" and "," not in config.BASE_URL:
         base_host = (urlparse(config.BASE_URL if "://" in config.BASE_URL else f"//{config.BASE_URL}").hostname or "").lower()
         if base_host.endswith(".localhost"):
             config = config.model_copy(update={"SERVER_SECURITY_MODE": "safe-subdomains-fullreplay"})

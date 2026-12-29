@@ -1,6 +1,6 @@
 from typing import Any
 
-from archivebox.core.routes_util import canonical_base_host_for_request, get_base_url, split_host_port
+from archivebox.core.routes_util import canonical_base_host_for_request, get_base_url, request_base_url, split_host_port
 
 
 def _request_scheme(request) -> str:
@@ -120,7 +120,7 @@ def get_setup_wizard_context(request, config, *, storage=None) -> dict[str, Any]
 
 def get_base_url_mismatch_context(request, config) -> dict[str, str] | None:
     """Describe a request origin that does not resolve to the configured base."""
-    if request is None or not config.BASE_URL:
+    if request is None or not config.BASE_URL or request_base_url(request, config):
         return None
 
     scheme = _request_scheme(request)

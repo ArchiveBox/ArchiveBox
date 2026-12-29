@@ -172,8 +172,10 @@ def _print_server_startup_warnings(config, host: str, port: str) -> None:
     # gated the "BASE_URL not set" warning on ``os.environ["BASE_URL"]`` alone,
     # which fired noisily when the user pinned BASE_URL via Machine.config /
     # ArchiveBox.conf instead of via env.
-    base_url = (config.BASE_URL or "").strip()
-    if base_url:
+    from archivebox.core.routes_util import configured_base_urls
+
+    base_urls = configured_base_urls(config.BASE_URL)
+    if base_urls:
         # BASE_URL is pinned. The only thing left to surface is a port
         # mismatch — bind port ≠ BASE_URL's explicit port usually means the
         # operator started the server with the wrong ``archivebox server PORT``
@@ -184,12 +186,16 @@ def _print_server_startup_warnings(config, host: str, port: str) -> None:
         from urllib.parse import urlparse
 
         try:
-            base_port = urlparse(base_url).port
+            base_port = urlparse(base_urls[0]).port
+            # A reverse proxy and the direct listener can have different
+            # ports. A matching direct origin makes that setup intentional.
+            if any(str(urlparse(url).port) == str(port) for url in base_urls):
+                return
         except (ValueError, TypeError):
             base_port = None
-        if base_port is not None and str(base_port) != str(port):
+        if base_port is not None:
             print(
-                f"[yellow][!] BASE_URL ({base_url}) port {base_port} does not match the port the server is running on ({port}). "
+                f"[yellow][!] BASE_URL ({base_urls[0]}) port {base_port} does not match the port the server is running on ({port}). "
                 "Make sure this is intentional![/yellow]",
             )
             print()

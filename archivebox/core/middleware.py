@@ -4,7 +4,6 @@ import ipaddress
 import re
 from gzip import GzipFile
 from secrets import randbelow
-from urllib.parse import urlsplit
 
 from inspect import iscoroutinefunction
 from asgiref.sync import sync_to_async
@@ -31,13 +30,13 @@ from archivebox.core.routes_util import (
     get_admin_host,
     get_api_host,
     get_base_host,
-    get_base_url,
     get_listen_host,
     get_listen_subdomain,
     get_web_host,
     host_matches,
     is_snapshot_subdomain,
     is_public_host,
+    request_base_url,
     split_host_port,
 )
 from archivebox.core.health import HealthCheckView
@@ -258,11 +257,8 @@ def AdminCookieIsolationMiddleware(get_response):
             # Public aliases are for reading. Enforce the configured origin
             # before SessionMiddleware can load a session from a former alias.
             # Cookies ignore ports, so comparing just the hostname isn't enough.
-            base = urlsplit(get_base_url(config=config))
             host = request.get_host()
-            hostname, port = split_host_port(host)
-            default_port = 443 if request.is_secure() else 80
-            if request.scheme != base.scheme or hostname != base.hostname or int(port or default_port) != (base.port or default_port):
+            if not request_base_url(request, config):
                 if not is_public_host(host, config):
                     raise DisallowedHost(f"Public ArchiveBox host {host!r} is not in ALLOWED_HOSTS or BASE_URL.")
                 # A dated snapshot can belong to a user named web or admin.
@@ -283,6 +279,14 @@ def AdminCookieIsolationMiddleware(get_response):
 
         response = get_response(request)
 
+        # Django's global cookie settings describe the canonical URL. A local
+        # HTTP origin needs its own host-only cookies, while an HTTPS origin
+        # must keep Secure even when the first configured URL uses HTTP.
+        if "," in config.BASE_URL and request_base_url(request, config):
+            for name in (settings.SESSION_COOKIE_NAME, settings.CSRF_COOKIE_NAME):
+                if name in response.cookies:
+                    response.cookies[name]["secure"] = request.is_secure()
+
         if request.path in {"/admin", "/accounts"} or request.path.startswith(("/admin/", "/accounts/")):
             from archivebox.core.setup_wizard import is_setup_editor
 
@@ -302,16 +306,16 @@ def AdminCookieIsolationMiddleware(get_response):
 
         request_host = (request.get_host() or "").lower()
         request_hostname, _request_port = split_host_port(request_host)
-        if host_matches(request_hostname, get_admin_host(config=config)):
+        if host_matches(request_hostname, get_admin_host(config=config, request=request)):
             return response
 
-        subdomain = get_listen_subdomain(request_host, config=config)
+        subdomain = get_listen_subdomain(request_host, config=config, request=request)
         public_alias = (
             is_public_host(request_host, config, explicit=True)
             and subdomain not in {"admin", "api"}
             and not is_snapshot_subdomain(subdomain)
         )
-        if host_matches(request_hostname, get_web_host(config=config)) or public_alias:
+        if host_matches(request_hostname, get_web_host(config=config, request=request)) or public_alias:
             for cookie_name in tuple(response.cookies.keys()):
                 if cookie_name != ADMIN_LOGIN_HINT_COOKIE:
                     response.cookies.pop(cookie_name, None)
@@ -470,6 +474,8 @@ def ServerSecurityModeMiddleware(get_response):
                 api_host, _api_port = split_host_port(get_api_host(config=base_config))
                 web_host, _web_port = split_host_port(get_web_host(config=base_config))
                 control_hosts = {host for host in (base_host, admin_host, api_host, web_host) if host}
+                if not base_config.USES_SUBDOMAIN_ROUTING and request_base_url(request, base_config):
+                    control_hosts.add(request_host)
                 credentialed_api_request = request.path == "/api/v1/auth/check_api_token" or bool(
                     request.META.get("HTTP_X_ARCHIVEBOX_API_KEY") or request.META.get("HTTP_AUTHORIZATION"),
                 )
@@ -512,10 +518,10 @@ def ServerSecurityModeMiddleware(get_response):
             control_hosts = {
                 split_host_port(host)[0]
                 for host in (
-                    get_base_host(config=config),
-                    get_admin_host(config=config),
-                    get_api_host(config=config),
-                    get_web_host(config=config),
+                    get_base_host(config=config, request=request),
+                    get_admin_host(config=config, request=request),
+                    get_api_host(config=config, request=request),
+                    get_web_host(config=config, request=request),
                 )
                 if host
             }
@@ -562,7 +568,7 @@ def HostRoutingMiddleware(get_response):
 
         # Built-in admin/API/snapshot/original replay routing stays unchanged.
         # Do not infer permission from request Host when BASE_URL is unset.
-        configured_subdomain = get_listen_subdomain(request_host, config=config)
+        configured_subdomain = subdomain if config.BASE_URL else get_listen_subdomain(request_host, config=config)
         builtin_replay_host = config.USES_SUBDOMAIN_ROUTING and configured_subdomain and configured_subdomain != "web"
         if not builtin_replay_host and not is_public_host(request_host, config):
             raise DisallowedHost(f"Public ArchiveBox host {request_host!r} is not in ALLOWED_HOSTS or BASE_URL.")

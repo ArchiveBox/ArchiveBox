@@ -619,3 +619,29 @@ print("startup host policy passed")
     stdout, stderr, code = run_python_cwd(script, tmp_path)
     assert code == 0, stdout + stderr
     assert "startup host policy passed" in stdout
+
+
+@pytest.mark.parametrize("mode", ["safe-onedomain-nojsreplay", "auto"])
+def test_multiple_base_urls_require_exact_origins(client, admin_user, mode):
+    from django.conf import settings
+
+    configure_hosts(mode=mode, allowed="*", base_url="https://localhost:15971, http://127.0.0.1:15871")
+    for host, secure in (("localhost:15971", True), ("127.0.0.1:15871", False)):
+        client.cookies.clear()
+        response = client.post(
+            "/admin/login/",
+            {"username": admin_user.username, "password": "testpassword"},
+            HTTP_HOST=host,
+            secure=secure,
+        )
+        assert response.status_code == 302
+        session = response.cookies[settings.SESSION_COOKIE_NAME]
+        assert not session["domain"] and bool(session["secure"]) == secure
+        assert bool(response.cookies[settings.CSRF_COOKIE_NAME]["secure"]) == secure
+
+    # A wildcard public allowlist must not authorize a different port, scheme
+    # or hostname even if the browser already has a session for that host.
+    for host, secure in (("127.0.0.1:15971", False), ("localhost:15971", False), ("[::1]:15871", False)):
+        response = client.get("/admin/", HTTP_HOST=host, secure=secure)
+        assert response.status_code == 403
+        assert not response.cookies

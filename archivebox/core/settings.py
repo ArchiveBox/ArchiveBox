@@ -18,7 +18,7 @@ from archivebox.config.common import _environment_config
 from archivebox.config.django import CONFIG
 from archivebox.storage.connection import storage_settings
 from archivebox.config.constants import CONSTANTS
-from archivebox.core.routes_util import get_admin_base_url, get_api_base_url, get_base_url, normalize_base_url
+from archivebox.core.routes_util import configured_base_urls, get_admin_base_url, get_api_base_url, get_base_url, normalize_base_url
 from archivebox.core.sqlite_backend import sqlite_page_cache_init_command
 from archivebox.plugins.discovery import BUILTIN_PLUGINS_DIR, get_plugin_catalog, plugin_module_path
 from archivebox.plugins.host import host as plugin_host
@@ -487,8 +487,9 @@ if not _secret_persisted and not _secret_in_db and not _secret_from_env:
         logger.warning("Unable to persist SECRET_KEY; retaining in-memory key (%s)", type(err).__name__)
 
 ALLOWED_HOSTS = [host.strip() for host in CONFIG.ALLOWED_HOSTS.split(",") if host.strip()]
-if CONFIG.BASE_URL and (base_hostname := urlsplit(normalize_base_url(CONFIG.BASE_URL)).hostname):
-    ALLOWED_HOSTS.append(f"[{base_hostname}]" if ":" in base_hostname else base_hostname)
+for base_url in configured_base_urls(CONFIG.BASE_URL):
+    if base_hostname := urlsplit(base_url).hostname:
+        ALLOWED_HOSTS.append(f"[{base_hostname}]" if ":" in base_hostname else base_hostname)
 if (CONFIG.SERVER_SECURITY_MODE == "auto" or CONFIG.USES_SUBDOMAIN_ROUTING) and "*" not in ALLOWED_HOSTS:
     # Built-in replay subdomains are dynamic, and Machine config can change
     # without restarting Django. HostRoutingMiddleware enforces the
@@ -536,7 +537,7 @@ SECURE_REFERRER_POLICY = "strict-origin-when-cross-origin"
 # isn't lost until BASE_URL is migrated. An explicit plain-http base (e.g. local
 # http://archivebox.localhost:5797) disables proxy HTTPS handling.
 BASE_URL_IS_HTTPS = get_base_url(config=CONFIG).strip().lower().startswith("https://")
-if BASE_URL_IS_HTTPS or not CONFIG.BASE_URL:
+if not CONFIG.BASE_URL or any(url.startswith("https://") for url in configured_base_urls(CONFIG.BASE_URL)):
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 
 CSRF_COOKIE_SECURE = BASE_URL_IS_HTTPS

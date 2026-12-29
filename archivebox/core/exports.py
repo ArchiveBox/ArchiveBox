@@ -396,7 +396,10 @@ def write_snapshot_metadata(snapshots, format, output, *, request=None):
             from io import BytesIO
             from django.core.handlers.wsgi import WSGIRequest
 
-            origin = urlsplit(get_config().BASE_URL or "http://localhost:8000")
+            from archivebox.core.routes_util import configured_base_urls
+
+            origins = configured_base_urls(get_config().BASE_URL)
+            origin = urlsplit(origins[0] if origins else "http://localhost:8000")
             request = WSGIRequest(
                 {
                     "REQUEST_METHOD": "GET",

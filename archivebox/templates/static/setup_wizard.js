@@ -218,7 +218,7 @@
 
   initializeQuestionSections();
 
-  var detectedUrl = new URL(baseUrlInput.value);
+  var detectedUrl = new URL(baseUrlInput.value.split(',')[0].trim());
   var detectedLocalhost = detectedUrl.hostname === 'localhost' || detectedUrl.hostname.endsWith('.localhost');
   if (detectedLocalhost) {
     selectValue(hostingInputs, 'localhost');
@@ -239,7 +239,7 @@
     var status = document.getElementById('archivebox-setup-url-match');
     document.getElementById('archivebox-setup-browser-url').textContent = browserUrl;
     document.getElementById('archivebox-setup-configured-url').textContent = configuredUrl;
-    if (browserUrl.toLowerCase() === configuredUrl.toLowerCase()) {
+    if (configuredUrl.toLowerCase().split(',').map(url => url.trim()).includes(browserUrl.toLowerCase())) {
       status.className = 'abx-url-comparison-status is-match';
       status.textContent = '✅ Browser URL matches BASE_URL.';
     } else if (expectedAdminOrigin && browserUrl.toLowerCase() === expectedAdminOrigin.toLowerCase()) {
@@ -254,8 +254,14 @@
   function updatePreview() {
     var parsed;
     try {
-      parsed = new URL(baseUrlInput.value.trim());
-      if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password || parsed.pathname !== '/' || parsed.search || parsed.hash) throw new Error('Unsupported URL scheme');
+      // Preview and probe the canonical address, but retain every validated
+      // origin when saving so setup doesn't remove LAN or tailnet access.
+      var origins = baseUrlInput.value.split(',').map(value => {
+        const url = new URL(value.trim());
+        if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.pathname !== '/' || url.search || url.hash) throw new Error('Unsupported URL scheme');
+        return url;
+      });
+      parsed = origins[0];
     } catch (error) {
       currentPreview = null;
       updateUrlComparison(baseUrlInput.value.trim() || '(invalid BASE_URL)', '');
@@ -287,7 +293,14 @@
 
     document.getElementById('archivebox-setup-wildcard-example').textContent = 'https://*.' + parsed.host;
     document.getElementById('archivebox-setup-base-url-example').textContent = parsed.origin;
-    updateUrlComparison(parsed.origin, usesSubdomains ? adminOrigin : parsed.origin);
+    const baseUrls = origins.map(url => url.origin).join(', ');
+    const browserOrigins = origins.map(url => {
+      // Auto mode resolves each host separately. A bare IP has no admin
+      // subdomain even when the canonical hostname supports isolated replay.
+      const isolated = securityModeInput.value === 'auto' ? url.hostname.endsWith('.localhost') : usesSubdomains;
+      return isolated ? url.protocol + '//admin.' + url.host : url.origin;
+    });
+    updateUrlComparison(baseUrls, browserOrigins.find(url => url === window.location.origin) || adminOrigin);
 
     if (securityModeInput.value === 'auto') {
       effectiveMode.textContent = selectedLocalhost
@@ -361,6 +374,7 @@
 
     currentPreview = {
       parsed: parsed,
+      baseUrls: baseUrls,
       isLocalhost: isLocalhost,
       usesSubdomains: usesSubdomains,
       controlPlaneEnabled: controlPlaneEnabled,
@@ -371,6 +385,7 @@
       webHealthUrl: webOrigin + '/health/',
       snapshotHealthUrl: (usesSubdomains ? snapshotOrigin : webOrigin) + '/health/',
       originalHealthUrl: webOrigin + '/health/',
+      browserOrigins: browserOrigins,
       expectedBrowserOrigin: usesSubdomains ? adminOrigin : parsed.origin,
     };
     updateOptionGuidance();
@@ -516,7 +531,7 @@
       return;
     }
     var expectedAdminUrl = preview.expectedBrowserOrigin + '/admin/';
-    if (window.location.origin.toLowerCase() !== preview.expectedBrowserOrigin.toLowerCase()) {
+    if (!preview.browserOrigins.includes(window.location.origin)) {
       setInvalidSetup('This wizard is open at ' + window.location.origin + ', but these settings are available at ' + preview.expectedBrowserOrigin + '. Finish the selected DNS, ingress, and TLS setup, then visit ' + expectedAdminUrl + ' to continue.');
       return;
     }
@@ -612,7 +627,7 @@
       const key = input.dataset.configKey;
       if (!['BASE_URL', 'SERVER_SECURITY_MODE', 'PUBLIC_ADD_VIEW', 'PERMISSIONS'].includes(key) && initial === inputValue(input)) continue;
       body.append('settings_changed', key);
-      body.set(input.name, input === baseUrlInput ? currentPreview.parsed.origin : inputValue(input));
+      body.set(input.name, input === baseUrlInput ? currentPreview.baseUrls : inputValue(input));
     }
     reviewButton.disabled = true;
     validationStatus.className = 'is-saving';
