@@ -1736,7 +1736,8 @@ register_storage_worker()
 
 
 @pytest.mark.parametrize("engine", ["sqlite", "postgres"])
-def test_storage_progress_across_workers(request, tmp_path, engine):
+@pytest.mark.parametrize("resume", [False, True])
+def test_storage_progress_across_workers(request, tmp_path, engine, resume):
     # Block an actual remote comparison across a heartbeat. The web server
     # shares only the database. The first file must finish before the
     # worker can report it, and the bar must disappear on completion.
@@ -1747,7 +1748,7 @@ def test_storage_progress_across_workers(request, tmp_path, engine):
         + """
 import os
 from django.utils import timezone
-from archivebox.storage.workers import reconcile
+from archivebox.storage.workers import reconcile, scan_uploads
 from archivebox.storage.backends import archive_storage
 storage = archive_storage()
 crawl = Crawl.objects.create(urls="https://www.postgresql.org/docs/current/")
@@ -1763,11 +1764,16 @@ for index, url in enumerate((crawl.urls, "https://www.postgresql.org/about/")):
         remote.parent.mkdir(parents=True)
         os.mkfifo(remote)
         print("UPLOADING " + str(remote), flush=True)
+    # Two separately queued pages can outlive the process that discovered
+    # them. The replacement must see the full pending count before its
+    # first new scan, even if the second transfer stalls.
+    if RESUME:
+        list(scan_uploads([snapshot]))
 reconcile(storage, {})
 assert File.objects.filter(snapshot=snapshot, path__endswith="/title/title.txt").exists()
 """
     )
-    running = run_archivebox_cmd(["manage", "shell", "-c", page], cwd=data, env=env, wait=False)
+    running = run_archivebox_cmd(["manage", "shell", "-c", f"RESUME = {resume!r}\n" + page], cwd=data, env=env, wait=False)
     assert running.stdout is not None and running.stderr is not None
     remote = next((line.strip().split(" ", 1)[1] for line in running.stdout if line.startswith("UPLOADING ")), None)
     assert remote, running.stderr.read()

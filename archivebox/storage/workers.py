@@ -1424,7 +1424,7 @@ def scan_uploads(captures, *, previews=False):
         yield job, {row.pk for row in page if hasattr(row, "resume_from")}
 
 
-def queued_uploads(jobs, *, previews=False):
+def queued_uploads(jobs, *, previews=False, progress=None):
     from uuid import UUID
     from django.db.models.functions import Now
     from archivebox.core.models import Snapshot
@@ -1450,7 +1450,13 @@ def queued_uploads(jobs, *, previews=False):
     # Evaluate before enqueue so a new page cannot appear in both streams.
     # The worker pulls one page at a time, keeping the queue bounded even
     # when discovery is much faster than a multi-gigabyte transfer.
-    for job, interrupted in chain(((job, None) for job in list(pending[:50])), jobs):
+    resumed = list(pending[:50])
+    # After a restart, these jobs run before discovery yields its first
+    # page. Count their existing inputs once until the scanner supplies
+    # the full total. A resumed job inside a pass shares that pass's count.
+    if progress is not None and not progress["total"]:
+        progress["total"] = sum(item.startswith(f"{Snapshot._meta.label_lower}:") for job in resumed for item in job.cmd[1:])
+    for job, interrupted in chain(((job, None) for job in resumed), jobs):
         with storage_claim(job) as lost:
             if lost is None:
                 continue
@@ -1473,7 +1479,7 @@ def queued_uploads(jobs, *, previews=False):
                         job.stdout = ""
 
 
-def reconcile(storage, verified, *, since=None, retry=None, max_bytes=0, min_age=300, wait=None):
+def reconcile(storage, verified, *, since=None, retry=None, max_bytes=0, min_age=300, wait=None, progress=None):
     from archivebox.config.constants import CONSTANTS
     from archivebox.core.models import Snapshot
     from archivebox.crawls.models import Crawl
@@ -1492,7 +1498,7 @@ def reconcile(storage, verified, *, since=None, retry=None, max_bytes=0, min_age
         # page passed, even if their index timestamp precedes this scan.
         if wait is not None:
             retry.update((Snapshot, pk) for pk in wait(0))
-        return reconcile(storage, verified, since=since, retry=retry)
+        return reconcile(storage, verified, since=since, retry=retry, progress=progress)
 
     started = timezone.now()
     candidates = [] if max_bytes > 0 and since is None else None
@@ -1503,9 +1509,14 @@ def reconcile(storage, verified, *, since=None, retry=None, max_bytes=0, min_age
 
     # Finish each set of snapshot pages before discovering crawl directories.
     # A restart during crawl discovery must not postpone cache eviction.
-    counts = {"done": 0, "total": 0}
-    jobs = chain.from_iterable(scan_uploads(sealed_captures(since, retry, models=(model,), progress=counts)) for model in (Snapshot, Crawl))
-    for job, capture, resuming in queued_uploads(jobs):
+    # Servicing new seals during a long upload is still the same worker
+    # pass. Keep one counter, including while recovering an expired claim.
+    if progress is None:
+        progress = {"done": 0, "total": 0}
+    jobs = chain.from_iterable(
+        scan_uploads(sealed_captures(since, retry, models=(model,), progress=progress)) for model in (Snapshot, Crawl)
+    )
+    for job, capture, resuming in queued_uploads(jobs, progress=progress):
         # Each incremental pass drains an entire batch of newer seals. Don't
         # let that queue jump ahead of every interrupted upload after restart.
         # Imports and cache checks still yield, and previews run independently.
@@ -1528,10 +1539,12 @@ def reconcile(storage, verified, *, since=None, retry=None, max_bytes=0, min_age
                 candidates=candidates,
                 automatic=True,
                 retry_since=since if identity in retry else None,
-                progress=(job, counts),
+                progress=(job, progress),
             ):
-                if isinstance(capture, Snapshot):
-                    counts["done"] += 1
+                # Rechecking a recovered path during discovery must not
+                # count it a second time. Reuse the worker's own watermark.
+                if isinstance(capture, Snapshot) and key not in verified:
+                    progress["done"] += 1
                 verified[key] = before
             else:
                 verified.pop(key, None)
