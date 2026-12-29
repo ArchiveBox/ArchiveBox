@@ -1,0 +1,39 @@
+AGENTS.md
+  s_959e1ef5f51cc4::t_83688be76267fa 10,20,56,69,81-82,89-90,92-94,103
+  s_959e1ef5f51cc4::t_968483c97c998a 5-6
+skills/archivebox/SKILL.md
+  s_959e1ef5f51cc4::t_83688be76267fa 58-59,61-63,69,71,75-76
+  s_959e1ef5f51cc4::t_14dfe98320eabf 3,10-12,16,27,38-39,51,90
+archivebox/mcp/.claude-plugin/plugin.json
+  s_959e1ef5f51cc4::t_e6868065d055a9 3
+archivebox/mcp/manifest.json
+  s_959e1ef5f51cc4::t_477a41fb449382 5
+archivebox/mcp/plugin.json
+  s_959e1ef5f51cc4::t_aefe8e5bd213a8 4
+archivebox/mcp/server.py
+  s_959e1ef5f51cc4::t_1206c44c8b725c 33-38,244-252,284,519,625-639,736,746-748,753,756-764,774,789-795,815,878,884-892,948,956,966,1011-1013,1099-1103,1105-1108,1137-1142
+archivebox/mcp/servers.html
+  s_959e1ef5f51cc4::t_a2558385953927 57-69,95
+archivebox/mcp/setup.js
+  s_959e1ef5f51cc4::t_e5c12c6408daac 18,23
+archivebox/mcp/skills/archivebox-settings/SKILL.md
+  s_959e1ef5f51cc4::t_f7a079bd04013e 3,6
+archivebox/tests/test_cli_mcp.py
+  s_959e1ef5f51cc4::t_198308d0efd45c 78-82,460-476,728,748-749,753-777,800-804
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "6022cf2830733cce482f3297a866d13304eac8be",
+  "prompts": {},
+  "sessions": {
+    "s_959e1ef5f51cc4": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bdf9-10dd-75a2-b8e1-14608a9cfb11",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
