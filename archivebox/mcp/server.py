@@ -30,7 +30,12 @@ else:
 
 LEGACY_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26")
 SERVER_INFO = {"name": "archivebox-mcp", "title": "ArchiveBox", "version": VERSION}
-SERVERS_UI = {"uri": "ui://archivebox/servers.html", "name": "ArchiveBox servers", "mimeType": "text/html;profile=mcp-app"}
+SERVERS_UI = {
+    "uri": "ui://archivebox/servers.html",
+    "name": "ArchiveBox servers",
+    "mimeType": "text/html;profile=mcp-app",
+    "_meta": {"ui": {"csp": {"connectDomains": [], "resourceDomains": []}}},
+}
 PUBLIC_TOOLS = ("add", "search", "crawl", "snapshot", "archiveresult", "folder", "importer", "shell")
 ACTION_TOOLS = {"crawl", "snapshot", "archiveresult", "folder", "importer"}
 READ_ONLY_ACTIONS = {"help", "list", "search", "status", "version", "get", "catalog", "rules", "runs", "run"}
@@ -236,7 +241,15 @@ def click_group_to_mcp_tool(group_name: str, actions: list[MCPTool]) -> dict[str
             "additionalProperties": False,
         },
         "outputSchema": tool_output_schema(),
-        "annotations": {"title": f"ArchiveBox {group_name.title()}"},
+        # A client grants approval for the entire group, including any
+        # mutating actions. Advertise the strongest effect in the group.
+        "annotations": {
+            "title": f"ArchiveBox {group_name.title()}",
+            "readOnlyHint": all(name in READ_ONLY_ACTIONS for name in action_names),
+            "destructiveHint": any(name in DESTRUCTIVE_ACTIONS | {"update", "action", "move-snapshots"} for name in action_names),
+            "idempotentHint": False,
+            "openWorldHint": group_name in {"crawl", "snapshot", "archiveresult", "importer"},
+        },
     }
 
 
@@ -268,7 +281,7 @@ def shell_to_mcp_tool() -> dict[str, Any]:
             "readOnlyHint": False,
             "destructiveHint": True,
             "idempotentHint": False,
-            "openWorldHint": False,
+            "openWorldHint": True,
         },
     }
 
@@ -503,6 +516,7 @@ def desktop_tools(*, http=False) -> list[dict]:
             "inputSchema": {"type": "object", "properties": properties, "required": list(required), "additionalProperties": extra},
             "outputSchema": tool_output_schema(),
             "annotations": {
+                "title": "ArchiveBox " + name.replace("_", " ").title(),
                 "readOnlyHint": read_only,
                 "idempotentHint": read_only,
                 "destructiveHint": not read_only,
@@ -608,6 +622,21 @@ def validate_arguments(schema: dict, arguments: dict):
         or set(schema["required"]) - arguments.keys()
     ):
         raise ValueError("Check the tool arguments with help.")
+    # Click and Ninja validate the dynamic fields. Enforce the MCP-only
+    # selectors here, before Python can coerce booleans to integer limits.
+    for name, rule in schema["properties"].items():
+        if name not in arguments:
+            continue
+        value = arguments[name]
+        kind = rule.get("type")
+        if name == "server" and value is not None and not isinstance(value, str):
+            raise ValueError("Select a saved URL from servers.")
+        if kind == "integer" and (type(value) is not int or value < rule["minimum"]):
+            raise ValueError(f"{name} must be an integer of at least {rule['minimum']}.")
+        if kind == "string" and (not isinstance(value, str) or len(value) < rule.get("minLength", 0)):
+            raise ValueError(f"Check the text for {name}.")
+        if "enum" in rule and value not in rule["enum"]:
+            raise ValueError(f"Choose {name} from the options in help.")
 
 
 def api_help(command: str, spec: dict) -> tuple[str, list]:
@@ -704,7 +733,7 @@ class MCPServer:
             definitions.append(click_group_to_mcp_tool(group_name, actions))
         return desktop_tools() + definitions
 
-    def handle_initialize(self, params: dict) -> dict:
+    def instructions(self) -> str:
         instructions = DISCOVERY
         # Supply the saved addresses at startup without a tool approval. Group
         # aliases together and keep usernames, keys and setup links out of context.
@@ -714,12 +743,24 @@ class MCPServer:
                 instructions += "\nIf connections change, servers() lists current URLs."
         if not self.remote_only:
             instructions += " Local CLI tools operate on this collection only. Shell runs arbitrary Python."
+        return instructions
+
+    def handle_initialize(self, params: dict) -> dict:
         return {
             "protocolVersion": params["protocolVersion"] if params.get("protocolVersion") in LEGACY_VERSIONS else LEGACY_VERSIONS[0],
             "capabilities": {"tools": {}, "resources": {}},
             "serverInfo": SERVER_INFO,
-            "instructions": instructions,
+            "instructions": self.instructions(),
         }
+
+    def supports_ui(self, params: dict) -> bool:
+        # Modern capabilities apply to one request. Only clients that use
+        # initialize keep capabilities for the lifetime of the stdio process.
+        capabilities = params.get("_meta", {}).get(remote.CAPABILITIES)
+        if capabilities is None:
+            return self.ui
+        extensions = capabilities.get("extensions", {})
+        return not self.http and isinstance(extensions, dict) and "io.modelcontextprotocol/ui" in extensions
 
     def handle_tools_list(self, params: dict) -> dict:
         tools = self.get_public_tool_definitions()
@@ -730,7 +771,7 @@ class MCPServer:
                 tool["description"] += "\n" + server_urls(accounts)
         # Only MCP Apps clients need the controls behind the Servers view.
         # They take no credentials, shell commands or arbitrary URLs to open.
-        if self.ui:
+        if self.supports_ui(params):
             for name, description, properties in (
                 ("open_settings", "Open ArchiveBox settings on this computer.", {}),
                 ("server_status", "Check a saved ArchiveBox connection.", {"server": {"type": "string", "description": "Server URL"}}),
@@ -745,7 +786,13 @@ class MCPServer:
                             "required": list(properties),
                             "additionalProperties": False,
                         },
-                        "annotations": {"readOnlyHint": name == "server_status", "destructiveHint": False},
+                        "annotations": {
+                            "title": "Open ArchiveBox settings" if name == "open_settings" else "ArchiveBox server status",
+                            "readOnlyHint": name == "server_status",
+                            "idempotentHint": name == "server_status",
+                            "openWorldHint": name == "server_status",
+                            "destructiveHint": False,
+                        },
                         "_meta": {"ui": {"visibility": ["app"]}},
                     },
                 )
@@ -765,7 +812,7 @@ class MCPServer:
             parts.pop()
         if not parts:
             overview = [
-                self.handle_initialize({})["instructions"],
+                self.instructions(),
                 "Web: /public/ snapshots, /add/ capture, /admin/ collection, /admin/activity/ progress, /admin/agent/ assistant.",
                 "REST: /api/v1/docs and /api/v1/openapi.json. Use help for live routes.",
                 "MCP: " + ", ".join(tool["name"] for tool in self.get_public_tool_definitions()),
@@ -828,16 +875,21 @@ class MCPServer:
             inputs["required"].append("action")
         return formatter.getvalue(), [{"tool": parts[0], "inputSchema": inputs}]
 
-    def desktop_call(self, name: str, arguments: dict) -> dict:
+    def desktop_call(self, name: str, arguments: dict, *, ui: bool = False) -> dict:
         text = ""
         records = []
         if name == "help":
             text, records = self.help(**arguments)
         elif name == "servers":
-            url = setup_url()
-            records = [dict(account, setup_url=url) for account in connections()]
-            if not records:
-                text = f"Open ArchiveBox settings on this computer: {url}"
+            records = connections()
+            # The App opens settings locally on click. Avoid putting the
+            # short-lived management URL into model context when it has a UI.
+            if not ui:
+                url = setup_url()
+                if records:
+                    records = [dict(account, setup_url=url) for account in records]
+                else:
+                    text = f"Open ArchiveBox settings on this computer: {url}"
         else:
             server = arguments.pop("server", None)
             accounts = remote.servers()
@@ -893,7 +945,7 @@ class MCPServer:
         if not isinstance(arguments, dict):
             raise TypeError("Tool arguments must be an object")
         arguments = dict(arguments)
-        if self.ui and tool_name == "open_settings" and not arguments:
+        if self.supports_ui(params) and tool_name == "open_settings" and not arguments:
             import webbrowser
 
             # Chat hosts can block loopback navigation. Open a fresh link from
@@ -901,7 +953,7 @@ class MCPServer:
             if not webbrowser.open(setup_url()):
                 raise ValueError("Could not open ArchiveBox settings in the default browser.")
             return {"content": [{"type": "text", "text": "Opened ArchiveBox settings."}]}
-        if self.ui and tool_name == "server_status" and set(arguments) == {"server"}:
+        if self.supports_ui(params) and tool_name == "server_status" and set(arguments) == {"server"}:
             try:
                 status = check_server(arguments["server"])
             except (requests.RequestException, ValueError):
@@ -911,7 +963,7 @@ class MCPServer:
             if tool_name == definition["name"]:
                 validate_arguments(definition["inputSchema"], arguments)
                 try:
-                    return self.desktop_call(tool_name, arguments)
+                    return self.desktop_call(tool_name, arguments, ui=self.supports_ui(params))
                 except requests.RequestException as exc:
                     raise ValueError("Could not reach the selected ArchiveBox server.") from exc
         if self.remote_only or tool_name not in PUBLIC_TOOLS:
@@ -956,14 +1008,14 @@ class MCPServer:
             field = "uriTemplate" if templates else "uri"
             plural = "resourceTemplates" if templates else "resources"
             cursor = params.get("cursor")
+            keys = list(sources)
+            if "cursor" in params and (not isinstance(cursor, str) or cursor not in keys[1:]):
+                raise ValueError("Unknown collection cursor.")
             items = [] if templates or self.http or cursor else [SERVERS_UI]
             page: dict[str, Any] = {plural: items}
             if not sources:
                 return page
-            keys = list(sources)
             key = cursor or keys[0]
-            if key not in keys:
-                raise ValueError("Unknown collection cursor.")
             index = keys.index(key)
             if index + 1 < len(keys):
                 page["nextCursor"] = keys[index + 1]
@@ -1042,16 +1094,18 @@ class MCPServer:
                 raise ValueError("Include the MCP protocol version and client capabilities in _meta.")
             if not self.remote_only and method != "tools/call":
                 self.local_user()
-            if not self.http and (modern or method == "initialize"):
-                capabilities = meta.get(remote.CAPABILITIES, {}) if modern else params.get("capabilities", {})
-                self.ui = isinstance(capabilities, dict) and "io.modelcontextprotocol/ui" in (capabilities.get("extensions") or {})
             result: dict[str, Any]
             if method == "server/discover":
-                result = self.handle_initialize({})
-                result.pop("protocolVersion")
-                result.pop("serverInfo")
-                result["supportedVersions"] = [remote.PROTOCOL_VERSION]
+                result = {
+                    "supportedVersions": [remote.PROTOCOL_VERSION],
+                    "capabilities": {"tools": {}, "resources": {}},
+                    "instructions": self.instructions(),
+                }
             elif method == "initialize" and not modern:
+                capabilities = params.get("capabilities", {})
+                if not isinstance(capabilities, dict):
+                    raise ValueError("Invalid client capabilities.")
+                self.ui = self.supports_ui({"_meta": {remote.CAPABILITIES: capabilities}})
                 result = self.handle_initialize(params)
             elif method == "ping" and not modern:
                 result = {}
@@ -1080,6 +1134,12 @@ class MCPServer:
                 "id": request_id,
                 "error": {"code": -32602, "message": str(err)},
             }
+        except requests.RequestException:
+            return {
+                "jsonrpc": "2.0",
+                "id": request_id,
+                "error": {"code": -32603, "message": "Could not reach the selected ArchiveBox server."},
+            }
         except (click.ClickException, click.UsageError, OSError, RuntimeError) as err:
             return {
                 "jsonrpc": "2.0",
@@ -1087,7 +1147,6 @@ class MCPServer:
                 "error": {
                     "code": -32603,
                     "message": str(err),
-                    "data": traceback.format_exc(),
                 },
             }
 

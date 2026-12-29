@@ -2,10 +2,12 @@
 
 ArchiveBox is the full self-hosted web archiving app. Keep this repo on the `dev` branch.
 
+See the [ArchiveBox skill](https://github.com/ArchiveBox/ArchiveBox/blob/dev/skills/archivebox/SKILL.md), [MCP setup and tools](https://github.com/ArchiveBox/ArchiveBox/blob/dev/archivebox/mcp/README.md#usage) and [ArchiveBox Agent](https://archivebox.io/agent/#tools). For standalone captures, see the [abx-dl skill](https://github.com/ArchiveBox/abx-dl/blob/main/skills/abx-dl/SKILL.md).
+
 ## Shared Standards
 
 - Use the single canonical checkout. Never create extra worktrees or duplicate clones. Before editing, read this guide and any local workspace guide, check the branch and inspect local changes.
-- Read `README.md` for setup instructions, CLI commands, Docker configuration, API documentation, and release instructions.
+- Read `README.md` for setup instructions, CLI commands, Docker configuration and API documentation.
 - Use `uv` and `uv run` for Python commands. Do not use system `python`, direct `.venv/bin/python`, or `pip` commands.
 - **Never invent new terminology, names or high-level labels.** Reuse or extend existing schemas and follow the repo’s naming and implementation patterns. Use existing helper APIs, fixtures, scripts and CLI commands.
 - Keep edits focused and minimal. Do not add wrappers, shims, aliases, layers of naming drift, or extra abstraction layers unless absolutely required.
@@ -15,7 +17,7 @@ ArchiveBox is the full self-hosted web archiving app. Keep this repo on the `dev
 - Start behavior fixes with a failing test when a test is requested or practical. Do not weaken tests or assertions, skip tests, xfail tests, or accept flaky behavior.
 - For tests and verification, use real CLI commands, REST/API calls, browser UI flows, hooks, installs, subprocesses, data directories, DB rows, files, and existing fixtures. Use existing ArchiveBox CLI, API, UI and runner paths for setup and side effects. Never bypass user-facing flows. Never use mocks, monkeypatches, fakes or simulations, including for handlers, binaries, hooks or buses.
 - Assert the actual exit codes, returned values, DB state, filesystem contents, field values, rendered output, and side effects.
-- Verify the full workflow through the same UI or CLI a user would use, with live sites and real data. Never use placeholders such as example.com, invented people or contrived examples. Never piece together a substitute from separate commands, browser sessions, hooks or saved outputs. Diagnose failures and rerun the workflow. Report blocked workflows as unverified.
+- Verify the full workflow through the same UI or CLI a user would use, with live sites and real data. Never use placeholder URLs, invented people or contrived examples. Never piece together a substitute from separate commands, browser sessions, hooks or saved outputs. Diagnose failures and rerun the workflow. Report blocked workflows as unverified.
 - **Run all snapshot plugins for every archiving demo, capture verification and plugin change.** Archive multiple randomly chosen live URLs from Hacker News, even for changes to one plugin or none. Wait for completion, inspect saved outputs, report failures and skips, and use that run for all results, screenshots and demos. Opening a persona alone skips crawl setup.
 - **Screenshots are mandatory for every change without exception**, including backend, CLI, tests, configuration, documentation and rules. Before pushing any batch, opening a PR or reporting completion, show the user inspected screenshots of the change working. If taking a screenshot fails, troubleshoot and retry until you get it. Switch tools if needed. Never substitute other evidence.
 - **Capture the running app, browser, device or terminal directly.** Show the actual UI for UI changes. Never fabricate or reconstruct screenshots, even from real output. No `termshot`, generated images, mockups, composites or scripts that recreate a display.
@@ -51,7 +53,7 @@ Run collection commands from inside an initialized data directory:
 ```bash
 cd data
 uv run --project .. archivebox status
-uv run --project .. archivebox add --plugins=parse_txt_urls 'https://example.com/'
+uv run --project .. archivebox add --help
 uv run --project .. archivebox run
 ```
 
@@ -64,7 +66,7 @@ uv tool install --python 3.13 --prerelease explicit --upgrade 'git+https://githu
 mkdir -p ~/archivebox/data
 cd ~/archivebox/data
 archivebox init --install
-archivebox add --plugins=parse_txt_urls 'https://example.com/'
+archivebox add --help
 ```
 
 Alternative install methods:
@@ -76,17 +78,20 @@ Alternative install methods:
 
 ## Basic Usage
 
+Choose two current links at random from [Hacker News](https://news.ycombinator.com/) for each run. Replace both URLs below. Run the deletion command only for a capture you intend to delete.
+
 ```bash
 cd ~/archivebox/data
 archivebox version
 archivebox help
 archivebox status
 archivebox install
-archivebox add --plugins=parse_txt_urls 'https://example.com/docs-basic-usage'
+url='https://hforsten.com/simulating-audio-effects-with-spice.html'
+archivebox add "$url" 'https://alexandershov.github.io/playing-chess-with-astra-and-fable/'
 archivebox list --json --with-headers
-archivebox search 'example'
-archivebox update --filter-type=domain example.com
-archivebox remove --yes --delete --filter-type=exact 'https://example.com/docs-basic-usage'
+archivebox search "$url"
+archivebox update --filter-type=exact "$url"
+archivebox remove --yes --delete --filter-type=exact "$url"
 archivebox run
 ```
 
@@ -95,4 +100,4 @@ archivebox run
 Run the test suite with `uv run pytest archivebox/tests -x` and repository checks
 with `uv run prek run --all-files`. For focused work, select the relevant tests.
 
-Releases are published only by `.github/workflows/release.yml` after complete CI succeeds for the exact commit. Pushes to `main` prepare stable patch releases automatically; `dev` prepares release candidates. Version selection and dependency repinning are owned by CI and the monorepo coordinator. Local development and deployment commands must not publish packages, images, tags, or GitHub releases.
+`.github/workflows/prepare-release.yml` prepares stable patches on `main` only for package or image changes. On `dev` it prepares release candidates unless synchronizing with the stable release. `.github/workflows/release.yml` publishes after complete CI passes for the exact commit. Version selection and dependency repinning are owned by CI and the monorepo coordinator. Local development and deployment commands must not publish packages, images, tags, or GitHub releases.

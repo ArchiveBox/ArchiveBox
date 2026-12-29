@@ -1,6 +1,6 @@
 ---
 name: archivebox-settings
-description: Open ArchiveBox settings to add or edit servers, sign in, or check connection status and latency.
+description: Manages ArchiveBox connections when someone wants to add or edit servers, sign in, or check status and latency.
 ---
 
-Open the local settings link from ArchiveBox `servers()` in the in-app browser. Use a clickable link if the browser is unavailable. Keep credentials in the settings page.
+Show `servers()`. Use **Open ArchiveBox settings** or **Add server** to manage connections. If the result supplies a local link, open it in the in-app browser or share it with the user. Keep credentials in settings.

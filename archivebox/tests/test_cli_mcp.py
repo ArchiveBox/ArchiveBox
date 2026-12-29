@@ -75,6 +75,11 @@ def test_mcp_exposes_local_and_remote_tools():
         "shell",
     }
     assert len(tools) == 15
+    assert all(tool["annotations"]["title"] for tool in tools)
+    for tool in ("crawl", "folder", "snapshot", "importer", "archiveresult", "shell"):
+        assert tools_by_name[tool]["annotations"]["destructiveHint"]
+        assert not tools_by_name[tool]["annotations"]["readOnlyHint"]
+    assert tools_by_name["shell"]["annotations"]["openWorldHint"]
     assert all("outputSchema" in tool for tool in tools)
 
     for tool in ("help", "list", "servers", "config_search"):
@@ -452,6 +457,23 @@ def test_mcp_remote_servers(tmp_path, free_tcp_port_factory):
             assert check.json()["url"] in addresses
             assert token not in json.dumps(mcp.handle_tools_call({"name": "servers"}))
 
+        # Desktop controls depend on this request's capabilities. The model
+        # never needs a management URL when the host can open settings itself.
+        def call(method, capabilities, **params):
+            meta = {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": capabilities}
+            reply = mcp.handle_request({"jsonrpc": "2.0", "id": 1, "method": method, "params": {"_meta": meta, **params}})
+            assert reply and "result" in reply
+            return reply["result"]
+
+        ui = {"extensions": {"io.modelcontextprotocol/ui": {"mimeTypes": ["text/html;profile=mcp-app"]}}}
+        controls = {t["name"] for t in call("tools/list", ui)["tools"] if t.get("_meta", {}).get("ui", {}).get("visibility") == ["app"]}
+        assert controls == {"open_settings", "server_status"}
+        listing_ui = call("tools/call", ui, name="servers")
+        assert "setup_url" not in json.dumps(listing_ui) and not listing_ui["structuredContent"]["stdout"]
+        assert not controls.intersection(t["name"] for t in call("tools/list", {})["tools"])
+        assert not controls.intersection(t["name"] for t in mcp.handle_tools_list({})["tools"])
+        assert "http://127.0.0.1:" in json.dumps(call("tools/call", {}, name="servers"))
+
         urls = [forms[name]["addresses"][0] for name in names]
         alternate = forms["Reading"]["addresses"][1]
         accounts = requests.get(setup + "servers", timeout=5).json()
@@ -703,6 +725,7 @@ def test_mcp_admin_session_requires_csrf(api_admin_user):
     from django.conf import settings
     from django.test import Client
 
+    from archivebox.api.models import APIToken
     from archivebox.tests.conftest import ADMIN_TEST_HOST
 
     client = Client(enforce_csrf_checks=True)
@@ -722,9 +745,36 @@ def test_mcp_admin_session_requires_csrf(api_admin_user):
     assert call({}).status_code == 403
     csrf = {"X-CSRFToken": client.cookies[settings.CSRF_COOKIE_NAME].value}
     assert call(csrf | {"Authorization": "Bearer invalid"}).status_code == 401
+    keys = APIToken.objects.filter(created_by=api_admin_user)
+    assert not keys.exists()
     response = call(csrf)
     assert response.status_code == 200
     assert response.json()["result"]["structuredContent"]["success"]
+    key = keys.get()
+    assert key.is_valid() and not key.restricted
+    again = call(csrf)
+    assert again.status_code == 200 and keys.get().pk == key.pk
+    assert key.token not in response.content.decode() and key.token not in again.content.decode()
+
+
+def test_mcp_owner_resources_reuse_persistent_api_key(initialized_archive):
+    from archivebox.api.models import APIToken
+
+    os.chdir(initialized_archive)
+    server = MCPServer()
+    keys = APIToken.objects.filter(created_by=server.local_user())
+    assert not keys.exists()
+    key_ids = set()
+    for path in ("core/snapshots", "core/folders"):
+        uri = "archivebox://collection/api/v1/" + path
+        result = server.resources("resources/read", {"uri": uri})
+        data = json.loads(result["contents"][0]["text"])
+        assert (data["items"] if path == "core/snapshots" else data) == []
+        key = keys.get()
+        assert key.is_valid() and not key.restricted
+        assert key.token not in result["contents"][0]["text"]
+        key_ids.add(key.pk)
+    assert len(key_ids) == 1
 
 
 def test_mcp_discovery_and_resources(client, api_token, api_admin_user):
@@ -747,6 +797,11 @@ def test_mcp_discovery_and_resources(client, api_token, api_admin_user):
     assert discovery["_meta"]["io.modelcontextprotocol/serverInfo"]["name"] == "archivebox-mcp"
     assert discovery["cacheScope"] == "private" and discovery["ttlMs"] == 0
     assert call("ping").status_code == 404
+    for cursor in ("", False, 0, "collection"):
+        assert call("resources/list", cursor=cursor).json()["error"]["code"] == -32602
+    for arguments in ({"path": "/api/v1/core/snapshots", "limit": True}, {"search": 0}, {"persona": ""}):
+        name = "list" if "path" in arguments else "config_search"
+        assert call("tools/call", name=name, arguments=arguments).json()["error"]["code"] == -32602
     assert call("tools/list", headers={"HTTP_MCP_METHOD": "tools/call"}).json()["error"]["code"] == -32020
     assert call("resources/list", _meta={}).status_code == 400
     unknown = "2099-12-31"

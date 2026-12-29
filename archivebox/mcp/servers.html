@@ -54,7 +54,19 @@ addEventListener('focus', check)
 addEventListener('message', event => {
     if (event.source !== parent || event.data?.jsonrpc !== '2.0') return
     const {id, result, method, params} = event.data
-    if (id === 1 && result) send({method: 'ui/notifications/initialized'})
+    if (id === 1 && result) {
+        send({method: 'ui/notifications/initialized'})
+        // Server rows arrive after initialization. Report the content height
+        // so the host can show all addresses without a nested scrollbar.
+        new ResizeObserver(() => send({
+            method: 'ui/notifications/size-changed', params: {height: document.body.offsetHeight}
+        })).observe(document.body)
+    }
+    if (method === 'ui/resource-teardown') {
+        pending.clear()
+        send({id, result: {}})
+        return
+    }
     if (pending.has(id)) {
         pending.get(id)(result)
         pending.delete(id)
@@ -80,7 +92,7 @@ addEventListener('message', event => {
     check()
 })
 send({id, method: 'ui/initialize', params: {
-    protocolVersion: '2026-01-26', appInfo: {name: 'ArchiveBox', version: '1.4.0'}, appCapabilities: {}
+    protocolVersion: '2026-01-26', appInfo: {name: 'ArchiveBox', version: '1.4.1'}, appCapabilities: {}
 }})
 </script>
 </html>

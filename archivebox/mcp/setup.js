@@ -15,12 +15,12 @@ async function refresh(payload) {
     // Reuse untouched forms so saving a key never clears another server's pending edits.
     const list = el('list')
     const rows = new Map(Array.from(list.children, row => [row.dataset.url, row]))
-    for (const account of data) {
+    for (const [index, account] of data.entries()) {
         const row = rows.get(account.url)
         if (!row || account.url === payload?.edit || row.dataset.account !== JSON.stringify(account)) {
             const form = serverForm(account)
             if (row) row.replaceWith(form)
-            else list.append(form)
+            else list.insertBefore(form, list.children[index] || null)
         }
         rows.delete(account.url)
     }
