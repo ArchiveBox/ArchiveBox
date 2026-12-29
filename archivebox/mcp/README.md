@@ -1,7 +1,6 @@
 # ArchiveBox MCP Server
 
 Search saved pages, start crawls and manage ArchiveBox collections in ChatGPT or Claude.
-Ask “Help me set up a new ArchiveBox server” or “Which original PDFs would I lose if I retired my local server?”
 
 ## Overview
 
@@ -42,7 +41,7 @@ npx @anthropic-ai/mcpb pack archivebox/mcp ArchiveBox.mcpb
 
 **Claude Code** — Run `claude plugin marketplace add ./archivebox/mcp` then `claude plugin install archivebox@archivebox`.
 
-**Connect a server** — Ask “Open ArchiveBox settings” in either app. Scan a server QR code or enter its base URLs.
+**Connect a server** — In ArchiveBox settings, scan a server QR code or enter its base URLs.
 Group the LAN, [Tailscale](https://archivebox.io/guide/tailscale/) and public addresses
 of one collection together. Add other collections separately. Sign in through the
 server’s admin page with an active staff superuser account. ArchiveBox creates a
@@ -58,13 +57,7 @@ The first server in **Servers** is the default. Pass any saved address as `serve
 to target another collection for one call. For a comparison, issue one call per
 collection. The client can run independent calls in parallel. No server switch is needed.
 
-<img width="100%" alt="Asked what would be lost by retiring localhost:18941, Claude Desktop compares eight pages with web.archivebox.io and finds a PDF and page images saved only locally." src="https://github.com/user-attachments/assets/0094b9b8-da5d-476e-9cd8-79e7f7239b2a">
-
-For the National Security Archive’s [Amtrunk briefing](https://nsarchive.gwu.edu/briefing-book/cuba/2026-11-17/cias-covert-playbook-cuba-amtrunk-precedent), try these requests in order.
-
-- “Archive the briefing and follow Documents 1 and 2 to their original PDF scans. Skip unrelated links. Tag the crawl `amtrunk`.”
-- “Create a [Rules Engine](https://github.com/ArchiveBox/ArchiveBox/wiki/Rules-Engine) rule that tags those two scans `primary-source` when capture completes. Preview the matches before applying it.”
-- “Build a custom importer for the briefing. Keep each scan’s document number, title and catalog link. Compare the Dry Run with the saved PDFs and flag missing scans.”
+<img width="100%" alt="Claude Desktop compares eight pages across two ArchiveBox servers and identifies a PDF and page images saved only locally." src="https://github.com/user-attachments/assets/0094b9b8-da5d-476e-9cd8-79e7f7239b2a">
 
 **Direct HTTP.** Send each JSON-RPC request to `POST /api/v1/mcp` using
 `Authorization: Bearer` with the server’s key. Every request requires an active
