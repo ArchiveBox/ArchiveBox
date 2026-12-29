@@ -81,6 +81,10 @@ a:hover { text-decoration:underline }
 .get { display:flex;align-items:center;justify-content:center;gap:6px;width:auto;font-size:14px;font-weight:600;padding:10px 13px;background:var(--tint);border:0;border-radius:10px }
 .editor .row { margin-top:14px }
 .editor button[type=submit] { margin:0 }
+#local .row { padding:0; justify-content:flex-end; flex-wrap:wrap }
+#local button { margin:0 }
+#local output { margin-right:auto }
+#local textarea { min-height:0; resize:none; field-sizing:content; overflow-wrap:anywhere }
 .editor .remove { margin-right:auto;border:0;padding-left:0 }
 .server .error { display:block;color:#b33131;margin-top:10px;overflow-wrap:anywhere }
 .server .error:empty { display:none }
@@ -89,6 +93,7 @@ a:hover { text-decoration:underline }
 .server[aria-busy=true] :is(button,.get) { pointer-events:none;opacity:.6 }
 @media(max-width:730px) { main { display:block } body { max-width:570px } aside { padding:10px 6px } }
 @media(max-width:420px) {
+    #local output { width:100% }
     body { padding:18px 12px } .server { padding:15px } .key { gap:7px } .get { padding:9px }
     textarea::placeholder { font-size:14px } .editor .row { flex-wrap:wrap }
 }
@@ -149,6 +154,18 @@ https://web.archivebox.io" required spellcheck="false"></textarea></label>
 <label>API key <a id="getkey" target="_blank" rel="noreferrer">Get key ↗</a><input name="token" type="password" autocomplete="off" spellcheck="false"></label>
 <button type="submit" id="save">Save server</button>
 </details>
+</div>
+</form>
+</section>
+<section id="local" hidden>
+<h2>Local data directory</h2>
+<p class="hint">Choose an existing ArchiveBox collection for local CLI and Python shell access.</p>
+<form id="directory">
+<label>Collection path<textarea rows="1" name="data_dir" autocomplete="off" spellcheck="false" required></textarea></label>
+<div class="row">
+<output role="status"></output>
+<button type="button" class="remove" hidden>Disconnect</button>
+<button type="submit">Save</button>
 </div>
 </form>
 </section>

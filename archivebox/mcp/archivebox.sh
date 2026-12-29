@@ -6,23 +6,31 @@ umask 077
 # marketplace cache so updates and concurrent clients can share it.
 root=$(cd "$(dirname "$0")" && pwd)
 config="$HOME/.config/archivebox/mcp"
-data_dir=${ARCHIVEBOX_DATA_DIR:-"$config/data"}
 mkdir -p "$config"
 cd "$config"
 unset ARCHIVEBOX_API_KEY
-if [ -n "$data_dir" ] && { [ -n "${ARCHIVEBOX_DATA_DIR:-}" ] || [ -L "$data_dir" ] || [ -e "$data_dir" ]; }; then
+# Claude Desktop supplies its own directory picker. An empty selection there
+# must not grant shell access to a collection chosen in another app.
+data_dir=${ARCHIVEBOX_DATA_DIR:-}
+if [ -z "${ARCHIVEBOX_DATA_DIR+x}" ]; then
+    export ARCHIVEBOX_DATA_DIR_FILE="$config/data_dir"
+    if [ -f "$ARCHIVEBOX_DATA_DIR_FILE" ]; then
+        data_dir=$(cat "$ARCHIVEBOX_DATA_DIR_FILE")
+    fi
+fi
+if [ -n "$data_dir" ]; then
     case "$data_dir" in
         /*) ;;
         *) echo "Set ARCHIVEBOX_DATA_DIR to an absolute path." >&2; exit 1 ;;
     esac
     if [ ! -d "$data_dir/archive" ] || { [ ! -f "$data_dir/ArchiveBox.conf" ] && [ ! -f "$data_dir/index.sqlite3" ]; }; then
+        # Keep settings reachable if the user moved or unmounted the collection.
         echo "Select an initialized ArchiveBox collection: $data_dir" >&2
-        exit 1
+        data_dir=
+    else
+        cd "$data_dir"
+        if [ -n "${ARCHIVEBOX_BINARY:-}" ]; then exec "$ARCHIVEBOX_BINARY" mcp --local; fi
     fi
-    cd "$data_dir"
-    if [ -n "${ARCHIVEBOX_BINARY:-}" ]; then exec "$ARCHIVEBOX_BINARY" mcp --local; fi
-else
-    data_dir=
 fi
 
 version=0.14.0

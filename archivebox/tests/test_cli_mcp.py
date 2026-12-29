@@ -244,6 +244,52 @@ def test_mcp_plugin_bootstraps_without_archivebox(tmp_path):
     assert "http://127.0.0.1:" in setup["result"]["structuredContent"]["stdout"]
 
 
+def test_mcp_plugin_uses_only_the_directory_chosen_in_settings(tmp_path):
+    import requests
+
+    home = tmp_path / "home"
+    config = home / ".config/archivebox/mcp"
+    config.mkdir(parents=True)
+    collection = tmp_path / "Local collection"
+    collection.mkdir()
+    run_archivebox_cmd(["init", "--quick"], cwd=collection, check=True)
+    # A link left by an earlier install must not grant local shell access.
+    (config / "data").symlink_to(collection, target_is_directory=True)
+    env = {**os.environ, "HOME": str(home), "ARCHIVEBOX_BINARY": "archivebox"}
+    env.pop("ARCHIVEBOX_DATA_DIR", None)
+    launcher = Path(__file__).resolve().parents[1] / "mcp/archivebox.sh"
+    inventory = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}) + "\n"
+    settings = json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "servers"}}) + "\n"
+    # Claude's empty native picker must override a path saved by another app.
+    for selected in ("", None, str(collection)):
+        with subprocess.Popen(
+            ["/bin/sh", str(launcher)],
+            cwd=home,
+            env=env if selected is not None else {**env, "ARCHIVEBOX_DATA_DIR": ""},
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+        ) as proc:
+            assert proc.stdin and proc.stdout
+            proc.stdin.write(inventory + settings)
+            proc.stdin.flush()
+            names = {tool["name"] for tool in json.loads(proc.stdout.readline())["result"]["tools"]}
+            assert ("shell" in names) == bool(selected)
+            url = json.loads(proc.stdout.readline())["result"]["structuredContent"]["stdout"].split()[-1]
+            headers = {"Origin": url.rsplit("/", 2)[0]}
+            assert requests.get(url + "data_dir", timeout=5).json() == selected
+            if selected is None:
+                continue
+            assert requests.post(url + "servers", json={"data_dir": str(home)}, headers=headers, timeout=5).status_code == 400
+            choice = "" if selected else str(collection)
+            response = requests.post(url + "servers", json={"data_dir": choice}, headers=headers, timeout=5)
+            assert response.ok and response.json() == choice
+            assert requests.get(url + "data_dir", timeout=5).json() == choice
+        assert proc.returncode == 0
+    assert not (config / "data_dir").exists()
+    assert (collection / "index.sqlite3").exists()
+
+
 @pytest.mark.parametrize("client", ["chatgpt", "claude", "desktop"])
 def test_mcp_plugin_uses_selected_collection(client, initialized_archive):
     """Launch the installed command from outside the collection, as desktop clients do."""

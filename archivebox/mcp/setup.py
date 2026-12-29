@@ -47,6 +47,10 @@ def check_server(server: str) -> dict:
 def setup_url() -> str:
     """Bind a fresh loopback origin so no public route or server login is needed to configure a client."""
     prefix = f"/{secrets.token_urlsafe(32)}/"
+    # Only the launcher can opt into this setting. The CLI uses its working
+    # directory and Claude Desktop uses its native picker.
+    setting = os.environ.get("ARCHIVEBOX_DATA_DIR_FILE")
+    data_dir_file = Path(setting) if setting else None
     assets = {
         "": ("text/html", "setup.html"),
         "setup.js": ("text/javascript", "setup.js"),
@@ -79,6 +83,10 @@ def setup_url() -> str:
             resource = self.path.removeprefix(prefix)
             if resource == "servers":
                 return self.send_data(json.dumps(connections()).encode())
+            if resource == "data_dir":
+                if not data_dir_file:
+                    return self.send_data(b"null")
+                return self.send_data(json.dumps(data_dir_file.read_text() if data_dir_file.exists() else "").encode())
             if resource not in assets:
                 return self.send_error(404)
             kind, file = assets[resource]
@@ -93,6 +101,23 @@ def setup_url() -> str:
                 if not 0 < size <= 16384 or self.headers.get_content_type() != "application/json":
                     return self.send_error(400)
                 form = json.loads(self.rfile.read(size))
+                if "data_dir" in form and data_dir_file:
+                    value = form["data_dir"]
+                    if not isinstance(value, str) or "\n" in value or "\r" in value:
+                        raise ValueError("Enter one collection path.")
+                    if value == "":
+                        data_dir_file.unlink(missing_ok=True)
+                    else:
+                        directory = Path(value).expanduser() if value.startswith("~/") else Path(value)
+                        if (
+                            not directory.is_absolute()
+                            or not (directory / "archive").is_dir()
+                            or not any((directory / name).is_file() for name in ("ArchiveBox.conf", "index.sqlite3"))
+                        ):
+                            raise ValueError("Enter the full path to an initialized ArchiveBox collection.")
+                        value = str(directory)
+                        data_dir_file.write_text(value)
+                    return self.send_data(json.dumps(value).encode())
                 if "check" in form:
                     return self.send_data(json.dumps(check_server(form["check"])).encode())
                 if "discover" in form:

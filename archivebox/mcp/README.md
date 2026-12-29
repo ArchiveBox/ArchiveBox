@@ -117,9 +117,9 @@ a valid one. The plugins save it in `~/.config/archivebox/mcp/servers/` with
 access restricted to your user account. Removing a server deletes the local file.
 To revoke the key for all apps using it, delete it in `/admin/api/apitoken/`.
 
-The plugins download a private Python runtime on first use. Only a local
-data directory requires the full ArchiveBox CLI. To use one outside Claude
-Desktop, link it to `~/.config/archivebox/mcp/data` and restart the plugin.
+For local CLI and Python shell access, enter the full path to your existing
+collection under **Local data directory** in ArchiveBox settings and restart
+the plugin. Claude Desktop uses its own directory picker.
 
 ### MCP Specification
 

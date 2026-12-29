@@ -10,7 +10,7 @@ async function refresh(payload) {
     }).catch(() => { throw new Error('Reopen server settings from your ArchiveBox chat.') })
     const data = await response.json()
     if (!response.ok) throw new Error(data.error)
-    if (payload?.discover || payload?.check) return data
+    if (payload?.discover || payload?.check || payload?.data_dir !== undefined) return data
     el('saved').hidden = !data.length
     // Reuse untouched forms so saving a key never clears another server's pending edits.
     const list = el('list')
@@ -112,6 +112,31 @@ function checkServers() {
 }
 window.addEventListener('focus', checkServers)
 refresh().catch(error => message(error.message))
+
+const directory = el('directory')
+const path = directory.elements.data_dir
+const disconnect = directory.querySelector('.remove')
+const statusText = directory.querySelector('output')
+function showDirectory(value) {
+    if (value === null) return
+    el('local').hidden = false
+    path.value = value
+    disconnect.hidden = !value
+}
+fetch('data_dir').then(response => response.json()).then(showDirectory).catch(error => message(error.message))
+async function saveDirectory(value) {
+    try {
+        showDirectory(await refresh({data_dir: value}))
+        statusText.textContent = 'Restart the plugin to apply.'
+    } catch (error) {
+        statusText.textContent = error.message
+    }
+}
+directory.onsubmit = event => {
+    event.preventDefault()
+    saveDirectory(path.value)
+}
+disconnect.onclick = () => saveDirectory('')
 
 function start() {
     el('form').reset()

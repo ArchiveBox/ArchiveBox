@@ -428,7 +428,7 @@ Prepare the first-time wizard answers:
 - Access: local, LAN/Tailscale or public, BASE_URL, DNS, HTTPS and replay isolation.
 - Sign-in: administrators, local accounts, allauth or LDAP, password resets via SMTP.
 - Sharing: who can view or add pages, default visibility and whether to submit to archive.org.
-- Storage: data directory, capacity, persistence and backups. Preserve existing collections.
+- Storage: ask the user to choose the data directory. Check capacity, persistence and backups. Preserve existing collections.
 - Optional AI: Agent and model.
 - Persona: crawl settings, browser profile and which logins to use. Keep secrets out of chat.
 
@@ -735,6 +735,8 @@ class MCPServer:
 
     def instructions(self) -> str:
         instructions = DISCOVERY
+        if self.remote_only and not self.http:
+            instructions += " For local file access, ask the user to choose Local data directory in settings."
         # Supply the saved addresses at startup without a tool approval. Group
         # aliases together and keep usernames, keys and setup links out of context.
         if not self.http and (accounts := connections()):
