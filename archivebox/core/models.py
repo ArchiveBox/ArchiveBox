@@ -606,8 +606,19 @@ class Tag(ModelWithURLs):
         stored_name = cls.normalize_name(name)
         if not stored_name:
             raise ValueError("Tag name is required")
-        tag = cls.objects.filter(name__iexact=stored_name).first()
-        if tag:
+
+        def find() -> "Tag | None":
+            # Saving cuts a name to the column length, but SQLite collections
+            # may still hold longer names from earlier bulk imports.
+            max_length = cast(models.CharField, cls._meta.get_field("name")).max_length
+            for candidate in dict.fromkeys((stored_name, stored_name[:max_length])):
+                # Older imports may have saved several spellings: prefer the exact one.
+                matches = cls.objects.filter(name__iexact=candidate).order_by("pk")
+                if tag := min(matches, key=lambda tag: tag.name != candidate, default=None):
+                    return tag
+            return None
+
+        if tag := find():
             return tag, False
         try:
             # Preserve incoming spelling for Tag.save() so single-pass
@@ -617,7 +628,7 @@ class Tag(ModelWithURLs):
             with transaction.atomic() if transaction.get_connection().in_atomic_block else nullcontext():
                 return cls.objects.create(name=name, **(defaults or {})), True
         except IntegrityError:
-            tag = cls.objects.filter(name__iexact=stored_name).first()
+            tag = find()
             if tag is None:
                 raise
             return tag, False

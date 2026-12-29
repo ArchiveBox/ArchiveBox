@@ -33,7 +33,7 @@ from archivebox.base_models.models import (
 )
 from archivebox.workers.models import RETRY_AT_MAX, ModelWithQueue
 from archivebox.crawls.schedule_util import next_run_for_schedule, validate_schedule
-from archivebox.misc.util import equivalent_urls, htmldecode, iri_to_uri, parse_date, sanitize_html_text, validate_url
+from archivebox.misc.util import equivalent_urls, htmldecode, htmlencode, iri_to_uri, parse_date, sanitize_html_text, validate_url
 
 if TYPE_CHECKING:
     from django.db.models.fields.related_descriptors import RelatedManager
@@ -1600,10 +1600,10 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
         tag_names = {tag for tags in tag_names_by_url.values() for tag in tags}
         if tag_names:
             tags_by_name = {tag.name: tag for tag in Tag.objects.filter(name__in=tag_names)}
-            missing_tags = [Tag(name=name) for name in sorted(tag_names - tags_by_name.keys())]
-            if missing_tags:
-                Tag.objects.bulk_create(missing_tags, ignore_conflicts=True)
-                tags_by_name = {tag.name: tag for tag in Tag.objects.filter(name__in=tag_names)}
+            for name in sorted(tag_names - tags_by_name.keys()):
+                # parse_tag_names() already decoded these names. Escape them so the
+                # lookup does not strip literal text such as "a <b>" as markup.
+                tags_by_name[name] = Tag.get_or_create_by_name(htmlencode(name))[0]
             with track_membership([snapshot.pk for snapshot in created_snapshots if snapshot.url in tag_names_by_url]):
                 if snapshot_tag_rules("TAGGED", [tag.pk for tag in tags_by_name.values()]).exists():
                     for snapshot in created_snapshots:
