@@ -14,9 +14,7 @@ read them years after the originals disappear.
 
 ## Features
 
-Your agent can use the [ArchiveBox API](#available-tools) to manage your
-collection. When you upgrade ArchiveBox, your agent can discover new API
-calls without waiting for a plugin update.
+Your agent can use the [ArchiveBox tools](#available-tools) to manage your collection.
 
 For example, if you're writing a report, your agent can archive every page
 you cite and follow links to the original PDFs. If a site requires a login,
@@ -26,7 +24,6 @@ it can retry failed downloads with a browser profile signed in to that site.
 
 Run these commands with the Codex CLI from the root of an
 [ArchiveBox dev checkout](https://github.com/ArchiveBox/ArchiveBox/tree/dev).
-Keep the checkout for marketplace updates.
 
 ```sh
 codex plugin marketplace add ./archivebox/mcp
@@ -221,50 +218,6 @@ With a local data directory you can also use `add`, `search`, `crawl`, `snapshot
 `action` to move snapshots between folders, inspect folder rules, manage import
 sources or check their run history. Use `snapshot` with `action=list` to export
 a folder as a static ZIP or unified WACZ.
-
-### Architecture
-
-#### Dynamic Introspection
-
-The server validates JSON operations against its OpenAPI schema. New JSON routes
-are available through `api` and `help` without rebuilding either plugin. To expose
-a route as an MCP resource, add its list URL to `LIST_PATHS` or its URL template
-for individual records to `DETAIL_PATHS` in `server.py`. Authentication endpoints
-and binary downloads stay outside these tools.
-
-Inspect the local tool definitions in an initialized collection.
-
-```python
-from archivebox.mcp.server import MCPServer
-
-tools = MCPServer().get_public_tool_definitions()
-assert {tool["name"] for tool in tools}
-assert all("inputSchema" in tool for tool in tools)
-```
-
-#### Tool Execution
-
-HTTP operations use the registered Django Ninja views. Local commands use Click’s `CliRunner`. This check lists tools without executing them.
-
-```python
-from archivebox.mcp.server import MCPServer
-
-response = MCPServer(remote_only=True).handle_request(
-    {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {"_meta": {"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}},
-)
-assert response["id"] == 2
-assert response["result"]["tools"]
-assert all("name" in tool and "inputSchema" in tool for tool in response["result"]["tools"])
-```
-
-### Files
-
-- `server.py` - Discovery, tools, resources and local CLI execution
-- `views.py` - Authenticated Streamable HTTP endpoint
-- `remote.py` - Saved connections and HTTP requests
-- `archivebox.sh`, `setup.py` and `login.py` - Desktop launcher, settings and sign-in
-- `archivebox/cli/archivebox_mcp.py` - CLI entry point
-- `apps.py`, `__init__.py` - Django app boilerplate
 
 ## Sources
 
