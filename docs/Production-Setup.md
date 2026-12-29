@@ -300,13 +300,7 @@ when the owner's claim expires. Run `archivebox add` inside the server
 container to capture locally, or use `archivebox add --bg` to let any server
 claim the new crawl.
 
-To serve **only the web UI and REST API**, use `archivebox server --web-only`
-as shown in the commented example in [docker-compose.cluster.yml](https://github.com/ArchiveBox/docker-archivebox/blob/main/docker-compose.cluster.yml).
-Give the host its own `ARCHIVEBOX_MACHINE_ID` and `/data`. Connect it to the
-cluster’s writable PostgreSQL endpoint, shared storage and private Sonic endpoint.
-Run `docker compose up -d archivebox` and check `/ready/`. Other servers process
-queued jobs. For one HTTPS hostname, set `BASE_URL` to its URL and
-`SERVER_SECURITY_MODE=safe-onedomain-nojsreplay`.
+For a web UI and REST API only, use the [`--web-only` Compose example](https://github.com/ArchiveBox/docker-archivebox/blob/main/docker-compose.cluster.yml#L290).
 
 | Deployment | What to share |
 | --- | --- |
