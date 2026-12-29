@@ -1,0 +1,25 @@
+archivebox/mcp/.agents/plugins/marketplace.json
+  s_959e1ef5f51cc4::t_48d9022cf648dd 7
+archivebox/mcp/.claude-plugin/marketplace.json
+  s_959e1ef5f51cc4::t_c3516df2e5115e 8
+archivebox/mcp/README.md
+  s_959e1ef5f51cc4::t_4f863d0747fdc1 3-4,8-11,15-17,21-57,81,86,91,99-100,111-116,120-127,140-145,157,172-175,185-187
+archivebox/tests/test_cli_mcp.py
+  s_959e1ef5f51cc4::t_8848a3b7be020b 206-208,245,247,254
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "65dc94747d0ac4b0674241faa0037c0d9d3ea512",
+  "prompts": {},
+  "sessions": {
+    "s_959e1ef5f51cc4": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bdf9-10dd-75a2-b8e1-14608a9cfb11",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
