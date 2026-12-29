@@ -1,0 +1,16 @@
+archivebox/core/models.py
+  h_923c208e183a7b 4137,4139-4140,4142
+archivebox/core/templatetags/core_tags.py
+  h_923c208e183a7b 365,379-381
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "963c5186120d272c24a7b07ed9c7fc01125db170",
+  "prompts": {},
+  "humans": {
+    "h_923c208e183a7b": {
+      "author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
