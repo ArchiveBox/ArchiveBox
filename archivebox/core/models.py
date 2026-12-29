@@ -2271,7 +2271,11 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             if not self.bookmarked_at:
                 self.bookmarked_at = self.created_at or timezone.now()
             if not self.timestamp:
-                self.timestamp = str(self.bookmarked_at.timestamp())
+                # The timestamp must be unique, but bookmark exports often give
+                # several URLs the same bookmarked_at. Use the current time, as
+                # crawls and the API do, instead of searching for a free value
+                # next to a date that hundreds of bookmarks can share.
+                self.timestamp = str(timezone.now().timestamp())
 
             if self._state.adding or update_fields is None or "title" in update_fields:
                 self.title = self._normalize_title_candidate(self.title, snapshot_url=self.url or "") or None
