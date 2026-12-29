@@ -1,0 +1,51 @@
+archivebox/core/exports.py
+  s_295407bc7af648::t_b7a36b311b3083 259,276
+archivebox/core/templatetags/search_field.py
+  s_cad17d8a303d4d::t_ffde010e9c652b 46-52,54-55
+archivebox/search/fields.py
+  s_295407bc7af648::t_28f23a13f1a3b0 21,126
+archivebox/search/language.py
+  s_295407bc7af648::t_545f785f3399b4 703-705,707-711,851-856,863
+archivebox/search/query.py
+  s_295407bc7af648::t_0c95ae602bec2e 105,115,129,133-135,137-143,145-148
+archivebox/templates/admin/base.html
+  s_295407bc7af648::t_2a3850810d96f6 69-71,74-78,83
+archivebox/templates/admin/core/snapshot/view_select.html
+  s_295407bc7af648::t_605d3dfcec6bc3 4
+archivebox/templates/core/folder_sidebar.html
+  s_295407bc7af648::t_c841f7ee04d6ec 31
+archivebox/templates/search/field.html
+  s_295407bc7af648::t_9888534a6eea02 1,8-13
+archivebox/templates/static/search/field.css
+  s_295407bc7af648::t_48545366d6a5cf 28-36
+archivebox/tests/test_postgres_backend.py
+  s_295407bc7af648::t_d6e53da5e7d15e 595,638
+archivebox/tests/test_settings_stream.py
+  s_295407bc7af648::t_266ee7d87caceb 270
+archivebox/tests/test_ui_admin_snapshot.py
+  s_295407bc7af648::t_be28abe0eb6c85 1982-1984
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a084a3b518fe9e2fa8c8b1fa9267d6116fbdd7d2",
+  "prompts": {},
+  "sessions": {
+    "s_295407bc7af648": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c3e4-3cac-7133-815a-950c0aa0bd44",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    },
+    "s_cad17d8a303d4d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b8f0-2d54-7941-b96e-44ff959da85f",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
