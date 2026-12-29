@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 import gzip
 import json
+import shutil
 from pathlib import Path
 from urllib.parse import quote, urlsplit
 from zipfile import ZipFile
@@ -60,6 +61,31 @@ def fetch(client, url, method="get", **headers):
 
 def capture_url(snapshot):
     return build_snapshot_detail_url(snapshot.archive_path_from_db)
+
+
+@pytest.mark.django_db
+def test_public_thumbnail_card_requests_a_small_image_only_for_the_list(client, captures):
+    snapshot = captures[0]
+    path = snapshot.output_dir / "screenshot/screenshot.png"
+    path.parent.mkdir()
+    shutil.copyfile(Path(__file__).parents[2] / "publicsite/assets/social-card.png", path)
+    result = ArchiveResult.objects.create(
+        snapshot=snapshot,
+        plugin="screenshot",
+        status="succeeded",
+        output_str=path.name,
+        output_files={path.name: {"size": path.stat().st_size, "mimetype": "image/png"}},
+    )
+    card = build_snapshot_url(str(snapshot.id), f"_card/{result.pk}")
+    assert b"screenshot.png?thumbnail=1" in fetch(client, card + "?_abx_thumbnail=1").content
+    assert b"screenshot.png?thumbnail=1" not in fetch(client, card).content
+    url = build_snapshot_url(str(snapshot.id), "screenshot/screenshot.png")
+    small = fetch(client, url + "?thumbnail=1")
+    assert small.status_code == 200 and small["Content-Type"] == "image/jpeg"
+    assert len(small.content) < path.stat().st_size // 2
+    assert b"".join(fetch(client, url).streaming_content) == path.read_bytes()
+    partial = fetch(client, url + "?thumbnail=1", HTTP_RANGE="bytes=0-7")
+    assert partial.status_code == 206 and b"".join(partial.streaming_content) == path.read_bytes()[:8]
 
 
 @pytest.mark.django_db

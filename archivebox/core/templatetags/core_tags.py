@@ -359,6 +359,31 @@ def local_previewers():
     return {name: patterns for name, (provider, _, patterns) in get_previewers().items() if provider == "base"}
 
 
+def _restore_snapshot_metadata(values, name):
+    """Head and header fragments read the same saved metadata on web-only nodes."""
+    from django.conf import settings
+
+    if "archive_remote" not in settings.STORAGES or not settings.ARCHIVE_STORAGE_CACHE_MAX_BYTES:
+        return
+    from archivebox.storage.backends import valid_name
+    from archivebox.storage.replay import recorded_replay_files
+
+    # Limit cold reads to this plugin's primary output on the authorized
+    # detail page. Only restore files when the replay cache can reclaim them.
+    path = next((item["path"] for item in values["archiveresults"] if item["name"] == name), "")
+    info = values["output_files"].get(path, {})
+    limit = min(settings.ARCHIVE_STORAGE_CACHE_MAX_BYTES, 256 * 1024)
+    if info.get("plugin") != name or not valid_name(path) or not 0 < int(info.get("size") or 0) <= limit:
+        return
+    root = Path(values["output_dir"])
+    if not (root / path).exists() and (lookup := recorded_replay_files(root)):
+        try:
+            lookup([path], restore=True)
+        except OSError:
+            # Optional metadata can still be uploading.
+            pass
+
+
 @register.simple_tag(takes_context=True)
 def plugin_ui(context, plugin: str, slot: str | None = None):
     """Render a named plugin fragment, or discover all fragments for a UI slot."""
@@ -378,6 +403,8 @@ def plugin_ui(context, plugin: str, slot: str | None = None):
             module = plugin_module(name, "cards")
             prepare = getattr(module, "template_context", None)
             if prepare is not None:
+                if slot in {"snapshot_head", "snapshot_header"} and not values.get("STATIC_EXPORT"):
+                    _restore_snapshot_metadata(values, name)
                 values.update(prepare(slot, values) or {})
             fragments.append(_compiled_plugin_template(template.engines["django"], source).render(values))
         except Exception:
@@ -1247,6 +1274,11 @@ def snapshot_result_file_url(context, snapshot, result, path: str, preview: bool
             return _snapshot_url_for_context(context, snapshot, portable)
     if preview or file_preview:
         return snapshot_preview_url(context, snapshot, output_path, result)
+    request = context.get("request")
+    if request and request.GET.get("_abx_thumbnail") == "1" and not context.get("STATIC_EXPORT") and _is_image_preview_path(output_path):
+        # Keep the plugin's image selection and fallback order. Only list
+        # cards need a reduced representation of the saved file.
+        return _snapshot_url_for_context(context, snapshot, output_path + "?thumbnail=1")
     return _snapshot_url_for_context(context, snapshot, output_path)
 
 
@@ -1507,22 +1539,21 @@ def snapshot_preview_url(context, snapshot, path: str = "", result=None, name=No
         and not context.get("STATIC_EXPORT")
     ):
         view = next(iter(get_file_previewers(path)), "")
-        # In single-domain no-JS mode the file browser cannot open an
-        # article with scripts. Link directly to its sandboxed reader.
-        if view != "article" or not (config and config.SHOULD_NEUTER_RISKY_REPLAY):
-            url = build_snapshot_files_url(
-                str(snapshot_id),
-                folder,
-                request=context.get("request"),
-                config=config,
-                browse_mode="preview",
-                browse_focus=filename,
-                previewer=view,
-                # Match the file browser's initial selection so opening a card
-                # preserves the plugin anchor in the snapshot URL.
-                card=folder if not view and has_file_card(folder, filename) else "",
-            )
-            return _version_card_url(context, result or snapshot, url)
+        # The installed file browser can host the reader on either origin.
+        # Its nested saved document keeps the replay sandbox in both modes.
+        url = build_snapshot_files_url(
+            str(snapshot_id),
+            folder,
+            request=context.get("request"),
+            config=config,
+            browse_mode="preview",
+            browse_focus=filename,
+            previewer=view,
+            # Match the file browser's initial selection so opening a card
+            # preserves the plugin anchor in the snapshot URL.
+            card=folder if not view and has_file_card(folder, filename) else "",
+        )
+        return _version_card_url(context, result or snapshot, url)
     url = _build_snapshot_preview_url(
         str(snapshot_id),
         path,
