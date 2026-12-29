@@ -1503,6 +1503,8 @@ body.model-crawl.change-list #result_list td.field-short_id a {
     line-height: 12px;
     text-align: center;
     white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 .files-icon-pile > .files-icon-pile-top {
     position: absolute;
@@ -1521,33 +1523,6 @@ body.model-crawl.change-list #result_list td.field-short_id a {
 }
 .files-icon-pile > .files-icon-pile-cover {
     z-index: 200;
-}
-/* The popup caption already names the stack. Only its individual outputs need tooltips. */
-.files-icon-pile-popup > a[data-tooltip]::after {
-    position: absolute;
-    bottom: calc(100% + 7px);
-    left: 0;
-    z-index: 10001;
-    padding: 5px 8px;
-    border: 1px solid #111827;
-    border-radius: 6px;
-    background: #1f2937;
-    box-shadow: 0 4px 12px #0f172a33;
-    color: #fff;
-    content: attr(data-tooltip);
-    font-size: 11px;
-    font-weight: 600;
-    line-height: 1.2;
-    opacity: 0;
-    pointer-events: none;
-    transition: opacity .08s ease, visibility 0s linear .08s;
-    visibility: hidden;
-    white-space: nowrap;
-}
-.files-icon-pile-popup > a[data-tooltip]:is(:hover, :focus-visible)::after {
-    opacity: 1;
-    transition-delay: .08s, 0s;
-    visibility: visible;
 }
 .files-icons:has(.files-icon-pile.is-open) .files-icon-pile:not(.is-open) {
     opacity: .2;

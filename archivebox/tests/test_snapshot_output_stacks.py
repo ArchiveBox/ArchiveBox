@@ -142,7 +142,8 @@ def test_public_icon_pile_popover_is_created_on_hover(snapshot, live_server, bro
         cover.hover()
         popup = pile.locator(".files-icon-pile-popup")
         expect(popup).to_be_visible()
-        expect(popup.locator(".files-icon-pile-label")).to_have_text("Web")
+        caption = popup.locator(".files-icon-pile-label")
+        expect(caption).to_have_text("Web")
         assert cover.evaluate("el => getComputedStyle(el, '::after').content") == "none"
         assert not cover.evaluate("el => el.closest('[title]')?.title")
         # Rotating the full hover bridge instead of the square caret draws a stripe across the row.
@@ -159,8 +160,22 @@ def test_public_icon_pile_popover_is_created_on_hover(snapshot, live_server, bro
         singlefile = popup.locator(".files-icon-plugin--singlefile")
         singlefile.hover()
         expect(popup).to_be_visible()
-        assert singlefile.evaluate("el => getComputedStyle(el, '::after').content") == '"singlefile"'
+        expect(caption).to_have_text("Singlefile")
+        assert singlefile.evaluate("el => getComputedStyle(el, '::after').content") == "none"
+        expect(singlefile).to_have_accessible_name("SingleFile")
         assert "#singlefile" in require(singlefile.get_attribute("href"))
+        popup.locator(".files-icon-plugin--wget").hover()
+        expect(caption).to_have_text("Wget")
+        caption.hover()
+        expect(caption).to_have_text("Web")
+        cover.focus()
+        for icon in popup.locator("a").all()[:2]:
+            page.keyboard.press("Tab")
+            expect(icon).to_be_focused()
+            expect(caption).to_have_text(require(icon.get_attribute("data-tooltip")).replace("_", " ").capitalize())
+        page.keyboard.press("Shift+Tab")
+        page.keyboard.press("Shift+Tab")
+        expect(caption).to_have_text("Web")
         browser.close()
 
 

@@ -29,6 +29,20 @@
         caption.className = 'files-icon-pile-label';
         caption.textContent = cover.dataset.tooltip;
         popup.append(caption);
+        // Reuse the caption so the plugin name never covers the other icons.
+        // When one input leaves, the other may still be pointing at a link.
+        function updateCaption(event) {
+            // Updating the caption under a stationary pointer can itself fire pointer events.
+            let link = event.target.closest('a');
+            if (!link) return;
+            if (event.type === 'pointerout') link = popup.querySelector('a:focus-visible');
+            if (event.type === 'focusout') link = popup.querySelector('a:hover');
+            const plugin = link?.dataset.tooltip;
+            caption.textContent = plugin ? plugin[0].toUpperCase() + plugin.slice(1).replaceAll('_', ' ') : cover.dataset.tooltip;
+        }
+        for (const type of ['pointerover', 'pointerout', 'focusin', 'focusout']) {
+            popup.addEventListener(type, updateCaption);
+        }
         pile.append(popup);
         return popup;
     }
