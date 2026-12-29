@@ -2093,6 +2093,22 @@ assert published.read_bytes() == b"second attempt"
     )
     run_archivebox_cmd(["manage", "shell", "-c", winner], cwd=nodes[2][0], env=nodes[2][1], check=True)
 
+    # The machine with the index can still have stale copies of another
+    # process's outputs. Its scan happens first, before the producer uploads.
+    retained = (
+        capture
+        + """
+stale = snapshot.output_dir / "pdf/output.pdf"
+stale.parent.mkdir()
+stale.write_bytes(b"%PDF-1.4\\n")
+stale.with_name("current.pdf").symlink_to("output.pdf")
+reconcile(storage, {})
+assert not (remote / "pdf/output.pdf").exists()
+assert not (remote / "pdf/current.pdf").is_symlink()
+"""
+    )
+    run_archivebox_cmd(["manage", "shell", "-c", retained], cwd=nodes[2][0], env=nodes[2][1], check=True)
+
     # A late result from another worker needs neither a second seal nor
     # a local copy of the original machine's manifest.
     late_result = (
@@ -2127,6 +2143,7 @@ assert (remote / "screenshot/screenshot.png").read_bytes() == b"second attempt"
 pdf = snapshot.output_dir / "pdf/output.pdf"
 pdf.parent.mkdir(exist_ok=True)
 pdf.write_bytes(b"%PDF-1.7\\n")
+pdf.with_name("current.pdf").symlink_to("output.pdf")
 late = snapshot.output_dir / "dom/output.html"
 late.parent.mkdir()
 late.write_text(snapshot.url)
@@ -2136,6 +2153,8 @@ ArchiveResult.objects.create(snapshot=snapshot, plugin="dom", process=hook, stat
 reconcile(storage, {}, retry=retry)
 assert (remote / "dom/output.html").read_text() == snapshot.url
 assert (remote / "pdf/output.pdf").read_bytes() == pdf.read_bytes()
+assert (remote / "pdf/current.pdf").is_symlink()
+assert (remote / "pdf/current.pdf").read_bytes() == pdf.read_bytes()
 assert (remote / "screenshot/screenshot.png").read_bytes() == b"second attempt"
 assert (remote / "index.jsonl").read_bytes() != index.read_bytes()
 assert (Snapshot, snapshot.pk) not in retry

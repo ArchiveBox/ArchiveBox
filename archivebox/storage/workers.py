@@ -215,7 +215,7 @@ def replace_output(remote, name, source, existing, started, digest):
         path = Path(remote.path(name))
         if path.is_symlink():
             raise FileExistsError(name)
-        if path.stat().st_mtime > started:
+        if started is not None and path.stat().st_mtime > started:
             # Recover a crash after publication but before the checkpoint.
             return compare_remote(remote, name, digest)
         with atomic_write(path, mode="wb", overwrite=True) as target:
@@ -237,10 +237,11 @@ def replace_output(remote, name, source, existing, started, digest):
             raise OSError(f"Storage changed the archive key: {name}")
         return
     obj = existing.get(name) if existing else None
-    # Never replace a materialized alias or an object that was
-    # published after this hook began. Pass the listed ETag to the backend
-    # for its final version check under the capture's upload claim.
-    if not obj or not obj.get("ETag") or obj["LastModified"].timestamp() > started:
+    # A delayed transfer of an earlier capture can have a newer LastModified
+    # than the current capture. For verified capture outputs the hook decides
+    # which bytes to publish. Still require the listed ETag so a concurrent
+    # change after LIST fails instead of replacing a different object.
+    if not obj or not obj.get("ETag") or (started is not None and obj["LastModified"].timestamp() > started):
         return compare_remote(remote, name, digest)
     if remote.replace(name, File(source, name=name), obj["ETag"]) != name:
         raise OSError(f"Storage changed the archive key: {name}")
@@ -279,7 +280,7 @@ def upload_file(storage, name, expected, existing, replacement=None, source_name
             digest = hashlib.file_digest(source, "sha256").hexdigest()
             source.seek(0)
         if exists and replacement:
-            replace_output(remote, name, source, existing, replacement[2], digest)
+            replace_output(remote, name, source, existing, None, digest)
         elif exists and existing is not None and hasattr(remote, "verify_existing"):
             remote.verify_existing(name, bytes.fromhex(digest), existing.get(name))
         elif exists:
@@ -301,7 +302,7 @@ def upload_file(storage, name, expected, existing, replacement=None, source_name
     return digest
 
 
-def upload_link(storage, name, target, existing, source_name):
+def upload_link(storage, name, target, existing, source_name, replacement):
     """Preserve symlink text independently of whether the target is cached here."""
     from django.core.files.base import ContentFile
     from django.core.files.storage import FileSystemStorage
@@ -320,8 +321,19 @@ def upload_link(storage, name, target, existing, source_name):
         try:
             path.symlink_to(target)
         except FileExistsError:
-            if not path.is_symlink() or os.readlink(path) != target:
+            if not path.is_symlink():
                 raise
+            if os.readlink(path) != target:
+                if not replacement:
+                    raise
+                from tempfile import TemporaryDirectory
+
+                # Never write through the old symlink, even momentarily. Rename
+                # within the same filesystem so readers see either whole target.
+                with TemporaryDirectory(dir=path.parent) as tmp:
+                    pending = Path(tmp) / "symlink"
+                    pending.symlink_to(target)
+                    pending.replace(path)
         return digest
 
     # The existing rclone representation stores a symlink as one small
@@ -329,7 +341,10 @@ def upload_link(storage, name, target, existing, source_name):
     # broken symlink. Only readers resolve it, checking containment at each hop.
     link = name + ArchiveS3Storage.link_suffix
     if link in existing if existing is not None else remote.exists(link):
-        compare_remote(remote, link, digest)
+        if replacement:
+            replace_output(remote, link, ContentFile(data), existing, None, digest)
+        else:
+            compare_remote(remote, link, digest)
     elif name in existing if existing is not None else remote.exists(name):
         # A materialized object at this name would mask the symlink forever.
         raise FileExistsError(name)
@@ -463,8 +478,8 @@ def crawl_taken_over(crawl):
     return attempts.filter(process__machine_id=machine_id).exists()
 
 
-def local_upload_results(snapshot, prefix):
-    """Return permitted result IDs, or None for the machine publishing the tree."""
+def local_upload_results(snapshot, prefix, *, other_processes=None):
+    """Identify the machine for index.jsonl and the capture processes for individual paths."""
     from django.db.models import Q
     from django.db.models.functions import Coalesce
     from archivebox.config.constants import CONSTANTS
@@ -481,14 +496,17 @@ def local_upload_results(snapshot, prefix):
     )
     # The hook's env vars inherit the runner's Crawl.config. Order by
     # that attempt even if a superseded process finished out of order.
-    before_seal = hooks.filter(created_at__lte=snapshot.downloaded_at or snapshot.modified_at)
+    sealed = snapshot.downloaded_at or snapshot.modified_at
     attempt = Coalesce("config_set__parent__created_at", "created_at")
-    publisher = before_seal.order_by(attempt.desc(), "-pk").values_list("machine_id", flat=True).first()
+    writers = list(hooks.order_by(attempt.desc(), "-pk").values_list("pk", "machine_id", "created_at"))
+    publisher = next((machine for _, machine, created in writers if created <= sealed), None)
+    if other_processes is not None:
+        other_processes.update(pk for pk, machine, _ in writers if machine != local)
     if publisher is None or publisher == local:
         return None
     if not File.objects.filter(snapshot=snapshot, path=prefix + CONSTANTS.JSONL_INDEX_FILENAME).exists():
         return set()
-    return set(hooks.filter(machine_id=local).values_list("archiveresult__pk", flat=True))
+    return {pk for pk, machine, _ in writers if machine == local}
 
 
 def upload_capture(capture, storage, since=0, *, candidates=None, previews=False, automatic=False, retry_since=None) -> bool:
@@ -591,6 +609,7 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
     checkpoint_size = len(completed)
     checkpoint_changed = False
     permitted = None
+    other_processes = set()
     overwrite = False
     peer_index = False
     index = prefix + CONSTANTS.JSONL_INDEX_FILENAME if isinstance(capture, Snapshot) else None
@@ -640,7 +659,7 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
                 checkpoint_changed = True
             if len(jobs) <= keep:
                 break
-        # A File is a receipt for verified bytes. Register successful siblings
+        # A File must describe verified bytes. Register successful siblings
         # together before checkpointing, never the proposed batch before PUT.
         if published:
             if partial_catalog:
@@ -687,6 +706,31 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
             save_checkpoint(checkpoint, completed)
             checkpoint_size = len(completed)
             checkpoint_changed = False
+
+    def written_here(relative):
+        # A partial rerun can change just one path on a different machine.
+        # Even the machine publishing index.jsonl can hold a restored copy.
+        # Use exactly the same producer as File.process_id, including for
+        # side files and symlinks. Never let the order of scans select it.
+        owner = owners.get(relative, (None,))[0]
+        process = file_process_id(processes, relative, owner)
+        if permitted is None:
+            return process not in other_processes
+        return process in permitted or (peer_index and relative == CONSTANTS.JSONL_INDEX_FILENAME)
+
+    def replacement_for(name, signature, size):
+        # A scan, restore or ordinary edit cannot authorize an overwrite.
+        # Match the local change to the capture interval and the result that
+        # still owns this path. For symlinks the manifest describes the body,
+        # while lstat describes the symlink itself, including its own ctime.
+        result = reruns.get(name)
+        if started and isinstance(capture, Crawl) and name.removeprefix(prefix) in completed:
+            result = (None, None, started, capture.modified_at.timestamp())
+        if not result or (result[1] is not None and result[1] != size):
+            return None
+        if result[0] is not None and owners.get(name.removeprefix(prefix), (None,))[0] != result[0]:
+            return None
+        return result if result[2] <= signature[4] / 1e9 <= result[3] else None
 
     def pending_files():
         nonlocal total, last_used
@@ -754,7 +798,7 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
                 # A CLI upload and a local rerun marker grant no ownership
                 # over siblings from an abandoned attempt. A result deletion
                 # after publication may rewrite the index on a peer.
-                permitted = local_upload_results(capture, prefix)
+                permitted = local_upload_results(capture, prefix, other_processes=other_processes)
                 peer_index = (
                     permitted is not None
                     and started
@@ -777,7 +821,7 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
                 # its live catalog row and remote bytes, even on a full pass,
                 # but never the output_files or File rows of its siblings.
                 index_only = automatic and not upgrading and len(batch) == 1 and batch[0][0] == index
-                resume = permitted is None and bool(completed) and not started
+                resume = permitted is None and not other_processes and bool(completed) and not started
                 # After a takeover, a handful of conflicting files can outlive
                 # thousands of successful uploads. Recheck those keys against
                 # live metadata without transferring every sibling on each pass.
@@ -853,14 +897,8 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
                 )
                 if not batch:
                     continue
-            if permitted is not None:
-                # A late writer can publish its own outputs. Never publish
-                # stale siblings left beside them by an abandoned attempt.
-                batch = tuple(
-                    item
-                    for item in batch
-                    if (item[0] == index and peer_index) or owners.get(item[0].removeprefix(prefix), (None,))[0] in permitted
-                )
+            if permitted is not None or other_processes:
+                batch = tuple(item for item in batch if written_here(item[2].removeprefix(prefix)))
                 if not batch:
                     continue
         # Reuse the prefix inventory across batches, including the empty
@@ -873,7 +911,7 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
                 listing = storage.remote.listing_prefix(prefix, batch[0][0])
             existing = storage.remote.existing_outputs(listing, new=new)
             # A new UUID needs no alias probe, but the worker can die
-            # between a PUT and its first receipt. Without conditional
+            # between a PUT and its first checkpoint. Without conditional
             # creates, check that prefix once before sending any bytes.
             if new and not storage.remote.if_none_match:
                 existing = storage.remote.existing_outputs(listing)
@@ -882,14 +920,7 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
             # outstanding transfers before the Process releases its claim.
             stack.callback(wait, jobs)
         for name, signature, source_name in batch:
-            replacement = None
-            result = reruns.get(name)
-            # Crawl logs have no ArchiveResult. Limit replacements to paths
-            # this worker previously uploaded and the current run rewrote.
-            if started and not isinstance(capture, Snapshot) and name.removeprefix(prefix) in completed:
-                result = (None, None, started, capture.modified_at.timestamp())
-            if result and (result[1] is None or result[1] == signature[2]) and result[2] <= signature[4] / 1e9 <= result[3]:
-                replacement = result
+            replacement = replacement_for(name, signature, signature[2])
             # Publish a new manifest last. Otherwise a catalog scan could
             # register a partial upload after a crash, or a follower could
             # index previews alone while the body is still queued.
@@ -936,14 +967,15 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
                     shared = destination
             if key in completed and key not in seen and "/" in key and "/" in alias:
                 links.setdefault(key, []).append((root / alias, root / alias.split("/", 1)[0], target))
-            if (previous[:5] == signature and (previous[5] or (not shared and key not in completed))) or failure or permitted is not None:
+            if (previous[:5] == signature and (previous[5] or (not shared and key not in completed))) or failure:
                 continue
             if claim is None:
                 claim = stack.enter_context(upload_claim(capture))
                 if not settled_capture(capture).exists():
                     return False
                 if isinstance(capture, Snapshot):
-                    if local_upload_results(capture, prefix) is not None:
+                    permitted = local_upload_results(capture, prefix, other_processes=other_processes)
+                    if permitted == set():
                         return False
                 elif crawl_taken_over(capture):
                     return False
@@ -956,6 +988,8 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
                 known = {}
                 register_snapshots([capture], ArchiveResult, File, capture._state.db, known=known, owners=owners, processes=processes)
                 partial_catalog = False
+            if not written_here(alias):
+                continue
             if existing is None and hasattr(storage.remote, "existing_outputs"):
                 existing = storage.remote.existing_outputs(prefix)
             name = storage_name(prefix + alias)
@@ -976,8 +1010,17 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
                 # native symlink here could bypass the other snapshot's policy.
                 size = shared_file_size(prefix, name, shared, {name: target})
             link_sizes[alias] = size
-            job = _small_s3_uploads.submit(upload_link, storage, name, target, existing, source_name if size is not None else None)
-            jobs[job] = (name, signature, None, alias)
+            replacement = replacement_for(name, signature, size)
+            job = _small_s3_uploads.submit(
+                upload_link,
+                storage,
+                name,
+                target,
+                existing,
+                source_name if size is not None else None,
+                replacement,
+            )
+            jobs[job] = (name, signature, replacement, alias)
             if len(jobs) > batch_size:
                 finish_uploads(keep=batch_size)
     finish_uploads(publish=True)

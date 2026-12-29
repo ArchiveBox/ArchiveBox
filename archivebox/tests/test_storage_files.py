@@ -1061,6 +1061,82 @@ def test_restore_preserves_link_across_nodes(snapshot, settings, tmp_path, clien
     assert b"".join(response.streaming_content) == data
 
 
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("symlink", [False, True])
+def test_delayed_upload_uses_the_last_capture_process(snapshot, settings, tmp_path, symlink):
+    import os
+    from django.utils import timezone
+    from archivebox.machine.models import Machine, Process
+    from archivebox.storage.workers import prepare_rerun, reconcile
+
+    bucket = tmp_path / "bucket"
+    settings.STORAGES = {
+        **settings.STORAGES,
+        "archive_remote": {"BACKEND": "django.core.files.storage.FileSystemStorage", "OPTIONS": {"location": bucket}},
+    }
+    storage = storages["archive"]
+    root = snapshot.output_dir
+    path = root / "wget/index.html"
+    path.parent.mkdir(parents=True)
+    pages = [path.parent / name for name in ("first.html", "second.html")]
+    for page, url in zip(pages, [snapshot.url, "https://archivebox.io/"], strict=True):
+        page.write_text(url)
+    if symlink:
+        path.symlink_to(pages[0].name)
+    else:
+        path.write_bytes(pages[0].read_bytes())
+    hook = Process.objects.create(machine=Machine.current(), parent=Process.current(), process_type="hook", status="exited")
+    result = ArchiveResult.objects.create(
+        snapshot=snapshot,
+        plugin="wget",
+        process=hook,
+        status="succeeded",
+        output_files={"index.html": {"size": path.stat().st_size}},
+    )
+    snapshot.write_index_jsonl()
+    assert snapshot.seal()
+    reconcile(storage, {})
+    name = path.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
+    remote = bucket / name
+    assert remote.read_bytes() == pages[0].read_bytes()
+    prepare_rerun(snapshot)
+    result.process = Process.objects.create(machine=Machine.current(), parent=Process.current(), process_type="hook", status="exited")
+    result.start_ts = timezone.now()
+    path.unlink()
+    if symlink:
+        path.symlink_to(pages[1].name)
+    else:
+        path.write_bytes(pages[1].read_bytes())
+    result.end_ts = timezone.now()
+    result.output_files = {"index.html": {"size": path.stat().st_size}}
+    result.save()
+    snapshot.write_index_jsonl()
+    # The first capture finishes uploading after the second hook exits.
+    # Its storage timestamp is newer, even though its contents are older.
+    remote.unlink()
+    if symlink:
+        remote.symlink_to(pages[0].name)
+    else:
+        remote.write_bytes(pages[0].read_bytes())
+    assert remote.lstat().st_mtime_ns > result.start_ts.timestamp() * 1e9
+    reconcile(storage, {})
+    assert remote.read_bytes() == pages[1].read_bytes()
+    if symlink:
+        assert os.readlink(remote) == pages[1].name
+    entry = File.objects.get(snapshot=snapshot, path=name)
+    assert entry.process_id == result.process_id
+    assert entry.size == pages[1].stat().st_size
+    # A later scan of an old copy must never count as a new capture.
+    path.unlink()
+    if symlink:
+        path.symlink_to(pages[0].name)
+    else:
+        path.write_bytes(pages[0].read_bytes())
+    reconcile(storage, {})
+    assert remote.read_bytes() == pages[1].read_bytes()
+    assert File.objects.get(pk=entry.pk).process_id == result.process_id
+
+
 def test_reconcile_heals_previous_upload_after_target_eviction(snapshot, settings, tmp_path, client):
     import os
 
