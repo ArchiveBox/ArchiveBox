@@ -1467,11 +1467,28 @@ def active_supervisord_runtime_components(*, supervisor=None) -> list[str]:
     return runtime_components_for_worker_names({str(name) for name in worker_names if name})
 
 
-def build_server_worker_plan(*, config, host: str, port: str, debug: bool, reload: bool, nothreading: bool, supervisor=None):
+def build_server_worker_plan(
+    *,
+    config,
+    host: str,
+    port: str,
+    debug: bool,
+    reload: bool,
+    nothreading: bool,
+    web_only: bool = False,
+    supervisor=None,
+):
     bind_url = f"http://{host}:{port}"
 
+    server_worker = (
+        RUNSERVER_WORKER(host=host, port=port, reload=reload, nothreading=nothreading) if debug else SERVER_WORKER(host=host, port=port)
+    )
+    if web_only:
+        # A web replica needs the configured service clients. Skip local
+        # service discovery before it can prepare daemons or claim storage.
+        return [(server_worker, False)], [server_worker["stdout_logfile"]], ["server"]
+
     if debug:
-        server_worker = RUNSERVER_WORKER(host=host, port=port, reload=reload, nothreading=nothreading)
         bg_workers: list[tuple[dict[str, Any], bool]] = (
             [(RUNNER_WORKER(), True), (RUNNER_WATCH_WORKER(bind_url), False)] if reload else [(RUNNER_WORKER(), False)]
         )
@@ -1479,7 +1496,6 @@ def build_server_worker_plan(*, config, host: str, port: str, debug: bool, reloa
         if reload:
             log_files.insert(1, "logs/worker_runner_watch.log")
     else:
-        server_worker = SERVER_WORKER(host=host, port=port)
         bg_workers = [(RUNNER_WORKER(), False)]
         log_files = ["logs/worker_uvicorn.log", "logs/worker_runner.log"]
 
@@ -1808,6 +1824,7 @@ def start_server_workers(
     on_started: Callable[[], None] | None = None,
     *,
     startup_operation: AbstractContextManager[None],
+    web_only: bool = False,
 ):
     from archivebox.config.common import get_config
 
@@ -1833,6 +1850,7 @@ def start_server_workers(
                     debug=debug,
                     reload=reload,
                     nothreading=nothreading,
+                    web_only=web_only,
                     supervisor=supervisor,
                 )
                 component_list = format_runtime_components(components)

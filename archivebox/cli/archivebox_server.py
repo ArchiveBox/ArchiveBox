@@ -273,6 +273,7 @@ def server(
     debug: bool = False,
     daemonize: bool = False,
     nothreading: bool = False,
+    web_only: bool = False,
     createsuperuser: bool = False,
 ) -> None:
     """Run the ArchiveBox HTTP server"""
@@ -331,6 +332,8 @@ def server(
             daemon_cmd.append("--reload")
         if nothreading:
             daemon_cmd.append("--nothreading")
+        if web_only:
+            daemon_cmd.append("--web-only")
         daemon_cmd.extend(runserver_args)
         with log_path.open("a", encoding="utf-8") as log_file:
             proc = subprocess.Popen(
@@ -477,6 +480,7 @@ def server(
                     debug=run_in_debug,
                     reload=reload,
                     nothreading=nothreading,
+                    web_only=web_only,
                     keep_running=still_owns_runtime_stack,
                     should_stop_supervisord=still_owns_runtime_stack,
                     on_started=workers_started,
@@ -516,6 +520,7 @@ def server(
 @click.option("--debug", is_flag=True, help="Enable DEBUG=True mode with more verbose errors")
 @click.option("--nothreading", is_flag=True, help="Force runserver to run in single-threaded mode")
 @click.option("--daemonize", is_flag=True, help="Run the server in the background as a daemon")
+@click.option("--web-only", is_flag=True, help="Serve the web UI and REST API only. Other servers run queued jobs and services.")
 @click.option("--createsuperuser", is_flag=True, help="Run archivebox manage createsuperuser before starting the server")
 @docstring(server.__doc__)
 def main(**kwargs):

@@ -884,7 +884,7 @@ def archivebox_daemon_server(initialized_archive, free_tcp_port_factory):
     """
     started: list[tuple[Path, dict[str, str]]] = []
 
-    def start(**env_overrides: str):
+    def start(*args: str, **env_overrides: str):
         env_config = {
             "SEARCH_BACKEND_SONIC_HOST_NAME": "127.0.0.1",
             "SEARCH_BACKEND_SONIC_PORT": str(free_tcp_port_factory()),
@@ -894,7 +894,7 @@ def archivebox_daemon_server(initialized_archive, free_tcp_port_factory):
         env.update(env_config)
         port = free_tcp_port_factory()
         result = run_archivebox_cmd(
-            ["server", "--daemonize", f"127.0.0.1:{port}"],
+            ["server", "--daemonize", *args, f"127.0.0.1:{port}"],
             cwd=initialized_archive,
             env=env,
             timeout=90,

@@ -329,6 +329,17 @@ def test_server_help_lists_runtime_options(initialized_archive):
     assert result.returncode == 0
     assert "--daemonize" in result.stdout
     assert "--reload" in result.stdout
+    assert "--web-only" in result.stdout
+
+
+def test_web_only_starts_just_http(archivebox_daemon_server):
+    # An enabled search backend must still be usable as a client without
+    # starting a second index or a runner on this machine.
+    server = archivebox_daemon_server("--web-only", SEARCH_BACKEND_SONIC_ENABLED="True")
+    state = server.wait_for_workers(("worker_uvicorn",))
+    assert state["worker_uvicorn"]["statename"] == "RUNNING", state
+    assert state["worker_runner"] is None, state
+    assert state["worker_sonic"] is None, state
 
 
 @pytest.mark.parametrize("host,family", [("127.0.0.1", socket.AF_INET), ("::1", socket.AF_INET6)])
