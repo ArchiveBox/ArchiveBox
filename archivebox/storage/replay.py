@@ -16,6 +16,7 @@ class RecordedOutput:
     st_mode: int
     st_size: int
     st_mtime: float
+    mimetype: str = ""
 
 
 def recorded_replay_files(root):
@@ -77,9 +78,11 @@ def recorded_output(request, snapshot, root, relative, *, case_sensitive=False):
     if files is None:
         name = prefix + relative
         if relative:
-            size = rows.filter(path=name).values_list("size", flat=True).first()
-            if size is not None:
-                return relative, RecordedOutput(stat.S_IFREG, size, timestamp)
+            # An alias can have no suffix at all. Carry its recorded type in
+            # the exact lookup so image requests need no extra query or GET.
+            entry = rows.filter(path=name).values_list("size", "mimetype").first()
+            if entry is not None:
+                return relative, RecordedOutput(stat.S_IFREG, entry[0], timestamp, entry[1])
         if snapshot.pk not in cache:
             page = list(rows.values_list("path", "size")[:65])
             files = cache[snapshot.pk] = page if len(page) <= 64 else None

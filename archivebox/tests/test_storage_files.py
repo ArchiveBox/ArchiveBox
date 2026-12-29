@@ -1007,6 +1007,181 @@ def test_restart_skips_completed_files_after_partial_failure(snapshot, settings,
     assert "Upload failed" in caplog.text
 
 
+@pytest.mark.parametrize("local_link", [True, False])
+@pytest.mark.parametrize("local_target", [True, False])
+def test_restore_preserves_link_across_nodes(snapshot, settings, tmp_path, client, local_link, local_target):
+    import os
+
+    from archivebox.core.routes_util import get_snapshot_host
+    from archivebox.storage.workers import reconcile
+
+    bucket = tmp_path / "bucket"
+    settings.STORAGES = {
+        **settings.STORAGES,
+        "archive_remote": {"BACKEND": "django.core.files.storage.FileSystemStorage", "OPTIONS": {"location": bucket}},
+    }
+    snapshot.config = {"PERMISSIONS": "public"}
+    snapshot.save(update_fields=["config"])
+    root = snapshot.output_dir
+    body = root / "wget/archivebox.io/notebook.svg"
+    body.parent.mkdir(parents=True)
+    data = (Path(__file__).parent / "fixtures/site-navigation/notebook.svg").read_bytes()
+    body.write_bytes(data)
+    link = root / "readability/images/archivebox.io/notebook"
+    link.parent.mkdir(parents=True)
+    target = os.path.relpath(body, link.parent)
+    link.symlink_to(target)
+    snapshot.write_index_jsonl()
+    assert snapshot.seal()
+    storage = storages["archive"]
+    reconcile(storage, {})
+    name = link.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
+    (bucket / name if local_link else link).unlink()
+    (bucket / body.relative_to(CONSTANTS.ARCHIVE_DIR) if local_target else body).unlink()
+    assert storage.restore(name) == link
+    assert os.readlink(link) == target
+    assert link.samefile(body) and link.read_bytes() == data
+    response = client.get(
+        "/" + link.relative_to(root).as_posix(),
+        HTTP_HOST=get_snapshot_host(str(snapshot.id)),
+        HTTP_SEC_FETCH_DEST="image",
+    )
+    assert response.status_code == 200
+    assert response["Content-Type"].split(";")[0] == "image/svg+xml"
+    assert b"".join(response.streaming_content) == data
+
+
+def test_reconcile_heals_previous_upload_after_target_eviction(snapshot, settings, tmp_path, client):
+    import os
+
+    from archivebox.core.routes_util import get_snapshot_host
+    from archivebox.storage.workers import reconcile
+
+    bucket = tmp_path / "bucket"
+    settings.STORAGES = {
+        **settings.STORAGES,
+        "archive_remote": {"BACKEND": "django.core.files.storage.FileSystemStorage", "OPTIONS": {"location": bucket}},
+    }
+    settings.ARCHIVE_STORAGE_CACHE_MAX_BYTES = 0
+    storage = storages["archive"]
+    snapshot.config = {"PERMISSIONS": "public"}
+    snapshot.save(update_fields=["config"])
+    root = snapshot.output_dir
+    original = (Path(__file__).parent / "fixtures/site-navigation/notebook.svg").read_bytes()
+    body = root / "wget/archivebox.io/notebook.svg"
+    body.parent.mkdir(parents=True)
+    body.write_bytes(original)
+    ArchiveResult.objects.create(
+        snapshot=snapshot,
+        plugin="wget",
+        status="succeeded",
+        output_files={"archivebox.io/notebook.svg": {"size": len(original)}},
+    )
+    snapshot.write_index_jsonl()
+    assert snapshot.seal()
+    reconcile(storage, {})
+    reconcile(storage, {}, max_bytes=1, min_age=0)
+    assert not body.exists()
+    # Reproduce the old worker's exact failure state. The index is already
+    # published and the only remaining local reference is a dangling link.
+    alias = root / "readability/images/archivebox.io/notebook"
+    alias.parent.mkdir(parents=True)
+    alias.symlink_to(os.path.relpath(body, alias.parent))
+    assert alias.is_symlink() and not alias.exists()
+    hidden = root / ".well-known/.archivebox-receipt"
+    hidden.parent.mkdir()
+    hidden.write_bytes(original)
+    (root / ".empty").touch()
+    reconcile(storage, {})
+    remote = bucket / root.relative_to(CONSTANTS.ARCHIVE_DIR)
+    assert (remote / ".empty").read_bytes() == b""
+    assert (remote / hidden.relative_to(root)).read_bytes() == original
+    assert (remote / alias.relative_to(root)).read_bytes() == original
+    reconcile(storage, {})
+    entry = File.objects.get(snapshot=snapshot, path=alias.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix())
+    assert (entry.size, entry.mimetype) == (len(original), "image/svg+xml")
+    alias.unlink()
+    response = client.get(
+        "/" + alias.relative_to(root).as_posix(),
+        HTTP_HOST=get_snapshot_host(str(snapshot.id)),
+        HTTP_SEC_FETCH_DEST="image",
+    )
+    assert response.status_code == 200
+    assert response["Content-Type"].split(";")[0] == "image/svg+xml"
+    assert b"".join(response.streaming_content) == original
+    assert not body.exists()
+
+
+def test_uploaded_relative_links_replay_after_local_eviction(snapshot, settings, tmp_path, client):
+    import os
+
+    from archivebox.core.routes_util import get_snapshot_host
+    from archivebox.storage.workers import reconcile
+
+    bucket = tmp_path / "bucket"
+    settings.STORAGES = {
+        **settings.STORAGES,
+        "archive_remote": {"BACKEND": "django.core.files.storage.FileSystemStorage", "OPTIONS": {"location": bucket}},
+    }
+    snapshot.config = {"PERMISSIONS": "public"}
+    snapshot.save(update_fields=["config"])
+    root = snapshot.output_dir
+    original = (Path(__file__).parent / "fixtures/site-navigation/notebook.svg").read_bytes()
+    body = root / "responses/all/notebook.svg"
+    body.parent.mkdir(parents=True)
+    body.write_bytes(original)
+    ArchiveResult.objects.create(
+        snapshot=snapshot,
+        plugin="responses",
+        status="succeeded",
+        output_files={"all/notebook.svg": {"size": len(original)}},
+    )
+    # Both a producer's URL alias and a different plugin's nested reference
+    # must still work on a web host that has never seen the local tree.
+    direct = root / "responses/image/archivebox.io/notebook"
+    direct.parent.mkdir(parents=True)
+    image = root / "readability/images/archivebox.io/assets/notebook"
+    image.parent.mkdir(parents=True)
+    direct.symlink_to(os.path.relpath(body, direct.parent))
+    image.symlink_to(os.path.relpath(direct, image.parent))
+    private = root / ".persona/social-card.png"
+    private.parent.mkdir()
+    private.write_bytes(original)
+    outside = tmp_path / "social-card.png"
+    outside.write_bytes(original)
+    for name, target in (("private", private), ("outside", outside), ("loop", image.parent / "loop"), ("missing", root / "missing")):
+        (image.parent / name).symlink_to(os.path.relpath(target, image.parent))
+    snapshot.write_index_jsonl()
+    assert snapshot.seal()
+    storage = storages["archive"]
+    reconcile(storage, {})
+    remote = bucket / root.relative_to(CONSTANTS.ARCHIVE_DIR)
+    for name in ("private", "outside", "loop", "missing"):
+        # Mirror even broken links as link text. Never dereference them
+        # into readable copies of unrelated files or private browser state.
+        marker = remote / image.parent.relative_to(root) / (name + ".rclonelink")
+        assert marker.read_text() == os.readlink(image.parent / name)
+        assert not (marker.parent / name).exists()
+    assert os.readlink(remote / image.relative_to(root)) == os.readlink(image)
+    for path in (direct, image):
+        assert path.is_symlink()
+        assert File.objects.get(snapshot=snapshot, path=path.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()).size == len(original)
+    reconcile(storage, {}, max_bytes=1, min_age=0)
+    assert not body.exists()
+    assert not direct.is_symlink()
+    assert not image.is_symlink()
+    settings.ARCHIVE_STORAGE_CACHE_MAX_BYTES = 0
+    for path in (image, direct):
+        url = "/" + path.relative_to(root).as_posix() + "?raw=1"
+        response = client.get(url, HTTP_HOST=get_snapshot_host(str(snapshot.id)), HTTP_RANGE="bytes=12-33")
+        assert response.status_code == 206
+        assert b"".join(response.streaming_content) == original[12:34]
+        response = client.get(url, HTTP_HOST=get_snapshot_host(str(snapshot.id)), HTTP_SEC_FETCH_DEST="image")
+        assert response.status_code == 200
+        assert response["Content-Type"].split(";")[0] == "image/svg+xml"
+        assert b"".join(response.streaming_content) == original
+
+
 def test_cache_reclaims_uploaded_sealed_outputs_without_remote_io(snapshot, settings, tmp_path, client):
     import os
 

@@ -1882,6 +1882,14 @@ def _serve_static_response(
     # still gets the response sandbox, even for imported or unlisted files.
     # Plain HTTP browsers may omit the header on explicit preview requests.
     destination = request.headers.get("Sec-Fetch-Dest")
+    # A URL-shaped image name often loses the suffix of the saved body.
+    # Browsers cannot display an octet-stream SVG. Only identify embedded
+    # images here. Opening a document must retain the normal sandbox policy.
+    if destination == "image" and content_type in (None, "application/octet-stream") and not encoding:
+        if getattr(statobj, "mimetype", "") == "image/svg+xml":
+            content_type = "image/svg+xml"
+        elif pinned is not None and request.method == "GET" and not request.META.get("HTTP_RANGE"):
+            content_type = favicon_content_type(read_source(4096), content_type or "")
     thumbnail = request.GET.get("preview") == "thumbnail"
     embedded = destination == "iframe" or (not destination and (thumbnail or request.GET.get("preview") == "1"))
     source_only = (

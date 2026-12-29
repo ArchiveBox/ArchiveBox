@@ -64,6 +64,14 @@ def list_preview_files():
 
 
 def local_outputs(root, base, *, since=0, previews=False, known=None, directories=None, aliases=None):
+    """Walk the capture itself. The upload pass MUST mirror its names.
+
+    A hook's output_files describes its results for the UI. It intentionally
+    omits logs, dotfiles and symlinks that a saved document can still use.
+    Never filter a full upload by that manifest, preview priority, visibility,
+    or whether a link opens locally. The original path is part of the capture.
+    Only the separate metadata and early preview passes may select a subset.
+    """
     from archivebox.plugins.output_groups import output_plugin_order, plugin_card_is_hidden
     from archivebox.storage.backends import valid_name
 
@@ -120,10 +128,12 @@ def local_outputs(root, base, *, since=0, previews=False, known=None, directorie
                     continue
                 dirs.append((entry.path, prefix + entry.name + "/"))
             elif aliases is not None and entry.is_symlink():
-                # Reuse the cache census. Only read link targets if this
-                # snapshot actually reaches the front of the eviction queue.
-                aliases.append(entry.path[len(os.fspath(root)) + 1 :])
-            elif not entry.name.startswith(".archivebox-") and entry.is_file(follow_symlinks=False):
+                # lstat/readlink also work after cache eviction. Following the
+                # link would silently lose exactly the paths a peer needs most
+                # and could walk outside this snapshot or into a directory loop.
+                relative = entry.path[len(os.fspath(root)) + 1 :]
+                aliases[relative] = (os.readlink(entry.path), fingerprint(os.lstat(entry.path)))
+            elif entry.is_file(follow_symlinks=False) and (aliases is not None or not entry.name.startswith(".archivebox-")):
                 if previews and (directory == root or (plugin in preview_files and entry.name not in preview_files[plugin])):
                     continue
                 if known is not None and (entry.name.endswith(OUTPUT_FILE_METADATA_SUFFIXES) or entry.name == ".DS_Store"):
@@ -288,6 +298,43 @@ def upload_file(storage, name, expected, existing, replacement=None, source_name
                     raise OSError(f"Storage changed the archive key: {name}")
     if fingerprint(path.lstat()) != expected:
         raise OSError(f"Changed during upload: {name}")
+    return digest
+
+
+def upload_link(storage, name, target, existing, source_name):
+    """Preserve link text independently of whether the target is cached here."""
+    from django.core.files.base import ContentFile
+    from django.core.files.storage import FileSystemStorage
+    from archivebox.storage.s3 import ArchiveS3Storage
+
+    remote = storage.remote
+    data = os.fsencode(target)
+    digest = hashlib.sha256(data).hexdigest()
+    if isinstance(remote, FileSystemStorage) and source_name:
+        # Only verified in-snapshot relative links can be native on another
+        # filesystem. A copied absolute link could read that host's own files.
+        path = Path(remote.path(name))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if path.parent.resolve() != path.parent:
+            raise ValueError(name)
+        try:
+            path.symlink_to(target)
+        except FileExistsError:
+            if not path.is_symlink() or os.readlink(path) != target:
+                raise
+        return digest
+
+    # The existing rclone representation stores a symlink as one small
+    # object. Keep the exact target, even for a chain, directory, cycle or
+    # broken link. Only readers resolve it, checking containment at each hop.
+    link = name + ArchiveS3Storage.link_suffix
+    if link in existing if existing is not None else remote.exists(link):
+        compare_remote(remote, link, digest)
+    elif name in existing if existing is not None else remote.exists(name):
+        # A materialized object at this name would mask the link forever.
+        raise FileExistsError(name)
+    elif remote.save(link, ContentFile(data)) != link:
+        raise OSError(f"Storage changed the archive key: {link}")
     return digest
 
 
@@ -492,10 +539,10 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
     rerunning = isinstance(capture, Snapshot) and marker.exists()
     if rerunning:
         since = 0
-    aliases = [] if candidates is not None else None
+    aliases = None if previews else {}
     paths = local_outputs(root, Path(storage.location), since=since, previews=previews, aliases=aliases)
     first = next(paths, None)
-    if first is None:
+    if first is None and not aliases:
         if not since and not previews:
             checkpoint.unlink(missing_ok=True)
         # An incremental walk with no changes still has a valid prior scan.
@@ -540,6 +587,7 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
     total = last_used = 0
     native_paths = {}
     jobs = {}
+    link_sizes = {}
     checkpoint_size = len(completed)
     checkpoint_changed = False
     permitted = None
@@ -566,14 +614,17 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
                     checkpoint_changed = True
                 failure = failure or exc
             else:
-                if known is not None and name not in known:
-                    published.append((name, signature[2]))
-                elif known is not None:
+                # A symlink's lstat size is the length of its target string.
+                # HTTP ranges need the body size. Dangling links still belong
+                # in the mirror, but there are no bytes to serve under them.
+                size = link_sizes.get(relative, signature[2])
+                if size is not None and known is not None and name not in known:
+                    published.append((name, size))
+                elif size is not None and known is not None:
                     # A conflict must leave the published metadata untouched.
                     # Incremental uploads may only have the catalog, without
                     # the complete set of manifests loaded on a first pass.
                     info = owners.get(relative, (None, {}))[1]
-                    size = signature[2]
                     mime = output_mimetype(relative, info or {"mimetype": known[name][1]})
                     if replacement is not None or known[name] != (size, mime):
                         fields = {"size": size, "mimetype": mime}
@@ -582,7 +633,10 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
                             fields["archiveresult_id"] = replacement[0]
                             fields["process_id"] = file_process_id(processes, relative, replacement[0])
                         catalog.filter(snapshot=capture, path=name).update(**fields)
-                completed[relative] = [*signature, digest]
+                # A missing body can arrive after its link. Keep the upload
+                # receipt, but reconsider its catalog entry when the target
+                # first appears even though the link's lstat never changed.
+                completed[relative] = [*signature, digest if size is not None else ""]
                 checkpoint_changed = True
             if len(jobs) <= keep:
                 break
@@ -636,7 +690,7 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
 
     def pending_files():
         nonlocal total, last_used
-        for source_name, info in chain((first,), paths):
+        for source_name, info in chain((first,) if first else (), paths):
             signature = fingerprint(info)
             # Checkpoints describe the actual local directory entry, even
             # when the catalog needs a UTF-8 representation for that path.
@@ -815,7 +869,7 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
             # A short first batch exhausted the walk. With one late file
             # we only need its key and any stored link, even on a retry.
             listing = prefix
-            if not new and not overwrite and len(batch) == 1 and isinstance(storage.remote, ArchiveS3Storage):
+            if not new and not overwrite and not aliases and len(batch) == 1 and isinstance(storage.remote, ArchiveS3Storage):
                 listing = storage.remote.listing_prefix(prefix, batch[0][0])
             existing = storage.remote.existing_outputs(listing, new=new)
             # A new UUID needs no alias probe, but the worker can die
@@ -851,6 +905,67 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
         # queuing only paths and fingerprints, never payloads.
         if len(jobs) > batch_size:
             finish_uploads(keep=batch_size)
+    links = {}
+    if aliases:
+        from .backends import valid_name
+
+        # Reconcile links on the ordinary background pass, even if every
+        # regular file was checkpointed by a previous version. No new seal,
+        # recapture, page visit or operator action should be required.
+        finish_uploads()
+        for alias, (target, signature) in aliases.items():
+            missing.discard(alias)
+            # Work on names only. A body can already be remote-only. Following
+            # a dangling link locally cannot distinguish eviction from loss.
+            key = alias
+            seen = set()
+            while key in aliases and key not in seen:
+                seen.add(key)
+                key = os.path.normpath(os.path.join(os.path.dirname(key), aliases[key][0]))
+                if not valid_name(key):
+                    key = ""
+                    break
+            previous = completed.get(alias, [])
+            if key in completed and key not in seen and "/" in key and "/" in alias:
+                links.setdefault(key, []).append((root / alias, root / alias.split("/", 1)[0], target))
+            if (previous[:5] == signature and (previous[5] or key not in completed)) or failure or permitted is not None:
+                continue
+            if claim is None:
+                claim = stack.enter_context(upload_claim(capture))
+                if not settled_capture(capture).exists():
+                    return False
+                if isinstance(capture, Snapshot):
+                    if local_upload_results(capture, prefix) is not None:
+                        return False
+                elif crawl_taken_over(capture):
+                    return False
+            if claim.is_set():
+                raise UploadBusy(str(capture.pk))
+            # A claim can be needed solely for repairing old links. Load
+            # the existing catalog once, including evicted targets, and reuse
+            # the same publication/checkpoint machinery as regular files.
+            if isinstance(capture, Snapshot) and (known is None or partial_catalog):
+                known = {}
+                register_snapshots([capture], ArchiveResult, File, capture._state.db, known=known, owners=owners, processes=processes)
+                partial_catalog = False
+            if existing is None and hasattr(storage.remote, "existing_outputs"):
+                existing = storage.remote.existing_outputs(prefix)
+            name = storage_name(prefix + alias)
+            source_name = storage_name(prefix + key) if key and key not in seen else None
+            size = None
+            if source_name:
+                if key in completed:
+                    size = completed[key][2]
+                elif known and source_name in known:
+                    size = known[source_name][0]
+                if size is not None:
+                    mime = output_mimetype(key, owners.get(key, (None, {}))[1])
+                    owners[alias] = (owners.get(alias, (None,))[0], {"mimetype": mime})
+            link_sizes[alias] = size
+            job = _small_s3_uploads.submit(upload_link, storage, name, target, existing, source_name if size is not None else None)
+            jobs[job] = (name, signature, None, alias)
+            if len(jobs) > batch_size:
+                finish_uploads(keep=batch_size)
     finish_uploads(publish=True)
     if failure:
         raise failure
@@ -875,7 +990,7 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
     if started:
         marker.unlink(missing_ok=True)
     if total and candidates is not None:
-        candidates.append((last_used, capture.pk, total, checkpoint, native_paths, aliases))
+        candidates.append((last_used, capture.pk, total, checkpoint, native_paths, links))
     return True
 
 
@@ -1043,9 +1158,9 @@ def remove_uploaded(path, info, digest, *, aliases=()):
             return False
         # Browsing links are local views of a single uploaded body. Retire
         # them first so an interruption cannot leave links without a target.
-        for alias, plugin in aliases:
+        for alias, plugin, target in aliases:
             try:
-                if alias.parent.resolve() != alias.parent or os.readlink(alias) != os.path.relpath(path, alias.parent):
+                if alias.parent.resolve() != alias.parent or os.readlink(alias) != target:
                     continue
                 alias.unlink()
             except FileNotFoundError:
@@ -1082,7 +1197,7 @@ def remove_uploaded(path, info, digest, *, aliases=()):
                     staged.unlink()
 
 
-def trim_snapshot(storage, pk, checkpoint, excess, cutoff, *, native_paths=None, aliases=()):
+def trim_snapshot(storage, pk, checkpoint, excess, cutoff, *, native_paths=None, aliases=None):
     from django.db import connections
     from django.db.models import Exists
 
@@ -1098,18 +1213,9 @@ def trim_snapshot(storage, pk, checkpoint, excess, cutoff, *, native_paths=None,
     if resolved_root != Path(storage.location).resolve() / root.relative_to(storage.location):
         return 0
     completed = read_checkpoint(checkpoint)
-    # Only direct relative aliases within the same plugin belong to the
-    # output. Never follow a symlink to decide which file to evict.
-    links = {}
-    for alias in aliases:
-        try:
-            target = os.readlink(root / alias)
-        except FileNotFoundError:
-            continue
-        key = os.path.normpath(os.path.join(os.path.dirname(alias), target))
-        plugin = alias.partition(os.sep)[0]
-        if key in completed and key.startswith(plugin + os.sep):
-            links.setdefault(key, []).append((root / alias, root / plugin))
+    # The upload walk already validated the target and recorded the original
+    # link text. Recheck that text before unlinking, even for multi-hop aliases.
+    links = aliases or {}
     # Walk trusted catalog rows, never paths supplied by a cache file. Keep
     # manifests, crawl metadata, hardlinks and uncatalogued outputs local.
     # Carry the primary key into the final check. Looking up each path by

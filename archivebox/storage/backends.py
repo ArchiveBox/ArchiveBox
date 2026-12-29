@@ -28,6 +28,19 @@ def valid_name(name):
     )
 
 
+def link_destination(name, target):
+    """Validate each hop, even when a later link would return to this capture."""
+    from archivebox.misc.archive_ownership import snapshot_location
+
+    root, _ = snapshot_location(CONSTANTS.ARCHIVE_DIR / name)
+    destination = os.path.normpath(os.path.join(os.path.dirname(name), target))
+    # The same owner can have both private and public captures. Sharing a
+    # username or an archive mount grants no authority over a sibling key.
+    if not valid_name(destination) or not (CONSTANTS.ARCHIVE_DIR / destination).is_relative_to(root):
+        raise SuspiciousFileOperation(name)
+    return destination
+
+
 class UploadPending(OSError):
     pass
 
@@ -215,7 +228,7 @@ class ArchiveStorage(FileSystemStorage):
                 yield from source.chunks()
 
     @contextmanager
-    def _remote_chunks(self, name):
+    def _remote_chunks(self, name, *, follow_links=True):
         from .s3 import ArchiveS3Storage
 
         backend = self.remote
@@ -224,48 +237,98 @@ class ArchiveStorage(FileSystemStorage):
         # django-storages issues two HEADs and spools the GET. A sequential
         # reader can stream a single GET unless it needs decoding or options.
         if isinstance(backend, ArchiveS3Storage) and not backend.gzip and not backend.get_object_parameters(name):
-            with read_remote(name, lambda: backend.open_body(name)) as body:
+            # During restore a missing key can be a stored link. Check that
+            # representation before waiting on an upload, otherwise rescan
+            # waits on its own claim for every successfully uploaded link.
+            stream = read_remote(name, lambda: backend.open_body(name)) if follow_links else backend.open_body(name, follow_links=False)
+            with stream as body:
                 yield body.iter_chunks(chunk_size=1024 * 1024)
         else:
             with read_remote(name, lambda: backend.open(name, "rb")) as remote:
                 yield remote.chunks()
 
     def restore(self, name, *, recorded=True):
-        """Publish a complete file only if a local producer hasn't beaten us."""
-        path = Path(self.path(name))
-        if path.is_file():
-            return path
+        """Restore the original storage tree, publishing the body before its links."""
         from archivebox.misc.archive_ownership import snapshot_location
+        from .s3 import ArchiveS3Storage
 
-        # An intermediate symlink may point at another snapshot on the same
-        # volume. A cold read must never populate that other capture.
+        path = Path(self.path(name))
         root, _ = snapshot_location(path)
-        if not path.resolve().is_relative_to(root.resolve()):
-            raise SuspiciousFileOperation(name)
-        if recorded and not self.recorded(name).filter(path=name).exists():
+        if path.is_file() and not path.is_symlink() and path.resolve() == path:
+            return path
+        if recorded and not self.recorded(name).filter(path=name).exists() and not path.is_file():
             raise FileNotFoundError(name)
-        # Only explicit cold reads wait for a download. Local opens, writes
-        # and metadata lookups never acquire a permit.
+        # Link and body can be evicted independently. Resolve each edge using
+        # the local directory entry first, then the remote one. Never copy a
+        # target's bytes into the link name or create a file through a link.
+        links = {}
+        remote = self.remote
         with _downloads:
-            if path.is_file():
-                return path
-            with self._remote_chunks(name) as chunks:
-                parent = path.parent
-                # mkdir can block on the parent inode even if the directory already exists.
-                if not parent.is_dir():
-                    parent.mkdir(parents=True, exist_ok=True)
-                with tempfile.NamedTemporaryFile(dir=parent, prefix=".archivebox-", delete=False) as tmp:
-                    try:
-                        for chunk in chunks:
-                            tmp.write(chunk)
-                        tmp.close()
-                        try:
-                            os.link(tmp.name, path)
-                        except FileExistsError:
-                            if not path.is_file():
-                                raise
-                    finally:
-                        os.unlink(tmp.name)
+            for _ in range(16):
+                if name in links:
+                    raise SuspiciousFileOperation("Cyclic archive link")
+                current = Path(self.location) / name
+                if current.parent.resolve() != current.parent or not current.is_relative_to(root):
+                    raise SuspiciousFileOperation(name)
+                if current.is_symlink():
+                    links[name] = os.readlink(current)
+                    name = link_destination(name, links[name])
+                    continue
+                if current.is_file():
+                    break
+                if isinstance(remote, FileSystemStorage):
+                    source = Path(remote.path(name))
+                    if source.parent.resolve() != source.parent:
+                        raise SuspiciousFileOperation(name)
+                    if source.is_symlink():
+                        links[name] = os.readlink(source)
+                        name = link_destination(name, links[name])
+                        continue
+                try:
+                    with self._remote_chunks(name, follow_links=False) as chunks:
+                        if not current.parent.is_dir():
+                            current.parent.mkdir(parents=True, exist_ok=True)
+                        with tempfile.NamedTemporaryFile(dir=current.parent, prefix=".archivebox-", delete=False) as tmp:
+                            try:
+                                for chunk in chunks:
+                                    tmp.write(chunk)
+                                tmp.close()
+                                try:
+                                    os.link(tmp.name, current)
+                                except FileExistsError:
+                                    if current.is_symlink() or not current.is_file():
+                                        raise
+                            finally:
+                                os.unlink(tmp.name)
+                except FileNotFoundError:
+                    if isinstance(remote, ArchiveS3Storage):
+                        name = read_remote(name, lambda name=name: remote.linked_output(name, links=links))
+                    elif remote is not None:
+                        with remote.open(name + ArchiveS3Storage.link_suffix, "rb") as stored:
+                            links[name] = os.fsdecode(stored.read(4096))
+                        name = link_destination(name, links[name])
+                    else:
+                        raise
+                    continue
+                break
+            else:
+                raise SuspiciousFileOperation("Excessive archive links")
+
+            # A concurrent producer wins. Check the exact link before reusing
+            # it, including when the reader began with a dangling local link.
+            for alias, target in reversed(links.items()):
+                link = Path(self.location) / alias
+                if not link.parent.is_dir():
+                    link.parent.mkdir(parents=True, exist_ok=True)
+                # A component followed by ".." may itself be a link. The
+                # kernel must reach precisely the body we just validated.
+                if link.parent.resolve() != link.parent or (link.parent / target).resolve() != current:
+                    raise SuspiciousFileOperation(alias)
+                try:
+                    link.symlink_to(target)
+                except FileExistsError:
+                    if not link.is_symlink() or os.readlink(link) != target:
+                        raise
         return path
 
 

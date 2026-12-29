@@ -311,11 +311,11 @@ class ArchiveS3Storage(S3Storage):
         connection: Any = self.connection
         return connection.Bucket(self.bucket_name)
 
-    def open_body(self, name):
+    def open_body(self, name, *, follow_links=True):
         def fetch(key):
             return self.transfer_client.get_object(Bucket=self.bucket_name, Key=self._normalize_name(key))["Body"]
 
-        return closing(self._read(name, fetch))
+        return closing(self._read(name, fetch, follow_links=follow_links))
 
     def sha256(self, name):
         # Compare an existing key without spooling a whole video to disk.
@@ -422,9 +422,13 @@ class ArchiveS3Storage(S3Storage):
                 else:
                     yield prefix + self._listed_name(suffix), obj
 
-    def read_link(self, key):
+    def read_link(self, key, *, suffix=True):
         try:
-            response = self.transfer_client.get_object(Bucket=self.bucket_name, Key=key + self.link_suffix, Range="bytes=0-4095")
+            response = self.transfer_client.get_object(
+                Bucket=self.bucket_name,
+                Key=key + self.link_suffix if suffix else key,
+                Range="bytes=0-4095",
+            )
         except ClientError as exc:
             if exc.response["Error"]["Code"] in {"NoSuchKey", "404"}:
                 return None
@@ -455,22 +459,20 @@ class ArchiveS3Storage(S3Storage):
         target = self.read_link(super()._normalize_name(root))
         return self._remember_root(root, linked_snapshot(root, target) if target is not None else root)
 
-    def linked_output(self, name):
-        from archivebox.misc.archive_ownership import snapshot_location
+    def linked_output(self, name, *, links=None):
+        from .backends import link_destination
 
-        # Some plugins reference another retained file (e.g. an article's
-        # images) via a relative symlink. A link cannot grant access outside
-        # the authorized snapshot, even when the destination exists in B2.
-        target = self.read_link(self._normalize_name(name))
+        # B2 encodes long keys after the suffix is added. Appending the
+        # suffix to an already encoded key can silently lose a valid link.
+        target = self.read_link(self._normalize_name(name + self.link_suffix), suffix=False)
         if not target:
             raise FileNotFoundError(name)
-        root, _ = snapshot_location(CONSTANTS.ARCHIVE_DIR / name)
-        relative = posixpath.normpath(posixpath.join(posixpath.dirname(name), target))
-        if not valid_name(relative) or not (CONSTANTS.ARCHIVE_DIR / relative).is_relative_to(root):
-            raise SuspiciousFileOperation(name)
-        return relative
+        destination = link_destination(name, target)
+        if links is not None:
+            links[name] = target
+        return destination
 
-    def _read(self, name, read):
+    def _read(self, name, read, *, follow_links=True):
         # Stored links may form a chain, e.g. article image -> response by URL ->
         # response by ID. Validate *each* hop and bound even malformed chains.
         seen = set()
@@ -496,6 +498,11 @@ class ArchiveS3Storage(S3Storage):
                     old = self._snapshot_roots.get(root, root)
                 if old != root and self.snapshot_root(root, refresh=True) != old:
                     continue
+            # Streaming can follow the body directly. A restore must see
+            # each original link so it can reuse a local target and recreate
+            # the same relative names on a different machine.
+            if not follow_links:
+                raise FileNotFoundError(name)
             seen.add(name)
             name = self.linked_output(name)
         raise SuspiciousFileOperation("Cyclic or excessive archive links")
