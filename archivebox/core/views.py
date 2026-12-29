@@ -1378,6 +1378,14 @@ def _visible_replay_snapshots_for_domain(
     ]
 
 
+def _url_alias_paths(rel_path: str) -> list[str]:
+    """Spell a requested path the ways a saved URL alias may be named."""
+    # Aliases are named after the captured URL, which keeps its %XX escapes,
+    # but Django has already decoded the request path. A plugin may also escape
+    # ":" and "*", which Windows cannot store, so try the path both ways.
+    return list(dict.fromkeys([rel_path, *(quote(rel_path, safe=f"/!$&'()+,;=@[]{kept}") for kept in (":*", ""))]))
+
+
 def _latest_replay_match(
     snapshots: list[Snapshot],
     domain: str,
@@ -1385,17 +1393,17 @@ def _latest_replay_match(
 ) -> tuple[Snapshot, Path, Path] | None:
     if not domain or not rel_path:
         return None
-    rel_to_root = Path(rel_path)
     for snapshot in snapshots:
         snapshot_root = Path(snapshot.output_dir)
         for replay_root in get_saved_page_roots(snapshot_root, snapshot.url):
-            target = replay_root / rel_to_root
-            try:
-                available = _resolve_contained_path(snapshot_root.resolve(), target).exists()
-            except (Http404, OSError, RuntimeError):
-                continue
-            if available:
-                return snapshot, replay_root, rel_to_root
+            for rel_to_root in map(Path, _url_alias_paths(rel_path)):
+                target = replay_root / rel_to_root
+                try:
+                    available = _resolve_contained_path(snapshot_root.resolve(), target).exists()
+                except (Http404, OSError, RuntimeError):
+                    continue
+                if available:
+                    return snapshot, replay_root, rel_to_root
     return None
 
 
@@ -1429,9 +1437,10 @@ def _serve_replay_path(request, snapshot_root: Path, replay_root: Path, rel_path
     rel_path = rel_path or ""
     if rel_path.endswith("/"):
         rel_path = f"{rel_path}index.html"
-    if "." not in Path(rel_path).name:
-        candidates.append(f"{rel_path.rstrip('/')}/index.html")
-    candidates.append(rel_path)
+    for path in _url_alias_paths(rel_path):
+        if "." not in Path(path).name:
+            candidates.append(f"{path.rstrip('/')}/index.html")
+        candidates.append(path)
 
     for candidate in candidates:
         try:
@@ -1612,7 +1621,7 @@ def _build_snapshot_replay_response(request: HttpRequest, snapshot: Snapshot, pa
     # path. Retrying that identical candidate would repeat remote case folding.
     roots = dict.fromkeys(snapshot.storage_path_candidates())
     for snapshot_root in roots:
-        for candidate_path in (rel_path, *fallback_relpaths):
+        for candidate_path in dict.fromkeys(name for path in (rel_path, *fallback_relpaths) for name in _url_alias_paths(path)):
             try:
                 file_started = time.perf_counter()
                 response = serve_static_with_byterange_support(

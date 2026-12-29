@@ -442,3 +442,45 @@ def test_original_domain_raw_replay_keeps_existing_url_prefix_boundary(saved_sit
     # under the same stored HTTP(S) URL prefixes as ordinary domain replay.
     Snapshot.objects.filter(pk=snapshot.pk).update(url=snapshot.url.replace("https://", "ftp://", 1))
     assert client.get(path, HTTP_HOST=DOMAIN_HOST).status_code == 404
+
+
+@pytest.mark.parametrize(
+    "saved,requested",
+    [
+        # Named as the URL was captured, with its escapes.
+        ("lib/a%7Cb.js", "lib/a%7Cb.js"),
+        ("lib/a%20b.js", "lib/a%20b.js"),
+        ("lib/%C3%A9.js", "lib/%C3%A9.js"),
+        # Named with the characters Windows cannot store escaped as well.
+        ("callback%3A6761", "callback:6761"),
+        ("w%2Ax.js", "w*x.js"),
+        # Names that already matched.
+        ("callback:6761", "callback:6761"),
+        ("w*x.js", "w*x.js"),
+    ],
+)
+def test_replay_finds_url_aliases_that_keep_escapes(client, saved_site, saved, requested):
+    from archivebox.core.routes_util import get_snapshot_host
+
+    # The oldest capture, so newer captures of the same host are searched first.
+    snapshot, _output, body = saved_site[0]
+    asset = snapshot.output_dir / "responses/news.ycombinator.com" / saved
+    asset.parent.mkdir(parents=True, exist_ok=True)
+    asset.write_bytes(body)
+    for newer, _output, _body in saved_site[1:]:
+        (newer.output_dir / "responses/news.ycombinator.com").mkdir(parents=True, exist_ok=True)
+    for host in (DOMAIN_HOST, get_snapshot_host(str(snapshot.id))):
+        response = client.get(f"/{requested}?raw=1", HTTP_HOST=host)
+        assert response.status_code == 200, host
+        assert b"".join(streaming_content(response)) == body
+    # Plugin pages link to aliases by their archive location.
+    assert client.get(f"/responses/news.ycombinator.com/{requested}?raw=1", HTTP_HOST=host).status_code == 200
+
+
+def test_replay_treats_overlong_paths_as_missing(client, saved_site):
+    from archivebox.core.routes_util import get_snapshot_host
+
+    for host in (DOMAIN_HOST, get_snapshot_host(str(saved_site[0][0].id))):
+        # The second fits as requested and exceeds PATH_MAX only once escaped.
+        for path in ("x" * 256, "/".join(["%7C" * 85] * 20)):
+            assert client.get(f"/{path}?raw=1", HTTP_HOST=host).status_code == 404

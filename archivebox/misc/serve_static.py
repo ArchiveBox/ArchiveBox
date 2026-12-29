@@ -1633,7 +1633,7 @@ def serve_static_with_byterange_support(
 
         if isinstance(error, UploadPending):
             return HttpResponse(status=503, headers={"Retry-After": "2", "Cache-Control": "no-store"})
-        if error.errno == errno.ELOOP:
+        if error.errno in (errno.ELOOP, errno.ENAMETOOLONG):
             raise Http404("Archive output is unavailable") from error
         raise
     finally:
