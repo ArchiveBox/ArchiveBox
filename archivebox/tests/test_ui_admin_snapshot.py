@@ -685,6 +685,56 @@ def test_snapshot_admin_shows_all_archive_results(admin_client, snapshot):
     assert "View all" not in table.text_content()
 
 
+def test_snapshot_admin_sorts_archive_results(
+    configured_snapshot_admin,
+    browser_runtime,
+    admin_user,
+    snapshot,
+    real_hash_projection,
+    real_noresults_projection,
+):
+    from playwright.sync_api import expect, sync_playwright
+
+    origin = configured_snapshot_admin.url
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
+        page = browser.new_page()
+        page.goto(f"{origin}/admin/login/")
+        page.locator("#id_username").fill(admin_user.username)
+        page.locator("#id_password").fill("testpassword")
+        page.locator('input[type="submit"]').click()
+        page.goto(origin + reverse("admin:core_snapshot_change", args=[snapshot.pk]))
+        table = page.locator(".archive-results-table")
+        headers = table.locator("thead button")
+        assert headers.all_text_contents() == [
+            "Details",
+            "Status",
+            "Plugin",
+            "Output",
+            "Files",
+            "Size",
+            "Completed",
+            "Process",
+            "Machine",
+            "Version",
+        ]
+        plugins = table.locator("tbody .archive-results-plugin")
+        expect(plugins).to_have_text(["hashes", "parse_txt_urls"])
+        table.locator("tbody .archive-results-output button").first.click()
+        table.locator("thead .archive-results-plugin button").click()
+        expect(plugins).to_have_text(["parse_txt_urls", "hashes"])
+        expect(table.locator("tbody tr:last-child")).to_be_visible()
+        expect(table.locator("tbody tr:last-child")).to_contain_text(str(real_hash_projection[1].pk))
+        size = table.locator("thead .archive-results-size button")
+        size.click()
+        expect(plugins).to_have_text(["hashes", "parse_txt_urls"])
+        size.press("Enter")
+        expect(plugins).to_have_text(["parse_txt_urls", "hashes"])
+        expect(table.locator("th[aria-sort]")).to_have_attribute("aria-sort", "ascending")
+        expect(table.locator("th[aria-sort]")).to_have_text("Size")
+        browser.close()
+
+
 def test_snapshot_admin_archive_results_escape_extractor_output(admin_client, snapshot, real_hash_projection):
     from archivebox.core.models import ArchiveResult
 

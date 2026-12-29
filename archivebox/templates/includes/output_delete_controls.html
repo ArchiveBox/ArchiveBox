@@ -13,16 +13,38 @@
             })
         }
 
-        for (const sortButton of document.querySelectorAll('[data-output-size-sort]')) {
-            sortButton.addEventListener('click', () => {
-                const tbody = sortButton.closest('table').tBodies[0]
-                const direction = sortButton.dataset.direction === 'desc' ? 'asc' : 'desc'
-                const groups = [...tbody.querySelectorAll('tr[data-output-size]')].map((row) => [row, row.nextElementSibling])
-                groups.sort((left, right) => (Number(left[0].dataset.outputSize) - Number(right[0].dataset.outputSize)) * (direction === 'asc' ? 1 : -1))
-                groups.forEach((rows) => rows.forEach((row) => tbody.appendChild(row)))
-                sortButton.dataset.direction = direction
-                sortButton.textContent = `Size ${direction === 'asc' ? '▲' : '▼'}`
-                sortButton.closest('th').setAttribute('aria-sort', direction === 'asc' ? 'ascending' : 'descending')
+        for (const table of document.querySelectorAll('.archive-results-table')) {
+            const tbody = table.tBodies[0]
+            table.tHead.addEventListener('click', (event) => {
+                const button = event.target.closest('button')
+                if (!button) return
+                const header = button.closest('th')
+                // The first column contains fixed-width hex IDs. Numeric collation
+                // would put 0c before 00dd, but is useful for counts, PIDs and versions.
+                const collator = new Intl.Collator(undefined, {numeric: header.cellIndex !== 0, sensitivity: 'base'})
+                const descending = header.hasAttribute('aria-sort')
+                    ? header.ariaSort === 'ascending'
+                    : header.matches('.archive-results-size, .archive-results-files, .archive-results-completed')
+
+                // Move the existing detail row with its result so open outputs
+                // and pending actions survive sorting without reloading the form.
+                const groups = [...tbody.querySelectorAll('tr[data-output-size]')].map(row => {
+                    const details = row.nextElementSibling
+                    // The visible size is rounded and the output preview is truncated.
+                    const value = button.hasAttribute('data-output-size-sort') ? row.dataset.outputSize
+                        : header.matches('.archive-results-output') ? details.querySelector('pre').textContent
+                        : row.cells[header.cellIndex].textContent.trim()
+                    return {row, details, value}
+                })
+                groups.sort((a, b) => {
+                    // Keep missing process data and unfinished results last in either direction.
+                    if (a.value === '-' || b.value === '-') return (a.value === '-') - (b.value === '-')
+                    const order = collator.compare(a.value, b.value)
+                    return descending ? -order : order
+                })
+                for (const {row, details} of groups) tbody.append(row, details)
+                table.tHead.querySelector('[aria-sort]')?.removeAttribute('aria-sort')
+                header.ariaSort = descending ? 'descending' : 'ascending'
             })
         }
 

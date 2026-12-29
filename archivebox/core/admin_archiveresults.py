@@ -97,7 +97,7 @@ def get_process_link_label(process) -> str:
 
 
 def render_archiveresults_list(archiveresults_qs, config=None, can_delete=False):
-    """Render every result for the snapshot so size sorting covers all outputs."""
+    """Render every result so sorting in the browser covers the whole snapshot."""
 
     results = list(
         # The snapshot admin prefetches only summary fields. Clear that
@@ -324,19 +324,19 @@ def render_archiveresults_list(archiveresults_qs, config=None, can_delete=False)
             <table class="archive-results-table" style="width: 100%; min-width: 1100px; border-collapse: collapse; font-size: 14px;">
                 <thead>
                     <tr style="background: light-dark(#f8fafc, var(--base)); border-bottom: 2px solid light-dark(#e2e8f0, var(--line));">
-                        <th>Details</th>
-                        <th>Status</th>
+                        <th><button type="button">Details</button></th>
+                        <th><button type="button">Status</button></th>
                         <th style="width: 24px;"></th>
-                        <th class="archive-results-plugin">Plugin</th>
-                        <th class="archive-results-output">Output</th>
-                        <th class="archive-results-files">Files</th>
+                        <th class="archive-results-plugin" aria-sort="ascending"><button type="button">Plugin</button></th>
+                        <th class="archive-results-output"><button type="button">Output</button></th>
+                        <th class="archive-results-files"><button type="button">Files</button></th>
                         <th class="archive-results-size">
-                            <button type="button" data-output-size-sort style="all: unset; cursor: pointer;">Size ↕</button>
+                            <button type="button" data-output-size-sort>Size</button>
                         </th>
-                        <th class="archive-results-completed">Completed</th>
-                        <th>Process</th>
-                        <th>Machine</th>
-                        <th>Version</th>
+                        <th class="archive-results-completed"><button type="button">Completed</button></th>
+                        <th><button type="button">Process</button></th>
+                        <th><button type="button">Machine</button></th>
+                        <th><button type="button">Version</button></th>
                         <th class="archive-results-actions-cell">Actions</th>
                     </tr>
                 </thead>

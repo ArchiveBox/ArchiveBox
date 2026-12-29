@@ -1639,7 +1639,45 @@ body.model-crawl.change-list #result_list td.field-short_id a {
     text-align: right;
 }
 
-.archive-results-table .archive-results-output button {
+#content .archive-results-table th:has(button) {
+    padding: 0;
+}
+
+.archive-results-table th button {
+    all: unset;
+    display: block;
+    box-sizing: border-box;
+    width: 100%;
+    padding: 8px;
+    cursor: pointer;
+}
+
+.archive-results-table th button:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: -2px;
+}
+
+.archive-results-table th button::after {
+    content: " ↕";
+    opacity: 0.55;
+}
+
+.archive-results-table th[aria-sort] button,
+.archive-results-table th button:hover {
+    color: light-dark(#2563eb, var(--blue));
+}
+
+.archive-results-table th[aria-sort="ascending"] button::after {
+    content: " ↑";
+    opacity: 1;
+}
+
+.archive-results-table th[aria-sort="descending"] button::after {
+    content: " ↓";
+    opacity: 1;
+}
+
+.archive-results-table td.archive-results-output button {
     border: 0;
     background: none;
     margin: 0;
@@ -1650,7 +1688,7 @@ body.model-crawl.change-list #result_list td.field-short_id a {
     cursor: pointer;
 }
 
-.archive-results-output button::before {
+td.archive-results-output button::before {
     content: "▸";
     color: light-dark(#64748b, var(--muted));
     margin-right: 6px;
