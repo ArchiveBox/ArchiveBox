@@ -1,0 +1,43 @@
+archivebox/cli/archivebox_crawl.py
+  s_3904e21b37ea98::t_6a35f496c80c86 437-443,449-451
+archivebox/core/models.py
+  s_3904e21b37ea98::t_265cfbe65ca535 1850,1857-1871
+archivebox/core/rescan.py
+  s_3904e21b37ea98::t_1455bc3395b1d5 1090-1096,1098,1103-1104,1106-1107,1119,1137,1147,1165,1305-1307,1309
+archivebox/crawls/owner_transfer.py
+  s_3904e21b37ea98::t_7cbb62e4e652cd 262,316-320
+archivebox/progressmonitor/views.py
+  s_3904e21b37ea98::t_3056d8504e7e59 293
+archivebox/storage/workers.py
+  s_3904e21b37ea98::t_5f8f222d680441 522,525,528,539-549,565,926,1016,1133,1146,1158,1170,1174-1183,1186,1189-1192,1204-1207,1210,1231,1238-1253,1465,1469-1473,1506-1507,1531,1533-1534,1631-1638,1641-1642
+archivebox/tests/test_postgres_backend.py
+  s_3904e21b37ea98::t_5b15c89592eb62 1686,1735-1819
+archivebox/tests/test_storage_files.py
+  s_3904e21b37ea98::t_a501fb2de02161 2295,2297-2300,2331-2333,2350,2379-2385
+archivebox/tests/test_ui_progress_metrics.py
+  s_3904e21b37ea98::t_b91b42d06916d4 130-143
+archivebox/workers/archive_jobs.py
+  s_3904e21b37ea98::t_143c723ff0005a 41,121-122,134-138,158-164,168-177,179-180,188-189,209,215
+etc/package.json
+  s_3904e21b37ea98::t_12be078ff3b83a 3
+pyproject.toml
+  s_3904e21b37ea98::t_5b6b86ab5cb0b9 3,453
+uv.lock
+  s_3904e21b37ea98::t_306ee58fdefe2a 144
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "7899d7edea50ae5016bada4b5f3cf5987f21af22",
+  "prompts": {},
+  "sessions": {
+    "s_3904e21b37ea98": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c31c-cb8c-7201-9667-d0880fd7ef89",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
