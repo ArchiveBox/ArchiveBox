@@ -292,13 +292,21 @@ Open `https://admin.example.org/admin/` to complete setup and create your admin.
 Check `https://web.example.org`, sign in on the admin hostname, and open a saved
 capture. Confirm its raw HTML loads from a `snap-…` hostname with valid HTTPS.
 
-ArchiveBox supports multiple servers for one collection. Each server runs
+ArchiveBox supports multiple servers for one collection. By default, each server runs
 the web UI, admin, REST API, and crawler. Servers run separate crawls in
 parallel. Once a server claims a crawl, it keeps all its URLs through retries,
 pauses, and local runner restarts. Another server can resume unfinished work
 when the owner's claim expires. Run `archivebox add` inside the server
 container to capture locally, or use `archivebox add --bg` to let any server
 claim the new crawl.
+
+To serve **only the web UI and REST API**, use `archivebox server --web-only`
+as shown in the commented example in [docker-compose.cluster.yml](https://github.com/ArchiveBox/docker-archivebox/blob/main/docker-compose.cluster.yml).
+Give the host its own `ARCHIVEBOX_MACHINE_ID` and `/data`. Connect it to the
+cluster’s writable PostgreSQL endpoint, shared storage and private Sonic endpoint.
+Run `docker compose up -d archivebox` and check `/ready/`. Other servers process
+queued jobs. For one HTTPS hostname, set `BASE_URL` to its URL and
+`SERVER_SECURITY_MODE=safe-onedomain-nojsreplay`.
 
 | Deployment | What to share |
 | --- | --- |
