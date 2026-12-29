@@ -2392,6 +2392,7 @@ class AddView(UserPassesTestMixin, FormView):
                     "max_urls",
                     "crawl_timeout",
                     "crawl_max_concurrent_snapshots",
+                    "crawl_affinity",
                     "schedule",
                 ):
                     if field in self.request.GET:
@@ -2421,6 +2422,15 @@ class AddView(UserPassesTestMixin, FormView):
     @timed_admin_view
     @method_decorator(never_cache)
     def get(self, request, *args, **kwargs):
+        if "preview_affinity" in request.GET:
+            from archivebox.crawls.affinity import preview
+
+            if not self._can_override_crawl_config():
+                return HttpResponseForbidden()
+            try:
+                return JsonResponse({"matches": preview(request.GET["preview_affinity"].strip())})
+            except ValueError as error:
+                return JsonResponse({"error": str(error)}, status=400)
         if "persona_config" not in request.GET:
             return super().get(request, *args, **kwargs)
 
@@ -2650,7 +2660,7 @@ class AddView(UserPassesTestMixin, FormView):
             excluded_keys = (
                 host_config_keys()
                 | UI_MANAGED_CONFIG_KEYS
-                | {"DEFAULT_URL_DENYLIST"}
+                | {"DEFAULT_URL_DENYLIST", "CRAWL_AFFINITY"}
                 | {name.upper() for key, names in _plugin_enabled_input_names() if key in picker_flags for name in names}
             )
             raw_config = redact_sensitive_config(
@@ -2733,6 +2743,8 @@ class AddView(UserPassesTestMixin, FormView):
             context["prepare_add_plugin_groups"] = prepare_plugin_groups
         else:
             prepare_plugin_groups()
+        from archivebox.crawls.affinity import affinity_fields
+
         recent_personas = sorted(personas, key=operator.attrgetter("created_at"), reverse=True)[:5]
         return {
             **context,
@@ -2751,6 +2763,7 @@ class AddView(UserPassesTestMixin, FormView):
                 if settings.CUSTOM_TEMPLATES_ENABLED
                 else {}
             ),
+            **(affinity_fields() if can_override_crawl_config else {}),
             "recent_personas": recent_personas,
             "can_override_crawl_config": can_override_crawl_config,
             "stdout": "",
@@ -2820,6 +2833,10 @@ class AddView(UserPassesTestMixin, FormView):
             config["TIMEOUT"] = int(timeout)
         config.update(plugin_config)
         config.update(custom_config)
+        if can_override_crawl_config and form.add_prefix("crawl_affinity") in form.data:
+            affinity = form.cleaned_data["crawl_affinity"]
+            if affinity != effective_config.CRAWL_AFFINITY:
+                config["CRAWL_AFFINITY"] = affinity
         # The visible choice wins over defaults copied from a persona or preset.
         config["PERMISSIONS"] = permissions
         # Native multiline filter fields remain authoritative over their

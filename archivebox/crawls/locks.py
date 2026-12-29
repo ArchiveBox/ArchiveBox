@@ -197,6 +197,11 @@ def renew_queued_crawls(process) -> Generator[None]:
     stop = threading.Event()
 
     def renew():
+        from django.db.models import UUIDField
+        from django.db.models.fields.json import KT
+        from django.db.models.functions import Cast
+        from archivebox.crawls.affinity import matches_current_machine
+        from archivebox.crawls.models import Crawl
         from archivebox.machine.detect import get_host_stats
         from archivebox.machine.models import Machine
 
@@ -228,12 +233,18 @@ def renew_queued_crawls(process) -> Generator[None]:
                         if uses_crawl_claims():
                             # A hard local takeover leaves auxiliary requests linked
                             # to an exited runner. Resume them on this machine too.
-                            _queued_crawls().filter(
+                            queued = _queued_crawls().filter(
                                 Q(parent_id__isnull=True)
                                 | Q(parent__process_type=process.TypeChoices.ORCHESTRATOR, parent__status=process.StatusChoices.EXITED),
                                 machine_id=process.machine_id,
                                 retry_at__gt=Now(),
-                            ).update(
+                            )
+                            # An edited pin or changed IP must not keep renewing a
+                            # reservation that excludes every eligible peer.
+                            ids = queued.values_list(Cast(KT("env__CRAWL_ID"), UUIDField()), flat=True)
+                            pins = Crawl.objects.filter(pk__in=ids).values_list("pk", KT("config__CRAWL_AFFINITY"))
+                            excluded = [pk.hex for pk, query in pins if not matches_current_machine(query)]
+                            queued.exclude(env__CRAWL_ID__in=excluded).update(
                                 parent_id=None,
                                 retry_at=Now() + timedelta(seconds=ACTIVE_STATE_LEASE_SECONDS),
                             )
@@ -325,8 +336,9 @@ def queue_crawl_on_machine(key, machine_id, *, parent_id=None):
         )
 
 
-def _claim_crawl(key, process, *, temporary, concurrent=False):
+def _claim_crawl(key, process, *, temporary, concurrent=False, affinity=None):
     from django.db import transaction
+    from django.db.models.fields.json import KT
     from django.db.models.functions import Now
 
     from archivebox.crawls.models import Crawl
@@ -337,7 +349,9 @@ def _claim_crawl(key, process, *, temporary, concurrent=False):
     # pause or cancel immediately after commit. Crawl.retry_at is allowed to
     # change during capture, so the independent Process lease owns all siblings.
     with sqlite_immediate_transaction_mode("default"), transaction.atomic():
-        crawl = Crawl.objects.select_for_update(no_key=True).only("status").get(pk=key)
+        status, current = Crawl.objects.select_for_update(no_key=True).values_list("status", KT("config__CRAWL_AFFINITY")).get(pk=key)
+        if affinity is not None and (current or "") != affinity:
+            return None
         # Wait for a concurrent renewal to finish before testing its deadline.
         owners = _crawl_owners().filter(env__CRAWL_ID=key)
         if owners.select_for_update().exists() and owners.filter(retry_at__gt=Now()).exists():
@@ -347,7 +361,7 @@ def _claim_crawl(key, process, *, temporary, concurrent=False):
         # Sealing cancels a queued run, never another live filesystem operation.
         if queued.select_for_update().exists():
             live = _reserved_crawls().filter(env__CRAWL_ID=key, retry_at__gt=Now())
-            if crawl.status == Crawl.StatusChoices.SEALED:
+            if status == Crawl.StatusChoices.SEALED:
                 live = live.filter(parent_id__isnull=False)
             elif not temporary or concurrent:
                 live = live.exclude(machine_id=process.machine_id, parent_id__isnull=True)
@@ -372,7 +386,7 @@ def _claim_crawl(key, process, *, temporary, concurrent=False):
         if (
             claimed
             and uses_crawl_claims()
-            and crawl.status != Crawl.StatusChoices.SEALED
+            and status != Crawl.StatusChoices.SEALED
             and process.process_type == Process.TypeChoices.ORCHESTRATOR
         ):
             # Publish both claims together. Even a hard local process kill
@@ -455,7 +469,7 @@ def crawl_claim_lost() -> bool:
 
 
 @contextmanager
-def crawl_lifecycle_lock(crawl_id: str, *, blocking: bool = True, concurrent: bool = False) -> Generator[bool]:
+def crawl_lifecycle_lock(crawl_id: str, *, blocking: bool = True, concurrent: bool = False, capture: bool = False) -> Generator[bool]:
     from archivebox.uuid_compat import compact_uuid
 
     # Even an ad hoc CLI without a machine ID can share the database with
@@ -485,7 +499,20 @@ def crawl_lifecycle_lock(crawl_id: str, *, blocking: bool = True, concurrent: bo
         previous_env, previous_retry = process.env, process.retry_at
         while True:
             try:
-                owner = _claim_crawl(key, process, temporary=temporary, concurrent=concurrent)
+                affinity = None
+                if capture:
+                    from django.db.models.fields.json import KT
+                    from archivebox.crawls.affinity import matches_current_machine
+
+                    # Refresh network data outside the transaction. Compare the expression
+                    # under the row lock so a concurrent edit cannot admit the wrong node.
+                    affinity = Crawl.objects.values_list(KT("config__CRAWL_AFFINITY"), flat=True).get(pk=key) or ""
+                    if not matches_current_machine(affinity):
+                        if blocking:
+                            raise ValueError(f"This machine does not match CRAWL_AFFINITY for crawl {key}")
+                        yield False
+                        return
+                owner = _claim_crawl(key, process, temporary=temporary, concurrent=concurrent, affinity=affinity)
                 if owner is not None:
                     break
             except Crawl.DoesNotExist:

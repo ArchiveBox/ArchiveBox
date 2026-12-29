@@ -218,12 +218,17 @@ def process_stdin_records() -> int:
     for binary_id in binary_ids:
         run_binary(binary_id)
 
+    from archivebox.crawls.affinity import matches_current_machine
+
     targeted_crawl_ids = full_crawl_ids | set(snapshot_ids_by_crawl)
     if targeted_crawl_ids:
         for crawl_id in sorted(targeted_crawl_ids):
             try:
                 crawl = Crawl.objects.get(id=crawl_id)
             except Crawl.DoesNotExist:
+                continue
+            if not matches_current_machine((crawl.config or {}).get("CRAWL_AFFINITY")):
+                logger.info("Leaving crawl %s queued for a matching runner", crawl_id)
                 continue
             if not crawl.claim_processing_lock(lock_seconds=10):
                 logger.info("Crawl %s is already owned by another runner", crawl_id)
@@ -285,14 +290,15 @@ def run_runner(
         from django.utils import timezone
         from archivebox.crawls.models import Crawl
 
+        from archivebox.crawls.affinity import matches_current_machine
         from archivebox.crawls.locks import owned_crawl_ids
 
         requested = Crawl.objects.filter(id=crawl_id, status__in=Crawl.RUNNABLE_STATES)
         requested = requested.exclude(pk__in=owned_crawl_ids())
         now = timezone.now()
         # Local takeover cannot displace a process on another machine.
-        crawl = requested.only("retry_at").first()
-        if crawl is not None:
+        crawl = requested.only("retry_at", "config").first()
+        if crawl is not None and matches_current_machine((crawl.config or {}).get("CRAWL_AFFINITY")):
             requested.filter(pk=crawl.pk, retry_at=crawl.retry_at).update(retry_at=now, modified_at=now)
     # Interactivity follows terminal ownership, not the spelling of the command.
     # A supervised add worker has pipes and receives terminal intent/answers from
@@ -479,6 +485,7 @@ def run_snapshot_worker(snapshot_id: str, *, daemon: bool = False) -> int:
     from archivebox.machine.models import Process
     from archivebox.core.models import Snapshot
     from archivebox.workers.runner import run_due_snapshot
+    from archivebox.crawls.affinity import matches_current_machine
     from django.utils import timezone
 
     current = Process.current()
@@ -493,6 +500,8 @@ def run_snapshot_worker(snapshot_id: str, *, daemon: bool = False) -> int:
         with foreground_shutdown_signals(), foreground_parent_watchdog():
             for _ in range(10):
                 snapshot = Snapshot.objects.select_related("crawl").get(id=snapshot_id)
+                if not matches_current_machine((snapshot.crawl.config or {}).get("CRAWL_AFFINITY")):
+                    break
                 if snapshot.retry_at is None:
                     snapshot.update_and_requeue(retry_at=timezone.now())
                 elif snapshot.retry_at > timezone.now():

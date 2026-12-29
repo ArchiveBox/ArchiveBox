@@ -328,7 +328,11 @@
       for (const name of lookups.keys()) {
         if (name.startsWith(field+'__')) children.add(name.slice(field.length+2).split('__')[0]);
       }
-      for (const child of children) add(base+child+'__','');
+      for (const child of children) {
+        const op = lookup[base+child];
+        if (op) add(base+child+':',op.description);
+        add(base+child+'__','');
+      }
       return suggestions;
     }
     function completions(token, wholeToken, parts) {

@@ -112,7 +112,7 @@ def plugin_operators():
     return registered
 
 
-def parse(source):
+def parse(source, *, django=False):
     if len(source) > 4096:
         raise ValueError("Query exceeds 4096 characters")
     tokens = []
@@ -158,20 +158,23 @@ def parse(source):
         field, sep, value = word.partition(":")
         # Accept Django lookup notation pasted from a filter. Keep plain
         # key=value text and URL query parameters as ordinary search terms.
-        if re.match(r"^[a-z][a-z0-9_.]*__[a-z_]+=", word, re.I):
+        if not django and re.match(r"^[a-z][a-z0-9_.]*__[a-z_]+=", word, re.I):
             field, sep, value = word.partition("=")
         if not sep or word.lower().startswith(("https://", "http://")):
             return Term("word", word)
-        field = field.lower()
-        field = ALIASES.get(field) or field
-        if (
-            field != "deep"
-            and field not in OPERATORS
-            and not re.fullmatch(r"[a-z][a-z0-9_.]*__[a-z_]+", field)
-            and field not in plugin_operators()
-        ):
-            raise ValueError(f"Unknown field {field}")
-        if field in ("tags", "plugins", "filetype"):
+        # Django resolves model paths itself. Preserve case for JSON keys
+        # and avoid applying Snapshot-specific aliases to other models.
+        if not django:
+            field = field.lower()
+            field = ALIASES.get(field) or field
+            if (
+                field != "deep"
+                and field not in OPERATORS
+                and not re.fullmatch(r"[a-z][a-z0-9_.]*__[a-z_]+", field)
+                and field not in plugin_operators()
+            ):
+                raise ValueError(f"Unknown field {field}")
+        if not django and field in ("tags", "plugins", "filetype"):
             # A quoted list item can contain commas, spaces or colons. Split
             # before decoding quotes; splitting the decoded value loses that boundary.
             start = tokens[i - 1][1] + word.index(":") + 1
@@ -206,13 +209,13 @@ def parse(source):
             )
         if not value and (quoted := peek()) and quoted.startswith('"') and tokens[i][1] == tokens[i - 1][2]:
             value = json.loads(quoted)
-            if field == "deep":
+            if not django and field == "deep":
                 field = "literal"
             i += 1
         if not value:
             raise ValueError(f"Empty {field}")
         # Bookmarked searches from the old UI now use ordinary indexed text.
-        return Term("word" if field == "deep" else field, value)
+        return Term("word" if not django and field == "deep" else field, value)
 
     def conjunction():
         nonlocal i

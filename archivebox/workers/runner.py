@@ -25,6 +25,7 @@ from uuid import UUID
 from asgiref.sync import sync_to_async
 from django.core.exceptions import ValidationError
 from django.db.models import OuterRef, Q, Subquery
+from django.db.models.fields.json import KT, KeyTextTransform
 from django.utils import timezone
 from abx_dl.catalog import PluginCatalog
 
@@ -341,7 +342,7 @@ def _run_spare_crawl(pk):
     # Selection can race another daemon. Only the winner registers slots
     # and runs setup, using exactly the same admission as the main loop.
     try:
-        with crawl_lifecycle_lock(str(pk), blocking=False, concurrent=True) as claimed:
+        with crawl_lifecycle_lock(str(pk), blocking=False, concurrent=True, capture=True) as claimed:
             if not claimed or collection_read_only():
                 return
             snapshot = _due_snapshots().filter(crawl_id=pk).order_by("depth", "created_at", "pk").first()
@@ -2286,7 +2287,7 @@ def run_crawl(
     claimed_snapshot: tuple[str, str, datetime] | None = None,
     on_admission: Callable[[], None] | None = None,
 ) -> None:
-    with crawl_lifecycle_lock(crawl_id):
+    with crawl_lifecycle_lock(crawl_id, capture=True):
         _run_crawl_locked(
             crawl_id,
             snapshot_ids=snapshot_ids,
@@ -2563,7 +2564,7 @@ def run_due_crawl(
     schedule_all_crawls: bool = False,
     wait_for_resources: bool = True,
 ) -> bool:
-    with crawl_lifecycle_lock(str(crawl.id), blocking=False) as claimed:
+    with crawl_lifecycle_lock(str(crawl.id), blocking=False, capture=True) as claimed:
         if not claimed:
             return False
         return _run_due_crawl_locked(
@@ -2694,7 +2695,7 @@ def run_due_snapshot(
     schedule_all_crawls: bool = False,
     wait_for_resources: bool = True,
 ) -> bool:
-    with crawl_lifecycle_lock(str(snapshot.crawl_id), blocking=False) as claimed:
+    with crawl_lifecycle_lock(str(snapshot.crawl_id), blocking=False, capture=True) as claimed:
         if not claimed:
             return False
         return _run_due_snapshot_locked(
@@ -3036,7 +3037,7 @@ def run_install(*, plugin_names: list[str] | None = None) -> None:
 def _first_due_id(queryset, *, newest_first: bool = False):
     from archivebox.core.models import Snapshot
     from archivebox.crawls.models import Crawl
-
+    from archivebox.crawls.affinity import matches_current_machine
     from archivebox.crawls.base_algorithm import deferred_crawls
 
     ordering = ("-retry_at", "-created_at") if newest_first else ("retry_at", "created_at")
@@ -3062,10 +3063,22 @@ def _first_due_id(queryset, *, newest_first: bool = False):
     # queue index, then apply status/parent filters to those IDs. This also
     # bounds PostgreSQL reads and keeps every cursor closed before a CAS claim.
     due_ids = due.order_by(*ordering).values_list("id", flat=True).paged_iterator(chunk_size=100)
+    # Thousands of due siblings may share a pin. Recheck on the next scan and at claim time.
+    excluded_pins = set()
     for candidate_ids in batched(due_ids, 100):
-        match = queryset.filter(id__in=candidate_ids).order_by(*ordering).values_list("id", flat=True).first()
-        if match is not None:
-            return match
+        candidates = queryset.filter(id__in=candidate_ids).order_by(*ordering)
+        if queryset.model not in (Snapshot, Crawl):
+            if (match := candidates.values_list("id", flat=True).first()) is not None:
+                return match
+            continue
+        # A pinned head must not hide later work or change retry_at for eligible peers.
+        field = "crawl__config" if queryset.model is Snapshot else "config"
+        for pk, query in candidates.values_list("id", KeyTextTransform("CRAWL_AFFINITY", field)):
+            if query in excluded_pins:
+                continue
+            if matches_current_machine(query):
+                return pk
+            excluded_pins.add(query)
     return None
 
 
@@ -3092,17 +3105,17 @@ def _next_snapshot_crawl_id(active_snapshots, *, scoped=False):
     # An unparsed submission has only a parent retry_at. Compare it with
     # both queued and interrupted snapshots, or even a single older retry
     # queue can starve every new add. A scoped run has no other contender.
-    if not scoped and (
-        Crawl.objects.filter(
+    if not scoped:
+        from archivebox.crawls.affinity import matches_current_machine
+
+        unparsed = Crawl.objects.filter(
             status=Crawl.StatusChoices.QUEUED,
             retry_at__gt=newest["retry_at"],
             retry_at__lte=timezone.now(),
             snapshot_set__isnull=True,
-        )
-        .exclude(pk__in=owned_crawl_ids())
-        .exists()
-    ):
-        return None
+        ).exclude(pk__in=owned_crawl_ids())
+        if any(matches_current_machine(query) for query in unparsed.values_list(KT("config__CRAWL_AFFINITY"), flat=True)):
+            return None
     return newest["crawl_id"]
 
 

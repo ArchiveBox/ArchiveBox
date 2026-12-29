@@ -197,7 +197,38 @@
     const personaSelect = document.querySelector('select[name="persona"]');
     const personaStatus = document.getElementById('add-persona-status');
     const submitButton = form.querySelector('#submit');
+    const affinity = form.elements.namedItem('crawl_affinity');
+    if (affinity) {
+        const section = affinity.closest('#crawl-affinity');
+        const preview = section.querySelector('.help-text');
+        const limits = section.closest('details');
+        let timer, request;
+        function updateMatches() {
+            clearTimeout(timer);
+            request?.abort();
+            preview.textContent = '';
+            if (!limits.open) return;
+            const {signal} = request = new AbortController();
+            timer = setTimeout(async () => {
+                try {
+                    const response = await fetch('?' + new URLSearchParams({preview_affinity: affinity.value}), {signal});
+                    const {matches, error} = await response.json();
+                    if (signal.aborted) return;
+                    preview.textContent = error || (matches.length
+                        ? 'Matching runners · ' + matches.slice(0, 4).join('  •  ') + (matches.length > 4 ? '  +' + (matches.length - 4) : '')
+                        : 'No matching runners online. The crawl will wait.');
+                } catch {
+                    if (!signal.aborted) preview.textContent = 'Machine preview unavailable.';
+                }
+            }, 200);
+        }
+        limits.addEventListener('toggle', updateMatches);
+        section.addEventListener('input', updateMatches);
+        affinity.addEventListener('archivebox:load', updateMatches);
+        updateMatches();
+    }
     const personaFieldKeys = {
+        crawl_affinity: 'CRAWL_AFFINITY',
         crawl_max_concurrent_snapshots: 'CRAWL_MAX_CONCURRENT_SNAPSHOTS',
         delete_after: 'DELETE_AFTER',
         timeout: 'TIMEOUT',
@@ -219,7 +250,7 @@
                 const control = form.elements.namedItem(name);
                 // A quantity or concurrency field also has a slider or a
                 // visible input that can replace the underlying named value.
-                return control?.closest('.crawl-limit-field, .permissions-field, .url-filters-toggle') || control;
+                return control?.closest('#crawl-affinity, .crawl-limit-field, .permissions-field, .url-filters-toggle') || control;
             }).filter(Boolean);
             const sections = [...form.querySelectorAll('#plugin-settings, #id_config_container')];
             const presets = [...form.querySelectorAll('.preset-btn[data-preset], .select-all-btn')];
@@ -440,6 +471,10 @@
         appliedPersona = personaName;
         form.dataset.defaultDenylist = effectiveConfig.DEFAULT_URL_DENYLIST ?? '';
         updatePersonaButtonHighlights(personaName);
+        if (affinity) {
+            affinity.value = effectiveConfig.CRAWL_AFFINITY || '';
+            affinity.dispatchEvent(new Event('archivebox:load'));
+        }
         const concurrencyInput = document.querySelector('input[name="crawl_max_concurrent_snapshots"]');
         const concurrencyValue = effectiveConfig.CRAWL_MAX_CONCURRENT_SNAPSHOTS;
         if (concurrencyInput && concurrencyValue !== undefined && concurrencyValue !== null) {
@@ -1421,7 +1456,7 @@
         if (applyingPluginPreset || restoringFormState || personaRequest) return;
         const state = {version: 2, persona: preferredPersona};
         document.querySelectorAll('#add-form input, #add-form textarea, #add-form select').forEach(el => {
-            if (!el.name || el.name === 'csrfmiddlewaretoken' || el.name === 'url' || el === personaSelect) return;
+            if (!el.name || el === affinity || el.name === 'csrfmiddlewaretoken' || el.name === 'url' || el === personaSelect) return;
             if (initialLimits.get(el) === el.value) return;
             if (Object.hasOwn(ruleSummaries, el.name) && el.value === el.defaultValue) return;
             if (el.name === 'config' || el.name.startsWith('plugin_config__') || el.closest('#id_config_container')) return;
@@ -1526,6 +1561,7 @@
 
     function restorePrefilledField({el, value, checked}) {
         el.value = value;
+        if (el === affinity) el.dispatchEvent(new Event('archivebox:load'));
         if (el.type === 'checkbox' || el.type === 'radio') el.checked = checked;
         if (el.type === 'hidden') el.dispatchEvent(new Event('archivebox:sync-tags', {bubbles: true}));
         // Keep the visible quantity controls synchronized with their canonical inputs.

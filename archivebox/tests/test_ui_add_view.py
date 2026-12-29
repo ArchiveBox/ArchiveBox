@@ -1678,3 +1678,73 @@ def test_web_add_signed_in_external_click_without_public_add(admin_user):
     assert snapshot.crawl.persona.name == "Anonymous"
     assert snapshot.permissions == "public"
     assert snapshot.crawl.created_by == admin_user
+
+
+def test_crawl_affinity(client, admin_user, initialized_persona, add_staff):
+    from archivebox.crawls.base_algorithm import preferred_crawl_id
+    from archivebox.workers.runner import _first_due_id, _due_snapshots, run_due_crawl, run_due_snapshot
+    from archivebox.machine.models import NetworkInterface
+
+    client.force_login(admin_user)
+    machine = Machine.current()
+    iface = NetworkInterface.current(refresh=True)
+    host = machine.hostname
+    other = f'~hostname:"{host}"'
+    initialized_persona.config = {"CRAWL_AFFINITY": other}
+    initialized_persona.save()
+    page = client.get(reverse("add"), HTTP_HOST=ADMIN_HOST)
+    field = fromstring(page.content).xpath('//div[@id="crawl-affinity"]//input[@name="crawl_affinity"]')
+    assert field[0].get("value") == other
+    operators = json.loads(field[0].getparent().get("data-operators"))
+    assert {"hostname", "os_arch", "iface__ip_public", "iface__ip_local"} <= {item["key"] for item in operators}
+    lookups = json.loads(field[0].getparent().get("data-lookups"))
+    assert any("iface__ip_public" in fields and "startswith" in ops for fields, ops in lookups["fields"])
+    for invalid in ("hostname__exact=local", "os_arch__bad:1", "iface__bad:1", "num_uses_failed__range:0"):
+        assert client.get(reverse("add"), {"preview_affinity": invalid}, HTTP_HOST=ADMIN_HOST).status_code == 400
+    preview = client.get(reverse("add"), {"preview_affinity": other}, HTTP_HOST=ADMIN_HOST)
+    assert preview.json() == {"matches": []}
+    data = {**ADD_FORM_DEFAULTS, "url": "https://news.ycombinator.com/"}
+    assert client.post(reverse("add"), data=data, HTTP_HOST=ADMIN_HOST).status_code == 302
+    pinned = Crawl.objects.get()
+    assert pinned.config["CRAWL_AFFINITY"] == other
+    assert _first_due_id(Crawl.objects.all()) is None
+    assert not run_due_crawl(pinned, lock_seconds=10)
+    child = Snapshot.from_json({"url": pinned.urls}, overrides={"crawl": pinned})
+    assert child and child.retry_at
+    assert not run_due_snapshot(child, lock_seconds=10)
+    assert Snapshot.objects.get(pk=child.pk).retry_at == child.retry_at
+
+    data.update(
+        url="https://archivebox.io/",
+        crawl_affinity=f'{other} OR (os_arch__iexact:"{machine.os_arch}" AND iface__ip_local:"{iface.ip_local}" '
+        f'AND iface__ip_public__startswith:"{iface.ip_public[:2]}" AND iface__ip_public__contains:"{iface.ip_public[-2:]}")',
+    )
+    assert client.post(reverse("add"), data=data, HTTP_HOST=ADMIN_HOST).status_code == 302
+    local = Crawl.objects.get(urls=data["url"])
+    assert local.config["CRAWL_AFFINITY"] == data["crawl_affinity"]
+    assert _first_due_id(Crawl.objects.all()) == local.pk
+    assert preferred_crawl_id(_due_snapshots(), spare=True) == local.pk
+    assert _first_due_id(pinned.snapshot_set.all()) is None
+    # Change the saved expression after submission. A previous match must not survive a new claim.
+    local.config["CRAWL_AFFINITY"] = f'~iface__machine__os_family:"{machine.os_family}"'
+    local.save(update_fields=["config"])
+    assert _first_due_id(Crawl.objects.all()) is None
+    local.config["CRAWL_AFFINITY"] = f'iface__ip_public__exact:"{iface.ip_public}" AND num_uses_failed__gte:0'
+    local.save(update_fields=["config"])
+    queued = Snapshot.from_json({"url": local.urls}, overrides={"crawl": local})
+    assert queued and _first_due_id(_due_snapshots()) == queued.pk
+
+    data["crawl_affinity"] = "hostname:"
+    invalid = client.post(reverse("add"), data=data, HTTP_HOST=ADMIN_HOST)
+    assert invalid.status_code == 200 and invalid.context["form"].errors["crawl_affinity"]
+    assert Crawl.objects.count() == 2
+
+    data.update(url="https://github.com/ArchiveBox/ArchiveBox", crawl_affinity="")
+    assert client.post(reverse("add"), data=data, HTTP_HOST=ADMIN_HOST).status_code == 302
+    assert Crawl.objects.get(urls=data["url"]).config["CRAWL_AFFINITY"] == ""
+
+    client.force_login(add_staff)
+    assert client.get(reverse("add"), {"preview_affinity": ""}, HTTP_HOST=ADMIN_HOST).status_code == 403
+    data.update(url="https://docs.archivebox.io/", crawl_affinity="")
+    assert client.post(reverse("add"), data=data, HTTP_HOST=ADMIN_HOST).status_code == 302
+    assert Crawl.objects.get(urls=data["url"]).config["CRAWL_AFFINITY"] == other

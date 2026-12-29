@@ -145,6 +145,10 @@ def add(
 
         source_text = "\n".join(validate_url(str(url)) for url in urls)
 
+    persona_name = (persona or "Default").strip() or "Default"
+    persona_obj = Persona.get_or_create_named(persona_name)
+    effective_persona_config = get_config(persona=persona_obj)
+
     # 2. Create a new Crawl with inline URLs
     # Foreground add must claim runner ownership before publishing runnable
     # work. Otherwise an existing server runner can lease the new Crawl in the
@@ -154,8 +158,14 @@ def add(
     if not bg and not index_only:
         from archivebox.machine.models import Process
         from archivebox.core.takeover_util import current_command
+        from archivebox.crawls.affinity import matches_current_machine
 
-        command = current_command(Process.TypeChoices.ADD, data_dir=CONSTANTS.DATA_DIR)
+        # This foreground reservation is itself a claim. Leave it to a peer
+        # if we cannot run the crawl, or the local supervisor will loop forever.
+        if matches_current_machine(config_overrides.get("CRAWL_AFFINITY", effective_persona_config.CRAWL_AFFINITY)):
+            command = current_command(Process.TypeChoices.ADD, data_dir=CONSTANTS.DATA_DIR)
+        else:
+            bg = True
 
     cli_args = [*sys.argv]
     if cli_args[0].lower().endswith("archivebox"):
@@ -164,10 +174,7 @@ def add(
 
     timestamp = timezone.now().strftime("%Y-%m-%d__%H-%M-%S")
 
-    persona_name = (persona or "Default").strip() or "Default"
     plugins = plugins or ""
-    persona_obj = Persona.get_or_create_named(persona_name)
-    effective_persona_config = get_config(persona=persona_obj)
     # A saved public persona can predate a stricter Compose default. Freeze
     # the narrower audience on new adds without exposing a private persona
     # when the submitting node has a more permissive default.

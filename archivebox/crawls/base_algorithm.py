@@ -74,9 +74,11 @@ def live_runner_machines():
 
 def preferred_crawl_id(active_snapshots, *, spare=False):
     from django.db.models import OuterRef, Q, Subquery
+    from django.db.models.fields.json import KT
     from django.db.models.functions import Substr
     from django.utils import timezone
 
+    from archivebox.crawls.affinity import matches_current_machine
     from archivebox.crawls.locks import owned_crawl_ids
     from archivebox.crawls.models import Crawl
     from archivebox.machine.models import Machine
@@ -109,7 +111,8 @@ def preferred_crawl_id(active_snapshots, *, spare=False):
         eligible = eligible.exclude(pk__in=owned_crawl_ids(live_only=True))
     ordered = eligible.order_by(("-retry_at", "created_at", "?")[rank], "pk")
     if not busy and not spare:
-        return ordered.values_list("pk", flat=True).first()
+        rows = ordered.values_list("pk", KT("config__CRAWL_AFFINITY"))
+        return next((pk for pk, query in rows.iterator(chunk_size=64) if matches_current_machine(query)), None)
 
     # A queued add has no children until its first claim. Read just the
     # seed, never the full URL list. Once parsed, follow the runner's BFS.
@@ -117,9 +120,11 @@ def preferred_crawl_id(active_snapshots, *, spare=False):
     candidates = ordered.annotate(
         host=Subquery(head.values("reversed_domain")[:1]),
         seed=Substr("urls", 1, 1024),
-    ).values_list("pk", "host", "seed")
+    ).values_list("pk", "host", "seed", KT("config__CRAWL_AFFINITY"))
     first = None
-    for pk, host, seed in candidates.iterator(chunk_size=64):
+    for pk, host, seed, query in candidates.iterator(chunk_size=64):
+        if not matches_current_machine(query):
+            continue
         first = first or pk
         if (host or domain_key_from_url(seed.partition("\n")[0].strip())) not in busy:
             return pk

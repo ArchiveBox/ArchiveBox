@@ -696,6 +696,7 @@
   align-items: start;
   gap: 18px;
 }
+#crawl-affinity { grid-column: 1 / -1; min-width: 0; overflow-wrap: anywhere; }
 .url-filters-field, .crawl-limit-grid {
   min-width: 0;
   border: 1px solid var(--abx-line);

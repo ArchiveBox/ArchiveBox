@@ -245,6 +245,7 @@ class AddLinkForm(PluginConfigFormMixin, forms.Form):
             },
         ),
     )
+    crawl_affinity = forms.CharField(required=False, max_length=4096)
     crawl_max_concurrent_snapshots = forms.IntegerField(
         label="Max in parallel",
         required=False,
@@ -349,7 +350,9 @@ class AddLinkForm(PluginConfigFormMixin, forms.Form):
     )
     config = forms.JSONField(
         label="Custom config overrides",
-        widget=KeyValueWidget(excluded_keys=host_config_keys() | {"URL_ALLOWLIST", "URL_DENYLIST", "ONLY_NEW", "PERMISSIONS"}),
+        widget=KeyValueWidget(
+            excluded_keys=host_config_keys() | {"CRAWL_AFFINITY", "URL_ALLOWLIST", "URL_DENYLIST", "ONLY_NEW", "PERMISSIONS"}
+        ),
         initial=dict,
         required=False,
     )
@@ -416,6 +419,10 @@ class AddLinkForm(PluginConfigFormMixin, forms.Form):
             ("snapshot_max_size", "SNAPSHOT_MAX_SIZE"),
         ):
             self.fields[field].initial = default_config[key]
+        if self.can_override_crawl_config:
+            self.fields["crawl_affinity"].initial = default_config.CRAWL_AFFINITY
+        else:
+            self.fields.pop("crawl_affinity")
         self.fields["crawl_max_concurrent_snapshots"].initial = default_config.CRAWL_MAX_CONCURRENT_SNAPSHOTS
         self.fields["delete_after"].initial = default_config.DELETE_AFTER
         # Only the admin form can expose a persona's custom config. Keep the
@@ -571,6 +578,17 @@ class AddLinkForm(PluginConfigFormMixin, forms.Form):
         except ValueError as err:
             raise forms.ValidationError(str(err))
         return raw_value
+
+    def clean_crawl_affinity(self):
+        from archivebox.crawls.affinity import matching_machines
+
+        query = self.cleaned_data["crawl_affinity"]
+        if query:
+            try:
+                matching_machines(query)
+            except ValueError as error:
+                raise forms.ValidationError(str(error)) from error
+        return query
 
     def clean_crawl_max_concurrent_snapshots(self):
         value = self.cleaned_data.get("crawl_max_concurrent_snapshots")

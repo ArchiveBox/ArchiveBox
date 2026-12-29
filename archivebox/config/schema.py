@@ -341,6 +341,10 @@ class ArchivingConfig(BaseConfigSet):
     )
     CRAWL_MAX_SIZE: int = Field(default=10_000_000_000, description="Maximum total capture size in bytes (0 = unlimited).")
     CRAWL_TIMEOUT: int = Field(default=30 * 24 * 60 * 60, description="Maximum total crawl runtime in seconds (0 = unlimited).")
+    CRAWL_AFFINITY: str = Field(
+        default="",
+        description="Limit crawl claims to machines matching a Django field search.",
+    )
     CRAWL_MAX_CONCURRENT_SNAPSHOTS: int = Field(
         default=2,
         ge=0,
