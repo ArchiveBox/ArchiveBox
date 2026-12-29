@@ -2227,6 +2227,32 @@ def run_test_hook(
     return process
 
 
+def run_crawl_setup_hook(snapshot, cached_abxpkg_lib_dir):
+    from importlib.resources import files
+    from archivebox.workers.runner import run_install
+
+    hook_path = Path(str(files("abx_plugins.plugins.chrome").joinpath("on_CrawlSetup__89_chrome_kill_zombies.js")))
+    config_path = Path(str(files("abx_plugins.plugins.chrome").joinpath("config.json")))
+    run_install(plugin_names=["chrome"])
+    binary_env = resolve_abxpkg_binary_env(cached_abxpkg_lib_dir, deps_from=config_path)
+    output_dir = Path(snapshot.crawl.output_dir) / "chrome"
+    process = run_test_hook(
+        hook_path,
+        output_dir,
+        config={
+            **binary_env,
+            "ABXPKG_LIB_DIR": str(cached_abxpkg_lib_dir),
+            "CRAWL_DIR": str(snapshot.crawl.output_dir),
+            "SNAP_DIR": str(snapshot.output_dir),
+            "CHROME_USER_DATA_DIR": str(output_dir / "profile"),
+        },
+        timeout=30,
+    )
+    process.refresh_from_db()
+    assert process.exit_code == 0, process.stderr
+    return process
+
+
 def resolve_abxpkg_chrome_env(lib_dir: Path, env: dict[str, str] | None = None) -> dict[str, str]:
     from abx_plugins import get_plugins_dir
 

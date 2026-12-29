@@ -518,7 +518,7 @@ def test_crawl_tag_changes_only_apply_to_future_snapshots(crawl, client, api_hea
         client,
         "patch",
         f"/api/v1/crawls/crawl/{crawl.pk}",
-        payload={"tags": ["beta", "gamma"]},
+        payload={"tags": ["beta", "gamma"], "update_existing_snapshots": False},
         headers=api_headers,
     )
     assert response.status_code == 200, response.content

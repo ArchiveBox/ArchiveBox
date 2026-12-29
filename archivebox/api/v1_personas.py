@@ -82,6 +82,24 @@ class PersonaSchema(Schema):
         return redact_sensitive_config(obj.config)
 
 
+class PersonaListSchema(PersonaSchema):
+    site_cookie_count: int | None = None
+
+    @staticmethod
+    def resolve_site_cookie_count(obj, context):
+        from archivebox.personas.state_forms import site_cookie_count
+
+        request = context["request"]
+        site = request.GET.get("site")
+        if not site or not request.user.is_authenticated or obj.created_by_id != request.user.pk:
+            return None
+        try:
+            return site_cookie_count(obj, site)
+        except (OSError, ValueError, TypeError):
+            # A missing or invalid export is unknown, not a confirmed zero.
+            return None
+
+
 class PersonaSyncResponseSchema(Schema):
     success: bool
     created: bool
@@ -139,9 +157,9 @@ def find_persona(extension_persona_id: str, name: str) -> Persona | None:
     )
 
 
-@router.get("/personas", response=list[PersonaSchema], url_name="get_personas")
+@router.get("/personas", response=list[PersonaListSchema], url_name="get_personas")
 @paginate(CustomPagination)
-def get_personas(request: HttpRequest):
+def get_personas(request: HttpRequest, site: str | None = None):
     """List personas available on this ArchiveBox server."""
     return Persona.objects.all().order_by("name")
 

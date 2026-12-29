@@ -279,7 +279,9 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
         if paused and save and self.pk:
             from archivebox.core.models import Snapshot
 
-            pending = self.snapshot_set.exclude(status__in=Snapshot.FINAL_STATES).order_by("pk")
+            # DELETING tells the runner to terminate an active writer.
+            # Overwriting it with PAUSED would let that writer finish.
+            pending = self.snapshot_set.filter(status__in=Snapshot.RUNNABLE_STATES).order_by("pk")
             for snapshot in cast(PagedQuerySet, pending).paged_iterator():
                 snapshot.pause()
         return paused
@@ -344,6 +346,28 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
                 )
         return resumed
 
+    def capture_processes(self):
+        """Collect this run's executors after writers stop, before losing the result links."""
+        from django.contrib.contenttypes.models import ContentType
+        from archivebox.machine.models import ConfigSet, Process
+
+        # ArchiveResult.process points *to* Process. Many hooks (including
+        # CrawlSetup) never have a result, and binary setup has no ConfigSet.
+        executions = Process.objects.filter(process_type__in=(Process.TypeChoices.HOOK, Process.TypeChoices.BINARY))
+        configs = ConfigSet.objects.filter(created_from_type=ContentType.objects.get_for_model(self), created_from_id=str(self.pk))
+        ids = set(executions.filter(archiveresult__snapshot__crawl=self).values_list("pk", flat=True))
+        # Neither pwd nor config_set_id is indexed. Bound both lookups to
+        # processes created since submission, even for a newly queued crawl.
+        owned = Q(config_set_id__in=configs)
+        for directory in self.output_dir_candidates:
+            owned |= Q(pwd=str(directory)) | Q(pwd__startswith=f"{directory}/")
+        ids.update(executions.filter(owned, created_at__gte=self.created_at).values_list("pk", flat=True))
+        children = ids
+        while children:
+            children = set(executions.filter(parent_id__in=children).values_list("pk", flat=True)) - ids
+            ids.update(children)
+        return executions.filter(pk__in=ids).only("pk")
+
     def delete(self, using=None, keep_parents=False):
         from django.db import connections, router
         from django.db.models.deletion import Collector
@@ -357,6 +381,7 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
         collector = Collector(using=using, origin=self)
         # Django indexes this list positionally. Its stub also requires a keyword index.
         collector.collect(cast("_IndexableCollection[models.Model | None]", [self]), keep_parents=keep_parents)
+        collector.collect(self.capture_processes().using(using))
         prepared = []
         try:
             # Resolving an archive path can touch remote storage. Preserve the
@@ -434,7 +459,7 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
     def missing_delete_at_candidates(cls):
         return cls.objects.filter(delete_at__isnull=True, config__has_key="DELETE_AFTER").only("id", "created_at", "delete_at", "config")
 
-    def save(self, *args, **kwargs):
+    def save(self, *args, update_existing_snapshots=True, **kwargs):
         update_fields = kwargs.get("update_fields")
         if self.folder_id and (self._state.adding or update_fields is None or {"folder", "folder_id"}.intersection(update_fields)):
             from archivebox.core.models import Folder
@@ -489,8 +514,16 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
             # The row is durable work. A missed wakeup must not fail Add.
             transaction.on_commit(lambda: notify_db_change("archivebox_crawl_queued"), robust=True)
         old_permissions = getattr(old_crawl, "permissions", None)
-        if old_crawl is not None and old_permissions != self.permissions:
-            transaction.on_commit(lambda: self.update_child_snapshot_permissions(old_permissions, self.permissions))
+        # Generated columns on an existing instance can still hold the old
+        # value until refresh_from_db. Use the config that was just written.
+        new_permissions = config["PERMISSIONS"]
+        if (
+            update_existing_snapshots
+            and old_crawl is not None
+            and (update_fields is None or "config" in update_fields)
+            and old_permissions != new_permissions
+        ):
+            transaction.on_commit(lambda: self.update_child_snapshot_permissions(old_permissions, new_permissions))
 
     def update_child_snapshot_permissions(self, old_permissions: str | None, new_permissions: str | None) -> int:
         from archivebox.core.models import Snapshot
@@ -681,6 +714,16 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
         except (OSError, RuntimeError, ValueError):
             return False
         return True
+
+    def direct_urls(self, parser_name: str) -> list[str]:
+        """Only plain submissions can be queued without running an importer."""
+        if parser_name not in {"auto", "url_list"}:
+            return []
+        try:
+            lines = (line.strip() for line in (self.urls or "").splitlines())
+            return [validate_url(line) for line in lines if line and not line.startswith("#")]
+        except ValueError:
+            return []
 
     def get_urls_list(self) -> list[str]:
         """Get list of URLs from urls field, filtering out comments and empty lines."""
@@ -1387,6 +1430,8 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
         records: Iterable[Mapping[str, Any]],
         *,
         depth: int,
+        refresh_seeds: bool = False,
+        retry_at: datetime | None = None,
         created_by_id: int | None = None,
     ) -> list["Snapshot"]:
         """Create child snapshots from discovered URL records after filtering and deduping once."""
@@ -1497,10 +1542,10 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
                 tag_ids = [Tag.get_or_create_by_name(tag_name)[0].pk for tag_name in tag_names]
                 snapshot.add_tag_ids(tag_ids)
 
-        # The runner also enters through this batch path for explicit seeds.
-        # Child discoveries must retain global ONLY_NEW even in scheduled crawls.
-        refresh_scheduled_seed = self.schedule_id is not None and self.max_depth > 0 and parent_snapshot is None and depth == 0
-        only_new_urls = bool(self._config_value(config, "ONLY_NEW", True)) and not refresh_scheduled_seed
+        # Replacing a submission must capture its starting URLs even if a
+        # different crawl has them. Discovered children still use ONLY_NEW.
+        refresh_seeds = (refresh_seeds or (self.schedule_id is not None and self.max_depth > 0)) and parent_snapshot is None and depth == 0
+        only_new_urls = bool(self._config_value(config, "ONLY_NEW", True)) and not refresh_seeds
         existing_scope = Snapshot.objects if only_new_urls else self.snapshot_set
         existing_uris = {iri_to_uri(url) for url in existing_scope.filter(url__in=lookup_urls).values_list("url", flat=True)}
         urls = [url for url in deduped_records.keys() if iri_to_uri(url) not in existing_uris]
@@ -1532,7 +1577,7 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
                     parent_snapshot=parent_snapshot,
                     depth=depth,
                     status=Snapshot.StatusChoices.PAUSED if self.is_paused else Snapshot.StatusChoices.QUEUED,
-                    retry_at=RETRY_AT_MAX if self.is_paused else now,
+                    retry_at=RETRY_AT_MAX if self.is_paused else (retry_at or now),
                     bookmarked_at=bookmarked_at,
                     created_at=now,
                 ),

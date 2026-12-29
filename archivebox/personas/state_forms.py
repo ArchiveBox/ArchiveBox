@@ -253,21 +253,14 @@ def profile_cookie_counts(root):
                     yield from connection.execute("SELECT host_key, count(*) FROM cookies GROUP BY host_key")
 
 
-def cookie_domains(persona):
-    """Only cookie scopes, without the full profile walk or unrelated browser storage."""
+def _portable_cookie_scopes(persona):
+    """Only scope metadata. Do not expose values or walk the working browser profile."""
     from archivebox.storage.inputs import persona_file
-
-    domains = set()
-
-    def add(host, subdomains):
-        host = normalized_domain(host)
-        if host:
-            domains.add(("." if subdomains else "") + host.encode("idna").decode("ascii"))
 
     for line in (persona_file(persona, "cookies.txt") or b"").splitlines():
         fields = line.removeprefix(b"#HttpOnly_").split(b"\t", 6)
         if len(fields) == 7 and not fields[0].startswith(b"#"):
-            add(fields[0].decode(), fields[1] == b"TRUE")
+            yield fields[0].decode(), fields[1] == b"TRUE", fields[2].decode(), fields[5].decode()
     auth = json.loads(persona_file(persona, "auth.json") or b"{}")
     if not isinstance(auth, dict) or not isinstance(auth.get("cookies", []), list):
         raise ValueError("Invalid cookie export")
@@ -275,7 +268,33 @@ def cookie_domains(persona):
         if not isinstance(cookie, dict) or not isinstance(cookie.get("domain"), str):
             raise ValueError("Invalid cookie domain")
         host = cookie["domain"]
-        add(host, not cookie["hostOnly"] if "hostOnly" in cookie else host.startswith("."))
+        subdomains = not cookie["hostOnly"] if "hostOnly" in cookie else host.startswith(".")
+        yield host, subdomains, cookie.get("path") or "/", cookie.get("name", "")
+
+
+def site_cookie_count(persona, site):
+    # The two exports usually contain the same records. Count each domain,
+    # path and name once, including nested hosts but excluding suffix matches.
+    site = normalized_domain(site).encode("idna").decode("ascii")
+    identities = set()
+    for host, _, path, name in _portable_cookie_scopes(persona):
+        domain = normalized_domain(host).encode("idna").decode("ascii")
+        if domain == site or domain.endswith("." + site):
+            identities.add((domain, path, name))
+    return len(identities)
+
+
+def cookie_domains(persona):
+    """Only cookie scopes, without the full profile walk or unrelated browser storage."""
+    domains = set()
+
+    def add(host, subdomains):
+        host = normalized_domain(host)
+        if host:
+            domains.add(("." if subdomains else "") + host.encode("idna").decode("ascii"))
+
+    for host, subdomains, _, _ in _portable_cookie_scopes(persona):
+        add(host, subdomains)
     for host, _ in profile_cookie_counts(persona.path / "chrome_profile"):
         add(host, host.startswith("."))
     return domains

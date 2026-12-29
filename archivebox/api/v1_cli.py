@@ -190,6 +190,7 @@ def cli_add(request: HttpRequest, args: AddCommandSchema):
     snapshot_ids = [str(snapshot_id) for snapshot_id in snapshots.values_list("id", flat=True)]
     result_payload = {
         "crawl_id": str(crawl.id),
+        "supports_crawl_edits": True,
         "num_snapshots": len(snapshot_ids),
         "snapshot_ids": snapshot_ids,
         "queued_urls": args.urls if isinstance(submitted_urls, str) else submitted_urls,

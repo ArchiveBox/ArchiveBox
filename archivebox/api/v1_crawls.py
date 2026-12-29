@@ -1,9 +1,12 @@
 __package__ = "archivebox.api"
 
+from contextlib import nullcontext
 from pathlib import Path
+from typing import cast
 from uuid import UUID
 from datetime import datetime
-from django.db import transaction
+from django.core.exceptions import ValidationError
+from django.db import models, transaction
 from django.http import FileResponse, HttpRequest
 from django.shortcuts import get_object_or_404, redirect
 from django.utils import timezone
@@ -13,8 +16,10 @@ from django.contrib.auth.models import User
 
 from ninja import Router, Schema
 from ninja.errors import HttpError
+from pydantic import Field, StrictBool, StrictInt
 
 from archivebox.core.models import Folder, Snapshot
+from archivebox.core.permissions import permits_snapshot_link
 from archivebox.config.common import get_config
 from archivebox.crawls.models import Crawl
 from archivebox.misc.db import sqlite_immediate_transaction_mode
@@ -41,6 +46,8 @@ class CrawlSchema(Schema):
     is_paused: bool
 
     urls: str
+    label: str
+    notes: str
     max_depth: int
     tags_str: str
     config: dict
@@ -84,12 +91,25 @@ class CrawlSchema(Schema):
 
 
 class CrawlUpdateSchema(Schema):
+    delete_existing_snapshots: StrictBool | None = None
+    update_existing_snapshots: StrictBool = True
+    config: dict | None = None
+    label: str = Field(default="", max_length=64)
+    notes: str = ""
+    max_depth: StrictInt | None = None
+    persona: str | None = None
     folder_id: UUID | None = None
     action: str | None = None
     status: str | None = None
     retry_at: datetime | None = None
     tags: list[str] | None = None
     tags_str: str | None = None
+
+
+class CrawlPatchResponseSchema(CrawlSchema):
+    # Acknowledges the reset even if the crawl must remain paused.
+    delete_existing_snapshots: bool = False
+    update_existing_snapshots: bool = True
 
 
 class CrawlCreateSchema(Schema):
@@ -235,60 +255,154 @@ def crawl_file_nested_2(request: HttpRequest, crawl_id: str, folder: str, subfol
     return crawl_file(request, crawl_id, f"{folder}/{subfolder}/{filename}")
 
 
-@router.patch("/crawl/{crawl_id}", response=CrawlSchema, url_name="patch_crawl")
-def patch_crawl(request: HttpRequest, crawl_id: str, data: CrawlUpdateSchema):
-    """Update a crawl (e.g., set status=sealed to cancel queued work)."""
-    crawl = get_crawl_by_ref(crawl_id)
-    payload = data.dict(exclude_unset=True)
-    update_fields = ["modified_at"]
+def _crawl_updates(data: CrawlUpdateSchema) -> dict:
+    """Validate the complete request before stopping work or removing files."""
+    from archivebox.personas.importers import validate_persona_name
+    from archivebox.personas.models import Persona
 
-    action = payload.pop("action", None)
-    if action:
-        if action == "start":
-            if not crawl.start_now():
-                raise HttpError(409, "Crawl is no longer queued")
-            return crawl
-        if action == "pause":
-            crawl.pause()
-            return crawl
-        if action in ("resume", "unpause"):
-            crawl.resume()
-            return crawl
-        if action == "cancel":
-            crawl.cancel()
-            return crawl
-        raise HttpError(400, f"Invalid action: {action}")
+    from archivebox.config.common import SENSITIVE_CONFIG_VALUE_REDACTED, build_crawl_config_snapshot
 
-    if "folder_id" in payload:
-        if payload["folder_id"] is not None:
-            get_object_or_404(Folder, pk=payload["folder_id"])
-        from django.core.exceptions import ValidationError
-
+    fields = data.model_fields_set
+    if data.action not in (None, "start", "pause", "resume", "unpause", "cancel"):
+        raise HttpError(400, f"Invalid action: {data.action}")
+    if "status" in fields and data.status not in Crawl.StatusChoices.values:
+        raise HttpError(400, f"Invalid status: {data.status}")
+    updates = data.model_dump(include={"max_depth", "folder_id", "label", "notes"}, exclude_unset=True)
+    if "max_depth" in fields and (data.max_depth is None or not 0 <= data.max_depth <= 4):
+        raise HttpError(400, "max_depth must be between 0 and 4")
+    try:
+        if data.tags is not None or data.tags_str is not None:
+            names = normalize_tag_list(data.tags, data.tags_str or "")
+            updates["tags_str"] = ",".join(Crawl.parse_tag_names(names))
+            cast(models.CharField, Crawl._meta.get_field("tags_str")).run_validators(updates["tags_str"])
+        if "folder_id" in fields:
+            if data.folder_id is not None:
+                get_object_or_404(Folder, pk=data.folder_id)
+            updates["folder_id"] = Folder.destination(data.folder_id)
+        if "persona" in fields:
+            name = (data.persona or "").strip()
+            valid, reason = validate_persona_name(name)
+            if not valid:
+                raise HttpError(400, reason)
+            cast(models.CharField, Persona._meta.get_field("name")).run_validators(name)
+            updates["persona"] = Persona.get_or_create_named(name)
+    except ValidationError as error:
+        raise HttpError(400, " ".join(error.messages)) from error
+    if data.config:
+        # Apply only requested, crawl-scoped values. Never write a redaction
+        # placeholder back over settings echoed by a client.
+        supplied = {key: value for key, value in data.config.items() if value != SENSITIVE_CONFIG_VALUE_REDACTED}
         try:
-            crawl.folder_id = Folder.destination(payload["folder_id"])
-        except ValidationError as error:
-            raise HttpError(400, " ".join(error.messages)) from error
-        update_fields.append("folder")
-    tags = payload.pop("tags", None)
-    tags_str = payload.pop("tags_str", None)
-    if tags is not None or tags_str is not None:
-        crawl.tags_str = ",".join(normalize_tag_list(tags, tags_str or ""))
-        update_fields.append("tags_str")
+            frozen = build_crawl_config_snapshot(persona=updates.get("persona"), overrides=supplied)
+        except ValueError as error:
+            raise HttpError(400, "Invalid crawl configuration") from error
+        updates["config"] = {key: frozen[key] for key in supplied.keys() & frozen.keys()}
+    return updates
 
-    if "status" in payload:
-        if payload["status"] not in Crawl.StatusChoices.values:
-            raise HttpError(400, f"Invalid status: {payload['status']}")
-        if payload["status"] == Crawl.StatusChoices.SEALED:
-            crawl.cancel()
-            return crawl
-        crawl.status = payload["status"]
-        update_fields.append("status")
 
-    if "retry_at" in payload:
-        crawl.retry_at = payload["retry_at"]
-        update_fields.append("retry_at")
+def _snapshot_edits(crawl, updates, config, user):
+    # Only metadata is retroactive. Hook inputs cannot change an existing capture.
+    snapshots = crawl.snapshot_set.exclude(status=Snapshot.DELETING_STATE)
+    if "folder_id" in updates:
+        Folder.move_snapshots(snapshots, crawl.folder_id)
+    if "tags_str" in updates:
+        names = Crawl.parse_tag_names(crawl.tags_str)
+        for snapshot in snapshots.iterator():
+            snapshot.save_tags(names, created_by=user if isinstance(user, User) else None)
+    if "DELETE_AFTER" in config:
+        for snapshot in snapshots.only("pk", "created_at").iterator():
+            snapshot.delete_at = None
+            snapshot.set_delete_at_from_config(config["DELETE_AFTER"])
+            Snapshot.objects.filter(pk=snapshot.pk).update(delete_at=snapshot.delete_at)
 
-    crawl.save(update_fields=update_fields)
+
+@router.patch("/crawl/{crawl_id}", response=CrawlPatchResponseSchema, url_name="patch_crawl")
+def patch_crawl(request: HttpRequest, crawl_id: str, data: CrawlUpdateSchema):
+    """Apply edits together. By default, only a changed persona or depth replaces snapshots.
+
+    delete_existing_snapshots forces or prevents replacement. update_existing_snapshots
+    propagates metadata to retained snapshots. Omit status to preserve a pause.
+    A requested started state queues work for the runner to claim.
+    """
+    from archivebox.crawls.locks import crawl_lifecycle_lock
+
+    crawl = get_crawl_by_ref(crawl_id)
+    updates = _crawl_updates(data)
+    config = updates.pop("config", {})
+    permissions = get_config(persona=updates["persona"]).PERMISSIONS if "persona" in updates else None
+    action = data.action or {"paused": "pause", "sealed": "cancel", "started": "resume", "queued": "resume"}.get(data.status)
+
+    # Compare against stored values under the same lock as the pause. A form
+    # may echo the depth and persona on every tag edit.
+    with sqlite_immediate_transaction_mode("default"), transaction.atomic():
+        crawl = get_object_or_404(Crawl.objects.select_for_update(), pk=crawl.pk)
+        if action == "start" and crawl.status != Crawl.StatusChoices.QUEUED:
+            raise HttpError(409, "Crawl is no longer queued")
+        changed = any(updates[key] != getattr(crawl, key) for key in {"max_depth", "persona"} & updates.keys())
+        delete = changed if data.delete_existing_snapshots is None else data.delete_existing_snapshots
+        hook_changes = any(config[key] != (crawl.config or {}).get(key) for key in config.keys() - {"PERMISSIONS", "DELETE_AFTER"})
+        capture_edit = delete or changed or hook_changes
+        if delete:
+            crawl.snapshot_set.filter(status=Snapshot.StatusChoices.STARTED).request_delete()
+        paused_here = capture_edit and crawl.pause()
+
+    # Stop admission before waiting on the runner. Filesystem deletion must
+    # run outside the DB transaction and finish before changing the persona.
+    with crawl_lifecycle_lock(str(crawl.pk)) if capture_edit else nullcontext():
+        expected_status = crawl.status
+        if delete:
+            if not Crawl.objects.filter(pk=crawl.pk, status=expected_status).exists():
+                raise HttpError(409, "Crawl status changed during update")
+            processes = crawl.capture_processes()
+            crawl.snapshot_set.all().delete()
+
+        with sqlite_immediate_transaction_mode("default"), transaction.atomic():
+            crawl = get_object_or_404(Crawl.objects.select_for_update(no_key=True), pk=crawl.pk)
+            if capture_edit and crawl.status != expected_status:
+                raise HttpError(409, "Crawl status changed during update")
+            if delete:
+                processes.delete()
+            if permissions and not permits_snapshot_link(config.get("PERMISSIONS", crawl.permissions), permissions):
+                config["PERMISSIONS"] = permissions
+            if config:
+                updates["config"] = {**(crawl.config or {}), **config}
+            if "DELETE_AFTER" in config:
+                crawl.delete_at = None
+                crawl.set_delete_at_from_config(config["DELETE_AFTER"])
+                updates["delete_at"] = crawl.delete_at
+            if not crawl.is_paused and "retry_at" in data.model_fields_set:
+                updates["retry_at"] = data.retry_at
+            for field, value in updates.items():
+                setattr(crawl, field, value)
+            if updates:
+                crawl.save(update_fields=[*updates, "modified_at"], update_existing_snapshots=data.update_existing_snapshots)
+            if data.update_existing_snapshots and not delete:
+                _snapshot_edits(crawl, updates, config, request.user)
+
+            # STARTED is a worker lease. Never manufacture one by assigning
+            # status directly or disturb an active worker for a metadata edit.
+            if action == "cancel":
+                crawl.cancel()
+            elif action == "pause":
+                crawl.pause()
+            elif crawl.is_paused and (paused_here or action in ("resume", "unpause")):
+                crawl.resume(when=data.retry_at)
+            elif crawl.status == Crawl.StatusChoices.SEALED and (delete or data.status in Crawl.RUNNABLE_STATES):
+                crawl.update_and_requeue(status=Crawl.StatusChoices.QUEUED, retry_at=data.retry_at or timezone.now())
+            elif action == "start" or (data.status == "started" and crawl.status == "queued" and "retry_at" not in data.model_fields_set):
+                if not crawl.start_now():
+                    raise HttpError(409, "Crawl is no longer queued")
+
+        if delete and crawl.status != Crawl.StatusChoices.SEALED:
+            # A fresh paused seed is ordinary work for a later Resume.
+            urls = crawl.direct_urls(str((crawl.config or {}).get("PARSER") or "auto").strip().lower())
+            if urls:
+                crawl.create_discovered_snapshots(
+                    None, ({"url": url} for url in urls), depth=0, refresh_seeds=True, retry_at=crawl.retry_at
+                )
+
+    setattr(crawl, "delete_existing_snapshots", delete)
+    setattr(crawl, "update_existing_snapshots", data.update_existing_snapshots)
     return crawl
 
 

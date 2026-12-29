@@ -55,3 +55,39 @@ def test_personas_api_returns_paginated_envelope(client, api_headers):
     assert limit_two_payload["offset"] == 0
     assert limit_two_payload["num_items"] == 2
     assert len(limit_two_payload["items"]) == 2
+
+
+def test_personas_count_site_metadata_for_owner_only(client, api_admin_user, api_headers, django_user_model):
+    import json
+    from archivebox.storage.inputs import publish_persona
+
+    work = Persona.objects.create(name="Work", created_by=api_admin_user)
+    other = django_user_model.objects.create_user(username="reader")
+    Persona.objects.create(name="Private", created_by=other)
+    # The same cookie scope can be recorded in both portable formats.
+    scopes = [
+        {"domain": ".whosampled.com", "name": "theme", "path": "/"},
+        {"domain": "www.whosampled.com", "name": "theme", "path": "/"},
+        {"domain": "www.whosampled.com", "name": "theme", "path": "/music"},
+        {"domain": "news.ycombinator.com", "name": "theme", "path": "/"},
+    ]
+    publish_persona(
+        work,
+        changes={},
+        exports={
+            "auth.json": json.dumps({"cookies": scopes}).encode(),
+            "cookies.txt": b".whosampled.com\tTRUE\t/\tFALSE\t0\ttheme\tdark\n",
+        },
+    )
+
+    def counts(site):
+        response = client.get("/api/v1/personas/personas", {"site": site}, **api_headers)
+        assert response.status_code == 200
+        assert b"theme" not in response.content
+        return {row["name"]: row["site_cookie_count"] for row in response.json()["items"]}
+
+    by_name = counts("WhoSampled.com")
+    assert by_name["Work"] == 3
+    assert by_name["Private"] is None
+    assert counts("sampled.com")["Work"] == 0
+    assert counts("ycombinator.com")["Work"] == 1

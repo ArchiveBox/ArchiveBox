@@ -1475,8 +1475,6 @@ class CrawlRunner:
     def create_initial_snapshots(self) -> list:
         from abx_dl.orchestrator import parse_input
 
-        from archivebox.misc.util import validate_url
-
         if self.crawl.snapshot_set.exists():
             return []
 
@@ -1484,18 +1482,7 @@ class CrawlRunner:
         # document is parsed by abx-dl and returned as discovery facts; only
         # those facts cross the ArchiveBox persistence boundary.
         parser_name = str(self.base_config.get("PARSER") or "auto").strip().lower()
-        direct_urls: list[str] = []
-        if parser_name in {"auto", "url_list"}:
-            for line in (self.crawl.urls or "").splitlines():
-                raw_line = line.strip()
-                if not raw_line or raw_line.startswith("#"):
-                    continue
-                try:
-                    direct_urls.append(validate_url(raw_line))
-                except ValueError:
-                    direct_urls = []
-                    break
-
+        direct_urls = self.crawl.direct_urls(parser_name)
         if direct_urls:
             return self.crawl.create_discovered_snapshots(
                 None,
