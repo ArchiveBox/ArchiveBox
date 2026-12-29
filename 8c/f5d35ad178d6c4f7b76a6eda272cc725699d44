@@ -1,0 +1,167 @@
+archivebox/tests/test_ui_admin_snapshot.py
+  s_0f504bdfd851a1::t_d50eefdd15922f 31-32,51,54,58-60,64-69,98
+archivebox/api/v1_crawls.py
+  s_3904e21b37ea98::t_92165374ab531b 348-356,410-414
+archivebox/auth/adapters.py
+  s_94b60963166e6e::t_1c1798c4196052 9,17-19
+archivebox/auth/forms.py
+  s_94b60963166e6e::t_94b4aae06ee9f6 1-43
+archivebox/auth/views.py
+  s_94b60963166e6e::t_1ac838d52365a3 4,90
+archivebox/base_models/models.py
+  s_3904e21b37ea98::t_e9472a47e3ac56 397-398,401-403,406-407,417-421,456-461
+archivebox/cli/archivebox_crawl.py
+  s_3904e21b37ea98::t_efc707173ec752 403,406,416-417,427-432,434,437
+archivebox/cli/archivebox_remove.py
+  s_3904e21b37ea98::t_4bcfc1dfbdbc55 127,133
+archivebox/cli/archivebox_snapshot.py
+  s_3904e21b37ea98::t_dfe577fee992ae 597,600
+archivebox/cli/archivebox_update.py
+  s_3904e21b37ea98::t_c6e1e82ac74b0e 436-442,468-469,471,494,522-535,550-554,576-581
+archivebox/core/admin_site.py
+  s_94b60963166e6e::t_0492e1851ac73c 20,45-46
+archivebox/core/admin_snapshots.py
+  s_cad17d8a303d4d::t_76f67a7b5e43e7 2325-2329
+archivebox/core/admin_users.py
+  s_cad17d8a303d4d::t_59813eb69771ed 24,49-69
+archivebox/core/apps.py
+  s_94b60963166e6e::t_66dd69a2a6ae24 66,69
+archivebox/core/management/commands/delete_archive_user.py
+  s_3904e21b37ea98::t_bde4ae6f314e0f 3,5,7-9,14-15,18,23,25-30,34-45,53-96,101-108,111-112,114-208,210-212,215,217-281,283-290,293,301-303,310-317,319,321,323-342,346-364
+archivebox/core/management/commands/rescan_snapshots.py
+  s_94b60963166e6e::t_6ea80f646d241e 1-46
+archivebox/core/middleware.py
+  s_3904e21b37ea98::t_3c55b34e94061c 3,245-262
+archivebox/core/models.py
+  s_cad17d8a303d4d::t_3169ff6faba66a 760-765,782-811,1737-1770,1779-1780,1783-1784,1793,1799,1822-1848,1850-1855,1861,1863-1865,1868-1873,2038,2042-2048,2400-2407,3032,3124-3130,3135-3136,3179
+archivebox/core/rescan.py
+  s_3904e21b37ea98::t_72873b2fced609 1,3,5,8-12,15,19-20,23,30,35-37,50,53-56,118-209,213-217,231,259-260,271,281-284,299-311,343-361,364-370,409,438-445,468,520-1420,1461,1479
+archivebox/core/settings.py
+  s_3904e21b37ea98::t_314289d60ef2ed 133
+archivebox/core/templatetags/core_tags.py
+  s_cad17d8a303d4d::t_c77714b868b5ad 993
+archivebox/crawls/models.py
+  s_3904e21b37ea98::t_98e3ce975f66ea 190-195,369-370,516-528
+archivebox/crawls/owner_transfer.py
+  s_3904e21b37ea98::t_719cd8ade9bce4 20-30,75,86-93,111-119,145-154,171-182,189,198-200,218-225,242-244,250-251,256-262,264-274,278,296-330,334,336-351,353-360,363-364,367-368,371-392,399,402-403,405-425,446-447,449-465
+archivebox/machine/apps.py
+  s_3904e21b37ea98::t_ae620e30832615 16,20-21
+archivebox/machine/models.py
+  s_3904e21b37ea98::t_3d37c80a78121b 1193,2778,2802,2925-2964,2969-2985
+archivebox/plugins/updates.py
+  s_3904e21b37ea98::t_f665a2fa113e9e 32-46,125-141,154,157,199,208-210,214,218
+archivebox/progressmonitor/collection.py
+  s_3904e21b37ea98::t_b78e79ac4ca4ad 433-434,461-471,475-476
+archivebox/progressmonitor/views.py
+  s_3904e21b37ea98::t_a22e3bac13b6b3 286-291
+archivebox/storage/backends.py
+  s_3904e21b37ea98::t_8f3e91b72ca9b2 71-73,75,81,96-107
+archivebox/storage/cleanup.py
+  s_3904e21b37ea98::t_b98aca350c3e16 9,20,26-144,150-153,180,183-185,195-197,208-211,219-228,241,244-247,270,305,312,363,379-386,388,396-402,437-441,449,467,473,475,482-485,489,501,503,508-527,533-552,597-618,620,624
+archivebox/storage/connection.py
+  s_3904e21b37ea98::t_57f9bb5891a88a 27-228,308-334
+archivebox/storage/maintenance.py
+  s_3904e21b37ea98::t_a15eebc84a15e7 35,49-61,82-84,87,112,300-301,308-311,314-321,323-324
+archivebox/storage/move.py
+  s_3904e21b37ea98::t_04736e97b20197 17,69-77,94-95,97-102,178-184,191-200
+archivebox/storage/personas.py
+  s_3904e21b37ea98::t_4b15ba21c5ca73 11,338-344,382,397-399,406-407,413-414,419-420,427-428,432-433,438-439,442,445-447
+archivebox/storage/s3.py
+  s_3904e21b37ea98::t_02ee0a27de21fc 390,393-405,422-428
+archivebox/storage/workers.py
+  s_3904e21b37ea98::t_9a1a19a48c9966 399,401,403-407,424,442-447,599,797,983,1181,1186,1368-1432,1435,1460-1464,1582-1583
+archivebox/templates/admin/archive_job.html
+  s_94b60963166e6e::t_97c76ab3079cbd 1-9
+archivebox/templates/admin/base.html
+  s_3904e21b37ea98::t_397941dcbfac5b 163-167
+archivebox/templates/admin/migration_meter.html
+  s_94b60963166e6e::t_1e8bda34c0d046 1
+archivebox/templates/admin/migration_notice.html
+  s_3904e21b37ea98::t_b2224b03aedad1 3-10,21,24-27,29,32,39,45,48,54-56,58-59,63-64,68-70,72,78-81,87,89,91,94,96,98,102-113
+archivebox/templates/static/migration-progress.js
+  s_3904e21b37ea98::t_32a17412afbb89 71-72
+archivebox/templates/static/progress-monitor.js
+  s_3904e21b37ea98::t_4be06e5100aa94 1385-1428,1433
+archivebox/tests/test_api_v1_cli_remove.py
+  s_3904e21b37ea98::t_2ad76b5a4e853f 112-115,139,208
+archivebox/tests/test_api_v1_core_snapshot_snapshot_id.py
+  s_3904e21b37ea98::t_be3ab70e265009 664-665,672-675
+archivebox/tests/test_api_v1_crawls_crawl_crawl_id.py
+  s_3904e21b37ea98::t_052ff9dc2f6b31 191-218,647,776-777
+archivebox/tests/test_cli_remove.py
+  s_3904e21b37ea98::t_5fda2d014bacaa 32,49-50,61-66,198,210-211
+archivebox/tests/test_cli_run_3.py
+  s_3904e21b37ea98::t_c97da1384f4f74 393-394
+archivebox/tests/test_config_DELETE_AFTER.py
+  s_3904e21b37ea98::t_ce98df37fa65e5 211
+archivebox/tests/test_configset.py
+  s_3904e21b37ea98::t_e4a7b94ce47679 43-45,460-487
+archivebox/tests/test_crawl_owner_transfer.py
+  s_3904e21b37ea98::t_b45cbfd091a563 189-196
+archivebox/tests/test_deletion_drain.py
+  s_3904e21b37ea98::t_8d79b7d8e2ad53 42-44,60,116
+archivebox/tests/test_filesystem_collection_merge.py
+  s_3904e21b37ea98::t_63368b5b185b4b 5,7,9,13,382-624
+archivebox/tests/test_output_path_deletion.py
+  s_3904e21b37ea98::t_6a5f85bb069e94 35-49,132,142,192-197,199,204,218-219
+archivebox/tests/test_postgres_backend.py
+  s_3904e21b37ea98::t_3ac85357f774f9 2432,2457,2487
+archivebox/tests/test_runner_deletion.py
+  s_3904e21b37ea98::t_812e87f2473795 91,128,172-173,178,181-191,194,206,209
+archivebox/tests/test_site_exports.py
+  s_3904e21b37ea98::t_620d3dd1df00c7 249-253,256,259-262
+archivebox/tests/test_storage_files.py
+  s_3904e21b37ea98::t_c5ba48415eb14f 2233-2274
+archivebox/tests/test_storage_update.py
+  s_94b60963166e6e::t_2df137d1757d20 91-117,525,594,1885-2049,2147-2504
+archivebox/tests/test_ui_admin_crawl.py
+  s_3904e21b37ea98::t_66933bc8781bc4 612,659
+archivebox/tests/test_ui_admin_user.py
+  s_cad17d8a303d4d::t_7d633eeb6f2ca1 116-118,120-122,158-159,269,271-275,279-310,313-314,322-336,339,351-358,367-372,382-385,411-504
+archivebox/workers/archive_jobs.py
+  s_3904e21b37ea98::t_8f87651fbefe5c 4-7,10,12,16,24-28,31-189,191-250,254-279,283-284,294-297,302-315,319-320,323-327,349,354-358,360-368,370-390,400
+archivebox/workers/runner.py
+  s_3904e21b37ea98::t_b92389c86f38a7 3294-3297,3302-3304,3312,3314-3317,3362-3366,3605-3619
+archivebox/workers/supervisord_util.py
+  s_3904e21b37ea98::t_f982c69eeb5944 110-115,1512-1515
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "8cf5d35ad178d6c4f7b76a6eda272cc725699d44",
+  "prompts": {},
+  "sessions": {
+    "s_0f504bdfd851a1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c399-53f1-7783-a0d2-c95ea8feaa87",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    },
+    "s_3904e21b37ea98": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c31c-cb8c-7201-9667-d0880fd7ef89",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    },
+    "s_94b60963166e6e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bdd6-d92a-7a51-bd9c-c9e0f486305b",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    },
+    "s_cad17d8a303d4d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b8f0-2d54-7941-b96e-44ff959da85f",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
