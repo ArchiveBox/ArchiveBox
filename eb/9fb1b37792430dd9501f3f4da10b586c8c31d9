@@ -1,0 +1,55 @@
+archivebox/mcp/setup.html
+  s_959e1ef5f51cc4::t_973e25091a611a 86,96
+  s_959e1ef5f51cc4::t_53eac141f00e27 85,160-163,165-168
+  s_959e1ef5f51cc4::t_07dc3b6f1020ba 84,87,164
+  s_959e1ef5f51cc4::t_a477ff2afc4fff 169-171
+archivebox/mcp/server.py
+  s_959e1ef5f51cc4::t_07dc3b6f1020ba 738-739
+  s_959e1ef5f51cc4::t_53eac141f00e27 431
+archivebox/mcp/archivebox.sh
+  s_959e1ef5f51cc4::t_0483746cdb059d 14,21
+  s_959e1ef5f51cc4::t_2f7c47c11469c8 12-13,15-20,27,29-32
+archivebox/tests/test_cli_mcp.py
+  s_959e1ef5f51cc4::t_8b14f7019d9e0a 284
+  s_959e1ef5f51cc4::t_7549135d3ba20d 254-255,286
+  s_959e1ef5f51cc4::t_4ce28a938996e7 247-253,256-262,265,267-275,278-283,285
+  s_959e1ef5f51cc4::t_d00f9b963cec6f 263-264,266,276-277
+  s_959e1ef5f51cc4::t_56284e9caadcf9 287-292
+archivebox/mcp/README.md
+  s_959e1ef5f51cc4::t_53eac141f00e27 120-122
+archivebox/mcp/setup.py
+  s_959e1ef5f51cc4::t_98006b7376e8f6 106-107
+  s_959e1ef5f51cc4::t_2f7c47c11469c8 50-51,86,104-105,108-110,112-118
+  s_959e1ef5f51cc4::t_07dc3b6f1020ba 52-53,87-89,111
+  s_959e1ef5f51cc4::t_29d0ec3c23e508 119-120
+archivebox/mcp/skills/archivebox-settings/SKILL.md
+  s_959e1ef5f51cc4::t_53eac141f00e27 3
+archivebox/mcp/setup.js
+  s_959e1ef5f51cc4::t_98006b7376e8f6 129
+  s_959e1ef5f51cc4::t_53eac141f00e27 13,116-128,130-139
+  s_959e1ef5f51cc4::t_4927863b504856 140
+archivebox/mcp/.claude-plugin/plugin.json
+  s_959e1ef5f51cc4::t_3d1f498a1720d2 3
+archivebox/mcp/manifest.json
+  s_959e1ef5f51cc4::t_08e02e82924815 5
+archivebox/mcp/plugin.json
+  s_959e1ef5f51cc4::t_c9757a56deeac1 4
+archivebox/mcp/servers.html
+  s_959e1ef5f51cc4::t_4adc64d119c2a0 95
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "eb9fb1b37792430dd9501f3f4da10b586c8c31d9",
+  "prompts": {},
+  "sessions": {
+    "s_959e1ef5f51cc4": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bdf9-10dd-75a2-b8e1-14608a9cfb11",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
