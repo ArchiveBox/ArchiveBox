@@ -877,7 +877,6 @@
                 <span class="snapshot-title">${escapeHtml(urlText.replace(/^https?:\/\//, ''))}</span>
                 ${snapshot.depth >= 1 ? `<span>Depth ${snapshot.depth}</span>` : ''}
                 <span class="snapshot-stage ${snapshot.navigation_error ? 'error' : work ? 'running' : ''}">${escapeHtml(stage)}</span>
-                <span class="hook-counts"><span title="Succeeded">✓ ${snapshot.completed_plugins || 0}</span>${snapshot.failed_plugins ? `<span class="error" title="Failed">✕ ${snapshot.failed_plugins}</span>` : ''}</span>
                 <span class="hook-progress" title="Finished hooks">${settled}/${total || '…'}</span>
                 <span class="progress-bar-container"><span class="progress-bar snapshot" style="width:${snapshot.progress || 0}%"></span></span>
             </button>`;

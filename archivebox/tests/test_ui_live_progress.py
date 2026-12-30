@@ -337,6 +337,7 @@ def test_live_progress_reports_finished_browser_while_snapshot_processing_contin
         expect(disclosure).to_have_attribute("aria-expanded", "false")
         expect(card.locator(".extractor-list")).to_have_count(0)
         expect(card.locator(".hook-progress")).to_have_text(f"1/{planned}")
+        expect(disclosure).not_to_contain_text("✓")
         disclosure.press("Enter")
         expect(disclosure).to_have_attribute("aria-expanded", "true")
         for label in (page.locator(".crawl-title-link"), card.locator(".snapshot-header-link")):
@@ -381,6 +382,13 @@ def test_live_progress_reports_finished_browser_while_snapshot_processing_contin
         assert card.locator(".extractor-badge").evaluate_all("badges => badges.every(badge => badge.offsetHeight === 18)")
         disclosure.click()
         expect(disclosure).to_have_attribute("aria-expanded", "false")
+        # The compact count includes failures. Expanding the row reveals
+        # which of the five finished hooks succeeded or failed.
+        expect(disclosure.locator(".hook-progress")).to_have_text(f"5/{planned}")
+        expect(disclosure).not_to_contain_text("✕")
+        page.set_viewport_size({"width": 390, "height": 844})
+        expect(disclosure.locator(".hook-progress")).to_be_visible()
+        page.set_viewport_size({"width": 1440, "height": 900})
 
         def add_parallel_snapshot():
             try:

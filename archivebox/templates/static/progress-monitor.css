@@ -932,17 +932,13 @@
 #progress-monitor .snapshot-toggle .snapshot-title { flex: 1; text-align: left; }
 #progress-monitor .snapshot-stage { width: 22%; overflow: hidden; text-overflow: ellipsis; text-align: left; }
 #progress-monitor .snapshot-stage.running { color: light-dark(#175b9f, var(--blue)); }
-#progress-monitor .hook-counts { display: flex; gap: 6px; width: 68px; color: light-dark(#117357, #81d7aa); }
 #progress-monitor .snapshot-toggle .error { color: light-dark(#b32630, #ff9996); }
 #progress-monitor .hook-progress { width: 46px; text-align: right; }
 #progress-monitor .snapshot-toggle .progress-bar-container { width: 15%; }
 #progress-monitor .snapshot-toggle .progress-bar { display: block; }
 #progress-monitor .parallel .duration-badge { width: 55px; text-align: right; }
 @container (max-width: 650px) {
-    #progress-monitor .parallel .duration-badge,
-    #progress-monitor .hook-counts [title="Succeeded"],
-    #progress-monitor .snapshot-toggle .hook-progress { display: none; }
-    #progress-monitor .hook-counts { width: auto; }
+    #progress-monitor .parallel .duration-badge { display: none; }
     #progress-monitor .parallel .snapshot-header-link,
     #progress-monitor .snapshot-toggle { gap: 4px; }
     #progress-monitor .snapshot-toggle .progress-bar-container { width: 10%; }
