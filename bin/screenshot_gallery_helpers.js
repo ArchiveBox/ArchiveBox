@@ -496,6 +496,19 @@ async function takeScreenshot() {
     // Only readiness matters here. Transferring a DOM node across Puppeteer
     // worlds can stall while the snapshot's lazy preview frames attach.
     await page.waitForFunction(() => Boolean(document.body));
+    if (process.env.SCREENSHOT_APP_PLAN) {
+      const plan = JSON.parse(fs.readFileSync(process.env.SCREENSHOT_APP_PLAN, 'utf8'));
+      const view = plan.app_pages.find(item => item.name === process.env.SCREENSHOT_APP_VIEW);
+      // Interaction failures must fail the view. Otherwise a closed dialog or
+      // an empty search would silently replace a working gallery capture.
+      if (view?.script) {
+        const prepare = require(view.script)[view.name];
+        if (prepare) {
+          navigationResponse = await prepare(page, path.dirname(process.env.SCREENSHOT_APP_PLAN)) || navigationResponse;
+          await page.waitForSelector(view.wait_for_selector, {visible: true});
+        }
+      }
+    }
     if (process.env.SCREENSHOT_REPLAY_URL) {
       const original = process.env.SCREENSHOT_REPLAY_URL;
       const replay = await page.waitForFrame(frame => frame.url().split('#')[0].endsWith('/' + original), {timeout: 45000});

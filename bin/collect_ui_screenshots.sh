@@ -887,6 +887,7 @@ PY
                     SCREENSHOT_WIDTH="$_viewport_width" \
                     SCREENSHOT_HEIGHT="$_viewport_height" \
                     SCREENSHOT_VARIANTS_JSON="$output_variants" \
+                    SCREENSHOT_APP_PLAN="$PLUGIN_SCREENSHOT_PLAN" SCREENSHOT_APP_VIEW="$name" \
                     SCREENSHOT_FULL_PAGE=0 \
                     SCREENSHOT_COLLAPSE_FILTERS=1 \
                     SCREENSHOT_CLICK_SELECTOR="$config_click_selector" \

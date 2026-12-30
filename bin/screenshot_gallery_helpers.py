@@ -1196,7 +1196,10 @@ def plugin_screenshot_plan() -> dict:
         if page := recipe.get("app_page"):
             # Tabs share the page template but each needs its own URL and readiness check.
             for view in [{"name": recipe["view"], **page}, *page.get("outputs", [])]:
-                app_pages.append({**view, "plugin": plugin})
+                # Some views require interaction in the logged-in browser. Resolve
+                # the script beside the installed recipe, never from a page URL.
+                script = plugin_dir / "screenshot.js"
+                app_pages.append({**view, "plugin": plugin, **({"script": str(script)} if script.is_file() else {})})
                 mode = ""
                 if selector := view.get("wait_for_selector"):
                     mode = f"wait-selector:{selector}"
