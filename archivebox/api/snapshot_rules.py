@@ -15,10 +15,10 @@ from archivebox.api.webhooks import deliver_webhooks
 from archivebox.core.models import Snapshot
 from archivebox.core.smart_folders import RuleQuery
 from archivebox.crawls.models import Crawl
-from archivebox.misc.util import validate_url
+from archivebox.misc.util import equivalent_urls
 from archivebox.misc.db import sqlite_immediate_transaction_mode
 from django_queryset_pagination.db import preview_query_budget
-from archivebox.api.webhook_actions import bulk_tag_action, apply_tags
+from archivebox.api.webhook_actions import bulk_tag_action, apply_tags, rendered_crawl_url
 
 logger = logging.getLogger(__name__)
 
@@ -151,7 +151,7 @@ def new_crawl(snapshot, action, payload):
         # traversal with a fresh depth budget at every discovered link.
         if payload["tag_name"].casefold() in {name.casefold() for name in tags}:
             return {}
-    url = validate_url(snapshot.url)
+    url = rendered_crawl_url(action, payload, snapshot)
     if (
         snapshot.status == Snapshot.DELETING_STATE
         or Snapshot.is_archivebox_internal_url(url)
@@ -162,9 +162,21 @@ def new_crawl(snapshot, action, payload):
     config = dict(original.config or {})
     overrides = dict(snapshot.config or {})
     overrides.pop("RETRY_PLUGINS", None)
-    if "only_new" in action:
-        config["ONLY_NEW"] = action["only_new"]
+    depth = action.get("max_depth", original.max_depth)
+    # Existing collections store the editable retry script in the database.
+    # Its original action omits only_new, but a retry must revisit the seed.
+    retry = payload["event"] == "PERIODIC" and action.get("tags") == "retry"
+    if "only_new" in action or retry:
+        config["ONLY_NEW"] = action.get("only_new", False)
         overrides.pop("ONLY_NEW", None)
+    # A depth-positive seed must run to discover new links. Children still
+    # use the crawl's ONLY_NEW setting. Skip before creating an empty crawl.
+    if (
+        not depth
+        and overrides.get("ONLY_NEW", config.get("ONLY_NEW", True))
+        and Snapshot.objects.filter(url__in=equivalent_urls(url)).exists()
+    ):
+        return {}
     with transaction.atomic():
         crawl = Crawl.objects.create(
             urls=url,
@@ -173,16 +185,14 @@ def new_crawl(snapshot, action, payload):
             folder_id=original.folder_id,
             tags_str=",".join(dict.fromkeys(tags)),
             config=config,
-            max_depth=action.get("max_depth", original.max_depth),
+            max_depth=depth,
             label=original.label,
         )
-        # The chosen seed already exists. ONLY_NEW still applies to links
-        # discovered by this crawl, just as it does for scheduled discovery.
         seed = Snapshot.objects.create(crawl=crawl, url=url, folder_id=snapshot.folder_id, config=overrides, notes=snapshot.notes)
         inherited = snapshot.tags.all()
         # Existing collections already have the periodic Python action saved.
         # Filter here so those scripts also get clean retries without rewrites.
-        if payload["event"] == "PERIODIC" and action.get("tags") == "retry":
+        if retry:
             inherited = inherited.exclude(pk__in=snapshot.retry_tag_ids(tags))
         seed.add_tag_ids(inherited.values_list("pk", flat=True))
     return {"crawl_id": str(crawl.pk), "snapshot_id": str(seed.pk)}

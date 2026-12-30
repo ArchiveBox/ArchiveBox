@@ -51,10 +51,11 @@ def validate_actions(hook):
                 raise ValueError("Choose a supported action.")
             kind = action["type"]
             snapshot = hook.ref == "archivebox.core.models.Snapshot"
+            result = hook.ref == "archivebox.core.models.ArchiveResult"
             crawl = hook.ref == "archivebox.crawls.models.Crawl"
             if kind in CAPTURE_ACTIONS and not (snapshot or crawl):
                 raise ValueError("Capture settings apply to Snapshot or Crawl.")
-            if kind in SNAPSHOT_ACTIONS and not snapshot:
+            if kind in SNAPSHOT_ACTIONS and not snapshot and not (result and kind == "new_crawl"):
                 raise ValueError("This action requires a Snapshot.")
             if kind in CAPTURE_ACTIONS | SNAPSHOT_ACTIONS and hook.signal == "DELETE":
                 raise ValueError("A deleted object cannot be modified.")
@@ -65,6 +66,11 @@ def validate_actions(hook):
 
                 if index != 1 or len(hook.actions) == 1:
                     raise ValueError("Place the search before the actions.")
+                if result and hook.signal in {"CREATE", "UPDATE", "CAPTURE_COMPLETED"}:
+                    from archivebox.search.advanced import result_query
+
+                    result_query(action.get("query") or "")
+                    continue
                 if not snapshot or hook.signal not in {"UPDATE", "CAPTURE_COMPLETED", "PERIODIC"}:
                     raise ValueError("Choose Updated, Capture completed or Periodic for snapshots.")
                 RuleQuery(validate=True).compile({"query": action.get("query")})
@@ -95,6 +101,8 @@ def validate_actions(hook):
                     if any(name not in get_plugin_catalog() for name in (parse_plugin_selection(overrides["PLUGINS"]) or ())):
                         raise ValueError("PLUGINS must contain installed plugin names.")
             elif kind == "new_crawl":
+                if "url" in action and (not isinstance(action["url"], str) or not action["url"].strip()):
+                    raise ValueError("Enter a crawl URL or an event field.")
                 if "max_depth" in action and (type(action["max_depth"]) is not int or not 0 <= action["max_depth"] <= 4):
                     raise ValueError("Choose a Crawl depth from 0 to 4.")
                 if "only_new" in action and not isinstance(action["only_new"], bool):
@@ -205,12 +213,11 @@ def _apply_capture_action(action, instance):
 
 
 def _apply_model_action(action, instance, hook, payload):
-    from archivebox.core.models import Folder, Snapshot, Tag
+    from archivebox.core.models import ArchiveResult, Folder, Snapshot, Tag
 
     kind = action["type"]
     if kind == "seal_snapshot":
         from django.db import transaction
-        from archivebox.core.models import ArchiveResult
 
         with transaction.atomic():
             if instance.status != Snapshot.StatusChoices.STARTED or not instance.seal():
@@ -226,7 +233,8 @@ def _apply_model_action(action, instance, hook, payload):
     if kind == "new_crawl":
         from archivebox.api.snapshot_rules import new_crawl
 
-        return new_crawl(instance, action, payload)
+        snapshot = instance.snapshot if isinstance(instance, ArchiveResult) else instance
+        return new_crawl(snapshot, action, payload)
     if kind in CAPTURE_ACTIONS:
         return _apply_capture_action(action, instance)
     if kind == "add_tags":
@@ -251,6 +259,15 @@ def _apply_model_action(action, instance, hook, payload):
         instance.save(update_fields=["config", "modified_at"])
         return {kind: action[kind]}
     raise ValueError(f"Unknown action: {kind}")
+
+
+def rendered_crawl_url(action, payload, snapshot):
+    from archivebox.misc.util import validate_url
+
+    url = _render(action["url"], payload) if "url" in action else snapshot.url
+    if not isinstance(url, str):
+        raise ValueError("The crawl URL must be text.")
+    return validate_url(url)
 
 
 def rendered_request(action, payload) -> dict[str, Any]:

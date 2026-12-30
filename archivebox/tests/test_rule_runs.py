@@ -507,3 +507,46 @@ def test_million_matches_pause_resume_and_cancel(editor, captures):
     second = start_run(editor, hook)
     assert post(editor, f"runs/{second}/", {"action": "cancel"}).status_code == 200
     assert wait_for_run(editor, second, "cancelled")["succeeded"] == 0
+
+
+def test_result_search_and_new_crawl(editor, captures):
+    url = "https://github.com/colombo-77/trapman"
+    source = captures[0]
+    result = source.archiveresult_set.get(status="failed")
+    count = Snapshot.objects.count()
+    hook = save_rule(
+        editor,
+        ref="archivebox.core.models.ArchiveResult",
+        signal="CAPTURE_COMPLETED",
+        enabled=True,
+        actions=[
+            {"type": "search", "query": f"plugin:{result.plugin} status:succeeded output_json__has_key:final_url"},
+            {"type": "new_crawl", "url": "{{output_json.final_url}}", "max_depth": 0, "only_new": True},
+        ],
+    )
+    # A different successful hook and a result without the field must not fire.
+    source.archiveresult_set.filter(status="noresults").update(status="succeeded", output_json={"final_url": url})
+    source.archiveresult_set.filter(pk=result.pk).update(status="succeeded")
+    assert not Snapshot.objects.filter(url=url).exists()
+    source.archiveresult_set.filter(pk=result.pk).update(status="started")
+    source.archiveresult_set.filter(pk=result.pk).update(status="succeeded", output_json={"status": 200, "final_url": url})
+    seed = Snapshot.objects.get(url=url)
+    assert seed.crawl.max_depth == 0 and seed.crawl.config["ONLY_NEW"] is True
+    assert seed.crawl.persona_id == source.crawl.persona_id
+    assert seed.crawl.created_by_id == source.crawl.created_by_id
+    preview = post(editor, "preview/", {"id": hook["id"]}).json()["objects"]
+    assert [row["id"] for row in preview] == [str(result.pk)]
+    assert preview[0]["actions"][0]["url"] == url
+    assert wait_for_run(editor, start_run(editor, hook))["matched"] == 1
+    assert Snapshot.objects.count() == count + 1 and Crawl.objects.count() == 2
+
+
+@pytest.mark.parametrize(("only_new", "depth", "expected"), [(True, 0, 1), (True, 1, 2), (False, 0, 2)])
+def test_new_crawl_seed(editor, only_new, depth, expected):
+    url = "https://www.djangoproject.com/"
+    source = Snapshot.objects.create(url=url, crawl=Crawl.objects.create(urls=url, config={"ONLY_NEW": not only_new}))
+    save_rule(editor, signal="CAPTURE_COMPLETED", enabled=True, actions=[{"type": "new_crawl", "max_depth": depth, "only_new": only_new}])
+    assert source.seal()
+    assert Crawl.objects.count() == Snapshot.objects.filter(url=url).count() == expected
+    if expected == 2:
+        assert Snapshot.objects.exclude(pk=source.pk).get().crawl.config["ONLY_NEW"] is only_new

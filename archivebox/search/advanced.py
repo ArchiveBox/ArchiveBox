@@ -13,7 +13,8 @@ from django.db.models.functions import Cast, Coalesce
 from django.db.models.lookups import Exact, IRegex, Regex
 
 from archivebox.core.models import ArchiveResult, Snapshot
-from django_rule_query import clean_field_value
+from django_rule_query import RuleQuery as ModelQuery, clean_field_value
+from django_search_query_language import leaves, parse, sql_bounds
 from django_smart_folders.models import NEGATIVE_LOOKUPS, OPERATORS
 from archivebox.core.smart_folders import RuleQuery
 from archivebox.machine.models import Process
@@ -175,6 +176,21 @@ def advanced_term(rules, field, lookup, text, stack, db):
     spec = rules.specs.get(field)
     if not spec or lookup not in spec["operators"]:
         raise ValidationError("Choose a supported model field and comparison.")
+    value = field_value(spec, lookup, text)
+    if not filters:
+        return rules.compile({"field": field, "lookup": lookup, "value": value}, stack)
+
+    # Scope and comparison must hold on one result, even when two hooks for
+    # the same plugin have different statuses. Keep negation outside EXISTS
+    # just like the unscoped multi-valued relationship in Smart Folders.
+    negative = lookup in NEGATIVE_LOOKUPS
+    lookup, value = clean_field_value(RuleQuery.model_fields()[field][0], spec, NEGATIVE_LOOKUPS.get(lookup, lookup), value)
+    path = field.removeprefix("archiveresult__")
+    predicate = result_predicate(filters, Q(**{f"{path}__{lookup}": value}), db, path=path)
+    return ~predicate if negative else predicate
+
+
+def field_value(spec, lookup, text):
     value = text
     try:
         if lookup in {"in", "not_in"}:
@@ -190,14 +206,34 @@ def advanced_term(rules, field, lookup, text, stack, db):
             value = text.lower() == "true"
     except (ValueError, RecursionError) as error:
         raise ValidationError("Enter a valid JSON value for this comparison.") from error
-    if not filters:
-        return rules.compile({"field": field, "lookup": lookup, "value": value}, stack)
+    return value
 
-    # Scope and comparison must hold on one result, even when two hooks for
-    # the same plugin have different statuses. Keep negation outside EXISTS
-    # just like the unscoped multi-valued relationship in Smart Folders.
-    negative = lookup in NEGATIVE_LOOKUPS
-    lookup, value = clean_field_value(RuleQuery.model_fields()[field][0], spec, NEGATIVE_LOOKUPS.get(lookup, lookup), value)
-    path = field.removeprefix("archiveresult__")
-    predicate = result_predicate(filters, Q(**{f"{path}__{lookup}": value}), db, path=path)
-    return ~predicate if negative else predicate
+
+@lru_cache(maxsize=1)
+def result_fields():
+    # The result itself is the search root. Restrict lookups to its columns,
+    # so a rule cannot silently match a sibling result via the parent snapshot.
+    return ModelQuery(ArchiveResult, [f.name for f in ArchiveResult._meta.concrete_fields])
+
+
+def result_query(query):
+    tree = parse(query, django=True)
+    rules = result_fields()
+    predicates = {}
+    for term in leaves(tree):
+        field, _, lookup = term.field.partition("__")
+        spec = rules.specs.get(field)
+        lookup = lookup or "exact"
+        if not spec:
+            raise ValidationError(f"Unknown ArchiveResult field: {field}")
+        # JSON keys aren't model fields. Django's isnull on a key checks
+        # whether it exists, unlike isnull on the whole JSON column.
+        if lookup == "isnull" or (spec["type"] == "json" and lookup.endswith("__isnull")):
+            if term.value.lower() not in {"true", "false"}:
+                raise ValidationError("Use true or false for isnull.")
+            predicates[term] = Q(**{term.field: term.value.lower() == "true"})
+            continue
+        if lookup not in spec["operators"]:
+            raise ValidationError(f"Unsupported comparison for {field}: {lookup}")
+        predicates[term] = rules.compile_field(field, lookup, field_value(spec, lookup, term.value))
+    return sql_bounds(tree, predicates)[0]

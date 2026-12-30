@@ -84,7 +84,7 @@
           );
         if (type === "seal_snapshot") return [{type}];
         if (type === "new_crawl")
-          return [{type, value: action.tags || "", max_depth: action.max_depth ?? "", only_new: action.only_new ?? ""}];
+          return [{type, value: action.tags || "", url: action.url || "", max_depth: action.max_depth ?? "", only_new: action.only_new ?? ""}];
         if (type === "max_depth")
           return [{ type: "set_depth", value: String(action.max_depth) }];
         if (type === "permissions")
@@ -233,13 +233,18 @@
       .join("");
   }
   function canSearch(hook) {
+    if (modelName(hook.ref) === "ArchiveResult") return ["CREATE", "UPDATE", "CAPTURE_COMPLETED"].includes(hook.signal);
     return modelName(hook.ref) === "Snapshot" && ["UPDATE", "CAPTURE_COMPLETED", "PERIODIC"].includes(hook.signal);
   }
   function fillScope() {
     const e = eventOf(current);
     $("match-fields").hidden = !canSearch(current);
-    $("match-query").value = current.query || "";
-    $("match-query").dispatchEvent(new Event("search:load"));
+    const result = modelName(current.ref) === "ArchiveResult";
+    $("snapshot-search").hidden = result;
+    $("result-search").hidden = !result;
+    const input = $(result ? "result-query" : "match-query");
+    input.value = current.query || "";
+    input.dispatchEvent(new Event("search:load"));
     const previous = window.jQuery($("scope"));
     if (previous.data("select2")) previous.select2("destroy");
     // Each event owns its control. A pending folder lookup from a previous
@@ -324,6 +329,7 @@
     if (a.type === "seal_snapshot") return "";
     if (a.type === "new_crawl")
       return '<div style="display:grid;gap:7px;width:100%">' +
+        `<input type="text" class="crawl-url" aria-label="Crawl URL" placeholder="Original URL" value="${esc(a.url)}">` +
         selectHTML([["", "Original depth"], ...[0, 1, 2, 3, 4].map(x => [x, "Depth " + x])], a.max_depth ?? "", "Maximum crawl depth", "crawl-depth") +
         selectHTML([["", "Original URL settings"], ["true", "Only new URLs"], ["false", "All URLs"]], a.only_new ?? "", "URLs to crawl", "crawl-only-new") +
         '<div data-tag-editor></div></div>';
@@ -385,6 +391,7 @@
         ["http_request", "python", "shell"].includes(key) ||
         (current.signal !== "DELETE" &&
           ((modelName(current.ref) === "Snapshot" && key !== "set_depth") ||
+            (modelName(current.ref) === "ArchiveResult" && key === "new_crawl") ||
             (modelName(current.ref) === "Crawl" &&
               [
                 "set_config",
@@ -594,12 +601,13 @@
     $("enabled").setAttribute("aria-checked", current.enabled);
     setDirty();
   };
-  $("match-query").oninput = () => {
-    current.query = $("match-query").value;
+  $("match-query").oninput = $("result-query").oninput = (e) => {
+    current.query = e.target.value;
     setDirty();
   };
   $("object-type").onchange = () => {
     current.ref = $("object-type").value;
+    current.query = "";
     current.signal = "CREATE";
     current.folder_id = "";
     current.tag_id = null;
@@ -695,6 +703,7 @@
       return;
     }
     if (e.target.classList.contains("crawl-depth")) a.max_depth = e.target.value;
+    else if (e.target.classList.contains("crawl-url")) a.url = e.target.value;
     else if (e.target.classList.contains("crawl-only-new")) a.only_new = e.target.value;
     else if (e.target.classList.contains("config-key")) {
       const changeInput = initial.append_fields.includes(a.key) !== initial.append_fields.includes(e.target.value);
@@ -861,10 +870,11 @@
       $("match-count").textContent = !response.complete && !response.count ? "" :
         total + (response.complete && response.count === 1 ? " match" : " matches");
       const output = (obj) => {
-        const requests = obj.actions.filter((a) => a.type === "http_request");
+        const rendered = obj.actions.filter((a) => ["http_request", "new_crawl"].includes(a.type));
         return current.actions.map((action) => {
+          if (action.type === "new_crawl") return actionSummary({...action, url: rendered.shift().url});
           if (action.type !== "http_request") return actionSummary(action);
-          const request = requests.shift();
+          const request = rendered.shift();
           return request.method + " " + request.endpoint + (request.body == null ? "" : "\n" + JSON.stringify(request.body, null, 2));
         }).join("\n");
       };
@@ -1015,6 +1025,7 @@
         if (type === "seal_snapshot") return {type};
         if (type === "new_crawl") {
           const crawl = {type};
+          if (action.url?.trim()) crawl.url = action.url.trim();
           if (value) crawl.tags = value;
           if ((action.max_depth ?? "") !== "") crawl.max_depth = Number(action.max_depth);
           if ((action.only_new ?? "") !== "") crawl.only_new = String(action.only_new) === "true";
@@ -1353,7 +1364,7 @@
   function actionSummary(a) {
     if (a.type === "seal_snapshot") return types[a.type];
     if (a.type === "new_crawl")
-      return [types[a.type], (a.max_depth ?? "") !== "" && "Depth " + a.max_depth,
+      return [types[a.type], a.url, (a.max_depth ?? "") !== "" && "Depth " + a.max_depth,
         String(a.only_new) === "true" && "Only new URLs", a.value].filter(Boolean).join(" · ");
     if (["python", "shell"].includes(a.type))
       return types[a.type] + " · JSON stdin + UUID, type, event arguments";

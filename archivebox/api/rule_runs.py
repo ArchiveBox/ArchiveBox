@@ -22,7 +22,7 @@ from archivebox.api.webhook_actions import bulk_tag_action, apply_tags
 from archivebox.api.webhook_events import can_run, event_payload, executing_webhook, relationship_fields
 from archivebox.api.webhooks import deliver_webhooks
 from archivebox.config import CONSTANTS
-from archivebox.core.models import Snapshot
+from archivebox.core.models import ArchiveResult, Snapshot
 from archivebox.machine.models import Machine, Process
 from archivebox.search.interpreter import MAX_SECONDS
 from archivebox.misc.db import sqlite_immediate_transaction_mode
@@ -69,6 +69,10 @@ def matching_objects(rule, candidates, compiler, *, chunk_size=BATCH_SIZE):
         if callable(select := getattr(model, "webhook_matches", None)):
             yield from cast(Iterable[tuple[object, dict]], select(event, candidates))
         return
+    if model is ArchiveResult and rule.query:
+        from archivebox.search.advanced import result_query
+
+        candidates = candidates.filter(result_query(rule.query))
     if model is Snapshot:
         # Like snapshot_page, walk the ordered ID range and probe each ID.
         # Otherwise SQLite can scan the entire status index on every page.
@@ -82,7 +86,15 @@ def matching_objects(rule, candidates, compiler, *, chunk_size=BATCH_SIZE):
 
 
 def preview_objects(rule):
-    from archivebox.api.webhook_actions import rendered_request
+    from archivebox.api.webhook_actions import rendered_crawl_url, rendered_request
+
+    def planned_action(action, obj, payload):
+        if action["type"] == "http_request":
+            return rendered_request(action, payload)
+        if action["type"] == "new_crawl":
+            snapshot = obj.snapshot if isinstance(obj, ArchiveResult) else obj
+            return {**action, "url": rendered_crawl_url(action, payload, snapshot)}
+        return {"type": action["type"]}
 
     model = cast(type[Model], model_from_reference(rule.ref))
     # Keep the first five inputs even when an exact total would require
@@ -119,7 +131,7 @@ def preview_objects(rule):
                     "id": str(pk),
                     "label": getattr(obj, "title", None) or getattr(obj, "name", None) or getattr(obj, "url", None) or str(pk),
                     "payload": payload,
-                    "actions": [rendered_request(a, payload) if a["type"] == "http_request" else {"type": a["type"]} for a in actions],
+                    "actions": [planned_action(a, obj, payload) for a in actions],
                 },
             )
     return {"objects": examples, "count": count, "complete": complete}
