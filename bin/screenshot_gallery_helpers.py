@@ -20,6 +20,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from email.utils import format_datetime, parsedate_to_datetime
+from functools import cache
 from html import unescape
 from importlib.metadata import version
 from pathlib import Path
@@ -483,10 +484,37 @@ def news_urls():
     raise LibrarySourceUnavailable("The live Hacker News API did not provide six story candidates.")
 
 
+@cache
+def screenshot_recipes():
+    """Read the installed scenarios once for library setup, capture and diagnostics."""
+    from abx_plugins import get_plugins_dir
+
+    recipes = {}
+    for plugin_dir in sorted(get_plugins_dir().iterdir()):
+        config_path = plugin_dir / "config.json"
+        if not config_path.is_file():
+            continue
+        recipe_path = plugin_dir / "screenshot.json"
+        recipe = json.loads(recipe_path.read_text()) if recipe_path.is_file() else {}
+        recipes[plugin_dir] = json.loads(config_path.read_text()), recipe
+    return recipes
+
+
+def screenshot_options(section):
+    return {path.name: recipe[section] for path, (_, recipe) in screenshot_recipes().items() if section in recipe}
+
+
+def screenshot_file(section, key):
+    # Scenario paths are relative to the declaring plugin's output directory.
+    return next(Path(plugin) / opts[key] for plugin, opts in screenshot_options(section).items() if key in opts)
+
+
 def select_gallery_snapshots(snapshots, urls, evidence):
     from archivebox.core.models import Snapshot
     from archivebox.plugins.discovery import get_snapshot_canonical_html
 
+    navigation_file = screenshot_file("library", "navigation_file")
+    formats = {opts["format"]: plugin for plugin, opts in screenshot_options("library").items() if "format" in opts}
     candidates = {snapshot.url: snapshot for snapshot in snapshots}
     eligible = []
     records = []
@@ -494,15 +522,15 @@ def select_gallery_snapshots(snapshots, urls, evidence):
         snapshot = candidates[url]
         results = list(snapshot.archiveresult_set.all())
         try:
-            navigation = json.loads((snapshot.output_dir / "chrome/navigation.json").read_text())
+            navigation = json.loads((snapshot.output_dir / navigation_file).read_text())
         except (OSError, ValueError):
             navigation = {}
         status = navigation.get("status") if isinstance(navigation, dict) else None
         browser_ok = isinstance(status, int) and 200 <= status < 400 and navigation.get("url") == url and not navigation.get("error")
         paths = {
             "html": next(get_snapshot_canonical_html(snapshot, results), None),
-            "screenshot": snapshot.plugin_output_path("screenshot", archive_results=results),
-            "wacz": snapshot.plugin_output_path("archivewebpage", archive_results=results),
+            "screenshot": snapshot.plugin_output_path(formats["screenshot"], archive_results=results),
+            "wacz": snapshot.plugin_output_path(formats["wacz"], archive_results=results),
         }
         files_ok = all(
             path and (snapshot.output_dir / path).is_file() and (snapshot.output_dir / path).stat().st_size for path in paths.values()
@@ -556,12 +584,6 @@ def select_gallery_snapshots(snapshots, urls, evidence):
     return featured
 
 
-AI_GALLERY_OUTPUTS = (
-    ("autotag", "automatic tags", "tags.jsonl"),
-    ("autosummary", "automatic summary", "summary.md"),
-)
-
-
 def validate_ai_result(snapshot, plugin):
     from archivebox.core.models import ArchiveResult
 
@@ -582,6 +604,7 @@ def homepage_capture_budget(homepage_url):
     from archivebox.api.models import Rule
     from archivebox.core.models import Folder
 
+    overrides = {key: value for opts in screenshot_options("library").values() for key, value in opts.get("homepage_config", {}).items()}
     folder = Folder.objects.create(
         name="Gallery homepage cooldown",
         rules={"field": "url", "lookup": "exact", "value": homepage_url},
@@ -594,7 +617,7 @@ def homepage_capture_budget(homepage_url):
             signal="FOLDER_ENTERED",
             folder=folder,
             enabled=True,
-            actions=[{"type": "config_overrides", "config_overrides": {"CHROME_TIMEOUT": 90}}],
+            actions=[{"type": "config_overrides", "config_overrides": overrides}],
         )
         candidate.full_clean()
         candidate.save()
@@ -644,24 +667,14 @@ def gallery_persona_config(persona, overrides):
 @contextmanager
 def library_capture_plugins(persona, *, model=""):
     """Scope gallery fixture flags to the real library crawl."""
-    previous = dict(persona.config or {})
-    # The HN library only needs replay, screenshot, WACZ and AI artifacts.
-    # TLSNotary keeps its own genuine required provider example; notarizing
-    # these seven unrelated captures is redundant and dominates runner time.
-    persona.config = {**previous, "TLSNOTARY_ENABLED": False}
-    if model:
-        persona.config.update(
-            AUTOTAG_ENABLED=True,
-            AUTOSUMMARY_ENABLED=True,
-            AUTOTAG_MODEL=model,
-            AUTOSUMMARY_MODEL=model,
-        )
-    persona.save(update_fields=["config"])
-    try:
+    overrides = {}
+    for plugin, opts in screenshot_options("library").items():
+        overrides.update(opts.get("config_overrides", {}))
+        if model and "model_setting" in opts:
+            overrides[f"{plugin.upper()}_ENABLED"] = True
+            overrides[opts["model_setting"]] = model
+    with gallery_persona_config(persona, overrides):
         yield
-    finally:
-        persona.config = previous
-        persona.save(update_fields=["config"])
 
 
 def native_library_source(crawl, snapshots, urls, evidence):
@@ -702,14 +715,15 @@ def prepare_snapshot_list_view(plan_path, name):
         )
 
 
-def validate_ai_artifact(snapshot, plugin):
+def validate_ai_artifact(snapshot, plugin, artifact, verify):
     from archivebox.core.tag_util import normalize_tag_name
 
-    if plugin == "autosummary":
-        if not (snapshot.output_dir / "autosummary/summary.md").read_text().strip():
-            raise RuntimeError(f"Gallery capture has no real summary artifact: {snapshot.url}")
-    elif plugin == "autotag":
-        tag_records = [json.loads(line) for line in (snapshot.output_dir / "autotag/tags.jsonl").read_text().splitlines() if line.strip()]
+    path = snapshot.output_dir / plugin / artifact
+    if verify == "text":
+        if not path.read_text().strip():
+            raise RuntimeError(f"Gallery capture has no real {plugin} artifact: {snapshot.url}")
+    elif verify == "snapshot_tags":
+        tag_records = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
         if any(record.get("type") != "Tag" or not isinstance(record.get("name"), str) for record in tag_records):
             raise RuntimeError(f"Gallery capture has invalid tag records: {snapshot.url}")
         tags = [record["name"] for record in tag_records]
@@ -766,17 +780,22 @@ def prepare_library(evidence_dir, *, model=""):
         raise RuntimeError("Gallery crawl did not create every requested real capture.")
     snapshots, source = native_library_source(crawl, snapshots, urls, evidence)
     (evidence / "gallery-library-source.json").write_text(json.dumps(source))
+    outputs = {
+        path.name: (recipe["library"], config["default_output_path"])
+        for path, (config, recipe) in screenshot_recipes().items()
+        if "output_view" in recipe.get("library", {})
+    }
     ai_snapshots = {}
     for snapshot in snapshots:
         if model:
             # Each output must pass its own checks before it can be shown.
             # A failed summary should not discard a valid tag or replay capture.
-            for plugin, _, _ in AI_GALLERY_OUTPUTS:
+            for plugin, (opts, artifact) in outputs.items():
                 if not snapshot.archiveresult_set.filter(plugin=plugin).exists():
                     continue
                 try:
                     if validate_ai_result(snapshot, plugin):
-                        validate_ai_artifact(snapshot, plugin)
+                        validate_ai_artifact(snapshot, plugin, artifact, opts["verify"])
                         ai_snapshots.setdefault(plugin, snapshot)
                 except (OSError, ValueError, RuntimeError) as error:
                     if not os.environ.get("UI_SCREENSHOT_UNAVAILABLE_OUT"):
@@ -799,11 +818,11 @@ def prepare_library(evidence_dir, *, model=""):
         ):
             raise ValueError("The gallery origin must be an HTTP(S) origin without credentials, a path, query, or fragment.")
         views = [
-            f"Automatic tags configuration|{base}/add/|/add/|archivebox/templates/plugins/plugin_config_grid.html|plugin-config:autotag",
-            f"Automatic summary configuration|{base}/add/|/add/|archivebox/templates/plugins/plugin_config_grid.html|plugin-config:autosummary",
+            f"{opts['settings_view']}|{base}/add/|/add/|archivebox/templates/plugins/plugin_config_grid.html|plugin-config:{plugin}"
+            for plugin, (opts, _) in outputs.items()
         ]
-        for plugin, title, artifact in AI_GALLERY_OUTPUTS:
-            name = f"Snapshot View ({title})"
+        for plugin, (opts, artifact) in outputs.items():
+            name = opts["output_view"]
             if snapshot := ai_snapshots.get(plugin):
                 snapshot_path = build_snapshot_detail_path(snapshot.archive_path_from_db)
                 views.append(
@@ -989,11 +1008,11 @@ REQUIRED_VIEW_NAMES = {
 }
 
 
-def write_chrome_lifecycle_diagnostics(output_path: Path) -> None:
+def write_lifecycle_diagnostics(diagnostics_dir: Path) -> None:
     """Classify persisted hook stderr without exporting any log-derived values.
 
     Successful hook sidecars are deleted, but their Process.stderr remains in
-    the database. Older Chrome hooks can report success after a renderer crash.
+    the database. Older hooks can report success after a renderer crash.
     Keep page crashes separate from unexplained closes (including tab discard).
     """
     from django.db.models.functions import Length, Right
@@ -1002,18 +1021,13 @@ def write_chrome_lifecycle_diagnostics(output_path: Path) -> None:
 
     process_limit = 128
     stderr_limit = 65536
-    patterns = {
-        "renderer_crashed": re.compile(r"Page crashed!|Snapshot target [0-9a-f]+ crashed:", re.I),
-        "unexpected_target_close": re.compile(r"tab closed unexpectedly!|Snapshot target [0-9a-f]+ closed unexpectedly", re.I),
-        "heap_allocation_failure": re.compile(
-            r"JavaScript heap out of memory|Reached heap limit|FatalProcessOutOfMemory|OOM_CRASH|"
-            r"(?:PartitionAlloc|partition_alloc).*out of memory",
-            re.I,
-        ),
-        "browser_close_failed": re.compile(r"Browser\.close failed:|cleanup did not fully stop the browser process tree", re.I),
-    }
+    plugin, lifecycle = next(
+        (plugin, opts["lifecycle"]) for plugin, opts in screenshot_options("diagnostics").items() if "lifecycle" in opts
+    )
+    output_path = diagnostics_dir / f"{plugin}-lifecycle.json"
+    patterns = {name: re.compile(pattern, re.I) for name, pattern in lifecycle.items()}
     processes = list(
-        Process.objects.filter(process_type=Process.TypeChoices.HOOK, pwd__endswith="/chrome")
+        Process.objects.filter(process_type=Process.TypeChoices.HOOK, pwd__endswith=f"/{plugin}")
         .order_by("-created_at")
         .annotate(stderr_tail=Right("stderr", stderr_limit), stderr_length=Length("stderr"))
         .values_list("exit_code", "stderr_tail", "stderr_length")[: process_limit + 1],
@@ -1111,14 +1125,16 @@ def write_navigation_diagnostics(data_dir: Path, output_path: Path) -> None:
     """Retain numeric navigation evidence and cooldown headers, never URLs or credentials."""
     archive_dir = (data_dir / "archive").resolve()
     records = []
-    for navigation_path in archive_dir.glob("**/chrome/navigation.json"):
+    navigation_file = screenshot_file("library", "navigation_file")
+    headers_file = screenshot_file("diagnostics", "headers_file")
+    for navigation_path in archive_dir.glob(f"**/{navigation_file}"):
         if len(records) >= 128:
             break
         snapshot_dir = navigation_path.parent.parent
         if not re.fullmatch(r"[0-9a-f-]{32,36}", snapshot_dir.name):
             continue
         record = {"snapshot_id": snapshot_dir.name, "navigation": {}, "headers_capture": {}}
-        for kind, source in (("navigation", navigation_path), ("headers_capture", snapshot_dir / "headers/headers.json")):
+        for kind, source in (("navigation", navigation_path), ("headers_capture", snapshot_dir / headers_file)):
             try:
                 if source.is_symlink() or not source.resolve().is_relative_to(archive_dir):
                     continue
@@ -1163,8 +1179,6 @@ def write_navigation_diagnostics(data_dir: Path, output_path: Path) -> None:
 
 def plugin_screenshot_plan() -> dict:
     """Discover default coverage and plugin-owned examples from the installed package."""
-    from abx_plugins import get_plugins_dir
-
     required = []
     examples = {}
     overrides = {}
@@ -1175,16 +1189,13 @@ def plugin_screenshot_plan() -> dict:
     owned_views = {}
     app_pages = []
     selected = set(filter(None, os.environ.get("UI_SCREENSHOT_PLUGINS", "").split(",")))
-    for plugin_dir in sorted(get_plugins_dir().iterdir()):
-        if selected and plugin_dir.name not in selected:
-            continue
-        config_path = plugin_dir / "config.json"
-        if not config_path.is_file():
-            continue
-        config = json.loads(config_path.read_text())
-        recipe_path = plugin_dir / "screenshot.json"
-        recipe = json.loads(recipe_path.read_text()) if recipe_path.is_file() else {}
+    for plugin_dir, (config, recipe) in screenshot_recipes().items():
         plugin = plugin_dir.name
+        if selected and plugin not in selected:
+            continue
+        if not selected and "output_view" in (library := recipe.get("library", {})):
+            owned_views[library["output_view"]] = plugin
+            owned_views[library["settings_view"]] = plugin
         first_view = len(required)
         enabled_key = f"{plugin.upper()}_ENABLED"
         enable_schema = config.get("properties", {}).get(enabled_key, {})
@@ -1277,11 +1288,6 @@ def plugin_screenshot_plan() -> dict:
             if name in owned_views:
                 raise ValueError(f"Duplicate plugin screenshot view: {name}")
             owned_views[name] = plugin
-    if not selected:
-        for plugin, title, _ in AI_GALLERY_OUTPUTS:
-            name = f"Snapshot View ({title})"
-            owned_views[name] = plugin
-            owned_views[f"{title.capitalize()} configuration"] = plugin
     return {
         "required": required,
         "app_pages": app_pages,
@@ -2291,16 +2297,6 @@ def serve_exports(port, directory):
         server.serve_forever()
 
 
-PHASES = {
-    "navigate": "on_Snapshot__30_chrome_navigate",
-    "singlefile": "on_Snapshot__50_singlefile",
-    "screenshot": "on_Snapshot__51_screenshot",
-    "canva": "on_Snapshot__53_canva",
-    "responses": "on_Snapshot__24_responses.daemon.bg",
-    "tab": "on_Snapshot__01_chrome_tab.daemon.bg",
-}
-
-
 def safe_text(path):
     if path.is_file() and not path.is_symlink():
         with path.open("rb") as stream:
@@ -2312,7 +2308,8 @@ def safe_text(path):
 
 def phase_metrics(text):
     phases = {}
-    for name, hook in PHASES.items():
+    hooks = {name: hook for opts in screenshot_options("diagnostics").values() for name, hook in opts.get("phases", {}).items()}
+    for name, hook in hooks.items():
         matches = re.findall(
             rf"(?m)^\s*{re.escape(hook)}\s+(succeeded|failed|noresults|skipped)\s+[^\n]*?\b(\d+(?:\.\d+)?)s/\d+s\b",
             text,
@@ -2325,13 +2322,9 @@ def phase_metrics(text):
 
 def signals(text):
     return {
-        "navigation_200": bool(re.search(r"page loaded http=200\b", text)),
-        "singlefile_download_timeout": bool(re.search(r"SingleFile download for tab \d+ did not complete", text)),
-        "renderer_crashed": "renderer crashed" in text.lower(),
-        "unexpected_target_close": "closed unexpectedly" in text.lower(),
-        "missing_target_marker": "target_id.txt" in text
-        and bool(re.search(r"(?:No target_id\.txt found|target_id\.txt is missing)", text)),
-        "tab_sigterm": "Received SIGTERM, closing chrome tab" in text,
+        name: bool(re.search(pattern, text))
+        for opts in screenshot_options("diagnostics").values()
+        for name, pattern in opts.get("signals", {}).items()
     }
 
 
@@ -2377,11 +2370,8 @@ def summarize_canva(root):
     if not root.is_dir():
         return 1
     logs = [safe_text(root / "collector.log"), safe_text(root / "capture.log")]
-    for pattern in (
-        "**/canva-supplementary-capture.log",
-        "**/on_Snapshot__01_chrome_tab*.stderr.log",
-        "**/on_Snapshot__50_singlefile*.stderr.log",
-    ):
+    stderr_logs = [name for opts in screenshot_options("diagnostics").values() for name in opts.get("stderr_logs", [])]
+    for pattern in ["**/canva-supplementary-capture.log", *(f"**/{name}" for name in stderr_logs)]:
         logs.extend(safe_text(path) for path in sorted((root / "failure").glob(pattern))[:4])
     text = "\n".join(logs)
     status = safe_text(root / "exit-code").strip()
