@@ -207,7 +207,7 @@ def test_snapshot_preflight_keeps_database_on_orm_thread_and_preparation_closes_
         payload = async_to_sync(runner.load_snapshot_payload)(str(snapshot.id), prepare=False)
         assert payload["output_dir"] == str(snapshot.output_dir)
         assert not workers
-        # The actual preparation checks permissions and cache candidates.
+        # The actual preparation checks permissions.
         # Its connection must not leak into the next job on the pool.
         prepared = async_to_sync(asyncio.to_thread)(payload["_prepare"])
         assert payload["output_dir"] == prepared["output_dir"]

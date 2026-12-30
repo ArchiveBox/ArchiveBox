@@ -4054,151 +4054,6 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         except (OSError, TypeError, ValueError):
             return {}
 
-    def cache_candidates(self, *, shared: bool = False, config: dict | None = None) -> list[dict[str, str | bool]]:
-        """Return scoped snapshot paths for hooks using a time-bounded database lookup."""
-        from contextlib import ExitStack
-        from time import monotonic
-        from django.db import connections
-
-        from archivebox.config.common import parse_delete_after
-        from archivebox.misc.archive_ownership import same_archive_owner
-
-        result = []
-        deadline = monotonic() + 0.1
-        try:
-            parsed = urlsplit(self.url)
-            if parsed.scheme not in {"http", "https"} or not parsed.hostname or len(self.url) > 8192:
-                return []
-            schedule_id = (
-                self.crawl.schedule_id if self.depth == 0 and not parse_delete_after(self.get_delete_after_config_value()) else None
-            )
-            alias = self._state.db or "default"
-            db = connections[alias]
-            scoped = (
-                Snapshot.objects.using(alias)
-                .filter(
-                    status="sealed",
-                    crawl__created_by_id=self.crawl.created_by_id,
-                    crawl__persona_id=self.crawl.persona_id,
-                    permissions=self.permissions,
-                )
-                .exclude(pk=self.pk)
-                .select_related("crawl__created_by")
-                .only(
-                    "url",
-                    "timestamp",
-                    "bookmarked_at",
-                    "created_at",
-                    "fs_version",
-                    "crawl__created_by__username",
-                    "depth",
-                    "delete_at",
-                    "crawl__schedule_id",
-                    "retry_at",
-                    "crawl__delete_at",
-                )
-                .order_by("-created_at", "-pk")
-            )
-            seen = set()
-            size = 0
-            current_path = self.get_storage_path_for_version(self.fs_version) if shared else None
-            with ExitStack() as stack, db.cursor() as cursor:
-                if db.vendor == "sqlite":
-                    raw = db.connection
-                    busy = cursor.execute("PRAGMA busy_timeout").fetchone()[0]
-                    cursor.execute("PRAGMA busy_timeout=0")
-                    stack.callback(raw.execute, f"PRAGMA busy_timeout={int(busy)}")
-                    stack.enter_context(transaction.atomic(using=alias))
-                    raw.set_progress_handler(lambda: int(monotonic() >= deadline), 500)
-                    stack.callback(raw.set_progress_handler, None, 0)
-                elif db.vendor == "postgresql":
-                    stack.enter_context(transaction.atomic(using=alias))
-                else:
-                    return []
-
-                def collect(rows, limit):
-                    nonlocal size
-                    remaining = int((deadline - monotonic()) * 1000)
-                    if remaining < 1:
-                        raise TimeoutError
-                    if db.vendor == "postgresql":
-                        cursor.execute(f"SET LOCAL statement_timeout = '{remaining}ms'")
-                    for row in rows[:limit]:
-                        if row.pk in seen or len(row.url) > 8192:
-                            continue
-                        path = row.get_storage_path_for_version(row.fs_version).relative_to(CONSTANTS.DATA_DIR)
-                        if ".." in path.parts:
-                            continue
-                        hint: dict[str, str | bool] = {"url": row.url, "snapdir": str(path), "created_at": row.created_at.isoformat()}
-                        # A link outlives the cache entry. Never point it at a
-                        # snapshot due for retry or automatic deletion.
-                        if (
-                            current_path is not None
-                            and not row.delete_at
-                            and not row.crawl.delete_at
-                            and not row.retry_at
-                            and same_archive_owner(
-                                CONSTANTS.USERS_DIR,
-                                current_path,
-                                CONSTANTS.DATA_DIR / path,
-                            )
-                        ):
-                            hint["shared"] = True
-                        if (
-                            schedule_id
-                            and row.crawl.schedule_id == schedule_id
-                            and row.depth == 0
-                            and row.url == self.url
-                            and not row.delete_at
-                            and not row.crawl.delete_at
-                        ):
-                            hint["same_schedule"] = True
-                        size += len(json.dumps(hint))
-                        if size > 32000:
-                            raise OverflowError
-                        seen.add(row.pk)
-                        result.append(hint)
-
-                collect(scoped.filter(url=self.url), 20)
-                if len(result) == 20 and config:
-                    # Repeated visits can push the original file out of the
-                    # recent window. Cache paths only nominate IDs. Regenerate
-                    # every path after a fresh DB check of the live access scope.
-                    from abx_plugins.plugins.base.download_cache import cached_snapshot_dirs
-                    from archivebox.plugins.discovery import plugin_modules
-
-                    # Only the downloader knows which URL and options identify
-                    # its output. Host policy here is limited to access checks.
-                    ids = set()
-                    for name in cached_snapshot_dirs(config, self.url, plugin_modules("download_cache")):
-                        if isinstance(name, str) and re.fullmatch(r"[0-9a-f]{32}", Path(name).name):
-                            ids.add(uuid.UUID(hex=Path(name).name))
-                    if ids:
-                        collect(scoped.filter(pk__in=ids, url=self.url), len(ids))
-                root = f"{parsed.scheme}://{parsed.netloc}"
-                path = parsed.path.rstrip("/")
-                if not (parsed.query or parsed.fragment):
-                    path = path.rpartition("/")[0]
-                parents = []
-                while len(parents) < 16:
-                    parents.append(root + path)
-                    if not path:
-                        break
-                    path = path.rpartition("/")[0]
-                for parent in parents:
-                    collect(scoped.filter(url__in=(parent, parent + "/")).exclude(url=self.url), 1)
-                for parent in parents:
-                    prefix = parent + "/"
-                    descendants = scoped.filter(url__startswith=prefix).exclude(url__in=(self.url, prefix))
-                    if db.vendor == "sqlite":
-                        # Binary range uses the normal URL index even with case-insensitive LIKE.
-                        descendants = descendants.filter(url__gte=prefix, url__lt=parent + "0")
-                    collect(descendants, 1)
-        except Exception:
-            # A timeout, unavailable database or unusable historical row only drops hints.
-            pass
-        return result
-
     def storage_path_candidates(self) -> tuple[Path, ...]:
         """Return the existing layout choices in precedence order, without touching storage."""
         current = self.get_storage_path_for_version(self.fs_version)
@@ -4419,13 +4274,13 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         self.remove_tag_ids(existing_tag_ids - tag_ids)
         self.add_tag_ids(tag_ids - existing_tag_ids)
 
-    def finalize_output_metadata(self, *, shared_file=None, cancelled=False):
+    def finalize_output_metadata(self, *, cancelled=False):
         """Settle late and shared outputs once after all snapshot writers exit."""
         from archivebox.storage.inventory import finalize_output_files
 
         root = Path(self.output_dir)
         if root.is_dir():
-            return finalize_output_files(self, root, shared_file=shared_file, cancelled=cancelled)
+            return finalize_output_files(self, root, cancelled=cancelled)
 
     SERIALIZED_FIELDS: ClassVar[dict[str, str]] = {
         "id": "id",
@@ -6203,12 +6058,12 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
         plugin_dir = snapshot_dir / self.plugin
         if (full_scan or not output_files) and plugin_dir.is_dir():
             from archivebox.core.collection_dedupe import permitted_shared_file
-            from abx_dl.services.process_service import ProcessService
 
-            options: dict[str, Any] = {}
-            if hasattr(ProcessService, "shared_file"):
-                options["shared_file"] = lambda path: permitted_shared_file(snapshot_dir, path, path.resolve())
-            output_files = OutputManifest.scan(plugin_dir, containment_root=snapshot_dir, **options).as_mapping()
+            output_files = OutputManifest.scan(
+                plugin_dir,
+                containment_root=snapshot_dir,
+                shared_file=lambda path: permitted_shared_file(snapshot_dir, path, path.resolve()),
+            ).as_mapping()
 
         if not output_files:
             return False

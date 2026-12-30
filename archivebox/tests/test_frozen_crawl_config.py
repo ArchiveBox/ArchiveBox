@@ -429,123 +429,6 @@ def test_schedule_honors_plugin_overrides_on_each_dispatch(archivebox_db, key):
     assert get_config(crawl=explicit)["TITLE_ENABLED"]
 
 
-def test_scheduled_media_download_history(archivebox_db):
-    import asyncio
-    from pathlib import Path
-
-    from archivebox.config.constants import CONSTANTS
-    from archivebox.crawls.models import Crawl, CrawlSchedule
-    from archivebox.core.models import Snapshot
-    from archivebox.workers.runner import CrawlRunner
-
-    def payload(crawl, url, depth=0):
-        snapshot = Snapshot.objects.create(crawl=crawl, url=url, depth=depth)
-        runner = CrawlRunner(crawl)
-        try:
-            return async_to_sync(runner.load_snapshot_payload)(str(snapshot.id), prepare=False)["config"]
-        finally:
-            asyncio.run(runner.bus.destroy(clear=False))
-
-    def args(crawl, url, depth=0):
-        return payload(crawl, url, depth)["GALLERYDL_ARGS_EXTRA"]
-
-    user = _user()
-    feed = "https://x.com/i/history/likes"
-    bookmarks = "https://x.com/i/bookmarks"
-    template = Crawl.objects.create(urls=f"{feed}\n{bookmarks}", created_by=user, max_depth=1, config={"PLUGINS": "gallerydl,ytdlp"})
-    manual = payload(template, feed)
-    assert manual["GALLERYDL_ARGS_EXTRA"] == manual["YTDLP_ARGS_EXTRA"] == []
-    schedule = CrawlSchedule.objects.create(template=template, schedule="48h", created_by=user, config={"PLUGINS": "gallerydl,ytdlp"})
-    first = schedule.enqueue()
-    config = payload(first, feed)
-    assert config["GALLERYDL_CACHE_TTL"] == config["YTDLP_CACHE_TTL"] == 7776000
-    assert schedule.config is not None
-    schedule.config.update(GALLERYDL_CACHE_TTL=0, YTDLP_CACHE_TTL=-1)
-    override = payload(schedule.enqueue(), feed)
-    assert override["GALLERYDL_ARGS_EXTRA"] == []
-    assert override["YTDLP_CACHE_TTL"] == -1
-    assert "--download-archive" in override["YTDLP_ARGS_EXTRA"]
-    del schedule.config["GALLERYDL_CACHE_TTL"], schedule.config["YTDLP_CACHE_TTL"]
-    initial = config["GALLERYDL_ARGS_EXTRA"]
-    video = config["YTDLP_ARGS_EXTRA"]
-    assert video[0] == "--download-archive"
-    plugins = CONSTANTS.CACHE_DIR / "users" / user.username / "plugins"
-    assert Path(video[1]).parent == plugins / "ytdlp"
-    assert manual["PLUGIN_CACHE_DIR"] == config["PLUGIN_CACHE_DIR"] == str(plugins)
-    assert not plugins.exists()
-    assert payload(schedule.enqueue(), feed)["YTDLP_ARGS_EXTRA"] == video
-    assert schedule.config is not None
-    schedule.config["DELETE_AFTER"] = "7d"
-    expiring = payload(schedule.enqueue(), feed)
-    assert expiring["GALLERYDL_ARGS_EXTRA"] == expiring["YTDLP_ARGS_EXTRA"] == []
-    del schedule.config["DELETE_AFTER"]
-    schedule.config["YTDLP_ARGS_EXTRA"] = ["--no-download-archive"]
-    assert payload(schedule.enqueue(), feed)["YTDLP_ARGS_EXTRA"] == ["--no-download-archive"]
-    assert "--download-archive" in initial
-    assert "extractor.twitter.likes.skip=abort:50" in initial
-    assert "extractor.twitter.bookmark.skip=abort:50" in initial
-    history = Path(initial[initial.index("--download-archive") + 1])
-    assert history.parent == plugins / "gallerydl"
-    # Upgrading an existing schedule should not replay its entire remote library.
-    import sqlite3
-
-    legacy = CONSTANTS.CACHE_DIR / "gallerydl" / history.name
-    legacy.parent.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(legacy) as db:
-        db.execute("CREATE TABLE archive (entry TEXT PRIMARY KEY)")
-        db.execute("INSERT INTO archive VALUES ('twitter_123_1')")
-    previous = legacy.read_bytes()
-    root = Snapshot.objects.create(crawl=schedule.enqueue(), url=feed)
-    runner = CrawlRunner(root.crawl)
-    try:
-        prepared = async_to_sync(runner.load_snapshot_payload)(str(root.id))["config"]
-    finally:
-        asyncio.run(runner.bus.destroy(clear=False))
-    assert prepared["GALLERYDL_ARGS_EXTRA"] == initial
-    assert history.read_bytes() == previous
-    assert not legacy.exists()
-
-    # Appending new items cannot push out the original expiry indefinitely.
-    import os
-
-    start = history.with_suffix(".start")
-    os.utime(start, (1, 1))
-    for ttl in (-1, 7776000):
-        assert schedule.config is not None
-        schedule.config["GALLERYDL_CACHE_TTL"] = ttl
-        revisit = Snapshot.objects.create(crawl=schedule.enqueue(), url=feed)
-        runner = CrawlRunner(revisit.crawl)
-        try:
-            async_to_sync(runner.load_snapshot_payload)(str(revisit.id))
-        finally:
-            asyncio.run(runner.bus.destroy(clear=False))
-        if ttl == -1:
-            assert history.read_bytes() == previous
-        else:
-            assert not history.exists()
-            assert start.stat().st_mtime > 1
-    assert schedule.config is not None
-    del schedule.config["GALLERYDL_CACHE_TTL"]
-    assert args(first, bookmarks) != initial
-    child = payload(first, "https://x.com/ArchiveBox/status/1352359281709924352", depth=1)
-    assert child["GALLERYDL_ARGS_EXTRA"] == child["YTDLP_ARGS_EXTRA"] == []
-    assert args(schedule.enqueue(), feed) == initial
-    template.persona = _persona(user)
-    template.save(update_fields=["persona"])
-    assert args(schedule.enqueue(), feed) == []  # Persona expires captures after two hours.
-    assert schedule.config is not None
-    schedule.config.update(DELETE_AFTER="0", PERMISSIONS=first.permissions)
-    isolated = args(schedule.enqueue(), feed)
-    assert "--download-archive" in isolated and isolated != initial
-    custom = ["--download-archive", "/tmp/custom.sqlite3", "--abort", "8"]
-    schedule.config["GALLERYDL_ARGS_EXTRA"] = custom
-    assert args(schedule.enqueue(), feed) == custom
-    schedule.config["GALLERYDL_ARGS_EXTRA"] = ["--abort", "8"]
-    overridden = args(schedule.enqueue(), feed)
-    assert overridden[:3] == ["--abort", "8", "--download-archive"]
-    assert not any("skip=" in arg for arg in overridden)
-
-
 def test_schedule_enqueue_refreezes_using_current_template_persona_defaults(archivebox_db):
     from archivebox.crawls.models import Crawl, CrawlSchedule
 
@@ -831,8 +714,6 @@ def test_app_and_host_toolchain_settings_only_render_and_resolve_on_machine(arch
         "NODE_V8_COVERAGE": "/tmp/persona-coverage",
         "DATA_DIR": "/tmp/forged-data",
         "ABX_RUNTIME": "forged-runtime",
-        "PLUGIN_CACHE_DIR": "/tmp/forged-cache",
-        "CACHE_CANDIDATES": '[{"url":"https://example.net/forged-cache"}]',
     }
     persona.config.update(forged)
     persona.save(update_fields=["config"])
@@ -894,8 +775,7 @@ def test_app_and_host_toolchain_settings_only_render_and_resolve_on_machine(arch
     wire = effective.for_crawl_runtime(crawl=crawl, persona=persona, runtime_overrides=forged)
     assert {key: wire[key] for key in overrides} == overrides
     # The Snapshot payload adds the trusted owner cache after building the base runtime config.
-    assert "PLUGIN_CACHE_DIR" not in wire
-    assert all(wire[key] != value for key, value in forged.items() if key != "PLUGIN_CACHE_DIR")
+    assert all(wire[key] != value for key, value in forged.items())
 
 
 @pytest.mark.django_db

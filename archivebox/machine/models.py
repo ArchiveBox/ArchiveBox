@@ -44,7 +44,6 @@ PROCESS_ENV_KEYS = frozenset(
         "ARCHIVEBOX_RULE_ID",
         "SNAP_DIR",
         "EXTRA_CONTEXT",
-        "CACHE_CANDIDATES",
     },
 )
 

@@ -168,13 +168,15 @@ def test_shared_download_replays_and_exports_without_original(admin_user, client
         snapshot = Snapshot.objects.create(crawl=crawl, url=url, config={"PERMISSIONS": "public"})
         output = snapshot.output_dir / relative
         output.parent.mkdir(parents=True)
-        if previous:
-            output.symlink_to(os.path.relpath(previous.output_dir / relative, output.parent))
-        else:
-            output.write_bytes(image)
+        output.write_bytes(image)
         asyncio.run(CrawlRunner(crawl).run())
         snapshot.refresh_from_db()
         assert snapshot.status == "sealed"
+        if previous:
+            # Replay authorizes retained links against two sealed inventories.
+            # Each capture must hash its own bytes before the files are shared.
+            output.unlink()
+            output.symlink_to(os.path.relpath(previous.output_dir / relative, output.parent))
         assert snapshot.hashes_index[relative]["hash"] == hashlib.sha256(image).hexdigest()
         return snapshot
 
