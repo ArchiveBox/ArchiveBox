@@ -112,9 +112,9 @@ dependencies = [
     ### Extractor dependencies (runtime binaries resolved through abxpkg)
     ### Binary/Package Management
     "abxbus==2.5.117",                 # direct imports only; version constrained by abx-dl -> abx-plugins
-    "abxpkg==1.13.258",                # direct imports only; version constrained by abx-dl -> abx-plugins
-    "abx-plugins[opencode]==1.14.516", # optional AI runtime clients are owned by the plugin
-    "abx-dl==1.14.213",       # shared abx-dl runtime
+    "abxpkg==1.13.259",                # direct imports only; version constrained by abx-dl -> abx-plugins
+    "abx-plugins[opencode]==1.14.537", # optional AI runtime clients are owned by the plugin
+    "abx-dl==1.14.215",       # shared abx-dl runtime
     ### UUID7 backport for Python <3.14
     "uuid7>=0.1.0; python_version < '3.14'",  # provides the uuid_extensions module on Python 3.13
     "browser-cookie3>=0.20.1",
