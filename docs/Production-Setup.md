@@ -14,7 +14,7 @@ ArchiveBox saves web pages so you can search and replay them after the originals
 | Cache repeated requests | [⚡ archivebox-proxy](#cache-archivebox-proxy) |
 | Share services across archives | [📦 ArchiveBox Hub](#archivebox-hub) |
 | Monitor uptime | [![](images/production/gatus.png) Gatus](#monitoring-gatus) |
-| Get page change alerts in chat | [💬 Chat Bot](#notifications-chat-bot) |
+| Set up the ArchiveBox Slack bot | [![](images/production/slack.png) Chat Bot](#chat-bot-slack) |
 
 ## Docker Compose
 
@@ -38,69 +38,6 @@ Choose Ubuntu for a fresh machine or a cloud VM. You can run the same Compose fi
 Choose TrueNAS when your archive belongs on an existing storage pool. A Custom App lets you keep the collection on a dataset across container upgrades.
 
 - [TrueNAS Custom Apps](https://www.truenas.com/docs/scale/scaletutorials/apps/installcustomapp/) · [ZFS settings](#local-storage-zfs)
-
-<details>
-<summary>TrueNAS Custom App override</summary>
-
-Save the override beside the checkout. Set `CITATIONS_DIR` to the parent of the two graph plugins or remove their mounts.
-
-```bash
-cat > ../docker-compose.truenas.yml <<'YAML'
-# Keep this file beside the checkout on a writable pool. Use the same .env
-# for each Custom App's include.env_file and the parent Compose project.
-# In include.path use absolute paths. Set COMPOSE_PROJECT_NAME=ix-archivebox
-# and HUB_ROOT to the checkout so Hub can mount the same paths on the host.
-# archivebox: docker-compose.cluster.yml, docker-compose.hub.yml, this file,
-# then docker-compose.nvidia.yml or docker-compose.mesa.yml for GPU hosts.
-# Lime adds docker-compose.chatbot.yml, Lemon docker-compose.sonic-shared-with-lan.yml.
-# archivebox-etcd: docker-compose.etcd.yml
-# archivebox-postgres: docker-compose.postgres.yml
-x-dns: &dns
-  dns: [1.1.1.1, 1.0.0.1]
-services:
-  # The build bridge cannot reach the LAN resolver. The UI owns ports 80 and 443.
-  hub:
-    build: {network: host}
-  nginx:
-    ports: !reset []
-  archivebox:
-    <<: *dns
-    pull_policy: missing
-    # Bare keys resolve against the app directory instead of the included .env.
-    environment:
-      BASE_URL: ${BASE_URL:?}
-      PUID: ${PUID:?}
-      ALLOWED_HOSTS: ${ALLOWED_HOSTS:?}
-      CSRF_TRUSTED_ORIGINS: ${CSRF_TRUSTED_ORIGINS:?}
-      ARCHIVEBOX_MACHINE_ID: ${ARCHIVEBOX_MACHINE_ID:?}
-      ARCHIVEBOX_DATABASE_ENGINE: ${ARCHIVEBOX_DATABASE_ENGINE:?}
-      ARCHIVEBOX_DATABASE_HOST: ${ARCHIVEBOX_DATABASE_HOST:?}
-      ARCHIVEBOX_DATABASE_PORT: ${ARCHIVEBOX_DATABASE_PORT:?}
-      ARCHIVEBOX_DATABASE_USER: ${ARCHIVEBOX_DATABASE_USER:?}
-      ARCHIVEBOX_DATABASE_NAME: ${ARCHIVEBOX_DATABASE_NAME:?}
-      ARCHIVEBOX_DATABASE_PASSWORD: ${ARCHIVEBOX_DATABASE_PASSWORD:?}
-    volumes:
-      - ${CITATIONS_DIR:?}/networkgraph:/data/custom_plugins/networkgraph:ro
-      - ${CITATIONS_DIR:?}/citationgraph:/data/custom_plugins/citationgraph:ro
-    labels:
-      com.centurylinklabs.watchtower.lifecycle.post-update: >-
-        timeout 90 sh -c 'until curl -fsS --max-time 3 -H "Host: ${ARCHIVEBOX_ADMIN_HOST}"
-        http://127.0.0.1:5797/health/ | grep -q OK; do sleep 1; done'
-  archivebox-argo:
-    <<: *dns
-    labels:
-      com.centurylinklabs.watchtower.scope: "${COMPOSE_PROJECT_NAME}"
-      com.centurylinklabs.watchtower.depends-on: "${COMPOSE_PROJECT_NAME}-archivebox-1"
-      com.centurylinklabs.watchtower.no-pull: "true"
-  watchtower:
-    <<: *dns
-    command: --enable-lifecycle-hooks --scope ${COMPOSE_PROJECT_NAME} --cleanup --interval 90 --stop-timeout 90s
-YAML
-```
-
-</details>
-
----
 
 ## Cluster Networking: Tailscale
 
@@ -202,8 +139,10 @@ A running container can still be unreachable from the internet. Gatus checks pub
 
 ![](screenshots/production/gatus.jpg)
 
-## Notifications: Chat Bot
+<a name="notifications-chat-bot"></a>
 
-Send page changes to the chat your team already uses so nobody has to keep checking the archive.
+## Chat Bot: Slack
 
-- [Change detection](Change-Detection) · [Connect chat apps](https://github.com/ArchiveBox/archivebox-chat-bot#connect-your-chat-apps) · [Private access](Change-Detection#cloudflare-choose-the-shortest-connection)
+Save links from Slack to your private archive by mentioning the bot in a thread or sending it a direct message.
+
+- [Set up Slack](https://github.com/ArchiveBox/archivebox-chat-bot#slack) · [Other chat apps](https://github.com/ArchiveBox/archivebox-chat-bot#connect-your-chat-apps) · [Private access](Change-Detection#cloudflare-choose-the-shortest-connection)
