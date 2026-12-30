@@ -234,8 +234,15 @@ def test_live_system_stats_reads_real_counters_without_database(tmp_path):
     assert node["disk_tmp_free_gb"] >= 0
     assert all(0 <= value <= 100 for value in node["pressure_percent"].values())
     assert second["sampled_at"] > first["sampled_at"]
-    assert second["io"]["operations_per_second"] >= 0
-    assert second["io"]["bytes_per_second"] >= 0
+    io = second["io"]
+    assert isinstance(io["operations_per_second"], int) and io["operations_per_second"] >= 0
+    assert io["bytes_per_second"] >= 0
+    assert io["path"] == str(tmp_path)
+    mount = max((p for p in psutil.disk_partitions(all=True) if tmp_path.is_relative_to(p.mountpoint)), key=lambda p: len(p.mountpoint))
+    assert io["filesystem"] == mount.fstype
+    assert io["mountpoint"] == mount.mountpoint
+    if mount.device.startswith("/dev/") and mount.device.removeprefix("/dev/") in psutil.disk_io_counters(perdisk=True):
+        assert io["device"] == mount.device
     assert second["memory_total_bytes"] > 0
 
 
@@ -484,19 +491,28 @@ def test_browser_reuses_telemetry_between_real_samples(admin_user, crawl, live_s
                     system = payload["metrics"]["system"]
                     io = system["io"]
                     assert system["cpu_percent"] == 100 * system["load_avg"][0] / system["cpu_capacity"]
+                    slow = (io["mean_io_ms"] or 0) > 20 and (io["busy_percent"] or 0) > 90
                     for name, visible in {
                         "cpu": system["cpu_percent"] > 90,
                         "ram": system["memory_available_bytes"] < system["memory_total_bytes"] / 10
                         or system.get("container_memory_available_bytes", 0) < system.get("container_memory_limit_bytes", 0) / 10,
                         "disk": system["disk_free_bytes"] < system["disk_total_bytes"] / 10,
-                        "iops": io["operations_per_second"] < 1000,
-                        "io-delay": (io["mean_io_ms"] or 0) > 20,
+                        "io-delay": slow,
                     }.items():
                         badge = page.locator(f"#metric-{name}")
                         expect(badge).to_have_js_property("hidden", not visible)
                         if visible:
                             assert {"warning", "error"} & set(require(badge.get_attribute("class")).split())
-                    expect(page.locator("#metric-iops")).to_have_attribute("data-sample-times", json.dumps([system["sampled_at"]]))
+                    iops = page.locator("#metric-iops")
+                    expect(iops).to_have_attribute("data-sample-times", json.dumps([system["sampled_at"]]))
+                    expect(iops).to_have_js_property("hidden", io["operations_per_second"] >= 1000)
+                    if io["operations_per_second"] < 1000:
+                        expect(iops).to_have_text(f"{io['operations_per_second']} IOPS")
+                        assert ("warning" in require(iops.get_attribute("class")).split()) is slow
+                        title = require(iops.get_attribute("title"))
+                        assert io["path"] in title and io["filesystem"] in title
+                        assert (io["device"] or "Host") in title
+                        assert ("20 ms" in title and "90%" in title) is slow
                     break
             else:
                 pytest.fail("The browser did not receive a fresh real telemetry sample after one minute")

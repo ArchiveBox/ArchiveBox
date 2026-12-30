@@ -1369,12 +1369,22 @@
         const disk = usedPercent(system.disk_free_bytes, system.disk_total_bytes);
         resource('disk', pressure(disk), `${gb(system.disk_free_bytes)} free`,
             `Collection filesystem · ${shortNumber(disk)}% used of ${gb(system.disk_total_bytes)}.`);
-        const io = system.io;
-        const iops = io?.operations_per_second;
-        resource('iops', iops != null && iops < 1000 && 'warning', `${iops} IOPS`,
-            io ? `Host reads and writes · ${shortNumber(io.bytes_per_second / 1e6)} MB/s.` : '');
-        resource('io-delay', io?.mean_io_ms > 20 && 'warning', `I/O ${io?.mean_io_ms}ms`,
-            'Mean device I/O time per operation.');
+        const io = !systemStale && system.io;
+        // IOPS measures completed work. A quiet disk can have both low IOPS
+        // and a single slow read. Only flag sustained, slow device activity.
+        const slow = io?.mean_io_ms > 20 && io.busy_percent > 90;
+        const iops = Math.round(io?.operations_per_second);
+        const detail = io ? [
+            slow && 'Slow I/O · more than 20 ms per operation and over 90% busy.',
+            [io.device || 'Host total', `${shortNumber(io.bytes_per_second / 1e6)} MB/s`,
+                io.mean_io_ms != null && `${io.mean_io_ms} ms per operation`,
+                io.busy_percent != null && `${io.busy_percent}% busy`].filter(Boolean).join(' · '),
+            [io.path, !io.device && io.mount_device, io.filesystem, io.mountpoint !== io.path && io.mountpoint && `mounted at ${io.mountpoint}`].filter(Boolean).join(' · '),
+            io.archive && [io.archive.mountpoint, io.archive.device, io.archive.filesystem].filter(Boolean).join(' · '),
+        ].filter(Boolean).join('\n') : '';
+        metricBadge('iops', iops < 1000 ? `${iops} IOPS` : null, io ? `${detail}\n${sampled(system.sampled_at)}` : '',
+            slow ? 'warning' : '', [system.sampled_at]);
+        resource('io-delay', slow && 'warning', `I/O ${io?.mean_io_ms}ms`, detail);
     }
 
     // The tab controls also re-render the tree outside updateProgress.

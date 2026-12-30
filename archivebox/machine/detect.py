@@ -20,7 +20,6 @@ from rich import print
 PACKAGE_DIR = Path(__file__).parent
 DATA_DIR = Path(os.getcwd()).resolve()
 LOW_DISK_THRESHOLD_GB = 1.0
-_live_io_sample: dict[str, Any] | None = None
 _host_cpu_sample: dict[str, Any] | None = None
 
 
@@ -83,6 +82,66 @@ def _cpu_stats(previous: dict[str, Any] | None) -> dict[str, Any]:
     return stats
 
 
+def _disk_io(data_dir: Path, stats: dict[str, Any], previous: dict[str, Any] | None) -> None:
+    # Read the mount table once. Never resolve, open or benchmark archive/
+    # here: it can be a separate remote mount that is already stalling.
+    mounts = sorted(psutil.disk_partitions(all=True), key=lambda p: len(p.mountpoint), reverse=True)
+    path = data_dir.absolute()
+    mount = next((p for p in mounts if path.is_relative_to(p.mountpoint)), None)
+    archive = next((p for p in mounts if (path / "archive").is_relative_to(p.mountpoint)), None)
+    # Mount sources can contain credentials. Only expose local device names,
+    # never remote URLs, mount options or Docker's backing directories.
+    device = mount.device if mount and mount.device.startswith("/dev/") else None
+    disk = psutil.disk_io_counters(perdisk=True).get(device.removeprefix("/dev/")) if device else None
+    measured = device if disk else None
+    if disk is None:
+        # Overlay, network mounts and virtual volumes often have no matching
+        # block counters. Host totals cannot diagnose a particular mount.
+        disk = psutil.disk_io_counters()
+    if disk is None:
+        return
+
+    # The shared sample survives a change of HTTP worker between polls.
+    # A remount or counter reset starts a new interval.
+    current = stats["io_sample"] = {
+        "device": measured,
+        "operations": disk.read_count + disk.write_count,
+        "bytes": disk.read_bytes + disk.write_bytes,
+        "io_ms": disk.read_time + disk.write_time,
+        "busy_ms": getattr(disk, "busy_time", None) if measured else None,
+    }
+    last = (previous or {}).get("io_sample")
+    if not previous or not last or last["device"] != measured:
+        return
+    seconds = stats["sampled_at"] - previous["sampled_at"]
+    operations = current["operations"] - last["operations"]
+    transferred = current["bytes"] - last["bytes"]
+    io_ms = current["io_ms"] - last["io_ms"]
+    if seconds <= 0 or min(operations, transferred, io_ms) < 0:
+        return
+    busy = None
+    if current["busy_ms"] is not None and last["busy_ms"] is not None:
+        busy = min(100, max(0, (current["busy_ms"] - last["busy_ms"]) / (seconds * 1000) * 100))
+    stats["io"] = {
+        "path": str(path),
+        "mountpoint": mount.mountpoint if mount else None,
+        "filesystem": mount.fstype if mount else None,
+        "device": measured,
+        "mount_device": device,
+        "archive": {
+            "mountpoint": archive.mountpoint,
+            "filesystem": archive.fstype,
+            "device": archive.device if archive.device.startswith("/dev/") else None,
+        }
+        if archive and archive != mount
+        else None,
+        "operations_per_second": round(operations / seconds),
+        "bytes_per_second": round(transferred / seconds),
+        "mean_io_ms": round(io_ms / operations, 2) if operations else None,
+        "busy_percent": round(busy, 1) if busy is not None else None,
+    }
+
+
 def get_live_system_stats(data_dir: Path, *, previous: dict[str, Any] | None = None) -> dict[str, Any]:
     """Cheap OS counters for the background progress sampler, never a request probe.
 
@@ -90,7 +149,6 @@ def get_live_system_stats(data_dir: Path, *, previous: dict[str, Any] | None = N
     I/O rates are deltas between samples; their first observation is unknown.
     Host counters are labelled as such; container RAM headroom is also reported.
     """
-    global _live_io_sample
     sampled_at = time.time()
     stats: dict[str, Any] = {"sampled_at": sampled_at, "io": None}
     try:
@@ -127,42 +185,10 @@ def get_live_system_stats(data_dir: Path, *, previous: dict[str, Any] | None = N
     except (OSError, psutil.Error):
         pass
     try:
-        cpu = psutil.cpu_times()
-        current = {
-            "time": sampled_at,
-            "cpu_time": sum(value for name, value in cpu._asdict().items() if name not in {"guest", "guest_nice"}),
-            "wait": getattr(cpu, "iowait", None),
-        }
-    except (OSError, psutil.Error):
-        return stats
-    try:
-        disk = psutil.disk_io_counters()
-        if disk is not None:
-            current.update(
-                operations=disk.read_count + disk.write_count,
-                bytes=disk.read_bytes + disk.write_bytes,
-                io_ms=disk.read_time + disk.write_time,
-            )
+        _disk_io(data_dir, stats, previous)
     except (OSError, psutil.Error):
         pass
 
-    previous, _live_io_sample = _live_io_sample, current
-    if previous and current["time"] > previous["time"]:
-        cpu_time = current["cpu_time"] - previous["cpu_time"]
-        if "operations" in current and "operations" in previous:
-            seconds = current["time"] - previous["time"]
-            operations = current["operations"] - previous["operations"]
-            transferred = current["bytes"] - previous["bytes"]
-            io_ms = current["io_ms"] - previous["io_ms"]
-            if min(operations, transferred, io_ms) >= 0:
-                stats["io"] = {
-                    "operations_per_second": round(operations / seconds, 1),
-                    "bytes_per_second": round(transferred / seconds),
-                    "mean_io_ms": round(io_ms / operations, 2) if operations else None,
-                    "wait_percent": round(100 * max(0, current["wait"] - previous["wait"]) / cpu_time, 1)
-                    if cpu_time > 0 and current["wait"] is not None and previous["wait"] is not None
-                    else None,
-                }
     return stats
 
 
