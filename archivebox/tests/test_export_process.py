@@ -17,7 +17,7 @@ def test_failed_export_wait_preserves_child_exit_status(initialized_archive):
 
     fixture = Path(__file__).parent / "fixtures/original-domain-replay/front.html.gz"
     script = """
-import os, sys, gzip
+import os, sys, gzip, psutil
 from pathlib import Path
 os.environ["DATA_DIR"] = str(Path.cwd())
 import django
@@ -33,12 +33,28 @@ output = snapshot.output_dir / "dom/output.html"
 output.parent.mkdir(parents=True, exist_ok=True)
 output.write_bytes(body)
 ArchiveResult.objects.create(snapshot=snapshot, plugin="dom", status="succeeded", output_str="dom/output.html", output_size=len(body), output_files={"dom/output.html": {"size": len(body)}})
-for name, query in (("over-budget", ""), ("invalid-filter", "invalid_filter=1")):
+for name, query in (("over-budget", ""), ("invalid-filter", "invalid_filter=1"), ("invalid-cutoff", "")):
     destination = Path.cwd() / "exports" / name
     process = Process.objects.create(machine=Machine.current(), process_type="cli", worker_type="site-export", pwd=str(Path.cwd() / "logs" / name))
     process.cmd = [sys.executable, "-m", "archivebox", "manage", "site_export", "--query", query, "--format", "html_zip", "--destination", str(destination), "--max-bytes", "1", "--process-id", str(process.pk)]
+    if name == "invalid-cutoff":
+        process.cmd.extend(["--before", "yesterday"])
     process.save()
+    if name == "invalid-cutoff":
+        # Knowing the exact arguments cannot give a different PID this job.
+        import subprocess
+        other = subprocess.run(process.cmd, capture_output=True, timeout=30)
+        assert other.returncode == 1 and b"Process does not belong to this export" in other.stderr, other.stderr
+        process.refresh_from_db()
+        assert process.status == "queued" and process.pid is None and process.ended_at is None
     process.launch(background=True, cwd=str(Path.cwd()))
+    # Process.wait() repairs orphaned jobs. Check the child's own write
+    # before polling can hide an early return from the management command.
+    if name == "invalid-cutoff":
+        assert psutil.Process(process.pid).wait(timeout=30) == 1
+        saved = Process.objects.get(pk=process.pk)
+        assert (saved.status, saved.exit_code) == ("exited", 1), name
+        assert saved.ended_at and saved.retry_at is None
     code = process.wait(timeout=30)
     assert code == 1, (name, code, process.stderr_file.read_text())
     process.refresh_from_db()
