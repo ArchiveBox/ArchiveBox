@@ -142,6 +142,74 @@ def test_domain_rate_limits_editor(admin_client):
 
 
 @pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("enabled", [True, False])
+def test_domain_rate_limits_without_default(admin_client, cached_abxpkg_lib_dir, enabled):
+    import json
+    from django.urls import reverse
+    from django.utils import timezone
+    from archivebox.crawls.models import Crawl
+    from archivebox.machine.forms import MachineAdminForm
+    from archivebox.machine.models import Machine
+    from archivebox.personas.models import Persona
+    from archivebox.tests.conftest import ADMIN_TEST_HOST
+    from archivebox.tests.test_ui_add_view import ADD_FORM_DEFAULTS
+    from archivebox.workers.runner import run_crawl
+
+    url = "/admin/bandwidth/?tab=limits"
+    data = {
+        "domain": ["*", "sqlite.org"],
+        MINUTE: ["", ""],
+        "min:global": ["", ""],
+        "day:iface__ip_public": ["", ""],
+        DAY: ["", "1"],
+    }
+    assert admin_client.post(url, data, HTTP_HOST=ADMIN_TEST_HOST).status_code == 302
+    expected = {"*": {MINUTE: 0}, "sqlite.org": {DAY: 1}}
+    assert require(Machine.current().config)["DOMAIN_RATE_LIMITS"] == expected
+    page = admin_client.get(url, HTTP_HOST=ADMIN_TEST_HOST)
+    assert b'value="sqlite.org"' in page.content and b'value="2000"' not in page.content
+
+    if not enabled:
+        machine = Machine.current()
+        form = MachineAdminForm(instance=machine).initial
+        form.update(
+            config=json.dumps(machine.config),
+            stats=json.dumps(machine.stats),
+            settings_editor="1",
+            settings_changed="BANDWIDTH_ENABLED",
+            plugin_config__bandwidth__BANDWIDTH_ENABLED="false",
+            _continue="1",
+        )
+        settings = reverse("admin:machine_machine_change", args=[machine.pk])
+        assert admin_client.post(settings, form, HTTP_HOST=ADMIN_TEST_HOST).status_code == 302
+        assert admin_client.get(url, HTTP_HOST=ADMIN_TEST_HOST).status_code == 404
+
+    Persona.get_or_create_default()
+    urls = ["https://sqlite.org/robots.txt", "https://sqlite.org/docs.html", "https://archivebox.io/robots.txt"]
+    response = admin_client.post(
+        reverse("add"),
+        {**ADD_FORM_DEFAULTS, "url": "\n".join(urls), "main_plugins": ["wget"]},
+        HTTP_HOST=ADMIN_TEST_HOST,
+    )
+    assert response.status_code == 302, response.context["form"].errors
+    crawl = Crawl.objects.get(urls="\n".join(urls))
+    assert crawl.status == "queued"
+    run_crawl(str(crawl.pk), show_progress=False)
+    crawl.refresh_from_db()
+    first, second, other = (crawl.snapshot_set.get(url=link) for link in urls)
+    for snapshot in [first, other] if enabled else [first, second, other]:
+        assert snapshot.status == "sealed"
+        assert snapshot.archiveresult_set.filter(plugin="wget", status="succeeded").exists()
+        assert any(f.is_file() and f.stat().st_size for f in (snapshot.output_dir / "wget").rglob("*"))
+    if enabled:
+        assert second.status == "queued" and second.retry_at > timezone.now()
+        assert not second.archiveresult_set.exists()
+        assert crawl.status == "queued" and crawl.retry_at == second.retry_at
+    else:
+        assert crawl.status == "sealed"
+
+
+@pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("algorithm", ["urls-one-by-one", "urls-all-at-once"])
 def test_admission_looks_past_full_window_of_limited_hosts(crawl, algorithm):
     from django.utils import timezone
