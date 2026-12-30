@@ -531,6 +531,9 @@ async function takeScreenshot() {
       }
     } catch (error) {
       if (error.name !== 'TimeoutError') throw error;
+      // An unavailable backend can fall back to the default search at the
+      // same URL. The recipe must match the selected mode and real results.
+      if (new URL(url).searchParams.has('search_mode')) throw error;
       console.warn('Preview readiness hint did not match; capturing the current page.');
     }
     try {

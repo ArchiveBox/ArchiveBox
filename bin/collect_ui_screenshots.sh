@@ -750,6 +750,8 @@ while [[ "$capture_index" -lt "${#VIEWS[@]}" ]]; do
         config_click_selector="[role='tab'][data-plugin='${capture_mode#plugin-config:}']"
         config_after_click_selector="$config_selector:not([hidden])"
         config_required_in_frame="$config_after_click_selector .plugin-title-row"
+        # Keep the Machine settings heading in view on narrow screens.
+        [[ "$expected_path" != /admin/machine/machine/* ]] || config_selector="#plugin-settings"
     fi
     screenshot_user_data_dir="$PERSONAS_DIR/$ACTIVE_PERSONA/chrome_profile"
     [[ "$capture_mode" != "public" ]] || screenshot_user_data_dir="$CAPTURE_ROOT/public-browser-profile"
