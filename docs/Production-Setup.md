@@ -9,10 +9,12 @@ ArchiveBox saves web pages so you can search and replay them after the originals
 | Publish it on my domain | [![](images/production/cloudflare.png) Cloudflare Argo Tunnels](#ingress-cloudflare-argo-tunnels) |
 | Choose who can sign in | [🔑 Local accounts, SSO and LDAP](#auth-self-hosted) |
 | Store snapshots | [![](images/production/openzfs.png) Local disk](#local-storage-zfs) · [![](images/production/backblaze.png) Backblaze B2](#cloud-storage-backblaze-b2) |
-| Recover from a database outage | [![](images/production/postgres.png) PostgreSQL · ![](images/production/patroni.png) Patroni · ![](images/production/etcd.png) etcd](#database-postgresql--patroni--etcd) |
-| Find text or reuse downloads | [🔍 Sonic](#search-sonic) · [⚡ archivebox-proxy](#cache-archivebox-proxy) |
+| Set up a PostgreSQL Cluster | [![](images/production/postgres.png) PostgreSQL · ![](images/production/patroni.png) Patroni · ![](images/production/etcd.png) etcd](#database-postgresql--patroni--etcd) |
+| Search the text of saved pages | [🔍 Sonic](#search-sonic) |
+| Cache repeated requests | [⚡ archivebox-proxy](#cache-archivebox-proxy) |
 | Share services across archives | [📦 ArchiveBox Hub](#archivebox-hub) |
-| Check uptime or get alerts | [![](images/production/gatus.png) Gatus](#monitoring-gatus) · [💬 Chat Bot](#notifications-chat-bot) |
+| Monitor uptime | [![](images/production/gatus.png) Gatus](#monitoring-gatus) |
+| Get page change alerts in chat | [💬 Chat Bot](#notifications-chat-bot) |
 
 ## Docker Compose
 
