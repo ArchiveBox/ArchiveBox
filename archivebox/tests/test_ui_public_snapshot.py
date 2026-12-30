@@ -273,6 +273,12 @@ def test_archive_url_with_multiple_snapshots_redirects_to_latest_snapshot(client
         status=Snapshot.StatusChoices.SEALED,
         downloaded_at=timezone.now(),
     )
+    single = client.get(first.get_absolute_url(), HTTP_HOST=WEB_TEST_HOST, follow=True)
+    assert single.status_code == 200
+    assert b'class="year-label"' not in single.content
+    assert b'class="year-capture-count"' not in single.content
+    assert b'class="header-date"' in single.content
+
     second = Snapshot.objects.create(
         url=url,
         title="",

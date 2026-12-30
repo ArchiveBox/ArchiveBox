@@ -217,7 +217,7 @@
             .year-capture-count { opacity: .85; font-size: 11px; }
             .current-year .year-label { position: relative; z-index: 1; background: light-dark(#c65580, #96284c); border-radius: 5px; }
             .current-year .year-label::after { content: ""; position: absolute; right: -5px; top: calc(50% - 5px); width: 10px; height: 10px; transform: rotate(45deg); background: light-dark(#c65580, #96284c); }
-            .header-date { background: #861840; color: #fff; border-radius: 0 5px 5px 0; }
+            .header-date { background: #861840; color: #fff; border-radius: 5px; }
             .snapshot-variants-list {
                 position: absolute;
                 right: 0;
@@ -312,7 +312,7 @@
             .header-top .tag-pill { background: var(--tag-bg, #ffffff20); color: var(--tag-fg, #fff); }
             .header-top .current-year summary { gap: 0; padding: 0; border: 0; background: none; }
             .current-year .year-label, .current-year .header-date { display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 3px 7px; border: 1px solid #ffffff30; }
-            .current-year .header-date { padding-left: 12px; border-left: 0; }
+            .current-year .year-label + .header-date { padding-left: 12px; border-left: 0; border-radius: 0 5px 5px 0; }
             .mobile-size { display: none; }
             .header-top .badge small { font-size: inherit; font-weight: inherit; }
             @container snapshot-header (max-width: 1100px) {
@@ -351,8 +351,8 @@
                 .header-top .header-url-download { width: auto; gap: 2px; padding: 0 3px; font-size: 10px; }
                 .header-top .header-status .status-count { margin: 0 1px; padding: 0 2px; }
                 .header-top .year-variants > summary { font-size: 10px; }
-                .current-year .year-label { padding: 3px 4px; }
-                .current-year .header-date { padding: 3px 4px 3px 9px; }
+                .current-year .year-label, .current-year .header-date { padding: 3px 4px; }
+                .current-year .year-label + .header-date { padding-left: 9px; }
                 .year-capture-count { font-size: 9px; }
             }
             /* Native ArchiveBox app presentation lives with the snapshot template,
@@ -1405,8 +1405,10 @@
                             {% if entry.selected_date %}
                             <div class="capture-year current-year">
                                 <details class="snapshot-variants year-variants">
-                                    <summary class="badge badge-default" aria-label="All captures; selected {{ entry.selected_date|date:'Y-m-d' }}" title="{{ url_snapshots|length }} snapshots of this URL">
+                                    <summary class="badge badge-default" aria-label="All captures; selected {{ entry.selected_date|date:'Y-m-d' }}" title="{{ url_snapshots|length }} snapshot{{ url_snapshots|length|pluralize }} of this URL">
+                                        {% if url_snapshots|length > 1 %}
                                         <span class="year-label"><span class="year-capture-count">{{ url_snapshots|length }}</span></span>
+                                        {% endif %}
                                         <span class="header-date">{{ entry.selected_date|date:"Y-m-d" }}</span>
                                     </summary>
                                     {% include "core/snapshot_capture_list.html" with captures=url_snapshots %}
