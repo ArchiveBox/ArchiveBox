@@ -508,9 +508,7 @@ def test_blocked_snapshots(initialized_archive):
         if output or final:
             process = None
             if final:
-                metadata = {"status": 200, "final_url": final, **(metadata or {})}
-            if progress:
-                process = Process.objects.create(machine=Machine.current(), stderr=progress)
+                process = Process.objects.create(machine=Machine.current(), stdout=progress + f"Page loaded: {final} (HTTP 200) in 88ms (waitUntil: load)\n")
             status = "succeeded" if final or plugin == "headers" or output == "1 captcha solved" else "failed"
             ArchiveResult.objects.create(
                 snapshot=snapshot, plugin=plugin, hook_name="on_Snapshot__30_chrome_navigate" if plugin == "chrome" else plugin,
