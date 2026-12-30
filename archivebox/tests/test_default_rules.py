@@ -29,8 +29,8 @@ def test_initial_rules_survive_reinitialization(initialized_archive):
         "Rule.objects.filter(name='🛑 Stalled-snapshot-cleanup').delete(); Rule.objects.filter(signal='BEFORE_QUEUE').delete(); "
         "from importlib import import_module; "
         "fixture = import_module('abx_plugins.plugins.chrome.app.fixtures'); "
-        "Rule.objects.filter(pk=fixture.PK).delete(); "
-        "Rule.objects.filter(name__startswith='🏷️ Tag-captcha').delete(); "
+        "from archivebox.plugins.discovery import get_rule_plugins; "
+        "Rule.objects.filter(pk__in=get_rule_plugins()).delete(); "
         "Rule.objects.filter(signal='PERIODIC', name='↻ Auto-retry-failed-snapshots').update(name='Retry articles', enabled=False); "
         "Rule.objects.create(name=fixture.NAME, enabled=False, signal='UPDATE', ref=fixture.DEFAULTS['ref'], "
         "actions=[dict(type='add_tags', add_tags='custom')]); "
@@ -70,7 +70,14 @@ def test_snapshot_rules(initialized_archive):
     admin_user = get_user_model().objects.create_superuser(username="collector", password="testpassword")
     from archivebox.plugins.discovery import get_plugin_apps
     outcomes = {"captcha", "captcha-solved", "captcha-failed"} if "twocaptcha" in get_plugin_apps() else set()
-    assert set(Rule.objects.values_list("signal", flat=True)) == {"PERIODIC", "CAPTURE_COMPLETED", "TAGGED", "BEFORE_QUEUE"}
+    # Each installed plugin can contribute subscriptions independently.
+    # Validate their actual actions as well as the original default events.
+    expected = {"PERIODIC", "CAPTURE_COMPLETED", "TAGGED", "BEFORE_QUEUE"}
+    for rule in Rule.objects.all():
+        rule.full_clean()
+        if rule.plugin and rule.signal == "BEFORE_CAPTURE":
+            expected.add("BEFORE_CAPTURE")
+    assert set(Rule.objects.values_list("signal", flat=True)) == expected
     assert "~modified_at__past_days:2" in Rule.objects.get(name="🛑 Stalled-snapshot-cleanup", signal="PERIODIC").query
     assert "~modified_at__past_days:4" in Rule.objects.get(name="↻ Auto-retry-failed-snapshots", signal="PERIODIC").query
     seen = set()

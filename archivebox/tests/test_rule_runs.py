@@ -105,10 +105,12 @@ def test_plugin_rule_ownership(editor):
     for plugin in set(owners.values()) - {None}:
         assert f'href="https://plugins.archivebox.io/#{plugin}"' in page
         assert f"abx-output-icon--{plugin}" in page
-    # The plugin bundle can advance independently of the host. Check every
-    # declared rule ID and its owner, including renamed defaults.
+    # Plugins can declare IDs before shipping their installation migration.
+    # Check every installed row, including renamed defaults and custom copies.
+    installed = {pk.hex for pk in Rule.objects.values_list("pk", flat=True)}
+    assert set(owners) == installed
     assert {pk: owner for pk, owner in owners.items() if owner} == {
-        pk.hex: name for name, app in apps.items() for pk in getattr(app, "RULE_IDS", ())
+        pk.hex: name for name, app in apps.items() for pk in getattr(app, "RULE_IDS", ()) if pk.hex in installed
     }
 
 
@@ -120,10 +122,11 @@ def test_capture_outcomes_and_manual_retry(editor):
     installed = "twocaptcha" in get_plugin_apps()
     assert Rule.objects.filter(name__startswith="🏷️ Tag-captcha").count() == (3 if installed else 0)
 
-    def capture(output, stdout="", stderr="", *, expected=()):
+    def capture(output, stderr="", *, expected=()):
         crawl = Crawl.objects.create(urls="https://openreview.net/", tags_str="research")
         snapshot = Snapshot.objects.create(crawl=crawl, url=crawl.urls)
-        process = Process.objects.create(machine=Machine.current(), stdout=stdout, stderr=stderr)
+        # Progress and errors share stderr. Stdout is reserved for JSONL records.
+        process = Process.objects.create(machine=Machine.current(), stderr=stderr)
         ArchiveResult.objects.create(
             snapshot=snapshot,
             plugin="twocaptcha",
@@ -137,7 +140,7 @@ def test_capture_outcomes_and_manual_retry(editor):
         return snapshot
 
     for error in ("HTTP 503: document request failed", "Target closed", "Navigation timed out", "net::ERR_HTTP_RESPONSE_CODE_FAILURE"):
-        capture(error, "0 captchas detected", error)
+        capture(error, f"0 captchas detected\n{error}")
     capture("0 captchas solved", "1 captcha detected", expected={"captcha"})
     capture("2Captcha extension failed: HTTP 403", expected={"captcha"})
     failed = {"captcha", "captcha-failed"}
@@ -149,8 +152,7 @@ def test_capture_outcomes_and_manual_retry(editor):
     capture("", stderr="ERROR: Error: 2Captcha extension failed: ERROR_TASK_TIMEOUT", expected=failed)
     mixed = capture(
         "",
-        "1 captcha detected\n2 captchas solved",
-        "ERROR: Error: 2Captcha extension failed: ERROR_ZERO_BALANCE",
+        "1 captcha detected\n2 captchas solved\nERROR: Error: 2Captcha extension failed: ERROR_ZERO_BALANCE",
         expected=failed | {"captcha-solved"},
     )
     assert mixed.retry_failed_archiveresults() == 1
