@@ -349,71 +349,6 @@
         return document.querySelector(`.plugin-section-toggle[value="${requiredSearchPlugin}"]`);
     }
 
-    function getConfigEditorRows() {
-        return document.getElementById('id_config_rows');
-    }
-
-    function getConfigUpdater() {
-        return window.updateHiddenField_id_config || null;
-    }
-
-    function findConfigRow(key) {
-        const rows = getConfigEditorRows();
-        if (!rows) return null;
-        const matches = Array.from(rows.querySelectorAll('.key-value-row')).filter(row => {
-            const keyInput = row.querySelector('.kv-key');
-            return keyInput && keyInput.value.trim() === key;
-        });
-        return matches.length ? matches[0] : null;
-    }
-
-    function addConfigRow() {
-        if (typeof window.addKeyValueRow_id_config !== 'function') return null;
-        window.addKeyValueRow_id_config();
-        const rows = getConfigEditorRows();
-        return rows ? rows.lastElementChild : null;
-    }
-
-    function setConfigRow(key, value) {
-        const rows = getConfigEditorRows();
-        const updater = getConfigUpdater();
-        if (!rows || !updater) return;
-
-        let row = findConfigRow(key);
-        if (value === undefined || value === null || value === '') {
-            if (row) {
-                row.remove();
-                updater();
-            }
-            return;
-        }
-
-        if (!row) {
-            row = addConfigRow();
-        }
-        if (!row) return;
-
-        const keyInput = row.querySelector('.kv-key');
-        const valueInput = row.querySelector('.kv-value');
-        if (!keyInput || !valueInput) return;
-
-        keyInput.value = key;
-        valueInput.value = typeof value === 'string' ? value : JSON.stringify(value);
-        keyInput.dispatchEvent(new Event('input', { bubbles: true }));
-        valueInput.dispatchEvent(new Event('input', { bubbles: true }));
-        updater();
-    }
-
-    function replaceConfigRows(config) {
-        const rows = getConfigEditorRows();
-        const updater = getConfigUpdater();
-        if (!rows || !updater || !config || typeof config !== 'object') return;
-        Array.from(rows.querySelectorAll('.key-value-row')).forEach(row => row.remove());
-        Object.entries(config).forEach(([key, value]) => setConfigRow(key, value));
-        if (!rows.querySelector('.key-value-row')) addConfigRow();
-        updater();
-    }
-
     function isTruthyConfigValue(value) {
         return value === true || value === 'true' || value === '1' || value === 'on' || value === 1;
     }
@@ -523,7 +458,7 @@
         }
         window.archiveboxSetPluginConfigValues?.(pluginValues, binaryUrls);
         syncSectionTogglesFromEffectiveConfig(effectiveConfig);
-        replaceConfigRows(overrides);
+        document.getElementById('id_config_container')?.replaceValues(overrides);
         queueSummaries();
         updateChromeToggleButton();
         queueURLPreview();

@@ -94,6 +94,18 @@ def _plugin_config_input_name(plugin_name: str, config_key: str) -> str:
     return f"{PLUGIN_CONFIG_FIELD_PREFIX}{plugin_name}__{config_key}"
 
 
+def config_quantity_unit(config_key: str, description: str) -> str:
+    """Both the settings page and per-record overrides store the same base units."""
+    if config_key.endswith("_BYTES") or re.search(r"\bbytes\b", description, re.I):
+        return "B"
+    if "TIMEOUT" in config_key or (
+        re.search(r"_(?:DELAY|WAIT|INTERVAL|BUDGET)(?:_|$)", config_key)
+        and re.search(r"\b(?:seconds?|milliseconds?|ms)\b", description, re.I)
+    ):
+        return "ms" if re.search(r"\b(?:milliseconds?|ms)\b", description, re.I) or config_key.endswith("_MS") else "s"
+    return ""
+
+
 def _schema_types(schema: Mapping[str, Any]) -> list[str]:
     if "anyOf" in schema:
         return [kind for option in schema["anyOf"] for kind in _schema_types(option)]
@@ -639,12 +651,11 @@ class PluginConfigFormMixin(forms.BaseForm):
         unit = "s"
         quantity_format = "base"
         if field_kind == "number":
-            if config_key.endswith("_BYTES") or re.search(r"\bbytes\b", description, re.I):
-                quantity_kind, unit = "bytes", "B"
-            elif "TIMEOUT" in config_key or re.search(r"_(?:DELAY|WAIT|INTERVAL|BUDGET)(?:_|$)", config_key):
-                if "TIMEOUT" in config_key or re.search(r"\b(?:seconds?|milliseconds?|ms)\b", description, re.I):
-                    quantity_kind = "duration"
-                    unit = "ms" if re.search(r"\b(?:milliseconds?|ms)\b", description, re.I) or config_key.endswith("_MS") else "s"
+            unit = config_quantity_unit(config_key, description)
+            if unit:
+                quantity_kind = "bytes" if unit == "B" else "duration"
+            else:
+                unit = "s"
         elif field_kind == "text" and prop_schema.get("pattern") == r"^\d+[kmgKMG]?$":
             quantity_kind, unit, quantity_format = "bytes", "B", "size-suffix"
         elif config_key == "DELETE_AFTER":

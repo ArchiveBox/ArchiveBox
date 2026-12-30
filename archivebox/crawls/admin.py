@@ -24,7 +24,7 @@ from django.utils.html import escape, format_html, format_html_join
 from django.utils.safestring import mark_safe
 from django_object_actions import action
 
-from archivebox.config.common import ArchiveBoxConfig, get_config
+from archivebox.config.common import ArchiveBoxConfig, config_field_metadata, get_config
 from archivebox.core.admin_permissions import PermissionsAdminMixin, ScopedAdminMixin
 from archivebox.base_models.admin import BaseModelAdmin, ConfigEditorMixin, related_preview, restore_masked_config_values
 from archivebox.core.models import ArchiveResult, Folder, FolderQuerySet, Snapshot
@@ -1263,10 +1263,14 @@ class CrawlAdmin(PermissionsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
     @admin.display(description="Snapshots")
     def snapshots_changelist(self, obj):
         request = self.request
-        if "edit_urls" in request.GET:
+        # The embedded snapshot list treats unknown query parameters as model
+        # filters. Leave overrides on the crawl URL for the editor alone.
+        form_keys = {key for key in request.GET if key == "edit_urls" or key in config_field_metadata()}
+        if form_keys:
             request = copy(request)
             params = request.GET.copy()
-            params.pop("edit_urls")
+            for key in form_keys:
+                params.pop(key)
             setattr(request, "GET", params)
         snapshot_admin = cast("SnapshotAdmin", self.admin_site.get_model_admin(Snapshot))
         return snapshot_admin.render_embedded_changelist(request, {"crawl_id": str(obj.pk)})

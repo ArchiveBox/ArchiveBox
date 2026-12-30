@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 from django.conf import settings
 from django.contrib.auth.models import AnonymousUser
+from django.contrib.staticfiles import finders
 from django.http import HttpResponse
 from django.template.loader import render_to_string
 from django.templatetags.static import static
@@ -19,7 +20,7 @@ from archivebox.core.templatetags.core_tags import system_warnings_banner
 from archivebox.core.health import HealthCheckView
 
 STATIC_DIR = Path(__file__).parents[1] / "templates" / "static"
-KEY_VALUE_JS = (STATIC_DIR / "key-value-editor.js").read_text()
+KEY_VALUE_JS = (STATIC_DIR / "key-value-editor.js").read_text() + Path(finders.find("django_key_value_widget/key-value-editor.js")).read_text()
 SETUP_WIZARD_CSS = (STATIC_DIR / "setup_wizard.css").read_text()
 SETUP_WIZARD_JS = (STATIC_DIR / "setup_wizard.js").read_text()
 
@@ -34,7 +35,8 @@ def test_key_value_widget_renders_enum_autocomplete_metadata():
     )
 
     assert '"enum": ["domcontentloaded", "load", "networkidle0", "networkidle2"]' in html
-    assert 'class="kv-value-options"' in html
+    assert 'class="kv-control"' in html
+    assert static("django_key_value_widget/key-value-editor.css") in str(KeyValueWidget().media)
     assert 'class="kv-help"' in html
     assert static("key-value-editor.js") in str(KeyValueWidget().media)
     assert "configureValueInput" in KEY_VALUE_JS
@@ -131,7 +133,7 @@ def test_key_value_widget_accepts_common_boolean_spellings():
     html = str(KeyValueWidget().render("config", {"CHECK_SSL_VALIDITY": "True"}, attrs={"id": "id_config"}))
 
     assert 'type="application/json"' in html
-    assert "enumValues = ['True', 'False']" in KEY_VALUE_JS
+    assert "input.setAttribute('role', 'switch')" in KEY_VALUE_JS
     assert "raw.toLowerCase()" in KEY_VALUE_JS
     assert "lowered === 'true' || raw === '1'" in KEY_VALUE_JS
     assert "lowered === 'false' || raw === '0'" in KEY_VALUE_JS
@@ -170,7 +172,7 @@ def test_key_value_widget_prefills_known_config_values_from_query_string():
     assert "new URLSearchParams(window.location.search)" in KEY_VALUE_JS
     assert "prefillConfigFromQuery" in KEY_VALUE_JS
     assert "configMeta[key]" in KEY_VALUE_JS
-    assert "valueInput.value = value" in KEY_VALUE_JS
+    assert "configureValueInput(match, value)" in KEY_VALUE_JS
     assert "params.forEach(function(value, key)" in KEY_VALUE_JS
     assert "configMeta[key]" in KEY_VALUE_JS
     assert "consumedConfigKeys.forEach" in KEY_VALUE_JS
@@ -583,6 +585,7 @@ def test_auto_onedomain_mode_is_not_reported_as_unsafe():
 @pytest.mark.django_db(transaction=True)
 def test_config_widget_preserves_untouched_json_values_on_save(admin_user, crawl, live_server, browser_runtime):
     import json
+    import os
     from urllib.parse import urlsplit
 
     from django.urls import reverse
@@ -613,18 +616,34 @@ def test_config_widget_preserves_untouched_json_values_on_save(admin_user, crawl
             args=[*browser_runtime["chrome_args"], "--host-resolver-rules=MAP *.archivebox.localhost 127.0.0.1"],
         )
         try:
-            page = browser.new_page()
+            page = browser.new_page(viewport={"width": 1570, "height": 1320})
             page.goto(f"{origin}/admin/login/")
             page.locator("#id_username").fill(admin_user.username)
             page.locator("#id_password").fill("testpassword")
             page.locator('input[type="submit"]').click()
             page.wait_for_url(f"{origin}/admin/")
-            page.goto(origin + reverse("admin:crawls_crawl_change", args=[crawl.pk]))
+            page.goto(origin + reverse("admin:crawls_crawl_change", args=[crawl.pk]) + "?CHECK_SSL_VALIDITY=True")
             config = page.locator("fieldset.crawl-admin-config")
             expect(config.locator(".key-value-rows")).to_be_hidden()
             config.locator(":scope > details > summary").click()
             assert isinstance(original["CUSTOM_API_KEY"], str)
             secret_in_page = original["CUSTOM_API_KEY"] in page.content()
+            assert "CHECK_SSL_VALIDITY" not in page.url
+            switch = config.locator(".key-value-row").filter(has=page.get_by_role("switch"))
+            expect(switch.get_by_role("switch")).to_be_checked()
+            # Changing the key must replace its control, including on a newly added row.
+            blank = config.locator(".key-value-row").filter(has=page.locator('.kv-key[value=""]')).first
+            blank.locator(".kv-key").fill("CHROME_WAIT_FOR")
+            blank.locator("select.kv-value").select_option("load")
+            expect(blank.locator("select.kv-value")).to_have_value("load")
+            expect(blank.get_by_role("link", name="Documentation")).to_have_attribute("href", "/admin/environment/config/CHROME_WAIT_FOR/")
+            if directory := os.environ.get("ARCHIVEBOX_UI_SCREENSHOT_DIR"):
+                blank.locator(".kv-key").blur()
+                editor = config.locator(".key-value-editor")
+                editor.evaluate("editor => editor.scrollIntoView({block: 'center', behavior: 'instant'})")
+                editor.screenshot(path=Path(directory) / "crawl-overrides.png")
+            switch.locator("[data-remove-config-row]").click()
+            blank.locator("[data-remove-config-row]").click()
             row = page.locator(".key-value-row").filter(has=page.locator('.kv-key[value="CRAWL_MAX_SIZE"]'))
             row.locator(".kv-value").fill("10995116277760")
             page.get_by_role("toolbar", name="Actions").get_by_role("button", name="Save", exact=True).click()

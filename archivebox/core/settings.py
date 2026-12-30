@@ -83,6 +83,7 @@ INSTALLED_APPS = [
     "django.contrib.admin.apps.SimpleAdminConfig",
     # 3rd-party apps from PyPI
     "signal_webhooks",  # handles REST API outbound webhooks
+    "django_key_value_widget",
     "django_object_actions",  # provides easy Django Admin action buttons on change views
     # Our ArchiveBox-provided apps (use fully qualified names)
     # Migration files declare their dependencies; app order controls command-discovery precedence.
