@@ -497,10 +497,13 @@ class ArchiveBoxHost:
             queryset = scope.filter_by_domain(domain) if domain else scope.filter(reversed_domain="")
         elif indexed:
             from archivebox.core.models import ArchiveResult
+            from archivebox.storage.models import File
 
-            # Seek through the result index instead of opening every capture.
+            # The viewer accepts links saved by any producer. Include indexed
+            # files and retain result-only captures made before file inventories.
             candidates = ArchiveResult.objects.filter(plugin__in=(*url_plugins, *outputs), status="succeeded").order_by()
-            queryset = scope.filter(pk__in=candidates.values("snapshot_id"))
+            files = File.objects.filter(path__endswith="/urls.jsonl", size__gt=0).order_by()
+            queryset = scope.filter(pk__in=candidates.values("snapshot_id").union(files.values("snapshot_id"), all=True))
         elif root:
             from django.db.models import Q
 

@@ -29,7 +29,7 @@ title/
 
 1. [`config.json`](https://github.com/ArchiveBox/abx-plugins/blob/main/abx_plugins/plugins/title/config.json) declares `"required_plugins": ["chrome"]`. The Chrome plugin opens the URL in a browser so Title can read the page after JavaScript runs.
 2. [`on_Snapshot__54_title.js`](https://github.com/ArchiveBox/abx-plugins/blob/main/abx_plugins/plugins/title/on_Snapshot__54_title.js) runs after the browser loads the page. `54` sets the hook’s order among the Snapshot hooks.
-3. The hook writes `title/title.txt` inside the Snapshot directory and prints an `ArchiveResult`, a JSON record with the hook’s status and output. `snapshot_title_source` tells ArchiveBox to use the returned text as a source for the Snapshot title.
+3. The hook writes `title/title.txt` inside the Snapshot directory and prints an `ArchiveResult`, a JSON record with the hook’s status and output. The `title_source` entry in `canonical_outputs` tells ArchiveBox to use the returned text as a source for the Snapshot title.
 
 ![Title’s Chrome dependency, Snapshot hook, templates and output declarations](screenshots/reference/plugin-manifest.png)
 
@@ -284,7 +284,7 @@ A named selection controls the files listed in the browser. Previewer matching r
 
 ### Register a previewer
 
-In `config.json`, map each previewer name to the files it accepts. Base registers the native image, audio, video, PDF, Article and Source previewers here. A named template lives at `templates/previewers/<name>.html`. A Python renderer can implement `render_file_preview(filename, output_path, *, static_base)` for a format that needs installed assets, as CAD does for 3D models.
+In `config.json`, map each previewer name to the files it accepts. Base registers the native image, audio, video, PDF and Source previewers here. Articles registers the Article previewer. A named template lives at `templates/previewers/<name>.html`. A Python renderer can implement `render_file_preview(filename, output_path, *, static_base)` for a format that needs installed assets, as CAD does for 3D models.
 
 ```json
 {
@@ -377,7 +377,7 @@ abx_plugins/plugins/
 │   ├── views.py
 │   ├── worker.py
 │   ├── templates/index.html
-│   └── templates/admin_environment_cards.html
+│   └── templates/admin_storage_cards.html
 └── twocaptcha/
     ├── apps.py
     ├── config.json
