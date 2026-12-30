@@ -1637,13 +1637,13 @@ def test_deferred_snapshot_releases_owned_lease(crawl):
 
 @pytest.mark.parametrize("change", ["lease", "paused", "excluded", "no_claim"])
 def test_resource_deferral_preserves_unowned_snapshot_lease(crawl, change):
+    from archivebox.workers.runner import CrawlRunner
     from datetime import timedelta
 
     import psutil
     from django.utils import timezone
 
     from archivebox.core.models import Snapshot
-    from archivebox.workers.runner import defer_crawl_for_resources
 
     crawl.status = crawl.StatusChoices.STARTED
     crawl.save()
@@ -1659,11 +1659,9 @@ def test_resource_deferral_preserves_unowned_snapshot_lease(crawl, change):
     # A due sibling keeps genuine admission relevant even when this row pauses.
     Snapshot.objects.create(crawl=crawl, url="https://example.com/due", status=Snapshot.StatusChoices.QUEUED, retry_at=timezone.now())
     reserve = psutil.virtual_memory().total + psutil.swap_memory().total + 1
-    assert defer_crawl_for_resources(
-        crawl,
-        config_overrides={"MEMORY_MIN_FREE": reserve},
-        claimed_snapshot=None if change == "no_claim" else claim,
-        excluded_snapshot_ids=[snapshot.pk] if change == "excluded" else (),
+    assert CrawlRunner(crawl, config_overrides={"MEMORY_MIN_FREE": reserve}).defer(
+        claimed=None if change == "no_claim" else claim,
+        excluded=[snapshot.pk] if change == "excluded" else (),
     )
     snapshot.refresh_from_db()
     assert (snapshot.status, snapshot.retry_at) == expected

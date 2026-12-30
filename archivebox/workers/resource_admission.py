@@ -5,7 +5,7 @@ import logging
 from django_machine_process.detect import cpu_capacity, DATA_DIR, LOW_DISK_THRESHOLD_GB, cgroup_paths, read_pressure
 from django_model_workers.resource_admission import ResourceAdmission as BaseResourceAdmission
 
-from archivebox.workers.request_activity import slow_pending_requests
+from archivebox.workers.request_activity import request_stats
 
 
 class ResourceAdmission(BaseResourceAdmission):
@@ -14,7 +14,11 @@ class ResourceAdmission(BaseResourceAdmission):
     cpu_capacity = staticmethod(cpu_capacity)
     cgroup_paths = staticmethod(cgroup_paths)
     read_pressure = staticmethod(read_pressure)
-    slow_pending_requests = staticmethod(slow_pending_requests)
+
+    @staticmethod
+    def slow_pending_requests(now) -> int:
+        return request_stats.slow_pending_requests(now)
+
     perf_trace_env = "ARCHIVEBOX_PERF_TRACE"
     task_label = "capture"
     logger = logging.getLogger(__name__)

@@ -248,12 +248,12 @@ class ReplayAdmission:
         return self.recent[-1]
 
     def _rejection_body(self, scope, reason):
-        from archivebox.workers.request_activity import pending_replays, replay_disconnect_cleanup, request_activity
+        from archivebox.workers.request_activity import pending_replays, replay_disconnect_cleanup, request_stats
 
         now = time.monotonic()
         assert self.max_active is not None
         families, stages = {}, {}
-        for key, count in request_activity().items():
+        for key, count in request_stats.counts().items():
             if count:
                 family, stage = key.split(".")
                 families[family] = families.get(family, 0) + count

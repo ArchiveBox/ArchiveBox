@@ -13,7 +13,7 @@ import time
 import pytest
 
 from archivebox.workers.memory_observer import MemoryObserver
-from archivebox.workers.request_activity import request_activity
+from archivebox.workers.request_activity import request_stats
 
 
 @pytest.mark.parametrize("mode", ["growth", "audit-denial", "transient"])
@@ -35,7 +35,7 @@ def test_observer_real_process_growth_and_failure(mode):
             r"replay:\d+,search:\d+,export:\d+,render:\d+,database:\d+,view:\d+,plugin:\d+,other:\d+,unobserved:\d+"
             r" outer_families=original_replay:\d+,snapshot_replay:\d+,static:\d+,admin:\d+,search:\d+,opencode:\d+,other:\d+,unobserved:\d+,depth_limited:\d+"
         )
-        pattern += r" pending_asgi=" + ",".join(re.escape(key) + r":\d+" for key in request_activity())
+        pattern += r" pending_asgi=" + ",".join(re.escape(key) + r":\d+" for key in request_stats.counts())
         pattern += r" sampled_requests=\[\]"
         assert all(re.fullmatch(pattern, row) for row in rows[1:])
 
@@ -70,8 +70,15 @@ def test_real_uvicorn_observer_http_and_graceful_shutdown(initialized_archive, f
     import signal
     import psutil
     import requests
-    from archivebox.tests.conftest import cli_env
+    from archivebox.tests.conftest import cli_env, run_archivebox_cmd
 
+    # Empty collections render an empty state instead of the public results table.
+    run_archivebox_cmd(
+        ["snapshot", "create", "--status", "sealed", "https://www.djangoproject.com/"],
+        cwd=initialized_archive,
+        env=cli_env(PERMISSIONS="public"),
+        check=True,
+    )
     port = free_tcp_port_factory()
     env = cli_env(
         disable_extractors=True,

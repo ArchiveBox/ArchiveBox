@@ -290,10 +290,10 @@ def test_user_admin_deletes_owned_archive_data(client, admin_user, django_user_m
     assert text.splitlines()[0] == job.created_at.isoformat()
     assert snapshot.config["_DELETED_AT"] == text
 
-    from archivebox.workers.archive_jobs import archive_job_progress
+    from archivebox.workers.archive_jobs import job_queue
 
     def account_progress():
-        return next(row for row in archive_job_progress() if row["label"] == "Deleting user accounts")
+        return next(row for row in job_queue.rows() if row["label"] == "Deleting user accounts")
 
     # The account job yields to the snapshot runner. It has already begun
     # work even though its Process is queued again for finalization.

@@ -118,14 +118,14 @@ def test_admin_queues_transfer_for_daemon(tmp_path, client, django_user_model, r
         job = Process.objects.get(pk=response.json()["process_id"])
         assert job.status == Process.StatusChoices.QUEUED
         assert job.cmd == ["crawl", "transfer-owner", str(crawl.pk), str(owner.pk), str(recipient.pk)]
-        from archivebox.workers.archive_jobs import archive_job_progress, archive_jobs
+        from archivebox.workers.archive_jobs import job_queue, archive_jobs
 
         # The worker discovers the snapshots under the crawl lock. Before
         # that, only the request itself has been counted.
         assert archive_jobs()[job.worker_type]["unit"] == "snapshots"
-        transfer, = [row for row in archive_job_progress() if row["label"] == "Transferring ownership"]
+        transfer, = [row for row in job_queue.rows() if row["label"] == "Transferring ownership"]
         assert (transfer["queued"], transfer["total"], transfer["unit"]) == (True, 1, "crawls")
-        assert not archive_job_progress(live=True)
+        assert not job_queue.rows(live=True)
         assert original_file.read_bytes() == page
         assert Crawl.objects.get(pk=crawl.pk).created_by_id == owner.pk
         target = CONSTANTS.USERS_DIR / recipient.username / original.relative_to(CONSTANTS.USERS_DIR / owner.username)

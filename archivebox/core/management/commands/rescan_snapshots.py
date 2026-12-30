@@ -6,7 +6,7 @@ from uuid import UUID
 from django.core.management.base import BaseCommand, CommandError
 
 from archivebox.machine.models import Process
-from archivebox.workers.archive_jobs import RESCAN_COMMAND, archive_jobs, clear_archive_progress, rescan_command, worker_types
+from archivebox.workers.archive_jobs import RESCAN_COMMAND, archive_jobs, rescan_command, job_queue
 
 
 class Command(BaseCommand):
@@ -18,7 +18,7 @@ class Command(BaseCommand):
         parser.add_argument("--process-id", type=UUID, required=True)
 
     def handle(self, *args, **options):
-        process = Process.objects.archive_jobs(worker_types(scanned=True)).get(pk=options["process_id"])
+        process = Process.objects.archive_jobs(job_queue.worker_types(scanned=True)).get(pk=options["process_id"])
         prefix: list[str] = list(RESCAN_COMMAND)
         if options["storage"]:
             prefix.append(f"--storage={options['storage']}")
@@ -38,6 +38,6 @@ class Command(BaseCommand):
         finally:
             # The bar describes outstanding ingestion only. Clear it on
             # success and failure, leaving the outcome on the Process.
-            clear_archive_progress(process.pk)
+            job_queue.clear(process.pk)
             process.refresh_from_db()
             process.mark_exited(exit_code=code)

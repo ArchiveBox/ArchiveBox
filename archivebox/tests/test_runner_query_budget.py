@@ -309,7 +309,7 @@ def test_refill_refreshes_status_and_config_without_crawl_intake():
     sql = queries[0]["sql"]
     assert '"urls"' not in sql
     assert '"persona_id"' in sql
-    assert runner.crawl.config == {"CRAWL_MAX_CONCURRENT_SNAPSHOTS": 4}
+    assert runner.group.config == {"CRAWL_MAX_CONCURRENT_SNAPSHOTS": 4}
     Crawl.objects.filter(pk=crawl.pk).update(status=Crawl.StatusChoices.PAUSED)
     assert async_to_sync(runner.admission_stopped)(refresh_config=True)
     Crawl.objects.filter(pk=crawl.pk).update(status=Crawl.StatusChoices.STARTED)

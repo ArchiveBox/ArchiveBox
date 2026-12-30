@@ -1058,7 +1058,7 @@ def reconcile_rescan(directories: list[Path], process_id=None) -> None:
     from archivebox.storage.models import File
     from archivebox.storage.backends import archive_storage
     from archivebox.storage.maintenance import pending_deletions, rescan_snapshot
-    from archivebox.workers.archive_jobs import archive_progress
+    from archivebox.workers.archive_jobs import job_queue
 
     storage = archive_storage()
     remote = storage.remote
@@ -1068,7 +1068,7 @@ def reconcile_rescan(directories: list[Path], process_id=None) -> None:
     counts = dict(done=0, total=len(directories))
 
     def report():
-        archive_progress(process_id, counts, detail=path.parent.name if path.parent != CONSTANTS.ARCHIVE_DIR else "")
+        job_queue.report(process_id, counts, detail=path.parent.name if path.parent != CONSTANTS.ARCHIVE_DIR else "")
 
     for path in directories:
         try:
@@ -1186,7 +1186,7 @@ def scan_plugins(config, scanner, history=None):
     from archivebox.machine.models import Process
     from archivebox.plugins.host import plugin_command_env
     from archivebox.plugins.updates import scan_jobs
-    from archivebox.workers.archive_jobs import enqueue_archive_job, worker_types
+    from archivebox.workers.archive_jobs import enqueue_archive_job, job_queue
 
     if "jobs" not in scanner:
         scanner["jobs"] = scan_jobs(config)
@@ -1194,7 +1194,7 @@ def scan_plugins(config, scanner, history=None):
     if not jobs:
         return 0
     if pending := scanner.get("pending"):
-        active = Process.objects.archive_jobs(worker_types(scanned=True)).filter(pk__in=pending)
+        active = Process.objects.archive_jobs(job_queue.worker_types(scanned=True)).filter(pk__in=pending)
         if active.exclude(status=Process.StatusChoices.EXITED).exists():
             return 0
         scanner.pop("pending")
@@ -1256,7 +1256,7 @@ def reconcile_plugin(task, ids, process_id=None):
     from archivebox.plugins.host import plugin_command_env
     from archivebox.plugins.updates import process_snapshot, scan_jobs
     from archivebox.storage.backends import UploadPending
-    from archivebox.workers.archive_jobs import archive_progress
+    from archivebox.workers.archive_jobs import job_queue
 
     config = get_config()
     job = scan_jobs(config).get(task)
@@ -1269,7 +1269,7 @@ def reconcile_plugin(task, ids, process_id=None):
     # A peer may have finished some or all of this page since discovery.
     counts = dict(done=0, total=len(missing))
     for pk in (pk for pk in ids if pk in missing):
-        archive_progress(process_id, counts)
+        job_queue.report(process_id, counts)
         try:
             process_snapshot(eligible, pk, job["plugin"], task[0], env)
             counts["done"] += 1
@@ -1285,17 +1285,17 @@ def reconcile_plugin(task, ids, process_id=None):
 
 
 def _scans():
-    from archivebox.workers.archive_jobs import archive_jobs, worker_types
+    from archivebox.workers.archive_jobs import archive_jobs, job_queue
 
     jobs = archive_jobs()
-    return (jobs[kind]["scan"] for kind in worker_types(scanned=True) if "task" not in jobs[kind])
+    return (jobs[kind]["scan"] for kind in job_queue.worker_types(scanned=True) if "task" not in jobs[kind])
 
 
 def _previous_jobs(ids):
     from archivebox.machine.models import Process
-    from archivebox.workers.archive_jobs import worker_types
+    from archivebox.workers.archive_jobs import job_queue
 
-    return Process.objects.archive_jobs(worker_types(scanned=True)).filter(pk__in=ids).values("status", "exit_code")
+    return Process.objects.archive_jobs(job_queue.worker_types(scanned=True)).filter(pk__in=ids).values("status", "exit_code")
 
 
 continuous_rescan = Scanner(

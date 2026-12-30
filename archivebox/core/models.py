@@ -1712,9 +1712,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         # Keyset iteration advances past failed rows, attempting each only once.
         pending = queryset.paged_iterator(chunk_size=batch_size) if drain else list(queryset[:batch_size])
         from archivebox.workers.archive_jobs import (
-            advance_archive_progress,
-            archive_progress,
-            clear_archive_progress,
+            job_queue,
             pending_account_deletion,
         )
         from collections import Counter
@@ -1731,7 +1729,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             for user_id, count in accounts.items():
                 with suppress(DatabaseError):
                     if job := pending_account_deletion(user_id, queryset.db):
-                        advance_archive_progress(job, count)
+                        job_queue.advance(job, count)
             accounts.clear()
 
         # Count once, only after finding work. Throttle progress on large
@@ -1750,7 +1748,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
                             if not counts["total"]:
                                 counts["total"] = cls.pending_deletions().count()
                             report_accounts()
-                            archive_progress(
+                            job_queue.report(
                                 cls.DELETING_STATE,
                                 counts,
                                 detail=cls.extract_domain_from_url(snapshot.url),
@@ -1766,9 +1764,9 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         if counts["total"]:
             report_accounts()
             if counts["done"] < counts["total"]:
-                archive_progress(cls.DELETING_STATE, counts, queued=True)
+                job_queue.report(cls.DELETING_STATE, counts, queued=True)
             else:
-                clear_archive_progress(cls.DELETING_STATE)
+                job_queue.clear(cls.DELETING_STATE)
 
     @classmethod
     def crawl_count_subquery(cls, *, status: str | None = None, outer_ref: str = "pk") -> QuerySet:

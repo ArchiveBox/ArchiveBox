@@ -440,7 +440,7 @@ def _upload_capture(capture, storage, since, candidates, stack, automatic, retry
         # about pending work. Only the worker knows that a migration, a batch
         # of files or a symlink needs I/O. All three can occur in one capture.
         if progress and isinstance(capture, Snapshot):
-            from archivebox.workers.archive_jobs import archive_progress
+            from archivebox.workers.archive_jobs import job_queue
 
             job, counts = progress
             if not job.stdout:
@@ -449,7 +449,7 @@ def _upload_capture(capture, storage, since, candidates, stack, automatic, retry
                 # a percent or ETA from the work discovered so far.
                 counts["total"] = counts["done"] + 1
                 counts["indeterminate"] = True
-                archive_progress(job, counts, detail=Snapshot.extract_domain_from_url(capture.url))
+                job_queue.report(job, counts, detail=Snapshot.extract_domain_from_url(capture.url))
 
     legacy = []
     upgrading = False

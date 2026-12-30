@@ -89,7 +89,6 @@ def test_zero_net_growth_warmup_uses_measured_process_tree_baseline(crawl, caplo
 def test_memory_deferral_keeps_durable_work_and_recovers(explicit_snapshots, requirement):
     import psutil
     from django.utils import timezone
-    from archivebox.workers.runner import defer_crawl_for_resources
     from archivebox.workers.resource_admission import resource_admission
 
     crawl = Crawl.objects.create(
@@ -109,7 +108,14 @@ def test_memory_deferral_keeps_durable_work_and_recovers(explicit_snapshots, req
         # entering that same reserve, including the first unmeasured capture.
         crawl.config["MEMORY_MIN_FREE"] = impossible_cost
         crawl.save(update_fields=["config"])
-    assert defer_crawl_for_resources(crawl, required_memory=impossible_cost if requirement == "capture" else 0)
+    runner = CrawlRunner(
+        crawl,
+        snapshot_ids=[str(snapshot.id)] if explicit_snapshots else None,
+        selected_plugins=["parse_txt_urls"],
+        show_progress=False,
+    )
+
+    assert runner.defer(required_memory=impossible_cost if requirement == "capture" else 0)
     snapshot.refresh_from_db()
     crawl.refresh_from_db()
     assert snapshot.status == "queued" and snapshot.downloaded_at is None
@@ -125,13 +131,6 @@ def test_memory_deferral_keeps_durable_work_and_recovers(explicit_snapshots, req
     # still defer admission. Let the foreground runner exercise its normal
     # pressure wait instead of assuming the CI host is idle at this instant.
     assert resource_admission.memory_headroom() > 0
-    runner = CrawlRunner(
-        crawl,
-        snapshot_ids=[str(snapshot.id)] if explicit_snapshots else None,
-        selected_plugins=["parse_txt_urls"],
-        show_progress=False,
-    )
-
     async def run_when_due():
         # The collection scheduler respects the real retry_at written above.
         await asyncio.sleep(max(0, (snapshot.retry_at - timezone.now()).total_seconds()))

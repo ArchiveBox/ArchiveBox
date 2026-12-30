@@ -1,7 +1,7 @@
 """Run Uvicorn with explicit listeners so [::] serves both IP families."""
 
 import argparse
-import asyncio
+from django_model_workers.asgi import WorkerApplication as BaseWorkerApplication
 import logging
 import os
 import socket
@@ -27,24 +27,21 @@ def _check_postgres_writer(conn):
     raise OperationalError("PostgreSQL session became read-only")
 
 
-class WorkerApplication:
-    """Initialize and close each spawned worker through ASGI lifespan."""
+class WorkerApplication(BaseWorkerApplication):
+    observer = MemoryObserver
 
-    def __init__(self):
-        self.application = None
-        self.workers = 1
-
-    async def update_request_limit(self):
+    @staticmethod
+    def admission():
+        # Wait until load() selects the worker's database settings.
         from archivebox.workers.resource_admission import resource_admission
 
-        assert self.application is not None, "Worker startup has not completed"
-        # Read local resource/cgroup measurements off the event loop, once per
-        # sampling interval rather than adding filesystem work to each request.
-        limit = await asyncio.to_thread(resource_admission.http_request_limit, self.workers, self.application.active)
-        self.application.resource_sample = resource_admission.http_sample
-        if limit != self.application.max_active:
-            self.application.max_active = limit
-            logging.getLogger("uvicorn.error").info("HTTP request limit: total=%s workers=%d", limit, self.workers)
+        return resource_admission
+
+    @staticmethod
+    def request_scope(scope):
+        from archivebox.plugins.discovery import current_process_attributes
+
+        return {**scope, "archivebox.process": current_process_attributes()}
 
     @staticmethod
     def load():
@@ -121,47 +118,6 @@ class WorkerApplication:
         if connection.vendor == "postgresql":
             connection.close()
             getattr(connection, "close_pool")()
-
-    async def __call__(self, scope, receive, send):
-        if scope["type"] != "lifespan":
-            assert self.application is not None, "Worker startup has not completed"
-            from archivebox.plugins.discovery import current_process_attributes
-
-            # Core startup already registered this worker. Expose its cached
-            # identity to application plugins without a query on every request.
-            scope = {**scope, "archivebox.process": current_process_attributes()}
-            return await self.application(scope, receive, send)
-
-        message = await receive()
-        assert message["type"] == "lifespan.startup"
-        self.application = await asyncio.to_thread(self.load)
-        self.workers = max(1, int(os.environ.get("WEB_CONCURRENCY", "1")))
-        await self.update_request_limit()
-        observer = MemoryObserver().start()
-        shutdown = asyncio.create_task(receive())
-        try:
-            await send({"type": "lifespan.startup.complete"})
-            from django_model_workers.resource_admission import RESOURCE_RECHECK_SECONDS
-
-            # Reuse the lifespan wait to refresh available capacity. Requests
-            # never wait for a sample, and lower budgets don't cancel work that
-            # was already admitted. No separate admission queue is created.
-            while not shutdown.done():
-                await asyncio.wait({shutdown}, timeout=RESOURCE_RECHECK_SECONDS)
-                if not shutdown.done():
-                    await self.update_request_limit()
-            message = shutdown.result()
-            assert message["type"] == "lifespan.shutdown"
-        finally:
-            shutdown.cancel()
-            await asyncio.gather(shutdown, return_exceptions=True)
-            stopped = await asyncio.to_thread(observer.stop)
-            logging.getLogger("uvicorn.error").log(
-                logging.INFO if stopped else logging.WARNING,
-                "worker_memory_stopped" if stopped else "worker_memory_stop_pending",
-            )
-            await asyncio.to_thread(self.shutdown)
-        await send({"type": "lifespan.shutdown.complete"})
 
 
 application = WorkerApplication()

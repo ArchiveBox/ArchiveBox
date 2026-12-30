@@ -212,5 +212,5 @@ def test_refill_uses_edited_plugin_concurrency(crawl):
         crawl.save(update_fields=["config"])
         config = get_config(crawl=Crawl.objects.get(pk=crawl.pk))
         assert config.CRAWL_MAX_CONCURRENT_SNAPSHOTS == limit
-        asyncio.run(runner._snapshot_admission_capacity(config))
+        asyncio.run(runner.admission_capacity(config))
         assert queues.slots == {"git": 2, "wget": 12, "ytdlp": 3, "chrome": limit or 2}

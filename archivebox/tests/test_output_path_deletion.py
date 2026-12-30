@@ -189,10 +189,10 @@ def test_scheduled_deletion_preserves_unsafe_row_and_continues_next_page(admin_u
     safe_path.mkdir(parents=True)
     (safe_path / "saved.txt").write_bytes(b"remove this capture")
 
-    from archivebox.workers.archive_jobs import archive_job_progress
+    from archivebox.workers.archive_jobs import job_queue
 
     def queued_deletions():
-        return next(row for row in archive_job_progress() if row["label"] == "Deleting snapshots")
+        return next(row for row in job_queue.rows() if row["label"] == "Deleting snapshots")
 
     assert queued_deletions()["total"] == 2
     Snapshot.delete_requested(batch_size=1, drain=True)

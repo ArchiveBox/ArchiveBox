@@ -446,9 +446,9 @@ def transfer_owner_cmd(crawl_id, expected_owner_id, new_owner_id, process_id, sn
         Process.objects.filter(pk=process.pk).update(stderr=str(error))
         raise click.ClickException(str(error)) from error
     finally:
-        from archivebox.workers.archive_jobs import clear_archive_progress
+        from archivebox.workers.archive_jobs import job_queue
 
-        clear_archive_progress(process.pk)
+        job_queue.clear(process.pk)
         process.refresh_from_db()
         process.mark_exited(exit_code=code)
 
