@@ -838,7 +838,7 @@ def _system_plugin_names(plugin_schemas: PluginSchemaDocuments) -> frozenset[str
     search_backends = {plugin.name for plugin in get_search_backends().values()}
     # App-only plugins configure the running server. Chrome and other mixed
     # plugins still expose their extraction settings to each persona.
-    return frozenset({"opencode"}) | frozenset(
+    return frozenset(
         name
         for name, schema in plugin_schemas.items()
         if (
