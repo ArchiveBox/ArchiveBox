@@ -619,12 +619,6 @@
     align-items: center;
 }
 #progress-monitor .crawl-badges { margin-top: 3px; gap: 4px; }
-#progress-monitor .crawl-options {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 4px;
-}
 #progress-monitor .crawl-usage {
     display: flex;
     flex-wrap: wrap;
@@ -646,7 +640,7 @@
     padding-inline-start: 2px;
 }
 #progress-monitor .crawl-usage a.crawl-badge b { color: inherit; }
-#progress-monitor .crawl-usage b {
+#progress-monitor :is(.crawl-resources, .crawl-usage) b {
     text-align: center;
     font-size: 10px;
     color: light-dark(#53677e, var(--muted));
@@ -659,7 +653,7 @@
     line-height: 18px;
     font-weight: 400;
 }
-#progress-monitor .crawl-options [href$="#id_max_depth"],
+#progress-monitor .crawl-badges [href$="#id_max_depth"],
 #progress-monitor .crawl-usage [href$="#id_max_urls"]:first-child {
     color: light-dark(#225c9f, var(--blue));
     background: light-dark(#e5f0ff, var(--base));
@@ -674,7 +668,8 @@
     font-variant-numeric: tabular-nums;
     cursor: help;
 }
-#progress-monitor .crawl-resources > .crawl-badge + .crawl-badge { border-left: 1px solid light-dark(#c7d1df, var(--line)); border-radius: 0; }
+#progress-monitor .crawl-resources > .crawl-badge { white-space: nowrap; }
+#progress-monitor .crawl-resources > .crawl-badge + .crawl-badge { border-inline-start: 1px solid light-dark(#c7d1df, var(--line)); border-radius: 0; }
 #progress-monitor .crawl-resources .crawl-badge,
 #progress-monitor .crawl-usage .crawl-badge {
     background: transparent;
@@ -809,15 +804,14 @@
     #progress-monitor .crawl-title-link { flex-basis: 0; }
     #progress-monitor .crawl-settings { display: grid; place-items: center; }
     #progress-monitor .crawl-info:has(.crawl-settings[aria-expanded=false]) + .crawl-badges {
-        /* The disk total stays beside RAM and CPU when settings are closed. */
-        &:not(:has(.crawl-resources)), > :not(.crawl-resources),
-        .crawl-usage > span + span, .crawl-usage a { display: none; }
+        &:not(:has(.crawl-resources)), > :not(.crawl-resources) { display: none; }
     }
 }
 
 @container (max-width: 600px) {
-    /* Wrap between measurements, keeping each value next to its limit. */
-    #progress-monitor .crawl-options { display: contents; }
+    /* Keep the four values together on phones. The icons and accessible
+       names still identify each measurement when the labels would wrap. */
+    #progress-monitor .crawl-resources b { display: none; }
     #progress-monitor .crawl-usage .crawl-badge { padding-inline: 2px; }
     /* Reserve the middle of the row for live tabs, even with two counts. */
     #progress-monitor .crawl-info { gap: 3px; }
@@ -849,7 +843,7 @@
 @container (max-width: 410px) {
     /* With both caps the page icon pushes the second pair onto a new line
        on phones. Align the limits without stacking shorter, uncapped totals. */
-    #progress-monitor .crawl-usage.crawl-resources:has(> span:first-child > a):has(> span + span > a) {
+    #progress-monitor .crawl-usage:has(> span:first-child > a):has(> span + span > a) {
         flex-direction: column;
         align-items: stretch;
         > span { justify-content: space-between; }
