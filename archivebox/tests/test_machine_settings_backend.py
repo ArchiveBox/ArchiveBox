@@ -6,6 +6,38 @@ import pytest
 from archivebox.tests.conftest import run_python_cwd
 
 
+def test_collection_identity_with_null_machine_config(initialized_archive):
+    # Older collections can have a NULL config on the first machine. Start a
+    # new process so the identity cached during init cannot mask that state.
+    _, stderr, code = run_python_cwd(
+        """
+import django
+django.setup()
+from archivebox.machine.models import Machine
+
+assert Machine.objects.filter(pk=Machine.current().pk).update(config=None) == 1
+""",
+        cwd=initialized_archive,
+    )
+    assert code == 0, stderr
+    _, stderr, code = run_python_cwd(
+        """
+import django
+django.setup()
+from django.conf import settings
+from archivebox.machine.models import Machine
+
+machine = Machine.current()
+identity = settings.ARCHIVEBOX_COLLECTION_ID
+assert identity
+machine.refresh_from_db()
+assert machine.config["_COLLECTION_ID"] == identity
+""",
+        cwd=initialized_archive,
+    )
+    assert code == 0, stderr
+
+
 def test_machine_config_mirror_uses_section_metadata(initialized_archive):
     _, stderr, code = run_python_cwd(
         r"""

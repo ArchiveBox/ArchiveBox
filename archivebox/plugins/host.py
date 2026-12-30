@@ -111,7 +111,8 @@ class ArchiveBoxHost:
     def route_urls(self, request):
         from archivebox.core.routes_util import build_admin_url, get_api_base_url, get_base_url
 
-        config = request.__dict__.get("archivebox_config")
+        # Supervisor services need the configured routes before any HTTP request arrives.
+        config = request.__dict__.get("archivebox_config") if request is not None else None
         return {
             "base": get_base_url(request=request, config=config).rstrip("/"),
             "admin": build_admin_url("/admin/", request=request, config=config).rstrip("/"),
