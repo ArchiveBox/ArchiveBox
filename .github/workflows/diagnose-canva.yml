@@ -6,11 +6,8 @@ permissions:
 concurrency:
   group: canva-public-native-diagnostic
   cancel-in-progress: false
-env:
-  # Use a separate key pair to identify AWS activity from this repository.
-  AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID_ARCHIVEBOX }}
-  AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY_ARCHIVEBOX }}
-
+# The diagnostic uploads public evidence, so its process and children
+# must have no account credentials in the environment.
 jobs:
   diagnose:
     if: github.ref == 'refs/heads/dev'

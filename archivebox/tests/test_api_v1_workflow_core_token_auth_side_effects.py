@@ -163,6 +163,13 @@ def test_core_api_workflow_uses_token_auth_and_persists_side_effects_over_server
         )
         assert remove_tag.status_code == 200, remove_tag.text
 
+        # A crawl tag edit replaces tags on existing snapshots. Check the
+        # snapshot's own tag filter while it still applies, then check the
+        # replacement on the same snapshot after editing the crawl.
+        patched = live_api_request(port, "get", "/api/v1/core/snapshots?tag=api-patched", api_token=api_token, timeout=10)
+        assert patched.status_code == 200, patched.text
+        assert [item["id"] for item in patched.json()["items"]] == [snapshot_id]
+
         crawl_patch = live_api_request(
             port,
             "patch",
@@ -178,7 +185,7 @@ def test_core_api_workflow_uses_token_auth_and_persists_side_effects_over_server
         snapshots_list = live_api_request(
             port,
             "get",
-            "/api/v1/core/snapshots?tag=api-patched&with_archiveresults=true",
+            "/api/v1/core/snapshots?tag=api-sealed&with_archiveresults=true",
             api_token=api_token,
             timeout=10,
         )
@@ -186,6 +193,7 @@ def test_core_api_workflow_uses_token_auth_and_persists_side_effects_over_server
         snapshot_items = snapshots_list.json()["items"]
         assert len(snapshot_items) == 1
         assert snapshot_items[0]["id"] == snapshot_id
+        assert snapshot_items[0]["tags"] == ["api-sealed"]
         archiveresults = snapshot_items[0]["archiveresults"]
         assert {result["plugin"] for result in archiveresults}.issubset({"wget", "parse_html_urls"})
         assert {result["status"] for result in archiveresults}.issubset({"queued"})

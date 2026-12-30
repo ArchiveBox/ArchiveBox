@@ -606,7 +606,10 @@ def test_live_status_and_counts_match_on_desktop_and_phone(live_server, browser_
         public.set_viewport_size({"width": 850, "height": 800})
         toggle = public.locator(".snapshot-mobile-mode")
         expect(toggle.locator("svg")).to_be_visible()
-        assert toggle.bounding_box()["x"] < public.locator(".library-root-link").bounding_box()["x"]
+        toggle_box = toggle.bounding_box()
+        root_box = public.locator(".library-root-link").bounding_box()
+        assert toggle_box is not None and root_box is not None
+        assert toggle_box["x"] < root_box["x"]
         toggle.click()
         expect(public.locator("#library-mode-menu")).to_be_visible()
         browser.close()

@@ -33,7 +33,7 @@ title/
 
 ![Title’s Chrome dependency, Snapshot hook, templates and output declarations](screenshots/reference/plugin-manifest.png)
 
-A plugin that displays existing Snapshots can provide just the relevant [viewer](#viewers) and templates. For example, [Discussions](https://github.com/ArchiveBox/abx-plugins/tree/main/abx_plugins/plugins/discussions) groups saved posts and replies into threads.
+A plugin that displays existing Snapshots can provide just the relevant [viewer](#snapshot-list-viewers) and templates. For example, [Discussions](https://github.com/ArchiveBox/abx-plugins/tree/main/abx_plugins/plugins/discussions) groups saved posts and replies into threads.
 
 The [plugin catalog](https://archivebox.io/plugins/) uses `screenshot.json` beside `config.json` to generate screenshots. For a published plugin, specify `url` for a capture, `app_page` for a collection view or `view` with `config: true` for a settings panel.
 

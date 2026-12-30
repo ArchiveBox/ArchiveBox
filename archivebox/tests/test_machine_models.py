@@ -232,7 +232,7 @@ class TestMachineModel:
         assert current.config is not None
         assert current.config["USER_AGENT"] == "edited-here"
 
-    def test_add_requests_see_machine_config_committed_by_another_process(self, client):
+    def test_add_requests_see_machine_config_committed_by_another_process(self, client, machine):
         from django.db import connection
         from django.test.utils import CaptureQueriesContext
         from django.urls import reverse
@@ -248,8 +248,9 @@ class TestMachineModel:
         client.force_login(user)
         first = client.get(reverse("add"), HTTP_HOST="admin.archivebox.localhost:5797")
         assert first.status_code == 200
-        assert models._CURRENT_MACHINE is not None
-        machine = models._CURRENT_MACHINE
+        # Registration happens at startup. Requests read committed settings
+        # without replacing the process's cached Machine instance.
+        assert models._CURRENT_MACHINE is machine
         footer = "Machine config committed outside the web process"
         assert first.context["FOOTER_INFO"] != footer
 

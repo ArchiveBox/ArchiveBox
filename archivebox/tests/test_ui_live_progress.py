@@ -513,6 +513,17 @@ def real_snapshot_hook_projection(snapshot, cached_abxpkg_lib_dir):
 
 
 @pytest.fixture
+def snapshot_hook_without_result(real_snapshot_hook_projection):
+    # Deleting a completed result also deletes its process history. Detach
+    # the real hook first to exercise the interval before result persistence.
+    process, result = real_snapshot_hook_projection
+    result.process = None
+    result.save(update_fields=["process"])
+    result.delete()
+    return process
+
+
+@pytest.fixture
 def real_second_snapshot_hook_process(snapshot, tmp_path):
     from archivebox.tests.conftest import run_test_hook
 
@@ -686,7 +697,12 @@ print(local)
 
                 # Hold the real script until the control's pre-initialization state is visible.
                 def hold_progress_script(route):
-                    response = route.fetch()
+                    # The route client uses system DNS outside Chromium's
+                    # *.localhost resolver. Keep Django's virtual host intact.
+                    response = route.fetch(
+                        url=route.request.url.replace(origin, f"http://127.0.0.1:{port}", 1),
+                        headers={**route.request.headers, "Host": urlsplit(origin).netloc},
+                    )
                     route.fulfill(
                         response=response,
                         body="window.runProgressMonitor = () => {\n" + response.text() + "\n};",
@@ -1238,23 +1254,20 @@ print(local)
 
         assert require(collection.collection_summary(admin_user, refresh=False))["bytes"] == 12345
 
-    def test_collection_summary_is_scoped_to_staff_owner(self, client, admin_user, snapshot):
+    def test_collection_summary_is_scoped_to_staff_owner(self, client, snapshot):
         import time
         from django.core.cache import caches
 
         cache = caches["progress"]
         from archivebox.core.models import Snapshot
 
-        admin_user.is_superuser = False
-        admin_user.save(update_fields=["is_superuser"])
-
-        grant(admin_user, "core.view_snapshot")
-        # Give the snapshot another owner; staff must not learn its size/count.
-        snapshot.crawl.created_by = user_manager().create_user(username="other-summary-owner")
-        snapshot.crawl.save(update_fields=["created_by"])
+        # Owner transfers are queued for the storage worker. Use a separate
+        # staff viewer so this check cannot race an unfinished transfer.
+        viewer = user_manager().create_user(username="summary-viewer", is_staff=True)
+        grant(viewer, "core.view_snapshot")
         Snapshot.objects.filter(pk=snapshot.pk).update(output_size=12345, config={"PERMISSIONS": "private"})
-        cache.delete_many([f"progress-collection:{admin_user.pk}", f"progress-collection:{admin_user.pk}:refresh"])
-        client.force_login(admin_user)
+        cache.delete_many([f"progress-collection:{viewer.pk}", f"progress-collection:{viewer.pk}:refresh"])
+        client.force_login(viewer)
         deadline = time.monotonic() + 5
         while True:
             response = client.get(reverse("live_progress"), {"collection": "1"}, HTTP_HOST=ADMIN_TEST_HOST)
@@ -2130,7 +2143,7 @@ print(local)
         client,
         admin_user,
         snapshot,
-        real_snapshot_hook_projection,
+        snapshot_hook_without_result,
     ):
         import os
         import archivebox.machine.models as machine_models
@@ -2138,8 +2151,7 @@ print(local)
 
         machine_models._CURRENT_MACHINE = None
         pid = os.getpid()
-        process, result = real_snapshot_hook_projection
-        result.delete()
+        process = snapshot_hook_without_result
         process.status = Process.StatusChoices.RUNNING
         process.pid = pid
         process.ended_at = None
@@ -2162,7 +2174,7 @@ print(local)
         client,
         admin_user,
         snapshot,
-        real_snapshot_hook_projection,
+        snapshot_hook_without_result,
     ):
         # The runner spawns hooks before the DB row leaves QUEUED. Such a row
         # takes the full payload path, so the compact queued query must still
@@ -2174,8 +2186,7 @@ print(local)
         from archivebox.machine.models import Process
 
         machine_models._CURRENT_MACHINE = None
-        process, result = real_snapshot_hook_projection
-        result.delete()
+        process = snapshot_hook_without_result
         process.status = Process.StatusChoices.RUNNING
         process.pid = os.getpid()
         process.ended_at = None
@@ -2197,7 +2208,7 @@ print(local)
         client,
         admin_user,
         snapshot,
-        real_snapshot_hook_projection,
+        snapshot_hook_without_result,
         real_unscoped_hook_process,
     ):
         import os
@@ -2208,9 +2219,8 @@ print(local)
         from django.db import connection
         from django.test.utils import CaptureQueriesContext
 
-        process, result = real_snapshot_hook_projection
+        process = snapshot_hook_without_result
         machine_models._CURRENT_MACHINE = process.machine
-        result.delete()
         old_started_at = timezone.now() - timedelta(hours=1)
         process.status = Process.StatusChoices.RUNNING
         process.pid = os.getpid()
@@ -3053,7 +3063,7 @@ class TestLiveProgressDisplayWindow:
         client,
         admin_user,
         snapshot,
-        real_snapshot_hook_projection,
+        snapshot_hook_without_result,
     ):
         from datetime import timedelta
 
@@ -3064,9 +3074,8 @@ class TestLiveProgressDisplayWindow:
         from archivebox.machine.models import Process
         from archivebox.tests.test_ui_admin_links import _create_machine
 
-        process, result = real_snapshot_hook_projection
+        process = snapshot_hook_without_result
         machine_models._CURRENT_MACHINE = process.machine
-        result.delete()
         process.status = Process.StatusChoices.RUNNING
         process.pid = os.getpid()
         process.ended_at = None

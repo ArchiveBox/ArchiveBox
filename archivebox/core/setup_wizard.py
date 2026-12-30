@@ -62,13 +62,13 @@ def get_setup_wizard_context(request, config, *, storage=None) -> dict[str, Any]
             from archivebox.core.models import Snapshot
             from archivebox.personas.models import Persona
             from archivebox.plugins.discovery import get_opencode_provider_keys
-            from archivebox.machine.models import Machine
 
-            # Rendering the banner must not register a machine and take the SQLite writer on a GET.
-            machine = Machine.current_readonly(fields=("config",))
+            # Use the same committed row as the rest of this request. Re-reading
+            # it could give the banner different settings after a concurrent edit.
+            current = get_request_config(request, resolve_plugins=True)
+            machine = request._archivebox_config_machine
             if machine is not None:
                 machine_admin_url = reverse("admin:machine_machine_change", args=[machine.pk])
-            current = get_request_config(request, resolve_plugins=True)
             values = current.model_dump()
             # The banner appears on ordinary GETs, including Add. Only init
             # and explicit setup actions should create a browser persona.

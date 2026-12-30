@@ -73,13 +73,18 @@ def test_model_directory_preview_orbit_download_and_saved_sidecars(snapshot, liv
         expect(canvas).to_have_attribute("data-triangles", "12")
         expect(canvas).to_have_attribute("data-rendered-triangles", "12")
         preview_url = page.url
+        # Fullscreen hides the split listing while a file is open. Leaving it
+        # must restore the same directory alongside the live model.
+        listing = page.locator(".listing")
+        expect(listing).to_be_visible()
         page.get_by_role("button", name="Enter fullscreen").click()
         expect(page.locator("html:fullscreen")).to_be_visible()
         expect(canvas).to_have_attribute("data-rendered-triangles", "12")
         assert canvas.evaluate("() => location.href") == base + f"Box.{extension}?preview=1&previewer=model&titlebar=0"
-        expect(page.locator(".listing")).to_be_visible()
+        expect(listing).to_be_hidden()
         page.get_by_role("button", name="Exit fullscreen").click()
         expect(page.locator(":fullscreen")).to_have_count(0)
+        expect(listing).to_be_visible()
         expect(page).to_have_url(preview_url)
         assert page.context.pages == [page]
         before = canvas.screenshot()

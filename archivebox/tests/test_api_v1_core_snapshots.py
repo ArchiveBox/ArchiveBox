@@ -439,7 +439,8 @@ def test_snapshot_metadata_requests_do_not_touch_archive_storage(client, api_adm
         }:
             path = frame.f_locals.get("self", frame.f_locals.get("path"))
             if isinstance(path, (str, Path)) and Path(path).is_relative_to(CONSTANTS.ARCHIVE_DIR):
-                storage_calls.append((frame.f_code.co_name, str(path)))
+                operation = frame.f_locals.get("mode") if frame.f_code.co_name == "open" else frame.f_code.co_name
+                storage_calls.append((operation, Path(path)))
 
     previous = sys.getprofile()
     thread_profile = threading.getprofile()
@@ -473,6 +474,7 @@ def test_snapshot_metadata_requests_do_not_touch_archive_storage(client, api_adm
         fetched = client.get(f"/api/v1/core/snapshot/{snapshot_id}", **api_headers)
         assert fetched.status_code == 200, fetched.content
         assert fetched.json()["archiveresults"][0]["id"] == result_id
+        assert storage_calls == []
         deleted = client.delete(f"/api/v1/core/snapshot/{snapshot_id}", **api_headers)
         assert deleted.status_code == 200, deleted.content
         assert deleted.json()["queued_count"] == 1
@@ -484,7 +486,12 @@ def test_snapshot_metadata_requests_do_not_touch_archive_storage(client, api_adm
     assert snapshot.status == Snapshot.DELETING_STATE
     assert list(snapshot.tags.values_list("name", flat=True)) == ["browser"]
     assert fetched.json()["title"] == "Updated title"
-    assert storage_calls == []
+    # Single deletion publishes a marker on commit so sync clients see the
+    # request before cleanup. Only parent creation and one exclusive write belong here.
+    marker = snapshot.get_storage_path_for_version(snapshot._fs_current_version()) / "DELETED_AT.txt"
+    assert storage_calls[-1] == ("x", marker)
+    assert all(operation == "mkdir" and path in marker.parents for operation, path in storage_calls[:-1])
+    assert marker.read_text() == snapshot.config["_DELETED_AT"]
 
 
 @pytest.mark.parametrize("with_archiveresults", [False, True])

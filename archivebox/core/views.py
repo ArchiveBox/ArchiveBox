@@ -2337,7 +2337,7 @@ class PublicIndexView(ListView):
 
         # Match ChangeList's descending primary-key tie break. A single add
         # can give every snapshot in the batch the same creation timestamp.
-        self.ordering = [*SnapshotAdmin.ordering, "-pk"]
+        self.ordering = [*(SnapshotAdmin.ordering or ()), "-pk"]
         self.selected_folder = self.request.GET.get("folder", "")
         self.folder_query = None
         self.folder_breadcrumbs = []

@@ -1,3 +1,5 @@
+from concurrent.futures import ThreadPoolExecutor
+
 from archivebox.tests.conftest import set_machine_config
 from urllib.parse import urlsplit
 
@@ -24,6 +26,8 @@ def test_activity_requires_admin_session(client, django_user_model, admin_user):
 
 @pytest.mark.django_db(transaction=True)
 def test_activity_expands_without_changing_desktop_preference(admin_user, live_server, browser_runtime):
+    from django.db import connections
+
     from archivebox.crawls.models import Crawl
 
     port = urlsplit(live_server.url).port
@@ -74,9 +78,20 @@ def test_activity_expands_without_changing_desktop_preference(admin_user, live_s
         assert promoted.value.ok
         assert promoted.value.json()["retry_at"] > created.json()["retry_at"]
 
-        # The test server has no runner. Check the switch back to Pause once the crawl starts.
-        started = page.request.patch(f"{origin}/api/v1/crawls/crawl/{crawl_id}", headers=headers, data={"status": "started"})
-        assert started.ok, started.text()
+        # Start now promotes a queued job. Only the worker can claim it and
+        # advance its lifecycle. Keep Django writes off Playwright's event loop.
+        assert promoted.value.json()["status"] == "queued"
+
+        def start_crawl():
+            try:
+                crawl = Crawl.objects.get(pk=crawl_id)
+                assert crawl.claim_processing_lock()
+                assert crawl.advance_lifecycle()
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=1) as worker:
+            worker.submit(start_crawl).result()
         expect(page.get_by_title("Pause crawl")).to_be_visible()
         with page.expect_response(
             lambda response: response.request.method == "PATCH" and f"/api/v1/crawls/crawl/{crawl_id}" in response.url,

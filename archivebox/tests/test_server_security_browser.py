@@ -1242,7 +1242,7 @@ def test_all_plugin_capture_replay_in_chrome(initialized_archive, browser_runtim
                     # only exposes the public index and direct snapshot replay.
                     assert response is not None and response.status == 403
                     for path in ("/admin/login/", "/api/v1/docs", "/add/"):
-                        assert page.request.get(base + path).status == 403
+                        assert get_http_response(port, urlsplit(base).netloc, path).status_code == 403
                     live = page.main_frame
                     response = page.goto(f"{base}/snapshot/{snapshot.pk.hex}/dom/output.html")
                     assert response is not None and response.status == 200
@@ -1283,10 +1283,14 @@ def test_all_plugin_capture_replay_in_chrome(initialized_archive, browser_runtim
                 assert listing is not None and listing.status == 200
                 expect(page.locator("body")).to_contain_text("dom")
                 expect(page.locator("body")).not_to_contain_text("outside.txt")
-                assert page.request.get(root + "outside.txt").status == 404
-                local = page.request.get(root + "local.html?raw=1")
-                assert local.status == 200
-                assert "Reading a tide table" in local.text()
+                # Chromium resolves *.localhost internally. Playwright's separate
+                # HTTP client uses system DNS, so make the raw requests over
+                # loopback with the same virtual host as the browser.
+                target = urlsplit(root)
+                assert get_http_response(port, target.netloc, target.path + "outside.txt").status_code == 404
+                local = get_http_response(port, target.netloc, target.path + "local.html?raw=1")
+                assert local.status_code == 200
+                assert "Reading a tide table" in local.text
                 if scriptless:
                     policy = local.headers["content-security-policy"]
                     assert "sandbox;" in policy

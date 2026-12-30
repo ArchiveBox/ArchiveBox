@@ -51,6 +51,8 @@ def share_server(cwd):
             if crawl.status == "sealed" and not crawl.retry_at and crawl.snapshot_set.exists():
                 return crawl
             sleep(0.1)
+        # Read the final database state even when the deadline passed before the first poll.
+        crawl = Crawl.objects.get(pk=crawl_id)
         pytest.fail(f"Crawl did not finish: {crawl.status}, {list(crawl.snapshot_set.values_list('url', 'status'))}")
 
     with ExitStack() as stack:
