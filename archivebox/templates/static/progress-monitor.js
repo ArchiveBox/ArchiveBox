@@ -1205,33 +1205,70 @@
         return dot;
     }
 
+    const metricStrip = monitor.querySelector('.metric-strip');
     const nodeBadge = document.getElementById('metric-nodes');
-    // The collapsed strip clips overflowing badges. Use the top layer so the
-    // host list stays visible even when the monitor docks at the bottom.
-    const nodeTooltip = nodeBadge && HTMLElement.prototype.showPopover ? document.createElement('div') : null;
-    if (nodeTooltip) {
-        nodeTooltip.id = 'metric-nodes-tooltip';
-        nodeTooltip.popover = 'manual';
-        nodeTooltip.setAttribute('role', 'tooltip');
-        monitor.append(nodeTooltip);
-        function showNodes() {
-            const rect = nodeBadge.getBoundingClientRect();
-            nodeTooltip.showPopover();
-            const left = Math.min(rect.left, innerWidth - nodeTooltip.offsetWidth - 8);
-            const top = rect.bottom + 6 + nodeTooltip.offsetHeight <= innerHeight
-                ? rect.bottom + 6 : rect.top - nodeTooltip.offsetHeight - 6;
-            nodeTooltip.style.left = Math.max(8, left) + 'px';
-            nodeTooltip.style.top = Math.max(8, top) + 'px';
-        }
-        const hideNodes = () => nodeTooltip.hidePopover();
-        nodeBadge.addEventListener('mouseenter', showNodes);
-        nodeBadge.addEventListener('mouseleave', hideNodes);
-        nodeBadge.addEventListener('focus', showNodes);
-        nodeBadge.addEventListener('blur', hideNodes);
-        document.addEventListener('keydown', event => { if (event.key === 'Escape') hideNodes(); });
-        window.addEventListener('scroll', hideNodes, true);
-        window.addEventListener('resize', hideNodes);
+    // The collapsed strip clips overflowing badges. Use the top layer so
+    // tooltips stay visible even when the monitor docks at the bottom.
+    function metricTooltip(id) {
+        if (!HTMLElement.prototype.showPopover) return null;
+        const tooltip = document.createElement('div');
+        tooltip.id = id;
+        tooltip.popover = 'manual';
+        tooltip.setAttribute('role', 'tooltip');
+        monitor.append(tooltip);
+        return tooltip;
     }
+    const nodeTooltip = metricTooltip('metric-nodes-tooltip');
+    const textTooltip = metricTooltip('metric-tooltip');
+    let tooltipBadge;
+    function hideMetricTooltip() {
+        if (!tooltipBadge) return;
+        (tooltipBadge === nodeBadge ? nodeTooltip : textTooltip).hidePopover();
+        tooltipBadge = null;
+    }
+    function showMetricTooltip(badge) {
+        const tooltip = badge === nodeBadge ? nodeTooltip : textTooltip;
+        if (!tooltip || tooltipBadge === badge) return;
+        hideMetricTooltip();
+        tooltipBadge = badge;
+        if (tooltip === textTooltip) tooltip.textContent = badge.title;
+        const rect = badge.getBoundingClientRect();
+        tooltip.showPopover();
+        const left = Math.min(rect.left, innerWidth - tooltip.offsetWidth - 8);
+        const top = rect.bottom + 6 + tooltip.offsetHeight <= innerHeight
+            ? rect.bottom + 6 : rect.top - tooltip.offsetHeight - 6;
+        tooltip.style.left = Math.max(8, left) + 'px';
+        tooltip.style.top = Math.max(8, top) + 'px';
+    }
+    nodeBadge.addEventListener('mouseenter', () => showMetricTooltip(nodeBadge));
+    nodeBadge.addEventListener('mouseleave', hideMetricTooltip);
+    nodeBadge.addEventListener('focus', () => showMetricTooltip(nodeBadge));
+    nodeBadge.addEventListener('blur', hideMetricTooltip);
+    document.addEventListener('keydown', event => { if (event.key === 'Escape') hideMetricTooltip(); });
+    window.addEventListener('scroll', hideMetricTooltip, true);
+    window.addEventListener('resize', hideMetricTooltip);
+
+    // A tablet can switch between a mouse and touch. Remember the pointer
+    // for browsers that deliver a tap's final click as a MouseEvent.
+    let pointerType;
+    document.addEventListener('pointerdown', event => {
+        pointerType = event.pointerType;
+        if (event.pointerType === 'touch' || !nodeBadge.contains(event.target)) hideMetricTooltip();
+    });
+    metricStrip.addEventListener('click', event => {
+        const badge = event.target.closest('.metric-badge');
+        if (!badge) return;
+        if ((event.pointerType || pointerType) === 'touch') {
+            // The node count and collection size share a border but have
+            // independent tooltips. Include the padding around their icons.
+            const metric = event.target.closest('#metric-nodes, #metric-size')
+                || badge.querySelector(':scope > span[tabindex]:not([hidden])') || badge;
+            showMetricTooltip(metric);
+        } else if (collapseBtn.getClientRects().length) {
+            hideMetricTooltip();
+            toggleDetails();
+        }
+    });
 
     function renderNodes(nodes) {
         // Keep the badge accessible and provide a text fallback on browsers
@@ -1300,7 +1337,6 @@
         const storage = document.getElementById('metric-storage');
         if (!data.is_admin) {
             storage.hidden = true;
-            nodeTooltip?.hidePopover();
             return;
         }
         const metrics = data.metrics;
@@ -1344,7 +1380,6 @@
             renderNodes(nodes);
         } else {
             nodeBadge.hidden = true;
-            nodeTooltip?.hidePopover();
         }
         if (showSize) {
             const unit = Math.min(4, Math.floor(Math.log2(archiveBytes) / 10));
@@ -1833,7 +1868,6 @@
         }
     }
 
-    const metricStrip = monitor.querySelector('.metric-strip');
     const metricBadges = metricStrip.querySelectorAll('.metric-badge');
     function fitMetricBadges() {
         if (!isCollapsed) return;
@@ -1847,6 +1881,8 @@
         metricBadges.forEach((badge, index) => badge.classList.toggle('overflows-strip', overflow[index]));
     }
     const badgeObserver = new ResizeObserver(entries => {
+        // Live polling can remove the tapped badge while its tooltip is open.
+        if (tooltipBadge && !tooltipBadge.getClientRects().length) hideMetricTooltip();
         // Keep the last form controls above the mobile dock when alerts wrap.
         // The border box already includes the device's safe area.
         const dock = entries.find(entry => entry.target === monitor);
@@ -1916,7 +1952,7 @@
     // A click before the deferred script ran used to leave the panel collapsed.
     collapseBtn.disabled = false;
     monitor.addEventListener('click', function(event) {
-        // Only blank surfaces toggle. Badges retain their tooltips and the
+        // Only blank surfaces toggle here. Badges handle touch separately and the
         // crawl tree, preview and action buttons handle their own interactions.
         if (event.target.matches('.progress-content, .tree-container, #crawl-tree, .idle-message, #progress-monitor')
             && collapseBtn.getClientRects().length) toggleDetails();

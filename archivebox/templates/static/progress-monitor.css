@@ -139,7 +139,7 @@
     background: color-mix(in srgb, currentColor 6%, var(--paper));
     border-color: color-mix(in srgb, currentColor 22%, var(--paper));
     white-space: nowrap;
-    cursor: help;
+    cursor: pointer;
     position: relative;
     z-index: 1;
 }
@@ -179,7 +179,7 @@
     vertical-align: bottom;
     font-family: Menlo, Consolas, monospace;
 }
-#metric-nodes-tooltip {
+#metric-nodes-tooltip, #metric-tooltip {
     position: fixed;
     inset: auto;
     margin: 0;
@@ -194,6 +194,14 @@
     box-shadow: 0 4px 16px #23364b20;
     color: light-dark(#293b4e, var(--ink));
     font-variant-numeric: tabular-nums;
+}
+#metric-tooltip {
+    max-width: min(40ch, 100vw - 16px);
+    padding: 6px 10px;
+    font: inherit;
+    line-height: 1.4;
+    white-space: pre-line;
+    overflow-wrap: anywhere;
 }
 #metric-nodes-tooltip table { width: 100%; margin: 0; border-collapse: collapse; }
 #metric-nodes-tooltip :is(caption, th, td) {
