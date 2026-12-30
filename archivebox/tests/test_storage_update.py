@@ -770,6 +770,7 @@ def test_active_upload_defers_deletion_on_default_database(snapshot, bucket, set
 @pytest.mark.django_db(transaction=True)
 def test_storage_setup(admin_client, settings):
     from django.test import Client
+    from lxml.html import fromstring
     from archivebox.machine.models import Machine
     from archivebox.storage.connection import BACKENDS, TOKEN, storage_settings
     from archivebox.storage.s3 import ArchiveS3Storage
@@ -779,8 +780,8 @@ def test_storage_setup(admin_client, settings):
     home = admin_client.get("/admin/", HTTP_HOST=ADMIN_TEST_HOST)
     assert home.status_code == 200
     assert home.content.count(b'href="/admin/storage/setup/"') == 1
-    machine_cards = home.content.split(b'id="abx-admin-machine-title"', 1)[1].split(b"</section>", 1)[0]
-    assert b'href="/admin/storage/setup/"' in machine_cards
+    server = fromstring(home.content).find_class("abx-admin-server")[0]
+    assert server.xpath('.//a[@href=$url]//strong[normalize-space()="Cloud Storage Setup"]', url=url)
     assert Client().get(url, HTTP_HOST=ADMIN_TEST_HOST).status_code == 302
     picker = admin_client.get(url, HTTP_HOST=ADMIN_TEST_HOST)
     assert picker.status_code == 200
@@ -797,7 +798,7 @@ def test_storage_setup(admin_client, settings):
         assert f'value="{provider}"'.encode() in picker.content
         page = admin_client.get(f"{url}configure/?provider={provider}", HTTP_HOST=ADMIN_TEST_HOST)
         assert page.status_code == 200
-        guides, _, connection = page.content.partition(b"<h2>Remote storage setup</h2>")
+        guides, _, connection = page.content.partition(b"<h2>Cloud Storage Setup</h2>")
         docs = "https://django-storages.readthedocs.io/en/latest/backends/"
         if provider in ("local", "s3"):
             assert guides.count(rclone) == 3

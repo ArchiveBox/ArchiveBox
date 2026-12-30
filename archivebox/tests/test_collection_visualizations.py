@@ -61,6 +61,7 @@ def test_graph_domain_pages_and_directed_discovery(admin_client, crawl):
 def test_visualizations_are_registered_private_and_self_contained(admin_client):
     from django.urls import resolve
     from django.test import Client
+    from lxml.html import fromstring
 
     client = Client()
 
@@ -85,8 +86,8 @@ def test_visualizations_are_registered_private_and_self_contained(admin_client):
     results_row = html.split(b'class="abx-admin-flow__row abx-admin-flow__row--grandchild"', 1)[1].split(b"</article>", 2)
     assert b"Archive Results" in results_row[0]
     assert b'href="/admin/graph/"' in results_row[1] and b"Graph Explorer" in results_row[1]
-    environment = html.split(b'id="abx-admin-environment-title"', 1)[1].split(b"</article>", 1)[0]
-    assert b'href="/admin/bandwidth/"' in environment and b"Bandwidth" in environment
+    server = fromstring(html).find_class("abx-admin-server")[0]
+    assert server.xpath('.//a[@href="/admin/bandwidth/"]//strong[normalize-space()="Bandwidth"]')
 
     telemetry = admin_client.get("/admin/bandwidth/data/", HTTP_HOST=ADMIN_TEST_HOST)
     assert telemetry.status_code == 200, telemetry.content

@@ -832,7 +832,7 @@ def prepare_importer_settings(admin_base_url, plugin, example):
         setup_django()
 
     from archivebox.base_models.models import get_or_create_system_user_pk
-    from archivebox.crawls.schedule_util import validate_schedule
+    from django_schedule_presets.schedule_util import validate_schedule
     from archivebox.importers.models import ImporterSource
     from archivebox.importers.service import save_source
 

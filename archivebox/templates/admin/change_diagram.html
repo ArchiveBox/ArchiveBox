@@ -8,9 +8,7 @@
       {% elif kind == "binary" %}{% with terminal=True %}{% include "django_admin_change_form/change_diagram.html#display" %}{% endwith %}
       {% elif kind == "process" %}{% include "django_admin_change_form/change_diagram.html#process_icon" %}
       {% elif kind == "crawlschedule" %}{% include "django_admin_change_form/change_diagram.html#schedule_icon" %}
-      {% elif kind == "crawl" %}{% include "django_admin_change_form/change_diagram.html#globe_icon" %}
-      {% elif kind == "snapshot" %}{% include "django_admin_change_form/change_diagram.html#display" %}
-      {% else %}{% include "django_admin_change_form/change_diagram.html#drives" %}{% endif %}
+      {% else %}{% include "admin/capture_icon.html" with name=label only %}{% endif %}
       <div>
         <span>{{ label }}<a class="ab-count" href="{{ related.url }}" aria-label="View all {{ label }} records">{{ related.items|length }}{% if related.more %}+{% endif %}</a></span>
         {% for item in related.items %}
@@ -125,11 +123,11 @@
       {% include "django_admin_change_form/change_diagram.html#connector" %}
     {% endif %}
     {% if d.crawls %}
-      {% with related=d.crawls kind="crawl" label="Crawl" %}{% partial related %}{% endwith %}
+      {% with related=d.crawls kind="crawl" label="Crawl Job" %}{% partial related %}{% endwith %}
     {% else %}
     <a class="admin-node" {% if d.current == "crawl" %}aria-current="page"{% elif d.crawl %}href="{% url 'admin:crawls_crawl_change' d.crawl.pk %}"{% endif %}>
-      {% include "django_admin_change_form/change_diagram.html#globe_icon" %}
-      <div><span>Crawl</span><strong>{% if d.crawl.label and d.crawl.label|length <= 32 %}{{ d.crawl.label }}{% else %}{{ d.crawl.pk|stringformat:"s"|slice:"-8:"|default:"—" }}{% endif %}</strong><small>{{ d.crawl.get_status_display }}</small></div>
+      {% include "admin/capture_icon.html" with name="Crawl Job" only %}
+      <div><span>Crawl Job</span><strong>{% if d.crawl.label and d.crawl.label|length <= 32 %}{{ d.crawl.label }}{% else %}{{ d.crawl.pk|stringformat:"s"|slice:"-8:"|default:"—" }}{% endif %}</strong><small>{{ d.crawl.get_status_display }}</small></div>
     </a>
     {% endif %}
     {% include "django_admin_change_form/change_diagram.html#connector" %}
@@ -137,7 +135,7 @@
       {% with related=d.snapshots kind="snapshot" label="Snapshot" %}{% partial related %}{% endwith %}
     {% else %}
     <a class="admin-node" {% if d.current == "snapshot" %}aria-current="page"{% elif d.snapshot %}href="{% url 'admin:core_snapshot_change' d.snapshot.pk %}"{% endif %}>
-      {% include "django_admin_change_form/change_diagram.html#display" %}
+      {% include "admin/capture_icon.html" with name="Snapshot" only %}
       <div><span>Snapshot</span><strong>{{ d.snapshot.domain|default:"—" }}</strong><small>{{ d.snapshot.bookmarked_at|date:"M j, Y" }}</small></div>
     </a>
     {% endif %}
@@ -146,7 +144,7 @@
       {% with related=d.results kind="archiveresult" label="Archive Result" %}{% partial related %}{% endwith %}
     {% else %}
     <a class="admin-node" {% if d.current == "archiveresult" %}aria-current="page"{% elif d.result %}href="{% url 'admin:core_archiveresult_change' d.result.pk %}"{% endif %}>
-      {% include "django_admin_change_form/change_diagram.html#drives" %}
+      {% include "admin/capture_icon.html" with name="Archive Result" only %}
       <div><span>Archive Result</span><strong>{{ d.result.plugin|default:"—" }}</strong><small>{{ d.result.get_status_display }}</small></div>
     </a>
     {% endif %}

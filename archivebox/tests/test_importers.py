@@ -1144,8 +1144,13 @@ def test_importer_navigation_table_and_paginated_history(admin_client, import_si
 
 
 def test_admin_dashboard_groups_capture_and_management_cards(admin_client):
+    from django.urls import reverse
     from lxml.html import fromstring
+    from archivebox.core.templatetags.core_tags import plugin_ui
+    from archivebox.machine.models import Machine
 
+    # Server pages read the identity that the CLI registers during collection startup.
+    Machine.current()
     home = admin_client.get("/admin/", HTTP_HOST=ADMIN_TEST_HOST)
     assert home.status_code == 200
     dashboard = fromstring(home.content)
@@ -1155,22 +1160,65 @@ def test_admin_dashboard_groups_capture_and_management_cards(admin_client):
         return [anchor.get("href") for anchor in row.find_class("abx-admin-card__main--link")]
 
     assert links(capture_rows[0]) == ["/admin/crawls/crawl/", "/admin/crawls/crawlschedule/", "/admin/importers/"]
-    assert links(capture_rows[1]) == ["/admin/core/snapshot/", "/admin/domains/"]
+    assert links(capture_rows[1]) == ["/admin/core/snapshot/", "/admin/domains/", "/admin/core/tag/"]
     assert links(capture_rows[2])[0] == "/admin/core/archiveresult/"
     titles = {
         " ".join(anchor.find_class("abx-admin-card__title")[0].text_content().split()): anchor.get("href")
         for anchor in dashboard.find_class("abx-admin-card__main--link")
     }
-    rest_api = dashboard.xpath("//section[@aria-labelledby='abx-admin-advanced-title']")[0]
-    assert [
-        (" ".join(anchor.find_class("abx-admin-card__title")[0].text_content().split()), anchor.get("href"))
-        for anchor in rest_api.find_class("abx-admin-card__main--link")
-    ] == [
-        ("API Keys", "/admin/api/apitoken/"),
-        ("Webhooks", "/admin/rules/"),
-        ("Rules Engine", "/admin/rules/"),
+
+    def section(name):
+        return dashboard.xpath(f"//section[@aria-labelledby='abx-admin-{name}-title']")[0]
+
+    assert links(section("configuration")) == [
+        "/admin/personas/persona/",
+        "/admin/rules/",
+        "/admin/auth/user/",
+        "/admin/environment/config/",
     ]
-    for title in ("Importers", "Domains", "Webhooks", "Rules Engine"):
+    assert links(section("api")) == [
+        "/admin/api/apitoken/",
+        "/admin/rules/?filter=http",
+    ]
+    api_url = section("api").xpath(".//header/a")[0]
+    assert api_url.text_content().strip() == api_url.get("href") == "http://api.archivebox.localhost:5797/api/v1/"
+    get_key = section("api").xpath('.//a[normalize-space()="Get Key"]')[0]
+    assert get_key.get("href") == reverse("admin:api_apitoken_add")
+    assert admin_client.get(get_key.get("href"), HTTP_HOST=ADMIN_TEST_HOST).status_code == 200
+    assert titles["Personas & Configs"] == "/admin/personas/persona/"
+    assert titles["Rules Engine"] == "/admin/rules/"
+    assert titles["Webhooks"] == "/admin/rules/?filter=http"
+    assert titles["API Keys"] == "/admin/api/apitoken/"
+    assert titles["Admin Users"] == "/admin/auth/user/"
+    assert titles["Admin Configuration"] == "/admin/environment/config/"
+    assert titles["Servers"] == "/admin/machine/machine/"
+    server = section("server")
+    api, machines, storage, network = server.find_class("abx-admin-split")
+    assert links(api) == [titles["API Keys"], titles["Webhooks"]]
+
+    # Compare against the actual installed providers so an optional card cannot
+    # silently disappear, move to another pair or be duplicated by the host.
+    def slot_links(slot):
+        return links(fromstring(f"<div>{plugin_ui(home.context[0], slot)}</div>"))
+
+    assert links(machines) == [titles["Servers"], *slot_links("admin_machine_cards")]
+    assert links(storage) == [*slot_links("admin_storage_cards"), "/admin/storage/setup/"]
+    assert links(network) == [*slot_links("admin_network_cards"), "/admin/machine/networkinterface/"]
+    assert len(links(server)) == len(set(links(server)))
+    for url in links(machines)[1:]:
+        assert admin_client.get(url, HTTP_HOST=ADMIN_TEST_HOST).status_code == 200
+    assert links(server) == [
+        *links(section("api")),
+        *links(machines), *links(storage), *links(network), *slot_links("admin_environment_cards"),
+    ]
+    assert links(section("debugging")) == [
+        "/admin/environment/binaries/", "/admin/environment/plugins/",
+        "/admin/environment/workers/", "/admin/environment/logs/",
+    ]
+    assert links(section("provenance")) == [
+        "/admin/machine/process/", "/admin/machine/binary/",
+    ]
+    for title in ("Importers", "Domains", "Personas & Configs", "Webhooks", "Rules Engine", "Servers", "Network Interfaces"):
         assert admin_client.get(titles[title], HTTP_HOST=ADMIN_TEST_HOST).status_code == 200
 
 

@@ -200,9 +200,18 @@
       })
       .join("");
     $("total").textContent = hooks.length;
-    $("row-count").textContent = visible.length + " rules";
+    // Keep the overall count visible even when the Webhooks shortcut matches no rules.
+    const filtered = visible.length !== hooks.length;
+    $("row-count").textContent =
+      (filtered ? visible.length + " of " : "") + hooks.length + (hooks.length === 1 ? " rule" : " rules");
     $("enabled-count").textContent =
-      hooks.filter((h) => h.enabled).length + " enabled";
+      hooks.filter((h) => h.enabled).length + (filtered ? " enabled overall" : " enabled");
+    $("rules-empty").hidden = visible.length > 0;
+    if (!visible.length) {
+      $("rules-empty-message").textContent = term ? "No matching rules" :
+        $("filter").value === "http" ? "No rules send HTTP requests." : "No rules yet";
+      $("show-all-rules").hidden = !term && $("filter").value === "all";
+    }
   }
   function renderTimeline() {
     $("event-timeline").innerHTML = eventsFor(current.ref)
@@ -560,7 +569,19 @@
     renderList();
   };
   $("search").oninput = renderList;
-  $("filter").onchange = renderList;
+  $("filter").onchange = () => {
+    const url = new URL(location.href);
+    if ($("filter").value === "http") url.searchParams.set("filter", "http");
+    else url.searchParams.delete("filter");
+    history.replaceState(null, "", url);
+    renderList();
+  };
+  $("show-all-rules").onclick = () => {
+    $("search").value = "";
+    $("filter").value = "all";
+    $("filter").onchange();
+    $("search").focus();
+  };
   $("new-hook").onclick = () => openEditor(null);
   $("close-editor").onclick = closeEditor;
   $("name").oninput = () => {
@@ -1464,9 +1485,11 @@
     }
   });
 
+  const params = new URLSearchParams(location.search);
+  // Webhooks shares the Rules editor. Apply the HTTP filter before the first paint.
+  if (params.get("filter") === "http") $("filter").value = "http";
   renderList();
   renderActivity();
-  const params = new URLSearchParams(location.search);
   const selected = params.get("rule") || params.get("webhook");
   if (params.has("webhook")) {
     // Keep existing bookmarks usable while copying the current URL gives a Rule link.

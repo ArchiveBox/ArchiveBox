@@ -1,0 +1,131 @@
+{# Reuse the same site on the saved page so the relationship survives even at diagram size. #}
+{% partialdef website %}
+<g stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">
+    <rect width="66" height="48" rx="5" fill="white"/>
+    <path d="M0 10V5a5 5 0 0 1 5-5h56a5 5 0 0 1 5 5v5Z" fill="currentColor" fill-opacity=".14"/>
+    <path d="M6 5h.1M11 5h.1M16 5h.1" stroke-width="2.7"/>
+    <path d="M24 5h35" stroke="white" stroke-width="4.5"/>
+    <path d="M26 5h11" stroke-opacity=".45" stroke-width="1.3"/>
+    <rect x="5" y="15" width="27" height="19" rx="2" fill="#cef0ff" stroke="none"/>
+    <circle cx="25" cy="20.5" r="3" fill="#ffae25" stroke="none"/>
+    <path d="M5 32v-2l9-10 13 14H7q-2 0-2-2Z" fill="#61afe5" stroke="none"/>
+    <path d="M14 34l10-9 4 4 4-3v6q0 2-2 2Z" fill="#236699" stroke="none"/>
+    <path d="M38 17h21" stroke-width="3.5"/>
+    <path d="M38 23h21m-21 4h17m-17 4h11" stroke-opacity=".52"/>
+    <path d="M6 40h24" stroke-opacity=".35" stroke-width="3"/>
+    <path d="M6 40h9" stroke-width="3"/>
+    <circle cx="16" cy="40" r="2.5" fill="currentColor" stroke="none"/>
+    <path d="M38 39v1m4-4v7m4-9v10m4-7v4m4-5v7m4-5v2"/>
+</g>
+{% endpartialdef %}
+{% if name == "Crawl Job" %}
+<svg class="ab-capture-icon" data-kind="{{ name }}" viewBox="0 0 80 64" aria-hidden="true" fill="none">
+    <g stroke="#ac3962" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M10 53 38 44 66 53M22 59 38 44 54 59M38 44v17"/>
+        <path d="M10 53Q18 52 22 59Q30 56 38 61Q46 56 54 59Q58 52 66 53M22 49Q27 49 29 52Q34 51 38 54Q42 51 47 52Q49 49 54 49" stroke-opacity=".72"/>
+        <g fill="#fff">
+            <circle cx="10" cy="53" r="2"/>
+            <circle cx="22" cy="59" r="2"/>
+            <circle cx="38" cy="61" r="2"/>
+            <circle cx="54" cy="59" r="2"/>
+            <circle cx="66" cy="53" r="2"/>
+        </g>
+    </g>
+    <g transform="translate(8 2) scale(.91)" color="#96234d">{% partial website %}</g>
+    <path d="M60 30l17 9-7 2 5 8-5 3-5-8-5 5Z" fill="#c3255e" stroke="white" stroke-width="2" stroke-linejoin="round"/>
+</svg>
+{% elif name == "Snapshot" %}
+<svg class="ab-capture-icon" data-kind="{{ name }}" viewBox="0 0 96 88" aria-hidden="true" fill="none" stroke="#124f9b" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+    <g transform="rotate(-6 44 44)">
+        <path d="M17 5h40l14 14v58q0 5-5 5H17q-5 0-5-5V10q0-5 5-5Z" fill="#fff"/>
+        <path d="M57 5v11q0 3 3 3h11" fill="#8acaff"/>
+        <path d="M20 13h20" stroke="#1679df" stroke-width="4"/>
+        <path d="M45 13h4" stroke="#86c9ff" stroke-width="4"/>
+        <g transform="translate(19 22) scale(.69)" color="#215fa9">{% partial website %}</g>
+        {# Engraved details are part of the artwork, independent of the record displayed alongside it. #}
+        <g stroke-width="1.45">
+            <path d="M21 60l-1 7m5-7-1 7m-6-5h9m-9 3h9"/>
+            <circle cx="22" cy="74" r="3.5"/>
+            <path d="M22 72v2l1.5 1"/>
+        </g>
+        <g font-family="monospace" font-size="8" font-weight="bold" fill="#124f9b" stroke="none">
+            <text x="29" y="66.5">639976f</text>
+            <text x="29" y="77">08:05:33</text>
+        </g>
+    </g>
+    <g transform="translate(74 40) rotate(12)" stroke="#0864db">
+        <circle r="19" fill="white"/>
+        <circle r="15.7" stroke-width="1.7" stroke-dasharray="1 3.1"/>
+        <circle r="13.5" fill="#0864db" stroke="none"/>
+        <path d="M-8-3H8V7H-8ZM-9.5-8H9.5V-5H-9.5Z" fill="white" stroke="none"/>
+        <path d="M-2 0h4" stroke-width="2"/>
+    </g>
+</svg>
+{% elif name == "Archive Result" %}
+<svg class="ab-capture-icon" data-kind="{{ name }}" viewBox="0 0 80 64" aria-hidden="true" fill="none" stroke-linejoin="round" stroke-linecap="round">
+    <g transform="translate(4 11) rotate(-15)">
+        <path d="M0 0h10l4 4v14H0Z" fill="white" stroke="#cb3a41" stroke-width="1.4"/>
+        <path d="M10 0v4h4" stroke="#cb3a41"/>
+        <rect x="-2" y="7" width="18" height="9" rx="1.5" fill="#cd303b"/>
+        <text x="7" y="14" text-anchor="middle" font-family="sans-serif" font-size="7" font-weight="bold" fill="white">PDF</text>
+    </g>
+    <g transform="translate(30 5) rotate(8)">
+        <path d="M0 0h15l-1.5 15L7.5 17l-6-2Z" fill="#df5628"/>
+        <path d="M11.5 4h-8l.5 4h7l-.5 4-3 1-3-1-.1-1" stroke="white" stroke-width="1.7"/>
+    </g>
+    <g transform="translate(54 11) rotate(-8)">
+        <rect width="17" height="12" rx="4" fill="#e23239"/>
+        <path d="M7 3l5 3-5 3Z" fill="white"/>
+    </g>
+    <g transform="translate(24 27) rotate(-9)">
+        <path d="M0 0h9l4 4v13H0Z" fill="white" stroke="#628293" stroke-width="1.3"/>
+        <path d="M9 0v4h4M3 5h3m-3 3h7m-7 3h7m-7 3h4" stroke="#628293" stroke-width="1.3"/>
+    </g>
+    <g transform="translate(51 26) rotate(14)">
+        <path d="M0 0h13v16H0Z" fill="#508ed6"/>
+        <path d="M0 5h13v11H0Z" fill="#2065ae"/>
+        <rect x="-5" y="3" width="12" height="11" rx="1.5" fill="#104b95"/>
+        <path d="M-2.5 6l1.7 5 1.8-4 1.8 4 1.7-5" stroke="white" stroke-width="1.5"/>
+    </g>
+    <g transform="translate(66 32) rotate(-12)" stroke="#9e50ab" stroke-width="1.8">
+        <rect width="11" height="11" rx="3.4"/>
+        <circle cx="5.5" cy="5.5" r="2.4"/>
+        <path d="M8.5 2.5h.1"/>
+    </g>
+    <g transform="translate(6 35) rotate(9)" fill="#8252bf">
+        <path d="M4 13V3L14 0v11h-2V4L6 6v7Z"/>
+        <ellipse cx="2.5" cy="13" rx="3.5" ry="2.8"/>
+        <ellipse cx="10.5" cy="11" rx="3.5" ry="2.8"/>
+    </g>
+    <g transform="translate(23 48) rotate(6)">
+        <rect width="16" height="12" rx="1.5" fill="#236c71"/>
+        <path d="M2 2v8m12-8v8" stroke="white" stroke-dasharray="1 2" stroke-width="1.4"/>
+        <path d="M6 3l5 3-5 3Z" fill="white"/>
+    </g>
+    <g transform="translate(49 49) rotate(-7)">
+        <path d="M0 0h6l2 2h10v11H0Z" fill="#ffd775" stroke="#bd7e19" stroke-width="1.3"/>
+        <path d="M11 2v6m2-5v5" stroke="#8e5d13" stroke-width="1.8" stroke-dasharray="1.5 1.5" stroke-linecap="butt"/>
+        <rect x="10" y="8" width="4" height="3" rx="1" fill="#8e5d13"/>
+    </g>
+</svg>
+{% elif name == "Personas & Configs" %}
+<svg class="ab-capture-icon" viewBox="0 0 80 64" aria-hidden="true" fill="none" stroke="#624393" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="17" y="5" width="51" height="41" rx="6" transform="rotate(8 42 25)" fill="#c9b4f9"/>
+    <rect x="6" y="11" width="58" height="44" rx="6" fill="#fff"/>
+    <path d="M7 22h56M13 16.5h.5m5 0h.5m5 0h.5"/>
+    <circle cx="24" cy="33" r="5.5" fill="#ccb6fb"/>
+    <path d="M13 49c1-12 21-12 22 0Z" fill="#8760cc"/>
+    <rect x="40" y="30" width="34" height="29" rx="6" fill="#7048ae"/>
+    <path d="M46 40h22M46 49h22" stroke="white"/>
+    <path d="M52 37v6m10 3v6" stroke="white" stroke-width="4"/>
+</svg>
+{% elif name == "Rules Engine" %}
+<svg class="ab-capture-icon" viewBox="0 0 80 64" aria-hidden="true" fill="none" stroke="#975213" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M25 32h14V14h15M39 32v18h15"/>
+    <rect x="54" y="5" width="20" height="18" rx="4" fill="#fff"/>
+    <rect x="54" y="41" width="20" height="18" rx="4" fill="#ffdc94"/>
+    <path d="m59 14 3 3 7-7m-10 40h10m-4-4 4 4-4 4"/>
+    <circle cx="20" cy="32" r="17" fill="#ffcd69"/>
+    <path d="m22 19-11 15h8l-1 11 11-16h-8Z" fill="#fff" stroke-width="2"/>
+</svg>
+{% endif %}

@@ -86,7 +86,7 @@ def test_crawl_admin_change_diagram(admin_client, admin_user, crawl, snapshot):
     assert response.status_code == 200
     diagram = fromstring(response.content).find_class("crawl-diagram")[0]
     nodes = diagram.find_class("admin-node")
-    assert [node.find("div/span").text for node in nodes] == ["Persona", "Crawl", "Snapshot", "Archive Result"]
+    assert [node.find("div/span").text for node in nodes] == ["Persona", "Crawl Job", "Snapshot", "Archive Result"]
     assert nodes[0].get("href") == reverse("admin:personas_persona_change", args=[crawl.persona_id])
     assert nodes[1].get("aria-current") == "page"
     assert len(diagram.find_class("admin-connector")) == len(nodes) - 1
@@ -99,7 +99,7 @@ def test_crawl_admin_change_diagram(admin_client, admin_user, crawl, snapshot):
         response = admin_client.get(path, HTTP_HOST=ADMIN_TEST_HOST)
         assert response.status_code == 200
         nodes = fromstring(response.content).find_class("admin-node")
-        assert [node.find("div/span").text for node in nodes[:5]] == ["Persona", "Scheduled Crawl", "Crawl", "Snapshot", "Archive Result"]
+        assert [node.find("div/span").text for node in nodes[:5]] == ["Persona", "Scheduled Crawl", "Crawl Job", "Snapshot", "Archive Result"]
         assert [node for node in nodes if node.get("aria-current")] == [nodes[index]]
         for i, node in enumerate(nodes[:5]):
             if i <= index:

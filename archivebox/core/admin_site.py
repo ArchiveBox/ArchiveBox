@@ -31,7 +31,7 @@ from django.views.decorators.cache import never_cache
 from archivebox.config import CONSTANTS, VERSION
 from archivebox.core.context_processors import get_static_cache_key
 from archivebox.core.permissions import superuser_required
-from archivebox.core.routes_util import is_allowed_archivebox_redirect_url
+from archivebox.core.routes_util import get_api_base_url, is_allowed_archivebox_redirect_url
 from archivebox.misc.db import sqlite_immediate_transaction_mode
 
 if TYPE_CHECKING:
@@ -226,6 +226,10 @@ class ArchiveBoxAdmin(admin.AdminSite):
         # COUNT scans just to display badges on a member's dashboard.
         if not cast(User, request.user).is_superuser:
             return response
+
+        # The API may use a separate origin. Use the versioned entry point
+        # without loading the full Ninja schema just to render the dashboard.
+        response.context_data["api_url"] = f"{get_api_base_url(request=request)}/api/v1/"
 
         models_by_table: dict[str, list[dict[str, Any]]] = {}
         for app in response.context_data.get("app_list", []):

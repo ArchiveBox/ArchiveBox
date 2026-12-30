@@ -175,8 +175,14 @@ jobs:
           sudo --preserve-env=APT_CONFIG,http_proxy,https_proxy,no_proxy apt-get update
           uv run --no-cache --no-sync python .gallery-plugins/.github/ci_chrome_sandbox.py --install
 
-      - name: Install screenshot display dependencies
-        run: sudo --preserve-env=APT_CONFIG,http_proxy,https_proxy,no_proxy apt-get install -y xvfb xauth poppler-utils ffmpeg
+      # Both capture paths need font fallback before Chrome renders multilingual
+      # titles and page content. Noto Core ships CJK and emoji separately.
+      - &gallery-display
+        name: Install screenshot display dependencies
+        run: >-
+          sudo --preserve-env=APT_CONFIG,http_proxy,https_proxy,no_proxy apt-get install -y
+          xvfb xauth poppler-utils ffmpeg
+          fonts-dejavu-core fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji
 
       - name: Prepare the authorized Canva persona
         if: matrix.lane == 'canva'
@@ -436,7 +442,7 @@ jobs:
           PY
           echo "TLSNOTARY_VERIFIER_URL=$TLSNOTARY_VERIFIER_URL" >> "$GITHUB_ENV"
 
-      - name: Prepare authorized provider persona and browser display
+      - name: Prepare authorized provider persona
         env:
           PROVIDER_AUTH_STORAGE_JSON: ${{ secrets.PROVIDER_AUTH_STORAGE_JSON }}
           FIGMA_AUTH_STORAGE_JSON: ${{ secrets.FIGMA_AUTH_STORAGE_JSON }}
@@ -497,7 +503,8 @@ jobs:
               path.write_text(json.dumps(original))
           PYAUTH
           sudo --preserve-env=APT_CONFIG,http_proxy,https_proxy,no_proxy apt-get update
-          sudo --preserve-env=APT_CONFIG,http_proxy,https_proxy,no_proxy apt-get install -y xvfb xauth poppler-utils ffmpeg
+
+      - *gallery-display
 
       - name: Build UI screenshot gallery
         run: |

@@ -218,7 +218,7 @@
         {% if provider == "s3" %}{% partial rclone_guides %}{% endif %}
       </nav>
       <div class="connection">
-        <h2>Remote storage setup</h2><span class="optional">Optional</span>
+        <h2>Cloud Storage Setup</h2><span class="optional">Optional</span>
         {% if not setup_editor and storage.path %}<span class="location">{% include "storage/location.html" %}</span>{% endif %}
       </div>
       <div class="fields">

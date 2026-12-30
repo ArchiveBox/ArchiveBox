@@ -28,354 +28,318 @@
     }
 
     .abx-admin-dashboard {
-        --abx-paper: light-dark(#fbf9f4, var(--base));
-        --abx-vellum: light-dark(#fdfcf8, var(--paper));
-        --abx-paper-2: light-dark(#f3f0e8, var(--hint));
-        --abx-paper-3: light-dark(#e4dfd3, var(--line));
-        --abx-rule-strong: light-dark(#d4cdbd, var(--line));
-        --abx-ink: light-dark(#1c1814, var(--ink));
-        --abx-ink-2: light-dark(#3a332a, var(--ink));
-        --abx-ink-3: light-dark(#6b6253, var(--muted));
-        --abx-ink-4: light-dark(#9a907c, var(--muted));
-        --abx-oxblood: light-dark(#8b2a2a, #ef91a6);
-        --abx-oxblood-wash: light-dark(#f0dfdf, #48282e);
-        --abx-moss: light-dark(#5a6b3c, #81d7aa);
-        --abx-slate: light-dark(#3e4a55, #edd195);
-        --abx-ochre: light-dark(#b5832a, #edd195);
-        --abx-font-serif: var(--font-family-primary);
-        --abx-font-sans: var(--font-family-primary);
-        --abx-font-mono: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
-        max-width: 1860px;
-        margin: 0 auto;
-        color: var(--abx-ink);
-        font-family: var(--abx-font-sans);
-    }
-
-    .abx-admin-hero {
-        display: none;
-    }
-
-    .abx-admin-kicker {
-        margin: 0;
-        color: var(--abx-ink-3);
-        font-family: var(--abx-font-mono);
-        font-size: 11px;
-        font-weight: 650;
-        letter-spacing: .08em;
-        text-transform: uppercase;
-    }
-
-    .abx-admin-hero h1,
-    .abx-admin-section h2 {
-        margin: 0;
-        color: var(--abx-ink);
-        font-family: var(--abx-font-sans);
-        font-weight: 600;
-        letter-spacing: 0;
-    }
-
-    .abx-admin-hero h1 {
-        font-size: 24px;
-        line-height: 1.2;
-    }
-
-    .abx-admin-section__intro {
-        display: none;
-        margin: 0;
-        max-width: 68ch;
-        color: var(--abx-ink-3);
-        font-size: 14px;
-        line-height: 1.55;
+        --capture: light-dark(#95224b, #ff9dbb);
+        --library: light-dark(#245d9f, #92c9ff);
+        --result: light-dark(#116b65, #78ded0);
+        --settings: light-dark(#684ba3, #c8b1ff);
+        max-width: 1600px;
+        margin-inline: auto;
+        color: var(--ink);
+        font-family: var(--font-family-primary);
     }
 
     .abx-admin-layout {
         display: grid;
-        grid-template-columns: minmax(0, 1fr) minmax(240px, 300px);
-        gap: 20px;
-        align-items: start;
+        grid-template-columns: minmax(0, 2fr) minmax(338px, 1fr);
+        gap: 22px 24px;
     }
+    .abx-admin-section { display: flex; flex-direction: column; min-width: 0; }
+    .abx-admin-section:not(:has(.abx-admin-card)) { display: none; }
+    /* Staff can see just the collection. Give it the space left by restricted settings. */
+    .abx-admin-layout:not(:has(.abx-admin-configuration .abx-admin-card)) { grid-template-columns: minmax(0, 1fr); }
+    .abx-admin-card-grid > .abx-admin-card:only-child { grid-column: 1 / -1; }
+    /* Keep Collection first for keyboard navigation and the single-column layout. */
+    .abx-admin-configuration { grid-column: 2; grid-row: 1; }
+    .abx-admin-provenance, .abx-admin-aside { grid-column: 1 / -1; }
 
-    .abx-admin-sections {
-        display: grid;
-        gap: 24px;
-    }
-
-    .abx-admin-section {
-        padding: 0;
-    }
-
-    .abx-admin-section__head {
+    .abx-admin-section__head h2 {
         display: flex;
-        justify-content: space-between;
-        gap: 18px;
-        align-items: end;
-        margin-bottom: 8px;
+        align-items: center;
+        gap: 12px;
+        margin: 0 0 10px;
+        color: var(--ink);
+        font: 700 17px/1.35 var(--font-family-primary);
     }
 
-    .abx-admin-section h2 {
-        color: light-dark(var(--abx-ink-2), #edd195);
-        font-family: var(--abx-font-mono);
-        font-size: 12px;
-        font-weight: 700;
-        letter-spacing: .08em;
-        line-height: 1.2;
-        text-transform: uppercase;
-    }
-
+    /* Each step groups one record type with the ways to manage or explore
+       it. Keep this order for keyboard navigation and for narrow windows. */
     .abx-admin-flow {
         display: grid;
-        gap: 8px;
-        margin-bottom: 8px;
+        gap: 22px;
+        container-type: inline-size;
     }
-
-    .abx-admin-flow__row,
-    .abx-admin-card-grid {
+    .abx-admin-flow__row {
+        --tone: var(--capture);
         display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-        gap: 8px;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        position: relative;
+        background: var(--paper);
+        border: 1px solid color-mix(in srgb, var(--tone) 18%, var(--line));
+        border-radius: 12px;
     }
-
-    .abx-admin-flow__row--child {
-        padding-left: 14px;
-        border-left: 2px solid var(--abx-paper-3);
-    }
-
-    .abx-admin-flow__row--grandchild {
-        padding-left: 28px;
-        border-left: 2px solid var(--abx-paper-3);
+    .abx-admin-flow__row--child { --tone: var(--library); }
+    .abx-admin-flow__row--grandchild { --tone: var(--result); }
+    .abx-admin-flow__row:not(:has(.abx-admin-card)) { display: none; }
+    .abx-admin-flow__row > .abx-admin-card:only-child { grid-column: 1 / -1; }
+    .abx-admin-flow__row:has(+ .abx-admin-flow__row .abx-admin-card)::after {
+        content: "";
+        position: absolute;
+        bottom: -20px;
+        left: 56px;
+        width: 16px;
+        height: 16px;
+        background: var(--tone);
+        clip-path: polygon(43% 0,57% 0,57% 65%,83% 40%,94% 51%,50% 95%,6% 51%,17% 40%,43% 65%);
     }
 
     .abx-admin-card {
-        display: grid;
-        grid-template-columns: minmax(0, 1fr);
-        gap: 10px;
-        align-items: center;
-        min-height: 66px;
-        padding: 10px 12px;
-        background: var(--abx-vellum);
-        border: 1px solid var(--abx-paper-3);
-        border-radius: 6px;
-        box-shadow: 0 1px 0 rgba(28, 24, 20, .04), 0 1px 2px rgba(28, 24, 20, .06);
-    }
-
-    .abx-admin-card--has-action {
-        grid-template-columns: minmax(0, 1fr) auto;
-    }
-
-    .abx-admin-card:hover {
-        border-color: var(--abx-rule-strong);
-        box-shadow: 0 2px 4px rgba(28, 24, 20, .06), 0 8px 18px rgba(28, 24, 20, .07);
-    }
-
-    .abx-admin-card--crawl,
-    .abx-admin-card--crawlschedule {
-        background: light-dark(#fff8f8, #281c20);
-        border-color: light-dark(#d8b7b7, var(--line));
-        box-shadow: inset 3px 0 0 var(--abx-oxblood), 0 1px 0 rgba(28, 24, 20, .04), 0 1px 2px rgba(28, 24, 20, .06);
-    }
-
-    .abx-admin-card--crawl:hover,
-    .abx-admin-card--crawlschedule:hover {
-        border-color: light-dark(#c99696, #ff9996);
-        box-shadow: inset 3px 0 0 var(--abx-oxblood), 0 2px 4px rgba(28, 24, 20, .06), 0 8px 18px rgba(28, 24, 20, .07);
-    }
-
-    .abx-admin-card--snapshot {
-        background: light-dark(#f4f8fb, #29251f);
-        border-color: light-dark(#b9cad6, var(--line));
-        box-shadow: inset 3px 0 0 var(--abx-slate), 0 1px 0 rgba(28, 24, 20, .04), 0 1px 2px rgba(28, 24, 20, .06);
-    }
-
-    .abx-admin-card--snapshot:hover {
-        border-color: light-dark(#9db4c2, var(--muted));
-        box-shadow: inset 3px 0 0 var(--abx-slate), 0 2px 4px rgba(28, 24, 20, .06), 0 8px 18px rgba(28, 24, 20, .07);
-    }
-
-    .abx-admin-card--archiveresult {
-        background: light-dark(#f8faf9, var(--paper));
-        border-color: light-dark(#c8d3d7, var(--line));
-        box-shadow: inset 3px 0 0 #7b8b92, 0 1px 0 rgba(28, 24, 20, .04), 0 1px 2px rgba(28, 24, 20, .06);
-    }
-
-    .abx-admin-card__main {
         display: flex;
-        gap: 10px;
-        align-items: flex-start;
+        align-items: center;
         min-width: 0;
     }
-
-    #content .abx-admin-card__main--link,
-    #content .abx-admin-card__main--link:link,
-    #content .abx-admin-card__main--link:visited {
+    #content .abx-admin-card__main {
+        flex: 1;
+        display: flex;
+        align-self: stretch;
+        align-items: center;
+        gap: 12px;
+        min-width: 0;
+        padding: 11px 14px;
+        border-radius: inherit;
         color: inherit !important;
         text-decoration: none !important;
     }
-
-    #content .abx-admin-card__main--link:hover .abx-admin-card__title {
-        color: var(--abx-oxblood) !important;
-        text-decoration: underline !important;
-        text-underline-offset: 3px;
-    }
-
-    .abx-admin-card__icon {
-        display: inline-flex;
-        width: 30px;
-        height: 30px;
-        flex: 0 0 30px;
-        align-items: center;
-        justify-content: center;
-        color: var(--abx-oxblood);
-        background: var(--abx-oxblood-wash);
-        border: 1px solid rgba(139, 42, 42, .12);
-        border-radius: 6px;
-    }
-
-    .abx-admin-card--machine .abx-admin-card__icon,
-    .abx-admin-card--networkinterface .abx-admin-card__icon,
-    .abx-admin-card--binary .abx-admin-card__icon,
-    .abx-admin-card--process .abx-admin-card__icon {
-        color: var(--abx-slate);
-        background: light-dark(#e5eaed, var(--hint));
-        border-color: rgba(62, 74, 85, .14);
-    }
-
-    .abx-admin-card--environment .abx-admin-card__icon {
-        color: var(--abx-moss);
-        background: light-dark(#e7ebdf, var(--hint));
-        border-color: rgba(90, 107, 60, .16);
-    }
-
-    .abx-admin-card--crawl .abx-admin-card__icon,
-    .abx-admin-card--crawlschedule .abx-admin-card__icon {
-        color: light-dark(#7f1d1d, #ff9996);
-        background: light-dark(#f2d7d7, #48282e);
-        border-color: light-dark(#d9a6a6, #ff9996);
-    }
-
-    .abx-admin-card--snapshot .abx-admin-card__icon,
-    .abx-admin-card--archiveresult .abx-admin-card__icon {
-        color: var(--abx-slate);
-        background: light-dark(#dfe8ee, #403520);
-        border-color: light-dark(#b9cad6, var(--line));
-    }
-
-    .abx-admin-card svg {
-        width: 17px;
-        height: 17px;
+    .abx-admin-card__icon { flex: none; color: var(--tone); display: flex; }
+    .abx-admin-card svg:not(.ab-capture-icon) {
+        width: 21px;
+        height: 21px;
         fill: none;
         stroke: currentColor;
         stroke-width: 1.8;
         stroke-linecap: round;
         stroke-linejoin: round;
     }
-
-    .abx-admin-card__copy {
-        display: grid;
-        gap: 3px;
-        min-width: 0;
-    }
-
-    .abx-admin-card__title-row {
-        display: flex;
-        gap: 7px;
-        align-items: baseline;
-        min-width: 0;
-    }
-
-    #content .abx-admin-card__title {
-        color: var(--abx-ink) !important;
-        font-size: 15px;
-        font-weight: 700;
-        line-height: 1.25;
-        text-decoration: none !important;
-    }
-
+    .abx-admin-card__copy { display: grid; gap: 3px; min-width: 0; }
+    .abx-admin-card__title-row { display: flex; align-items: baseline; gap: 6px; }
+    #content .abx-admin-card__title { color: var(--ink); font-size: 15px; line-height: 1.3; font-weight: 650; }
+    .abx-admin-card__text { text-wrap: pretty; color: var(--muted); font-size: 12px; line-height: 1.4; }
     .abx-admin-card__count {
-        display: inline-flex;
-        flex: 0 0 auto;
-        align-items: center;
-        min-height: 16px;
-        padding: 0 5px;
-        color: var(--abx-ink-4);
-        background: rgba(28, 24, 20, .035);
-        border: 1px solid rgba(28, 24, 20, .08);
-        border-radius: 999px;
-        font-family: var(--abx-font-mono);
-        font-size: 10px;
-        font-weight: 650;
-        line-height: 1;
-    }
-
-    .abx-admin-card__text {
-        color: var(--abx-ink-3);
-        font-size: 12px;
-        line-height: 1.4;
-    }
-
-    .abx-admin-card__actions {
-        display: inline-flex;
-        gap: 6px;
-        flex-wrap: wrap;
-        justify-content: flex-end;
-    }
-
-    #content .abx-admin-action,
-    #content .abx-admin-action:link,
-    #content .abx-admin-action:visited {
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        min-height: 26px;
-        padding: 0 9px;
-        color: var(--abx-ink-2) !important;
-        background: var(--abx-paper) !important;
-        border: 1px solid var(--abx-paper-3) !important;
+        padding: 1px 5px;
         border-radius: 4px;
-        font-size: 12px;
+        background: var(--hint);
+        color: var(--ink);
+        font: 600 11px/1.3 ui-monospace, monospace;
+    }
+    #content a.abx-admin-card__main:is(:hover, :focus-visible) {
+        background: color-mix(in srgb, var(--tone) 7%, transparent);
+        .abx-admin-card__title { color: var(--tone); text-decoration: underline; text-underline-offset: 3px; }
+    }
+    #content .abx-admin-card a:focus-visible { outline: 2px solid var(--tone); outline-offset: -2px; }
+    /* Explicitly match the three destinations. A user without one of the
+       model permissions should never get a secondary link styled as a step. */
+    .abx-admin-flow__row > :is(.abx-admin-card--crawl,.abx-admin-card--snapshot,.abx-admin-card--archiveresult) {
+        grid-row: 1 / span 2;
+        min-height: 98px;
+        border-radius: 11px 0 0 11px;
+        background: color-mix(in srgb, var(--tone) 7%, var(--paper));
+        border-right: 1px solid color-mix(in srgb, var(--tone) 16%, var(--line));
+        #content & .abx-admin-card__main { gap: 20px; padding: 16px 24px; }
+        #content & .abx-admin-card__title { color: var(--tone); font-size: 21px; font-weight: 700; letter-spacing: -.025em; }
+        .abx-admin-card__text { font-size: 13px; color: var(--ink); }
+        &:only-child { grid-column: 1 / -1; border: none; border-radius: inherit; }
+    }
+    .abx-admin-card .ab-capture-icon { width: 80px; height: 64px; }
+    /* Enlarge the saved page within the shared icon column so all three titles and arrows stay aligned. */
+    .abx-admin-flow__row > .abx-admin-card--snapshot {
+        background: color-mix(in srgb, var(--tone) 13%, var(--paper));
+        box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tone) 46%, transparent);
+        .ab-capture-icon { transform: scale(1.32); }
+        #content & .abx-admin-card__title { font-size: 24px; }
+    }
+    .abx-admin-flow__row > .abx-admin-card--archiveresult {
+        background: color-mix(in srgb, var(--tone) 4%, var(--paper));
+    }
+    .abx-admin-card__actions { padding-right: 18px; }
+    #content a.abx-admin-action--add {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        min-height: 38px;
+        padding: 0 13px;
+        color: white !important;
+        background: var(--header-bg);
+        border-radius: 7px;
         font-weight: 650;
-        line-height: 1;
         text-decoration: none !important;
-        white-space: nowrap;
+    }
+    #content a.abx-admin-action--add:hover { background: #a51c50; }
+    #content a.abx-admin-action--add svg { width: 16px; height: 16px; }
+    .abx-admin-flow__row > .abx-admin-card:not(:first-child) {
+        grid-column: 2;
+        &:nth-child(2):last-child { grid-row: 1 / span 2; }
+        &:nth-child(n+3) { border-top: 1px solid var(--line); }
+        #content & .abx-admin-card__main { padding: 10px 18px; }
+        & a::after {
+            content: "";
+            width: 7px;
+            height: 7px;
+            flex: none;
+            margin-left: auto;
+            transform: rotate(45deg);
+            border: solid var(--muted);
+            border-width: 1.5px 1.5px 0 0;
+        }
     }
 
-    #content .abx-admin-action:hover {
-        color: var(--abx-ink) !important;
-        background: var(--abx-paper-2) !important;
-        border-color: var(--abx-rule-strong) !important;
+    .abx-admin-card-grid {
+        --tone: var(--muted);
+        flex: 1;
+        display: grid;
+        background: var(--line);
+        border: 1px solid var(--line);
+        gap: 1px;
+        border-radius: 10px;
+        overflow: hidden;
+        .abx-admin-card { background: var(--paper); }
+        #content & .abx-admin-card__main { padding: 11px 16px; }
+        #content & a.abx-admin-card__main:hover { background: color-mix(in srgb, var(--tone) 6%, var(--paper)); }
+        #content & a.abx-admin-card__main:focus-visible { outline-offset: -3px; }
     }
-
-    #content .abx-admin-action--add,
-    #content .abx-admin-action--add:link,
-    #content .abx-admin-action--add:visited {
-        color: #fff !important;
-        background: #8b2a2a !important;
-        border-color: var(--abx-oxblood) !important;
+    .abx-admin-configuration .abx-admin-card-grid {
+        --tone: var(--settings);
+        gap: 10px;
+        border: 0;
+        background: transparent;
+        .abx-admin-card { border: 1px solid var(--line); border-radius: 10px; }
+        .abx-admin-card--rule { --tone: light-dark(#954d0b, #ffc781); }
+        :is(.abx-admin-card--persona,.abx-admin-card--rule) {
+            min-height: 92px;
+            border-color: color-mix(in srgb, var(--tone) 28%, var(--line));
+            background: color-mix(in srgb, var(--tone) 7%, var(--paper));
+            #content & .abx-admin-card__title { font-size: 19px; color: var(--tone); }
+            .abx-admin-card__text { font-size: 13px; color: var(--ink); }
+            .ab-capture-icon { width: 64px; height: 54px; }
+            #content & a.abx-admin-card__main:hover { background: color-mix(in srgb, var(--tone) 13%, var(--paper)); }
+            a::after {
+                content: "";
+                width: 8px;
+                height: 8px;
+                flex: none;
+                margin-left: auto;
+                transform: rotate(45deg);
+                border: solid var(--tone);
+                border-width: 2px 2px 0 0;
+            }
+        }
     }
-
-    #content .abx-admin-action--add:hover {
-        color: #fff !important;
-        background: #6e1f1f !important;
-        border-color: #6e1f1f !important;
+    .abx-admin-server .abx-admin-card-grid {
+        --tone: var(--library);
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        border: 0;
+        background: transparent;
+        gap: 10px;
+        > .abx-admin-card, .abx-admin-split {
+            border: 1px solid var(--line);
+            border-radius: 10px;
+        }
+        .abx-admin-split {
+            grid-column: 1 / -1;
+            display: grid;
+            grid-template-columns: inherit;
+            border-color: color-mix(in srgb, var(--tone) 18%, var(--line));
+            gap: 1px;
+            background: var(--line);
+            overflow: hidden;
+            &:not(:has(.abx-admin-card)) { display: none; }
+            > .abx-admin-card:last-child:nth-child(odd) { grid-column: 1 / -1; }
+            /* Align both headings even when only one description wraps. */
+            @media (min-width: 741px) {
+                #content & .abx-admin-card__main { align-items: flex-start; }
+            }
+        }
+        .abx-admin-api {
+            --tone: var(--settings);
+            display: grid;
+            grid-column: 1 / -1;
+            grid-template-columns: inherit;
+            header {
+                grid-column: 1 / -1;
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                gap: 12px;
+                padding: 5px 16px;
+                color: var(--tone);
+                background: color-mix(in srgb, var(--tone) 8%, var(--paper));
+                border: 1px solid color-mix(in srgb, var(--tone) 18%, var(--line));
+                border-bottom: 0;
+                border-radius: 10px 10px 0 0;
+            }
+            @media (max-width: 360px) {
+                header { gap: 6px; padding-inline: 10px; }
+            }
+            h3 { margin: 0; color: inherit; font: 700 13px/1.3 var(--font-family-primary); }
+            #content & header a {
+                text-align: right;
+                overflow-wrap: anywhere;
+                font: 500 12px/1.4 var(--font-family-primary);
+                text-decoration: none;
+                color: var(--muted);
+                @media (max-width: 360px) { font-size: 11px; }
+                &:is(:hover, :focus-visible) { color: var(--tone); text-decoration: underline; }
+            }
+            .abx-admin-split { border-radius: 0 0 10px 10px; }
+            #content & .abx-admin-action--key {
+                display: inline-flex;
+                align-items: center;
+                min-height: 30px;
+                padding-inline: 10px;
+                white-space: nowrap;
+                border: 1px solid var(--line);
+                border-radius: 6px;
+                background: var(--hint);
+                color: var(--ink);
+                font-size: 12px;
+                font-weight: 600;
+                text-decoration: none;
+                &:is(:hover, :focus-visible) {
+                    color: var(--paper);
+                    background: var(--tone);
+                    border-color: var(--tone);
+                    box-shadow: 0 0 0 3px color-mix(in srgb, var(--tone) 14%, transparent);
+                }
+                @media (pointer: coarse) { min-height: 40px; }
+            }
+        }
+        .abx-admin-split:has(.abx-admin-card--storage-setup) { --tone: var(--result); }
+        .abx-admin-split:has(.abx-admin-card--networkinterface) { --tone: var(--settings); }
+        .abx-admin-card__icon {
+            padding: 8px;
+            background: color-mix(in srgb, var(--tone) 9%, var(--paper));
+            border-radius: 8px;
+        }
     }
-
+    .abx-admin-provenance .abx-admin-card-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .abx-admin-aside {
         display: grid;
-        gap: 10px;
-        position: sticky;
-        top: 12px;
+        grid-template-columns: 2fr 1fr;
+        align-items: start;
+        gap: 24px;
+        overflow-wrap: anywhere;
     }
+    .abx-admin-all-models[open] { grid-column: 1 / -1; }
+    .abx-admin-panel .abx-admin-empty { margin: 0; }
 
     .abx-admin-panel {
-        background: var(--abx-vellum);
-        border: 1px solid var(--abx-paper-3);
+        background: var(--paper);
+        border: 1px solid var(--line);
         border-radius: 6px;
         padding: 12px;
-        box-shadow: 0 1px 0 rgba(28, 24, 20, .04), 0 1px 2px rgba(28, 24, 20, .06);
     }
 
     .abx-admin-panel h2 {
         margin: 0 0 8px;
-        color: var(--abx-ink);
+        color: var(--ink);
         font-size: 14px;
         font-weight: 700;
     }
@@ -392,8 +356,8 @@
         display: grid;
         gap: 3px;
         padding-bottom: 9px;
-        border-bottom: 1px dashed var(--abx-paper-3);
-        color: var(--abx-ink-3);
+        border-bottom: 1px dashed var(--line);
+        color: var(--muted);
         font-size: 12px;
         line-height: 1.35;
     }
@@ -406,27 +370,27 @@
     #content .abx-admin-recent a,
     #content .abx-admin-recent a:link,
     #content .abx-admin-recent a:visited {
-        color: var(--abx-ink) !important;
+        color: var(--ink) !important;
         font-weight: 650;
         text-decoration: none !important;
     }
 
     #content .abx-admin-recent a:hover {
-        color: var(--abx-oxblood) !important;
+        color: var(--capture) !important;
         text-decoration: underline !important;
         text-underline-offset: 3px;
     }
 
     .abx-admin-recent__meta,
     .abx-admin-empty {
-        color: var(--abx-ink-4);
-        font-family: var(--abx-font-mono);
+        color: var(--muted);
+        font-family: ui-monospace, monospace;
         font-size: 11px;
     }
 
     .abx-admin-all-models summary {
         cursor: pointer;
-        color: var(--abx-ink-2);
+        color: var(--ink);
         font-weight: 700;
     }
 
@@ -438,30 +402,54 @@
         max-width: 980px;
     }
 
-    @media (max-width: 980px) {
-        .abx-admin-hero,
-        .abx-admin-layout {
-            grid-template-columns: 1fr;
-        }
-
-        .abx-admin-aside {
-            position: static;
+    @media (max-width: 1090px) {
+        .abx-admin-layout { grid-template-columns: minmax(0, 1fr); }
+        .abx-admin-configuration { grid-area: auto; }
+        .abx-admin-configuration .abx-admin-card-grid, .abx-admin-debugging .abx-admin-card-grid {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
         }
     }
-
-    @media (max-width: 680px) {
-        .abx-admin-card {
-            grid-template-columns: 1fr;
+    @container (max-width: 860px) {
+        .abx-admin-flow__row { grid-template-columns: minmax(0, 55fr) minmax(0, 45fr); }
+        #content .abx-admin-flow__row .abx-admin-card:first-child .abx-admin-card__main { gap: 14px; padding: 14px; }
+        .abx-admin-card .ab-capture-icon { width: 60px; height: 48px; }
+        .abx-admin-flow__row:has(+ .abx-admin-flow__row .abx-admin-card)::after { left: 36px; }
+        .abx-admin-card__actions { padding-right: 12px; }
+    }
+    @container (max-width: 680px) {
+        .abx-admin-flow__row {
+            display: flex;
+            flex-direction: column;
+            & > :is(.abx-admin-card--crawl,.abx-admin-card--snapshot,.abx-admin-card--archiveresult) {
+                min-height: 80px;
+                border-radius: 11px 11px 0 0;
+                border-right: 0;
+                border-bottom: 1px solid var(--line);
+                #content & .abx-admin-card__title { font-size: 18px; }
+                .abx-admin-card__text { font-size: 12px; }
+                #content &.abx-admin-card--snapshot .abx-admin-card__title { font-size: 21px; }
+            }
+            #content & .abx-admin-card:not(:first-child) .abx-admin-card__main { padding: 10px 16px 10px 34px; gap: 9px; }
+            #content & .abx-admin-card:not(:first-child) .abx-admin-card__title { font-size: 14px; }
         }
-
-        .abx-admin-card__actions {
-            justify-content: flex-start;
-        }
-
-        .abx-admin-flow__row--child,
-        .abx-admin-flow__row--grandchild {
-            padding-left: 12px;
-        }
+        #content a.abx-admin-action--add { min-height: 44px; padding: 0 10px; }
+    }
+    @container (max-width: 350px) {
+        #content .abx-admin-flow__row .abx-admin-card:first-child .abx-admin-card__main { gap: 10px; padding: 12px 9px; }
+        .abx-admin-flow__row:has(+ .abx-admin-flow__row .abx-admin-card)::after { left: 23px; }
+        .abx-admin-card .ab-capture-icon { width: 44px; height: 38px; }
+        #content a.abx-admin-action--add svg { display: none; }
+    }
+    @media (max-width: 360px) {
+        #content .abx-admin-configuration .abx-admin-card__main { padding: 10px; gap: 9px; }
+        #content .abx-admin-configuration .abx-admin-card .ab-capture-icon { width: 48px; }
+        #content .abx-admin-configuration :is(.abx-admin-card--persona,.abx-admin-card--rule) .abx-admin-card__title { font-size: 17px; }
+    }
+    @media (max-width: 740px) {
+        body.dashboard.abx-admin-dashboard-page #content { padding: 12px !important; }
+        .abx-admin-layout { gap: 18px; }
+        .abx-admin-layout .abx-admin-card-grid, .abx-admin-aside { grid-template-columns: minmax(0, 1fr); }
+        .abx-admin-section__head h2 { margin-bottom: 7px; font-size: 16px; }
     }
 </style>
 {% endblock %}
@@ -478,66 +466,47 @@
     </div>
 {% else %}
     <div class="abx-admin-dashboard">
-        <header class="abx-admin-hero">
-            <h1>{{ title|default:_("Admin Views") }}</h1>
-        </header>
-
         {% if app_list %}
-            <div class="abx-admin-layout">
-                <main class="abx-admin-sections" id="content-main">
-                    <section class="abx-admin-section" aria-labelledby="abx-admin-main-title">
-                        <div class="abx-admin-section__head">
-                            <h2 id="abx-admin-main-title">{% translate "Main" %}</h2>
-                        </div>
+            <main class="abx-admin-layout" id="content-main">
+                <section class="abx-admin-section" aria-labelledby="abx-admin-main-title">
+                    <div class="abx-admin-section__head">
+                        <h2 id="abx-admin-main-title">{% translate "Collection" %}</h2>
+                    </div>
 
-                        <div class="abx-admin-flow">
-                            <div class="abx-admin-flow__row">
-                                {% for app in app_list %}
-                                    {% for model in app.models %}
-                                        {% if model.object_name == "Crawl" or model.object_name == "CrawlSchedule" %}
-                                            {% include "admin/index_model_card.html" with model=model tone="main" %}
-                                        {% endif %}
-                                    {% endfor %}
+                    <div class="abx-admin-flow">
+                        <div class="abx-admin-flow__row">
+                            {% for app in app_list %}
+                                {% for model in app.models %}
+                                    {% if model.object_name == "Crawl" or model.object_name == "CrawlSchedule" %}
+                                        {% include "admin/index_model_card.html" with model=model tone="main" %}
+                                    {% endif %}
                                 {% endfor %}
-                                {% if request.user.is_superuser %}
-                                <article class="abx-admin-card abx-admin-card--importers abx-admin-card--main">
-                                    <a class="abx-admin-card__main abx-admin-card__main--link" href="{% url 'importers:index' %}">
-                                        <span class="abx-admin-card__icon" aria-hidden="true"><svg viewBox="0 0 24 24" role="presentation" focusable="false"><path d="M12 3v12m-5-5 5 5 5-5M4 15v6h16v-6" /></svg></span>
-                                        <span class="abx-admin-card__copy"><span class="abx-admin-card__title-row"><strong class="abx-admin-card__title">{% translate "Importers" %}</strong></span><span class="abx-admin-card__text">Connect accounts and discover pages to archive.</span></span>
-                                    </a>
-                                </article>
-                                {% endif %}
-                            </div>
-                            <div class="abx-admin-flow__row abx-admin-flow__row--child">
-                                {% for app in app_list %}
-                                    {% for model in app.models %}
-                                        {% if model.object_name == "Snapshot" %}
-                                            {% include "admin/index_model_card.html" with model=model tone="main" %}
-                                        {% endif %}
-                                    {% endfor %}
-                                {% endfor %}
-                                {% if request.user.is_superuser %}
-                                <article class="abx-admin-card abx-admin-card--domains abx-admin-card--main">
-                                    <a class="abx-admin-card__main abx-admin-card__main--link" href="{% url 'domains:index' %}">
-                                        <span class="abx-admin-card__icon" aria-hidden="true"><svg viewBox="0 0 24 24" role="presentation" focusable="false"><circle cx="12" cy="12" r="9" /><ellipse cx="12" cy="12" rx="4" ry="9" /><path d="M3 12h18" /></svg></span>
-                                        <span class="abx-admin-card__copy"><span class="abx-admin-card__title-row"><strong class="abx-admin-card__title">{% translate "Domains" %}</strong></span><span class="abx-admin-card__text">Browse and manage snapshots by domain.</span></span>
-                                    </a>
-                                </article>
-                                {% endif %}
-                            </div>
-                            <div class="abx-admin-flow__row abx-admin-flow__row--grandchild">
-                                {% for app in app_list %}
-                                    {% for model in app.models %}
-                                        {% if model.object_name == "ArchiveResult" %}
-                                            {% include "admin/index_model_card.html" with model=model tone="main" %}
-                                        {% endif %}
-                                    {% endfor %}
-                                {% endfor %}
-                                {% plugin_ui "admin_archive_results_cards" %}
-                            </div>
+                            {% endfor %}
+                            {% if request.user.is_superuser %}
+                            <article class="abx-admin-card abx-admin-card--importers abx-admin-card--main">
+                                <a class="abx-admin-card__main abx-admin-card__main--link" href="{% url 'importers:index' %}">
+                                    <span class="abx-admin-card__icon" aria-hidden="true"><svg viewBox="0 0 24 24" role="presentation" focusable="false"><path d="M12 3v12m-5-5 5 5 5-5M4 15v6h16v-6" /></svg></span>
+                                    <span class="abx-admin-card__copy"><span class="abx-admin-card__title-row"><strong class="abx-admin-card__title">{% translate "Importers" %}</strong></span><span class="abx-admin-card__text">Auto-import Social Media, RSS &amp; Google Sheets URLs, and more...</span></span>
+                                </a>
+                            </article>
+                            {% endif %}
                         </div>
-
-                        <div class="abx-admin-card-grid">
+                        <div class="abx-admin-flow__row abx-admin-flow__row--child">
+                            {% for app in app_list %}
+                                {% for model in app.models %}
+                                    {% if model.object_name == "Snapshot" %}
+                                        {% include "admin/index_model_card.html" with model=model tone="main" %}
+                                    {% endif %}
+                                {% endfor %}
+                            {% endfor %}
+                            {% if request.user.is_superuser %}
+                            <article class="abx-admin-card abx-admin-card--domains abx-admin-card--main">
+                                <a class="abx-admin-card__main abx-admin-card__main--link" href="{% url 'domains:index' %}">
+                                    <span class="abx-admin-card__icon" aria-hidden="true"><svg viewBox="0 0 24 24" role="presentation" focusable="false"><circle cx="12" cy="12" r="9" /><ellipse cx="12" cy="12" rx="4" ry="9" /><path d="M3 12h18" /></svg></span>
+                                    <span class="abx-admin-card__copy"><span class="abx-admin-card__title-row"><strong class="abx-admin-card__title">{% translate "Domains" %}</strong></span><span class="abx-admin-card__text">Browse and manage snapshots by domain.</span></span>
+                                </a>
+                            </article>
+                            {% endif %}
                             {% for app in app_list %}
                                 {% for model in app.models %}
                                     {% if model.object_name == "Tag" %}
@@ -545,133 +514,160 @@
                                     {% endif %}
                                 {% endfor %}
                             {% endfor %}
-                            {% for app in app_list %}
-                                {% for model in app.models %}
-                                    {% if model.object_name == "Persona" %}
-                                        {% include "admin/index_model_card.html" with model=model tone="main" %}
-                                    {% endif %}
-                                {% endfor %}
-                            {% endfor %}
-                            {% for app in app_list %}
-                                {% for model in app.models %}
-                                    {% if model.object_name == "User" %}
-                                        {% include "admin/index_model_card.html" with model=model tone="main" %}
-                                    {% endif %}
-                                {% endfor %}
-                            {% endfor %}
                         </div>
-                    </section>
+                        <div class="abx-admin-flow__row abx-admin-flow__row--grandchild">
+                            {% for app in app_list %}
+                                {% for model in app.models %}
+                                    {% if model.object_name == "ArchiveResult" %}
+                                        {% include "admin/index_model_card.html" with model=model tone="main" %}
+                                    {% endif %}
+                                {% endfor %}
+                            {% endfor %}
+                            {% plugin_ui "admin_archive_results_cards" %}
+                        </div>
+                    </div>
 
-                    {% if request.user.is_superuser %}
-                    <section class="abx-admin-section" aria-labelledby="abx-admin-environment-title">
-                        <div class="abx-admin-section__head">
-                            <h2 id="abx-admin-environment-title">{% translate "Environment" %}</h2>
-                        </div>
-                        <div class="abx-admin-card-grid">
-                            {% plugin_ui "admin_environment_cards" %}
-                            {% for app in app_list %}
-                                {% if app.name == "Environment" %}
-                                    {% for model in app.models %}
-                                        {% if model.name == "Configuration" %}
-                                            {% include "admin/index_model_card.html" with model=model tone="environment" %}
-                                        {% endif %}
-                                    {% endfor %}
-                                    {% for model in app.models %}
-                                        {% if model.name == "Dependencies" %}
-                                            {% include "admin/index_model_card.html" with model=model tone="environment" %}
-                                        {% endif %}
-                                    {% endfor %}
-                                    {% for model in app.models %}
-                                        {% if model.name == "Plugins" %}
-                                            {% include "admin/index_model_card.html" with model=model tone="environment" %}
-                                        {% endif %}
-                                    {% endfor %}
-                                    {% for model in app.models %}
-                                        {% if model.name == "Workers" %}
-                                            {% include "admin/index_model_card.html" with model=model tone="environment" %}
-                                        {% endif %}
-                                    {% endfor %}
-                                    {% for model in app.models %}
-                                        {% if model.name == "Logs" %}
-                                            {% include "admin/index_model_card.html" with model=model tone="environment" %}
-                                        {% endif %}
-                                    {% endfor %}
+                </section>
+
+                <section class="abx-admin-section abx-admin-configuration" aria-labelledby="abx-admin-configuration-title">
+                    <div class="abx-admin-section__head">
+                        <h2 id="abx-admin-configuration-title">{% translate "Configuration" %}</h2>
+                    </div>
+                    <div class="abx-admin-card-grid">
+                        {% for app in app_list %}
+                            {% for model in app.models %}
+                                {% if model.object_name == "Persona" %}
+                                    {% include "admin/index_model_card.html" with model=model tone="settings" %}
                                 {% endif %}
                             {% endfor %}
-                        </div>
-                    </section>
-
-                    <section class="abx-admin-section" aria-labelledby="abx-admin-machine-title">
-                        <div class="abx-admin-section__head">
-                            <h2 id="abx-admin-machine-title">{% translate "Machine" %}</h2>
-                        </div>
-                        <div class="abx-admin-card-grid">
+                        {% endfor %}
+                        {% if request.user.is_superuser %}
+                            <article class="abx-admin-card abx-admin-card--rule abx-admin-card--settings">
+                                <a class="abx-admin-card__main abx-admin-card__main--link" href="{% url 'rules:index' %}">
+                                    <span class="abx-admin-card__icon" aria-hidden="true">{% include "admin/capture_icon.html" with name="Rules Engine" only %}</span>
+                                    <span class="abx-admin-card__copy"><span class="abx-admin-card__title-row"><strong class="abx-admin-card__title">{% translate "Rules Engine" %}</strong></span><span class="abx-admin-card__text">{% translate "Trigger actions when archive events happen." %}</span></span>
+                                </a>
+                            </article>
+                        {% endif %}
+                        {% for app in app_list %}
+                            {% for model in app.models %}
+                                {% if model.object_name == "User" %}
+                                    {% include "admin/index_model_card.html" with model=model tone="settings" %}
+                                {% endif %}
+                            {% endfor %}
+                        {% endfor %}
+                        {% if request.user.is_superuser %}
                             {% for app in app_list %}
                                 {% for model in app.models %}
-                                    {% if model.object_name == "Machine" %}
-                                        {% include "admin/index_model_card.html" with model=model tone="machine" %}
+                                    {% if app.name == "Environment" and model.name == "Configuration" %}
+                                        {% include "admin/index_model_card.html" with model=model tone="settings" %}
                                     {% endif %}
                                 {% endfor %}
                             {% endfor %}
-                                <article class="abx-admin-card abx-admin-card--machine">
+                        {% endif %}
+                    </div>
+                </section>
+
+                <section class="abx-admin-section abx-admin-server" aria-labelledby="abx-admin-server-title">
+                    <div class="abx-admin-section__head">
+                        <h2 id="abx-admin-server-title">{% translate "Server Management" %}</h2>
+                    </div>
+                    <div class="abx-admin-card-grid">
+                        {% if request.user.is_superuser %}
+                            <section class="abx-admin-api" aria-labelledby="abx-admin-api-title">
+                                <header>
+                                    <h3 id="abx-admin-api-title">{% translate "API" %}</h3>
+                                    <a href="{{ api_url }}">{{ api_url }}</a>
+                                </header>
+                                <div class="abx-admin-split">
+                                    {% for app in app_list %}
+                                        {% for model in app.models %}
+                                            {% if model.object_name == "APIToken" %}
+                                                {% include "admin/index_model_card.html" with model=model tone="server" %}
+                                            {% endif %}
+                                        {% endfor %}
+                                    {% endfor %}
+                                    <article class="abx-admin-card abx-admin-card--webhooks abx-admin-card--server">
+                                        <a class="abx-admin-card__main abx-admin-card__main--link" href="{% url 'rules:index' %}?filter=http">
+                                            <span class="abx-admin-card__icon" aria-hidden="true"><svg viewBox="0 0 24 24" role="presentation" focusable="false"><path d="M9 7H6a3 3 0 0 0 0 6h3M15 7h3a3 3 0 0 1 0 6h-3M8 10h8M8 17h8" /></svg></span>
+                                            <span class="abx-admin-card__copy"><span class="abx-admin-card__title-row"><strong class="abx-admin-card__title">{% translate "Webhooks" %}</strong></span><span class="abx-admin-card__text">{% translate "Send HTTP requests when archive events happen." %}</span></span>
+                                        </a>
+                                    </article>
+                                </div>
+                            </section>
+                            {# Keep related links together even when optional cards are disabled or change discovery order. #}
+                            <div class="abx-admin-split">
+                                {% for app in app_list %}
+                                    {% for model in app.models %}
+                                        {% if model.object_name == "Machine" %}
+                                            {% include "admin/index_model_card.html" with model=model tone="server" %}
+                                        {% endif %}
+                                    {% endfor %}
+                                {% endfor %}
+                                {% plugin_ui "admin_machine_cards" %}
+                            </div>
+                            <div class="abx-admin-split">
+                                {% plugin_ui "admin_storage_cards" %}
+                                <article class="abx-admin-card abx-admin-card--storage-setup">
                                     <a class="abx-admin-card__main abx-admin-card__main--link" href="{% url 'storage:index' %}">
-                                        <span class="abx-admin-card__icon" aria-hidden="true"><svg viewBox="0 0 24 24" role="presentation" focusable="false"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5M3 12a9 3 0 0 0 18 0"/></svg></span>
-                                        <span class="abx-admin-card__copy"><span class="abx-admin-card__title-row"><strong class="abx-admin-card__title">{% translate "Storage setup" %}</strong></span><span class="abx-admin-card__text">{% translate "Choose where to store captures and how much to keep locally." %}</span></span>
+                                        <span class="abx-admin-card__icon" aria-hidden="true"><svg viewBox="0 0 24 24" role="presentation" focusable="false"><path d="M6 18a4.5 4.5 0 0 1-.7-8.94 6.8 6.8 0 0 1 13.27-.42A4.8 4.8 0 0 1 18 18M12 21V11m-4 4 4-4 4 4"/></svg></span>
+                                        <span class="abx-admin-card__copy"><span class="abx-admin-card__title-row"><strong class="abx-admin-card__title">{% translate "Cloud Storage Setup" %}</strong></span><span class="abx-admin-card__text">{% translate "Choose where to store captures and how much to keep locally." %}</span></span>
                                     </a>
                                 </article>
-                            {% for app in app_list %}
-                                {% for model in app.models %}
-                                    {% if model.object_name == "NetworkInterface" %}
-                                        {% include "admin/index_model_card.html" with model=model tone="machine" %}
-                                    {% endif %}
+                            </div>
+                            <div class="abx-admin-split">
+                                {% plugin_ui "admin_network_cards" %}
+                                {% for app in app_list %}
+                                    {% for model in app.models %}
+                                        {% if model.object_name == "NetworkInterface" %}
+                                            {% include "admin/index_model_card.html" with model=model tone="server" %}
+                                        {% endif %}
+                                    {% endfor %}
                                 {% endfor %}
-                            {% endfor %}
-                            {% for app in app_list %}
-                                {% for model in app.models %}
-                                    {% if model.object_name == "Binary" %}
-                                        {% include "admin/index_model_card.html" with model=model tone="machine" %}
-                                    {% endif %}
-                                {% endfor %}
-                            {% endfor %}
-                            {% for app in app_list %}
-                                {% for model in app.models %}
-                                    {% if model.object_name == "Process" %}
-                                        {% include "admin/index_model_card.html" with model=model tone="machine" %}
-                                    {% endif %}
-                                {% endfor %}
-                            {% endfor %}
-                        </div>
-                    </section>
+                            </div>
+                            {% plugin_ui "admin_environment_cards" %}
+                        {% endif %}
+                    </div>
+                </section>
 
-                    <section class="abx-admin-section" aria-labelledby="abx-admin-advanced-title">
-                        <div class="abx-admin-section__head">
-                            <h2 id="abx-admin-advanced-title">{% translate "REST API" %}</h2>
-                        </div>
-                        <div class="abx-admin-card-grid">
+                {% if request.user.is_superuser %}
+                <section class="abx-admin-section abx-admin-debugging" aria-labelledby="abx-admin-debugging-title">
+                    <div class="abx-admin-section__head">
+                        <h2 id="abx-admin-debugging-title">{% translate "Debugging" %}</h2>
+                    </div>
+                    <div class="abx-admin-card-grid">
+                        {% for app in app_list %}
+                            {% if app.name == "Environment" %}
+                                {# Django sorts the models alphabetically. Keep the tools together and the runtime checks together. #}
+                                {% for name in "Dependencies,Plugins,Workers,Logs"|split %}
+                                    {% for model in app.models %}
+                                        {% if model.name == name %}
+                                            {% include "admin/index_model_card.html" with model=model tone="debugging" %}
+                                        {% endif %}
+                                    {% endfor %}
+                                {% endfor %}
+                            {% endif %}
+                        {% endfor %}
+                    </div>
+                </section>
+
+                <section class="abx-admin-section abx-admin-provenance" aria-labelledby="abx-admin-provenance-title">
+                    <div class="abx-admin-section__head">
+                        <h2 id="abx-admin-provenance-title">{% translate "Provenance Logs" %}</h2>
+                    </div>
+                    <div class="abx-admin-card-grid">
+                        {% for name in "Process,Binary"|split %}
                             {% for app in app_list %}
                                 {% for model in app.models %}
-                                    {% if model.object_name == "APIToken" %}
-                                        {% include "admin/index_model_card.html" with model=model tone="advanced" %}
+                                    {% if model.object_name == name %}
+                                        {% include "admin/index_model_card.html" with model=model tone="provenance" %}
                                     {% endif %}
                                 {% endfor %}
                             {% endfor %}
-                                {% url 'rules:index' as rules_url %}
-                                <article class="abx-admin-card abx-admin-card--webhooks abx-admin-card--advanced">
-                                    <a class="abx-admin-card__main abx-admin-card__main--link" href="{{ rules_url }}">
-                                        <span class="abx-admin-card__icon" aria-hidden="true"><svg viewBox="0 0 24 24" role="presentation" focusable="false"><path d="M9 7H6a3 3 0 0 0 0 6h3M15 7h3a3 3 0 0 1 0 6h-3M8 10h8M8 17h8" /></svg></span>
-                                        <span class="abx-admin-card__copy"><span class="abx-admin-card__title-row"><strong class="abx-admin-card__title">{% translate "Webhooks" %}</strong></span><span class="abx-admin-card__text">{% translate "Send HTTP requests when archive events happen." %}</span></span>
-                                    </a>
-                                </article>
-                                <article class="abx-admin-card abx-admin-card--rule abx-admin-card--advanced">
-                                    <a class="abx-admin-card__main abx-admin-card__main--link" href="{{ rules_url }}">
-                                        <span class="abx-admin-card__icon" aria-hidden="true"><svg viewBox="0 0 24 24" role="presentation" focusable="false"><path d="m13 2-8 12h6l-1 8 9-12h-6z" /></svg></span>
-                                        <span class="abx-admin-card__copy"><span class="abx-admin-card__title-row"><strong class="abx-admin-card__title">{% translate "Rules Engine" %}</strong></span><span class="abx-admin-card__text">{% translate "Trigger actions when archive events happen." %}</span></span>
-                                    </a>
-                                </article>
-                        </div>
-                    </section>
-                    {% endif %}
-                </main>
+                        {% endfor %}
+                    </div>
+                </section>
+                {% endif %}
 
                 <aside class="abx-admin-aside">
                     <section class="abx-admin-panel" aria-labelledby="abx-admin-recent-title">
@@ -702,7 +698,7 @@
                         </div>
                     </details>
                 </aside>
-            </div>
+            </main>
         {% else %}
             <p class="abx-admin-empty">{% translate "You do not have permission to view or edit anything." %}</p>
         {% endif %}
