@@ -618,7 +618,7 @@ def test_config_widget_preserves_untouched_json_values_on_save(admin_user, crawl
             args=[*browser_runtime["chrome_args"], "--host-resolver-rules=MAP *.archivebox.localhost 127.0.0.1"],
         )
         try:
-            page = browser.new_page(viewport={"width": 1570, "height": 1320})
+            page = browser.new_page(viewport={"width": 1200, "height": 1800})
             page.goto(f"{origin}/admin/login/")
             page.locator("#id_username").fill(admin_user.username)
             page.locator("#id_password").fill("testpassword")
@@ -633,16 +633,21 @@ def test_config_widget_preserves_untouched_json_values_on_save(admin_user, crawl
             assert "CHECK_SSL_VALIDITY" not in page.url
             switch = config.locator(".key-value-row").filter(has=page.get_by_role("switch"))
             expect(switch.get_by_role("switch")).to_be_checked()
-            expect(switch.locator(".kv-help code").first).to_have_text("CHECK_SSL_VALIDITY")
-            expect(config.locator(".kv-key:visible")).to_have_count(0)
+            expect(switch.locator(":scope > label")).to_have_text("Check SSL validity")
+            switch.locator("summary").click()
+            expect(switch.locator("details code").first).to_have_text("CHECK_SSL_VALIDITY")
+            expect(config.locator(".kv-key:visible")).to_have_count(sum(key.startswith("CUSTOM_") for key in original))
+            expect(config.locator(".key-value-row:has(.kv-key:visible) > label:visible")).to_have_count(0)
             config.locator("[data-add-config-row]").click()
-            blank = config.locator(".key-value-row").filter(has=page.locator('.kv-key[value=""]')).first
+            blank = config.locator(".key-value-row").last
             blank.locator(".kv-key").fill("CHROME_WAIT_FOR")
             blank.locator("select.kv-value").select_option("load")
             expect(blank.locator("select.kv-value")).to_have_value("load")
             expect(blank.get_by_role("link", name="Documentation")).to_have_attribute("href", "/admin/environment/config/CHROME_WAIT_FOR/")
+            blank.locator(".kv-key").blur()
+            expect(blank.locator(".kv-key")).to_be_hidden()
+            expect(blank.locator(":scope > label")).to_have_text("Wait for")
             if directory := os.environ.get("ARCHIVEBOX_UI_SCREENSHOT_DIR"):
-                blank.locator(".kv-key").blur()
                 editor = config.locator(".key-value-editor")
                 editor.evaluate("editor => editor.scrollIntoView({block: 'center', behavior: 'instant'})")
                 editor.screenshot(path=Path(directory) / "crawl-overrides.png")

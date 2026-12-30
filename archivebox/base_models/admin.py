@@ -76,7 +76,7 @@ class KeyValueWidget(key_value.KeyValueWidget):
         # wastes CPU under concurrent requests. Values, IDs and saved secrets
         # remain in render(); only public schema metadata is shared here.
         from archivebox.config.common import config_field_metadata, get_live_config_url
-        from archivebox.plugins.forms import config_quantity_unit
+        from archivebox.plugins.forms import config_field_label, config_quantity_unit
 
         metadata = config_field_metadata()
         properties = {}
@@ -84,7 +84,12 @@ class KeyValueWidget(key_value.KeyValueWidget):
             schema = field["schema"]
             # Unit conventions belong to this app. Keep the shared schema immutable.
             unit = config_quantity_unit(key, field["description"])
-            properties[key] = {"docs_url": get_live_config_url(key), **schema}
+            properties[key] = {
+                "docs_url": get_live_config_url(key),
+                **schema,
+                "title": config_field_label(key, schema, field["plugin"]),
+                "description": field["description"],
+            }
             if unit:
                 properties[key]["unit"] = unit
         return super().render_options(properties, excluded_keys, lambda key: metadata[key]["sensitive"])

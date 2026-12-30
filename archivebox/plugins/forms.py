@@ -86,6 +86,13 @@ def _plugin_config_input_name(plugin_name: str, config_key: str) -> str:
     return f"{PLUGIN_CONFIG_FIELD_PREFIX}{plugin_name}__{config_key}"
 
 
+def config_field_label(config_key: str, prop_schema: Mapping[str, Any], plugin_name: str) -> str:
+    # Use the same label for a setting in the full panel and in a saved override.
+    if plugin_name == "archivebox" and not prop_schema.get("x-scope"):
+        return config_label(config_key)
+    return prop_schema.get("title") or config_label(config_key.removeprefix(f"{plugin_name.upper()}_"))
+
+
 def config_quantity_unit(config_key: str, description: str) -> str:
     """Both the settings page and per-record overrides store the same base units."""
     if config_key.endswith("_BYTES") or re.search(r"\bbytes\b", description, re.I):
@@ -581,11 +588,7 @@ class PluginConfigFormMixin(forms.BaseForm):
 
         from archivebox.config.common import is_sensitive_config_key
 
-        label = (
-            config_label(config_key)
-            if plugin_name == "archivebox" and not prop_schema.get("x-scope")
-            else (prop_schema.get("title") or config_label(config_key.removeprefix(f"{plugin_name.upper()}_")))
-        )
+        label = config_field_label(config_key, prop_schema, plugin_name)
         unit = config_quantity_unit(config_key, str(prop_schema.get("description") or ""))
         field = config_field(
             config_key,
