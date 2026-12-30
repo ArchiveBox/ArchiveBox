@@ -1217,8 +1217,11 @@ print(local)
         assert not any('AS "bytes"' in query["sql"] for query in queries)
         print(f"cached progress response: median={sorted(timings)[10]:.1f}ms max={max(timings):.1f}ms")
 
-    def test_collection_refresh_is_not_starved_by_crawl_totals(self, client, admin_user, snapshot, monkeypatch):
+    def test_collection_refresh_is_not_starved_by_crawl_totals(self, client, admin_user, snapshot):
+        from threading import current_thread
+
         from django.core.cache import caches
+        from django.db.backends.signals import connection_created
 
         cache = caches["progress"]
 
@@ -1231,25 +1234,30 @@ print(local)
         cache.clear()
         client.force_login(admin_user)
 
-        # Model a busy scheduler: a queued stats worker cannot finish before
-        # the current HTTP response. The same caller must not give that slot
-        # to crawl detail before servicing its explicitly requested total.
+        # Hold the first real worker at its database connection so it cannot
+        # release the shared refresh slot before the HTTP response arrives.
+        connected, release = Event(), Event()
         workers = []
 
-        class DeferredThread(Thread):
-            def start(self):
-                workers.append(self)
+        def wait_for_response(**kwargs):
+            worker = current_thread()
+            if worker.name in {"collection-summary", "crawl-summary"}:
+                workers.append(worker)
+                connected.set()
+                release.wait(timeout=10)
 
-        monkeypatch.setattr(collection, "Thread", DeferredThread)
+        connection_created.connect(wait_for_response)
         try:
             response = client.get(reverse("live_progress"), {"collection": "1"}, HTTP_HOST=ADMIN_TEST_HOST)
             assert response.status_code == 200, response.content
             assert response.json()["crawls_active"] == 1
             assert response.json()["collection"] is None
+            assert connected.wait(timeout=5)
             assert [worker.name for worker in workers] == ["collection-summary"]
         finally:
+            connection_created.disconnect(wait_for_response)
+            release.set()
             for worker in workers:
-                Thread.start(worker)
                 worker.join(timeout=5)
                 assert not worker.is_alive()
 

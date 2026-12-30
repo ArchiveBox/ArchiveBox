@@ -173,6 +173,7 @@ dependencies = [
     { name = "django-extensions" },
     { name = "django-folder-sidebar" },
     { name = "django-key-value-editor" },
+    { name = "django-live-progress" },
     { name = "django-machine-process" },
     { name = "django-migration-live-progress" },
     { name = "django-ninja" },
@@ -349,6 +350,7 @@ requires-dist = [
     { name = "django-extensions", specifier = ">=3.2.3" },
     { name = "django-folder-sidebar", url = "https://github.com/ArchiveBox/django-folder-sidebar/archive/4fe8e7cc1086b5c5d55b84c7cea5883cc0a1be07.tar.gz" },
     { name = "django-key-value-editor", url = "https://github.com/ArchiveBox/django-key-value-editor/archive/9d9ad7949055f5b46c212b8c571bf77f1e433cc1.tar.gz" },
+    { name = "django-live-progress", url = "https://github.com/ArchiveBox/django-live-progress/archive/2520691ab70dada86807ca78cf37b7737038c743.tar.gz" },
     { name = "django-machine-process", url = "https://github.com/ArchiveBox/django-machine-process/archive/f2cb003bdd15def7e0239cf9fce2a843fb3319f2.tar.gz" },
     { name = "django-migration-live-progress", url = "https://github.com/ArchiveBox/django-migration-live-progress/archive/79efb41821b0f1490606f0b70f50793745828d54.tar.gz" },
     { name = "django-ninja", specifier = ">=1.7.3" },
@@ -1347,6 +1349,24 @@ sdist = { hash = "sha256:0b508d87a88f20fd7af6a3ebdb334b2f69dfb1f12549cce91b71c4e
 
 [package.metadata]
 requires-dist = [{ name = "django", specifier = ">=5.2" }]
+
+[[package]]
+name = "django-live-progress"
+version = "0.1.0"
+source = { url = "https://github.com/ArchiveBox/django-live-progress/archive/2520691ab70dada86807ca78cf37b7737038c743.tar.gz" }
+dependencies = [
+    { name = "cryptography" },
+    { name = "django" },
+    { name = "psutil" },
+]
+sdist = { hash = "sha256:26baa7d3f5e08fe4d83c81dbef4738093f6037cd42e010e61fb4901e312a3792" }
+
+[package.metadata]
+requires-dist = [
+    { name = "cryptography", specifier = ">=44" },
+    { name = "django", specifier = ">=6.0" },
+    { name = "psutil", specifier = ">=6" },
+]
 
 [[package]]
 name = "django-machine-process"

@@ -1,10 +1,10 @@
 __package__ = "archivebox.progressmonitor"
 
-from collections import Counter
 import os
 import re
 import socket
 import time
+from collections import Counter
 from datetime import datetime, timedelta
 from functools import lru_cache
 from hashlib import sha256
@@ -22,6 +22,7 @@ from django.db.models.functions import Cast, Substr
 from django.http import HttpResponse, JsonResponse
 from django.urls import reverse
 from django.utils import timezone
+from django_live_progress.views import cached_counts, progress_response
 
 from archivebox.core.permissions import can_view_snapshot, can_view_snapshots, scoped_records
 from archivebox.core.routes_util import (
@@ -48,7 +49,6 @@ from archivebox.plugins.discovery import (
 from archivebox.plugins.selection import parse_plugin_selection
 from archivebox.progressmonitor.collection import NAVIGATION_ERROR, rate_limit_until, snapshot_retry_history
 from archivebox.workers.models import RETRY_AT_MAX
-
 
 _SEED_PREVIEW_LENGTH = 4096
 
@@ -158,13 +158,6 @@ def _process_label(cmd: list | None) -> tuple[str, str, str, str]:
     return _hook_details(name, plugin=parent.rpartition("/")[2] or "setup")
 
 
-# Django's progress caches are process-local. Concurrent tabs must share a
-# cold sample too: get_or_set evaluates the expensive callback in every thread.
-# Fixed lock stripes bound memory even when many different snapshots are open.
-_poll_locks = tuple(Lock() for _ in range(64))
-# Trees can acquire a header lock while building. Separate the lock pools so
-# two simultaneous views of different snapshots cannot deadlock on a collision.
-_header_locks = tuple(Lock() for _ in range(64))
 _runner_lock = Lock()
 
 
@@ -311,40 +304,38 @@ def _poll_summary(request, scope, snapshot, is_admin, header_key, background):
     # An offscreen tab can read the latest header, but must never cause a count,
     # hook/process inventory, or output lookup just to keep that header warm.
     _, pid, running = _sampled_runner()
-    header = cache.get(header_key)
-    if header is None and not background:
-        with _header_locks[hash(header_key) % len(_header_locks)]:
-            header = cache.get(header_key)
-            if header is None:
-                snapshots = Snapshot.objects.all()
-                if not is_admin:
-                    snapshots = snapshots.filter(pk=snapshot.pk)
-                elif not request.user.is_superuser:
-                    snapshots = scoped_records(request.user, snapshots)
-                queued = snapshots.filter(status=Snapshot.StatusChoices.QUEUED).count()
-                # Multiple hooks can share a snapshot and STARTED can outlive
-                # a worker. Match the same directory IDs as the expanded tree
-                # across all nodes, reading only live paths and authorized IDs.
-                paths = (
-                    Process.objects.filter(
-                        status=Process.StatusChoices.RUNNING,
-                        process_type__in=(Process.TypeChoices.HOOK, Process.TypeChoices.BINARY),
-                    )
-                    .order_by()
-                    .values_list("pwd", flat=True)
-                )
-                ids = {
-                    part.replace("-", "")
-                    for path in paths
-                    if path
-                    for part in Path(path).parts
-                    if re.fullmatch("[0-9a-f]{32}", part.replace("-", ""))
-                }
-                header = {
-                    "snapshots_queued": queued,
-                    "snapshots_active": snapshots.filter(pk__in=ids, status=Snapshot.StatusChoices.STARTED).count(),
-                }
-                cache.set(header_key, header, timeout=15)
+
+    def count_header():
+        snapshots = Snapshot.objects.all()
+        if not is_admin:
+            snapshots = snapshots.filter(pk=snapshot.pk)
+        elif not request.user.is_superuser:
+            snapshots = scoped_records(request.user, snapshots)
+        queued = snapshots.filter(status=Snapshot.StatusChoices.QUEUED).count()
+        # Multiple hooks can share a snapshot and STARTED can outlive
+        # a worker. Match the same directory IDs as the expanded tree
+        # across all nodes, reading only live paths and authorized IDs.
+        paths = (
+            Process.objects.filter(
+                status=Process.StatusChoices.RUNNING,
+                process_type__in=(Process.TypeChoices.HOOK, Process.TypeChoices.BINARY),
+            )
+            .order_by()
+            .values_list("pwd", flat=True)
+        )
+        ids = {
+            part.replace("-", "")
+            for path in paths
+            if path
+            for part in Path(path).parts
+            if re.fullmatch("[0-9a-f]{32}", part.replace("-", ""))
+        }
+        return {
+            "snapshots_queued": queued,
+            "snapshots_active": snapshots.filter(pk__in=ids, status=Snapshot.StatusChoices.STARTED).count(),
+        }
+
+    header = cached_counts(header_key, count_header, background=background)
     payload = {"is_admin": is_admin, "scope": scope, "server_time": timezone.now().isoformat(), **(header or {})}
     payload.update(orchestrator_running=running, orchestrator_pid=pid)
     _add_telemetry(payload, request, background=background)
@@ -394,90 +385,8 @@ def live_progress_view(request, *, authorized_snapshot=None):
     in this one-second polling path; expensive totals belong off the request.
     """
     started = time.perf_counter()
-    detail_lock = None
-    detail_key = header_key = None
-    try:
-        from archivebox.core.models import ArchiveResult, Snapshot
-        from archivebox.crawls.models import Crawl
-        from archivebox.machine.models import Process
 
-        snapshot_id_filter = (request.GET.get("snapshot_id") or "").strip().replace("-", "")
-        crawl_id_filter = (request.GET.get("crawl_id") or "").strip().replace("-", "")
-        is_admin = can_view_snapshots(request)
-        can_view_crawls = is_admin and (request.user.has_perm("crawls.view_crawl") or request.user.has_perm("crawls.change_crawl"))
-        screenshots_only = request.GET.get("screenshots") == "1"
-        focus_snapshot = request.GET.get("focus_snapshot", "")
-        if not re.fullmatch("[0-9a-f]{32}", focus_snapshot):
-            focus_snapshot = ""
-
-        if request.GET.get("rows") and not request.GET.get("poll") and request.archivebox_config.PUBLIC_INDEX:
-            return JsonResponse(_list_progress(request, public=True))
-        scoped_snapshot = None
-        if snapshot_id_filter:
-            import uuid as _uuid
-
-            try:
-                _uuid.UUID(snapshot_id_filter)
-            except (TypeError, ValueError):
-                return JsonResponse({"error": "Invalid snapshot_id"}, status=400)
-            scoped_snapshot = (
-                Snapshot.objects.filter(id=snapshot_id_filter).only("id", "permissions", "status", "crawl_id", "folder_id", "url").first()
-            )
-            authorized_snapshot_id = str(getattr(authorized_snapshot, "id", "")).replace("-", "")
-            if scoped_snapshot is None or (
-                authorized_snapshot_id != str(scoped_snapshot.id).replace("-", "") and not can_view_snapshot(request, scoped_snapshot)
-            ):
-                return JsonResponse({"error": "Permission denied"}, status=403)
-            # A shared Snapshot grants its progress, not the parent Crawl's
-            # seeds, tags or persona. Use the single-page projection in that case.
-            if is_admin and not request.user.is_superuser:
-                is_admin = can_view_crawls and scoped_records(request.user, Crawl.objects.filter(pk=scoped_snapshot.crawl_id)).exists()
-        elif not is_admin or (crawl_id_filter and not can_view_crawls):
-            return JsonResponse({"error": "Permission denied"}, status=403)
-
-        scope = {
-            "snapshot_id": str(scoped_snapshot.pk) if scoped_snapshot is not None else "",
-            "snapshot_status": scoped_snapshot.status if scoped_snapshot is not None else "",
-            "crawl_id": crawl_id_filter,
-        }
-        # The monitor accepts a short-lived sample. Authorization (including
-        # snapshot visibility) is always checked before reusing any response.
-        if request.GET.get("poll") == "1":
-            audience = (
-                ("all" if request.user.is_superuser else f"owner-{request.user.pk}") if is_admin else f"snapshot-{scope['snapshot_id']}"
-            )
-            header_key = f"progress-header:{audience}"
-            if request.GET.get("tree") == "0" or request.GET.get("background") == "1":
-                response = _poll_summary(request, scope, scoped_snapshot, is_admin, header_key, request.GET.get("background") == "1")
-                response["Server-Timing"] = f"progress;dur={(time.perf_counter() - started) * 1000:.1f}"
-                return response
-        # Delegated grants can change between polls. Cache counts but
-        # re-evaluate access before returning any delegated rows.
-        if header_key and (not is_admin or request.user.is_superuser):
-            # Rendered URLs depend on the origin. Different owners, expanded
-            # buckets, and scoped snapshot states must never share a tree.
-            key_parts = (
-                header_key,
-                request.scheme,
-                request.get_host(),
-                *scope.values(),
-                request.GET.get("rows", ""),
-                request.GET.get("more_snapshots", ""),
-                screenshots_only,
-                focus_snapshot,
-                request.GET.get("expanded_crawl"),
-                request.GET.get("metrics"),
-                request.GET.get("collection"),
-            )
-            detail_key = "progress-tree:" + sha256(repr(key_parts).encode()).hexdigest()
-            detail_lock = _poll_locks[hash(detail_key) % len(_poll_locks)]
-            detail_lock.acquire()
-            cached = cache.get(detail_key)
-            if cached is not None:
-                response = HttpResponse(cached, content_type="application/json")
-                response["Server-Timing"] = f"progress;dur={(time.perf_counter() - started) * 1000:.1f}"
-                return response
-
+    def detail():
         request_config = request.archivebox_config
         now = timezone.now()
         crawl_scope = Crawl.objects.all()
@@ -607,7 +516,7 @@ def live_progress_view(request, *, authorized_snapshot=None):
             rel = f"{path}?v={int(now.timestamp())}&after={started_at.timestamp()}&machine={machine}"
             return f"{api_base}{rel}" if api_base else rel
 
-        machine_id, orchestrator_pid, orchestrator_running = _sampled_runner() if detail_key else _runner()
+        machine_id, orchestrator_pid, orchestrator_running = _sampled_runner() if cache_detail else _runner()
 
         def count_header():
             # Global, crawl and snapshot panels all show the same header for
@@ -631,9 +540,8 @@ def live_progress_view(request, *, authorized_snapshot=None):
             result_counts = list(waiting.union(live, all=True))
             return crawl_counts, recent, queued, result_counts
 
-        if detail_key and header_key:
-            with _header_locks[hash(header_key) % len(_header_locks)]:
-                counts = cache.get_or_set(f"{header_key}:counts", count_header, timeout=5)
+        if cache_detail:
+            counts = cached_counts(f"{header_key}:counts", count_header, timeout=5)
         else:
             counts = count_header()
         assert counts is not None
@@ -748,7 +656,7 @@ def live_progress_view(request, *, authorized_snapshot=None):
                     newest = window[:5]
                     oldest = list(queue_ids.reverse().exclude(id__in=newest)[:5])
                     window = newest + oldest[::-1]
-                    if detail_key:
+                    if cache_detail:
                         section_total = section_scope.count()
                 else:
                     section_total = len(window)
@@ -1243,8 +1151,8 @@ def live_progress_view(request, *, authorized_snapshot=None):
         # Breadth-first captures can keep their lease while waiting for a
         # browser slot. Count distinct URLs with live work across all nodes,
         # including rows outside the expanded crawl's display window.
-        from archivebox.progressmonitor.collection import crawl_summary
         from archivebox.crawls.locks import rate_limited_crawls
+        from archivebox.progressmonitor.collection import crawl_summary
 
         queued_ids = [str(c["id"]) for c in active_crawls_list if c["status"] == Crawl.StatusChoices.QUEUED]
         queued_ids.extend(row["id"] for row in queued_crawls)
@@ -1755,7 +1663,7 @@ def live_progress_view(request, *, authorized_snapshot=None):
             **_result_status_counts(result_counts),
             "server_time": timezone.now().isoformat(),
         }
-        if detail_key and header_key:
+        if cache_detail:
             cache.set(header_key, {k: v for k, v in payload.items() if k not in ("is_admin", "scope", "server_time")}, timeout=15)
 
         def add_tree():
@@ -1903,14 +1811,70 @@ def live_progress_view(request, *, authorized_snapshot=None):
         try:
             import ujson
 
-            response = HttpResponse(ujson.dumps(payload), content_type="application/json")
+            return HttpResponse(ujson.dumps(payload), content_type="application/json")
         except ImportError:
-            response = JsonResponse(payload)
-        if detail_key:
-            cache.set(detail_key, response.content, timeout=2)
-        # The view's own time per poll, readable in browser devtools on any deployment.
-        response["Server-Timing"] = f"progress;dur={(time.perf_counter() - started) * 1000:.1f}"
-        return response
+            return JsonResponse(payload)
+
+    try:
+        from archivebox.core.models import ArchiveResult, Snapshot
+        from archivebox.crawls.models import Crawl
+        from archivebox.machine.models import Process
+
+        snapshot_id_filter = (request.GET.get("snapshot_id") or "").strip().replace("-", "")
+        crawl_id_filter = (request.GET.get("crawl_id") or "").strip().replace("-", "")
+        is_admin = can_view_snapshots(request)
+        can_view_crawls = is_admin and (request.user.has_perm("crawls.view_crawl") or request.user.has_perm("crawls.change_crawl"))
+        screenshots_only = request.GET.get("screenshots") == "1"
+        focus_snapshot = request.GET.get("focus_snapshot", "")
+        if not re.fullmatch("[0-9a-f]{32}", focus_snapshot):
+            focus_snapshot = ""
+
+        if request.GET.get("rows") and not request.GET.get("poll") and request.archivebox_config.PUBLIC_INDEX:
+            return JsonResponse(_list_progress(request, public=True))
+        scoped_snapshot = None
+        if snapshot_id_filter:
+            import uuid as _uuid
+
+            try:
+                _uuid.UUID(snapshot_id_filter)
+            except (TypeError, ValueError):
+                return JsonResponse({"error": "Invalid snapshot_id"}, status=400)
+            scoped_snapshot = (
+                Snapshot.objects.filter(id=snapshot_id_filter).only("id", "permissions", "status", "crawl_id", "folder_id", "url").first()
+            )
+            authorized_snapshot_id = str(getattr(authorized_snapshot, "id", "")).replace("-", "")
+            if scoped_snapshot is None or (
+                authorized_snapshot_id != str(scoped_snapshot.id).replace("-", "") and not can_view_snapshot(request, scoped_snapshot)
+            ):
+                return JsonResponse({"error": "Permission denied"}, status=403)
+            # A shared Snapshot grants its progress, not the parent Crawl's
+            # seeds, tags or persona. Use the single-page projection in that case.
+            if is_admin and not request.user.is_superuser:
+                is_admin = can_view_crawls and scoped_records(request.user, Crawl.objects.filter(pk=scoped_snapshot.crawl_id)).exists()
+        elif not is_admin or (crawl_id_filter and not can_view_crawls):
+            return JsonResponse({"error": "Permission denied"}, status=403)
+
+        scope = {
+            "snapshot_id": str(scoped_snapshot.pk) if scoped_snapshot is not None else "",
+            "snapshot_status": scoped_snapshot.status if scoped_snapshot is not None else "",
+            "crawl_id": crawl_id_filter,
+        }
+        # The monitor accepts a short-lived sample. Authorization (including
+        # snapshot visibility) is always checked before reusing any response.
+        audience = ("all" if request.user.is_superuser else f"owner-{request.user.pk}") if is_admin else f"snapshot-{scope['snapshot_id']}"
+        header_key = f"progress-header:{audience}" if request.GET.get("poll") == "1" else None
+        # Delegated grants can change between polls. Cache counts but
+        # re-evaluate access before returning any delegated rows.
+        cache_detail = bool(header_key and (not is_admin or request.user.is_superuser))
+        return progress_response(
+            request,
+            detail,
+            summary=lambda background: _poll_summary(request, scope, scoped_snapshot, is_admin, header_key, background),
+            audience=audience,
+            scope=scope,
+            cache_detail=cache_detail,
+            started=started,
+        )
     except (DatabaseError, OSError, RuntimeError, TypeError, ValueError) as e:
         error_payload = {
             "error": str(e),
@@ -1935,6 +1899,3 @@ def live_progress_view(request, *, authorized_snapshot=None):
 
             error_payload["traceback"] = traceback.format_exc()
         return JsonResponse(error_payload, status=500)
-    finally:
-        if detail_lock is not None:
-            detail_lock.release()
