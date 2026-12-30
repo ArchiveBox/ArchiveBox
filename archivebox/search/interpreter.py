@@ -10,7 +10,7 @@ import sys
 import time
 import threading
 from collections import Counter, defaultdict
-from contextlib import ExitStack, closing, nullcontext
+from contextlib import ExitStack, closing
 from functools import cached_property
 from itertools import batched, chain, islice
 from pathlib import Path
@@ -18,10 +18,11 @@ from subprocess import SubprocessError
 
 from django.db import connections
 from django.core.exceptions import EmptyResultSet, ValidationError
-from django.db.models import Case, Count, Exists, OuterRef, Q, QuerySet, Value, When
+from django.db.models import Case, Count, Exists, OuterRef, Q, Value, When
 
 from django_search_backends import normalize_search_backend_name, prefetch_pages
-from django_queryset_pagination.prefetch import MAX_SQL_READERS, CandidateRowPredicate, indexed_predicate, prefetch_sql
+from django_queryset_pagination.prefetch import PAGE_SIZE, CandidateRowPredicate, indexed_predicate
+from django_queryset_pagination.search import QuerySetSearch
 
 from archivebox.config.common import get_config
 from archivebox.config.constants import CONSTANTS
@@ -47,7 +48,6 @@ from archivebox.search.language import (
 )
 
 logger = logging.getLogger(__name__)
-PAGE_SIZE = 64
 # External work is shared by every Boolean branch. Metadata-only queries remain
 # ordinary lazy Django queries and never consume this file budget.
 DISK_LIMITS = {"files": 96, "entries": 512, "bytes": 4 << 20}
@@ -85,7 +85,7 @@ def sql_snapshot_search(scope, query, *, public=False, ranked=False, settled=Fal
         return None
 
 
-class SnapshotSearch:
+class SnapshotSearch(QuerySetSearch):
     def __init__(
         self,
         scope,
@@ -100,8 +100,7 @@ class SnapshotSearch:
         allow_search_fallback=False,
         progress=None,
     ):
-        self.progress = progress
-        self.scope = scope
+        super().__init__(scope, stop_event=stop_event, streaming=streaming, progress=progress, reader_limit=sql_reader_limit)
         self.tree = parse(query)
         self.terms = tuple(dict.fromkeys(leaves(self.tree)))
         self.operator_terms = {
@@ -203,9 +202,6 @@ class SnapshotSearch:
                 endpoints = endpoints.filter(pk__in=children.values("parent_snapshot_id").distinct())
             self.evidence[term] = self.recorded_links(term, endpoints)
         self.config = config
-        self.streaming = streaming
-        self.stop_event = stop_event
-        self.partial = False
         self.usage = Counter()
         # Replace the pair together so the HTTP stream always samples one batch.
         self.archive_batch = (0, 0)
@@ -220,7 +216,6 @@ class SnapshotSearch:
         self.backend_handshake = None
         self.backend_started = None
         self.fallback_candidates = SEARCH_FALLBACK_CANDIDATES
-        self.deadline = math.inf
         # Validate all supplied operators before eliminating dead branches.
         # Contradictions and tautologies need no provider coverage or scans.
         self.tree = simplify(self.tree, {})
@@ -228,14 +223,7 @@ class SnapshotSearch:
         for predicates in (self.sql, self.evidence, self.indexed_evidence, self.url_hints):
             for term in predicates.keys() - set(self.terms):
                 del predicates[term]
-
-    def phase(self, name, provider="", **timing):
-        return self.progress.phase(name, provider, **timing) if self.progress else nullcontext()
-
-    def sql_rows(self, rows, *, activity="sql"):
-        # On SQLite most of a sparse scan runs in fetchmany(), after execute()
-        # returns. Attribute the wait for each next row, including the last one.
-        return self.progress.reading(rows, activity) if self.progress else rows
+        self.indexed_candidates = bool(self.indexed_evidence and getattr(self.tree, "op", None) == "and")
 
     @cached_property
     def env(self):
@@ -271,14 +259,6 @@ class SnapshotSearch:
             self.backend_handshake = False
             self.scan_deadline = self.backend_started + SCAN_SECONDS
 
-    def active(self):
-        if self.stop_event and self.stop_event.is_set():
-            return False
-        if not self.streaming and time.monotonic() >= self.deadline:
-            self.partial = True
-            return False
-        return True
-
     def queryset(self):
         queryset = self.sql_queryset()
         if queryset is not None:
@@ -295,17 +275,6 @@ class SnapshotSearch:
             qs = qs.order_by(Case(*(When(pk=pk, then=Value(i)) for i, pk in enumerate(head)), default=Value(len(head))), "pk")
         qs.search_partial = self.partial
         return qs
-
-    @cached_property
-    def index_probe_scope(self):
-        # On SQLite a low-selectivity permissions equality can displace BOTH
-        # the hostname and parent indexes. Seek in the indexed field first,
-        # checking the original scope by PK for each candidate (including
-        # both ends of a relationship). PostgreSQL can plan the join itself.
-        if self.scope.query.where and connections[self.scope.db].vendor == "sqlite":
-            permitted = self.scope.filter(pk=OuterRef("pk"))
-            return self.scope.model._base_manager.using(self.scope.db).filter(Exists(permitted))
-        return self.scope
 
     def metadata_hints(self, term, *, public):
         # These are sufficient matches for the existing meta predicate, never
@@ -624,21 +593,15 @@ class SnapshotSearch:
             .select_related(None)
             .select_related("crawl__created_by")
             .only("pk", "url", "fs_version", "timestamp", "bookmarked_at", "created_at", "crawl__created_by__username")
-            .order_by("pk")
         )
         if self.streaming and term in self.url_hints:
             # Captures with no parent edges still have plugin outputs. Read
             # the first indexed source page before searching unrelated URLs.
-            first = list(qs.filter(self.url_hints[term]).order_by()[:PAGE_SIZE])
+            first = list(qs.filter(self.url_hints[term])[:PAGE_SIZE])
             yield from first
             qs = qs.exclude(pk__in=[snap.pk for snap in first])
-        cursor = None
-        while self.active():
-            page = list(self.sql_rows((qs.filter(pk__gt=cursor) if cursor else qs)[:PAGE_SIZE]))
-            if not page:
-                return
+        for _, page in self.candidate_pages(qs):
             yield from page
-            cursor = page[-1].pk
 
     def target_batches(self, term, *, report_sources=False):
         seen, complete = set(), True
@@ -917,7 +880,7 @@ class SnapshotSearch:
                     _, possible = sql_bounds(self.tree, self.sql, db=qs.db, max_cost=(0, 0, math.inf))
                     if isinstance(possible, Q):
                         remaining = remaining.filter(possible)
-                    yield from self.stream_sql(remaining, stack)
+                    yield from self.stream_sql(self.sql_operands(), scope=remaining)
                     return
             # On a sparse predicate, fetching a batch delays its first match
             # until SQLite finds the last one (or exhausts the collection).
@@ -993,18 +956,7 @@ class SnapshotSearch:
                     self.indexed_evidence | self.evidence,
                     max_cost=(0, math.inf, math.inf),
                 )
-                necessary = self.complete_sql_predicate
-                if isinstance(necessary, Q) and sql_predicate_cost(necessary)[0]:
-                    # Offer required membership as an input restriction. The
-                    # reader can prepare a small shared set once, but must not
-                    # repeat a broad JSON query merely to discover each range.
-                    witnesses = self.witnesses(necessary)
-                    candidate_scope = candidate_scope.filter(
-                        CandidateRowPredicate(
-                            Q(pk__in=witnesses),
-                            Q(Exists(witnesses.filter(pk=OuterRef("pk")))),
-                        ),
-                    )
+                candidate_scope = self.candidate_scope(self.complete_sql_predicate)
                 if isinstance(metadata_certain, Q):
                     head = self.scope.order_by().values("pk")[:PAGE_SIZE]
                     candidates = self.scope.filter(pk__in=head).order_by()
@@ -1016,35 +968,13 @@ class SnapshotSearch:
                 # uncommitted rows. Otherwise SQL scans and index reads are
                 # independent producers, with the same scope and proof bounds.
                 if self.streaming and not connections[self.scope.db].in_atomic_block:
-                    remaining = self.scope.order_by()
-                    if isinstance(metadata_possible, Q):
-                        remaining = remaining.filter(metadata_possible)
-                        candidate_scope = candidate_scope.filter(metadata_possible)
-                    # Input discovery needs only necessary restrictions. The
-                    # exact row query below rejects already-proved metadata;
-                    # repeating that rejection while locating windows doubles
-                    # every metadata comparison across a sparse collection.
-                    window_scope = candidate_scope
-                    if isinstance(metadata_certain, Q):
-                        # A sufficient cheap proof already satisfies the whole
-                        # expression. Requiring the expensive upper bound again
-                        # would serialize ready matches behind redundant JSON.
-                        rows = self.scope.filter(metadata_certain).order_by().values_list("pk", flat=True)
-                        activity = "json" if sql_predicate_cost(rows.query)[0] else "sql"
-                        sql_readers.append((stack.enter_context(prefetch_sql(rows, self.stop_event, sql_ready)), activity))
-                        remaining = remaining.exclude(metadata_certain)
-                    rows = remaining.filter(certain).values_list("pk", flat=True)
-                    activity = "json" if sql_predicate_cost(rows.query)[0] else "sql"
-                    # Page a cheap input scope while retaining every original
-                    # restriction in rows. Repeating an expensive semijoin to
-                    # locate each input window would multiply its full scan.
-                    sql_readers.append(
-                        (
-                            stack.enter_context(
-                                prefetch_sql(rows, self.stop_event, sql_ready, scope=window_scope, reader_limit=sql_reader_limit)
-                            ),
-                            activity,
-                        )
+                    sql_readers = self.prefetch_matches(
+                        stack,
+                        sql_ready,
+                        certain,
+                        possible=metadata_possible,
+                        cheap=metadata_certain,
+                        candidate_scope=candidate_scope,
                     )
             elif isinstance(quick, Q):
                 for pk in self.sql_rows(self.indexed_witnesses(quick)):
@@ -1057,13 +987,8 @@ class SnapshotSearch:
                     yield pk
                 # Empty index pages are scheduling opportunities too. Ready
                 # SQL proofs must not wait for a provider's entire posting set.
-                for reader, activity in tuple(sql_readers):
-                    page = reader()
-                    if page is None:
-                        sql_readers.remove((reader, activity))
-                        progressed = True
-                        continue
-                    progressed |= bool(page)
+                for page in self.sql_pages(sql_readers):
+                    progressed = True
                     for pk in page:
                         if pk.hex not in confirmed:
                             confirmed.add(pk.hex)
@@ -1094,23 +1019,11 @@ class SnapshotSearch:
                             yield pk
             if text and isinstance(certain, Q):
                 parallel_sql = self.streaming and not connections[self.scope.db].in_atomic_block
-                while sql_readers and self.active():
-                    sql_ready.clear()
-                    progressed = False
-                    for reader, activity in tuple(sql_readers):
-                        page = reader()
-                        if page is None:
-                            sql_readers.remove((reader, activity))
-                            progressed = True
-                            continue
-                        progressed |= bool(page)
-                        for pk in page:
-                            if pk.hex not in confirmed:
-                                confirmed.add(pk.hex)
-                                yield pk
-                    if sql_readers and not progressed:
-                        with self.phase(sql_readers[0][1], started=sql_started):
-                            sql_ready.wait(0.1)
+                for page in self.sql_pages(sql_readers, ready=sql_ready, started=sql_started):
+                    for pk in page:
+                        if pk.hex not in confirmed:
+                            confirmed.add(pk.hex)
+                            yield pk
                 if not parallel_sql and isinstance(metadata_certain, Q):
                     for pk in self.ranked_metadata(text, metadata_certain, self.scope):
                         if pk.hex not in confirmed:
@@ -1165,21 +1078,7 @@ class SnapshotSearch:
                 # Exhaustion does not certify that every snapshot was indexed.
                 self.partial = True
                 return
-        if ordered:
-            if not qs.totally_ordered:
-                qs = qs.order_by(*qs.query.order_by, "pk")
-        else:
-            qs = qs.order_by("pk")
-        offset, cursor = 0, None
-        while self.active():
-            # Close the DB cursor before spawning a plugin or reading archive
-            # storage. Keyset pagination is cheap when rank has no explicit sort.
-            if ordered:
-                page = list(self.sql_rows(qs[offset : offset + PAGE_SIZE]))
-            else:
-                page = list(self.sql_rows((qs.filter(pk__gt=cursor) if cursor else qs)[:PAGE_SIZE]))
-            if not page:
-                break
+        for offset, page in self.candidate_pages(qs):
             # Unordered SQL proofs have already streamed. If file verification
             # is all that remains, stop paging the DB once its budget is spent.
             if (
@@ -1207,22 +1106,12 @@ class SnapshotSearch:
                 yield from hits
             if self.progress:
                 self.progress.checked = offset + len(page)
-            if len(page) < PAGE_SIZE:
-                break
-            if self.streaming:
+            if self.streaming and len(page) == PAGE_SIZE:
                 self.link_cache.clear()
-            cursor = page[-1].pk
-            offset += PAGE_SIZE
 
-    def stream_sql(self, scope, stack):
-        """Compose exact SQL membership as independent Boolean operands arrive."""
-        ready = threading.Event()
-        started = time.monotonic()
-        readers_stack = stack.enter_context(ExitStack())
-        predicates = {}
-
+    def sql_operands(self):
         def collect(node):
-            predicate = sql_bounds(node, self.sql, db=scope.db)[1]
+            predicate = sql_bounds(node, self.sql, db=self.scope.db)[1]
             # Keep cheap SQL groups together. Expensive groups expose their
             # operands without distributing AND over OR or duplicating work.
             fields = {term.field for term in leaves(node)}
@@ -1239,142 +1128,17 @@ class SnapshotSearch:
                         children.append(collect(child))
                 for parts in groups.values():
                     children.append(collect(parts[0] if len(parts) == 1 else Expr(node.op, tuple(parts))))
-                return Expr(node.op, tuple(children))
-            predicates[node] = predicate
-            return node
+                return Q(*children, _connector=Q.OR if node.op == "or" else Q.AND)
+            # One child keeps this entire SQL predicate in a single reader,
+            # including negated groups and terms sharing a relation scan.
+            return Q(predicate)
 
-        tree = collect(self.tree)
-        costs = {node: sql_predicate_cost(predicate) for node, predicate in predicates.items()}
-        seen = {node: set() for node in predicates}
-        complete = set()
-
-        def bounds(node, candidates=None):
-            if node in predicates:
-                if candidates is None:
-                    # None means the unfinished source can still match any ID.
-                    return seen[node] if node in complete else None
-                return candidates & seen[node]
-            parts = [bounds(child, candidates) for child in node.args]
-            if node.op == "or":
-                return None if any(part is None for part in parts) else set.union(*parts)
-            known = [part for part in parts if part is not None]
-            return set.intersection(*known) if known else None
-
-        def residual(node, pk):
-            if node in predicates:
-                if pk in seen[node]:
-                    return True
-                return False if node in complete else predicates[node]
-            decisive = node.op == "or"
-            parts = [residual(child, pk) for child in node.args]
-            if any(part is decisive for part in parts):
-                return decisive
-            unknown = [part for part in parts if not isinstance(part, bool)]
-            return Q(*unknown, _connector=Q.OR if decisive else Q.AND) if unknown else not decisive
-
-        readers = {}
-
-        def concurrency():
-            # Independent operands already overlap their work. Let a selective
-            # one finish and narrow the Boolean expression before giving broad
-            # scans extra readers; the last operand can then use the free slots.
-            return 1 if len(readers) > 1 else MAX_SQL_READERS
-
-        for node in sorted(predicates, key=costs.__getitem__):
-            rows = scope.filter(predicates[node]).order_by().values_list("pk", flat=True)
-            # Costly predicates share input windows across readers, including
-            # when they are the only operand left. Cheap scans keep one cursor
-            # unless slicing is necessary to let queued operands make progress.
-            window_scope = scope if costs[node][0] or len(predicates) > MAX_SQL_READERS else None
-            readers[node] = readers_stack.enter_context(
-                prefetch_sql(rows, self.stop_event, ready, scope=window_scope, reader_limit=sql_reader_limit, concurrency=concurrency),
-            )
-        emitted = set()
-        while readers and self.active():
-            ready.clear()
-            progressed = False
-            for node, reader in tuple(readers.items()):
-                page = reader()
-                if page is None:
-                    del readers[node]
-                    complete.add(node)
-                    candidates = bounds(tree)
-                    if candidates is not None and len(candidates) <= PAGE_SIZE:
-                        # Completed selective operands bound the whole Boolean
-                        # expression, including unions of sparse AND branches.
-                        # Cancel broad scans and group the remaining point checks
-                        # by unresolved proof; completed work is never repeated.
-                        readers_stack.close()
-                        groups = defaultdict(list)
-                        for pk in candidates - emitted:
-                            predicate = residual(tree, pk)
-                            if predicate is not False:
-                                groups[Q() if predicate is True else predicate].append(pk)
-                        for predicate, ids in groups.items():
-                            rows = scope.filter(pk__in=ids).filter(predicate)
-                            rows.query._candidate_row = True
-                            activity = "json" if sql_predicate_cost(predicate)[0] else "sql"
-                            yield from self.sql_rows(rows.order_by().values_list("pk", flat=True).iterator(chunk_size=1), activity=activity)
-                        return
-                    progressed = True
-                    continue
-                progressed |= bool(page)
-                seen[node].update(page)
-                bounded = bounds(tree, set(page))
-                assert bounded is not None
-                matches = bounded - emitted
-                emitted.update(matches)
-                yield from matches
-            if not progressed:
-                activity = "json" if any(costs[node][0] for node in readers) else "sql"
-                with self.phase(activity, started=started):
-                    ready.wait(0.1)
-
-    def witnesses(self, predicate, *, indexed=False):
-        # No sort is requested in this lane. Let the DB walk its chosen index
-        # and return the first row without building a temporary sort table.
-        scope = self.index_probe_scope if indexed else self.scope
-        rows = scope.filter(predicate).order_by().values_list("pk", flat=True)
-        # The AND proof above has already bounded each index seek. Check its
-        # siblings on those IDs without building complete plugin posting sets.
-        if indexed and getattr(self.tree, "op", None) == "and" and self.indexed_evidence:
-            rows.query._candidate_row = True
-        return rows
-
-    def indexed_waves(self, predicate):
-        # SQLite can turn A OR B into a full snapshot scan even when both
-        # alternatives have an index. Each outer disjunct is a sufficient
-        # proof; keep AND and negated groups together. Seek direct keys before
-        # materializing a subquery such as the set of matching hostnames.
-        waves = [predicate]
-        if predicate.connector == Q.OR and not predicate.negated:
-            waves = [Q(child) for child in predicate.children]
-            waves.sort(key=lambda wave: any(isinstance(value, QuerySet) for value in wave.flatten()))
-        return waves
-
-    def indexed_witnesses(self, predicate):
-        waves = self.indexed_waves(predicate)
-        seen = set()
-        # A second page can be requested while the remaining SQL is running.
-        # Keep the exclusion list bounded for the exhaustive pass below.
-        limit = 2 * PAGE_SIZE
-        for wave in waves:
-            if not self.active():
-                return
-            for pk in self.witnesses(wave, indexed=True)[:limit].iterator(chunk_size=1):
-                if not self.active():
-                    return
-                if pk not in seen:
-                    seen.add(pk)
-                    yield pk
-                    if len(seen) == limit:
-                        return
+        return collect(self.tree)
 
     def ranked_metadata(self, terms, certain, scope):
         # Rank within the current SQL window. A bounded first window and ready
         # index results precede the remaining catalog, rather than waiting for
         # a globally ranked metadata scan before publishing the first page.
-        remaining = scope.order_by()
         hosts = []
         for term in terms:
             # A single label appears unchanged in the stored reversed hostname.
@@ -1385,23 +1149,7 @@ class SnapshotSearch:
                 hosts.append(self.scope.model.objects.domain_rule_q("icontains", term.value))
         tiers = [Q(*hosts, _connector=Q.OR)]
         tiers.extend(Q(*(substring(field, t.value) for t in terms), _connector=Q.OR) for field in ("url", "title"))
-        rank = Case(*(When(tier, then=Value(i)) for i, tier in enumerate(tiers)), default=Value(len(tiers)))
-        later = [[] for _ in tiers]
-        # SQL evaluates the rank only for matches. Keep their IDs by tier so
-        # host matches stream immediately without a catalog-wide ORDER BY.
-        rows = remaining.filter(certain).values_list("pk", rank)
-        for pk, priority in self.sql_rows(rows.iterator(chunk_size=1)):
-            if not self.active():
-                return
-            if priority:
-                later[priority - 1].append(pk)
-            else:
-                yield pk
-        for group in later:
-            for pk in group:
-                if not self.active():
-                    return
-                yield pk
+        return self.ranked_rows(scope, certain, tiers)
 
     def indexed_hits(self, stack, qs, flags, words, confirmed, ready_event):
         from archivebox.search.views import normalize_search_result_id
@@ -1598,25 +1346,7 @@ class SnapshotSearch:
                 plans.append((cost, group, certain, possible))
         for _, group, certain, possible in sorted(plans, key=lambda plan: plan[0]):
             matches = {}
-            # Use the permission scope, not the full possible predicate: the
-            # latter can reintroduce expensive conditions deferred by the cost
-            # bounds above. Unresolved scoped rows are retained in hinted_ids.
-            rows = self.scope.filter(pk__in=group).order_by()
-            # A provider page already supplies point keys. Checking its own
-            # manifests/tags avoids rebuilding whole-index posting sets per page.
-            rows.query._candidate_row = True
-            if isinstance(possible, Q):
-                rows = rows.filter(possible)
-            # The scope and any remaining SQL-only condition are checked in
-            # one query. Unknowns can use this posting with a later index or
-            # file result, but must not appear in the stream until confirmed.
-            if certain == possible:
-                proven = Value(True)
-            elif isinstance(certain, Q):
-                proven = Case(When(certain, then=Value(True)), default=Value(False))
-            else:
-                proven = Value(certain)
-            for pk, hit in self.sql_rows(rows.values_list("pk", proven)):
+            for pk, hit in self.candidate_rows(group, certain, possible):
                 self.hinted_ids[pk] = None
                 if word is not None:
                     self.word_hits[word].add(pk.hex)

@@ -441,20 +441,18 @@ def snapshot_list(context, page):
 
 
 @register.simple_tag(takes_context=True, name="snapshot_related_files")
-def snapshot_related_files_tag(context, page, plugins):
+def snapshot_related_files_tag(context, page, plugins, *, filetype=None):
     """Keep one row per snapshot, including captures without structured files."""
-    from archivebox.core.list_results_util import snapshot_articles, snapshot_related_files
+    from archivebox.core.list_results_util import snapshot_related_files, snapshot_selected_results
 
     snapshots = list(page.result_list)
     links = snapshot_related_files(snapshots, plugins.strip().split(","), context, media=True)
-    # Summary links follow the Articles grid's reader preference. Resolve
-    # the whole page together without opening any saved documents.
-    articles = snapshot_articles(snapshots)
-    return [{"snapshot": obj, "output": articles.get(obj.pk), "related_files": json.dumps(links.get(obj.pk, {}))} for obj in snapshots]
+    outputs = snapshot_selected_results(snapshots, filetype=filetype) if filetype else {}
+    return [{"snapshot": obj, "output": outputs.get(obj.pk), "related_files": json.dumps(links.get(obj.pk, {}))} for obj in snapshots]
 
 
 @register.simple_tag(takes_context=True)
-def snapshot_files(context, page, *, filetype=None, order_by="path", per_snapshot=None, related=""):
+def snapshot_files(context, page, *, filetype=None, order_by="path", per_snapshot=None, related="", badges=False):
     """Batch metadata once, retaining native search order and deterministic ties."""
     from archivebox.core.list_results_util import snapshot_output_files, snapshot_related_files
     from archivebox.plugins.cards import file_references
@@ -475,8 +473,8 @@ def snapshot_files(context, page, *, filetype=None, order_by="path", per_snapsho
             continue
         extras = {"snapshot": snapshot}
         files = links.get(snapshot.pk, {})
-        if filetype == "paper":
-            # One snapshot can have many papers. Use read-only badges to
+        if badges:
+            # One snapshot can have many files. Use read-only badges to
             # avoid submitting multiple tag editors for the same snapshot.
             extras["date"] = page.model_admin.created_at_display(snapshot)
             extras["tags"] = page.model_admin.tags_badges(snapshot)
@@ -876,10 +874,10 @@ def result_list(context, cl, *, filetype=None, related=""):
     results = cl.result_list
     outputs = {}
     related_files = {}
-    if filetype == "article":
-        from archivebox.core.list_results_util import snapshot_articles, snapshot_related_files
+    if filetype:
+        from archivebox.core.list_results_util import snapshot_related_files, snapshot_selected_results
 
-        outputs = snapshot_articles(results)
+        outputs = snapshot_selected_results(results, filetype=filetype)
         results = [obj for obj in results if obj.pk in outputs]
         # The list only needs declared preview URLs. Read saved metadata on
         # demand in the browser so offscreen cards never touch archive storage.
@@ -2441,29 +2439,11 @@ def plugin_settings_grid(context, form):
     return render_settings_grid(context, form)
 
 
-@lru_cache(maxsize=1024)
-def _config_field_template(engine, key):
-    from django.template.backends.django import Template
-
-    # Most keys have no override. Resolve that fallback once, rather than
-    # constructing/copying TemplateDoesNotExist exceptions for every field on
-    # every settings page. The engine key isolates template configurations.
-    return Template(engine.engine.select_template([f"config/fields/{key}.html", "plugins/config_field.html"]), engine)
-
-
-@lru_cache(maxsize=2048)
-def _render_stock_config_field(field_template, values_json, language):
-    # Only the bundled generic field and its explicit scalar inputs qualify.
-    # Never cache a request, persona, form or context. Language belongs in the
-    # key because Django localizes numeric attributes during rendering.
-    return field_template.render(json.loads(values_json))
-
-
 @register.simple_tag(takes_context=True)
 def plugin_config_field(context, plugin, field):
     """A conventional field template overrides the shared schema renderer."""
     from django.conf import settings
-    from django.template.loader import render_to_string
+    from django_key_value_editor.fields import render_config_field
 
     source = None if plugin.get("is_core") else get_plugin_template(plugin["name"], f"config/{field['key']}", fallback=False)
     if source is not None:
@@ -2471,21 +2451,13 @@ def plugin_config_field(context, plugin, field):
     # User-supplied templates may read surrounding help or metadata while their
     # scripts load. Only defer the stock field's descriptive markup.
     defer_details = not (plugin.get("selected") or plugin.get("is_core") or settings.CUSTOM_TEMPLATES_ENABLED)
-    if not settings.DEBUG and not settings.CUSTOM_TEMPLATES_ENABLED and len(settings.TEMPLATES) == 1:
-        from django.utils.translation import get_language
-
-        field_template = _config_field_template(template.engines["django"], field["key"])
-        if Path(field_template.origin.name) == CONSTANTS.PACKAGE_DIR / "templates/plugins/config_field.html":
-            values = {"field": field, "defer_field_details": defer_details, "slider_max": context.get("slider_max")}
-            serialized = json.dumps(values, ensure_ascii=False)
-            # Arbitrarily large user configuration must not occupy an LRU slot.
-            # Field values are already masked by the form for sensitive keys.
-            if len(serialized) <= 16384:
-                return _render_stock_config_field(field_template, serialized, get_language())
-            return field_template.render(values)
-        return field_template.render({**context.flatten(), "plugin": plugin, "field": field, "defer_field_details": defer_details})
-    values = {**context.flatten(), "plugin": plugin, "field": field, "defer_field_details": defer_details}
-    return render_to_string([f"config/fields/{field['key']}.html", "plugins/config_field.html"], values)
+    return render_config_field(
+        {"field": field, "defer_field_details": defer_details, "slider_max": context.get("slider_max")},
+        templates=(f"config/fields/{field['key']}.html", "plugins/config_field.html"),
+        context=context,
+        plugin=plugin,
+        cache=not settings.CUSTOM_TEMPLATES_ENABLED,
+    )
 
 
 @register.inclusion_tag("admin/change_list_results.html", takes_context=True)

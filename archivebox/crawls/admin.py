@@ -39,7 +39,7 @@ from archivebox.core.permissions import (
 )
 from archivebox.core.routes_util import build_snapshot_detail_url, build_snapshot_export_urls, domain_favicon_url
 from archivebox.core.forms import URLFiltersField
-from django_schedule_presets.widgets import ScheduleWidget
+from django_schedule_presets.widgets import ScheduleField
 from archivebox.core.widgets import FolderPicker, TagEditorWidget
 from archivebox.crawls.models import Crawl, CrawlSchedule
 from django_queryset_pagination.paginators import AcceleratedPaginator, queryset_page_count
@@ -1250,10 +1250,11 @@ class CrawlAdmin(PermissionsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
 
 
 class CrawlScheduleAdminForm(forms.ModelForm):
+    schedule = ScheduleField(normalize=False, max_length=64)
+
     class Meta:
         model = CrawlSchedule
         fields = "__all__"
-        widgets = {"schedule": ScheduleWidget()}
 
 
 class CrawlScheduleAdmin(ScopedAdminMixin, BaseModelAdmin):

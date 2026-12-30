@@ -37,7 +37,7 @@ def test_key_value_widget_renders_enum_autocomplete_metadata():
     )
 
     assert '"enum": ["domcontentloaded", "load", "networkidle0", "networkidle2"]' in html
-    assert 'class="kv-control"' in html
+    assert 'class="plugin-config-control kv-control"' in html
     assert static("django_key_value_editor/key-value-editor.css") in str(KeyValueWidget().media)
     assert 'class="kv-help"' in html
     assert static("key-value-editor.js") in str(KeyValueWidget().media)
@@ -633,7 +633,9 @@ def test_config_widget_preserves_untouched_json_values_on_save(admin_user, crawl
             assert "CHECK_SSL_VALIDITY" not in page.url
             switch = config.locator(".key-value-row").filter(has=page.get_by_role("switch"))
             expect(switch.get_by_role("switch")).to_be_checked()
-            # Changing the key must replace its control, including on a newly added row.
+            expect(switch.locator(".kv-help code").first).to_have_text("CHECK_SSL_VALIDITY")
+            expect(config.locator(".kv-key:visible")).to_have_count(0)
+            config.locator("[data-add-config-row]").click()
             blank = config.locator(".key-value-row").filter(has=page.locator('.kv-key[value=""]')).first
             blank.locator(".kv-key").fill("CHROME_WAIT_FOR")
             blank.locator("select.kv-value").select_option("load")
@@ -647,7 +649,9 @@ def test_config_widget_preserves_untouched_json_values_on_save(admin_user, crawl
             switch.locator("[data-remove-config-row]").click()
             blank.locator("[data-remove-config-row]").click()
             row = page.locator(".key-value-row").filter(has=page.locator('.kv-key[value="CRAWL_MAX_SIZE"]'))
-            row.locator(".kv-value").fill("10995116277760")
+            row.locator(".config-quantity-unit").select_option("TiB")
+            row.locator(".config-quantity-value").fill("10")
+            expect(row.locator(".kv-value")).to_have_value("10995116277760")
             page.get_by_role("toolbar", name="Actions").get_by_role("button", name="Save", exact=True).click()
             expect(page.locator(".messagelist")).to_contain_text("changed successfully")
         finally:

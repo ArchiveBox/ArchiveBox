@@ -9,7 +9,8 @@ from archivebox.machine.forms import MachineAdminForm
 from archivebox.machine.models import Machine
 from archivebox.personas.forms import PersonaAdminForm
 from archivebox.personas.models import Persona
-from archivebox.plugins.forms import _jsonish, _plugin_config_input_name, _schema_enum
+from archivebox.plugins.forms import _plugin_config_input_name
+from django_key_value_editor.fields import jsonish, schema_enum
 
 router = Router(tags=["Config"])
 
@@ -52,7 +53,7 @@ def _settings(persona: str | None, search: str, patch: dict | None = None):
         data.update(form.initial)
         data["settings_editor"] = "1"
         data.setlist("settings_changed", list(patch))
-        data["config"] = _jsonish({k: v for k, v in (instance.config or {}).items() if k not in patch})
+        data["config"] = jsonish({k: v for k, v in (instance.config or {}).items() if k not in patch})
         if isinstance(instance, Persona):
             data["permissions"] = instance.permissions
         for key, value in patch.items():
@@ -60,10 +61,10 @@ def _settings(persona: str | None, search: str, patch: dict | None = None):
                 continue
             plugin, prop = fields[key]
             name = _plugin_config_input_name(plugin, key)
-            if isinstance(value, list) and _schema_enum(prop):
-                data.setlist(name, [_jsonish(item) for item in value] or [""])
+            if isinstance(value, list) and schema_enum(prop):
+                data.setlist(name, [jsonish(item) for item in value] or [""])
             else:
-                data[name] = _jsonish(value)
+                data[name] = jsonish(value)
         bound = type(form)(data, instance=instance)
         if not bound.is_valid():
             raise HttpError(400, "Invalid settings. Check the value types and allowed options.")
@@ -90,7 +91,7 @@ def _settings(persona: str | None, search: str, patch: dict | None = None):
                 **resolved.get(key, {}),
                 "description": prop.get("description", ""),
                 "type": prop.get("type"),
-                "enum": _schema_enum(prop),
+                "enum": schema_enum(prop),
             }
             for key, (_, prop) in fields.items()
             if (search and search.upper() in key) or (patch and key in patch)

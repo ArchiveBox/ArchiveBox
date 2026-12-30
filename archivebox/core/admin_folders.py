@@ -1,17 +1,12 @@
 from typing import cast
 from django.forms import ModelChoiceField
-import json
 from copy import copy
-from html import unescape
-from time import monotonic
 
 from django import forms
-from django.apps import apps
 from django.contrib import admin
-from django.core import signing
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.db import IntegrityError, OperationalError, router, transaction
-from django.db.models import Exists, Max, OuterRef, Q, Field, QuerySet
+from django.db import IntegrityError, transaction
+from django.db.models import Exists, Max, OuterRef, Field, QuerySet
 from django.http import JsonResponse, HttpResponseNotAllowed
 from django.shortcuts import get_object_or_404
 from django.template.loader import render_to_string
@@ -21,59 +16,10 @@ from archivebox.core.permissions import can_manage_sharing, scoped_records
 from archivebox.core.admin_permissions import PermissionsAdminMixin
 from archivebox.core.models import Folder, Snapshot
 from archivebox.core.widgets import FolderPicker
-from django_queryset_pagination.db import preview_query_budget, preview_timed_out
+from django_smart_folders.admin import SmartFolderAdminMixin
 from archivebox.plugins.discovery import get_snapshot_list_views
 from archivebox.plugins.documentation import get_plugin_documentation
 from django_compact_uuid import compact_uuid
-
-
-def _preview_page(base, matches, ordering, size, after=None, shown=()):
-    using = base.db
-    if after is None:
-        # Selective indexes can prove a sparse or empty result much faster than
-        # walking the library in display order. Bound the initial sort so a slow
-        # plan cannot consume the entire interactive preview budget.
-        try:
-            with preview_query_budget(using, 90):
-                return list(matches.order_by(*ordering).values_list("pk", flat=True)[:size]), None
-        except OperationalError as error:
-            if not preview_timed_out(error):
-                raise
-
-    # Evaluate the exact predicate only for the next ordered candidate window.
-    # Counting candidates (including non-matches) lets the next request resume
-    # after this window without counting or sorting the entire matching scope.
-    ordered = base.order_by(*ordering)
-    candidate = matches.filter(pk=OuterRef("pk"))
-    candidate.query._candidate_row = True
-    deadline = monotonic() + 0.15
-    offset, window = after or (0, 1024)
-    start_offset = offset
-    while True:
-        candidates = ordered.values("pk")[offset : offset + window]
-        probe = ordered.filter(pk__in=candidates).annotate(_matches=Exists(candidate))
-        try:
-            milliseconds = max(1, round((deadline - monotonic()) * 1000))
-            with preview_query_budget(using, milliseconds):
-                rows = list(probe.values_list("pk", "_matches"))
-        except OperationalError as error:
-            if not preview_timed_out(error):
-                raise
-            # A later window may have had only a few milliseconds left. Give
-            # it a fresh request, reducing it only if a full budget was spent.
-            if offset == start_offset:
-                if window <= 64:
-                    raise
-                window //= 2
-            return [], (offset, window)
-        # New snapshots can shift offsets between requests. Repeated rows do
-        # not use up the draft's remaining preview slots.
-        ids = [pk for pk, matched in rows if matched and pk.hex not in shown][:size]
-        offset += len(rows)
-        if len(ids) == size or len(rows) < window:
-            return ids, None
-        if ids or monotonic() >= deadline:
-            return ids, (offset, window)
 
 
 # Only human-facing models with deliberately safe labels/search fields can be
@@ -83,11 +29,10 @@ RELATED_CHOICES = {
     "auth.user": ("username",),
     "core.folder": ("name",),
     "core.tag": ("name",),
-    "crawls.crawl": ("label", "created_at"),
+    "crawls.crawl": ("label",),
     "crawls.crawlschedule": ("label", "schedule"),
     "personas.persona": ("name",),
 }
-RELATED_LOOKUPS = {"exact", "not_exact", "in", "not_in"}
 
 
 class FolderForm(forms.ModelForm):
@@ -108,7 +53,7 @@ class FolderForm(forms.ModelForm):
         return rules
 
 
-class FolderAdmin(PermissionsAdminMixin):
+class FolderAdmin(SmartFolderAdminMixin, PermissionsAdminMixin):
     permission_choices = cast(Field, Folder._meta.get_field("permissions")).choices
     change_form_template = "admin/archivebox_change_form.html"
     change_list_template = "admin/core/folder/change_list.html"
@@ -150,7 +95,6 @@ class FolderAdmin(PermissionsAdminMixin):
             path("save/", self.admin_site.admin_view(self.save_folder), name="core_folder_save"),
             path("move/", self.admin_site.admin_view(self.move_folder), name="core_folder_move"),
             path("remove/", self.admin_site.admin_view(self.delete_folder), name="core_folder_remove"),
-            path("rules/", self.admin_site.admin_view(self.rule_schema), name="core_folder_rules"),
             *super().get_urls(),
         ]
 
@@ -255,113 +199,33 @@ class FolderAdmin(PermissionsAdminMixin):
             for folder in folders:
                 folder.delete()
 
-    def _rule_related_admin(self, request, model_label):
-        if model_label not in RELATED_CHOICES:
-            return None
-        model = apps.get_model(model_label)
-        if not self.admin_site.is_registered(model):
-            return None
-        related_admin = self.admin_site.get_model_admin(model)
-        return related_admin if related_admin.has_view_or_change_permission(request) else None
+    preview_fields = ("id", "title", "url", "created_at")
+    preview_key = "snapshots"
+    related_choices = RELATED_CHOICES
 
-    def _rule_related_values(self, request, model_label, related_admin, *, query=None, selected=()):
-        fields = RELATED_CHOICES[model_label]
-        queryset = related_admin.get_queryset(request).order_by()
-        if query is None:
-            pk = queryset.model._meta.pk
-            cleaned = []
-            for value in selected[:100]:
-                try:
-                    cleaned.append(pk.to_python(value))
-                except (ValidationError, ValueError, TypeError):
-                    continue
-            queryset = queryset.filter(pk__in=cleaned)
-        elif model_label == "core.tag":
+    def preview_queryset(self, request, record_admin, using):
+        return scoped_records(request.user, Snapshot.objects.using(using))
+
+    def preview_row(self, obj):
+        return {"title": obj.title_stripped, "domain": obj.domain, "date": obj.created_at.date().isoformat()}
+
+    def search_rule_related(self, queryset, query, fields):
+        if queryset.model._meta.label_lower == "core.tag":
             from archivebox.core.tag_util import get_matching_tags
 
-            matches = get_matching_tags(query).order_by().values("pk")
-            queryset = queryset.filter(pk__in=matches).order_by("name", "pk")
-        else:
-            search = Q(**{f"{fields[0]}__icontains": query})
-            if model_label == "crawls.crawlschedule":
-                search |= Q(schedule__icontains=query)
-            queryset = queryset.filter(search).order_by(fields[0], "pk")
+            return queryset.filter(pk__in=get_matching_tags(query).order_by().values("pk"))
+        return super().search_rule_related(queryset, query, fields)
 
-        visible = [obj for obj in queryset[: 100 if query is None else 20] if related_admin.has_view_or_change_permission(request, obj)]
-        if model_label == "core.folder":
-            return Folder.picker_choices(visible, visible=self.get_queryset(request))
-        choices = []
-        for obj in visible:
-            label = str(getattr(obj, fields[0]) or "")
-            if model_label == "crawls.crawl":
-                date = obj.created_at.strftime("%Y-%m-%d %H:%M") if obj.created_at else ""
-                label = " · ".join(part for part in (label or "Crawl", date) if part)
-            elif model_label == "crawls.crawlschedule":
-                label = " · ".join(part for part in (label, obj.schedule) if part)
-            choices.append({"id": obj.pk, "name": unescape(label)})
-        return choices
+    def rule_related_label(self, obj, fields):
+        label = super().rule_related_label(obj, fields)
+        if obj._meta.label_lower == "crawls.crawl":
+            date = obj.created_at.strftime("%Y-%m-%d %H:%M") if obj.created_at else ""
+            return " · ".join(part for part in (label or "Crawl", date) if part)
+        if obj._meta.label_lower == "crawls.crawlschedule":
+            return " · ".join(part for part in (label, obj.schedule) if part)
+        return label
 
-    def rule_schema(self, request):
-        from archivebox.core.smart_folders import RuleQuery, OPERATORS
-
-        if request.method == "POST":
-            return self.preview_rules(request)
-        if request.method != "GET":
-            return HttpResponseNotAllowed(["GET", "POST"])
-        if not self.has_view_or_change_permission(request):
-            raise PermissionDenied
-        fields = RuleQuery.schema()
-        # Derive targets from existing RuleQuery paths, never from a model name
-        # supplied by the browser. Related ModelAdmin scoping still applies.
-        model_admins = {}
-        for label in {field.get("related_model") for field in fields}:
-            if related_admin := self._rule_related_admin(request, label):
-                model_admins[label] = related_admin
-        if path := request.GET.get("related_field"):
-            field = next((field for field in fields if field["name"] == path), None)
-            label = field.get("related_model") if field else None
-            if label not in model_admins:
-                raise PermissionDenied
-            query = request.GET.get("q", "").strip()[:100]
-            return JsonResponse({"choices": self._rule_related_values(request, label, model_admins[label], query=query)})
-
-        current = None
-        if folder_id := request.GET.get("folder_id"):
-            try:
-                current = self.get_queryset(request).select_related("parent").filter(pk=compact_uuid(folder_id)).first()
-            except ValueError:
-                return JsonResponse({"error": "Invalid folder."}, status=400)
-        if current and not self.has_view_or_change_permission(request, current):
-            raise PermissionDenied
-        # One query per relation type for saved selections, not one per chip.
-        relations = {field["name"]: field["related_model"] for field in fields if field.get("related_model") in model_admins}
-        saved = {}
-        pending = [current.rules] if current and current.rules else []
-        for _ in range(100):
-            if not pending:
-                break
-            node = pending.pop()
-            if not isinstance(node, dict):
-                continue
-            if isinstance(node.get("rules"), list):
-                pending.extend(node["rules"][:2])
-            elif node.get("lookup") in RELATED_LOOKUPS and (label := relations.get(node.get("field"))):
-                value = node.get("value")
-                saved.setdefault(label, []).extend(value[:100] if isinstance(value, list) else [value])
-            elif node.get("field") == "folder" and node.get("value") not in (None, "*", "self") and "core.folder" in model_admins:
-                saved.setdefault("core.folder", []).append(node["value"])
-        selected = {
-            label: self._rule_related_values(
-                request,
-                label,
-                model_admins[label],
-                selected=list(dict.fromkeys(str(value) for value in values)),
-            )
-            for label, values in saved.items()
-        }
-        parent_choice = None
-        if current and current.parent_id and self.parent_name(current):
-            parent_choice = Folder.picker_choices([current.parent], visible=self.get_queryset(request))[0]
+    def rule_context(self, current):
         owner_html = ""
         if current and current.is_default:
             plugin = current.plugin
@@ -369,93 +233,7 @@ class FolderAdmin(PermissionsAdminMixin):
                 "core/plugin_owner.html",
                 {"plugin": plugin, "url": get_plugin_documentation(plugin)["docs_url"] if plugin else "", "show_label": True},
             )
-        return JsonResponse(
-            {
-                "owner_html": owner_html,
-                "fields": fields,
-                "related_selected": selected,
-                "related_fields": relations,
-                "sort_fields": RuleQuery.sort_fields(),
-                "viewers": {name: {"title": view["title"], "query": view["query"]} for name, view in get_snapshot_list_views().items()},
-                "operators": OPERATORS,
-                "parent_choice": parent_choice,
-                "rules": current.rules if current else None,
-                "container": current.is_container if current else False,
-                "can_delete": bool(current and self.has_delete_permission(request, current)),
-            },
-        )
-
-    def preview_rules(self, request):
-        from archivebox.core.smart_folders import RuleQuery
-
-        snapshot_admin = self.admin_site.get_model_admin(Snapshot)
-        if not snapshot_admin.has_view_or_change_permission(request):
-            raise PermissionDenied
-        try:
-            raw_id = request.POST.get("folder_id")
-            folder_id = compact_uuid(raw_id) if raw_id else None
-            raw_parent = request.POST.get("parent")
-            parent_id = compact_uuid(raw_parent) if raw_parent else None
-            serialized = request.POST.get("rules", "")
-            if not 0 < len(serialized) <= 16_384:
-                raise ValueError
-            rules = json.loads(serialized)
-            if not isinstance(rules, dict) or not rules:
-                raise ValueError
-        except (ValueError, RecursionError):
-            return JsonResponse({"error": "Invalid rules."}, status=400)
-
-        # An unsaved folder's stable shuffle is seeded by its UUID. Carry that
-        # UUID and the remaining row allowance across this exact draft's pages.
-        salt = f"folder-preview:{request.user.pk}:{folder_id}:{parent_id}:{serialized}"
-        window, shown, draft_id = None, [], None
-        if after := request.POST.get("after"):
-            try:
-                window, shown, draft_id = signing.loads(after, salt=salt)
-            except signing.BadSignature:
-                return JsonResponse({"error": "Invalid preview cursor."}, status=400)
-        folder = get_object_or_404(self.get_queryset(request), pk=folder_id) if folder_id else Folder(parent_id=parent_id)
-        if draft_id and not folder_id:
-            folder.pk = compact_uuid(draft_id)
-        allowed = self.has_change_permission(request, folder) if folder_id else self.has_add_permission(request)
-        if not allowed:
-            raise PermissionDenied
-        folder.rules = rules
-        using = router.db_for_read(Snapshot)
-        try:
-            with preview_query_budget(using):
-                folders = {str(item.pk): item for item in self.get_queryset(request)}
-                folders[str(folder.pk)] = folder
-                validator = RuleQuery(folders.values(), validate=True)
-                validator.folder(folder.pk)
-                ordering = RuleQuery.ordering(folder)
-                size = min(rules.get("limit", 6), 6) - len(shown)
-                # Only a viewer filtering the limited selection needs the
-                # original boundary. Otherwise the top six matches suffice.
-                if not RuleQuery.viewer_query(rules):
-                    folder.rules = {key: value for key, value in rules.items() if key != "limit"}
-                base = scoped_records(request.user, Snapshot.objects.using(using))
-                compiler = RuleQuery(folders.values(), scope=base)
-                matches = RuleQuery.filter_viewer(base.filter(compiler.folder(folder.pk)), rules)
-            ids, window = _preview_page(base, matches, ordering, size, window, shown)
-            rows = base.only("id", "title", "url", "created_at").in_bulk(ids)
-        except (TypeError, ValidationError) as error:
-            return JsonResponse({"error": " ".join(error.messages) if isinstance(error, ValidationError) else "Invalid rules."}, status=400)
-        except OperationalError as error:
-            if not preview_timed_out(error):
-                raise
-            return JsonResponse({"error": "Preview timed out."}, status=503)
-        shown.extend(pk.hex for pk in ids if pk in rows)
-        return JsonResponse(
-            {
-                "next": signing.dumps([window, shown, str(folder.pk)], salt=salt) if window else "",
-                "snapshots": [
-                    {"title": rows[pk].title_stripped, "domain": rows[pk].domain, "date": rows[pk].created_at.date().isoformat()}
-                    for pk in ids
-                    if pk in rows
-                ],
-            },
-        )
+        return {"owner_html": owner_html}
 
     def move_folder(self, request):
         if request.method != "POST":

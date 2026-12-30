@@ -456,7 +456,7 @@
             // Preserve drafts and avoid copying machine defaults over them.
             delete pluginValues[key];
         }
-        window.archiveboxSetPluginConfigValues?.(pluginValues, binaryUrls);
+        window.setPluginConfigValues?.(pluginValues, binaryUrls);
         syncSectionTogglesFromEffectiveConfig(effectiveConfig);
         document.getElementById('id_config_container')?.replaceValues(overrides);
         queueSummaries();

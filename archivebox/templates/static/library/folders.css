@@ -404,7 +404,7 @@ body.model-snapshot.change-list .snapshot-library #changelist #changelist-form>.
     #changelist #toolbar .django-query-icon {
       flex-basis: calc(var(--library-control-size) - 2px);
     }
-    #result_list tbody tr:has(.action-select) {
+    #result_list tbody tr:has(td.action-checkbox) {
       grid-template-columns: var(--library-control-size) minmax(0, 1fr) max-content max-content;
     }
     #result_list tbody td.action-checkbox {

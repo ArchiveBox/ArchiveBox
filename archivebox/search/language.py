@@ -3,7 +3,6 @@
 from typing import Any, cast
 import logging
 import re
-import sys
 import django_search_query_language as query_language
 from django_queryset_pagination.prefetch import CandidateRowPredicate
 from django_search_query_language import (
@@ -21,7 +20,6 @@ from django.db import connections
 from django.db.models import (
     BinaryField,
     BooleanField,
-    Case,
     Exists,
     Func,
     JSONField,
@@ -30,7 +28,6 @@ from django.db.models import (
     Subquery,
     TextField,
     Value,
-    When,
 )
 from django.db.models.expressions import RawSQL
 from django.db.models.functions import Cast, Coalesce, Length
@@ -313,71 +310,27 @@ FILETYPE_EXTENSIONS = {
 }
 
 
-def article_results():
-    from archivebox.plugins.discovery import get_snapshot_role_names
+@lru_cache(maxsize=1)
+def get_filetypes():
+    from archivebox.plugins.discovery import get_plugin_apps
 
-    providers = get_snapshot_role_names("article")
-
-    # Article providers save the reader document and its plain text. A styled
-    # HTML shell, embedded images or metadata can be large even for a login
-    # prompt. Require 500 bytes of extracted text on the same successful row.
-    return ArchiveResult.objects.filter(
-        plugin__in=providers,
-        status=ArchiveResult.StatusChoices.SUCCEEDED,
-        # JSON strings and SQLite's JSON null sort above numbers. Limit both
-        # bounds to file sizes so unknown sizes cannot count as article text.
-        **{
-            "output_files__content.html__size__gt": 0,
-            "output_files__content.html__size__lte": sys.maxsize,
-            "output_files__content.txt__size__gte": 500,
-            "output_files__content.txt__size__lte": sys.maxsize,
-        },
-    )
-
-
-COLLECTION_FILETYPES = {"music", "podcast", "paper"}
+    # A search term and its viewer must always use the same producer and
+    # per-file predicates, regardless of plugin discovery order.
+    filetypes = {}
+    for owner, app in get_plugin_apps().items():
+        for name, options in getattr(app, "FILETYPES", {}).items():
+            if name in filetypes or name in FILETYPE_EXTENSIONS:
+                raise ValueError(f"{owner}: duplicate filetype {name!r}")
+            filetypes[name] = options
+    return filetypes
 
 
 def filter_output_plugins(results, filetype):
-    """Scope both the search and the page projection to the actual producer."""
-    if filetype not in COLLECTION_FILETYPES:
-        return results
-    results = results.filter(status=ArchiveResult.StatusChoices.SUCCEEDED)
-    if filetype == "paper":
-        # The PDF printer generates a copy of almost every HTML page.
-        return results.exclude(plugin="pdf")
-    if filetype == "music":
-        return results.filter(plugin="ytdlp")
-    return results.filter(plugin__in=("podcast_archiver", "ytdlp"))
+    from archivebox.plugins.discovery import get_snapshot_role_names
 
-
-# Use the same boundaries for page titles and filenames. A bare track
-# number or "#" is common on albums, so require an explicit episode marker.
-PODCAST_TITLE = r"(?:^|[^a-z])(?:podcasts?|(?:episode|ep)[ ._#-]*[0-9]+)(?:[^a-z]|$)"
-
-
-def audio_source():
-    # Size and duration overlap for live sets and spoken word. Explicit
-    # provider routes win over ambiguous titles (including a song called
-    # "Podcast"). Leave mixed playlists to the individual file names.
-    spotify = r"^https?://open\.spotify\.com/(?:intl-[^/]+/)?(?:embed/)?"
-    return Case(
-        When(plugin="podcast_archiver", then=Value("podcast")),
-        When(snapshot__url__iregex=spotify + "(track|album)/", then=Value("music")),
-        When(snapshot__url__iregex=spotify + "(episode|show)/", then=Value("podcast")),
-        When(
-            Q(
-                snapshot__url__iregex=(
-                    r"^https?://([^.\/]+\.)*(blubrry\.com|libsyn\.com|simplecast(audio)?\.com|podbean\.com|podtrac\.com|megaphone\.fm|buzzsprout\.com|"
-                    r"overcast\.fm|pca\.st|pocketcasts\.com|acast\.com|fireside\.fm|transistor\.fm|anchor\.fm|selfhosted\.show|thewaroncars\.org)/"
-                ),
-            )
-            | Q(snapshot__url__iregex=r"(^|[./_-])(podcasts?|episodes?)([./_?-]|$)")
-            | Q(snapshot__title__iregex=PODCAST_TITLE),
-            then=Value("podcast"),
-        ),
-        default=Value(""),
-    )
+    if options := get_filetypes().get(filetype):
+        return options["filter"](results, get_snapshot_role_names)
+    return results
 
 
 class MatchingOutputFiles(Func):
@@ -388,7 +341,19 @@ class MatchingOutputFiles(Func):
     def __init__(self, filetype: str, *, exists=False):
         self.filetype = filetype
         self.exists = exists
-        expressions = [audio_source()] if filetype in ("music", "podcast") else []
+        self.options = get_filetypes().get(filetype, {})
+        # Django resolves joined fields against the outer ArchiveResult.
+        # Only the manifest key belongs to the inner JSON iterator.
+        expressions = []
+        # Compose the declared predicates here so a viewer never needs
+        # to discover or call back into another viewer's implementation.
+        key = RawSQL("f.key", (), output_field=TextField())
+        if match := self.options.get("match"):
+            expressions.append(match(key))
+        for options in get_filetypes().values():
+            if filetype in options.get("exclude_from", ()):
+                expressions.append(~options["match"](key))
+        self.has_match = bool(expressions)
         super().__init__("output_files", *expressions, output_field=BooleanField() if exists else JSONField())
 
     def as_sql(self, compiler, connection, function=None, template=None, arg_joiner=None, **extra_context) -> tuple[str, tuple[Any, ...]]:
@@ -401,43 +366,41 @@ class MatchingOutputFiles(Func):
             aggregate = "jsonb_object_agg(f.key, f.value)"
             valid = "jsonb_typeof(f.value) = 'object'"
             size, mime = "f.value ->> 'size'", "f.value ->> 'mimetype'"
-            match = "f.key ~* %s"
         else:
             entries = f"json_each({column})"
             aggregate = "json_group_object(f.key, json(f.value))"
             valid = "typeof(f.key) = 'text' AND f.type = 'object'"
             size, mime = "json_extract(f.value, '$.size')", "json_extract(f.value, '$.mimetype')"
-            match = "f.key REGEXP %s"
         # MIME types cover extensionless responses. Older captures may have
         # only filenames. Keep absent sizes distinct from known empty files.
-        kind = {"music": "audio", "podcast": "audio", "paper": "pdf"}.get(self.filetype, self.filetype)
+        kind = self.options.get("kind", self.filetype)
         extensions = FILETYPE_EXTENSIONS.get(kind, (f".{kind}",))
-        mime_pattern = "application/pdf" if kind == "pdf" else f"{kind}/%"
+        mime_pattern = self.options.get("mimetype", f"{kind}/%")
         if connection.vendor == "postgresql":
             # Paths in response manifests can be very long. Only compare the
             # final extension, without running a regex over the whole path.
             suffix = "(strpos(f.key, '.') > 0 AND lower(split_part(f.key, '.', -1)) = ANY(%s))"
             params = (*params, mime_pattern, sorted(ext[1:] for ext in extensions))
         else:
-            suffix = match
+            suffix = "f.key REGEXP %s"
             pattern = "|".join(map(re.escape, sorted(extensions)))
             params = (*params, mime_pattern, rf"(?i)(?:{pattern})\Z")
         conditions = [f"COALESCE(CAST({size} AS TEXT), '1') <> '0'", f"(lower({mime}) LIKE %s OR {suffix})"]
-        if self.filetype in COLLECTION_FILETYPES:
-            conditions.append(f"COALESCE(lower({mime}), '') NOT LIKE 'text/%%'")
-        if self.filetype in ("music", "podcast"):
-            # A single playlist can contain both songs and episodes. Apply
-            # the same classification per entry in search and rendering.
-            source, source_params = compiler.compile(self.source_expressions[1])
-            conditions.append(f"(CASE {source} WHEN 'podcast' THEN TRUE WHEN 'music' THEN FALSE ELSE {match} END) = %s")
-            params += (*source_params, "(?i)" + PODCAST_TITLE, self.filetype == "podcast")
-            if self.filetype == "music":
-                # Test the audio bytes alone. The snapshot can include a large video.
-                if connection.vendor == "postgresql":
-                    conditions.append(f"CASE WHEN ({size}) ~ '^[0-9]+$' THEN ({size})::numeric > %s ELSE FALSE END")
-                else:
-                    conditions.append(f"CAST({size} AS INTEGER) > %s")
-                params += (150_000,)
+        if excluded := self.options.get("exclude_mimetype"):
+            # A filename can describe the requested resource even when the
+            # response is an error page. Let the viewer reject that MIME type.
+            conditions.append(f"COALESCE(lower({mime}), '') NOT LIKE %s")
+            params += (excluded,)
+        for expression in self.source_expressions[1:]:
+            condition, values = compiler.compile(expression)
+            conditions.append(f"({condition})")
+            params += tuple(values)
+        if "size_gt" in self.options:
+            if connection.vendor == "postgresql":
+                conditions.append(f"CASE WHEN ({size}) ~ '^[0-9]+$' THEN ({size})::numeric > %s ELSE FALSE END")
+            else:
+                conditions.append(f"CAST({size} AS INTEGER) > %s")
+            params += (self.options["size_gt"],)
         predicate = f"CASE WHEN {valid} THEN {' AND '.join(conditions)} ELSE FALSE END"
         select = "1" if self.exists else aggregate
         sql = f"(SELECT {select} FROM {entries} AS f WHERE {predicate})"
@@ -508,16 +471,21 @@ def result_exists(results, db):
 
 
 def filetype_predicate(filetype, db):
-    results = article_results() if filetype == "article" else filter_output_plugins(ArchiveResult.objects.all(), filetype)
-    if filetype != "article":
-        results = results.filter(MatchingOutputFiles(filetype, exists=True))
+    options = get_filetypes().get(filetype, {})
+    results = filter_output_plugins(ArchiveResult.objects.all(), filetype)
+    # A plugin can qualify a whole result from its manifest. Only walk
+    # individual files for ordinary extensions or a declared file kind.
+    files = None
+    if not options or "kind" in options:
+        files = MatchingOutputFiles(filetype, exists=True)
+        results = results.filter(files)
     # Most results are empty. Avoid running a set-returning function for
     # each one, even when a snapshot has dozens of attempted plugins.
     postgres = connections[db].vendor == "postgresql"
     if postgres:
         results = results.order_by().exclude(output_files={})
     point = result_exists(results.filter(snapshot_id=OuterRef("pk")), db)
-    if not postgres or filetype not in ("music", "podcast"):
+    if not postgres or files is None or not files.has_match:
         return point
 
     # IN already ignores duplicate IDs. DISTINCT forces a full aggregation
@@ -634,7 +602,7 @@ def sql_leaf(term, db, *, rules=None, stack=(), public=False):
                 (result_exists(results.filter(substring("plugin", s, match_case=match_case), status="succeeded"), db) for s in parts),
             )
         grouped = Q()
-        manifest_types = FILETYPE_EXTENSIONS.keys() | COLLECTION_FILETYPES | {"article"}
+        manifest_types = FILETYPE_EXTENSIONS.keys() | get_filetypes().keys()
         for filetype in manifest_types & set(parts):
             grouped |= filetype_predicate(filetype, db)
         parts = [part for part in parts if part not in manifest_types]

@@ -33,11 +33,6 @@ class FolderPicker(RecordPicker):
         except ValueError:
             return values  # The field reports invalid submitted UUIDs.
 
-    def selected_choices(self, iterator, queryset):
-        from archivebox.core.models import Folder
-
-        return ((item["id"], item["name"]) for item in Folder.picker_choices(queryset, visible=iterator.queryset))
-
 
 class TagEditorWidget(tag_widgets.TagEditorWidget):
     @property

@@ -33,6 +33,7 @@ from django.utils.text import slugify
 
 from django_queryset_pagination.models import PagedQuerySet
 from django_record_picker.models import TreeQuerySet
+from django_smart_folders.models import SmartFolderMixin
 from archivebox.base_models.models import (
     ModelWithConfig,
     ModelWithDeleteAfter,
@@ -97,7 +98,7 @@ class ShareInvitation(models.Model):
 
 class FolderQuerySet(TreeQuerySet):
     def destinations(self):
-        from archivebox.core.smart_folders import CHILDREN_RULES
+        from django_smart_folders.models import CHILDREN_RULES
 
         container = {f"rules__{key}": value for key, value in CHILDREN_RULES.items()}
         return self.filter(Q(rules__isnull=True) | Q(rules__query__isnull=True, **container))
@@ -116,7 +117,7 @@ if TYPE_CHECKING:
         def destinations(self) -> FolderQuerySet: ...
 
 
-class Folder(models.Model):
+class Folder(SmartFolderMixin, models.Model):
     """A virtual collection; organizing captures never moves their archived files."""
 
     if TYPE_CHECKING:
@@ -138,6 +139,7 @@ class Folder(models.Model):
     children: "RelatedManager[Folder]"
     importer_sources: "RelatedManager[ImporterSource]"
     emoji: str = "📁"
+    rule_query = "archivebox.core.smart_folders.RuleQuery"
 
     id = CompactUUIDField(primary_key=True, default=uuid7, editable=False, unique=True)
     created_by = models.ForeignKey(get_user_model(), null=True, blank=True, on_delete=models.SET_NULL, related_name="folder_set")
@@ -162,35 +164,10 @@ class Folder(models.Model):
         return self.name
 
     def clean(self):
-        super().clean()
         self.name = htmldecode(sanitize_html_text(self.name)).strip()
         if not self.name:
             raise ValidationError({"name": "Enter a folder name."})
-        parent_id = self.parent_id
-        seen = {self.pk} if self.pk else set()
-        while parent_id:
-            if parent_id in seen:
-                raise ValidationError({"parent": "Folders cannot contain a cycle."})
-            seen.add(parent_id)
-            parent_id = type(self).objects.filter(pk=parent_id).values_list("parent_id", flat=True).first()
-
-        if not self._state.adding:
-            previous = type(self).objects.filter(pk=self.pk).values("rules").first()
-            if previous and (previous["rules"] is None) != (self.rules is None):
-                raise ValidationError({"rules": "Folder type cannot be changed."})
-        from archivebox.core.smart_folders import RuleQuery
-
-        folders = {str(folder.pk): folder for folder in type(self).objects.all()}
-        folders[str(self.pk)] = self
-        compiler = RuleQuery(folders.values(), validate=True)
-        for folder in folders.values():
-            compiler.folder(folder.pk)
-        if self.children.exists() and not self.is_container:
-            raise ValidationError({"rules": "A parent folder selects its children."})
-
-    @property
-    def is_smart(self):
-        return self.rules is not None
+        super().clean()
 
     @property
     def plugin(self) -> str | None:
@@ -224,15 +201,6 @@ class Folder(models.Model):
         # Years is the set installed at initialization, not a rolling window.
         return group == "Years" and bool(re.fullmatch(r"[0-9]{4}", self.name)) and self.rules.get("query") == f"bookmarked:{self.name}"
 
-    @property
-    def is_container(self):
-        from archivebox.core.smart_folders import CHILDREN_RULES
-
-        return (
-            self.rules is not None
-            and {key: value for key, value in self.rules.items() if key not in {"limit", "sort", "viewer"}} == CHILDREN_RULES
-        )
-
     def save(self, *args, **kwargs):
         from archivebox.api.webhook_membership import track_membership
 
@@ -246,7 +214,7 @@ class Folder(models.Model):
 
     def collect_children(self):
         """Turn a parent into a dynamic union, keeping its former contents in Items."""
-        from archivebox.core.smart_folders import CHILDREN_RULES
+        from django_smart_folders.models import CHILDREN_RULES
 
         cls = type(self)
         parent = cls.objects.get(pk=self.pk)
@@ -337,11 +305,9 @@ class Folder(models.Model):
 
     @classmethod
     def tree(cls, *, public=False, path_pattern=None, request=None, folders=None):
-        from archivebox.core.permissions import PERMISSIONS_PUBLIC
-
         # Folder names belong to the folder and its ancestors. Reading the
         # sidebar must never execute the saved searches behind those names.
-        from archivebox.core.permissions import accessible_folders
+        from archivebox.core.permissions import PERMISSIONS_PUBLIC, accessible_folders
 
         member = request.user if public and request is not None and request.user.is_active else None
         allowed = set(accessible_folders(member)) if member is not None and not member.is_superuser else set()
@@ -351,79 +317,11 @@ class Folder(models.Model):
             # The tree walk below still prunes hidden branches of public rows.
             if public and not allowed and not (member and member.is_superuser):
                 folders = folders.filter(permissions=PERMISSIONS_PUBLIC)
-        children, by_id = {}, {folder.pk: folder for folder in folders}
-        shared_roots = {}
-        for folder in folders:
-            # Prune the branch before building breadcrumbs and child counts.
-            # A public child cannot disclose another member's private parent.
-            if public and folder.permissions != PERMISSIONS_PUBLIC:
-                if member is None or not ((member.is_staff and member.is_superuser) or folder.pk in allowed):
-                    continue
-            # A direct grant can start below a hidden ancestor. Keep it as a
-            # candidate root until we know whether a visible path reaches it.
-            if folder.parent_id and (
-                (public and folder.pk in allowed and folder.parent_id not in allowed) or (not public and folder.parent_id not in by_id)
-            ):
-                shared_roots[folder.pk] = folder
-            children.setdefault(folder.parent_id, []).append(folder)
-        for siblings in children.values():
-            siblings.sort(key=lambda f: (f.position, f.name, str(f.pk)))
-        ordered = []
-        pending = [(folder, 0) for folder in reversed(children.get(None, []))]
-        while pending or shared_roots:
-            if pending:
-                folder, level = pending.pop()
-                shared_roots.pop(folder.pk, None)
-            else:
-                from copy import copy
-
-                # Hide the parent ID in sidebar markup and breadcrumbs without
-                # changing the real relationship used by the rule compiler.
-                pk, root = shared_roots.popitem()
-                folder = by_id[pk] = copy(root)
-                folder.parent_id = None
-                level = 0
-            folder.level = level
-            folder.path_label = f"{by_id[folder.parent_id].path_label} / {folder.name}" if folder.parent_id else folder.name
-            if path_pattern is None or path_pattern.search(folder.path_label):
-                ordered.append(folder)
-            pending.extend((child, level + 1) for child in reversed(children.get(folder.pk, [])))
-        for folder in ordered:
-            folder.has_children = bool(children.get(folder.pk))
-        return ordered
-
-    @classmethod
-    def path_choices(cls, folders=None):
-        """Native select labels in tree order; callers retain their eligibility rules.
-
-        Pass an already-loaded tree (or filtered subset) to avoid another query.
-        Compute the tree before filtering so excluded parents remain in labels.
-        """
-        return [(folder.pk, folder.path_label) for folder in (cls.tree() if folders is None else folders)]
-
-    @classmethod
-    def ancestor_map(cls, folders, *, visible=None):
-        by_id = {folder.pk: folder for folder in folders}
-        pending = {folder.parent_id for folder in by_id.values() if folder.parent_id} - by_id.keys()
-        while pending:
-            ancestors = (visible if visible is not None else cls.objects).only("name", "parent").in_bulk(pending)
-            by_id.update(ancestors)
-            pending = {folder.parent_id for folder in ancestors.values() if folder.parent_id} - by_id.keys()
-        return by_id
-
-    def path_parts(self, by_id):
-        path, seen, folder = [], set(), self
-        while folder and folder.pk not in seen:
-            seen.add(folder.pk)
-            path.append(folder.name)
-            folder = by_id.get(folder.parent_id)
-        return list(reversed(path))
-
-    @classmethod
-    def picker_choices(cls, folders, *, visible=None):
-        folders = list(folders)
-        by_id = cls.ancestor_map(folders, visible=visible)
-        return [{"id": str(folder.pk), "name": " / ".join(folder.path_parts(by_id))} for folder in folders]
+        if public and not (member and member.is_staff and member.is_superuser):
+            # Only a direct or inherited grant can expose a branch below a private
+            # parent. The tree walk hides unreachable public descendants.
+            folders = (folder for folder in folders if folder.permissions == PERMISSIONS_PUBLIC or folder.pk in allowed)
+        return cls.ordered_tree(folders, path_pattern=path_pattern, granted=allowed if public else None)
 
     def to_json(self):
         parent_id = self.parent_id if getattr(self, "parent_visible", True) else None
@@ -467,15 +365,6 @@ class Folder(models.Model):
         if apps.is_installed("archivebox.importers"):
             self.importer_sources.update(folder=None)
         return super().delete(*args, **kwargs)
-
-    @classmethod
-    def subtree_ids(cls, folder_id):
-        pending = {compact_uuid(folder_id)}
-        result = set()
-        while pending:
-            result.update(pending)
-            pending = set(cls.objects.filter(parent_id__in=pending).values_list("pk", flat=True)) - result
-        return result
 
 
 class SnapshotMigrationError(RuntimeError):

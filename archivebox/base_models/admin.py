@@ -10,7 +10,6 @@ from django.contrib import admin
 from django.db import connections, DatabaseError, models, router
 from django.http import HttpRequest
 from django.urls import path, register_converter
-from django.utils.safestring import SafeString
 from django_admin_change_form import admin as change_form
 from django_admin_timing import timed_admin_view
 from django_key_value_editor import widgets as key_value
@@ -55,10 +54,10 @@ class KeyValueWidget(key_value.KeyValueWidget):
         extend = False
         js = [forms.Script("key-value-editor.js", defer=True), *key_value.KeyValueWidget.Media.js]
 
-    def __init__(self, attrs=None, *, excluded_keys: frozenset[str] = frozenset()):
+    def __init__(self, attrs=None, *, can_remove: bool = False, excluded_keys: frozenset[str] = frozenset()):
         from archivebox.config.common import UI_MANAGED_CONFIG_KEYS, is_sensitive_config_key
 
-        super().__init__(attrs, excluded_keys=excluded_keys | UI_MANAGED_CONFIG_KEYS, is_sensitive=is_sensitive_config_key)
+        super().__init__(attrs, can_remove=can_remove, excluded_keys=excluded_keys | UI_MANAGED_CONFIG_KEYS, is_sensitive=is_sensitive_config_key)
 
     @classmethod
     def render_options(cls, properties, excluded_keys, is_sensitive):
@@ -66,7 +65,7 @@ class KeyValueWidget(key_value.KeyValueWidget):
 
     @classmethod
     @lru_cache(maxsize=32)
-    def _render_config_options(cls, excluded_keys: frozenset[str]) -> tuple[str, SafeString]:
+    def _render_config_options(cls, excluded_keys: frozenset[str]):
         """Render installed schema metadata once per set of visible keys."""
         # Plugin schemas already live for the worker's lifetime. Rebuilding and
         # JSON-escaping their large autocomplete map on every Add/admin form
@@ -144,7 +143,7 @@ class ConfigEditorMixin(admin.ModelAdmin):
     ) -> forms.Field | None:
         """Use KeyValueWidget for the config JSON field."""
         if db_field.name == "config":
-            kwargs["widget"] = KeyValueWidget(excluded_keys=self.config_excluded_keys())
+            kwargs["widget"] = KeyValueWidget(can_remove=True, excluded_keys=self.config_excluded_keys())
             kwargs["show_hidden_initial"] = False  # The default hidden initial exposes write-only credentials.
         return super().formfield_for_dbfield(db_field, request, **kwargs)
 

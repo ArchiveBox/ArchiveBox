@@ -105,7 +105,8 @@ def delete_folder(folder_id, yes):
 @main.command("rules")
 def rule_schema():
     """Show supported smart rule fields, operators and sorting."""
-    from archivebox.core.smart_folders import OPERATORS, RuleQuery
+    from django_smart_folders.models import OPERATORS
+    from archivebox.core.smart_folders import RuleQuery
 
     write_record({"fields": RuleQuery.schema(), "operators": OPERATORS, "sort_fields": RuleQuery.sort_fields()})
 

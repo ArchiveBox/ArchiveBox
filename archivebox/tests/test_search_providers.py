@@ -1006,8 +1006,9 @@ def ripgrep_binary():
 
 
 def test_scan_is_only_available_without_a_configured_index(crawl, ripgrep_binary):
+    from archivebox.plugins.discovery import get_search_backends
     from archivebox.search.backends import get_available_backends, get_backend
-    from archivebox.search.config import get_search_mode
+    from archivebox.search.config import get_search_mode, get_search_mode_options
     from archivebox.search.query import apply_snapshot_search
 
     row = Snapshot.objects.create(crawl=crawl, url="https://eligible.example/item")
@@ -1033,6 +1034,7 @@ def test_scan_is_only_available_without_a_configured_index(crawl, ripgrep_binary
             },
         )
         assert get_backend(config).name == f"search_backend_{expected}"
+        assert set(get_available_backends(config)) == {expected}
         assert ("ripgrep" in get_available_backends(config)) == (expected == "ripgrep")
         assert (get_search_mode("contents:ripgrep", config=config) == "contents:ripgrep") == (expected == "ripgrep")
     assert list(SnapshotSearch(scope, 'domain:eligible.example "content-only-needle"', config=config, streaming=True).stream()) == [row.pk]
@@ -1046,7 +1048,12 @@ def test_scan_is_only_available_without_a_configured_index(crawl, ripgrep_binary
         },
     )
     assert get_backend(disabled) is None
-    assert "ripgrep" not in get_available_backends(disabled)
+    assert get_available_backends(disabled) == {}
+    assert not any(":" in option["value"] for option in get_search_mode_options(disabled))
+    for name in get_search_backends():
+        forced = f"contents:{name}"
+        assert get_search_mode(forced, config=disabled) == "contents"
+        assert not list(apply_snapshot_search(scope, "content-only-needle", search_mode=forced, config=disabled))
     assert not list(SnapshotSearch(scope, "content-only-needle", config=disabled).stream())
 
 

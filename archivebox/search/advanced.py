@@ -14,7 +14,8 @@ from django.db.models.lookups import Exact, IRegex, Regex
 
 from archivebox.core.models import ArchiveResult, Snapshot
 from django_rule_query import clean_field_value
-from archivebox.core.smart_folders import NEGATIVE_LOOKUPS, OPERATORS, RuleQuery, model_fields
+from django_smart_folders.models import NEGATIVE_LOOKUPS, OPERATORS
+from archivebox.core.smart_folders import RuleQuery
 from archivebox.machine.models import Process
 from archivebox.plugins.discovery import get_plugin_catalog
 from archivebox.search.language import PUBLIC_ADVANCED_FIELDS
@@ -28,7 +29,7 @@ URL_COUNT_LOOKUPS = ("exact", "gt", "gte", "lt", "lte")
 def regex_fields():
     # Process logs are searchable text. Never follow arbitrary relations from
     # Process into the machine or user, or expose process environment values.
-    fields = dict(model_fields())
+    fields = dict(RuleQuery.model_fields())
     for field in Process._meta.concrete_fields:
         if isinstance(field, (models.CharField, models.TextField)):
             fields[f"archiveresult__process__{field.name}"] = (field, True)
@@ -54,7 +55,7 @@ def search_lookups(admin, *, catalog):
                 if (hooks := plugin.filter_hooks("Snapshot"))
             }
         choices["statuses"] = ArchiveResult.StatusChoices.values
-        choices["json"] = [name for name, (field, _) in model_fields().items() if isinstance(field, models.JSONField)]
+        choices["json"] = [name for name, (field, _) in RuleQuery.model_fields().items() if isinstance(field, models.JSONField)]
         choices["regex"] = REGEX_LOOKUPS
     grouped = {}
     for field, ops in fields.items():
@@ -66,10 +67,10 @@ def search_lookups(admin, *, catalog):
 
 def result_scope(field):
     # A real field or a JSON key takes priority over a plugin of the same name.
-    if not field.startswith("archiveresult__") or field in model_fields() or field in regex_fields():
+    if not field.startswith("archiveresult__") or field in RuleQuery.model_fields() or field in regex_fields():
         return field, {}
     _, plugin, *parts = field.split("__")
-    if not parts or isinstance(model_fields().get(f"archiveresult__{plugin}", (None,))[0], models.JSONField):
+    if not parts or isinstance(RuleQuery.model_fields().get(f"archiveresult__{plugin}", (None,))[0], models.JSONField):
         return field, {}
     filters = {"plugin": plugin}
     if len(parts) >= 3 and parts[0].startswith("on_"):
@@ -116,9 +117,9 @@ def regex_term(field, lookup, text, db):
     # the current snapshot at execution time, never to a previous match.
     field, filters = result_scope(field)
     parent, _, key = field.rpartition("__")
-    json_key = key and isinstance(model_fields().get(parent, (None,))[0], models.JSONField)
+    json_key = key and isinstance(RuleQuery.model_fields().get(parent, (None,))[0], models.JSONField)
     if json_key:
-        multi = model_fields()[parent][1]
+        multi = RuleQuery.model_fields()[parent][1]
     elif field in regex_fields():
         multi = regex_fields()[field]
     else:
@@ -162,7 +163,7 @@ def advanced_term(rules, field, lookup, text, stack, db):
     # A plugin's top-level output_json key can be searched directly, e.g.
     # headers__status:429. Keep real Snapshot fields and their lookups first.
     plugin, _, key = field.partition("__")
-    if plugin not in model_fields() and plugin in get_plugin_catalog():
+    if plugin not in RuleQuery.model_fields() and plugin in get_plugin_catalog():
         if not key:
             column = Cast(KT(f"output_json__{lookup}"), models.TextField())
             return result_predicate({"plugin": plugin}, Exact(column, Value(text)), db)
@@ -196,7 +197,7 @@ def advanced_term(rules, field, lookup, text, stack, db):
     # the same plugin have different statuses. Keep negation outside EXISTS
     # just like the unscoped multi-valued relationship in Smart Folders.
     negative = lookup in NEGATIVE_LOOKUPS
-    lookup, value = clean_field_value(model_fields()[field][0], spec, NEGATIVE_LOOKUPS.get(lookup, lookup), value)
+    lookup, value = clean_field_value(RuleQuery.model_fields()[field][0], spec, NEGATIVE_LOOKUPS.get(lookup, lookup), value)
     path = field.removeprefix("archiveresult__")
     predicate = result_predicate(filters, Q(**{f"{path}__{lookup}": value}), db, path=path)
     return ~predicate if negative else predicate

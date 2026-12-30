@@ -32,6 +32,8 @@ def test_schedule_widget_preserves_field_and_media(form_class):
     form = form_class(prefix="first", initial={"schedule": "0 */6 * * *"}, **kwargs)
     field = form.fields["schedule"]
     assert isinstance(field.widget, forms.TextInput)
+    with pytest.raises(forms.ValidationError, match="Invalid schedule"):
+        field.clean("0 0 31 2 *")
     elements = Elements(str(form["schedule"])).elements
     inputs = [attrs for tag, attrs in elements if tag == "input"]
     assert len(inputs) == 1

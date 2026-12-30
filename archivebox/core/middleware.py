@@ -12,7 +12,6 @@ from django.contrib.sessions.backends.signed_cookies import SessionStore as Sign
 from django.contrib.sessions.middleware import SessionMiddleware
 from django.core.exceptions import DisallowedHost, ImproperlyConfigured
 from django.http import HttpResponseForbidden
-from django.http.request import MediaType
 import django_template_streaming
 from django.shortcuts import redirect
 from django.utils import timezone
@@ -366,12 +365,6 @@ class UIGZipMiddleware(django_template_streaming.UIGZipMiddleware):
         if asset and response.status_code in (200, 304):
             # Small and revalidated assets use the same cache key as gzip variants.
             patch_vary_headers(response, ("Accept-Encoding",))
-        if response.status_code == 200 and (add or settings_form):
-            patch_vary_headers(response, ("Accept-Encoding",))
-            # Django's gzip check also matches gzip;q=0, which opts out.
-            encodings = map(MediaType, request.headers.get("Accept-Encoding", "").split(","))
-            if not any(encoding.main_type == "gzip" and not encoding.sub_type and encoding.quality > 0 for encoding in encodings):
-                return response
         if response.status_code == 200 and (asset or snapshot_list or add or settings_form):
             return super().process_response(request, response)
         return response

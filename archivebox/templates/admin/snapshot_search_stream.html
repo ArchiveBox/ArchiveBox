@@ -8,420 +8,6 @@
     const externalProviders = {
       {% for name, operator in cl.external_providers.items %}'{{ name|escapejs }}': '{{ operator|escapejs }}',{% endfor %}
     };
-    {% include "includes/search_stream.js" %}
-
-    {% if cl.snapshot_view_plugin %}
-    // Plugin views already accept streamed rows. Follow Django's next links
-    // only after the search has settled, so a partial search cannot replace
-    // a page we have just appended or change its ordering underneath us.
-    let paging;
-    function watchNextPage() {
-      const form = document.getElementById('changelist-form');
-      const footer = form?.querySelector('.changelist-footer');
-      const rows = form?.querySelector('.cards, [data-snapshot-rows]');
-      if (!footer || !rows || !window.IntersectionObserver) return;
-      let nav = footer.querySelector('.queryset-pagination');
-      if (!nav) return;
-      const controller = new AbortController();
-      paging = controller;
-      const summary = form.querySelector('.action-summary');
-      const seen = new Set(Array.from(rows.children, row => row.dataset.snapshotId));
-      footer.classList.add('infinite-scroll');
-      let watching = false;
-      function observeNext() {
-        if (watching || !nav.querySelector('a[rel="next"]')) return;
-        watching = true;
-        // Album grouping runs on the next frame. Measure after the plugin
-        // has rendered those tracks, not while only the hidden inputs exist.
-        requestAnimationFrame(() => {
-          if (!form.isConnected || controller.signal.aborted) return;
-          // A partially filled grid row can be visible while the library
-          // pane still clips the footer. Observe the final card in that row,
-          // including the last paper in a multi-PDF snapshot.
-          const last = rows.lastElementChild;
-          const card = last?.matches('.card') ? last : last?.querySelector(':scope > .card:last-child');
-          observer.observe(card || footer);
-        });
-      }
-      const observer = new IntersectionObserver(async entries => {
-        if (!entries.some(entry => entry.isIntersecting) || controller.signal.aborted) return;
-        observer.disconnect();
-        // A hidden viewer leaves the footer in view indefinitely. Never walk
-        // the collection when none of the requested rows can be displayed.
-        // Music and Podcasts intentionally hide their source rows and
-        // render the grouped tracks alongside them inside the viewer.
-        if (getComputedStyle(rows.hidden ? rows.parentElement : rows).display === 'none') {
-          watching = false;
-          return;
-        }
-        const link = nav.querySelector('a[rel="next"]');
-        if (!link) return;
-        footer.setAttribute('aria-busy', 'true');
-        try {
-          const response = await fetch(link.href, {
-            signal: controller.signal,
-            headers: {'X-ArchiveBox-Search-Rows': '0', 'X-ArchiveBox-Search-Fragment': 'rows'}
-          });
-          if (!response.ok || response.redirected) throw new Error('Could not load next page');
-          const doc = searchFragment(await response.text());
-          if (!form.isConnected || controller.signal.aborted) return;
-          const incoming = doc.querySelector('#content-main .cards, #content-main [data-snapshot-rows]');
-          const next = doc.querySelector('.queryset-pagination');
-          // A search can expire or a capture can be added between offsets.
-          // Never append a provisional first page or duplicate action inputs.
-          const requested = new URL(link.href, location.href).searchParams.get('p');
-          if (!incoming || next?.querySelector('[aria-current="page"]')?.textContent !== requested) {
-            throw new Error('Unexpected snapshot page');
-          }
-          const across = form.querySelector('input.select-across')?.value === '1';
-          const added = [];
-          for (const row of Array.from(incoming.children)) {
-            const id = row.dataset.snapshotId;
-            if (!id || seen.has(id)) continue;
-            seen.add(id);
-            const box = row.querySelector('input.action-select');
-            if (box && across) {
-              box.checked = true;
-              box.closest('.card')?.classList.add('selected-card');
-            }
-            added.push(row);
-          }
-          rows.append(...added);
-          window.archiveboxInitLibraryRows?.(added);
-          if (summary) {
-            // The loaded selection scope counts snapshots, not tracks or PDFs.
-            summary.dataset.pageCount = String(seen.size);
-            summary.querySelector('.action-counter').dataset.actionsIcnt = String(seen.size);
-            form.dispatchEvent(new Event('change', {bubbles: true}));
-          }
-          nav = next;
-          watching = false;
-        } catch (error) {
-          if (controller.signal.aborted || !form.isConnected) return;
-          // Retain a working manual Next link when automatic loading fails.
-          footer.querySelector('.queryset-pagination')?.replaceWith(nav);
-          footer.classList.remove('infinite-scroll');
-        } finally {
-          footer.removeAttribute('aria-busy');
-        }
-      }, {rootMargin: '0px 0px 360px'});
-      const options = {passive: true, signal: controller.signal};
-      controller.signal.addEventListener('abort', () => observer.disconnect(), {once: true});
-      // IntersectionObserver reports the initial layout, even without user
-      // input. Arm it once per scroll, ignoring the sidebar and filter pane.
-      document.addEventListener('scroll', event => {
-        const pane = event.target === document ? document.scrollingElement : event.target;
-        if (pane?.contains(rows) && pane.scrollTop > 0) observeNext();
-      }, {...options, capture: true});
-      // A short first page can't produce a scroll event. A downward wheel
-      // gesture or upward swipe over the results still requests the next page.
-      form.addEventListener('wheel', event => {
-        if (event.deltaY > 0) observeNext();
-      }, options);
-      let touchY;
-      form.addEventListener('touchstart', event => { touchY = event.touches[0].clientY; }, options);
-      form.addEventListener('touchmove', event => {
-        if (event.touches[0].clientY < touchY) observeNext();
-      }, options);
-    }
-    {% endif %}
-
-    function setSearchLoading(controller) {
-      if (activeSearch !== controller) return;
-      var form = document.querySelector('form#changelist-search');
-      if (!form) return;
-      var toolbar = form.closest('#toolbar');
-      if (!toolbar) return;
-      var status = toolbar.parentElement.querySelector('.archivebox-search-stream-status');
-      if (!status) {
-        status = document.createElement('span');
-        status.className = 'archivebox-search-stream-status';
-        status.setAttribute('role', 'status');
-        status.setAttribute('aria-live', 'polite');
-        toolbar.after(status);
-      }
-      controller.progress.show(status);
-      form.setAttribute('aria-busy', 'true');
-    }
-
-    function clearSearchLoading(controller) {
-      if (activeSearch && activeSearch !== controller) return;
-      var form = document.querySelector('form#changelist-search');
-      if (!form) return;
-      var toolbar = form.closest('#toolbar');
-      if (!toolbar) return;
-      var status = toolbar.parentElement.querySelector('.archivebox-search-stream-status');
-      if (status) status.hidden = true;
-      form.removeAttribute('aria-busy');
-    }
-
-    function setChangelistSearchingState(controller) {
-      if (activeSearch !== controller) return;
-      var changelist = document.getElementById("changelist");
-      if (!changelist) return;
-
-      var results = changelist.querySelector(".results, .cards");
-      if (!results) {
-        results = document.createElement("div");
-        var toolbar = changelist.querySelector("#toolbar");
-        if (toolbar && toolbar.nextSibling) {
-          toolbar.parentNode.insertBefore(results, toolbar.nextSibling);
-        } else {
-          changelist.appendChild(results);
-        }
-      }
-      results.className = "results search-empty-state";
-      while (results.firstChild) results.removeChild(results.firstChild);
-      var message = document.createElement("p");
-      message.textContent = "Searching matching snapshots...";
-      results.appendChild(message);
-
-      // These controls describe the old membership (and its selection).
-      // The first result fragment restores the normal controls for this query.
-      {% if public %}
-      changelist.querySelector('.public-pagination')?.replaceChildren();
-      changelist.querySelectorAll('.action-total-count, [data-mobile-count]').forEach(node => node.replaceChildren());
-      {% else %}
-      changelist.querySelectorAll(".paginator, .actions, .action-summary").forEach(node => node.remove());
-      {% endif %}
-      return message;
-    }
-
-    function streamSnapshotSearch(eventOrForm, automatic = false) {
-      var search = startSearch(eventOrForm, automatic);
-      if (!search) return;
-      {% if cl.snapshot_view_plugin %}paging?.abort();{% endif %}
-      var {controller, listUrl} = search;
-      controller.progress = searchProgress({{ cl.list_per_page }}, {
-        matching: 'Matching snapshots', checked: 'Snapshots checked', providers: {sonic: 'Sonic', sqlite: 'SQLite'},
-      });
-      setSearchLoading(controller);
-      var requestedStart = Math.max(0, (Number(listUrl.searchParams.get("{% if public %}page{% else %}p{% endif %}")) - 1) * {{ cl.list_per_page }});
-      // A later page can already be populated by the previous stream. Keep
-      // it usable while this navigation resumes the search from its beginning.
-      var searchMessage = !requestedStart || !document.querySelector(".results tbody tr[data-snapshot-id], .cards > .card, [data-snapshot-rows] > [data-snapshot-id]")
-        ? setChangelistSearchingState(controller) : null;
-      var resultVersion = 0;
-      var token;
-      var failed = false;
-      var renderedRows = null;
-      var finished = false;
-      {% if public %}
-      function replaceRegionFromDocument(doc, selector) {
-        const next = doc.querySelector(selector);
-        const current = document.querySelector(selector);
-        if (next && current && !next.isEqualNode(current)) current.replaceChildren(...next.childNodes);
-      }
-      {% else %}
-      var previousSize = 0;
-      // Django Actions closes over this array for shift-click and select-all.
-      // Keep that binding valid when the stream adds or removes checkboxes.
-      var actionCheckboxes = [];
-      {% endif %}
-
-      function failSearch(error) {
-        if (activeSearch !== controller || controller.signal.aborted || error.name === "AbortError") return;
-        failed = true;
-        controller.abort();
-        clearSearchLoading(controller);
-        if (searchMessage?.isConnected) {
-          searchMessage.textContent = error.message || "Search could not finish.";
-        } else {
-          var status = document.querySelector("#changelist .archivebox-search-stream-status");
-          if (status) {
-            status.textContent = error.message || "Search could not finish.";
-            status.hidden = false;
-          }
-        }
-      }
-
-      function updateCount() {
-        // A SQL page token covers the page and its lookahead only. Its row
-        // count cannot replace the collection total supplied by the paginator.
-        if (token || finished || !renderedRows?.isConnected) return;
-        const main = document.getElementById("content-main");
-        const summary = main.querySelector(".action-summary");
-        const text = resultVersion.toLocaleString() + "+";
-        const footer = main.querySelector("[data-pagination-count]");
-        if (footer && footer.textContent !== text) footer.textContent = text;
-        if (!summary || (summary.dataset.displayCount === String(resultVersion) && summary.dataset.countExact === "false" &&
-            summary.dataset.countCached === "false")) return;
-        summary.dataset.resultCount = summary.dataset.fullResultCount = summary.dataset.displayCount = String(resultVersion);
-        summary.dataset.countExact = summary.dataset.countCached = "false";
-        const total = summary.querySelector(".action-match-count-static");
-        if (total) total.textContent = text;
-        const options = summary.querySelector(".snapshot-across-options");
-        if (options) options.hidden = resultVersion <= Number(summary.dataset.pageCount);
-        main.querySelector("#changelist-form")?.dispatchEvent(new Event("change", {bubbles: true}));
-      }
-
-      function renderResults(response) {
-        if (!response.ok) throw new Error("Could not load snapshot results");
-        const retained = Number(response.headers.get("X-ArchiveBox-Search-Retained"));
-        return response.text().then(function(html) {
-            if (controller.signal.aborted) return;
-            var doc = searchFragment(html);
-            var nextMain = doc.getElementById("content-main");
-            var currentMain = document.getElementById("content-main");
-            {% if public %}
-            if (!renderedRows) window.archiveboxRefreshLibraryExportLinks?.(doc, listUrl.searchParams);
-            // The count menu is already bound to the live trigger.
-            // Update its labels in place so it survives successive searches.
-            replaceRegionFromDocument(doc, '.action-total-count');
-            replaceRegionFromDocument(doc, '[data-mobile-count]');
-            Object.assign(currentMain.querySelector('.action-summary').dataset, nextMain.querySelector('.action-summary').dataset);
-            replaceRegionFromDocument(doc, '.public-snapshot-count');
-            // Empty states and tables share the results container. Only
-            // reconcile rows when both responses contain an actual table.
-            renderedRows = currentMain.querySelector('#result_list tbody');
-            if (renderedRows && nextMain.querySelector('#result_list tbody')) {
-              replaceRegionFromDocument(doc, '#result_list caption');
-              const added = syncSearchRows(renderedRows, nextMain.querySelector('#result_list tbody'), retained, 'snapshotId');
-              window.archiveboxInitLibraryRows?.(added);
-            } else {
-              currentMain.querySelector('.results').replaceWith(nextMain.querySelector('.results'));
-              renderedRows = currentMain.querySelector('#result_list tbody');
-              if (renderedRows) window.archiveboxInitLibraryRows?.(Array.from(renderedRows.children));
-            }
-            const footer = nextMain.querySelector('.public-pagination');
-            if (footer) currentMain.querySelector('.public-pagination')?.replaceWith(footer);
-            setSearchLoading(controller);
-            {% else %}
-            var rowsSelector = '#result_list tbody, .cards, [data-snapshot-rows]';
-            var nextRows = nextMain?.querySelector(rowsSelector);
-            if (renderedRows?.isConnected && nextRows && renderedRows.tagName === nextRows.tagName) {
-              const across = currentMain.querySelector('input.select-across')?.value === '1';
-              const added = syncSearchRows(renderedRows, nextRows, retained, 'snapshotId');
-              if (added.length) sortExternalRows(renderedRows);
-              const boxes = renderedRows.querySelectorAll('input.action-select');
-              actionCheckboxes.splice(0, actionCheckboxes.length, ...boxes);
-              for (const row of added) {
-                const box = row.querySelector('input.action-select');
-                if (across && box) {
-                  box.checked = true;
-                  row.classList.add(row.matches('tr') ? 'selected' : 'selected-card');
-                }
-              }
-              if (added.length || renderedRows.children.length !== previousSize) {
-                window.archiveboxInitLibraryRows?.(added);
-              }
-              previousSize = renderedRows.children.length;
-              const summary = currentMain.querySelector('.action-summary');
-              const nextSummary = nextMain.querySelector('.action-summary');
-              if (summary && nextSummary) {
-                for (const key of ['pageCount', 'resultCount', 'fullResultCount', 'countExact', 'displayCount', 'countCached']) {
-                  if (summary.dataset[key] !== nextSummary.dataset[key]) summary.dataset[key] = nextSummary.dataset[key];
-                }
-                const counter = summary.querySelector('.action-counter');
-                counter.dataset.actionsIcnt = String(boxes.length);
-                const toggle = currentMain.querySelector('#action-toggle');
-                if (toggle) toggle.checked = boxes.length > 0 && Array.from(boxes).every(box => box.checked);
-                const options = summary.querySelector('.snapshot-across-options');
-                if (options) options.hidden = nextSummary.querySelector('.snapshot-across-options').hidden;
-                const total = summary.querySelector('.action-total-count');
-                const nextTotal = nextSummary.querySelector('.action-total-count');
-                if (total.innerHTML !== nextTotal.innerHTML) total.replaceChildren(...nextTotal.childNodes);
-                currentMain.querySelector('#changelist-form').dispatchEvent(new Event('change', {bubbles: true}));
-              }
-              const footer = currentMain.querySelector('.paginator');
-              const nextFooter = nextMain.querySelector('.paginator');
-              if (footer && nextFooter && !footer.isEqualNode(nextFooter)) footer.replaceWith(nextFooter);
-            } else if (nextMain?.querySelector("#changelist") && currentMain) {
-              // Capture at replacement time: a user can select rows while this
-              // refresh is in flight. New matches inherit an all-results selection.
-              var selectedIds = new Set(Array.from(currentMain.querySelectorAll('input.action-select:checked'), function(input) { return input.value; }));
-              var selectAcross = currentMain.querySelector('input.select-across')?.value === '1';
-              window.archiveboxRefreshLibraryExportLinks?.(doc, listUrl.searchParams);
-              if (automatic) {
-                // Keep the live editor, caret, undo stack and mobile keyboard
-                // attached. The filter toggles close over one another.
-                for (const selector of ['#changelist-form', '#changelist-filter', '#changelist-toolbar-filter-toggle']) {
-                  currentMain.querySelector(selector)?.replaceWith(nextMain.querySelector(selector));
-                }
-                currentMain.querySelector('#changelist').className = nextMain.querySelector('#changelist').className;
-                nextMain = currentMain;
-              } else {
-                currentMain.replaceWith(nextMain);
-              }
-              renderedRows = nextRows;
-              previousSize = nextRows?.children.length || 0;
-              actionCheckboxes = Array.from(nextMain.querySelectorAll("tr input.action-select"));
-              if (window.Actions && actionCheckboxes.length) window.Actions(actionCheckboxes);
-              if (window.archiveboxInitAdminChangelist) window.archiveboxInitAdminChangelist();
-              window.djangoAdminChangeList?.initFilters();
-              nextMain.querySelectorAll('input.action-select').forEach(function(input) {
-                input.checked = selectAcross || selectedIds.has(input.value);
-                input.closest('tr')?.classList.toggle('selected', input.checked);
-                input.closest('.card')?.classList.toggle('selected-card', input.checked);
-              });
-              // Let Django recompute its checkbox/count UI before restoring
-              // select_across, which is independent of the current page size.
-              var checkbox = nextMain.querySelector('input.action-select');
-              if (checkbox) checkbox.dispatchEvent(new Event('change', {bubbles: true}));
-              if (selectAcross) nextMain.querySelector('.actions .question a')?.click();
-              nextMain.querySelectorAll('input.select-across').forEach(function(input) { input.value = selectAcross ? '1' : '0'; });
-              if (selectAcross) nextMain.querySelector('.actions .question a')?.click();
-              nextMain.querySelector('#changelist-form')?.dispatchEvent(new Event('change', {bubbles: true}));
-              setSearchLoading(controller);
-              history.replaceState(null, "", listUrl);
-            } else {
-              throw new Error("Missing snapshot results");
-            }
-            {% endif %}
-            updateCount();
-            window.archiveboxLoadPagination?.();
-        });
-      }
-
-      // Layout navigation must use the submitted query even while the old
-      // toolbar is still displayed and streamed results are in flight.
-      history.replaceState(null, "", listUrl);
-      window.archiveboxFetchSearch(listUrl, controller)
-        .then(async function(response) {
-          token = response.headers.get("X-ArchiveBox-Search-Page");
-          if (response.status === 204) {
-            finished = true;
-            const headers = {"X-Requested-With": "XMLHttpRequest", "X-ArchiveBox-Search-Fragment": "rows"};
-            return renderResults(await fetch(listUrl, {headers, signal: controller.signal, priority: automatic ? 'low' : 'auto'}));
-          }
-          if (response.status === 400) throw new Error(await response.text());
-          if (!response.ok || !response.body || !(response.headers.get("Content-Type") || "").startsWith("text/plain")) {
-            throw new Error("Unexpected snapshot search stream response");
-          }
-          var reader = response.body.getReader();
-          var decoder = new TextDecoder();
-          var buffer = "";
-          function read() {
-            return reader.read().then(async function(result) {
-              buffer += decoder.decode(result.value || new Uint8Array(), {stream: !result.done});
-              var lines = buffer.split("\n");
-              buffer = lines.pop();
-              for (const line of lines) {
-                if (!line.trim() || controller.progress.work(line.trim())) continue;
-                const fragment = searchResultFragment(line);
-                if (fragment) {
-                  resultVersion = fragment.count;
-                  finished = fragment.done;
-                  await renderResults(fragment.response);
-                  continue;
-                }
-                resultVersion = parseInt(line.trim(), 10);
-              }
-              controller.progress.count(resultVersion);
-              updateCount();
-              if (!result.done) return read();
-            });
-          }
-          return read();
-        })
-        .catch(failSearch)
-        .finally(() => {
-          finishSearch(controller, failed);
-          {% if cl.snapshot_view_plugin %}
-          if (!failed && !controller.signal.aborted && !activeSearch) watchNextPage();
-          {% endif %}
-        });
-    }
 
     // The provider streams transient rows. Reorder only this table, keeping
     // the stream open and preserving arrival order within each source.
@@ -442,17 +28,40 @@
       button.querySelector('span').textContent = asc ? '↑' : '↓';
       sortExternalRows(header.closest('table').tBodies[0]);
     });
-    watchSearchInput(streamSnapshotSearch);
-    document.addEventListener("submit", streamSnapshotSearch);
+
+    const options = {
+      fetchSearch: window.archiveboxFetchSearch,
+      pageSize: {{ cl.list_per_page }},
+      labels: {matching: 'Matching snapshots', checked: 'Snapshots checked'},
+      loading: 'Searching matching snapshots...',
+      headerPrefix: 'X-ArchiveBox-Search-',
+      statusClass: 'archivebox-search-stream-status',
+      idKey: 'snapshotId',
+      rowContainer: '[data-snapshot-rows]',
+      acrossSelector: '.snapshot-across-options',
+      {% if public %}readOnly: true, countSelector: '.public-snapshot-count',{% endif %}
+      {% if cl.snapshot_view_plugin %}infiniteScroll: true,{% endif %}
+      // Deferred admin scripts register these handlers after this block runs.
+      initRows: rows => window.archiveboxInitLibraryRows?.(rows),
+      initActions: () => window.archiveboxInitAdminChangelist?.(),
+      refreshLinks: (doc, params) => window.archiveboxRefreshLibraryExportLinks?.(doc, params),
+      loadPagination: () => window.archiveboxLoadPagination?.(),
+      sortRows: sortExternalRows,
+      prepareQuery(listUrl, query, automatic) {
+        listUrl.searchParams.delete('external');
+        // Only an explicit submission may contact an external service.
+        // The server's search parser resolves the operator and its value.
+        if (automatic && Object.values(externalProviders).some(key => key && query.toLowerCase().includes(key + ':'))) return false;
+      }
+    };
     {% if request.GET.q and not cl.search_stream_complete or cl.external_provider %}
     var initialForm = document.getElementById("changelist-search");
-    if (initialForm && initialForm.tagName === "FORM" && (new URL(location.href).searchParams.has("external") || String(new FormData(initialForm).get("q") || "").trim())) {
-      streamSnapshotSearch(initialForm);
+    if (initialForm?.tagName === "FORM" && (new URL(location.href).searchParams.has("external") || String(new FormData(initialForm).get("q") || "").trim())) {
+      options.initialForm = initialForm;
     }
     {% endif %}
-    {% if cl.snapshot_view_plugin %}
-    if (!activeSearch) watchNextPage();
-    {% endif %}
+    const streamSnapshotSearch = changelistSearch(options);
+    document.addEventListener("submit", streamSnapshotSearch);
   })();
 </script>
 {% endif %}

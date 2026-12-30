@@ -6,6 +6,7 @@ import sys
 import time
 
 from django_search_stream import SearchProgress as BaseSearchProgress
+from archivebox.plugins.output_groups import display_plugin_name
 
 
 class SearchProgress(BaseSearchProgress):
@@ -35,5 +36,5 @@ class SearchProgress(BaseSearchProgress):
     def sample(self):
         key, data = super().sample()
         if "provider" in data:
-            data["provider"] = data["provider"].removeprefix("search_backend_")
+            data["provider"] = display_plugin_name(data["provider"])
         return key, data

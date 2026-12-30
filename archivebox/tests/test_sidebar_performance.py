@@ -36,7 +36,7 @@ def test_large_sidebar_shares_one_action_menu(admin_client, admin_user, mode):
 @pytest.mark.django_db
 def test_sidebar_cursors_search_and_parent_order(admin_client, admin_user):
     from archivebox.core.models import Folder
-    from archivebox.core.smart_folders import CHILDREN_RULES
+    from django_smart_folders.models import CHILDREN_RULES
     import re
 
     parent = Folder.objects.create(name="Parent", rules=CHILDREN_RULES)

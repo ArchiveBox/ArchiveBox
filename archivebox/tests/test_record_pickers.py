@@ -225,7 +225,7 @@ def test_folder_picker_large_hierarchy_in_browser(live_server, browser_runtime, 
 
     from playwright.sync_api import expect, sync_playwright
 
-    from archivebox.core.smart_folders import CHILDREN_RULES
+    from django_smart_folders.models import CHILDREN_RULES
     from archivebox.machine.models import Machine
 
     roots = [Folder(name=f"Root {i:02}", rules=CHILDREN_RULES) for i in range(10)]

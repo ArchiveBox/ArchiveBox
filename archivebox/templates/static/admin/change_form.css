@@ -149,12 +149,6 @@
     .tag-pills:empty { display: none; }
     .record-picker { flex: 1; min-width: 0; }
     .field-output_dir .readonly { font: 13px/1.6 monospace; word-break: break-all; color: light-dark(#526070, var(--muted)); }
-    .kv-inputs button[data-remove-config-row] {
-        background: var(--paper) !important;
-        border: 1px solid var(--control-line) !important;
-        color: var(--error-fg) !important;
-        min-height: 34px;
-    }
     .field-config > div > label, .collapse .field-output_dir > div > label, .collapse .field-overrides > div > label { display: none; }
     .form-row:is(.field-abspath, .field-sha256) input { font: 13px/1.5 ui-monospace, monospace; }
     .field-output_dir, .field-sha256 { overflow-wrap: anywhere; }

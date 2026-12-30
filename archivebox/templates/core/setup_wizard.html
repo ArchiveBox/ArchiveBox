@@ -1,7 +1,7 @@
 {% load static core_tags %}
 <link rel="stylesheet" href="{% static 'plugins/config.css' %}">
 <link rel="stylesheet" href="{% static 'setup_wizard.css' %}">
-<dialog id="archivebox-setup-wizard" aria-labelledby="archivebox-setup-title"
+<dialog class="plugin-config-setup" id="archivebox-setup-wizard" aria-labelledby="archivebox-setup-title"
         data-machine-admin-url="{{ machine_admin_url }}" data-public-index="{{ public_index|yesno:'true,false' }}"
         data-base-url="{{ suggested_base_url }}" data-permissions="{{ permissions }}">
   <div class="abx-setup-panel">
@@ -119,7 +119,7 @@
           <div><label data-setting="EMAIL_HOST">SMTP host</label></div>
           <div><label data-setting="EMAIL_PORT">Port</label></div>
           <div><label>Encryption
-            <select id="archivebox-setup-encryption">
+            <select class="plugin-config-input" id="archivebox-setup-encryption">
               <option value="tls">STARTTLS</option>
               <option value="ssl">SSL/TLS</option>
               <option value="none">None</option>

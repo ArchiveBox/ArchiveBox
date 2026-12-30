@@ -48,7 +48,6 @@ class DomainCrawlForm(forms.Form):
         initial=lambda: ceil(get_config(resolve_plugins=False).CRAWL_TIMEOUT / 60),
     )
     schedule = ScheduleField(
-        check_next_run=True,
         required=False,
         max_length=64,
         label="Repeat (optional)",

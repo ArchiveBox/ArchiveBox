@@ -10,7 +10,8 @@ from ninja.errors import HttpError
 from pydantic import Field
 
 from archivebox.core.models import Folder, Snapshot
-from archivebox.core.smart_folders import OPERATORS, RuleQuery
+from django_smart_folders.models import OPERATORS
+from archivebox.core.smart_folders import RuleQuery
 from .auth import authenticated_user_from_request
 
 router = Router(tags=["Folders"])

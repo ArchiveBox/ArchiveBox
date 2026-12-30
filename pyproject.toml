@@ -44,23 +44,24 @@ dependencies = [
     "django-admin-change-form @ https://github.com/ArchiveBox/django-admin-change-form/archive/f8cbf7d9d24f3a400583bf177d206a391dc066d4.tar.gz",
     "django-admin-change-list @ https://github.com/ArchiveBox/django-admin-change-list/archive/eb08565cf35bd5e0c398e77fd06883c1d195fef7.tar.gz",
     "django-admin-timing @ https://github.com/ArchiveBox/django-admin-timing/archive/f0298ed81dc3d59cc8092ae710fd697056bcb3ca.tar.gz",
-    "django-compact-uuid @ https://github.com/ArchiveBox/django-compact-uuid/archive/13aac7243f9c74efedd6d32e108b7391999d1f17.tar.gz",
+    "django-compact-uuid @ https://github.com/ArchiveBox/django-compact-uuid/archive/00706dfe613f2634c6377d415f2df3045992efc7.tar.gz",
     "django-folder-sidebar @ https://github.com/ArchiveBox/django-folder-sidebar/archive/4fe8e7cc1086b5c5d55b84c7cea5883cc0a1be07.tar.gz",
-    "django-key-value-editor @ https://github.com/ArchiveBox/django-key-value-editor/archive/b0d35f3eff5c12f51e56af55055daa7e56ea0a46.tar.gz",
+    "django-key-value-editor @ https://github.com/ArchiveBox/django-key-value-editor/archive/9d9ad7949055f5b46c212b8c571bf77f1e433cc1.tar.gz",
     "django-migration-live-progress @ https://github.com/ArchiveBox/django-migration-live-progress/archive/0daffde9c555eae571d733f17426845bd48e21e0.tar.gz",
-    "django-permission-grid @ https://github.com/ArchiveBox/django-permission-grid/archive/da57af6c260e7f1eb03db3e0829fa4972b411f58.tar.gz",
-    "django-queryset-pagination @ https://github.com/ArchiveBox/django-queryset-pagination/archive/94c61b0bcc669ed8035f77cfef83c31105c1b36e.tar.gz",
-    "django-record-picker @ https://github.com/ArchiveBox/django-record-picker/archive/a1b9a7715ad6c4639974e876a978af5e4ffb1c67.tar.gz",
-    "django-rule-query @ https://github.com/ArchiveBox/django-rule-query/archive/f1c42129a3375a83c4c7a197a4a4c88f12fbf243.tar.gz",
-    "django-schedule-presets @ https://github.com/ArchiveBox/django-schedule-presets/archive/fee0ed8e2342fb51ab8bb5db589e256b39f921a5.tar.gz",
-    "django-search-backends @ https://github.com/ArchiveBox/django-search-backends/archive/888f3ce43be6494738cf25c46842fc8cf7db1281.tar.gz",
+    "django-permission-grid @ https://github.com/ArchiveBox/django-permission-grid/archive/7846656b45eadf1fbbd61b48488a96fb59c303fa.tar.gz",
+    "django-queryset-pagination>=0.1.0",
+    "django-record-picker>=0.1.0",
+    "django-rule-query>=0.1.0",
+    "django-schedule-presets @ https://github.com/ArchiveBox/django-schedule-presets/archive/e69cd5f3eb8dbbaa18c996cb63789c3dd62487b7.tar.gz",
+    "django-search-backends @ https://github.com/ArchiveBox/django-search-backends/archive/75821393e1d23b2dec73f867eeee838d4286e031.tar.gz",
     "django-search-query-input @ https://github.com/ArchiveBox/django-search-query-input/archive/22c4b7e745ca16c58c03f67770c3260878e0cd5d.tar.gz",
-    "django-search-query-language @ https://github.com/ArchiveBox/django-search-query-language/archive/70ba11766bf5fb456a7597e41d84c3c42dcd1bab.tar.gz",
-    "django-search-stream @ https://github.com/ArchiveBox/django-search-stream/archive/e4085c72dbd7d6c0ff5b8ce7fcaf0828bb219929.tar.gz",
+    "django-search-query-language>=0.1.0",
+    "django-search-stream @ https://github.com/ArchiveBox/django-search-stream/archive/52f08ee988b59739fb7d75c1bdef28f7de752c5e.tar.gz",
+    "django-smart-folders @ https://github.com/ArchiveBox/django-smart-folders/archive/60a5c129cef227f31e4aa6b6030bfe3a0b97c0f9.tar.gz",
     "django-sqlite-backend @ https://github.com/ArchiveBox/django-sqlite-backend/archive/16ba3cacac6728ea23af22e5a64c14ff45c11808.tar.gz",
     "django-streaming-zip @ https://github.com/ArchiveBox/django-streaming-zip/archive/f3ff770966ae818646717deacb8d799a8f25cafc.tar.gz",
     "django-tag-editor @ https://github.com/ArchiveBox/django-tag-editor/archive/dfd7d5014a803e7c10e0762feee39933a5133316.tar.gz",
-    "django-template-streaming @ https://github.com/ArchiveBox/django-template-streaming/archive/fe3fd813c8c56d0c9de815aee6c723cbc5367048.tar.gz",
+    "django-template-streaming @ https://github.com/ArchiveBox/django-template-streaming/archive/a61650b3937f97703941ddaadbbebd62f311232e.tar.gz",
     "django-url-rules @ https://github.com/ArchiveBox/django-url-rules/archive/626455cb677aa4b1b80c7b4d6b141c83f930ba49.tar.gz",
     "django-storages[s3]>=1.14.6",
     # Psycopg's binary extra already excludes PyPy. Express that split with the
@@ -205,7 +206,7 @@ environments = ["sys_platform == 'darwin'", "sys_platform == 'linux'"]
 package = true
 exclude-newer = "5 days"
 # The release coordinator pins these packages as soon as they publish.
-exclude-newer-package = { abx-plugins = "2100-01-01T00:00:00Z", abx-dl = "2100-01-01T00:00:00Z", abxpkg = "2100-01-01T00:00:00Z", abxbus = "1 second" }
+exclude-newer-package = { abx-plugins = "2100-01-01T00:00:00Z", abx-dl = "2100-01-01T00:00:00Z", abxpkg = "2100-01-01T00:00:00Z", abxbus = "1 second", django-queryset-pagination = "1 second", django-record-picker = "1 second", django-rule-query = "1 second", django-search-query-language = "1 second" }
 # compile-bytecode = true
 
 [build-system]

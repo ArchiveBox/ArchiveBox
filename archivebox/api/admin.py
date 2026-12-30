@@ -34,6 +34,8 @@ class APITokenAdmin(SuperuserAdminMixin, BaseModelAdmin):
     def formfield_for_manytomany(self, db_field, request, **kwargs):
         if db_field.name == "permissions":
             kwargs["widget"] = PermissionWidget
+            # The grid groups permissions by model, so load each content type with its permissions.
+            kwargs["queryset"] = db_field.remote_field.model.objects.select_related("content_type")
         return super().formfield_for_manytomany(db_field, request, **kwargs)
 
     list_display = ("created_at", "id", "created_by", "token_redacted", "expires", "restricted")

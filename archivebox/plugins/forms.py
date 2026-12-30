@@ -1,6 +1,7 @@
 __package__ = "archivebox.plugins"
 
 from django.http import QueryDict
+from django_key_value_editor.fields import config_field, config_label, schema_types, schema_enum
 import json
 import os
 import re
@@ -50,15 +51,6 @@ def get_plugin_choices():
     return [(name, name) for name in get_plugins()]
 
 
-def _config_label(name: str) -> str:
-    acronyms = {"api", "css", "fps", "html", "http", "https", "id", "json", "pdf", "ssl", "ui", "url", "urls"}
-    words = name.replace("_", " ").split()
-    return " ".join(
-        word.upper() if word.lower() in acronyms else (word.capitalize() if index == 0 else word.lower())
-        for index, word in enumerate(words)
-    )
-
-
 def get_plugin_choice_label(plugin_name: str, plugin_configs: dict[str, dict]) -> str:
     schema = plugin_configs.get(plugin_name, {})
     description = str(schema.get("description") or "").strip()
@@ -79,7 +71,7 @@ def get_plugin_choice_label(plugin_name: str, plugin_configs: dict[str, dict]) -
     return format_html(
         '<span class="plugin-choice-icon">{}</span><span class="plugin-choice-name">{}</span>',
         icon_html,
-        str(schema.get("title") or _config_label(plugin_name)),
+        str(schema.get("title") or config_label(plugin_name)),
     )
 
 
@@ -106,36 +98,16 @@ def config_quantity_unit(config_key: str, description: str) -> str:
     return ""
 
 
-def _schema_types(schema: Mapping[str, Any]) -> list[str]:
-    if "anyOf" in schema:
-        return [kind for option in schema["anyOf"] for kind in _schema_types(option)]
-    raw_type = schema.get("type") or "string"
-    if isinstance(raw_type, list):
-        return [str(item) for item in raw_type]
-    return [str(raw_type)]
-
-
-def _schema_enum(schema: Mapping[str, Any]):
-    items = schema.get("items")
-    return schema.get("enum") or (items.get("enum") if isinstance(items, Mapping) else None)
-
-
-def _jsonish(value: Any) -> str:
-    if isinstance(value, str):
-        return value
-    return json.dumps(value, sort_keys=True, default=str)
-
-
 def _same_config_value(left: Any, right: Any) -> bool:
     return json.dumps(left, sort_keys=True, default=str) == json.dumps(right, sort_keys=True, default=str)
 
 
 def _coerce_plugin_config_value(raw_value: Any, schema: Mapping[str, Any]) -> Any:
-    schema_types = _schema_types(schema)
-    if raw_value == "" and "null" in schema_types:
+    types = schema_types(schema)
+    if raw_value == "" and "null" in types:
         return None
 
-    if "boolean" in schema_types:
+    if "boolean" in types:
         if isinstance(raw_value, bool):
             return raw_value
         value = str(raw_value).strip().lower()
@@ -145,7 +117,7 @@ def _coerce_plugin_config_value(raw_value: Any, schema: Mapping[str, Any]) -> An
             return False
         raise forms.ValidationError("Must be true or false.")
 
-    if "integer" in schema_types:
+    if "integer" in types:
         value = int(str(raw_value).strip())
         minimum = schema.get("minimum")
         maximum = schema.get("maximum")
@@ -157,7 +129,7 @@ def _coerce_plugin_config_value(raw_value: Any, schema: Mapping[str, Any]) -> An
             raise forms.ValidationError(f"Must be greater than {schema['exclusiveMinimum']}.")
         return value
 
-    if "number" in schema_types:
+    if "number" in types:
         value = float(str(raw_value).strip())
         minimum = schema.get("minimum")
         maximum = schema.get("maximum")
@@ -169,7 +141,7 @@ def _coerce_plugin_config_value(raw_value: Any, schema: Mapping[str, Any]) -> An
             raise forms.ValidationError(f"Must be greater than {schema['exclusiveMinimum']}.")
         return value
 
-    if "array" in schema_types:
+    if "array" in types:
         if isinstance(raw_value, list):
             values = raw_value
         else:
@@ -181,14 +153,14 @@ def _coerce_plugin_config_value(raw_value: Any, schema: Mapping[str, Any]) -> An
             )
         if not isinstance(values, list):
             raise forms.ValidationError("Must be a JSON array.")
-        if enum := _schema_enum(schema):
+        if enum := schema_enum(schema):
             choices = {str(item): item for item in enum}
             if any(str(item) not in choices for item in values):
                 raise forms.ValidationError("Choose values from the available options.")
             return [choices[str(item)] for item in values]
         return values
 
-    if "object" in schema_types:
+    if "object" in types:
         value = str(raw_value).strip()
         if not value:
             return {}
@@ -246,7 +218,7 @@ class PluginConfigFormMixin(forms.BaseForm):
         return keys
 
     def submitted_setting(self, name, schema):
-        if "array" in _schema_types(schema) and _schema_enum(schema):
+        if "array" in schema_types(schema) and schema_enum(schema):
             return [value for value in cast(QueryDict, self.data).getlist(name) if value != ""]
         return self.data.get(name)
 
@@ -384,7 +356,7 @@ class PluginConfigFormMixin(forms.BaseForm):
         # Importers are source commands rather than capture selections. Pages
         # that expose their settings opt in through plugin_group_specs.
         extra_categories = sorted(set(grouped_plugins) - known_categories - {"importers"})
-        category_specs.extend((category, "other_plugins", _config_label(category)) for category in extra_categories)
+        category_specs.extend((category, "other_plugins", config_label(category)) for category in extra_categories)
         return [
             (
                 field_name,
@@ -469,7 +441,7 @@ class PluginConfigFormMixin(forms.BaseForm):
                     schema = {**schema, "enum": [value for value, _label in PERMISSIONS_CHOICES]}
                 field = self._build_plugin_config_field("archivebox", key, schema, runtime_config)
                 field["section_label"] = (
-                    "" if group == "crawl_defaults" else section_labels.get(section, _config_label(section.removesuffix("_CONFIG")))
+                    "" if group == "crawl_defaults" else section_labels.get(section, config_label(section.removesuffix("_CONFIG")))
                 )
                 sections[group].append(field)
             sections["server"].sort(key=lambda field: field["section_label"] != "Server")
@@ -553,7 +525,7 @@ class PluginConfigFormMixin(forms.BaseForm):
             properties = schema.get("properties") or {}
             enabled_config_key = f"{str(plugin_name).upper()}_ENABLED"
             enabled_prop_schema = properties.get(enabled_config_key)
-            if not isinstance(enabled_prop_schema, dict) or "boolean" not in _schema_types(enabled_prop_schema):
+            if not isinstance(enabled_prop_schema, dict) or "boolean" not in schema_types(enabled_prop_schema):
                 enabled_config_key = ""
             config_fields = [
                 self._build_plugin_config_field(str(plugin_name), str(config_key), prop_schema, runtime_config)
@@ -599,8 +571,6 @@ class PluginConfigFormMixin(forms.BaseForm):
     ) -> dict[str, Any]:
         if "anyOf" in prop_schema:
             prop_schema = {**next((part for part in prop_schema["anyOf"] if part.get("type") != "null"), {}), **prop_schema}
-        schema_types = _schema_types(prop_schema)
-        enum = _schema_enum(prop_schema)
         input_name = _plugin_config_input_name(plugin_name, config_key)
         current_value = runtime_config.get(config_key, prop_schema.get("default", ""))
         if self.is_bound and input_name in self.data and config_key not in self.environment_keys:
@@ -609,110 +579,50 @@ class PluginConfigFormMixin(forms.BaseForm):
             except (TypeError, ValueError, json.JSONDecodeError, forms.ValidationError):
                 current_value = self.data.get(input_name)
 
-        default_value = prop_schema.get("default", "")
-        fallback_key = prop_schema.get("x-fallback")
-        default_display = f"{{{fallback_key}}}" if fallback_key else default_value
         from archivebox.config.common import is_sensitive_config_key
 
-        is_sensitive = bool(prop_schema.get("x-sensitive")) or is_sensitive_config_key(config_key)
-        input_value = "" if is_sensitive else _jsonish(current_value)
-        field_kind = "text"
-        input_type = "text"
-        options = []
-
-        if "boolean" in schema_types:
-            field_kind = "boolean"
-            input_value = "true" if bool(current_value) else "false"
-        elif isinstance(enum, list) and enum:
-            field_kind = "select"
-            options = [
-                {
-                    "value": str(option),
-                    "label": str(option),
-                    "selected": str(option) in {str(item) for item in current_value}
-                    if "array" in schema_types and isinstance(current_value, list)
-                    else str(option) == str(current_value),
-                }
-                for option in enum
-            ]
-        elif "integer" in schema_types or "number" in schema_types:
-            field_kind = "number"
-            input_type = "number"
-        elif "array" in schema_types or "object" in schema_types:
-            field_kind = "json"
-            input_value = "" if is_sensitive else json.dumps(current_value, indent=2, sort_keys=True, default=str)
-        elif is_sensitive:
-            input_type = "password"
-        else:
-            input_value = "" if current_value is None else str(current_value)
-
-        description = str(prop_schema.get("description") or "").strip()
-        quantity_kind = ""
-        unit = "s"
-        quantity_format = "base"
-        if field_kind == "number":
-            unit = config_quantity_unit(config_key, description)
-            if unit:
-                quantity_kind = "bytes" if unit == "B" else "duration"
-            else:
-                unit = "s"
-        elif field_kind == "text" and prop_schema.get("pattern") == r"^\d+[kmgKMG]?$":
-            quantity_kind, unit, quantity_format = "bytes", "B", "size-suffix"
+        label = (
+            config_label(config_key)
+            if plugin_name == "archivebox" and not prop_schema.get("x-scope")
+            else (prop_schema.get("title") or config_label(config_key.removeprefix(f"{plugin_name.upper()}_")))
+        )
+        unit = config_quantity_unit(config_key, str(prop_schema.get("description") or ""))
+        field = config_field(
+            config_key,
+            {**prop_schema, "unit": unit},
+            current_value,
+            input_name=input_name,
+            label=label,
+            is_sensitive=bool(prop_schema.get("x-sensitive")) or is_sensitive_config_key(config_key),
+        )
+        if field["kind"] == "text" and prop_schema.get("pattern") == r"^\d+[kmgKMG]?$":
+            field.update(quantity_kind="bytes", unit="B", quantity_format="size-suffix")
         elif config_key == "DELETE_AFTER":
-            quantity_kind, unit, quantity_format = "duration", "s", "retention"
+            field.update(quantity_kind="duration", unit="s", quantity_format="retention")
 
         plugin_choices = []
         if config_key == "CRAWL_DISCOVERY_PLUGINS":
             plugin_choices = [
-                {"value": name, "label": str(plugin.manifest.get("title") or _config_label(name))}
+                {"value": name, "label": str(plugin.manifest.get("title") or config_label(name))}
                 for name, plugin in get_plugin_catalog().items()
                 if not plugin.config.hidden and plugin.config.category != "importers"
             ]
-        placeholder = str((prop_schema.get("examples") or [None])[0] or input_value or _jsonish(default_value))
-        if plugin_choices and not input_value:
+        if plugin_choices and not field["value"]:
             groups = get_plugin_catalog().groups()
             ordered = [plugin.name for category, _, _ in self.plugin_group_specs for plugin in groups.get(category, [])]
             enabled = [name for name in ordered if runtime_config.get(f"{name.upper()}_ENABLED", True)]
-            placeholder = ", ".join(enabled[:3])
+            field["placeholder"] = ", ".join(enabled[:3])
 
         return {
-            "key": config_key,
-            "json_rows": max(3, min(16, input_value.count("\n") + 1)) if field_kind == "json" else None,
-            "label": _config_label(config_key)
-            if plugin_name == "archivebox" and not prop_schema.get("x-scope")
-            else str(prop_schema.get("title") or _config_label(config_key.removeprefix(f"{plugin_name.upper()}_"))),
-            "input_name": input_name,
-            "kind": field_kind,
-            "is_timeout": field_kind == "number" and "TIMEOUT" in config_key,
-            "unit": unit,
-            "quantity_kind": quantity_kind,
-            "quantity_format": quantity_format,
-            "input_type": input_type,
-            "value": input_value,
-            "checked": bool(current_value),
-            "options": options,
-            "multiple": "array" in schema_types and bool(enum),
-            "description": str(prop_schema.get("description") or "").strip(),
-            "default": _jsonish(default_display),
-            "current": "configured"
-            if is_sensitive and current_value
-            else (("" if current_value is None else str(current_value)) if "string" in schema_types else _jsonish(current_value)),
+            **field,
+            "is_timeout": field["kind"] == "number" and "TIMEOUT" in config_key,
             "current_url": self.plugin_config_binary_urls.get(config_key, "") if str(config_key).endswith("_BINARY") else "",
-            "is_sensitive": is_sensitive,
-            "step": str(prop_schema.get("multipleOf") or ("any" if "number" in schema_types else "1")),
-            "minimum": prop_schema.get("minimum"),
-            "maximum": prop_schema.get("maximum"),
-            "pattern": prop_schema.get("pattern"),
-            "type_label": " / ".join(schema_types),
-            "placeholder": "" if is_sensitive else placeholder,
             "plugin_choices": plugin_choices,
             "environment": self.environment_keys.get(config_key),
             "source": "Environment" if config_key in self.environment_keys else getattr(self, "settings_sources", {}).get(config_key, ""),
             "advanced": bool(prop_schema.get("x-advanced"))
             or config_key == "NODE_V8_COVERAGE"
             or bool(re.search(r"(?:_BINARY(?:_ARGS)?|_ARGS|_DIR|_PATH|_PORT|_ENDPOINT)$", config_key)),
-            "range_max": prop_schema.get("maximum", 100 * 1024**3 if quantity_kind == "bytes" else (86400000 if unit == "ms" else 86400)),
-            "exclusive_minimum": prop_schema.get("exclusiveMinimum"),
         }
 
     def clean_plugin_config_overrides(

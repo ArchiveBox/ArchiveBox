@@ -12,7 +12,9 @@ uv run --no-cache --no-project python - "$1" <<'PY'
 from pathlib import Path
 import json
 import re
+import subprocess
 import sys
+import tempfile
 import tomllib
 
 version = sys.argv[1]
@@ -42,25 +44,27 @@ updated, count = re.subn(
 )
 if count != 1:
     raise SystemExit('Failed to update tool.bumpver.current_version in pyproject.toml')
-pyproject.write_text(updated)
 
 package_path = Path('etc/package.json')
 package = json.loads(package_path.read_text())
 package['version'] = version
-package_path.write_text(json.dumps(package, indent=2) + '\n')
 
-lock_path = Path('uv.lock')
-lock, count = re.subn(
-    r'(?m)^(name = "archivebox"\nversion = ")[^"]+("$)',
-    rf'\g<1>{version}\2',
-    lock_path.read_text(),
-    count=1,
-)
-if count != 1:
-    raise SystemExit('Failed to update ArchiveBox version in uv.lock')
-lock_path.write_text(lock)
+# Refresh our published Django packages when the coordinator bumps ArchiveBox.
+owned = tomllib.loads(updated)['tool']['uv']['exclude-newer-package']
+upgrades = [f'--upgrade-package={name}' for name in owned if name.startswith('django-')]
+# uv discovers parent workspaces even with --no-sources. Resolve the standalone
+# release in isolation so a local bump cannot overwrite a workspace lock.
+with tempfile.TemporaryDirectory() as directory:
+    Path(directory, 'pyproject.toml').write_text(updated)
+    target = Path(directory, 'uv.lock')
+    target.write_bytes(Path('uv.lock').read_bytes())
+    subprocess.run(['uv', 'lock', '--no-sources', *upgrades], cwd=directory, check=True)
+    lock = target.read_text()
 locked = tomllib.loads(lock)
 if next(package['version'] for package in locked['package'] if package['name'] == 'archivebox') != version:
     raise SystemExit('Updated ArchiveBox lock version does not match the requested version')
+pyproject.write_text(updated)
+package_path.write_text(json.dumps(package, indent=2) + '\n')
+Path('uv.lock').write_text(lock)
 print(version)
 PY

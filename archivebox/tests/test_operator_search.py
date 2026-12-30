@@ -280,8 +280,17 @@ def test_filetype_matches_literal_substrings_of_the_final_extension(crawl):
             assert list(SnapshotSearch(scope, query).stream()) == [report.pk], query
 
 
+def test_viewer_filetypes_come_from_their_owning_apps():
+    from archivebox.plugins.discovery import get_plugin_apps
+    from archivebox.search.language import get_filetypes
+
+    apps = get_plugin_apps()
+    for name, owner in (("article", "articlegrid"), ("paper", "pdfgrid"), ("music", "musiclist"), ("podcast", "podcastlist")):
+        assert get_filetypes()[name] is apps[owner].FILETYPES[name]
+
+
 def test_filetype_article_requires_html_and_substantial_text_from_one_successful_extractor(crawl, django_assert_num_queries):
-    from archivebox.core.list_results_util import snapshot_articles
+    from archivebox.core.list_results_util import snapshot_selected_results
     from archivebox.plugins.discovery import get_plugin_catalog
 
     both = Snapshot.objects.create(crawl=crawl, url="https://www.w3.org/TR/WCAG22/")
@@ -328,7 +337,7 @@ def test_filetype_article_requires_html_and_substantial_text_from_one_successful
         assert set(search.queryset().values_list("pk", flat=True)) == expected
         assert set(search.stream()) == expected
     with django_assert_num_queries(1):
-        articles = snapshot_articles([both, fallback, other, failed, wiki])
+        articles = snapshot_selected_results([both, fallback, other, failed, wiki], filetype="article")
         assert {pk: result.embed_path() for pk, result in articles.items()} == readers
 
 

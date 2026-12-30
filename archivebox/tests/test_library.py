@@ -12,7 +12,7 @@ pytestmark = pytest.mark.django_db
 @pytest.mark.parametrize("view", ["/admin/core/snapshot/", "/admin/core/snapshot/grid/", "/admin/core/snapshot/?_embedded=crawl"])
 def test_move_destination_labels_match_refreshed_folder_paths(admin_client, view):
     from archivebox.core.models import Folder
-    from archivebox.core.smart_folders import CHILDREN_RULES
+    from django_smart_folders.models import CHILDREN_RULES
 
     parent = Folder.objects.create(name="2026", rules=CHILDREN_RULES, position=0)
     child = Folder.objects.create(name="OneTab", parent=parent)
@@ -76,7 +76,7 @@ def test_initial_folder_sidebar_reuses_picker_tree_and_limits_roots(admin_client
     from django.test.utils import CaptureQueriesContext
 
     from archivebox.core.models import Folder
-    from archivebox.core.smart_folders import CHILDREN_RULES
+    from django_smart_folders.models import CHILDREN_RULES
 
     roots = Folder.objects.bulk_create([Folder(name=f"Folder {i:03d}", position=i, rules=CHILDREN_RULES) for i in range(105)])
     selected = Folder.objects.create(name="Nested", parent=roots[-1])
@@ -97,7 +97,7 @@ def test_initial_folder_sidebar_reuses_picker_tree_and_limits_roots(admin_client
 
 def test_initial_folder_sidebar_preloads_breadth_first(admin_client):
     from archivebox.core.models import Folder
-    from archivebox.core.smart_folders import CHILDREN_RULES
+    from django_smart_folders.models import CHILDREN_RULES
 
     existing = list(Folder.objects.all())
     roots = [Folder.objects.create(name=f"Root {i}", position=i, rules=CHILDREN_RULES) for i in range(2)]

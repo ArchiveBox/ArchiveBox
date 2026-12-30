@@ -112,7 +112,7 @@ def test_youtube_size_and_related_negation(admin_user):
 @pytest.mark.django_db(transaction=True)
 def test_parent_converts_to_child_union_and_moves_in_small_commits(admin_user):
     from django.db import connection
-    from archivebox.core.smart_folders import CHILDREN_RULES
+    from django_smart_folders.models import CHILDREN_RULES
 
     parent = Folder.objects.create(name="Saved")
     crawl = Crawl.objects.create(urls="https://news.ycombinator.com/", created_by=admin_user, folder=parent)
@@ -597,7 +597,7 @@ def test_smart_folder_preview_permissions_order_limits_and_no_writes(admin_clien
 
 
 def test_folder_preview_windows_preserve_order_and_limit_across_sparse_matches(admin_user):
-    from archivebox.core.admin_folders import _preview_page
+    from django_smart_folders.admin import _preview_page
 
     crawl = Crawl.objects.create(urls="https://news.ycombinator.com/", created_by=admin_user)
     snapshots = Snapshot.objects.bulk_create(
@@ -673,6 +673,8 @@ def test_browser_smart_folder_preview_updates_without_saving(live_server, admin_
         page.locator('[name="username"]').fill(admin_user.username)
         page.locator('[name="password"]').fill("testpassword")
         page.get_by_role("button", name="Log in", exact=True).click()
+        # Queued snapshots open the monitor above the sidebar. Hover once the row is in position.
+        expect(page.locator("#progress-monitor")).to_be_visible()
         row = page.locator(f'.folder-row[data-folder-id="{folder.pk}"]')
         row.hover()
         row.get_by_role("button", name="Actions for Reading list", exact=True).click()
@@ -793,7 +795,7 @@ def test_new_smart_folder_starts_with_search_and_saves_advanced_rules(browser_ru
 
     from playwright.sync_api import expect, sync_playwright
 
-    from archivebox.core.smart_folders import CHILDREN_RULES
+    from django_smart_folders.models import CHILDREN_RULES
 
     set_machine_config(BASE_URL=f"http://archivebox.localhost:{urlsplit(live_server.url).port}")
     panel = Snapshot.objects.create(crawl=crawl, url="https://energy.example.org/panels", title="Solar Panel Field Guide")
@@ -810,6 +812,8 @@ def test_new_smart_folder_starts_with_search_and_saves_advanced_rules(browser_ru
         page.get_by_label("Username").fill(admin_user.username)
         page.get_by_label("Password").fill("testpassword")
         page.get_by_role("button", name="Log in", exact=True).click()
+        # Queued snapshots open the monitor above the sidebar. Hover once the row is in position.
+        expect(page.locator("#progress-monitor")).to_be_visible()
         parent_row = page.locator(f'.folder-row[data-folder-id="{parent.pk}"]')
         dialog = page.locator("#folder-dialog")
         for label in ("New folder", "New smart folder"):

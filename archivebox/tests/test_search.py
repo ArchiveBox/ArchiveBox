@@ -716,10 +716,21 @@ class TestPublicIndexSearch:
         response = client.get("/public/", {"q": "Public Example"}, HTTP_HOST=WEB_HOST)
 
         assert response.status_code == 200
-        assert b"replaceRegionFromDocument(doc, '.public-snapshot-count')" in response.content
-        assert b"syncSearchRows(renderedRows, nextMain.querySelector('#result_list tbody')" in response.content
-        assert b"replaceRegionFromDocument(doc, '#result_list tbody')" not in response.content
-        assert b"currentList.replaceWith(nextList)" not in response.content
+        from django.contrib.staticfiles.finders import find
+        from django.templatetags.static import static
+
+        # The public form stays attached while the shared browser code updates
+        # counts and reconciles individual rows from the response.
+        script = "django_search_stream/search_stream.js"
+        assert static(script).encode() in response.content
+        assert b"readOnly: true, countSelector: '.public-snapshot-count'" in response.content
+        location = find(script)
+        assert isinstance(location, str)
+        source = Path(location).read_bytes()
+        assert b"replaceRegionFromDocument(doc, countSelector)" in source
+        assert b"syncSearchRows(renderedRows, nextMain.querySelector('#result_list tbody')" in source
+        assert b"replaceRegionFromDocument(doc, '#result_list tbody')" not in source
+        assert b"currentList.replaceWith(nextList)" not in source
 
     def test_public_search_stream_populates_public_results_cache(self, client, public_snapshot):
         search_params = {"q": "Public Example", "search_mode": "meta"}
