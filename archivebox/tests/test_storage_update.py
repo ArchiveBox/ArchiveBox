@@ -140,6 +140,7 @@ def test_article_and_metadata_cards_are_readable_before_bulk_upload(snapshot, bu
         "chrome/navigation.json": b'{"url":"https://www.theatlantic.com/","status":200}',
         "chrome/browser.json": b'{"product":"Chrome"}',
     }
+    large = root / "chrome/frame_loads.json"
     for plugin in ("readability", "defuddle", "chrome"):
         (root / plugin).mkdir(parents=True)
         files = {}
@@ -148,7 +149,6 @@ def test_article_and_metadata_cards_are_readable_before_bulk_upload(snapshot, bu
                 (root / path).write_bytes(data)
                 files[Path(path).name] = {"size": len(data)}
         if plugin == "chrome":
-            large = root / plugin / "frame_loads.json"
             large.write_bytes(b"[]" + b" " * SMALL_UPLOAD_BYTES)
             files[large.name] = {"size": large.stat().st_size}
         ArchiveResult.objects.create(snapshot=snapshot, plugin=plugin, status="succeeded", output_files=files)

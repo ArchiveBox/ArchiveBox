@@ -48,18 +48,6 @@ def fingerprint(info):
     return [info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns]
 
 
-def list_preview_files():
-    from archivebox.plugins.discovery import get_plugin_default_output_path, get_screenshot_filenames, get_snapshot_role_names
-
-    # Prioritize the exact same covers as the grid, including older aliases.
-    files = {}
-    for role in ("list_icon", "primary_preview"):
-        for name in get_snapshot_role_names(role):
-            default = get_plugin_default_output_path(name)
-            files[name] = get_screenshot_filenames(name) or ((default.removeprefix(f"{name}/"),) if default else ())
-    return files
-
-
 def local_outputs(root, base, *, since=0, known=None, directories=None, aliases=None):
     """Walk the capture itself. The upload pass MUST mirror its names.
 
@@ -69,6 +57,7 @@ def local_outputs(root, base, *, since=0, known=None, directories=None, aliases=
     or whether a link opens locally. The original path is part of the capture.
     Ordering is only a scheduling hint. Never use it to exclude any files.
     """
+    from archivebox.plugins.discovery import get_snapshot_role_names
     from archivebox.plugins.output_groups import output_plugin_order, plugin_card_is_hidden
     from archivebox.storage.backends import valid_name
 
@@ -76,7 +65,7 @@ def local_outputs(root, base, *, since=0, known=None, directories=None, aliases=
 
     # Upload the files needed by the list and cards before large response
     # trees. One walk, claim and checkpoint cover the entire capture.
-    priority: dict[str, tuple] = {name: (0,) for name in list_preview_files()}
+    priority: dict[str, tuple] = {name: (0,) for role in ("list_icon", "primary_preview") for name in get_snapshot_role_names(role)}
     if not root.resolve(strict=True).is_relative_to(base.resolve()):
         raise ValueError(f"Invalid capture directory: {root}")
     # Validate the shared prefix once. Building a Path and recomputing its

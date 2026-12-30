@@ -206,20 +206,15 @@ def prepare_crawl_owner_transfer(
     if any(os.path.lexists(path) for path in paths.values()):
         raise ValidationError("A destination Crawl or Snapshot already exists.")
 
-    # Count the directories we actually stage, using the same path checks
-    # the copy already needs. A remote directory needs a separate move even
-    # when the source is absent locally. Never walk the files just to count
-    # them or report a change of ownership before the atomic publish.
-    local = {}
+    # A snapshot can have both a local and a remote copy. Count it only
+    # after its last storage pass. The crawl's own files add no snapshots.
+    counts["total"] = len(snapshots)
+    prepared = {}
     for source, after in paths.items():
         if source.resolve() != source or after.resolve() != after:
             raise ValidationError("Crawl and Snapshot paths must not contain symlinks.")
-        if source.exists():
-            local[source] = after
-
-    counts["total"] = len(local) + (len(paths) if remote else 0)
-    prepared = {}
-    for source, after in local.items():
+        if not source.exists():
+            continue
         archive_progress(process_id, counts, detail=new_owner.get_username())
         work = destination / str(len(prepared))
         work.mkdir()
@@ -249,7 +244,8 @@ def prepare_crawl_owner_transfer(
         with os.fdopen(os.open(log, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600), "ab") as log_file:
             log_file.write(json.dumps(event).encode("utf-8") + b"\n")
         prepared[work] = after
-        counts["done"] += 1
+        if not remote and source != current:
+            counts["done"] += 1
     return prepared, paths, snapshots
 
 
@@ -406,7 +402,8 @@ def transfer_inactive_crawl_owner(
                             if _rewrite_index(index, crawl_id, owner_id, new_owner.get_username(), moves, replacement):
                                 with index.open("rb") as src:
                                     replace_output(remote, index_key, src, objects, time(), hashlib.sha256(index.read_bytes()).digest())
-                        counts["done"] += 1
+                        if old in roots:
+                            counts["done"] += 1
                 for copy, target in copies.items():
                     if target.resolve() != target or os.path.lexists(target):
                         raise ValidationError("A destination Crawl or Snapshot already exists.")

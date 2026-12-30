@@ -1402,7 +1402,7 @@
             const heading = row.querySelector('b');
             heading.textContent = label;
             heading.classList.toggle('running', !queued);
-            row.querySelector('[data-status]').textContent = queued ? 'Queued' : 'In progress';
+            row.querySelector('[data-status]').textContent = queued ? 'Queued' : '';
             const bar = row.querySelector('progress');
             bar.setAttribute('aria-label', label);
             // Before the worker measures a batch we only know how many

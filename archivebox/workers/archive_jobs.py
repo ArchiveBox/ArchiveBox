@@ -46,7 +46,7 @@ def archive_jobs():
             pending=lambda: Snapshot.objects.filter(status=Snapshot.DELETING_STATE).count(),
         ),
         DELETE_WORKER_TYPE: dict(label="Deleting user accounts", unit="records", queued_unit="users", command=DELETE_COMMAND),
-        TRANSFER_WORKER_TYPE: dict(label="Transferring ownership", unit="directories", queued_unit="crawls", command=TRANSFER_COMMAND),
+        TRANSFER_WORKER_TYPE: dict(label="Transferring ownership", unit="snapshots", queued_unit="crawls", command=TRANSFER_COMMAND),
         MIGRATE_WORKER_TYPE: dict(
             label="Upgrading storage",
             unit="snapshots",

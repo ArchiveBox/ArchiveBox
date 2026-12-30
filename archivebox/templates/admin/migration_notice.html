@@ -100,9 +100,9 @@
         #archivebox-migrations .abx-name {order:1}
     }
     #archivebox-migrations #archivebox-jobs {padding:0}
-    #archivebox-jobs .abx-row {grid-template-columns:205px 90px minmax(0,1fr);min-height:26px}
+    #archivebox-jobs .abx-row {grid-template-columns:205px minmax(0,1fr);min-height:26px}
     #archivebox-jobs .abx-row + .abx-row {border-top:1px solid var(--hairline-color)}
-    #archivebox-jobs [data-status] {color:var(--body-quiet-color)}
+    #archivebox-jobs [data-status]:empty {display:none}
     #archivebox-jobs .abx-info {flex-wrap:nowrap;gap:12px}
     #archivebox-jobs .abx-name {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     #archivebox-jobs .abx-meter {grid-template-columns:clamp(100px,16vw,240px) 3.5em;gap:10px}
