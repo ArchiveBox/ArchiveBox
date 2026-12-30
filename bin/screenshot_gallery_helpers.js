@@ -1237,7 +1237,9 @@ async function preparePublicLibrary(page, publicBaseUrl, libraryUrl) {
       throw new Error(`Public folders did not render real captured pages: HTTP ${response.status()}, URL ${visitor.url()}, title ${title}`);
     }
     await visitor.waitForFunction(expected => {
-      const ids = [...document.querySelectorAll('#table-bookmarks tbody .snapshot-title')].map(link => new URL(link.href).pathname.match(/\/([a-f0-9]{32})\/?$/)?.[1]).sort();
+      // The public library shares the admin table. Every row has a detail
+      // link, including snapshots where the URL stands in for a missing title.
+      const ids = [...document.querySelectorAll('#result_list tbody .snapshot-title-detail-hitbox')].map(link => new URL(link.href).pathname.match(/\/([a-f0-9]{32})\/?$/)?.[1]).sort();
       return JSON.stringify(ids) === JSON.stringify(expected);
     }, {}, snapshotIds);
     if (await visitor.$('.folder-new,.folder-edit,.folder-drop-target,#folder-dialog')) throw new Error('Public folders exposed editing controls.');
