@@ -159,7 +159,7 @@ def test_scheduled_deletion_drains_past_failed_first_page(initialized_archive):
     assert prepared.returncode == 0, prepared.stderr or prepared.stdout
     fixture = json.loads(prepared.stdout.strip().splitlines()[-1])
     protected = Path(fixture["path"])
-    worker_log = initialized_archive / "logs" / "worker_runner.log"
+    worker_log = initialized_archive / "logs" / "worker_maintenance.log"
     server = None
     try:
         server = start_archivebox_server(initialized_archive, port=port, env=env, log_name="delete-drain-server.log")
