@@ -1402,6 +1402,13 @@
 
     const jobs = document.getElementById('archivebox-jobs');
     const jobTemplate = document.getElementById('archivebox-job');
+    // Worker rows outlive an idle monitor. Forward taps to its visible
+    // button so an idle tap can't change the saved preference for later.
+    jobs?.addEventListener('click', () => {
+        const toggle = monitor.querySelector('#progress-collapse');
+        if (toggle.getClientRects().length) toggle.click();
+    });
+
     let jobExpiry;
     function updateArchiveJobs(samples) {
         if (!jobs || !jobTemplate || !samples) return;

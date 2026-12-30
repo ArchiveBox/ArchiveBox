@@ -7,7 +7,10 @@
     <span class="snapshot-thumbnail-caption" aria-hidden="true" style="font-size:12px;">▤</span>
     {% endif %}
   </span>
-  {% if thumbnail_src %}
+  {% if icon %}
+  {# Keep the initial until the image loads. A domain without an archived icon returns HTTP 204. #}
+  <template data-admin-preview><img src="{{ icon }}" referrerpolicy="no-referrer" alt="" decoding="async" hidden style="width:75%;height:75%;max-height:48px;object-fit:contain"></template>
+  {% elif thumbnail_src %}
   <template data-admin-preview><img class="screenshot-thumbnail" src="{{ thumbnail_src }}"{% if thumbnail_fallbacks %} data-fallbacks="{{ thumbnail_fallbacks }}"{% endif %} alt="" draggable="false" decoding="async" fetchpriority="low" hidden style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:top center;pointer-events:none;"></template>
   {% endif %}
   {% if card_result %}

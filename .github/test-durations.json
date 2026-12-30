@@ -81,7 +81,6 @@
     "archivebox/tests/test_binary_service.py": 46,
     "archivebox/tests/test_browser_plugin_outputs.py": 16,
     "archivebox/tests/test_bulk_delete_confirmation.py": 21,
-    "archivebox/tests/test_cache_candidates.py": 11,
     "archivebox/tests/test_calendar_replay.py": 98,
     "archivebox/tests/test_canva_diagnostic_workflow.py": 8,
     "archivebox/tests/test_capture_limit_defaults.py": 19,

@@ -954,7 +954,8 @@ def test_process_started_uses_node_binary_for_js_hooks_without_plugin_binary(tmp
     assert Path(process.binary.abspath).resolve() == node_path.resolve()
     assert process.iface_id == iface.id
     assert process.exit_code == 0, process.stderr
-    assert "chrome zombies. cpu usage:" in process.stdout
+    assert "chrome zombies. cpu usage:" in process.stderr
+    assert not process.stdout
 
 
 def test_binary_event_updates_existing_row_from_native_abxpkg_resolution():

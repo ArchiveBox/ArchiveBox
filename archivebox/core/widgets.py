@@ -69,7 +69,10 @@ class URLFiltersWidget(url_widgets.URLFiltersWidget):
     # template loads the shared catalog controls once for the whole form.
     @property
     def media(self):
-        return forms.Media(js=[forms.Script("django_url_rules/patterns.js", defer=True)])
+        class Media:
+            js = [forms.Script("django_url_rules/patterns.js", defer=True)]
+
+        return forms.Media(Media)
 
     allowlist_label = "Limit crawl to"
     toggles = (*url_widgets.URLFiltersWidget.toggles, "only_new")

@@ -100,6 +100,7 @@
         #archivebox-migrations .abx-name {order:1}
     }
     #archivebox-migrations #archivebox-jobs {padding:0}
+    #container:has(> #progress-monitor:not(.empty, .hidden)) #archivebox-jobs {cursor:pointer}
     #archivebox-jobs .abx-row {grid-template-columns:205px minmax(0,1fr);min-height:26px}
     #archivebox-jobs .abx-row + .abx-row {border-top:1px solid var(--hairline-color)}
     #archivebox-jobs [data-status]:empty {display:none}

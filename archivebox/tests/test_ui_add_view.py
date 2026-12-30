@@ -710,9 +710,16 @@ def test_add_view_linked_persona_config_wins_over_saved_persona(public_add_enabl
         page.on("request", lambda request: persona_requests.append(request.url) if "persona_config=" in request.url else None)
         page.locator('select[name="persona"]').select_option("Saved")
         expect(page.locator('input[name="timeout"]')).to_have_value("23")
-        # A persona swap rebuilds the editor in place, before the next server render.
-        expect(page.locator("#id_config_rows .kv-value[type=number]")).to_have_count(2)
-        assert json.loads(page.locator('input[name="config"]').input_value())["TIMEOUT"] == 23
+        # A persona swap rebuilds both numeric controls in place. Durations
+        # keep their canonical value in a hidden field beside the unit picker.
+        rows = page.locator("#id_config_rows")
+        expect(rows.locator('input[type="number"]')).to_have_count(2)
+        expect(rows.locator('.kv-value[type="number"]')).to_have_value("3")
+        expect(rows.locator(".config-quantity-value")).to_have_value("23")
+        expect(rows.locator(".config-quantity-unit")).to_have_value("s")
+        saved_config = json.loads(page.locator('input[name="config"]').input_value())
+        assert saved_config["TIMEOUT"] == 23
+        assert saved_config["CRAWL_MAX_CONCURRENT_SNAPSHOTS"] == 3
         assert page.evaluate("JSON.parse(localStorage.getItem('archivebox_add_form_state')).persona") == "Saved"
         saved = page.reload()
         assert saved is not None

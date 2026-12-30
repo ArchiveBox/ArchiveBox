@@ -641,7 +641,6 @@ class ArchiveBoxBaseConfig(
             "CRAWL_DIR",
             "EXTRA_CONTEXT",
             "PERSONAS_DIR",
-            "PLUGIN_CACHE_DIR",
             "SNAP_DIR",
         }
         # Server ownership does not make a per-Snapshot value available to the base crawl.

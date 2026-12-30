@@ -92,6 +92,11 @@ jobs:
           github.repository == 'ArchiveBox/ArchiveBox' && github.event_name == 'push' &&
           (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main')
         uses: ArchiveBox/monorepo/.github/actions/setup-archivebox-proxy@81b4ac2adaca365b104adb905fd609abf5a6c139
+        env:
+          # The cascade pins a release immediately after publication. A cached
+          # PyPI index can omit that exact version even on a fresh runner.
+          # Keep immutable files.pythonhosted.org downloads on the proxy.
+          NO_PROXY: pypi.org
         with:
           proxy: ${{ vars.ARCHIVEBOX_PROXY_TAILNET_URL }}
           ca: ${{ vars.ARCHIVEBOX_PROXY_CA }}

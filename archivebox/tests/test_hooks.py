@@ -424,7 +424,8 @@ class TestHookExecution:
         )
 
         assert result.returncode == 0, result.stderr
-        assert "chrome zombies" in result.stdout
+        assert "chrome zombies" in result.stderr
+        assert not result.stdout
 
     @pytest.mark.django_db(transaction=True)
     def test_real_js_hook_runs_through_abxpkg_shebang(self, tmp_path, cached_abxpkg_lib_dir):
@@ -454,7 +455,8 @@ class TestHookExecution:
 
         assert process.cmd == [str(hook_path)]
         assert process.exit_code == 0, process.stderr
-        assert "chrome zombies" in process.stdout
+        assert "chrome zombies" in process.stderr
+        assert not process.stdout
 
 
 class TestDependencyRecordOutput:
@@ -583,7 +585,8 @@ def test_abx_dl_hook_execution_exports_singular_node_modules_dir_with_colon_node
     assert process.env["NODE_MODULES_DIR"] == str(node_modules_dir)
     assert process.env["NODE_MODULE_DIR"] == str(node_modules_dir)
     assert process.env["NODE_PATH"].split(os.pathsep) == configured_node_path.split(os.pathsep)
-    assert "chrome zombies" in process.stdout
+    assert "chrome zombies" in process.stderr
+    assert not process.stdout
 
 
 @pytest.mark.django_db(transaction=True)
