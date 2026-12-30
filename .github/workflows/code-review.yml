@@ -1,0 +1,19 @@
+name: Code review
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, ready_for_review, synchronize]
+  workflow_dispatch:
+    inputs:
+      number:
+        description: Pull request number
+        type: number
+        required: true
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  review:
+    uses: ArchiveBox/monorepo/.github/workflows/code-review.yml@main
