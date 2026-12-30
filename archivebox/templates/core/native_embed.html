@@ -31,7 +31,7 @@
     function searchEditor() {
         const form = document.querySelector('#changelist-search, .django-search-standalone > form[role="search"]');
         if (!form) return;
-        const enhanced = form.querySelector('.django-search-field');
+        const enhanced = form.querySelector('.django-search-query-input');
         const field = enhanced?.dataset.ready
             ? enhanced.querySelector('[role="combobox"]')
             : (!enhanced || document.readyState === 'complete') && form.querySelector('input[name="q"], #searchbar');

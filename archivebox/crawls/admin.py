@@ -1,6 +1,6 @@
 __package__ = "archivebox.crawls"
 
-from django_url_filters.filters import split_filter_patterns
+from django_url_rules.filters import split_filter_patterns
 import json
 from copy import copy
 from typing import TYPE_CHECKING, ClassVar, cast

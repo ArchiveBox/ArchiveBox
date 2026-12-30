@@ -5,7 +5,7 @@ from django.shortcuts import get_object_or_404
 from django.urls import reverse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET
-from django_url_filters import rule_views
+from django_url_rules import rule_views
 
 from archivebox.config.url_presets import normalize_preset_host, url_presets
 from archivebox.crawls.models import Crawl

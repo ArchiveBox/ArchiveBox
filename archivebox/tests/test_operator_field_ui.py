@@ -243,7 +243,7 @@ def test_standalone_mobile_search_submits_from_keyboard(live_server, crawl, brow
         url = f"http://web.archivebox.localhost:{port}/public/search-field/"
         desktop = browser.new_page()
         desktop.goto(url)
-        assert "archiveresult" not in require(desktop.locator(".django-search-field").get_attribute("data-lookups"))
+        assert "archiveresult" not in require(desktop.locator(".django-search-query-input").get_attribute("data-lookups"))
         expect(desktop.get_by_role("button", name="Search", exact=True)).to_be_visible()
         assert desktop.evaluate("typeof window.archiveBoxFocusSearch") == "undefined"
         for width in (320, 430, 844):
@@ -362,7 +362,7 @@ def test_search_toolbar_aligns_with_sidebar(live_server, admin_user, browser_run
             page.wait_for_function(
                 """([wrapped, stacked]) => {
                     const bar = document.querySelector('#changelist #toolbar');
-                    const field = bar.querySelector('.django-search-field');
+                    const field = bar.querySelector('.django-search-query-input');
                     const editor = field.querySelector('.django-query-control');
                     if (Math.abs(editor.offsetWidth - field.clientWidth) > 1) return false;
                     const library = bar.closest('.snapshot-library');

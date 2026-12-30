@@ -1,6 +1,6 @@
 """The action toolbar renders its final controls before JavaScript starts."""
 
-from django_url_filters.filters import split_filter_patterns
+from django_url_rules.filters import split_filter_patterns
 from archivebox.tests import require
 import pytest
 from django.urls import reverse

@@ -8,12 +8,14 @@ from django.urls import reverse
 
 from django_record_picker.widgets import RecordPicker
 from django_tag_editor import widgets as tag_widgets
-from django_url_filters import widgets as url_widgets
+from django_url_rules import widgets as url_widgets
 
 
 class FolderPicker(RecordPicker):
     # The base templates load these assets once for both forms and list actions.
-    media = forms.Media()
+    @property
+    def media(self):
+        return forms.Media()
 
     def __init__(self, attrs=None, *, destination=False, exclude=None):
         options = dict(attrs or {})
@@ -39,7 +41,9 @@ class FolderPicker(RecordPicker):
 
 
 class TagEditorWidget(tag_widgets.TagEditorWidget):
-    media = forms.Media()
+    @property
+    def media(self):
+        return forms.Media()
 
     def __init__(self, attrs=None, *, create_redirect=None, single_name=False):
         from archivebox.core.models import Tag
@@ -68,7 +72,9 @@ class InlineTagEditorWidget(tag_widgets.InlineTagEditorWidget):
 
 class URLFiltersWidget(url_widgets.URLFiltersWidget):
     # Settings fields and URL controls on the same form share a single catalog.
-    media = forms.Media()
+    @property
+    def media(self):
+        return forms.Media()
 
     def render(self, name, value, attrs=None, renderer=None):
         value = value if isinstance(value, dict) else {}

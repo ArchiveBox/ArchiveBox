@@ -13,7 +13,7 @@ from django.http import HttpRequest
 from django.urls import path, register_converter, reverse
 from django.utils.safestring import SafeString
 from django_admin_change_form import admin as change_form
-from django_key_value_widget import widgets as key_value
+from django_key_value_editor import widgets as key_value
 from django_object_actions import DjangoObjectActions
 
 from archivebox.core.admin_timing import timed_admin_view
@@ -52,10 +52,9 @@ register_converter(HexUUIDConverter, "hexuuid")
 class KeyValueWidget(key_value.KeyValueWidget):
     lazy_options = True
 
-    class Media:
+    class Media(key_value.KeyValueWidget.Media):
         # Register the config-specific validation rules before the deferred editor initializes.
         extend = False
-        css = key_value.KeyValueWidget.Media.css
         js = [forms.Script("key-value-editor.js", defer=True), *key_value.KeyValueWidget.Media.js]
 
     def __init__(self, attrs=None, *, excluded_keys: frozenset[str] = frozenset()):

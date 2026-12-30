@@ -704,7 +704,7 @@ def snapshot_search_stream_response(
                         fragment_count=fragment_count,
                         fragment_at=fragment_at,
                         page_filled=page_filled,
-                        indexed_match=indexed_match,
+                        indexed_match=indexed_match is not None,
                         page_token=page_token,
                     )
                 if fragment_due or done or (len(ids) != last_sent and (not last_sent or now - last_sent_at >= stream_max_delay)):

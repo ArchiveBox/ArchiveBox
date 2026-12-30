@@ -1,4 +1,4 @@
-{% extends "django_url_filters/url_filters.html" %}
+{% extends "django_url_rules/url_filters.html" %}
 {% block extra_toggles %}
 <label class="url-filters-toggle url-filters-toggle-with-help" for="{{ widget_id }}_only_new">
     <input type="checkbox" id="{{ widget_id }}_only_new" name="{{ widget.name }}_only_new" value="1"{% if only_new %} checked{% endif %}>

@@ -195,9 +195,14 @@ class RuleQuery(django_rule_query.RuleQuery):
         cutoff |= Q(_folder_order__isnull=False) if value is None else Q(**{f"_folder_order__{'gt' if descending else 'lt'}": value})
         return Q(pk__in=matches.filter(cutoff).order_by().values("pk"))
 
+    def schema(self=None):
+        # The CLI and admin read the schema before creating a query. Cache only
+        # snapshot fields, never a RuleQuery and its request-specific scope.
+        return RuleQuery._snapshot_schema()
+
     @staticmethod
     @lru_cache(maxsize=1)
-    def schema():
+    def _snapshot_schema():
         from archivebox.core.models import Snapshot
 
         result = [django_rule_query.field_spec(Snapshot, name, field) for name, (field, _) in model_fields().items() if name != "folder"]
@@ -277,21 +282,21 @@ class RuleQuery(django_rule_query.RuleQuery):
                 result |= self.folder(folder.pk, stack)
         return result
 
-    def compile(self, rules, stack=()):
+    def compile(self, rules, stack=(), **context):
         # A viewer can be the only condition on a new folder. Never interpret
         # a missing plugin or an empty draft as a match for the whole library.
         if self.viewer_only(rules):
             if viewer_query := self.viewer_query(rules):
-                return super().compile({"query": viewer_query}, stack=stack)
+                return super().compile({"query": viewer_query}, stack=stack, **context)
             from archivebox.plugins.discovery import get_snapshot_list_views
 
             if isinstance(rules["viewer"], str) and rules["viewer"] not in get_snapshot_list_views():
                 return Q(pk__in=[])
-        return super().compile(rules, stack=stack)
+        return super().compile(rules, stack=stack, **context)
 
-    def compile_node(self, node, build, depth, *, stack):
+    def compile_node(self, node, build, depth, *, stack=(), **context):
         if "query" not in node:
-            return super().compile_node(node, build, depth, stack=stack)
+            return super().compile_node(node, build, depth, stack=stack, **context)
         from archivebox.search.interpreter import SnapshotSearch
 
         try:
@@ -322,7 +327,7 @@ class RuleQuery(django_rule_query.RuleQuery):
             query &= advanced
         return query
 
-    def compile_field(self, name, lookup, value, *, stack):
+    def compile_field(self, name, lookup, value, *, stack=()):
         if name in PLUGIN_COUNTS:
             if isinstance(value, str) and value in PLUGIN_COUNTS:
                 rhs = plugin_count(value)

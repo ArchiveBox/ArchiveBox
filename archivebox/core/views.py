@@ -1,6 +1,6 @@
 __package__ = "archivebox.core"
 
-from django_url_filters.filters import split_filter_patterns
+from django_url_rules.filters import split_filter_patterns
 from collections.abc import Generator
 from django.contrib.auth.models import User
 import json

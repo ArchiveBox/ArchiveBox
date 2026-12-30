@@ -1,4 +1,4 @@
-    .django-search-field .host-filter { color: light-dark(#305e60,#b6dddd); background: light-dark(#e1f1ef,#284345); }
+    .django-search-query-input .host-filter { color: light-dark(#305e60,#b6dddd); background: light-dark(#e1f1ef,#284345); }
 
 @media (max-width: 600px), (pointer: coarse) {
   .public-snapshot-toolbar input[type=submit] { display: none; }
@@ -6,8 +6,8 @@
 
 /* Legacy toolbar styles reserve a single input row. Nested expressions wrap,
    so let the editor determine the toolbar height and keep the next row below it. */
-.public-library .public-snapshot-toolbar:has(.django-search-field),
-body.model-snapshot.change-list .snapshot-library #changelist #toolbar:has(.django-search-field) {
+.public-library .public-snapshot-toolbar:has(.django-search-query-input),
+body.model-snapshot.change-list .snapshot-library #changelist #toolbar:has(.django-search-query-input) {
   height: auto;
 }
 
@@ -37,5 +37,5 @@ body.model-snapshot.change-list #content .snapshot-library #changelist #toolbar:
   z-index: 10;
 }
 
-html[data-theme="light"] .django-search-field { color-scheme: light; }
-html[data-theme="dark"] .django-search-field { color-scheme: dark; }
+html[data-theme="light"] .django-search-query-input { color-scheme: light; }
+html[data-theme="dark"] .django-search-query-input { color-scheme: dark; }

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from django_url_filters.filters import split_filter_patterns
+from django_url_rules.filters import split_filter_patterns
 from typing import Any
 import json
 import logging

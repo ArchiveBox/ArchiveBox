@@ -27,7 +27,7 @@ from archivebox.core.permissions import can_view_snapshots, is_superuser, scoped
 from archivebox.core.routes_util import build_snapshot_export_urls
 from django_queryset_pagination.db import preview_query_budget, preview_timed_out
 from archivebox.workers.archive_jobs import enqueue_archive_user_delete
-from django_permission_widget.widgets import PermissionWidget
+from django_permission_grid.widgets import PermissionWidget
 
 
 if TYPE_CHECKING:

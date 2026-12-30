@@ -21,7 +21,7 @@ from archivebox.config.common import rprint as print
 from archivebox.core.permissions import PERMISSIONS_VALUES, normalize_permissions
 
 from django_queryset_pagination.models import PagedQuerySet
-from django_url_filters.filters import normalize_domain, split_filter_patterns, url_passes_compiled_filters
+from django_url_rules.filters import normalize_domain, split_filter_patterns, url_passes_compiled_filters
 from archivebox.config.url_presets import normalize_preset_host, url_presets
 from archivebox.base_models.models import (
     ModelWithUUID,

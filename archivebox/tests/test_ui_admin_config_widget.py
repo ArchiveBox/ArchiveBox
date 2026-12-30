@@ -20,7 +20,9 @@ from archivebox.core.templatetags.core_tags import system_warnings_banner
 from archivebox.core.health import HealthCheckView
 
 STATIC_DIR = Path(__file__).parents[1] / "templates" / "static"
-KEY_VALUE_JS = (STATIC_DIR / "key-value-editor.js").read_text() + Path(finders.find("django_key_value_widget/key-value-editor.js")).read_text()
+KEY_VALUE_JS = (STATIC_DIR / "key-value-editor.js").read_text() + Path(
+    require(finders.find("django_key_value_editor/key-value-editor.js"))
+).read_text()
 SETUP_WIZARD_CSS = (STATIC_DIR / "setup_wizard.css").read_text()
 SETUP_WIZARD_JS = (STATIC_DIR / "setup_wizard.js").read_text()
 
@@ -36,7 +38,7 @@ def test_key_value_widget_renders_enum_autocomplete_metadata():
 
     assert '"enum": ["domcontentloaded", "load", "networkidle0", "networkidle2"]' in html
     assert 'class="kv-control"' in html
-    assert static("django_key_value_widget/key-value-editor.css") in str(KeyValueWidget().media)
+    assert static("django_key_value_editor/key-value-editor.css") in str(KeyValueWidget().media)
     assert 'class="kv-help"' in html
     assert static("key-value-editor.js") in str(KeyValueWidget().media)
     assert "configureValueInput" in KEY_VALUE_JS

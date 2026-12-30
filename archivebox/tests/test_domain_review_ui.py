@@ -1,6 +1,6 @@
 """Browser checks for native domain capture filter controls."""
 
-from django_url_filters.filters import split_filter_patterns
+from django_url_rules.filters import split_filter_patterns
 from archivebox.tests.conftest import set_machine_config
 from archivebox.tests import require
 import re

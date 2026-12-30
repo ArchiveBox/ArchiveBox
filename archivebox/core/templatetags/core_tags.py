@@ -1883,9 +1883,9 @@ def write_static_plugin_previews(context, *, player_files: dict[str, str] | None
     import zipfile
 
     from django.template.loader import render_to_string
+    from django_streaming_zip import _safe_zip_stem
     from archivebox.misc.serve_static import (
         _iter_visible_files,
-        _safe_zip_stem,
         _render_directory_index,
         _render_text_preview_document,
         _render_image_preview_document,
@@ -2109,7 +2109,7 @@ def write_static_plugin_previews(context, *, player_files: dict[str, str] | None
             # Chrome ignores the download filename across opaque file: origins.
             # Keep the generated key in the parent and the folder name on disk.
             key = hashlib.sha256(folder.relative_to(directory).as_posix().encode()).hexdigest()[:16]
-            stem = _safe_zip_stem(folder.name)[:240]
+            stem = _safe_zip_stem(folder.name, "archivebox")[:240]
             bundle = generated / key / f"{stem}.zip"
             bundle.parent.mkdir()
             root = folder.resolve()

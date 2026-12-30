@@ -1,4 +1,4 @@
-from django_url_filters.filters import split_filter_patterns
+from django_url_rules.filters import split_filter_patterns
 from typing import cast
 from django.forms import ModelChoiceField
 import ipaddress

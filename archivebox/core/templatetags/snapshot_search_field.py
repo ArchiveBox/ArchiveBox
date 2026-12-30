@@ -1,6 +1,6 @@
 from django import template
 from django.urls import reverse
-from django_search_field.templatetags.search_field import search_field as render_search_field
+from django_search_query_input.templatetags.search_field import search_field as render_search_field
 from archivebox.search.language import ALIASES, OPERATORS, plugin_operators
 from archivebox.search.advanced import search_lookups
 from archivebox.search.fields import snapshot_plugin_choices
@@ -38,8 +38,11 @@ def search_field(context, value="", name="q", field_id="searchbar", placeholder=
     ]
     # Only unrestricted administrators can complete the entire catalog
     # locally. Other viewers need live choices from their visible outputs.
-    if admin and is_superuser(request) and not any(key not in {"q", "p", "page", "search_mode", "o", "sidebar"} for key in request.GET):
-        next(op for op in operators if op["key"] == "plugins")["choices"] = snapshot_plugin_choices()
+    catalog = False
+    if admin and request is not None:
+        catalog = is_superuser(request)
+        if catalog and not any(key not in {"q", "p", "page", "search_mode", "o", "sidebar"} for key in request.GET):
+            next(op for op in operators if op["key"] == "plugins")["choices"] = snapshot_plugin_choices()
     # Public search restricts advanced fields.
     examples = ["tags__name__istartswith:retried", "created_at__past_days:7", "output_size__gte:50MB"]
     if admin:
@@ -59,5 +62,5 @@ def search_field(context, value="", name="q", field_id="searchbar", placeholder=
             examples=examples,
         ),
         "label": "Search snapshots",
-        "lookups": search_lookups(admin, catalog=admin and is_superuser(request)),
+        "lookups": search_lookups(admin, catalog=catalog),
     }

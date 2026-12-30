@@ -25,8 +25,8 @@
     <link rel="stylesheet" href="{% static 'django_tag_editor/tag-badges.css' %}" />
     <script src="{% static 'django_tag_editor/tag-color-hues.js' %}"></script>
     <script src="{% static 'django_tag_editor/tag-colors.js' %}"></script>
-    <link rel="stylesheet" href="{% static 'django_search_field/field.css' %}" />
-    <script src="{% static 'django_search_field/field.js' %}" defer></script>
+    <link rel="stylesheet" href="{% static 'django_search_query_input/field.css' %}" />
+    <script src="{% static 'django_search_query_input/field.js' %}" defer></script>
     {% if can_override_crawl_config %}
     <script src="{% static 'django_folder_sidebar/folders.js' %}" defer></script><script src="{% static 'library/folders.js' %}" defer></script>
     {% endif %}
@@ -254,7 +254,7 @@
                             {% with field=form.delete_after %}{% partial limit_field %}{% endwith %}
                         </div>
                         <div id="crawl-affinity">
-                            {% include "django_search_field/field.html" with assets_in_head=True operators=affinity_operators lookups=affinity_lookups field_id=form.crawl_affinity.id_for_label name=form.crawl_affinity.html_name value=form.crawl_affinity.value label="Crawl affinity" placeholder="Crawl on a specific machine…" icon="globe" only %}
+                            {% include "django_search_query_input/field.html" with assets_in_head=True operators=affinity_operators lookups=affinity_lookups field_id=form.crawl_affinity.id_for_label name=form.crawl_affinity.html_name value=form.crawl_affinity.value label="Crawl affinity" placeholder="Crawl on a specific machine…" icon="globe" only %}
                             <div class="help-text" aria-live="polite"></div>
                             {% if form.crawl_affinity.errors %}<div class="error">{{ form.crawl_affinity.errors }}</div>{% endif %}
                         </div>

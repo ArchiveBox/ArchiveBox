@@ -81,7 +81,7 @@ def _write_snapshot_list_assets(files: dict[str, Path], directory: Path) -> None
         "library/folders.css",
         "admin/css/responsive.css",
         "admin.css",
-        "django_search_field/field.css",
+        "django_search_query_input/field.css",
         "search/field.css",
         "progress-monitor.css",
     )
@@ -99,7 +99,7 @@ def _write_snapshot_list_assets(files: dict[str, Path], directory: Path) -> None
         # All these installed sheets use url(...) for imports and resources.
         return re.sub(r"""(@import\s+)?url\(['"]?([^'")]+)['"]?\)(;?)""", resolve, files[name].read_text(encoding="utf-8"))
 
-    scripts = ("search/field.js", "django_search_field/field.js", "django_folder_sidebar/folders.js", "library/layout.js")
+    scripts = ("search/field.js", "django_search_query_input/field.js", "django_folder_sidebar/folders.js", "library/layout.js")
     for name, content in (
         ("snapshot-list.css", "\n".join(map(stylesheet, styles))),
         ("snapshot-list.js", "\n;\n".join(files[script].read_text(encoding="utf-8") for script in scripts)),

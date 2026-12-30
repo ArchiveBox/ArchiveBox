@@ -1,6 +1,6 @@
 __package__ = "archivebox.core"
 
-from django_url_filters.filters import split_filter_patterns
+from django_url_rules.filters import split_filter_patterns
 from typing import Any, cast
 from django.forms import ModelChoiceField
 import re

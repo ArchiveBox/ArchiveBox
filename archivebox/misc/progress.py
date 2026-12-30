@@ -15,7 +15,6 @@ from django_migration_live_progress.progress import (
 @contextmanager
 def migration_progress(*args, **kwargs):
     with report_progress(*args, **kwargs) as progress, ExitStack() as stack:
-        progress.layouts = {}
 
         def show_log(record):
             return (
@@ -37,7 +36,8 @@ def observe_layout(source, version):
     progress = current_progress.get()
     if not progress or not version:
         return
-    seen = progress.layouts.setdefault(source, set())
+    # Store layout versions only on reports that scan ArchiveBox storage.
+    seen = vars(progress).setdefault("layouts", {}).setdefault(source, set())
     if version not in seen:
         from django.core.cache import caches
 
