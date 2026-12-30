@@ -3,6 +3,7 @@ __package__ = "archivebox.core"
 from django.forms import ModelChoiceField
 import json
 import re
+from collections.abc import Sequence
 from copy import copy
 from html import escape
 from typing import cast, TYPE_CHECKING
@@ -35,7 +36,7 @@ from django.contrib.admin.options import ActionLocation
 from archivebox.core.permissions import personal_snapshots, is_superuser, scoped_records
 from archivebox.config.common import get_config
 from archivebox.misc.util import htmldecode, urldecode
-from django_queryset_pagination.paginators import (
+from django_abx_search.pagination.paginators import (
     AcceleratedPaginator,
     direct_queryset_page,
     field_has_index,
@@ -46,7 +47,7 @@ from django_queryset_pagination.paginators import (
 from archivebox.misc.logging_util import printable_filesize
 from archivebox.misc.serve_static import serve_static_with_byterange_support
 from archivebox.search.admin import SearchResultsAdminMixin, SearchResultsChangeList, cached_search_rank_page
-from django_search_stream import search_row_cursor
+from django_abx_search.stream import search_row_cursor
 from archivebox.search.views import snapshot_search_stream_view, streamed_page_ids
 from archivebox.search.query import (
     SNAPSHOT_PROVENANCE_SCOPES,
@@ -112,7 +113,22 @@ if TYPE_CHECKING:
     from django.contrib.admin.options import _FieldsetSpec
 
 
-class SnapshotActionForm(ActionForm):
+class SnapshotActionMenu(ActionForm):
+    # Domains, tags and snapshots share the menu. Each view supplies its allowed actions.
+    action_groups = {
+        "rearchive": ("crawl_outlinks", "crawl_entire_domain", "resnapshot_snapshot", "update_snapshots", "overwrite_snapshots"),
+    }
+    action_labels = {
+        "rearchive": "Re-Archive",
+        "resnapshot_snapshot": "➕ Create fresh snapshot(s)",
+        "update_snapshots": "▶️ Retry only failed subtasks",
+        "overwrite_snapshots": "♻️ Reset & retry from scratch",
+    }
+
+
+class SnapshotActionForm(SnapshotActionMenu):
+    mobile_action_icons = True
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         # Define tags field in __init__ to avoid database access during app initialization
@@ -311,7 +327,7 @@ class SnapshotResultHealthListFilter(admin.SimpleListFilter):
 
 class SnapshotChangeList(SearchResultsChangeList):
     external_count = 0
-    external_rows = ()
+    external_rows: Sequence[dict] = ()
 
     def get_filters_params(self, params=None):
         lookup_params = super().get_filters_params(params)
@@ -662,11 +678,11 @@ class SnapshotChangeList(SearchResultsChangeList):
         # Read the same provider cache on pagination and direct SQL searches,
         # which can bypass the stream. Provisional fragments stay local.
         if self.query and not (pending or preview or self.snapshot_view_plugin or self.embedded_changelist) and request.method == "GET":
-            from archivebox.search.backends import external_snapshots
+            from archivebox.search.backends import iter_external_snapshots
 
             external = getattr(request, "_archivebox_external", None)
             if external is None:
-                external = external_snapshots(request)
+                external = list(iter_external_snapshots(request))
             if external:
                 if not self.result_count_exact or not page_ids:
                     count = self.queryset.order_by().values("pk").count()
@@ -1080,7 +1096,8 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
         saved_list_per_page = self.list_per_page
         embedded_changelist = request.GET.get("_embedded") == "crawl"
         if request.method == "GET" and not embedded_changelist and request.user.is_staff:
-            from archivebox.search.backends import external_query, external_search_providers
+            from archivebox.search.backends import external_search_providers
+            from django_abx_search.language import external_query
 
             providers = request._archivebox_providers = external_search_providers(request)
             provider = request.GET.get("external")

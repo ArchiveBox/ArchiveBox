@@ -1,11 +1,9 @@
 __package__ = "archivebox.search"
 
 from typing import Any
-import json
 
 from django.contrib import admin
 from django.contrib.admin.views.main import ChangeList
-from django.db.models import Case, Expression, F, IntegerField, Value, When
 
 from archivebox.search.config import (
     get_search_mode,
@@ -13,38 +11,9 @@ from archivebox.search.config import (
     get_search_mode_base,
     get_search_mode_options,
 )
-from archivebox.search.query import MAX_SEARCH_RANK_IDS, IncompleteSearch, filter_search_ids, query_search_index, url_search_q
-from django_search_backends import ranked_page_ids
+from archivebox.search.query import IncompleteSearch, query_search_index, url_search_q
+from django_abx_search.backends import filter_search_ids, ranked_page_ids
 from archivebox.search.views import get_cached_admin_search_state, normalize_search_result_id, snapshot_search_queryset
-
-
-class CachedSearchRank(Expression):
-    """Compile the full cached rank only when the complete queryset is ordered."""
-
-    def __init__(self, ids):
-        super().__init__(output_field=IntegerField())
-        self.ids = tuple(ids)
-
-    def as_sql(self, compiler, connection) -> tuple[str, Any]:
-        if len(self.ids) > MAX_SEARCH_RANK_IDS:
-            # Bulk actions can consume the complete ranked queryset. Avoid
-            # generating two parameters and a WHEN branch per result there.
-            pk, _ = compiler.compile(F("pk").resolve_expression(compiler.query))
-            if connection.vendor == "sqlite":
-                # Materialize once so SQLite can look up the ordinal by UUID
-                # rather than parsing the entire array for each row.
-                hint = "MATERIALIZED" if connection.get_database_version() >= (3, 35) else ""
-                return (
-                    f"(WITH ranks AS {hint} (SELECT value, key FROM json_each(%s)) SELECT key FROM ranks WHERE value = {pk})",
-                    [json.dumps(self.ids)],
-                )
-            if connection.vendor == "postgresql":
-                return f"array_position(%s::uuid[], {pk}) - 1", [list(self.ids)]
-        rank = Case(
-            *(When(pk=snapshot_id, then=Value(index)) for index, snapshot_id in enumerate(self.ids)),
-            output_field=self.output_field,
-        )
-        return compiler.compile(rank.resolve_expression(compiler.query))
 
 
 def cached_search_rank_page(request, *, start, size):
@@ -173,7 +142,7 @@ class SearchResultsAdminMixin(admin.ModelAdmin):
                     return queryset.none(), False
                 setattr(request, "_archivebox_search_ranks", {snapshot_id: index for index, snapshot_id in enumerate(cached_ids)})
                 setattr(request, "_archivebox_search_rank_scope", queryset)
-                ranked = filter_search_ids(queryset, cached_ids).alias(search_rank=CachedSearchRank(cached_ids))
+                ranked = filter_search_ids(queryset, cached_ids, ranked=True)
                 return (ranked if "o" in request.GET else ranked.order_by("search_rank")), False
             return queryset.none(), False
 

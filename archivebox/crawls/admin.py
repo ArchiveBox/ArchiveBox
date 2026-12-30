@@ -42,7 +42,7 @@ from archivebox.core.forms import URLFiltersField
 from django_schedule_presets.widgets import ScheduleField
 from archivebox.core.widgets import FolderPicker, TagEditorWidget
 from archivebox.crawls.models import Crawl, CrawlSchedule
-from django_queryset_pagination.paginators import AcceleratedPaginator, queryset_page_count
+from django_abx_search.pagination.paginators import AcceleratedPaginator, queryset_page_count
 from archivebox.progressmonitor.views import progress_endpoint
 from archivebox.workers.models import RETRY_AT_MAX
 from archivebox.plugins.forms import PLUGIN_GROUPS, PluginConfigFormMixin
@@ -803,6 +803,7 @@ class CrawlAdmin(PermissionsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
         }:
             extra_context["progress_auto_expand"] = True
             extra_context["progress_endpoint"] = progress_endpoint("crawl", crawl.id)
+            extra_context["progress_scope"] = "crawl"
         return super().change_view(request, object_id, form_url, extra_context)
 
     def add_view(self, request, form_url="", extra_context=None):

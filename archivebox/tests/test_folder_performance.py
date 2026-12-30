@@ -255,7 +255,7 @@ def test_display_count_refresh_aggregates_in_database_and_is_debounced(admin_use
     [(11, "-created_at", True), (29, "-created_at", False), (11, "title", False)],
 )
 def test_ordered_page_probe_preserves_sparse_filters_and_order(admin_user, interval, first_order, extends_probe):
-    from django_queryset_pagination.paginators import queryset_page
+    from django_abx_search.pagination.paginators import queryset_page
 
     crawl = Crawl.objects.create(urls="https://news.ycombinator.com/", created_by=admin_user)
     folder = Folder.objects.create(name="Sparse")

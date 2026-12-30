@@ -530,7 +530,7 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from archivebox.core.models import ArchiveResult, Folder, Snapshot
 from archivebox.crawls.models import Crawl
-from django_queryset_pagination.paginators import queryset_page
+from django_abx_search.pagination.paginators import queryset_page
 from archivebox.search.interpreter import SnapshotSearch
 
 owner = get_user_model().objects.create_superuser("listener", "", None)

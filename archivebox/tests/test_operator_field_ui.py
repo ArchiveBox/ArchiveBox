@@ -505,6 +505,7 @@ def test_progress_stays_visible_until_late_file_hit(archivebox_daemon_server, br
     from archivebox.core.models import ArchiveResult, Snapshot
     from archivebox.tests.test_orm_helpers import use_archivebox_db
     from archivebox.crawls.models import Crawl
+    from archivebox.plugins.output_groups import display_plugin_name
 
     server = archivebox_daemon_server(SEARCH_BACKEND_ENGINE="sqlite", PUBLIC_INDEX="true", BASE_URL="http://archivebox.localhost")
     server.wait_for_workers(("worker_uvicorn",))
@@ -625,7 +626,7 @@ def test_progress_stays_visible_until_late_file_hit(archivebox_daemon_server, br
             page.on("request", lambda request: requests.append(request.url))
         target = preview.get_attribute("src")
         progress_text = page.wait_for_function("window.lateFileProgress", timeout=5000).json_value()
-        assert "SQLite · 13/14 checked" in progress_text
+        assert f"{display_plugin_name('search_backend_sqlite')} · 13/14 checked" in progress_text
         assert re.search(r"\d+s · idle \d+/30s", progress_text)
         expect(rows.filter(has_text="Late content")).to_be_visible(timeout=30000)
         expect(page.locator(".archivebox-search-stream-status:visible")).to_have_count(0)

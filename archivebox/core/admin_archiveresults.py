@@ -40,7 +40,7 @@ from archivebox.crawls.models import Crawl
 from archivebox.machine.env_util import env_to_shell_exports
 from archivebox.machine.models import Process
 from archivebox.misc.logging_util import printable_filesize
-from django_queryset_pagination.paginators import AcceleratedPaginator, queryset_page
+from django_abx_search.pagination.paginators import AcceleratedPaginator, queryset_page
 from archivebox.plugins.discovery import get_plugin_catalog, get_plugin_icon, get_plugin_name
 from archivebox.plugins.documentation import get_plugin_documentation
 from archivebox.plugins.views import LIVE_PLUGIN_BASE_URL

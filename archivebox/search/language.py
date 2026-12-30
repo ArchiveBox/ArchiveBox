@@ -3,15 +3,15 @@
 from typing import Any, cast
 import logging
 import re
-import django_search_query_language as query_language
-from django_queryset_pagination.prefetch import CandidateRowPredicate
-from django_search_query_language import (
+from django_abx_search import language as query_language
+from django_abx_search.pagination.prefetch import CandidateRowPredicate
+from django_abx_search.language import (
     Term,
     has_uppercase,
     parse as parse_query,
     substring,
 )
-from django_queryset_pagination.paginators import sql_predicate_cost
+from django_abx_search.pagination.paginators import sql_predicate_cost
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache, partial, reduce
 from operator import and_, or_
@@ -152,7 +152,6 @@ def grouped_predicates(members, sql, db):
 
 
 sql_bounds = partial(query_language.sql_bounds, cost=sql_predicate_cost, group=grouped_predicates)
-sql_predicate_bounds = partial(query_language.sql_predicate_bounds, cost=sql_predicate_cost)
 
 
 def domain_substring(value, db):

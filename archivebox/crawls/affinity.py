@@ -8,7 +8,7 @@ from django.core.exceptions import EmptyResultSet, FieldError, ValidationError
 from django.db.models import Exists, OuterRef, Q
 
 from archivebox.machine.models import Machine, NetworkInterface
-from django_search_query_language import leaves
+from django_abx_search.language import leaves
 from archivebox.search.language import parse, sql_bounds
 
 

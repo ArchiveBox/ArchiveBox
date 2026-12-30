@@ -101,14 +101,6 @@ function fix_actions(container) {
         if (expanded) container.querySelector('.actions-tags-with-buttons input:not([type="hidden"])')?.focus()
     })
     window.djangoAdminChangeList.bindActionButtons(container, submitAction)
-    container.addEventListener('change', function(event) {
-        const control = event.target
-        if (control.matches('.action-folder-select') && control.value !== '__choose__') {
-            submitAction('move_to_folder', control)
-        } else if (control.matches('.action-rearchive-select') && control.value) {
-            submitAction(control.value, control)
-        }
-    })
     if (window.jQuery && window.jQuery.fn.select2) {
         window.jQuery('select[multiple]').select2();
     }
