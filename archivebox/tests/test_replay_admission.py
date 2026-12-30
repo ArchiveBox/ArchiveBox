@@ -678,8 +678,10 @@ def test_static_admission_distinguishes_recovered_and_live_storage_stalls(
     # Sampling across a power of two changes the monotonic clock's float
     # precision. The second sample must refresh even at that exact deadline.
     tick = nextafter(127.0, 128.0)
-    monkeypatch.setattr(resources, "time", SimpleNamespace(monotonic=lambda: tick))
-    monkeypatch.setattr(resources, "cgroup_paths", lambda: [leaf])
+    from django_model_workers import resource_admission as measurements
+
+    monkeypatch.setattr(measurements, "time", SimpleNamespace(monotonic=lambda: tick))
+    monkeypatch.setattr(admission, "cgroup_paths", lambda: [leaf])
     monkeypatch.setattr(Path, "read_text", sample_file)
     monkeypatch.setattr(admission, "observe_http_cpu", lambda *_: None)
     # Replay the same rolling pressure after either an idle interval or
@@ -696,7 +698,7 @@ def test_static_admission_distinguishes_recovered_and_live_storage_stalls(
     # The snapshot runner must log the same measured interval it used to
     # defer another capture, without turning a recovered sample into a stall.
     with caplog.at_level(logging.WARNING, logger=resources.__name__):
-        slots, reason = admission.snapshot_slot_decision(configured=2, active=1, observed_cost=1)
+        slots, reason = admission.task_slot_decision(configured=2, active=1, observed_cost=1)
     capture_warnings = [
         record.getMessage()
         for record in caplog.records
@@ -811,7 +813,7 @@ def test_overload_reports_real_activity_and_cached_capacity_without_measurement(
             calls = []
 
             def profile(frame, event, arg):
-                if event == "call" and frame.f_globals.get("__name__") == "archivebox.workers.resource_admission":
+                if event == "call" and frame.f_globals.get("__name__") == "django_model_workers.resource_admission":
                     calls.append(frame.f_code.co_name)
 
             previous = sys.getprofile()

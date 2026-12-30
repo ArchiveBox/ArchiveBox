@@ -4,7 +4,7 @@ import json
 import sys
 import time
 from contextlib import suppress
-from datetime import datetime, timedelta
+from datetime import datetime
 from functools import cache, partial
 from uuid import UUID
 
@@ -16,7 +16,7 @@ from django.utils import timezone
 from archivebox.config import CONSTANTS
 from archivebox.machine.models import PROCESS_PID_NAMESPACE_KEY, Process
 from django_machine_process.models import get_current_pid_namespace
-from archivebox.workers.models import ACTIVE_STATE_LEASE_SECONDS
+from django_model_workers.jobs import run_next_job
 
 
 TRANSFER_WORKER_TYPE = "crawl-owner-transfer"
@@ -361,49 +361,18 @@ def pending_archive_jobs():
 
 
 def run_next_archive_job() -> None:
-    jobs = pending_archive_jobs()
-    # The idle case needs just the indexed queue lookup. Consult running
-    # commands and register a parent only when there is work to launch.
-    if not jobs.exists():
-        return
-    runner = Process.current()
-    running = set(Process.objects.archive_jobs(worker_types(), statuses=("running",)).values_list("worker_type", flat=True))
-    # Different operations share the queue, not the lifetime of one
-    # subprocess. Their existing crawl locks and publication checks protect
-    # individual captures. Don't launch another page of an active operation.
-    jobs = jobs.exclude(worker_type__in=running)
-    job = jobs.first()
-    if job is None:
-        return
-    # A claimed but not yet launched row remains queued: the reaper must
-    # never mistake the scheduler's PID for the transfer subprocess.
-    if not job.safe_update(
-        {
-            "retry_at": timezone.now() + timedelta(seconds=ACTIVE_STATE_LEASE_SECONDS),
-            "machine_id": runner.machine_id,
-            "parent_id": runner.pk,
-            # Until the child records a real outcome, loss of its process must
-            # not be interpreted as a successful transfer by the generic reaper.
-            "exit_code": 1,
-        },
-        extra_filter={"status": Process.StatusChoices.QUEUED, "retry_at__lte": timezone.now()},
-    ):
-        return
+    run_next_job(
+        pending_archive_jobs(),
+        running=lambda: Process.objects.archive_jobs(worker_types(), statuses=("running",)),
+        registry=archive_jobs(),
+        scan_command=rescan_command,
+        prepare=_prepare_archive_job,
+        cwd=CONSTANTS.DATA_DIR,
+        invalid_request="Invalid archive maintenance request.",
+    )
 
-    try:
-        registration = archive_jobs()[job.worker_type]
-        prefix = rescan_command() if registration.get("scan") else list(registration["command"])
-        if job.cmd[:len(prefix)] != prefix:
-            raise ValueError
-        args = [*prefix, *registration["validate"](job.cmd[len(prefix):])]
-    except (TypeError, ValueError, AttributeError):
-        job.stderr = "Invalid archive maintenance request."
-        job.save(update_fields=["stderr"])
-        job.mark_exited(exit_code=1)
-        return
 
-    # Build executable arguments from typed IDs, never run stored arbitrary
-    # commands or environments. The children own their terminal result.
+def _prepare_archive_job(job, registration, args):
     job.cmd = [sys.executable, "-m", "archivebox", *args, "--process-id", str(job.pk)]
     job.pwd = str(CONSTANTS.LOGS_DIR / job.worker_type / str(job.pk))
     # A deletion can return to the queue while its child jobs finish.
@@ -414,10 +383,3 @@ def run_next_archive_job() -> None:
         from archivebox.storage.cleanup import destination
 
         job.env["_ARCHIVE_STORAGE_WORKER"] = destination()
-    job.retry_at = None
-    try:
-        job.launch(background=True, cwd=str(CONSTANTS.DATA_DIR))
-    except OSError as error:
-        job.stderr = str(error)
-        job.save(update_fields=["stderr"])
-        job.mark_exited(exit_code=1)

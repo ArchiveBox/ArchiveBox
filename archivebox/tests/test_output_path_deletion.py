@@ -120,7 +120,7 @@ def test_crawl_deletion_does_not_hold_locks_during_removal(snapshot, api_token, 
     import sys
 
     from django.db import connection
-    from archivebox.crawls.locks import lifecycle_locks_held
+    from django_model_workers.claims import lifecycle_locks_held
     from archivebox.tests.conftest import api_client_request
 
     path = snapshot.output_dir

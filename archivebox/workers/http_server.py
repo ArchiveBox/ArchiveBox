@@ -141,7 +141,7 @@ class WorkerApplication:
         shutdown = asyncio.create_task(receive())
         try:
             await send({"type": "lifespan.startup.complete"})
-            from archivebox.workers.resource_admission import RESOURCE_RECHECK_SECONDS
+            from django_model_workers.resource_admission import RESOURCE_RECHECK_SECONDS
 
             # Reuse the lifespan wait to refresh available capacity. Requests
             # never wait for a sample, and lower budgets don't cancel work that

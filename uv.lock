@@ -175,6 +175,7 @@ dependencies = [
     { name = "django-key-value-editor" },
     { name = "django-machine-process" },
     { name = "django-migration-live-progress" },
+    { name = "django-model-workers" },
     { name = "django-ninja" },
     { name = "django-object-actions" },
     { name = "django-permission-grid" },
@@ -351,6 +352,7 @@ requires-dist = [
     { name = "django-key-value-editor", url = "https://github.com/ArchiveBox/django-key-value-editor/archive/9d9ad7949055f5b46c212b8c571bf77f1e433cc1.tar.gz" },
     { name = "django-machine-process", url = "https://github.com/ArchiveBox/django-machine-process/archive/f2cb003bdd15def7e0239cf9fce2a843fb3319f2.tar.gz" },
     { name = "django-migration-live-progress", url = "https://github.com/ArchiveBox/django-migration-live-progress/archive/79efb41821b0f1490606f0b70f50793745828d54.tar.gz" },
+    { name = "django-model-workers", url = "https://github.com/ArchiveBox/django-model-workers/archive/db1bd0ef63656900956045f888dbee13dfde6859.tar.gz" },
     { name = "django-ninja", specifier = ">=1.7.3" },
     { name = "django-object-actions", specifier = ">=4.3.0" },
     { name = "django-permission-grid", url = "https://github.com/ArchiveBox/django-permission-grid/archive/7846656b45eadf1fbbd61b48488a96fb59c303fa.tar.gz" },
@@ -1388,6 +1390,24 @@ sdist = { hash = "sha256:eda5c14c53075d10b21d85f5e90b83d3785b389376111348e880e93
 requires-dist = [
     { name = "django", specifier = ">=5.2" },
     { name = "rich", specifier = ">=14.2" },
+]
+
+[[package]]
+name = "django-model-workers"
+version = "0.1.0"
+source = { url = "https://github.com/ArchiveBox/django-model-workers/archive/db1bd0ef63656900956045f888dbee13dfde6859.tar.gz" }
+dependencies = [
+    { name = "atomicwrites" },
+    { name = "django" },
+    { name = "psutil" },
+]
+sdist = { hash = "sha256:b0e7283e71456c6845b2d8932f59241bcdbf4046e0f3b2bd4bd746bd7b765647" }
+
+[package.metadata]
+requires-dist = [
+    { name = "atomicwrites", specifier = ">=1.4.1" },
+    { name = "django", specifier = ">=5.2" },
+    { name = "psutil", specifier = ">=6" },
 ]
 
 [[package]]

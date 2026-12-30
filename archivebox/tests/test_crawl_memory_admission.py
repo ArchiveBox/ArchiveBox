@@ -17,12 +17,12 @@ from archivebox.workers.runner import CrawlRunner
 def fresh_memory_history():
     from archivebox.workers.resource_admission import resource_admission
 
-    previous = resource_admission.observed_snapshot_cost
-    resource_admission.observed_snapshot_cost = None
+    previous = resource_admission.observed_task_cost
+    resource_admission.observed_task_cost = None
     try:
         yield
     finally:
-        resource_admission.observed_snapshot_cost = previous
+        resource_admission.observed_task_cost = previous
 
 
 @pytest.mark.django_db(transaction=True)
@@ -31,7 +31,7 @@ def test_zero_net_growth_warmup_uses_measured_process_tree_baseline(crawl, caplo
 
     snapshot = Snapshot.objects.create(crawl=crawl, url="https://example.com/measured-warmup")
     runner = CrawlRunner(crawl, show_progress=False)
-    previous_cost = resource_admission.observed_snapshot_cost
+    previous_cost = resource_admission.observed_task_cost
     before = resource_admission.process_tree_memory()
     assert before is not None
     child = subprocess.Popen(
@@ -61,17 +61,17 @@ def test_zero_net_growth_warmup_uses_measured_process_tree_baseline(crawl, caplo
         # the separate real CLI test covers the full capture lifecycle.
         runner._memory_baseline = baseline
         runner._memory_peak_cost = 0
-        runner._observed_snapshot_cost = None
-        runner.max_concurrent_snapshots = 3
-        resource_admission.observed_snapshot_cost = None
+        runner._observed_task_cost = None
+        runner.max_concurrent_tasks = 3
+        resource_admission.observed_task_cost = None
         with caplog.at_level("INFO", logger="archivebox.workers.runner"):
-            runner._finish_warmup_snapshot(str(snapshot.id))
+            runner._finish_warmup_task(str(snapshot.id))
         records = [message for message in caplog.messages if message.startswith("Snapshot admission:")]
         assert len(records) == 1
         assert f"cost_source=baseline_fallback previous_cost_bytes=None baseline_bytes={baseline}" in records[0]
         assert "sample_finished_unix_ns=None" in records[0]
-        assert runner._observed_snapshot_cost == baseline
-        assert resource_admission.observed_snapshot_cost == baseline
+        assert runner._observed_task_cost == baseline
+        assert resource_admission.observed_task_cost == baseline
         assert resource_admission.slots_for_headroom(3, active=0, observed_cost=baseline, available=baseline) == 1
         assert resource_admission.slots_for_headroom(3, active=0, observed_cost=baseline, available=baseline * 2) == 2
     finally:
@@ -79,7 +79,7 @@ def test_zero_net_growth_warmup_uses_measured_process_tree_baseline(crawl, caplo
             assert child.stdin is not None
             child.stdin.close()
             assert child.wait(timeout=10) == 0
-        resource_admission.observed_snapshot_cost = previous_cost
+        resource_admission.observed_task_cost = previous_cost
         asyncio.run(runner.bus.destroy(clear=False))
 
 
@@ -275,7 +275,7 @@ def test_runner_can_capture_with_a_previous_peak_larger_than_available_memory(ex
 
     previous_peak = psutil.virtual_memory().total + psutil.swap_memory().total + 1
     assert previous_peak > resource_admission.memory_headroom()
-    resource_admission.observed_snapshot_cost = previous_peak
+    resource_admission.observed_task_cost = previous_peak
 
     crawl = Crawl.objects.create(
         urls="https://archivebox.io/",
@@ -314,4 +314,4 @@ def test_runner_can_capture_with_a_previous_peak_larger_than_available_memory(ex
     assert snapshot.status == "sealed"
     assert ArchiveResult.objects.filter(snapshot=snapshot, plugin="parse_txt_urls", status="succeeded").exists()
     assert len(buffers) == 1
-    assert previous_peak // 2 < resource_admission.observed_snapshot_cost < previous_peak
+    assert previous_peak // 2 < resource_admission.observed_task_cost < previous_peak
