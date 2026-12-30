@@ -318,8 +318,6 @@ class CrawlRunner:
         self.crawl_output_dir = ""
         self._live_stream: TextIO | None = None
         self._live_ui: LiveBusUI | None = None
-        self.root_crawl_event_id: str | None = None
-        self.root_crawl_start_event_id: str | None = None
         self._run_task: asyncio.Task[None] | None = None
         self._prepared_webhook_snapshots: set[str] = set()
         self._run_started = False
@@ -1726,8 +1724,7 @@ class CrawlRunner:
             abort_requested=self.hook_abort_requested,
         )
 
-        async def run_snapshots(event: CrawlStartEvent) -> None:
-            self.root_crawl_start_event_id = event.event_id
+        async def run_snapshots(_event: CrawlStartEvent) -> None:
             scheduling_error: BaseException | None = None
             try:
                 if self.initial_snapshot_ids is not None:
@@ -1842,10 +1839,8 @@ class CrawlRunner:
             snapshot_id=snapshot["id"],
             output_dir=str(output_dir),
             event_timeout=crawl_lifecycle_timeout,
-            event_handler_timeout=crawl_lifecycle_timeout + 30.0,
             event_handler_slow_timeout=slow_warning_timeout(crawl_lifecycle_timeout),
         )
-        self.root_crawl_event_id = crawl_event.event_id
         from archivebox.misc.db import is_postgres
         from archivebox.progressmonitor.frames import serve_frames
         from archivebox.progressmonitor.metrics import publish_crawl_usage
@@ -1859,7 +1854,7 @@ class CrawlRunner:
         usage = asyncio.create_task(publish_crawl_usage(str(self.crawl.pk), self.persisted_process_service.running_hooks, self.base_config))
         cancel_watcher = self._cancel_watcher = asyncio.create_task(self.watch_for_cancelled_crawl(crawl_event))
         try:
-            await run_event_now(self.bus.emit(crawl_event), None)
+            await run_event_now(self.bus.emit(crawl_event))
         finally:
             cancel_watcher.cancel()
             usage.cancel()
@@ -2048,7 +2043,6 @@ class CrawlRunner:
                     output_dir=str(output_dir),
                     depth=int(snapshot["depth"]),
                     event_timeout=snapshot_phase_timeout,
-                    event_handler_timeout=snapshot_phase_timeout,
                     event_handler_slow_timeout=slow_warning_timeout(snapshot_phase_timeout),
                 )
                 snapshot_event.event_parent_id = crawl_start_event.event_id
