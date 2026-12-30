@@ -147,7 +147,7 @@ wheels = [
 
 [[package]]
 name = "archivebox"
-version = "1.0.0rc214"
+version = "1.0.0rc215"
 source = { editable = "." }
 dependencies = [
     { name = "abx-dl" },
@@ -1502,14 +1502,14 @@ requires-dist = [{ name = "django", specifier = ">=5.2" }]
 
 [[package]]
 name = "django-search-query-language"
-version = "0.1.0"
+version = "0.1.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "django" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/84/c1/76fa55fb1c4271c938ef8b57ca8ae77f23ceaf6dec098a7a783c779eae81/django_search_query_language-0.1.0.tar.gz", hash = "sha256:a24fd850edc06096810b0c58fc8a20c62064ce8f4aca11a5968fcae54d883b59", size = 7388, upload-time = "2026-12-30T10:40:39.298Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/ac/f0/a69d5a8ebc051eb647bd5928267b09594ba4f8f11a2a02ab0faf534d12ca/django_search_query_language-0.1.1.tar.gz", hash = "sha256:3feb8b637b0060e9ae114e54164df9e726f0541e31e4819501d80731aff7c980", size = 14868, upload-time = "2026-12-30T23:18:30.189Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/da/02/82b530f84d01fed677550967685dbf2116ab51d69f0aade0829e0bbf5f2b/django_search_query_language-0.1.0-py3-none-any.whl", hash = "sha256:25aa25b93cbd62b316146bc3e7c06e9cf1cc3b07f68cd29f541b88f0def4aeb4", size = 8599, upload-time = "2026-12-30T10:40:38.48Z" },
+    { url = "https://files.pythonhosted.org/packages/d9/c4/c68fe6f8298e5fee66398cccab3cff23cdd13846b8b633cc0eed5d75fad7/django_search_query_language-0.1.1-py3-none-any.whl", hash = "sha256:84cd0a692c777c3a58a1caf61f7eba3f66f87ec3509106c6a76551cf8ef72bbe", size = 17574, upload-time = "2026-12-30T23:18:29.376Z" },
 ]
 
 [[package]]
