@@ -18,6 +18,7 @@ from playwright.sync_api import expect, sync_playwright
 
 from archivebox.core.models import ArchiveResult
 from archivebox.tests.conftest import captured_page, set_machine_config
+from archivebox.tests.test_snapshot_accessibility import save_output
 
 
 @pytest.mark.django_db(transaction=True)
@@ -31,6 +32,7 @@ def test_article_card_is_visible_on_a_single_origin(snapshot, live_server, brows
     output = root / "content.html"
     shutil.copyfile(Path(__file__).parent / "fixtures/crontab-resources/page.html", output)
     original = output.read_bytes()
+    save_output(snapshot, "seo", "seo.json", '{"og:title":"crontab guru"}', "application/json")
     ArchiveResult.objects.create(
         snapshot=snapshot,
         plugin=plugin,
@@ -50,6 +52,7 @@ def test_article_card_is_visible_on_a_single_origin(snapshot, live_server, brows
             # Require the visible article itself before inspecting its sandbox.
             body = reader.content_frame.locator("body")
             expect(body).to_contain_text("crontab guru", use_inner_text=True)
+            expect(reader.content_frame.locator("#snapshot-article")).to_have_count(0)
             expect(body).to_have_css("background-color", "rgb(30, 30, 30)")
             expect(body).to_have_css("color", "rgb(244, 240, 230)")
             # Single-origin hosting keeps saved content opaque to its parent.
@@ -63,7 +66,25 @@ def test_article_card_is_visible_on_a_single_origin(snapshot, live_server, brows
             expect(frame).to_have_attribute("src", re.compile(r"files=1.*browse_focus=content.html.*previewer=article"))
             nested = frame.content_frame.locator('iframe[name="file-preview"]').content_frame.locator("#reader")
             expect(nested.content_frame.locator("body")).to_contain_text("crontab guru", use_inner_text=True)
+            expect(page.locator("#snapshot-article")).to_have_count(0)
+            header = nested.content_frame.locator("body > #snapshot-article")
+            expect(header.locator("h2")).to_have_text("crontab guru")
+            expect(header).to_have_css("background-color", "rgba(0, 0, 0, 0)")
+            assert header.evaluate("""element => {
+                const rule = getComputedStyle(element, '::after');
+                return parseFloat(rule.width) > 0 && parseFloat(rule.width) < element.clientWidth;
+            }""")
             assert nested.evaluate("e => e.contentDocument === null")
+            expect(frame).to_have_attribute("data-size-mode", "content")
+            # The saved page has a script that fills in the current year.
+            # Only the trusted height observer should be able to execute.
+            expect(nested.content_frame.locator("#current-year")).to_have_text("")
+            assert nested.content_frame.locator("html").evaluate("() => self.origin === 'null'")
+            # The directory can report its own height before the reader
+            # has relayed the document's first measurement.
+            expect(nested).to_have_attribute("style", re.compile(r"height:"))
+            height, viewport = nested.content_frame.locator("html").evaluate("root => [root.scrollHeight, innerHeight]")
+            assert height <= viewport + 1
             assert output.read_bytes() == original
         finally:
             browser.close()

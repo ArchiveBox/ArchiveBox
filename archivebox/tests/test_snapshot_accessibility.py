@@ -73,6 +73,44 @@ def test_outer_snapshot_page_does_not_restore_remote_outputs(client, snapshot, s
     assert not (snapshot.output_dir / "readability/content.html").exists()
 
 
+@pytest.mark.parametrize("reader", ["mercury", "defuddle", "readability"])
+def test_article_card_selects_saved_header(client, snapshot, reader):
+    snapshot.permissions = "public"
+    snapshot.save(update_fields=["permissions"])
+    result = save_output(
+        snapshot, reader, "content.html", (Path(__file__).parent / "fixtures/crontab-resources/page.html").read_bytes(), "text/html"
+    )
+    assert not detail(client, snapshot).xpath('//*[@id="snapshot-article"]')
+    save_output(
+        snapshot,
+        "seo",
+        "seo.json",
+        json.dumps({"og:title": "crontab guru", "article:published_time": "2024-02-26T23:00:00-08:00"}),
+        "application/json",
+    )
+    (snapshot.output_dir / reader / "article.json").write_text("{}")
+    result.output_files["article.json"] = {"size": 2, "mimetype": "application/json"}
+    result.save(update_fields=["output_files"])
+    save_output(snapshot, "htmltotext", "htmltotext.txt", "crontab guru", "text/plain")
+    assert not detail(client, snapshot).xpath('//*[@id="snapshot-article"]')
+    root = urlsplit(build_snapshot_files_url(str(snapshot.pk)))
+
+    def preview(path, mode):
+        response = client.get(root.path + path, {"previewer": mode}, HTTP_HOST=root.netloc, HTTP_SEC_FETCH_DEST="iframe")
+        assert response.status_code == 200
+        body = b"".join(response.streaming_content) if response.streaming else response.content
+        return fromstring(body).xpath('//*[@id="snapshot-article"]')
+
+    header = preview(f"{reader}/content.html", "article")
+    assert len(header) == 1
+    assert header[0].xpath("string(.//h2)") == "crontab guru"
+    assert header[0].xpath("string(.//time)") == "2024-02-26"
+    assert header[0].xpath("string(.//time/@datetime)") == "2024-02-26"
+    assert not preview(f"{reader}/content.html", "source")
+    assert not preview(f"{reader}/article.json", "article")
+    assert not preview("htmltotext/htmltotext.txt", "article")
+
+
 def test_snapshot_thread_metadata(client, snapshot):
     snapshot.config = {**snapshot.config, "PERMISSIONS": "public"}
     snapshot.save()

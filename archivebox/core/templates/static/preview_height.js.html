@@ -1,0 +1,43 @@
+// The sandbox prevents the file browser from measuring this document. Install
+// the observer before parsing any archived markup and send only dimensions.
+(() => {
+    const target = window.parent;
+    const origin = location.origin;
+    if (target === window) return;
+    document.addEventListener('DOMContentLoaded', () => {
+        const body = document.body;
+        if (!body) return;
+        let previous = 0;
+        let width = innerWidth;
+        let viewport = innerHeight;
+        let growing = false;
+        const resize = () => {
+            const style = getComputedStyle(body);
+            const height = Math.ceil(Math.max(body.scrollHeight, body.getBoundingClientRect().height) +
+                parseFloat(style.marginTop) + parseFloat(style.marginBottom));
+            if (!Number.isSafeInteger(height) || height <= 0 || height === previous) return;
+            // A viewport-relative element plus a footer can grow on every
+            // resize. Keep that file scrollable inside its existing viewport.
+            const grew = width === innerWidth && viewport !== innerHeight && innerHeight === previous && height > previous;
+            if (grew && growing) {
+                observer.disconnect();
+                return;
+            }
+            growing = grew;
+            width = innerWidth;
+            viewport = innerHeight;
+            previous = height;
+            target.postMessage({type: 'archivebox-preview-height', height}, origin);
+        };
+        const observer = new ResizeObserver(resize);
+        // While images are loading, consecutive increases can be real
+        // content growth. Start checking for viewport feedback after load.
+        window.addEventListener('load', () => {
+            observer.observe(body);
+            resize();
+        }, {once: true});
+        // Chrome defers observation for frames below the fold. Size the
+        // reader immediately so scrolling the snapshot can reveal it.
+        resize();
+    }, {once: true});
+})();

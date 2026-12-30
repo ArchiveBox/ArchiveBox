@@ -58,11 +58,20 @@ def test_snapshot_file_navigation(snapshot, live_server, browser_runtime, surfac
         expect(files.locator(".toolbar #download-zip")).to_be_visible()
         frame = page.locator("#main-frame")
         expect(frame).to_have_attribute("data-size-mode", "content")
+        # Mobile has the same controls in a popover, even in fullscreen.
+        menu = files.get_by_role("button", name="File view", exact=True)
+
+        def open_views():
+            if viewport[0] == 390:
+                menu.click()
+                expect(files.locator("#layouts")).to_be_visible()
+
+        open_views()
         modes = files.get_by_role("group", name="File view", exact=True)
         expect(files.get_by_role("button", name="List view", exact=True)).to_have_attribute("aria-pressed", "true")
         modes.get_by_role("button", name="Enter fullscreen").click()
         expect(page.locator("#main-frame:fullscreen")).to_be_visible()
-        active = modes.locator('[aria-pressed="true"]')
+        active = files.locator('#layouts [aria-pressed="true"]')
         expect(active).to_have_attribute("data-layout", "fullscreen")
         expect(files.locator(".directory-list")).to_be_visible()
         expect(page).to_have_url(nested_url)
@@ -75,6 +84,7 @@ def test_snapshot_file_navigation(snapshot, live_server, browser_runtime, surfac
         expect(source).to_have_text("saved folder content")
         expect(files.locator("html:fullscreen")).to_be_visible()
         expect(active).to_have_attribute("data-layout", "fullscreen")
+        open_views()
         files.get_by_role("button", name="Exit fullscreen").click()
         expect(page.locator(":fullscreen")).to_have_count(0)
         expect(active).to_have_attribute("data-layout", "split")
@@ -92,10 +102,15 @@ def test_snapshot_file_navigation(snapshot, live_server, browser_runtime, surfac
         assert original.value.path().read_bytes() == (nested / "note.txt").read_bytes()
         split_url = nested_url + "&browse_mode=split&browse_focus=note.txt"
         expect(page).to_have_url(split_url)
+        if viewport[0] == 390:
+            expect(files.locator("#layouts")).to_be_hidden()
+            assert require(files.locator(".toolbar").bounding_box())["height"] <= 44
+        open_views()
         modes.get_by_role("button", name="Enter fullscreen").click()
         expect(active).to_have_attribute("data-layout", "fullscreen")
         expect(files.locator(".listing")).to_be_hidden()
         expect(page).to_have_url(split_url)
+        open_views()
         files.get_by_role("button", name="Full preview", exact=True).click()
         expect(page.locator(":fullscreen")).to_have_count(0)
         expect(active).to_have_attribute("data-layout", "preview")
@@ -203,12 +218,80 @@ def test_snapshot_file_navigation(snapshot, live_server, browser_runtime, surfac
         expect(files.get_by_role("link", name="note.txt", exact=True)).to_be_visible()
         expect(preview).to_be_hidden()
         files.get_by_role("link", name="note.txt", exact=True).click()
+        open_views()
         files.get_by_role("button", name="Full preview", exact=True).click()
         expect(source).to_have_text("saved folder content")
         files.locator("#breadcrumbs a").last.click()
         expect(page).to_have_url(nested_url + "&browse_mode=list")
         expect(files.get_by_role("link", name="note.txt", exact=True)).to_be_visible()
         expect(preview).to_be_hidden()
+        browser.close()
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("filename", ["styles.css", "README.md"])
+@pytest.mark.parametrize("single_origin", [False, True])
+def test_full_preview_scrolls_with_file_toolbar(snapshot, live_server, browser_runtime, filename, single_origin):
+    import re
+    import shutil
+    from pathlib import Path
+
+    from archivebox.core.routes_util import get_snapshot_host
+
+    port = urlsplit(live_server.url).port
+    set_machine_config(BASE_URL=live_server.url if single_origin else f"http://archivebox.localhost:{port}")
+    snapshot.permissions = "public"
+    snapshot.save(update_fields=["permissions"])
+    source = (
+        Path(__file__).parents[2] / filename if filename == "README.md" else Path(__file__).parent / "fixtures/crontab-resources" / filename
+    )
+    snapshot.output_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(source, snapshot.output_dir / source.name)
+    host = get_snapshot_host(str(snapshot.id)).split(":")[0]
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(
+            executable_path=str(browser_runtime["chrome_binary"]),
+            args=[*browser_runtime["chrome_args"], f"--host-resolver-rules=MAP {host} 127.0.0.1"],
+        )
+        page = browser.new_page(viewport={"width": 844, "height": 390})
+        root = f"{live_server.url}/snapshot/{snapshot.pk.hex}/" if single_origin else f"http://{host}:{port}/"
+        page.goto(f"{root}?files=1&browse_mode=preview&browse_focus={source.name}")
+        toolbar = page.locator(".toolbar")
+        viewer = page.frame_locator("#content iframe")
+        preview = viewer.locator("pre.archivebox-text-preview")
+        if filename == "README.md":
+            page.get_by_role("button", name="Article", exact=True).click()
+            if single_origin:
+                preview = viewer.locator("body")
+                expect(preview).to_contain_text("ArchiveBox")
+            else:
+                document = viewer.locator("iframe.document-preview")
+                expect(document).to_have_attribute("sandbox", "allow-same-origin")
+                preview = document.content_frame.locator("body")
+        expect(preview).to_be_visible()
+        if single_origin:
+            assert page.locator("#content iframe").evaluate("frame => frame.contentDocument === null")
+        expect(page.locator("#content")).to_have_attribute("style", re.compile("--preview-height:"))
+        assert page.evaluate("document.documentElement.scrollHeight > innerHeight + 240")
+        for fullscreen in (False, True):
+            if fullscreen:
+                page.get_by_role("button", name="Enter fullscreen").click()
+                expect(page.locator("html:fullscreen")).to_be_visible()
+            # Wheel over the actual file. Scrolling the outer window directly
+            # would miss a second scrollbar inside the preview.
+            expect(toolbar).to_be_in_viewport()
+            page.mouse.move(620, 240)
+            page.mouse.wheel(0, 240)
+            expect(toolbar).not_to_be_in_viewport()
+            expect(preview).to_be_in_viewport()
+            page.mouse.wheel(0, -240)
+            expect(toolbar).to_be_in_viewport()
+        page.get_by_role("button", name="Split view").click()
+        expect(page.locator(".listing")).to_be_visible()
+        page.mouse.move(620, 240)
+        page.mouse.wheel(0, 240)
+        expect(viewer.locator("html")).to_have_js_property("scrollTop", 240)
+        expect(toolbar).to_be_in_viewport()
         browser.close()
 
 

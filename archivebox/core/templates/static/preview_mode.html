@@ -1,4 +1,5 @@
-{% load i18n %}
+{% load i18n core_tags %}
+{% document_previewers as documents %}
 <style>
   .preview-mode {
     display: inline-flex;
@@ -36,9 +37,11 @@
 </div>
 {% if output_path or markdown %}<script{% if request.archivebox_viewer_nonce %} nonce="{{ request.archivebox_viewer_nonce }}"{% endif %} id="archivebox-marked">{% include "static/marked.umd.min.js" %}</script>{% endif %}
 {% if saved_images %}{{ saved_images|json_script:"saved-images" }}{% endif %}
+{% if document_header %}{{ document_header|json_script:"document-header" }}{% endif %}
 {% if replay_html %}{{ replay_html|json_script:"replay-html" }}{% endif %}
 <script{% if request.archivebox_viewer_nonce %} nonce="{{ request.archivebox_viewer_nonce }}"{% endif %} id="archivebox-preview-mode">
   // Both file URLs and ZIP members select a view without changing the download.
+  const documentPreviewers = [{% for name in documents %}"{{ name|escapejs }}",{% endfor %}];
   const modeButtons = document.querySelector(".preview-mode");
   const viewParams = new URLSearchParams(location.protocol === "file:" ? location.hash.slice(1) : location.search);
   function selectView(mode) {
@@ -95,8 +98,9 @@
       reader.readAsDataURL(blob);
     });
   }
+  {% if isolated_snapshot %}{% include "static/document_height.js.html" %}{% endif %}
   async function showDocument(pre, name, mode, resolveImages) {
-    pre.hidden = mode === "article";
+    pre.hidden = documentPreviewers.includes(mode);
     if (pre.nextElementSibling?.matches("iframe.document-preview")) pre.nextElementSibling.remove();
     if (!pre.hidden) return;
     // Treat archived markup and Markdown output alike. Neither belongs in
@@ -105,6 +109,17 @@
     frame.title = name;
     frame.className = "document-preview";
     frame.setAttribute("sandbox", "");
+    {% if isolated_snapshot %}
+    // Only the isolated snapshot origin can measure its scriptless document.
+    // Keep shared-origin and standalone documents opaque. The file browser
+    // decides whether to use the reported height or keep a split pane.
+    if (window.name === "file-preview" && parent !== window) {
+      frame.sandbox.add("allow-same-origin");
+      frame.style.flex = "none";
+      frame.style.height = "100vh";
+      sizeDocument(frame);
+    }
+    {% endif %}
     frame.referrerPolicy = "no-referrer";
     const markdown = /\.(md|markdown)$/i.test(name);
     const text = pre.textContent;
@@ -112,7 +127,8 @@
     let body = replay ? JSON.parse(replay.textContent) : markdown ? marked.parse(text) : text;
     // Parse in an inert template. Attaching captured markup to the viewer
     // would start requests before we could resolve the archived images.
-    if (/<(?:img|iframe|object|embed)\b/i.test(body)) {
+    const header = document.getElementById("document-header");
+    if (header || /<(?:img|iframe|object|embed)\b/i.test(body)) {
       const template = document.createElement("template");
       template.innerHTML = body;
       // A second Source/Article toggle can supersede a pending range read.
@@ -121,6 +137,24 @@
       // fallback text instead of showing broken plugin and iframe panes.
       for (const node of template.content.querySelectorAll("iframe,object,embed")) node.replaceWith(node.textContent);
       if (resolveImages) await resolveImages(template);
+      if (header) {
+        // Keep trusted header assets separate from captured markup. Only
+        // saved images converted to data URLs can enter the passive frame.
+        const fragment = document.createElement("template");
+        fragment.innerHTML = JSON.parse(header.textContent);
+        for (const image of fragment.content.querySelectorAll("img[src]")) {
+          const url = new URL(image.getAttribute("src"), location.href);
+          const blob = url.origin === location.origin && await savedImage(url, 16 * 1024 * 1024).catch(() => null);
+          if (blob) image.src = await imageData(blob);
+          else image.remove();
+        }
+        // Some Markdown exports already start with the publisher's title.
+        // A replayed Markdown document can start with head elements.
+        const first = template.content.querySelector(":not(meta,link,style,title,base,script)");
+        const title = fragment.content.querySelector("h2");
+        if (first?.matches("h1") && first.textContent.trim() === title?.textContent.trim()) first.remove();
+        template.content.prepend(fragment.content);
+      }
       if (!frame.isConnected) return;
       body = template.innerHTML;
     }
@@ -191,7 +225,7 @@
     }
     {% endif %}
     function display(params) {
-      const mode = params.get("previewer") === "article" ? "article" : "source";
+      const mode = documentPreviewers.includes(params.get("previewer")) ? params.get("previewer") : "source";
       selectView(mode);
       showDocument(pre, document.title, mode{% if saved_images %}, resolveImages{% endif %});
     }

@@ -1112,7 +1112,7 @@ def _plugin_full_preview_response(
     result: ArchiveResult | None,
 ) -> HttpResponse | None:
     """Render a file previewer or a full card on the snapshot origin."""
-    from archivebox.plugins.discovery import get_file_previewer
+    from archivebox.plugins.discovery import get_document_previewers, get_file_previewer
     from archivebox.search.language import FILETYPE_EXTENSIONS
 
     path_parts = Path(rel_path).parts
@@ -1183,10 +1183,12 @@ def _plugin_full_preview_response(
     raw_query = request.GET.copy()
     raw_query.pop("preview", None)
     raw_query.pop("titlebar", None)
-    # A single-origin reader cannot access the sandboxed frame to apply its
-    # palette. Identify just its embedded article, leaving direct links alone.
-    if previewer == ("base", "previewers/article") and getattr(request, "archivebox_config").SHOULD_NEUTER_RISKY_REPLAY:
-        raw_query["previewer"] = "article"
+    # A sandboxed reader cannot reach its embedded frame to apply a theme.
+    # Identify the selected document mode only on that frame's URL.
+    if previewer and getattr(request, "archivebox_config").SHOULD_NEUTER_RISKY_REPLAY:
+        mode = previewer[1].removeprefix("previewers/")
+        if mode in get_document_previewers():
+            raw_query["previewer"] = mode
     # Match encodeURIComponent on playlist paths, including literal ? and # in filenames.
     output_url = quote(request.path, safe="/!~*'()") if media_preview else request.path
     # A full card opened through an old PNG bookmark needs the resolved
@@ -1661,6 +1663,14 @@ def _build_snapshot_replay_response(request: HttpRequest, snapshot: Snapshot, pa
         # without expiring unrelated files or reading their bytes on replay.
         revision += f"-{archive_result.pk.hex}-{archive_result.modified_at.isoformat()}"
     setattr(request, "archivebox_output_revision", revision)
+
+    # Only declared documents from a successful capture can include a header.
+    # Reuse the selected manifest instead of enumerating the entire snapshot.
+    if archive_result and request.GET.get("previewer") and not request.GET.get("_abx_thumbnail"):
+        filename = rel_path.removeprefix(f"{archive_result.plugin}/")
+        outputs = getattr(plugin_modules("cards").get(archive_result.plugin), "article_outputs", ())
+        if filename in outputs and archive_result.output_file_path(filename) == rel_path:
+            setattr(request, "archivebox_article_outputs", [rel_path])
 
     if archive_result and request.GET.get("preview") == "options":
         files = archive_result.output_file_map()

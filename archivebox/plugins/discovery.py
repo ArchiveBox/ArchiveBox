@@ -406,6 +406,17 @@ def get_previewers():
     return previewers
 
 
+@lru_cache(maxsize=1)
+def get_document_previewers():
+    """Document modes also render offline and inside the sandboxed source viewer."""
+    modes = {}
+    for name, (owner, _, _) in get_previewers().items():
+        declarations = getattr(plugin_module(owner, "previewers"), "DOCUMENT_PREVIEWERS", {})
+        if name in declarations:
+            modes[name] = declarations[name]
+    return modes
+
+
 @lru_cache(maxsize=4096)
 def _matching_previewers(path, mime):
     filename = path.rsplit("/", 1)[-1]
@@ -444,11 +455,11 @@ def get_file_previewers(path: str, mimetype: str = "", *, root=None, read_prefix
             return b""
 
     for name, (owner, slot) in candidates.items():
-        # The file server embeds native media and sandboxed text. Extracted
-        # HTML additionally has an article template with reader navigation.
-        if name == "article":
+        # A document can use the native sandbox even when the producer
+        # does not qualify for the plugin's richer preview template.
+        if use_template := get_document_previewers().get(name):
             extractor = get_plugin_catalog().get(path.partition("/")[0])
-            if not (extractor and extractor.manifest.get("snapshot_output_group") == "article_text" and mime == "text/html"):
+            if not use_template(extractor.manifest if extractor else {}, mime):
                 slot = None
         if slot is None and read_prefix is None:
             continue

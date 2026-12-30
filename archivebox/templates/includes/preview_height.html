@@ -11,18 +11,25 @@
 (() => {
     // The containing directory already shows the filename in its toolbar.
     if (window.name === 'file-preview') document.querySelector('.archivebox-text-preview-header')?.style.setProperty('display', 'none');
-    if (parent === window || !['preview', 'file-preview'].includes(window.name)) return;
+    const directory = document.querySelector('main > .listing > .directory-list');
+    const embedded = parent !== window && ['preview', 'file-preview'].includes(window.name);
+    // A standalone directory still needs to size its child preview, even
+    // though it has no snapshot shell to send its own height to.
+    if (!embedded && !directory) return;
     {% if plugin_preview %}
     // Keep the first and last rows' margins inside the
     // measured body. Viewport minimums would prevent shrinking after search.
     if (getComputedStyle(document.body).display === 'block') document.body.style.display = 'flow-root';
     document.documentElement.classList.add('embedded-output');
     {% endif %}
-    const directory = document.querySelector('main > .listing > .directory-list');
     const content = directory && document.getElementById('content');
     let sizedFrame;
     let previousHeight = 0;
     const reportHeight = () => {
+        // Replacing a file must not leave a native viewer with the previous
+        // document's height. Split view can reuse it until the frame changes.
+        if (!sizedFrame?.isConnected) content?.style.removeProperty('--preview-height');
+        if (!embedded) return;
         // Only a full preview can grow with its file. Split view keeps the
         // file beside its list, and fullscreen owns its own viewport.
         const mode = document.body.dataset.layout;
@@ -30,7 +37,11 @@
         if (directory) document.documentElement.classList.toggle('embedded', !bounded);
         // The rendered document owns a viewport. Feeding its viewport height
         // back to the snapshot shell would grow the frame on each resize.
-        if (bounded || document.querySelector('body > iframe.document-preview')) {
+        const documentFrame = document.querySelector('body > iframe.document-preview');
+        // A measurable document reports its own height, independently of
+        // this wrapper's viewport. Avoid sending competing size updates.
+        if (documentFrame?.sandbox.contains('allow-same-origin')) return;
+        if (bounded || documentFrame) {
             previousHeight = 0;
             parent.postMessage({type: 'archivebox-preview-height', bounded: true}, '*');
             return;
@@ -53,9 +64,20 @@
         // Changing file or mode replaces the frame, invalidating its size.
         layout.observe(content, {childList: true});
         window.addEventListener('message', event => {
-            if (event.origin !== location.origin || event.data?.type !== 'archivebox-preview-height') return;
+            if (event.data?.type !== 'archivebox-preview-height') return;
             const frame = content.querySelector('iframe');
             if (!frame || event.source !== frame.contentWindow) return;
+            // Sandboxed previews have a null origin. Only accept dimensions
+            // from the selected local frame, never from a descendant or sibling.
+            if (event.origin !== location.origin) {
+                {% if request.archivebox_config.SHOULD_NEUTER_RISKY_REPLAY %}
+                const url = new URL(frame.src);
+                if (event.origin !== 'null' || frame.name !== 'file-preview' ||
+                    url.origin !== location.origin || url.searchParams.get('titlebar') !== '0') return;
+                {% else %}
+                return;
+                {% endif %}
+            }
             const height = event.data.height;
             sizedFrame = Number.isSafeInteger(height) && height > 0 ? frame : null;
             if (sizedFrame) content.style.setProperty('--preview-height', height + 'px');

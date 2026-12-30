@@ -275,11 +275,11 @@ def is_preview_metadata(plugin, name):
     return (plugin in ("ytdlp", "podcast_archiver") and name.endswith(".info.json")) or preview_metadata_reader(plugin, name) is not None
 
 
-def snapshot_preview_metadata_response(request, snapshot, plugin, filename):
+def snapshot_preview_metadata(request, snapshot, plugin, filename):
     """Share the bounded metadata readers between authorized snapshot and library views."""
     from abx_plugins.plugins.base.filesystem import resolve_contained_file
     from django.conf import settings
-    from django.http import Http404, JsonResponse
+    from django.http import Http404
 
     if not is_preview_metadata(plugin, filename):
         raise Http404("Unknown preview metadata")
@@ -296,11 +296,7 @@ def snapshot_preview_metadata_response(request, snapshot, plugin, filename):
             continue
     else:
         raise Http404("Snapshot metadata does not exist")
-    request.archivebox_cache_policy = "private"
-    request.archivebox_snapshot = snapshot
     root = snapshot.output_dir
-    # Re-encode bounded JSON so a mislabeled page can never
-    # be served as active content on either viewer origin.
     try:
         limit = 8 * 1024 * 1024
         try:
@@ -327,7 +323,20 @@ def snapshot_preview_metadata_response(request, snapshot, plugin, filename):
         if len(data) > limit:
             raise Http404("Preview metadata too large")
         reader = preview_metadata_reader(plugin, filename)
-        value = reader(data, snapshot.url) if reader else json.loads(data)
+        return (reader(data, snapshot.url) if reader else json.loads(data)), result
+    except (OSError, ValueError, RecursionError) as exc:
+        raise Http404("Preview metadata unavailable") from exc
+
+
+def snapshot_preview_metadata_response(request, snapshot, plugin, filename):
+    from django.http import Http404, JsonResponse
+
+    request.archivebox_cache_policy = "private"
+    request.archivebox_snapshot = snapshot
+    value, _ = snapshot_preview_metadata(request, snapshot, plugin, filename)
+    # Re-encode bounded JSON so a mislabeled page can never
+    # be served as active content on either viewer origin.
+    try:
         response = JsonResponse(value, safe=False, json_dumps_params={"allow_nan": False})
     except (OSError, ValueError, RecursionError) as exc:
         raise Http404("Preview metadata unavailable") from exc

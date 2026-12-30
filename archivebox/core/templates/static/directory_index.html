@@ -298,8 +298,7 @@
       #error:empty {
         display: none;
       }
-      /* Embedded lists normally scroll with the parent. In fullscreen the
-         file browser owns the viewport and keeps the toolbar in reach. */
+      /* Embedded lists scroll with the snapshot. Fullscreen owns its viewport. */
       html.embedded:not(.fullscreen),
       html.embedded:not(.fullscreen) body {
         height: auto;
@@ -314,15 +313,22 @@
       html.embedded:not(.fullscreen) #content {
         max-height: 640px;
       }
-      html.embedded:not(.fullscreen) #content iframe {
+      html.embedded:not(.fullscreen) body:not([data-layout=preview]) #content iframe {
         height: 480px;
       }
       html.embedded:not(.fullscreen) body[data-layout=preview] #content {
         flex: none;
         max-height: none;
       }
-      html.embedded:not(.fullscreen) body[data-layout=preview] #content iframe {
-        height: var(--preview-height, 480px);
+      /* Let the file and toolbar share the page scrollbar when the file
+         fills the browser. Split view keeps independent scrolling panes. */
+      body[data-layout=preview] #content,
+      html.fullscreen body[data-layout=split] #content {
+        overflow: visible;
+      }
+      body[data-layout=preview] #content iframe,
+      html.fullscreen body[data-layout=split] #content iframe {
+        height: var(--preview-height, 100%);
       }
       body[data-zip-view^="repository"] #files,
       body[data-zip-view="repository-card"] .toolbar,
@@ -471,17 +477,42 @@
         .toolbar .preview-mode a { padding: 0 5px; }
         .preview-head { font-size: 12px; }
       }
+      #view-options:not([popover]) { display: contents; }
+      #view-toggle { display: none; }
       @media (max-width: 660px) {
-        .toolbar { padding-right: 6px; flex-wrap: wrap; }
+        .toolbar { padding-right: 6px; }
+        #view-toggle {
+          display: grid;
+          place-items: center;
+          flex: none;
+          width: 36px;
+          height: 32px;
+          padding: 0;
+          color: var(--muted);
+          background: var(--hint);
+          border-radius: 7px;
+        }
+        #view-toggle:has(+ :popover-open) { color: var(--blue); background: var(--selected); }
+        #view-options:popover-open {
+          display: grid;
+          gap: 8px;
+          margin: 0;
+          inset: 40px 6px auto auto;
+          max-width: calc(100% - 12px);
+          padding: 8px;
+          color: var(--ink);
+          background: var(--paper);
+          border: 1px solid var(--line);
+          border-radius: 12px;
+          box-shadow: 0 5px 20px #10203526;
+        }
+        #view-options .preview-mode { min-width: 0; }
+        #view-options .preview-mode a { flex: 1; padding: 0 8px; text-align: center; line-height: 36px; }
+        #layouts button { flex: 1; min-width: 38px; height: 36px; }
         #preview { min-height: 0; }
         body[data-layout=split] .listing { flex: 0 1 34%; min-height: 98px; }
-        /* Keep the path legible when the preview actions need the full row. */
-        body:has(#preview:not([hidden])) .preview-head { flex-basis: 100%; }
-        #layouts { margin-left: auto; }
-        .toolbar .preview-mode a { padding: 0 4px; font-size: 11px; }
-        #layouts { gap: 1px; }
-        #layouts button { width: 26px; }
-        #search { flex: 1 1 90px; }
+        #search { flex: 0 1 36%; }
+        body[data-layout=preview] #filename { max-width: 60%; }
         body[data-layout=split] #search { flex: 0 1 72px; }
       }
       @media (max-width: 600px) { .toolbar { padding-left: 8px; } }
@@ -489,12 +520,13 @@
         .toolbar { column-gap: 3px; }
         .toolbar-link, #download-zip { padding: 0 3px; }
         #download-zip .archivebox-zip-label { display: none; }
-        .toolbar :is(#download, #close) { width: 22px; }
-        .preview-head { flex-basis: 100%; }
+        .toolbar :is(#download, #close) { height: 32px; }
         body[data-layout=split] #search { display: none; }
       }
-      @media (max-width: 375px) {
-        #layouts button { width: 23px; }
+      @media (max-width: 360px) {
+        .toolbar { padding-inline: 4px; gap: 2px; }
+        #breadcrumbs, .preview-head { gap: 3px; font-size: 11px; }
+        #filename::before { margin-right: 3px; }
       }
       #gallery, #grid-filters { display: none; }
       body[data-layout=grid] .directory-list { display: none; }
@@ -614,26 +646,33 @@
       <input id="search" type="search" aria-label="{% translate "Filter files" %}" placeholder="{% translate "Filter files" %}">
       {% local_previewers as local_formats %}
       {{ local_formats|json_script:"local-previewers" }}
-      {% include "static/preview_mode.html" %}
-      <div id="layouts" role="group" aria-label="{% translate "File view" %}">
-        <button type="button" data-layout="grid" title="{% translate "Icon grid" %}" aria-label="{% translate "Icon grid" %}" aria-pressed="false">
-          <svg viewBox="0 0 20 20"><rect x="3" y="3" width="5.5" height="5.5" rx="1"/><rect x="11.5" y="3" width="5.5" height="5.5" rx="1"/><rect x="3" y="11.5" width="5.5" height="5.5" rx="1"/><rect x="11.5" y="11.5" width="5.5" height="5.5" rx="1"/></svg>
-        </button>
-        <button type="button" data-layout="list" title="{% translate "List view" %}" aria-label="{% translate "List view" %}" aria-pressed="true">
-          <svg viewBox="0 0 20 20"><path d="M3 5h1m3 0h10M3 10h1m3 0h10M3 15h1m3 0h10"/></svg>
-        </button>
-        <button type="button" data-layout="split" title="{% translate "Split view" %}" aria-label="{% translate "Split view" %}" aria-pressed="false">
-          <svg viewBox="0 0 20 20"><rect x="2" y="3" width="16" height="14" rx="2"/><path d="M9 3v14M4.5 7h2M4.5 10h2M4.5 13h2"/></svg>
-        </button>
-        <button type="button" data-layout="preview" title="{% translate "Full preview" %}" aria-label="{% translate "Full preview" %}" aria-pressed="false">
-          <svg viewBox="0 0 20 20"><rect x="2" y="3" width="16" height="14" rx="2"/><path d="M5 6h10"/></svg>
-        </button>
-        <button type="button" id="fullscreen" data-layout="fullscreen" aria-pressed="false" data-enter="{% translate "Enter fullscreen" %}" data-exit="{% translate "Exit fullscreen" %}" hidden>
-          <svg viewBox="0 0 20 20" stroke-linejoin="round" aria-hidden="true">
-            <path class="expand" d="M7 2H2v5m0-5 5.5 5.5M13 2h5v5m0-5-5.5 5.5M2 13v5h5m-5 0 5.5-5.5M13 18h5v-5m0 5-5.5-5.5"/>
-            <path class="collapse" d="M2 7.5h5.5V2M2 2l5.5 5.5M18 7.5h-5.5V2M18 2l-5.5 5.5M2 12.5h5.5V18M2 18l5.5-5.5M18 12.5h-5.5V18M18 18l-5.5-5.5"/>
-          </svg>
-        </button>
+      <button type="button" id="view-toggle" popovertarget="view-options" aria-label="{% translate 'File view' %}" title="{% translate 'File view' %}">
+        <svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+          <circle cx="4" cy="10" r="1.6"/><circle cx="10" cy="10" r="1.6"/><circle cx="16" cy="10" r="1.6"/>
+        </svg>
+      </button>
+      <div id="view-options">
+        {% include "static/preview_mode.html" %}
+        <div id="layouts" role="group" aria-label="{% translate "File view" %}">
+          <button type="button" data-layout="grid" title="{% translate "Icon grid" %}" aria-label="{% translate "Icon grid" %}" aria-pressed="false">
+            <svg viewBox="0 0 20 20"><rect x="3" y="3" width="5.5" height="5.5" rx="1"/><rect x="11.5" y="3" width="5.5" height="5.5" rx="1"/><rect x="3" y="11.5" width="5.5" height="5.5" rx="1"/><rect x="11.5" y="11.5" width="5.5" height="5.5" rx="1"/></svg>
+          </button>
+          <button type="button" data-layout="list" title="{% translate "List view" %}" aria-label="{% translate "List view" %}" aria-pressed="true">
+            <svg viewBox="0 0 20 20"><path d="M3 5h1m3 0h10M3 10h1m3 0h10M3 15h1m3 0h10"/></svg>
+          </button>
+          <button type="button" data-layout="split" title="{% translate "Split view" %}" aria-label="{% translate "Split view" %}" aria-pressed="false">
+            <svg viewBox="0 0 20 20"><rect x="2" y="3" width="16" height="14" rx="2"/><path d="M9 3v14M4.5 7h2M4.5 10h2M4.5 13h2"/></svg>
+          </button>
+          <button type="button" data-layout="preview" title="{% translate "Full preview" %}" aria-label="{% translate "Full preview" %}" aria-pressed="false">
+            <svg viewBox="0 0 20 20"><rect x="2" y="3" width="16" height="14" rx="2"/><path d="M5 6h10"/></svg>
+          </button>
+          <button type="button" id="fullscreen" data-layout="fullscreen" aria-pressed="false" data-enter="{% translate "Enter fullscreen" %}" data-exit="{% translate "Exit fullscreen" %}" hidden>
+            <svg viewBox="0 0 20 20" stroke-linejoin="round" aria-hidden="true">
+              <path class="expand" d="M7 2H2v5m0-5 5.5 5.5M13 2h5v5m0-5-5.5 5.5M2 13v5h5m-5 0 5.5-5.5M13 18h5v-5m0 5-5.5-5.5"/>
+              <path class="collapse" d="M2 7.5h5.5V2M2 2l5.5 5.5M18 7.5h-5.5V2M18 2l-5.5 5.5M2 12.5h5.5V18M2 18l5.5-5.5M18 12.5h-5.5V18M18 18l-5.5-5.5"/>
+            </svg>
+          </button>
+        </div>
       </div>
       {% if output_path or zip_url %}
         {% if output_path or static_export %}<a download href="{{ zip_url }}"
@@ -723,6 +762,16 @@
             if (cls) n.className = cls;
             return n;
           };
+        // Keep one set of controls so the selection and keyboard focus
+        // survive a change between the mobile menu and desktop toolbar.
+        const options = byId("view-options");
+        const mobile = matchMedia("(max-width: 660px)");
+        const updateOptions = () => options.toggleAttribute("popover", mobile.matches);
+        updateOptions();
+        mobile.addEventListener("change", updateOptions);
+        options.addEventListener("click", event => {
+          if (options.matches(":popover-open") && event.target.closest("button, a")) options.hidePopover();
+        });
         {% if output_path %}{% include "static/zip_reader.js.html" %}{% endif %}
         const archivePath = document.body.dataset.output;
         const zipView = archivePath && new URL(location.href).searchParams.get("browse_zip");
@@ -984,7 +1033,7 @@
         function localPreviewers(file, text) {
           const type = file.type || mime(file.path);
           return Object.entries(localFormats).filter(([name, patterns]) =>
-            (text || !(name === "source" || name === "article")) && patterns.some(pattern =>
+            (text || !(name === "source" || documentPreviewers.includes(name))) && patterns.some(pattern =>
               pattern === "*" || type === pattern || type.startsWith(pattern + "/") ||
               (pattern.startsWith(".") && file.name.toLowerCase().endsWith(pattern))
             )).map(([name]) => ({name, label: name[0].toUpperCase() + name.slice(1)}));
@@ -1004,7 +1053,11 @@
             || choices.find(item => item.plugin || item.name === "card")
             // SVG also supports Source. Open the image unless another view was requested.
             || choices.find(item => item.name === "image")
-            || (choices.find(item => item.name === "{{ initial_view|default:'source'|escapejs }}"))
+            {% if prefer_document %}
+            || choices.find(item => documentPreviewers.includes(item.name))
+            {% else %}
+            || choices.find(item => item.name === "source")
+            {% endif %}
             || choices[0];
           if (requested && requested !== preferred?.name) clearPreviewerParams();
           selectRenderer(file, preferred?.name);

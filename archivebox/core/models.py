@@ -5268,7 +5268,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         from django_tag_editor.tag_colors import tag_color_style
         from archivebox.misc.logging_util import printable_filesize
         from archivebox.progressmonitor.views import progress_endpoint
-        from archivebox.plugins.discovery import get_snapshot_role_names
+        from archivebox.plugins.discovery import get_snapshot_role_names, plugin_modules
         from archivebox.plugins.output_groups import OUTPUT_GROUPS, order_snapshot_outputs, plugin_card_is_hidden, plugin_output_sizes
 
         runtime_config = get_request_config(request) if request is not None else get_config()
@@ -5473,6 +5473,14 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             "output_dir": str(static_export_dir or self.output_dir),
             "output_files": output_files,
             "primary_preview_plugins": get_snapshot_role_names("primary_preview"),
+            # Cards choose which of their documents show the article header.
+            # Intersect with successful manifests so the page never probes storage.
+            "article_outputs": [
+                path
+                for plugin, cards in plugin_modules("cards").items()
+                for filename in getattr(cards, "article_outputs", ())
+                if (path := f"{plugin}/{filename}") in output_files and output_files[path]["plugin"] == plugin
+            ],
             "output_groups": [{"id": group_id, "label": label} for group_id, label in OUTPUT_GROUPS],
             "best_result": best_result,
             "preview_screenshot": next(

@@ -40,6 +40,7 @@ from archivebox.plugins.output_groups import display_plugin_name
 from archivebox.plugins.discovery import (
     add_document_metadata,
     get_plugin_catalog,
+    get_document_previewers,
     get_file_previewer,
     get_file_previewers,
     get_plugin_default_output_path,
@@ -356,7 +357,12 @@ def local_previewers():
     """Expose native format rules to ZIP members and offline exports without a server URL."""
     from archivebox.plugins.discovery import get_previewers
 
-    return {name: patterns for name, (provider, _, patterns) in get_previewers().items() if provider == "base"}
+    return {name: patterns for name, (_, slot, patterns) in get_previewers().items() if slot is None or name in get_document_previewers()}
+
+
+@register.simple_tag
+def document_previewers():
+    return list(get_document_previewers())
 
 
 @register.simple_tag(takes_context=True)
@@ -1814,6 +1820,7 @@ def render_plugin_full_document(
                 {
                     **context,
                     "reader_title": display_name,
+                    "scheme": ui_color_scheme(context),
                     "record_urls": record_urls,
                     "directory_query": directory_query,
                     # Older templates request only README files. Keep that

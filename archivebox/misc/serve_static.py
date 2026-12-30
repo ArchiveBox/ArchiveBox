@@ -47,6 +47,7 @@ from abx_plugins.plugins.base.django import RangedFileReader, _is_asgi_request, 
 from archivebox.plugins.discovery import (
     add_document_metadata,
     get_document_hooks,
+    get_document_previewers,
     get_file_previewer,
     get_file_previewers,
     render_plugin_file_preview,
@@ -679,7 +680,7 @@ def _render_directory_index(
         "entries": entries,
         # Opening a captured page from its card should show the document.
         # An explicit Source selection still wins in the file browser.
-        "initial_view": "article" if request and request.GET.get("browse_mode") == "preview" else "source",
+        "prefer_document": request and request.GET.get("browse_mode") == "preview",
         "zip_url": zip_url,
         "directory_query": directory_query,
         "parent_url": snapshot_page_url
@@ -754,6 +755,43 @@ def _looks_like_markdown(text: str) -> bool:
     return md_markers >= 6
 
 
+def _document_header(request, rel_path):
+    outputs = getattr(request, "archivebox_article_outputs", ())
+    if rel_path not in outputs or request.GET.get("previewer") not in get_document_previewers():
+        return ""
+
+    from django.http import Http404
+    from django.template import Context
+
+    from archivebox.core.list_results_util import snapshot_preview_metadata
+    from archivebox.core.templatetags.core_tags import plugin_ui
+
+    snapshot = request.archivebox_snapshot
+
+    def metadata(path):
+        plugin, _, filename = path.partition("/")
+        try:
+            fields, result = snapshot_preview_metadata(request, snapshot, plugin, filename)
+        except Http404:
+            # Missing optional metadata must never prevent reading the document.
+            return {}, ()
+        files = result.output_file_map()
+        return fields, [result.output_file_path(name, files) for name in files]
+
+    return plugin_ui(
+        Context(
+            {
+                "snapshot": snapshot,
+                "request": request,
+                "output_path_raw": rel_path,
+                "article_outputs": outputs,
+                "snapshot_preview_metadata": metadata,
+            }
+        ),
+        "snapshot_header",
+    ).strip()
+
+
 def _render_text_preview_document(
     text: str,
     title: str,
@@ -764,6 +802,7 @@ def _render_text_preview_document(
     saved_images=None,
     original_url="",
     replay_html: str | None = None,
+    document_header: str = "",
     request=None,
 ) -> str:
     from archivebox.core.templatetags.core_tags import ui_theme
@@ -775,26 +814,38 @@ def _render_text_preview_document(
     highlight = loader.render_to_string("static/highlight.html", {"request": request})
     controls = ""
     options = get_file_previewers(title, read_prefix=lambda limit: text[:limit].encode("utf-8")[:limit])
-    if "article" in options:
+    if get_document_previewers().keys() & options.keys():
         controls = loader.render_to_string(
             "static/preview_mode.html",
             {
                 "standalone": True,
+                "isolated_snapshot": getattr(request, "archivebox_config", None) and request.archivebox_config.USES_SUBDOMAIN_ROUTING,
                 "fetch_source": fetch_source,
                 "previewers": [name for name, provider in options.items() if not provider],
                 "markdown": suffix in {".md", ".markdown"},
                 "saved_images": saved_images,
                 "original_url": original_url,
                 "replay_html": replay_html,
+                "document_header": document_header,
             },
         )
         icon = loader.render_to_string("static/download_icon.html")
         controls += f'<a href="{html.escape(download_url)}" download="{escaped_title}" aria-label="Download" style="color:inherit;display:flex">{icon}</a>'
     body = f'<pre class="archivebox-text-preview">\n{escaped_text}</pre>'
     if passive_preview and controls:
-        # One-domain replay blocks viewer JS as well as captured scripts.
-        # Use normal links and keep the existing replay CSP on both documents.
+        # Direct tabs have their own controls. In a file browser the outer
+        # toolbar supplies those controls and the document itself can resize.
         rendered = replay_html or (_render_markdown_document(text, request=request) if suffix in {".md", ".markdown"} else text)
+        if document_header:
+            # The Markdown renderer can repeat the saved title as its first
+            # heading. Preserve section headings and any differing title.
+            title_match = re.search(r"<h2>([^<]+)</h2>", document_header)
+            heading = re.search(r"<body>\s*(<h1\b[^>]*>([^<]+)</h1>)", rendered)
+            if heading and title_match and html.unescape(heading[2]).strip() == html.unescape(title_match[1]).strip():
+                rendered = rendered[: heading.start(1)] + rendered[heading.end(1) :]
+            rendered = rendered.replace("<body>", "<body>" + document_header, 1)
+        if request.GET.get("titlebar") == "0":
+            return rendered
         body = f'<iframe class="document-preview" sandbox="" title="{escaped_title}" srcdoc="{html.escape(rendered)}"></iframe>'
     return f"""<!doctype html>
 <html lang="en" class="{"plain" if plain else ""}" {ui_theme({"request": request})}>
@@ -1179,6 +1230,7 @@ def _apply_archive_replay_headers[Response: HttpResponse | StreamingHttpResponse
     config=None,
     display_path: Path | None = None,
     trusted_viewer=False,
+    report_height=False,
     **config_kwargs,
 ) -> Response:
     if request is not None and request.GET.get("preview"):
@@ -1250,9 +1302,26 @@ def _apply_archive_replay_headers[Response: HttpResponse | StreamingHttpResponse
         root = get_snapshot_base_url(str(snapshot.id), request=request, config=config).rstrip("/") + "/" if snapshot else ""
         frames = root or "'none'"
         viewer_origins = " ".join(get_public_viewer_origins(config=config))
+        sandbox = "sandbox; "
+        if report_height and isinstance(response, HttpResponse) and not response.streaming:
+            from base64 import b64encode
+
+            # Never authorize script from the saved file. Pin the single
+            # installed observer by hash and close the script policy again
+            # before any captured bytes are parsed. The origin stays opaque.
+            script = loader.render_to_string("static/preview_height.js.html")
+            digest = b64encode(hashlib.sha256(script.encode()).digest()).decode()
+            sandbox = f"sandbox allow-scripts; script-src-elem 'sha256-{digest}'; "
+            prefix = (
+                f'<!doctype html><meta charset="utf-8"><script>{script}</script>'
+                "<meta http-equiv=\"Content-Security-Policy\" content=\"script-src 'none'; script-src-elem 'none'\">"
+                "<style>html,body,body main{height:auto!important;min-height:0!important}"
+                "body{display:flow-root}.archivebox-text-preview-header{display:none!important}</style>"
+            )
+            response.content = prefix.encode() + response.content
+            response["Content-Length"] = str(len(response.content))
         response.headers["Content-Security-Policy"] = (
-            "sandbox; "
-            "default-src 'none'; "
+            sandbox + "default-src 'none'; "
             f"frame-src {frames}; "
             "script-src 'none'; "
             "object-src 'none'; "
@@ -1674,6 +1743,7 @@ def _serve_static_response(
             content_type = favicon_content_type(read_source(4096), content_type or "")
     thumbnail = request.GET.get("preview") == "thumbnail"
     embedded = destination == "iframe" or (not destination and (thumbnail or request.GET.get("preview") == "1"))
+    report_height = request.GET.get("titlebar") == "0" and destination in (None, "iframe") and not thumbnail
     source_only = (
         is_archive_replay
         and config.SHOULD_NEUTER_RISKY_REPLAY
@@ -1812,6 +1882,7 @@ def _serve_static_response(
             _set_transformed_response_headers(response, fullpath, statobj, encoding, cache_policy)
             return _apply_archive_replay_headers(
                 response,
+                report_height=report_height,
                 fullpath=fullpath,
                 display_path=display_path,
                 content_type="text/html; charset=utf-8",
@@ -1872,7 +1943,7 @@ def _serve_static_response(
                 statobj.st_size <= 64 * 1024 * 1024
                 and content_type.startswith("text/html")
                 and not (is_archive_replay and config.SHOULD_NEUTER_RISKY_REPLAY)
-                and "article" in get_file_previewers(rel_path, content_type, read_prefix=read_source)
+                and bool(get_document_previewers().keys() & get_file_previewers(rel_path, content_type, read_prefix=read_source).keys())
             )
             decoded = "Loading…" if fetch_source else "File is too large to preview. Use Download."
         else:
@@ -1916,14 +1987,16 @@ def _serve_static_response(
             saved_images=saved_images,
             original_url=original_url,
             replay_html=replay_html,
+            document_header=_document_header(request, rel_path),
             fetch_source=fetch_source,
             request=request,
-            passive_preview=is_archive_replay and config.SHOULD_NEUTER_RISKY_REPLAY and request.GET.get("previewer") == "article",
+            passive_preview=is_archive_replay and config.SHOULD_NEUTER_RISKY_REPLAY and view in get_document_previewers(),
         )
         response = HttpResponse(wrapped, content_type="text/html; charset=utf-8")
         _set_transformed_response_headers(response, fullpath, statobj, None, cache_policy)
         return _apply_archive_replay_headers(
             response,
+            report_height=report_height and request.GET.get("preview") == "1",
             fullpath=fullpath,
             display_path=display_path,
             content_type="text/html; charset=utf-8",
@@ -2061,11 +2134,22 @@ def _serve_static_response(
                 ):
                     if not HTML_DOCUMENT_RE.match(rewritten_html):
                         rewritten_html = _apply_transformed_html_preview_style(rewritten_html)
-                    if embedded and is_archive_replay and config.SHOULD_NEUTER_RISKY_REPLAY and view == "article":
+                    # The saved document owns scrolling, including when its
+                    # opaque sandbox prevents the viewer from reaching its DOM.
+                    if embedded and is_archive_replay and (header := _document_header(request, rel_path)):
+                        body = re.search(r"<body\b[^>]*>", rewritten_html, re.I)
+                        start = body.end() if body else 0
+                        rewritten_html = rewritten_html[:start] + header + rewritten_html[start:]
+                    if embedded and is_archive_replay and config.SHOULD_NEUTER_RISKY_REPLAY and view in get_document_previewers():
                         # Keep the opaque origin and the original bytes on disk.
                         # Only the reader's HTML response needs the palette.
                         from archivebox.core.templatetags.core_tags import ui_color_scheme
 
+                        # An opaque reader cannot receive the layout stylesheet
+                        # from its parent. Use the same margins and line lengths.
+                        if rel_path in getattr(request, "archivebox_article_outputs", ()):
+                            layout = loader.render_to_string("core/reader_layout.css.html")
+                            rewritten_html += f"<style>{layout}body{{padding-top:4px}}</style>"
                         scheme = ui_color_scheme({"request": request})
                         if scheme != "light":
                             css = loader.render_to_string("core/reader_theme.css.html", {"scheme": scheme})
@@ -2074,6 +2158,7 @@ def _serve_static_response(
                     _set_transformed_response_headers(response, fullpath, statobj, encoding, cache_policy)
                     return _apply_archive_replay_headers(
                         response,
+                        report_height=report_height and view in get_document_previewers(),
                         fullpath=fullpath,
                         display_path=display_path,
                         content_type=content_type,

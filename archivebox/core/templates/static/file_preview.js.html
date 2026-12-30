@@ -106,9 +106,9 @@
                   if (key.startsWith("previewer_")) url.searchParams.append(key, value);
                 }
               }
+              url.searchParams.set("titlebar", "0");
               if (mode === "card" || file.previewers.find(item => item.name === mode)?.plugin) {
                 url.searchParams.delete("raw");
-                url.searchParams.set("titlebar", "0");
               } else url.searchParams.set("raw", "1");
             }
             // A second iframe navigation would add a separate history entry.
