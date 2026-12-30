@@ -25,27 +25,6 @@ OUTPUT_GROUPS = (
 _OUTPUT_GROUP_ORDER = {group: index for index, (group, _) in enumerate(OUTPUT_GROUPS)}
 
 
-# The Metadata stack tells the story of a capture, not the size of its files.
-# The gaps are the fallback buckets for other metadata and other parsers.
-_METADATA_OUTPUT_ORDER = {
-    "chrome": 0,
-    "dns": 1,
-    "tlsnotary": 2,
-    "sslcerts": 3,
-    "headers": 4,
-    "redirects": 5,
-    "title": 6,
-    "seo": 7,
-    "accessibility": 8,
-    "consolelog": 10,
-    "parse_dom_outlinks": 11,
-    "parse_html_urls": 12,
-    "parse_txt_urls": 13,
-    "hashes": 15,
-    "opentimestamps": 16,
-}
-
-
 def output_group_for_plugin(plugin: str) -> str:
     """Return the snapshot-detail stack that contains a plugin output."""
     item = get_plugin_catalog().get(get_plugin_name(plugin))
@@ -112,8 +91,8 @@ class OutputPluginOrder(NamedTuple):
 def output_plugin_order(name: str, *, group=None, rank=None) -> OutputPluginOrder:
     """Resolve the part of the stack ordering shared across a plugin's results."""
     plugin = get_plugin_name(name)
+    item = get_plugin_catalog().get(plugin)
     if not (group in _OUTPUT_GROUP_ORDER and isinstance(rank, int) and not isinstance(rank, bool)):
-        item = get_plugin_catalog().get(plugin)
         group = item.manifest.get("snapshot_output_group", "other") if item else "other"
         rank = item.manifest.get("snapshot_output_order") if item else None
         if group not in _OUTPUT_GROUP_ORDER:
@@ -121,10 +100,13 @@ def output_plugin_order(name: str, *, group=None, rank=None) -> OutputPluginOrde
 
     prefix = (_OUTPUT_GROUP_ORDER[group],)
     if group == "metadata":
-        fallback = 14 if plugin.startswith("parse_") else 9
-        prefix += (_METADATA_OUTPUT_ORDER.get(plugin, fallback),)
+        # Keep equally ranked parsers and unranked metadata in size order.
+        prefix += (rank if rank is not None else 9,)
+        rank = None
     elif group == "embedded_media":
-        prefix += (plugin in {"responses", "liteparse"},)
+        # A card can supply its own rank within the stack. Generic captures
+        # still follow dedicated outputs, even when their card ranks first.
+        prefix += (bool(item and item.manifest.get("snapshot_output_order") == 1000),)
     return OutputPluginOrder(group, prefix, rank, plugin)
 
 
