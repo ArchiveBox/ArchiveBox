@@ -94,14 +94,21 @@ def test_public_rest_routes_follow_public_index(member, library, client, admin_u
     for path in ("/api/v1/core/snapshots", "/api/v1/machine/machines", "/api/v1/personas/personas"):
         assert keyed.get(path).status_code == 401
         assert library.get(path).status_code == 401
+    restricted = APIToken.objects.create(created_by=admin_user, restricted=True)
+    scoped = Client(HTTP_HOST=API_TEST_HOST, HTTP_AUTHORIZATION=f"Bearer {restricted.token}")
     for format in ("rss", "jsonl", "csv"):
         path = f"/api/v1/core/snapshots/export/{format}"
         assert exported_ids(client.get(path, HTTP_HOST=API_TEST_HOST), format) == {str(visible.pk)}
         assert exported_ids(library.get(path, {"public_only": "1"}), format) == {str(visible.pk)}
-        assert keyed.get(path).status_code == 401
+        for reader in (keyed, scoped):
+            public = reader.get(path)
+            assert public.status_code == 200
+            assert exported_ids(public, format) == {str(visible.pk)}
     set_machine_config(PUBLIC_INDEX=False)
     for path in ("/api/v1/core/snapshots/export/jsonl", "/api/v1/core/snapshots/export/html_zip", "/api/v1/core/tags/autocomplete/"):
         assert client.get(path, HTTP_HOST=API_TEST_HOST).status_code == 401
+        for reader in (keyed, scoped):
+            assert reader.get(path).status_code == 401
         assert library.get(path, {"public_only": "1"}).status_code == 401
     member.is_staff = True
     member.save(update_fields=["is_staff"])
@@ -424,6 +431,7 @@ def test_restricted_keys_intersect_grants_and_ownership(member, admin_user):
     assert client.get(f"{base}/{other.pk}").json()["id"] == str(other.pk)
     assert client.post("/api/v1/auth/browser_session").status_code == 401
     assert client.get("/api/v1/machine/machines").status_code == 401
+    set_machine_config(PUBLIC_INDEX=False)
     assert client.get("/api/v1/core/snapshots/export/jsonl").status_code == 401
 
 

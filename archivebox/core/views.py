@@ -257,7 +257,7 @@ def _clean_replay_next(path: str | None) -> str:
 
 
 def _replay_user(request, payload: dict, snapshot: Snapshot) -> User | None:
-    """A replay cookie is not its own auth source; it must point at a live admin session.
+    """Recheck the session or restricted read permission backing a replay cookie.
 
     Replayed pages can execute hostile JS, so admin cookies stay host-only on admin.*.
     The snap host gets only an opaque reference to a server-side replay session.
@@ -270,6 +270,16 @@ def _replay_user(request, payload: dict, snapshot: Snapshot) -> User | None:
     """
     if payload.get("snapshot_id") != str(snapshot.id):
         return None
+    if "api_token" in payload:
+        from archivebox.api.auth import shared_snapshot_queryset
+        from archivebox.api.models import APIToken
+
+        # The search, click and asset requests can straddle a disconnect or
+        # a change to a smart folder. A replay cookie cannot outlive access.
+        request.archivebox_revalidate_replay = True
+        token = APIToken.objects.select_related("created_by").filter(pk=payload["api_token"]).first()
+        allowed = shared_snapshot_queryset(request, token) if token else None
+        return token.created_by if token and allowed is not None and allowed.filter(pk=snapshot.pk).exists() else None
     try:
         replay_session = Session.objects.get(session_key=str(payload.get("replay_session") or ""), expire_date__gt=timezone.now())
         replay = replay_session.get_decoded().get("replay")
@@ -297,6 +307,14 @@ def _replay_user(request, payload: dict, snapshot: Snapshot) -> User | None:
     ):
         return user
     return None
+
+
+def snapshot_token_replay_url(request, snapshot, *, thumbnail=False):
+    # The browser only receives the normal, snapshot-specific replay URL.
+    # Keep the bearer credential on the authenticated API connection.
+    payload = {"snapshot_id": str(snapshot.pk), "api_token": str(request._api_token.pk), "thumbnail": thumbnail}
+    target = build_snapshot_url(str(snapshot.pk), "_auth", request=request)
+    return f"{target}?grant={signing.dumps(payload, salt=REPLAY_GRANT_SALT)}"
 
 
 def _has_replay_cookie(request: HttpRequest, snapshot: Snapshot) -> bool:
@@ -330,11 +348,27 @@ def _replay_auth_response(request: HttpRequest, snapshot: Snapshot):
     if not isinstance(payload, dict) or _replay_user(request, payload, snapshot) is None:
         return _private_snapshot_auth_redirect(request, snapshot, "index.html", preserve_query=False)
 
+    # A thumbnail is served directly. It must never mint a replay cookie.
+    if payload.get("thumbnail"):
+        from archivebox.core.list_results_util import load_snapshot_list_results
+        from archivebox.misc.serve_static import screenshot_thumbnail
+
+        summary = load_snapshot_list_results([snapshot], images_only=True, grid=True)[snapshot.pk]
+        setattr(request, "archivebox_snapshot", snapshot)
+        for _, path in summary.thumbnail_image_paths:
+            if image := screenshot_thumbnail(request, path, snapshot.output_dir):
+                image["Cache-Control"] = "private, no-store"
+                return image
+        raise Http404
+    delegated = "api_token" in payload
+    response = redirect("./" if delegated else _clean_replay_next(request.GET.get("next")))
+    response["Referrer-Policy"] = "no-referrer"
+    response["Cache-Control"] = "private, no-store"
     cookie_value = signing.dumps(payload, salt=REPLAY_AUTH_SALT)
-    response = redirect(_clean_replay_next(request.GET.get("next")))
     response.set_cookie(
         _replay_cookie_name(snapshot),
         cookie_value,
+        path=request.path.removesuffix("_auth") if delegated else "/",
         max_age=settings.SESSION_COOKIE_AGE,
         secure=request.is_secure(),
         httponly=True,

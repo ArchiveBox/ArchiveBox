@@ -118,15 +118,16 @@ class ArchiveBoxHost:
             "api": f"{get_api_base_url(request=request, config=config).rstrip('/')}/api/",
         }
 
-    def authenticate(self, request, *, api=False):
+    def authenticate(self, request, *, api=False, restricted=False):
         if api:
-            from archivebox.api.auth import auth_using_token
+            from archivebox.api.auth import auth_using_token, token_from_request
 
-            token = request.headers.get("X-ArchiveBox-API-Key", "")
-            authorization = request.headers.get("Authorization", "")
-            if not token and authorization.lower().startswith("bearer "):
-                token = authorization[7:].strip()
-            user = auth_using_token(token, request=request)
+            user = auth_using_token(
+                token_from_request(request, headers_only=True),
+                request,
+                allow_restricted=restricted,
+                allow_nonstaff=restricted,
+            )
             if user is not None:
                 request.user = user
             return user

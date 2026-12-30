@@ -533,10 +533,18 @@ def _principal(request, *, session_authorized=False):
 
     key = token_from_request(request)
     if key:
-        user = auth_using_token(key, request=request)
-        if user is None or not user.is_active:
+        user = auth_using_token(key, request=request, allow_restricted=True, allow_nonstaff=True)
+        if user is None:
             return None, HttpResponse(status=401)
-    elif not session_authorized or (not request.user.is_staff and request.GET.get("public_only") == "1"):
+        # Snapshot grants never authorize exports. Use the same public selection
+        # as a signed-out reader, even if the browser also sent a staff cookie.
+        if not user.is_staff or getattr(request, "_api_token").restricted:
+            request.user = AnonymousUser()
+            session_authorized = False
+        else:
+            session_authorized = True
+            request.user = user
+    if not session_authorized or (not request.user.is_staff and request.GET.get("public_only") == "1"):
         # A feed, preview or completed download must follow the current
         # library setting, even if the export started before it changed.
         if not is_admin_user(request) and not get_request_config(request).PUBLIC_INDEX:

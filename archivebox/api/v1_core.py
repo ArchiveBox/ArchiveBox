@@ -33,7 +33,7 @@ from ninja import Router, Schema, FilterLookup, FilterSchema, Query, Form
 from ninja.pagination import paginate, PaginationBase
 from ninja.errors import HttpError
 from ninja.security import django_auth_is_staff
-from pydantic import field_serializer, model_validator
+from pydantic import field_serializer, model_serializer, model_validator
 
 from archivebox.core.models import Folder, Snapshot, SnapshotQuerySet, ArchiveResult, Tag
 from archivebox.core.permissions import discoverable_snapshots_queryset, is_admin_user, personal_snapshots, public_snapshots_queryset
@@ -764,6 +764,19 @@ class SnapshotSchema(Schema):
     num_archiveresults: int
     archiveresults: list[MinimalArchiveResultSchema]
 
+    permissions: str = ""
+    thumbnail_url: str = ""
+
+    @model_serializer(mode="wrap")
+    def serialize_access(self, handler, info):
+        result = handler(self)
+        request = (info.context or {}).get("request")
+        if request is None or not hasattr(request, "_shared_snapshots"):
+            return result
+        # A shared search result must not expose the owner's account, persona,
+        # filesystem paths, tags or unrelated folder names.
+        return {key: result[key] for key in ("id", "url", "title", "permissions", "created_at", "replay_url", "thumbnail_url")}
+
     @field_serializer("id", "crawl_id", "folder_id", "persona_id")
     def compact_ids(self, value: UUID | None) -> str | None:
         # WHY: Pydantic reparses record strings as ordinary UUIDs; the API's
@@ -784,6 +797,12 @@ class SnapshotSchema(Schema):
                     request._visible_folder_ids = {folder.pk for folder in Folder.tree(public=True, request=request)}
                 if value.folder_id not in request._visible_folder_ids:
                     record["folder_id"] = record["folder_name"] = None
+            if request is not None and hasattr(request, "_shared_snapshots"):
+                from archivebox.core.views import snapshot_token_replay_url
+
+                record["thumbnail_url"] = snapshot_token_replay_url(request, value, thumbnail=True)
+                if value.permissions == "private":
+                    record["replay_url"] = snapshot_token_replay_url(request, value)
             include_results = request is not None and request.__dict__.get("with_archiveresults", False)
             results = []
             if include_results:
@@ -806,7 +825,9 @@ class SnapshotSchema(Schema):
                 "created_by_id": str(record["created_by_id"]),
                 "retry_at": value.retry_at,
                 "archive_path": value.archive_path_from_db,
-                "replay_url": get_snapshot_base_url(str(value.id), request=request) if request is not None else "",
+                "permissions": value.permissions,
+                "replay_url": record.get("replay_url")
+                or (get_snapshot_base_url(str(value.id), request=request) if request is not None else ""),
                 # This reverse FK contains each result once; DISTINCT would
                 # materialize wide JSON columns just to count indexed rows.
                 "num_archiveresults": result_count,
@@ -996,6 +1017,7 @@ def get_snapshots(request: HttpRequest, response: HttpResponse, filters: Query[S
             # crawl inputs, folder rules and persona configs dwarfs that data.
             Snapshot.objects.select_related("crawl__created_by", "crawl__persona", "folder").only(
                 *Snapshot.SERIALIZED_FIELDS.values(),
+                "permissions",
                 "retry_at",
             ),
             domain=filters.domain,
@@ -1003,9 +1025,15 @@ def get_snapshots(request: HttpRequest, response: HttpResponse, filters: Query[S
         )
     except ValueError as err:
         raise HttpError(400, str(err)) from err
-    if getattr(request, "_api_token").restricted:
+    if (shared := getattr(request, "_shared_snapshots", None)) is not None:
+        # Always intersect the live share before searching, counting or paging.
+        queryset = queryset.filter(pk__in=shared.values("pk"))
+        response["Cache-Control"] = "private, no-store"
+    elif getattr(request, "_api_token").restricted:
         queryset = queryset.filter(personal_snapshots(request.user))
     if filters.folder_id is not None:
+        if shared is not None:
+            raise HttpError(404, "Folder not found")
         # Compile rule references from the same visible folder tree used
         # to serialize metadata. Restricted keys still only read owned rows.
         folders = None
@@ -1098,6 +1126,11 @@ def get_snapshot(request: HttpRequest, snapshot_id: str, with_archiveresults: bo
     setattr(request, "with_archiveresults", with_archiveresults)
     if getattr(request, "_api_token").restricted:
         setattr(request, "with_archiveresults", False)
+        if (shared := getattr(request, "_shared_snapshots", None)) is not None:
+            try:
+                return get_object_or_404(shared, pk=UUID(snapshot_id))
+            except ValueError as err:
+                raise HttpError(404, "Snapshot not found") from err
         return _get_snapshot_by_ref(snapshot_id, owner=request.user)
     return _get_snapshot_by_ref(snapshot_id)
 

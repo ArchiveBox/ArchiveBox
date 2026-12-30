@@ -70,12 +70,17 @@ def test_login_key_lifetime_and_existing_keys(client, api_admin_user, remaining_
         assert APIToken.objects.filter(pk=existing.pk).values().get() == before
 
 
-def test_admin_login_issues_the_same_key_only_on_its_own_origin(api_admin_user):
+@pytest.mark.parametrize(("staff", "superuser"), [(False, False), (True, False), (True, True)])
+def test_login_issues_the_same_key_only_on_its_own_origin(admin_user, api_admin_user, staff, superuser):
     from django.conf import settings
     from django.test import Client
 
     from archivebox.tests.conftest import ADMIN_TEST_HOST
 
+    # Keep a separate administrator so login does not start first-run setup.
+    api_admin_user.is_staff = staff
+    api_admin_user.is_superuser = superuser
+    api_admin_user.save()
     client = Client(enforce_csrf_checks=True)
     origin = f"http://{ADMIN_TEST_HOST}"
     client.get("/admin/login/", HTTP_HOST=ADMIN_TEST_HOST)

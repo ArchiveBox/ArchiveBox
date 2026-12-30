@@ -7,7 +7,7 @@ from ninja import Router, Schema
 from ninja.errors import HttpError
 from ninja.utils import check_csrf
 
-from archivebox.api.auth import auth_using_token, auth_using_password, get_or_create_api_token, HeaderTokenAuth, BearerTokenAuth
+from archivebox.api.auth import auth_using_token, auth_using_password, get_or_create_api_token, browser_token_auth
 
 
 router = Router(tags=["Authentication"], auth=None)
@@ -43,7 +43,7 @@ def get_api_token(request: HttpRequest, auth_data: PasswordAuthSchema):
         # Never let an invalid password fall back to ambient credentials.
         user = auth_using_password(username=auth_data.username, password=auth_data.password, request=request)
 
-    if user and user.is_active and user.is_staff and user.is_superuser:
+    if user and user.is_active:
         api_token = get_or_create_api_token(user)
         assert api_token is not None, "Failed to create API token"
         return {
@@ -72,6 +72,7 @@ def check_api_token(request: HttpRequest, token_data: TokenAuthSchema):
     user = auth_using_token(
         token=token_data.token,
         allow_restricted=True,
+        allow_nonstaff=True,
         request=request,
     )
     if user:
@@ -83,8 +84,8 @@ def check_api_token(request: HttpRequest, token_data: TokenAuthSchema):
 
 @router.post(
     "/browser_session",
-    auth=[HeaderTokenAuth(), BearerTokenAuth()],
-    summary="Exchange an administrator API key for a normal browser session",
+    auth=browser_token_auth,
+    summary="Exchange an account API key for a normal browser session",
 )
 def browser_session(request: HttpRequest):
     from datetime import timedelta
@@ -96,8 +97,6 @@ def browser_session(request: HttpRequest):
     from archivebox.core.routes_util import get_admin_base_url
 
     user = getattr(request, "auth")
-    if not user.is_active or not user.is_staff or not user.is_superuser:
-        raise HttpError(403, "An active administrator is required")
     login(request, user, backend="django.contrib.auth.backends.ModelBackend")
     # Django applies a relative lifetime at save time. An absolute deadline
     # keeps both the stored session and the client cookie within the key's life.
@@ -109,7 +108,7 @@ def browser_session(request: HttpRequest):
     request.session.save()
     response = JsonResponse(
         {
-            "admin_url": get_admin_base_url(request=request).rstrip("/") + "/admin/",
+            "admin_url": get_admin_base_url(request=request).rstrip("/") + ("/admin/" if user.is_staff else "/public/"),
             "cookie": {
                 "name": settings.SESSION_COOKIE_NAME,
                 "value": request.session.session_key,
