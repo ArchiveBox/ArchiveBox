@@ -28,7 +28,7 @@ from archivebox.machine.env_util import env_to_dotenv_text
 from archivebox.machine.forms import MachineAdminForm
 from archivebox.machine.models import Binary, Machine, NetworkInterface, Process
 from archivebox.misc.logging_util import printable_filesize
-from archivebox.misc.paginators import AcceleratedPaginator
+from django_queryset_pagination.paginators import AcceleratedPaginator
 
 
 def _render_copy_block(text: str, *, multiline: bool = False):
@@ -540,7 +540,7 @@ class ProcessChangeList(ChangeList):
         if start and not rows:
             raise IncorrectLookupParameters
         observed = start + len(rows)
-        self.queryset.query._archivebox_count_hint = observed
+        self.queryset.query._count_hint = observed
         super().get_results(request)
 
         has_next = len(rows) > self.list_per_page

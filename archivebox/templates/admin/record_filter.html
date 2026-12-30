@@ -4,7 +4,7 @@
   {% with clear=choices.0 selected=choices.1 %}
     <span class="record-picker">
       {% if spec.picker_kind == "tag" %}<input type="search" autocomplete="off" disabled placeholder="{% translate 'Find a tag' %}…" aria-label="{% translate 'Find a tag' %}">{% endif %}
-      <select aria-label="{{ title }}" data-picker="{{ spec.picker_kind }}" data-picker-filter="{{ spec.parameter_name }}" data-picker-filter-url="{{ clear.query_string }}">
+      <select aria-label="{{ title }}" data-picker="/api/v1/core/{{ spec.picker_kind }}s/autocomplete/" {% if spec.picker_kind == "tag" %}data-picker-inline data-picker-label="{% translate 'Find a tag' %}"{% else %}data-picker-label="{% translate 'Find a folder' %}"{% endif %} data-picker-filter="{{ spec.parameter_name }}" data-picker-filter-url="{{ clear.query_string }}">
         <option value="">{% translate "All" %}</option>
         {% if spec.value and selected.selected %}<option value="{{ spec.value }}" selected>{{ selected.display }}</option>{% endif %}
       </select>

@@ -1,5 +1,6 @@
 __package__ = "archivebox.core"
 
+from django_url_filters.filters import split_filter_patterns
 from collections.abc import Generator
 from django.contrib.auth.models import User
 import json
@@ -98,7 +99,7 @@ from archivebox.core.routes_util import (
 )
 from archivebox.core.replay_timing import mark_replay_phase, measure_replay_io, measure_replay_phase
 from archivebox.crawls.models import Crawl
-from archivebox.misc.paginators import AcceleratedPaginator, snapshot_page, snapshot_page_count
+from django_queryset_pagination.paginators import AcceleratedPaginator, queryset_page, queryset_page_count
 from archivebox.misc.serve_static import (
     FAVICON_CACHE_CONTROL,
     _resolve_archive_path,
@@ -2056,7 +2057,7 @@ class PublicIndexView(ListView):
         else:
             # Folder/smart-folder predicates can prefer their own indexes or
             # custom ordering. Keep the bounded probe and fallback for them.
-            page_ids = snapshot_page(
+            page_ids = queryset_page(
                 public_snapshots_queryset(Snapshot.objects.filter(self.folder_query))
                 .order_by(*(self.ordering or ()), "id")
                 .values_list("id", flat=True),
@@ -2086,7 +2087,7 @@ class PublicIndexView(ListView):
                     page_number = 1
             if page_number == "last":
                 # Only this explicit request needs the total before slicing.
-                total = snapshot_page_count(queryset)
+                total = queryset_page_count(queryset)
                 if total is None:
                     raise InvalidPage("Last page unavailable")
                 page_number = max(1, (total + page_size - 1) // page_size)
@@ -2113,7 +2114,7 @@ class PublicIndexView(ListView):
             page_ids = ranked_page_ids(hydration, state["ids"], start=start, size=limit)
         elif page_ids is None and self.public_search_uses_sql:
             # SQLite can otherwise sort every match before applying LIMIT.
-            page_ids = snapshot_page(
+            page_ids = queryset_page(
                 queryset.values_list("pk", flat=True),
                 base_queryset=Snapshot.objects.values_list("pk", flat=True),
                 start=start,
@@ -2123,7 +2124,7 @@ class PublicIndexView(ListView):
             # Recheck visibility and the complete expression on just these rows.
             page_ids = page_ids[:limit]
             hydration = hydration.filter(pk__in=page_ids).order_by()
-            setattr(hydration.query, "_archivebox_candidate_row", True)
+            setattr(hydration.query, "_candidate_row", True)
             by_id = {snapshot.pk: snapshot for snapshot in hydration}
             snapshots = [by_id[pk] for pk in page_ids if pk in by_id]
         elif query or self.request.user.is_authenticated:
@@ -2386,7 +2387,7 @@ class PublicIndexView(ListView):
                 # Count only the public queryset. Never reuse an admin count or
                 # hydrate rows and manifests again just to finish the footer.
                 queryset = self.get_queryset()
-                total = snapshot_page_count(queryset)
+                total = queryset_page_count(queryset)
                 if total is None:
                     # The existing footer has working Previous / Next links.
                     return HttpResponse(status=204, headers={"Cache-Control": "private, no-store"})
@@ -2588,7 +2589,7 @@ class AddView(UserPassesTestMixin, FormView):
             config = defaults_form.default_config
             if not Crawl.url_passes_compiled_filters(
                 add_url,
-                allowlist=Crawl.split_filter_patterns(config.URL_ALLOWLIST),
+                allowlist=split_filter_patterns(config.URL_ALLOWLIST),
                 denylist=Crawl.effective_url_denylist(config),
             ):
                 return HttpResponseForbidden()

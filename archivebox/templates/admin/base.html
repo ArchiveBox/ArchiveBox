@@ -19,14 +19,14 @@
         <link rel="stylesheet" href="{% static 'snapshot-list.css' %}">
         {% else %}
         <link rel="stylesheet" type="text/css" href="{% block stylesheet %}{% static "admin/css/base.css" %}{% endblock %}">
-        <link rel="stylesheet" href="{% static 'tag-badges.css' %}" />
+        <link rel="stylesheet" href="{% static 'django_tag_editor/tag-badges.css' %}" />
         {% endif %}
         {% block admin_record_assets %}
         {# Login needs the shared styles, but none of the record editing controls. #}
         <script src="{% static 'zip-download.js' %}" defer></script>
         {# Existing badges have server-rendered colors. Only edits need the hue table. #}
-        <script src="{% static 'tag-color-hues.js' %}" defer></script>
-        <script src="{% static 'tag-colors.js' %}" defer></script>
+        <script src="{% static 'django_tag_editor/tag-color-hues.js' %}" defer></script>
+        <script src="{% static 'django_tag_editor/tag-colors.js' %}" defer></script>
         {% include "core/record_picker_assets.html" %}
         {% endblock %}
         {# Activity controls also run on the admin index, which omits record editing assets. #}
@@ -122,6 +122,7 @@
         </script>
 
         <script src="{% static 'share.js' %}" defer></script>
+        <script src="{% static 'django_admin_change_list/controls.js' %}" defer></script>
         <script src="{% static 'admin-changelist.js' %}" defer></script>
         {% endblock %}
         {% block extrahead %}{% endblock %}
@@ -263,7 +264,14 @@
         
 
         {% block admin_footer_assets %}
-        <script src="{% static 'admin-inline-tags.js' %}"></script>
+        <script src="{% static 'django_tag_editor/admin-inline-tags.js' %}"></script>
+        <script>
+            document.addEventListener("tag-request", ({ target, detail }) => {
+                if (!["/api/v1/core/tags/add-to-snapshot/", "/api/v1/core/tags/remove-from-snapshot/"].includes(detail.url)) return;
+                detail.data.snapshot_id = target.dataset.objectId;
+                if (window.ARCHIVEBOX_API_KEY) detail.headers["X-ArchiveBox-API-Key"] = window.ARCHIVEBOX_API_KEY;
+            });
+        </script>
         <script src="{% static 'files-icon-piles.js' %}"></script>
         {% include "includes/output_delete_controls.html" %}
         {% include "admin/includes/crawl_upload.html" %}

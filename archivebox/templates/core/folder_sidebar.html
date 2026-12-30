@@ -1,21 +1,7 @@
 {% load static i18n %}
 {% url "admin:core_snapshot_changelist" as admin_library_url %}
 {% url "domains:index" as domains_url %}
-<svg class="library-symbols" aria-hidden="true"><defs>
-<symbol id="library-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v10H3Z"/></symbol>
-<symbol id="library-smart" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v10H3Z"/><path d="m12 10 .4 1.3 1 .6 1.4-.3.8 1.4-.9 1v1.2l.9 1-.8 1.4-1.4-.3-1 .6L12 19h-1.6l-.4-1.3-1-.6-1.4.3-.8-1.4.9-1v-1.2l-.9-1 .8-1.4 1.4.3 1-.6.4-1.3Z"/><circle cx="11.2" cy="14.5" r="1.3"/></symbol>
-<symbol id="library-pages" viewBox="0 0 24 24"><rect x="7" y="3" width="13" height="16" rx="2"/><path d="M16 21H5a2 2 0 0 1-2-2V7M11 8h5m-5 4h5"/></symbol>
-<symbol id="library-tray" viewBox="0 0 24 24"><path d="m3 13 3-9h12l3 9v7H3Zm0 0h5l2 3h4l2-3h5"/></symbol>
-<symbol id="library-rss" viewBox="0 0 24 24"><path d="M5 11a8 8 0 0 1 8 8M5 4a15 15 0 0 1 15 15"/><circle cx="5" cy="19" r="1"/></symbol>
-<symbol id="library-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
-<symbol id="library-sparkle" viewBox="0 0 24 24"><path d="M12 2c0 6-4 10-10 10 6 0 10 4 10 10 0-6 4-10 10-10-6 0-10-4-10-10Z"/></symbol>
-<symbol id="library-upload" viewBox="0 0 24 24"><path d="M12 16V3m-5 5 5-5 5 5M4 14v6a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-6"/></symbol><symbol id="library-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></symbol>
-<symbol id="library-tag" viewBox="0 0 24 24"><path d="M3 3h8l10 10-8 8L3 11Z"/><circle cx="7.5" cy="7.5" r="1"/></symbol>
-<symbol id="library-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></symbol>
-<symbol id="library-persona" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></symbol>
-<symbol id="library-crawl" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="5" rx="1"/><rect x="3" y="16" width="6" height="5" rx="1"/><rect x="15" y="16" width="6" height="5" rx="1"/><path d="M12 8v4M6 16v-4h12v4"/></symbol>
-<symbol id="library-schedule" viewBox="0 0 24 24"><rect x="4" y="6" width="16" height="15" rx="2"/><path d="M8 3v6m8-6v6M4 11h16m-8 3v4h3"/></symbol>
-</defs></svg>
+{% include "django_folder_sidebar/symbols.html" %}
 {% if cl.opts.model_name == 'snapshot' and not cl.embedded_changelist %}
   <button type="button" class="button library-mode-toggle snapshot-mobile-mode" aria-label="Choose sidebar view" title="Choose sidebar view" aria-haspopup="menu" aria-expanded="false" popovertarget="library-mode-menu">
     {% for item in sidebar_mode_items %}{% if item.mode == sidebar_mode %}<svg aria-hidden="true"><use href="#{% if item.mode == 'folders' %}library-folder{% else %}{{ item.icon }}{% endif %}"/></svg>{% endif %}{% endfor %}

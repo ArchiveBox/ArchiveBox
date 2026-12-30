@@ -117,12 +117,12 @@ def test_machine_and_persona_save_at_both_right_edges(live_server, admin_user, b
         ):
             url = live_server.url + reverse(route, args=[model.pk])
             page.goto(url)
-            top = page.locator(".archivebox-toolbar .ab-settings-save-top")
-            bottom = page.locator(".ab-settings-save-footer input")
+            top = page.locator(".admin-toolbar .ab-settings-save-top")
+            bottom = page.locator(".admin-settings-save-footer input")
             expect(page.locator('[type="submit"][name="_continue"]')).to_have_count(2)
             for width in (1440, 390):
                 page.set_viewport_size({"width": width, "height": 900})
-                for button, container in ((top, ".archivebox-toolbar"), (bottom, ".ab-settings-save-footer")):
+                for button, container in ((top, ".admin-toolbar"), (bottom, ".admin-settings-save-footer")):
                     expect(button).to_be_enabled()
                     assert button.evaluate("input => input.form.id") == f"{model_name}_form"
                     parent = page.locator(container).bounding_box()

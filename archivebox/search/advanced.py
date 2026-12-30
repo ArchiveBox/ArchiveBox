@@ -13,7 +13,8 @@ from django.db.models.functions import Cast, Coalesce
 from django.db.models.lookups import Exact, IRegex, Regex
 
 from archivebox.core.models import ArchiveResult, Snapshot
-from archivebox.core.smart_folders import NEGATIVE_LOOKUPS, OPERATORS, RuleQuery, clean_field_value, model_fields
+from django_rule_query import clean_field_value
+from archivebox.core.smart_folders import NEGATIVE_LOOKUPS, OPERATORS, RuleQuery, model_fields
 from archivebox.machine.models import Process
 from archivebox.plugins.discovery import get_plugin_catalog
 from archivebox.search.language import PUBLIC_ADVANCED_FIELDS, _CandidateRowPredicate

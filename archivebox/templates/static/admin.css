@@ -1,4 +1,5 @@
 @import url("typography.css");
+@import url("django_admin_change_list/controls.css");
 
 /* Django's dark_mode.css also follows the OS. Only the explicit preference
    should change the admin defaults, including popups and native widgets. */
@@ -262,20 +263,6 @@ body.change-list #content .object-tools li {
     }
 }
 
-#content #changelist #toolbar {
-    padding: 0px;
-    background: none;
-    margin-bottom: 10px;
-    border-top: 0px; 
-    border-bottom: 0px;
-    display: block;
-    width: 100%;
-    max-width: 100%;
-    box-sizing: border-box;
-    position: relative;
-    z-index: 1;
-}
-
 body.change-list:not(.model-snapshot) #content #changelist #toolbar .changelist-toolbar-row {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
@@ -283,34 +270,6 @@ body.change-list:not(.model-snapshot) #content #changelist #toolbar .changelist-
     align-items: start;
     width: 100%;
     min-width: 0;
-}
-
-#content #changelist #toolbar #changelist-search,
-#content #changelist #toolbar #changelist-search > div {
-    width: 100%;
-    min-width: 0;
-    max-width: 100%;
-    box-sizing: border-box;
-}
-
-#content #changelist #toolbar #changelist-search > div {
-    display: grid !important;
-    grid-template-columns: minmax(0, 1fr);
-    align-items: center;
-}
-
-#content #changelist #toolbar .changelist-search-submit {
-    position: absolute !important;
-    width: 1px !important;
-    height: 1px !important;
-    min-width: 0 !important;
-    margin: -1px !important;
-    padding: 0 !important;
-    overflow: hidden !important;
-    clip: rect(0 0 0 0) !important;
-    clip-path: inset(50%) !important;
-    border: 0 !important;
-    white-space: nowrap !important;
 }
 
 #content #changelist #toolbar #searchbar {
@@ -321,10 +280,6 @@ body.change-list:not(.model-snapshot) #content #changelist #toolbar .changelist-
 
 #content #changelist #toolbar form input[type="submit"] {
     border-color: #aa1e55;
-}
-
-#content #changelist-filter li.selected a {
-    color: light-dark(#aa1e55, #ef91a6);
 }
 
 
@@ -754,88 +709,6 @@ body.change-list:not(.model-snapshot) #changelist #changelist-form > .results {
 @media (max-width: 380px) {
     #user-tools:has(.library-tools) .navbar-admin { display: none; }
     #user-tools .navbar-menu .navbar-mobile-admin { display: flex; }
-}
-
-/* Filter Sidebar - Improved Layout */
-#content #changelist-filter {
-    background: var(--paper);
-    border: 1px solid light-dark(#e2e8f0, var(--line));
-    border-radius: 10px;
-    box-shadow: 0 1px 3px rgba(0,0,0,0.05);
-    overflow: hidden;
-}
-#content #changelist-filter h2 {
-    border-radius: 0;
-    background: light-dark(#f8fafc, var(--base));
-    color: light-dark(#475569, var(--muted));
-    font-size: 11px;
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-    padding: 10px 12px;
-    margin: 0;
-    border-bottom: 1px solid light-dark(#e2e8f0, var(--line));
-}
-#content #changelist-filter h3 {
-    font-size: 11px;
-    font-weight: 600;
-    color: light-dark(#64748b, var(--muted));
-    text-transform: uppercase;
-    letter-spacing: 0.03em;
-    padding: 10px 12px 4px;
-    margin: 0;
-    background: transparent;
-}
-/* Keep the disclosure arrow's fallback glyph from setting the row's
-   line box when the filter font arrives after first paint. */
-#content #changelist-filter details > summary {
-    display: flex;
-    align-items: center;
-    gap: 0.25em;
-}
-#content #changelist-filter ul {
-    padding: 0 6px 8px;
-    margin: 0;
-    list-style: none;
-}
-#content #changelist-filter li {
-    margin: 0;
-}
-#content #changelist-filter li a {
-    display: block;
-    padding: 6px 10px;
-    color: light-dark(#475569, var(--muted));
-    text-decoration: none;
-    font-size: 12px;
-    border-radius: 5px;
-    transition: background 0.15s ease, color 0.15s ease;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-#content #changelist-filter li a:hover {
-    background: light-dark(#f1f5f9, var(--base));
-    color: light-dark(#1e293b, var(--ink));
-}
-#content #changelist-filter li.selected a {
-    background: light-dark(#eff6ff, var(--selected));
-    color: light-dark(#2563eb, var(--blue));
-    font-weight: 500;
-}
-#content #changelist-filter-clear {
-    padding: 8px 12px;
-    margin: 0;
-    border-bottom: 1px solid light-dark(#e2e8f0, var(--line));
-    background: light-dark(#fef2f2, #48282e);
-}
-#content #changelist-filter-clear a {
-    color: light-dark(#dc2626, #ff9996);
-    font-size: 12px;
-    font-weight: 500;
-    text-decoration: none;
-}
-#content #changelist-filter-clear a:hover {
-    text-decoration: underline;
 }
 
 #changelist .paginator {
@@ -1947,21 +1820,6 @@ body.model-archiveresult.change-list #result_list td.field-cmd_str code {
     min-width: 0 !important;
     max-width: 100% !important;
     box-sizing: border-box;
-}
-
-body.filters-collapsed #content #changelist-filter {
-    display: none !important;
-}
-
-body.filters-collapsed .change-list .filtered .results,
-body.filters-collapsed .change-list .filtered .paginator,
-body.filters-collapsed .filtered #toolbar,
-body.filters-collapsed .filtered div.xfull {
-    margin-right: 0 !important;
-}
-
-body.filters-collapsed #content #changelist-filter {
-    display: none !important;
 }
 
 body.filters-collapsed .change-list .filtered .results,
@@ -3196,63 +3054,6 @@ body.model-snapshot.change-list #changelist-form > .results {
     }
 }
 
-#toolbar .search-input-wrap {
-    position: relative;
-    display: block;
-    width: 100%;
-    min-width: 0;
-    height: 40px;
-    border: 1px solid light-dark(#cbd5e1, var(--line));
-    border-radius: 8px;
-    background: var(--paper);
-    overflow: hidden;
-    box-sizing: border-box;
-}
-
-#toolbar .search-input-wrap:focus-within {
-    border-color: light-dark(#93c5fd, var(--line));
-    box-shadow: 0 0 0 1px #93c5fd;
-}
-
-#toolbar .filter-pane-toggle {
-    display: inline-flex;
-    align-self: start;
-    align-items: center;
-    justify-content: center;
-    height: 40px;
-    margin: 0;
-    border: 1px solid light-dark(#cbd5e1, var(--line));
-    border-radius: 8px;
-    box-shadow: none;
-    background: var(--paper);
-    box-sizing: border-box;
-    line-height: 1;
-}
-
-.filters-collapsed .filter-pane-toggle .filters-open-label,
-body:not(.filters-collapsed) .filter-pane-toggle .filters-closed-label {
-    display: none;
-}
-
-#toolbar .search-input-addon {
-    position: absolute;
-    left: 0;
-    top: 0;
-    bottom: 0;
-    z-index: 2;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 4px;
-    box-sizing: border-box;
-    max-width: calc(100% - 2px);
-    padding: 0 8px;
-    border-right: 1px solid light-dark(#cbd5e1, var(--line));
-    border-radius: 0;
-    background: light-dark(#f8fafc, var(--base));
-}
-
-#toolbar .search-input-addon label[for="searchbar"],
 .model-snapshot.change-list #content #changelist #toolbar .search-input-wrap .search-input-addon label[for="searchbar"] {
     position: static !important;
     display: inline-flex;
@@ -3267,7 +3068,6 @@ body:not(.filters-collapsed) .filter-pane-toggle .filters-closed-label {
     pointer-events: none;
 }
 
-#toolbar .search-input-addon label[for="searchbar"] img,
 .model-snapshot.change-list #content #changelist #toolbar .search-input-wrap .search-input-addon label[for="searchbar"] img {
     display: block;
     width: 16px;
@@ -3290,7 +3090,6 @@ body:not(.filters-collapsed) .filter-pane-toggle .filters-closed-label {
     color: light-dark(#0f172a, var(--ink));
 }
 
-#toolbar .search-input-wrap #searchbar,
 .model-snapshot.change-list #content #changelist #toolbar .search-input-wrap #searchbar {
     height: 100%;
     margin: 0 !important;
@@ -4503,9 +4302,9 @@ html.archivebox-native-app:has(body > #progress-monitor) #progress-monitor #prog
 .snapshot-changelist-toolbar .library-export-toggle{font-size:12px}
 
 /* Size the bordered group and standalone buttons by their outer boxes. */
-#content :is(.archivebox-toolbar, .snapshot-links),
+#content :is(.admin-toolbar, .snapshot-links),
 #content #changelist #changelist-form .actions { --action-control-height: 34px; }
-#content .archivebox-toolbar:has(.ab-toolbar-title) .ab-btn,
+#content .admin-toolbar:has(.admin-toolbar-title) .admin-btn,
 #content #content-main .snapshot-links a,
 #content #changelist #changelist-form .actions :is(.button, .library-export-toggle) {
     display: inline-flex;
@@ -4526,14 +4325,14 @@ html.archivebox-native-app:has(body > #progress-monitor) #progress-monitor #prog
     font: 500 13px/1.35 var(--font-family-primary) !important;
     gap: 7px;
 }
-#content .archivebox-toolbar:has(.ab-toolbar-title) .ab-btn:hover,
+#content .admin-toolbar:has(.admin-toolbar-title) .admin-btn:hover,
 #content #content-main .snapshot-links a:hover,
 #content #changelist #changelist-form .actions .button:hover {
     background: var(--darkened-bg, #f8f9fb);
     border-color: var(--body-quiet-color, #667085);
     color: var(--body-fg, #344054);
 }
-#content .archivebox-toolbar:has(.ab-toolbar-title) .ab-btn-danger,
+#content .admin-toolbar:has(.admin-toolbar-title) .admin-btn-danger,
 #content #changelist #changelist-form .actions .button[name*="delete"] {
     color: var(--error-fg, #b42318);
 }
@@ -5121,62 +4920,3 @@ body.model-tag.change-list #content #changelist #toolbar .changelist-toolbar-row
     [hidden], .share-edit-snapshots:not([href]) { display: none !important; }
 }
 #content .snapshot-row-permission[role=button] { cursor: pointer; }
-
-#content .permission-list {
-    width: 100%;
-    max-width: 680px;
-    min-width: 0;
-    container-type: inline-size;
-    font: 500 13px/1.35 var(--font-family-primary);
-    color: light-dark(#26364c, var(--ink));
-}
-#content .permission-list input[type=search] {
-    box-sizing: border-box;
-    width: 100%;
-    margin: 0 0 10px;
-    padding: 6px 10px;
-    height: 34px;
-    font-size: 13px;
-    border: 1px solid light-dark(#d8e0e9, var(--line));
-    border-radius: 8px;
-}
-#content .permission-list .permission-row:not([hidden]) {
-    display: flex;
-    justify-content: space-between;
-    gap: 8px;
-    align-items: center;
-    padding: 10px 0;
-    border-bottom: 1px solid light-dark(#e8edf3, var(--line));
-}
-#content .permission-list .permission-row:last-child { border: 0; }
-#content .permission-model { font-weight: 600; overflow-wrap: anywhere; }
-#content .permission-model small { display: block; color: light-dark(#61738b, var(--muted)); font-size: 11px; font-weight: 400; }
-#content .permission-actions { display: flex; flex-wrap: wrap; gap: 4px; flex-shrink: 0; }
-#content form .permission-list .permission-actions label:not([hidden]) {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 5px;
-    box-sizing: border-box;
-    width: auto;
-    min-width: 74px;
-    height: 32px;
-    margin: 0;
-    padding: 0 6px;
-    border: 1px solid light-dark(#d7e0eb, var(--line));
-    border-radius: 8px;
-    background: var(--paper);
-    color: light-dark(#42536a, var(--muted));
-    font: 500 12px/1 var(--font-family-primary);
-    cursor: pointer;
-    &:hover { border-color: light-dark(#9e5470, #ef91a6); }
-    &:has(:checked) { background: light-dark(#f9edf1, var(--base)); border-color: light-dark(#e4bdcc, var(--line)); color: light-dark(#851e46, #ef91a6); }
-    & input { width: 14px; height: 14px; margin: 0; cursor: inherit; accent-color: light-dark(#862447, #ef91a6); }
-    @container (max-width: 560px) { min-width: 0; padding: 0 2px; height: 36px; }
-    @container (max-width: 365px) { flex-direction: column; gap: 3px; height: 46px; }
-}
-@container (max-width: 560px) {
-    #content .permission-list .permission-row:not([hidden]) { align-items: stretch; flex-direction: column; }
-    #content .permission-actions { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); }
-    #content .permission-model small { display: inline; margin-left: 8px; }
-}

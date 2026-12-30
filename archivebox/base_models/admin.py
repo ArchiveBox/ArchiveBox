@@ -12,6 +12,7 @@ from django.db import connections, DatabaseError, models, router
 from django.http import HttpRequest
 from django.urls import path, register_converter, reverse
 from django.utils.safestring import SafeString
+from django_admin_change_form import admin as change_form
 from django_key_value_widget import widgets as key_value
 from django_object_actions import DjangoObjectActions
 
@@ -214,7 +215,7 @@ def related_preview(queryset, filters):
     }
 
 
-class BaseModelAdmin(DjangoObjectActions, admin.ModelAdmin):
+class BaseModelAdmin(DjangoObjectActions, change_form.BaseModelAdmin):
     diagram_lookups: tuple[str, ...] = ()
 
     def lookup_allowed(self, lookup, value, request=None):
@@ -227,15 +228,6 @@ class BaseModelAdmin(DjangoObjectActions, admin.ModelAdmin):
     show_search_mode_selector = False
     change_form_template = "admin/archivebox_change_form.html"
 
-    def get_admin_toolbar_actions(self, request, obj):
-        """Return extra action button dicts for the shared change-form toolbar.
-
-        See ``templates/admin/includes/archivebox_toolbar.html`` for the
-        accepted keys. Default: no extras (toolbar renders Save/History/Delete
-        plus any ``django-object-actions`` change_actions).
-        """
-        return []
-
     def render_change_form(self, request, context, add=False, change=False, form_url="", obj=None):
         if (
             obj
@@ -245,7 +237,6 @@ class BaseModelAdmin(DjangoObjectActions, admin.ModelAdmin):
             from archivebox.crawls.admin import crawl_diagram
 
             context["crawl_diagram"] = crawl_diagram(self.admin_site, request, obj)
-        context.setdefault("archivebox_admin_actions", self.get_admin_toolbar_actions(request, obj))
         return super().render_change_form(request, context, add=add, change=change, form_url=form_url, obj=obj)
 
     def get_default_search_mode(self) -> str:

@@ -1,42 +1,9 @@
-{% load static %}
-<link rel="stylesheet" href="{% static 'plugins/url-rules.css' %}">
-<div class="config-url-rules" data-preview-url="{% url 'config-url-rules-preview' %}"{% if field.default_denylist != None %} data-default-denylist="{{ field.default_denylist }}"{% endif %}>
-    <div class="config-rule-editor">
-        <div role="tablist" aria-label="{{ field.label }}">
-            <button type="button" role="tab" aria-selected="true">Normal</button>
-            <button type="button" role="tab" aria-selected="false" tabindex="-1">Regex</button>
-        </div>
-        <div role="tabpanel" class="config-rule-builder">
-            <textarea data-rule-entries rows="4" spellcheck="false" aria-label="Domains or URLs for {{ field.label }}" placeholder="archivebox.io&#10;*.wikipedia.org&#10;github.com/ArchiveBox/*"></textarea>
-            <span class="config-rule-caption">One site or URL per line.</span>
-        </div>
-        <div role="tabpanel" class="regex-panel" hidden>
-            <textarea class="plugin-config-input config-rule-raw" data-config-key="{{ field.key }}" name="{{ field.input_name }}"{% if field.input_id %} id="{{ field.input_id }}"{% endif %} hidden>{{ field.value }}</textarea>
-            <textarea data-rule-regex{% if not field.input_id %} id="id_{{ field.input_name }}"{% endif %} aria-label="{{ field.label }} regex rules" rows="4" spellcheck="false"{% if field.description %} aria-describedby="help_{{ field.input_name }}"{% endif %}></textarea>
-            <span class="config-rule-caption">One regex or domain per line.</span>
-        </div>
-        <div class="config-rule-chips"></div>
-        <details class="config-rule-preview">
-            <summary>Test URLs</summary>
-            <textarea data-rule-urls rows="3" aria-label="URLs to test against {{ field.label }}" placeholder="https://example.com/article"></textarea>
-            <button type="button" data-rule-action="preview">Test URLs</button>
-            <ul class="config-rule-results" aria-live="polite"></ul>
-        </details>
-        <div class="config-rule-message" role="status"></div>
-        {% if field.key == "URL_ALLOWLIST" or field.key == "URL_DENYLIST" %}
-        <div class="config-rule-defaults">
-            Some URLs like (CSS, JS, fonts, etc.) are always automatically excluded,
-            <a href="{% if field.persona_id %}{% url 'admin:personas_persona_change' field.persona_id %}#id_plugin_config__archivebox__DISCOVERED_URL_DENYLIST{% else %}{% url 'config-persona-exclusions' %}{% endif %}" target="_blank" rel="noopener">edit the default list in your Persona config</a>
-        </div>
-        {% endif %}
-    </div>
-    <div class="config-rule-presets" data-catalog="{% static 'url-presets.json' %}" role="group" aria-label="Presets for {{ field.label }}">
-        <div class="config-preset-header">
-            <strong>Presets</strong>
-            <button type="button" data-preset-defaults>Use defaults</button>
-        </div>
-        <input type="search" placeholder="Find a preset or site" aria-label="Find presets for {{ field.label }}" autocomplete="off">
-        <div class="config-preset-list"></div>
-    </div>
+{% extends "django_url_filters/url_rules_control.html" %}
+{% block editor_footer %}
+{% if field.key == "URL_ALLOWLIST" or field.key == "URL_DENYLIST" %}
+<div class="config-rule-defaults">
+    Some URLs like (CSS, JS, fonts, etc.) are always automatically excluded,
+    <a href="{% if persona_id %}{% url 'admin:personas_persona_change' persona_id %}#id_plugin_config__archivebox__DISCOVERED_URL_DENYLIST{% else %}{% url 'config-persona-exclusions' %}{% endif %}" target="_blank" rel="noopener">edit the default list in your Persona config</a>
 </div>
-<script src="{% static 'plugins/url-rules.js' %}" defer></script>
+{% endif %}
+{% endblock %}

@@ -2,8 +2,10 @@ __package__ = "archivebox.search"
 
 from typing import Any
 
+from django_search_backends import normalize_search_backend_name
+
 from archivebox.config.common import ArchiveBoxBaseConfig, get_config
-from archivebox.search.backends import get_available_backends, normalize_search_backend_name
+from archivebox.search.backends import get_available_backends
 
 
 SEARCH_MODES = ("query", "meta", "url", "contents")

@@ -3,7 +3,7 @@ from uuid import UUID
 from abx_dl.output_files import guess_mimetype
 from django.db import models
 
-from archivebox.uuid_compat import CompactUUIDField, uuid7
+from django_compact_uuid import CompactUUIDField, uuid7
 
 from .backends import archive_storage
 

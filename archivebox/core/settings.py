@@ -19,7 +19,7 @@ from archivebox.config.django import CONFIG
 from archivebox.storage.connection import storage_settings
 from archivebox.config.constants import CONSTANTS
 from archivebox.core.routes_util import configured_base_urls, get_admin_base_url, get_api_base_url, get_base_url, normalize_base_url
-from archivebox.core.sqlite_backend import sqlite_page_cache_init_command
+from archivebox.core.sqlite_backend import sqlite_memory_headroom, sqlite_page_cache_init_command
 from archivebox.plugins.discovery import BUILTIN_PLUGINS_DIR, get_plugin_catalog, plugin_module_path
 from archivebox.plugins.host import host as plugin_host
 
@@ -68,10 +68,35 @@ APPEND_SLASH = True
 DEBUG = CONFIG.DEBUG or ("--debug" in sys.argv)
 
 
+SQLITE_LOCK_RETRY_TIMEOUT = CONFIG.SQLITE_LOCK_RETRY_TIMEOUT
+SQLITE_LOCK_RETRY_INTERVAL = CONFIG.SQLITE_LOCK_RETRY_INTERVAL
+SQLITE_MEMORY_HEADROOM = sqlite_memory_headroom
+ADMIN_TIMING_HEADER = "X-ArchiveBox-Admin-Timing"
+MIGRATION_PROGRESS = {
+    "enabled": CONFIG.SHOW_PROGRESS,
+    "console": "abx_dl.cli.ProgressConsole",
+    # Only the owner of the upgrade lock should publish progress to waiting processes.
+    "lock_file": lambda connection: getattr(connection, "_migration_file", None),
+    "application_name": "abx",
+}
+
 INSTALLED_APPS = [
     # The runserver command imports Daphne when needed. Loading its AppConfig
     # here starts Twisted even in the Uvicorn server, CLI and capture workers.
     "archivebox.workers",
+    "django_migration_live_progress",
+    "django_admin_change_form",
+    "django_admin_change_list",
+    "django_schedule_presets",
+    "django_record_picker",
+    "django_permission_widget",
+    "django_tag_editor",
+    "django_key_value_widget",
+    "django_url_filters",
+    "django_queryset_pagination",
+    "django_search_field",
+    "django_search_stream",
+    "django_folder_sidebar",
     # Django default apps
     "django.contrib.auth",
     "django.contrib.contenttypes",
@@ -83,7 +108,6 @@ INSTALLED_APPS = [
     "django.contrib.admin.apps.SimpleAdminConfig",
     # 3rd-party apps from PyPI
     "signal_webhooks",  # handles REST API outbound webhooks
-    "django_key_value_widget",
     "django_object_actions",  # provides easy Django Admin action buttons on change views
     # Our ArchiveBox-provided apps (use fully qualified names)
     # Migration files declare their dependencies; app order controls command-discovery precedence.

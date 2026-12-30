@@ -451,7 +451,7 @@ def test_snapshot_list_layout_is_stable_from_first_paint(browser_runtime, live_s
                     // A wide table can take several network packets to reach its
                     // final column widths. During that interval users should
                     // already see the toolbar and the outlines of actual rows.
-                    const toolbar = document.querySelector('#toolbar .abx-query-control');
+                    const toolbar = document.querySelector('#toolbar .django-query-control');
                     const outline = getComputedStyle(row, '::after');
                     if (visible(toolbar) && outline.visibility === 'visible' && outline.content !== 'none' &&
                         parseFloat(outline.width) > 0 && parseFloat(outline.height) > 0) {
@@ -460,7 +460,7 @@ def test_snapshot_list_layout_is_stable_from_first_paint(browser_runtime, live_s
                 }
                 if (visible(row) && performance.getEntriesByName('first-contentful-paint').length) {
                     const state = JSON.stringify({
-                        search: geometry(document.querySelector('#toolbar .abx-query-control')),
+                        search: geometry(document.querySelector('#toolbar .django-query-control')),
                         filter: document.querySelector('#changelist-toolbar-filter-toggle')?.getAttribute('aria-expanded'),
                         sidebar: geometry(document.querySelector('#folder-sidebar')),
                         reopen: geometry(document.querySelector('.folder-sidebar-reopen')),
@@ -468,7 +468,7 @@ def test_snapshot_list_layout_is_stable_from_first_paint(browser_runtime, live_s
                         tags: geometry(document.querySelector('#result_list .column-tags_inline')),
                         counters: [...document.querySelectorAll('.library-tags-toggle')].filter(visible).map(node => node.textContent),
                         actions: geometry(document.querySelector('.actions .action-buttons')),
-                        clear: geometry(document.querySelector('#toolbar .abx-query-clear')),
+                        clear: geometry(document.querySelector('#toolbar .django-query-clear')),
                     });
                     if (!frames.length) window.snapshotFirstFrame = performance.now();
                     if (frames.at(-1) !== state) frames.push(state);

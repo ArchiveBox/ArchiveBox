@@ -25,7 +25,8 @@ from archivebox.config import CONSTANTS
 from archivebox.core.models import Snapshot
 from archivebox.machine.models import Machine, Process
 from archivebox.search.interpreter import MAX_SECONDS
-from archivebox.misc.db import preview_query_budget, preview_timed_out, sqlite_immediate_transaction_mode
+from archivebox.misc.db import sqlite_immediate_transaction_mode
+from django_queryset_pagination.db import preview_query_budget, preview_timed_out
 
 BATCH_SIZE = 1024
 

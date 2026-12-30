@@ -2134,7 +2134,7 @@ def test_remote_directory_zip_aborts_response_without_completing_partial_archive
     from asgiref.typing import HTTPRequestEvent, HTTPScope
     from django.core.handlers.asgi import ASGIHandler
     from archivebox.core.routes_util import get_snapshot_host
-    from archivebox.misc.serve_static import _StreamingQueueWriter
+    from django_streaming_zip import _StreamingQueueWriter
     from archivebox.storage.backends import UploadPending
 
     bucket = tmp_path / "bucket"

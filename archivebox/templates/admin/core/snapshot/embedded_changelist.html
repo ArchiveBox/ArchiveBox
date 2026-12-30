@@ -1,10 +1,10 @@
 {% load i18n static %}
 <link rel="stylesheet" href="{% static 'admin/css/changelists.css' %}">
-<link rel="stylesheet" href="{% static 'library/folders.css' %}">
+<link rel="stylesheet" href="{% static 'django_folder_sidebar/folders.css' %}"><link rel="stylesheet" href="{% static 'library/folders.css' %}">
 <script src="{% static 'admin/jsi18n.js' %}"></script>
 {{ media }}
 {# The host form skips the snapshot list's head. Load layout before the panel fits its tags. #}
-<script src="{% static 'library/layout.js' %}"></script>
+<script src="{% static 'django_folder_sidebar/folders.js' %}"></script><script src="{% static 'library/layout.js' %}"></script>
 <script src="{% static 'admin-snapshot-previews.js' %}" defer></script>
 <script src="{% static 'library/folders.js' %}" defer></script>
 <div class="snapshot-changelist-widget model-snapshot change-list embedded-change-list">

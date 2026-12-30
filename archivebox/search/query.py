@@ -6,10 +6,12 @@ from subprocess import CalledProcessError
 from django.http import HttpRequest
 from typing import Any
 
+import django_search_backends
 from django.core.exceptions import PermissionDenied
 from django.db import connection, connections
 from django.db.models import Case, IntegerField, Q, QuerySet, Value, When
 from django.db.models.expressions import RawSQL
+from django_search_stream import IncompleteSearch
 
 from archivebox.config.common import ArchiveBoxBaseConfig, get_config
 from archivebox.misc.logging import stderr
@@ -20,10 +22,6 @@ from archivebox.search.config import get_search_mode, get_search_mode_backend, g
 
 MAX_SEARCH_RANK_IDS = 500
 SNAPSHOT_PROVENANCE_SCOPES = ("persona", "importer", "crawl_schedule", "crawl", "crawl_date")
-
-
-class IncompleteSearch(Exception):
-    """A bounded search stopped before it could verify all matches."""
 
 
 def filter_search_ids(scope, ids):
@@ -483,16 +481,7 @@ def iter_query_search_ids(
         )
         if progress:
             ids = progress.reading(ids, "provider", backend.name, timeout=limit)
-        seen = set()
-        try:
-            for snapshot_id in ids:
-                if snapshot_id not in seen:
-                    seen.add(snapshot_id)
-                    yield snapshot_id
-                    if max_results and len(seen) >= max_results:
-                        break
-        finally:
-            ids.close()
+        yield from django_search_backends.iter_query_search_ids(ids, max_results=max_results)
     except Exception as err:
         stderr()
         stderr(

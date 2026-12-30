@@ -126,7 +126,7 @@
         panel.focus({preventScroll: true});
         doc.querySelector('#persona_form').addEventListener('submit', event => event.preventDefault());
         // The editor already tracks changes and undos across all its widgets.
-        const toolbar = doc.querySelector('.archivebox-toolbar:has(.ab-settings-save-top)');
+        const toolbar = doc.querySelector('.admin-toolbar:has(.ab-settings-save-top)');
         if (toolbar && row.dataset.status === 'optional') {
           const personaStatus = () => { row.dataset.status = toolbar.classList.contains('is-dirty') ? 'ready' : 'optional'; };
           new MutationObserver(personaStatus).observe(toolbar, {attributes: true, attributeFilter: ['class']});

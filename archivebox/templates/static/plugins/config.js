@@ -12,7 +12,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const original = new Map(inputs.map(input => [input, value(input)]));
         const pending = [...form.querySelectorAll('[name="settings_changed"]')].map(input => input.value);
         const changed = input => value(input) !== original.get(input);
-        const toolbar = form.id === 'persona_form' && document.querySelector('.archivebox-toolbar:has(.ab-settings-save-top)');
+        const toolbar = form.id === 'persona_form' && document.querySelector('.admin-toolbar:has(.ab-settings-save-top)');
         if (toolbar) {
             // The key-value editor populates its hidden JSON value during document
             // initialization. Read it at window bubbling time, after those handlers.

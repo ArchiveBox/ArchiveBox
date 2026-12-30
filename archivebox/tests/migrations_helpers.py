@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 from urllib.parse import urlparse
 
 from archivebox.tests.conftest import cli_env, run_archivebox_cmd
-from archivebox.uuid_compat import uuid7
+from django_compact_uuid import uuid7
 
 
 # =============================================================================

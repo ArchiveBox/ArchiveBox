@@ -55,7 +55,7 @@ from django.db.models.base import DEFERRED
 from archivebox.core.models import ArchiveResult, Snapshot
 from archivebox.core.routes_util import build_snapshot_url, domain_favicon_url
 from archivebox.plugins.discovery import get_snapshot_role_names, get_snapshot_role_outputs
-from archivebox.uuid_compat import compact_uuid
+from django_compact_uuid import compact_uuid
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -545,7 +545,7 @@ def load_snapshot_list_results(
     active = [obj.pk for obj in snapshots_by_hex.values() if grid and obj.status != Snapshot.StatusChoices.SEALED]
     plugin, size, output = "plugin", "output_size", "output_str"
     if images_only and connection.vendor == "sqlite" and connection.get_database_version() >= (3, 43):
-        from archivebox.core.sqlite_backend.base import prepare_list_query
+        from django_sqlite_backend.base import prepare_list_query
 
         prepare_list_query(connection)
         # Sealed grids fetch only successful images. Their payloads are

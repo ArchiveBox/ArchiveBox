@@ -1,4 +1,6 @@
 {% if public or opts.app_label == "core" and opts.model_name == "snapshot" and not embedded_changelist %}
+{% load static %}
+<script src="{% static 'django_search_stream/search_stream.js' %}"></script>
 <script>
   (function() {
     if (window.archiveboxSnapshotSearchStreamReady) return;
@@ -187,7 +189,9 @@
       if (!search) return;
       {% if cl.snapshot_view_plugin %}paging?.abort();{% endif %}
       var {controller, listUrl} = search;
-      controller.progress = searchProgress({{ cl.list_per_page }});
+      controller.progress = searchProgress({{ cl.list_per_page }}, {
+        matching: 'Matching snapshots', checked: 'Snapshots checked', providers: {sonic: 'Sonic', sqlite: 'SQLite'},
+      });
       setSearchLoading(controller);
       var requestedStart = Math.max(0, (Number(listUrl.searchParams.get("{% if public %}page{% else %}p{% endif %}")) - 1) * {{ cl.list_per_page }});
       // A later page can already be populated by the previous stream. Keep
@@ -269,7 +273,7 @@
             renderedRows = currentMain.querySelector('#result_list tbody');
             if (renderedRows && nextMain.querySelector('#result_list tbody')) {
               replaceRegionFromDocument(doc, '#result_list caption');
-              const added = syncSearchRows(renderedRows, nextMain.querySelector('#result_list tbody'), retained);
+              const added = syncSearchRows(renderedRows, nextMain.querySelector('#result_list tbody'), retained, 'snapshotId');
               window.archiveboxInitLibraryRows?.(added);
             } else {
               currentMain.querySelector('.results').replaceWith(nextMain.querySelector('.results'));
@@ -284,7 +288,7 @@
             var nextRows = nextMain?.querySelector(rowsSelector);
             if (renderedRows?.isConnected && nextRows && renderedRows.tagName === nextRows.tagName) {
               const across = currentMain.querySelector('input.select-across')?.value === '1';
-              const added = syncSearchRows(renderedRows, nextRows, retained);
+              const added = syncSearchRows(renderedRows, nextRows, retained, 'snapshotId');
               const boxes = renderedRows.querySelectorAll('input.action-select');
               actionCheckboxes.splice(0, actionCheckboxes.length, ...boxes);
               for (const row of added) {
@@ -340,7 +344,7 @@
               actionCheckboxes = Array.from(nextMain.querySelectorAll("tr input.action-select"));
               if (window.Actions && actionCheckboxes.length) window.Actions(actionCheckboxes);
               if (window.archiveboxInitAdminChangelist) window.archiveboxInitAdminChangelist();
-              if (window.archiveboxInitChangelistFilters) window.archiveboxInitChangelistFilters();
+              window.djangoAdminChangeList?.initFilters();
               nextMain.querySelectorAll('input.action-select').forEach(function(input) {
                 input.checked = selectAcross || selectedIds.has(input.value);
                 input.closest('tr')?.classList.toggle('selected', input.checked);

@@ -27,30 +27,26 @@ from django.db.models.lookups import In
 from django.db.models.sql import Query
 from django.db.models.sql.where import WhereNode
 
+from django_search_backends import normalize_search_backend_name
+
 from archivebox.config.common import get_config
 from archivebox.config.constants import CONSTANTS
 from archivebox.core.tag_util import tag_assignments_matching
 from archivebox.plugins.discovery import get_plugin_app, get_plugin_catalog, get_search_backends
 from archivebox.plugins.host import plugin_command_env
-from archivebox.search.backends import get_backend, iter_backend_content_ids, normalize_search_backend_name
+from archivebox.search.backends import get_backend, iter_backend_content_ids
+from django_search_query_language import Expr, Term, has_uppercase, leaves, literal_pattern, simplify, substring
+from django_queryset_pagination.paginators import sql_predicate_cost
 from archivebox.search.language import (
     OPERATORS,
-    Expr,
-    Term,
     _CandidateRowPredicate,
-    has_uppercase,
-    leaves,
-    literal_pattern,
     owner_predicate,
     parse,
     plugin_operators,
     recorded_path_contains,
-    simplify,
     sql_bounds,
     sql_leaf,
-    sql_predicate_cost,
     sql_predicate_bounds,
-    substring,
     tags_predicate,
     text_metadata,
     url_prefix_upper_bound,
@@ -1335,7 +1331,7 @@ class SnapshotSearch:
                 if isinstance(metadata_certain, Q):
                     head = self.scope.order_by().values("pk")[:PAGE_SIZE]
                     candidates = self.scope.filter(pk__in=head).order_by()
-                    candidates.query._archivebox_candidate_row = True
+                    candidates.query._candidate_row = True
                     for pk in self.ranked_metadata(text, metadata_certain, candidates):
                         confirmed.add(pk.hex)
                         yield pk
@@ -1405,7 +1401,7 @@ class SnapshotSearch:
                         hits = self.confirm_postings([pk.hex for pk in batch])
                     else:
                         candidates = qs.filter(pk__in=batch).order_by()
-                        candidates.query._archivebox_candidate_row = True
+                        candidates.query._candidate_row = True
                         rows = {snap.pk: snap for snap in self.sql_rows(candidates)}
                         hits = self.page([rows[pk] for pk in batch if pk in rows], flags)
                     for pk in hits:
@@ -1632,7 +1628,7 @@ class SnapshotSearch:
                                 groups[Q() if predicate is True else predicate].append(pk)
                         for predicate, ids in groups.items():
                             rows = scope.filter(pk__in=ids).filter(predicate)
-                            rows.query._archivebox_candidate_row = True
+                            rows.query._candidate_row = True
                             activity = "json" if sql_predicate_cost(predicate)[0] else "sql"
                             yield from self.sql_rows(rows.order_by().values_list("pk", flat=True).iterator(chunk_size=1), activity=activity)
                         return
@@ -1658,7 +1654,7 @@ class SnapshotSearch:
         # The AND proof above has already bounded each index seek. Check its
         # siblings on those IDs without building complete plugin posting sets.
         if indexed and getattr(self.tree, "op", None) == "and" and self.indexed_evidence:
-            rows.query._archivebox_candidate_row = True
+            rows.query._candidate_row = True
         return rows
 
     def indexed_waves(self, predicate):
@@ -1924,7 +1920,7 @@ class SnapshotSearch:
             rows = self.scope.filter(pk__in=group).order_by()
             # A provider page already supplies point keys. Checking its own
             # manifests/tags avoids rebuilding whole-index posting sets per page.
-            rows.query._archivebox_candidate_row = True
+            rows.query._candidate_row = True
             if isinstance(possible, Q):
                 rows = rows.filter(possible)
             # The scope and any remaining SQL-only condition are checked in

@@ -16,7 +16,7 @@ from archivebox.core.domain_grouping import domain_key_parts, group_domain_key
 from archivebox.core.models import Snapshot
 from archivebox.core.permissions import can_add_crawl, scoped_records
 from archivebox.core.routes_util import domain_favicon_url
-from archivebox.misc.db import preview_query_budget, preview_timed_out
+from django_queryset_pagination.db import preview_query_budget, preview_timed_out
 from archivebox.personas.models import Persona
 from archivebox.personas.state_forms import cookie_domains
 

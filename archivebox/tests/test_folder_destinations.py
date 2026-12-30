@@ -3,7 +3,7 @@
 import pytest
 
 from archivebox.core.models import Folder, Snapshot
-from archivebox.uuid_compat import uuid7
+from django_compact_uuid import uuid7
 from archivebox.crawls.models import Crawl, CrawlSchedule
 
 pytestmark = pytest.mark.django_db

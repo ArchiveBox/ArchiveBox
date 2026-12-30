@@ -243,7 +243,7 @@ def test_standalone_mobile_search_submits_from_keyboard(live_server, crawl, brow
         url = f"http://web.archivebox.localhost:{port}/public/search-field/"
         desktop = browser.new_page()
         desktop.goto(url)
-        assert "archiveresult" not in require(desktop.locator(".abx-search-field").get_attribute("data-lookups"))
+        assert "archiveresult" not in require(desktop.locator(".django-search-field").get_attribute("data-lookups"))
         expect(desktop.get_by_role("button", name="Search", exact=True)).to_be_visible()
         assert desktop.evaluate("typeof window.archiveBoxFocusSearch") == "undefined"
         for width in (320, 430, 844):
@@ -269,7 +269,7 @@ def test_standalone_mobile_search_submits_from_keyboard(live_server, crawl, brow
             phone.get_by_role("option", name="created_at__past_days:7", exact=True).tap()
             expect(phone.locator("input[name=q]")).to_have_value("created_at__past_days:7 ")
             expect(editor.locator(".filter-badge")).to_have_text("created_at__past_days:7")
-            control = phone.locator(".abx-query-control")
+            control = phone.locator(".django-query-control")
             expect(control).to_have_css("background-color", "rgb(30, 30, 30)")
             phone.emulate_media(color_scheme="light")
             expect(control).to_have_css("background-color", "rgb(255, 255, 255)")
@@ -362,8 +362,8 @@ def test_search_toolbar_aligns_with_sidebar(live_server, admin_user, browser_run
             page.wait_for_function(
                 """([wrapped, stacked]) => {
                     const bar = document.querySelector('#changelist #toolbar');
-                    const field = bar.querySelector('.abx-search-field');
-                    const editor = field.querySelector('.abx-query-control');
+                    const field = bar.querySelector('.django-search-field');
+                    const editor = field.querySelector('.django-query-control');
                     if (Math.abs(editor.offsetWidth - field.clientWidth) > 1) return false;
                     const library = bar.closest('.snapshot-library');
                     const standard = parseFloat(getComputedStyle(library).getPropertyValue('--library-toolbar-height'));

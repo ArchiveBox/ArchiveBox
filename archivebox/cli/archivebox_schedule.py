@@ -33,7 +33,7 @@ def schedule(
     from django.utils import timezone
 
     from archivebox.crawls.models import Crawl, CrawlSchedule
-    from archivebox.crawls.schedule_util import validate_schedule
+    from django_schedule_presets.schedule_util import validate_schedule
     from archivebox.workers.runner import run_pending_crawls
 
     from archivebox.core.models import Folder

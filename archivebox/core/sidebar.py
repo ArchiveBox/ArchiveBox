@@ -23,11 +23,11 @@ from archivebox.core.models import Folder, Snapshot, Tag, FolderQuerySet, Snapsh
 from archivebox.core.permissions import can_view_snapshots, discoverable_snapshots_queryset, public_snapshots_queryset, scoped_records
 from archivebox.core.routes_util import build_snapshot_export_urls
 from archivebox.core.sidebar_ranked import ranked_domains_page, ranked_tags_page
-from archivebox.core.tag_colors import tag_color_style
+from django_tag_editor.tag_colors import tag_color_style
 from archivebox.core.snapshot_list_cache import read_snapshot_list, save_snapshot_list, snapshot_list_key
 from archivebox.core.tag_util import _tag_snapshot_memberships
 
-from archivebox.uuid_compat import compact_uuid
+from django_compact_uuid import compact_uuid
 
 SIDEBAR_PAGE_SIZE = 100
 DOMAIN_SIDEBAR_PAGE_SIZE = 50
@@ -38,10 +38,10 @@ SORTABLE_SIDEBARS = {"tags", "domains", "importers", "personas", "scheduled-craw
 SIDEBAR_SCOPES = {"folders": "folder", "tags": "tag", "domains": "domain"}
 
 OBJECT_SIDEBAR_MODES = {
-    "personas": ("Personas", "Find a persona", "library-persona", ("persona",)),
+    "personas": ("Personas", "Find a persona", "library-user", ("persona",)),
     "importers": ("Importers", "Find an importer", "library-tray", ("importer",)),
     "scheduled-crawls": ("Scheduled Crawls", "Find a scheduled crawl", "library-schedule", ("crawl_schedule", "crawl")),
-    "crawls": ("Crawls", "Find a crawl", "library-crawl", ("crawl_date", "crawl")),
+    "crawls": ("Crawls", "Find a crawl", "library-tree", ("crawl_date", "crawl")),
 }
 
 

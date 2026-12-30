@@ -11,7 +11,7 @@
 {% endblock %}
 
 {% block toolbar_extras %}
-  <a class="ab-btn" href="{% url 'admin:personas_persona_changelist' %}" title="Personas">{% include "admin/action_icon.html" with action="personas" %}<span class="ab-action-label">Personas</span></a>
+  <a class="admin-btn" href="{% url 'admin:personas_persona_changelist' %}" title="Personas">{% include "django_admin_change_form/action_icon.html" with action="users" %}<span class="admin-action-label">Personas</span></a>
 {% endblock %}
 
 {% block field_sets %}

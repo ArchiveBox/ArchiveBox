@@ -29,7 +29,7 @@ from archivebox.core.tag_merge import MERGE_MAX_TAGS, merge_selected_tags
 from archivebox.core.widgets import TagEditorWidget
 from archivebox.core.tag_util import add_snapshot_counts, annotate_tag_snapshot_counts, build_tag_card, get_matching_tags, rename_tag
 from archivebox.core.routes_util import build_snapshot_export_urls, domain_favicon_url
-from archivebox.misc.db import preview_query_budget, preview_timed_out
+from django_queryset_pagination.db import preview_query_budget, preview_timed_out
 
 
 if TYPE_CHECKING:

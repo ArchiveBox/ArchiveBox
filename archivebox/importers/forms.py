@@ -9,8 +9,9 @@ from django.urls import reverse
 from django.utils import timezone
 
 from archivebox.core.models import Folder
-from archivebox.core.widgets import FolderPicker, ScheduleWidget, TagEditorWidget
-from archivebox.crawls.schedule_util import next_run_for_schedule, validate_schedule
+from django_schedule_presets.widgets import ScheduleWidget
+from archivebox.core.widgets import FolderPicker, TagEditorWidget
+from django_schedule_presets.schedule_util import next_run_for_schedule, validate_schedule
 from archivebox.personas.models import Persona
 
 from .models import ImporterSource

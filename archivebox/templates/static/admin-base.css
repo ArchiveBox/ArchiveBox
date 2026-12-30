@@ -246,8 +246,8 @@ body:not(.change-list) #content form > div {
 #content form fieldset .form-row > label,
 #content-main form fieldset .form-row > .flex-container > label,
 #content form fieldset .form-row > .flex-container > label,
-#content-main form label,
-#content form label,
+#content-main form label:where(:not(.permission-actions label)),
+#content form label:where(:not(.permission-actions label)),
 .aligned label,
 legend {
     font-family: var(--font-family-primary);
@@ -287,13 +287,13 @@ legend {
     font-family: inherit;
 }
 
-/* Input styling */
-#content-main form input[type="text"],
+/* Inline tag inputs expand on focus and must not inherit full form field width. */
+#content-main form input[type="text"]:where(:not(.tag-inline-input-sm)),
 #content-main form input[type="number"],
 #content-main form input[type="url"],
 #content-main form input[type="email"],
 #content-main form input[type="password"],
-#content form input[type="text"],
+#content form input[type="text"]:where(:not(.tag-inline-input-sm)),
 #content form input[type="number"],
 #content form input[type="url"],
 #content form input[type="email"],
@@ -1095,6 +1095,8 @@ body.change-list #changelist .actions .actions-tags-with-buttons[hidden] {
     font-size: 14px;
 }
 
+.action-folder-wrapper .record-picker { display: contents; }
+
 .action-folder-wrapper,
 .action-rearchive-wrapper {
     position: relative;
@@ -1183,198 +1185,6 @@ body.change-list #changelist .actions .actions-tags-with-buttons[hidden] {
 /* ============================================
    Tag Editor Widget Styles
    ============================================ */
-
-/* Main container - acts as input field */
-.tag-editor-container {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px;
-    padding: 8px 12px;
-    min-height: 42px;
-    background: var(--paper);
-    border: 1px solid light-dark(#d1d5db, var(--line));
-    border-radius: 8px;
-    cursor: text;
-    transition: border-color 0.15s ease, box-shadow 0.15s ease;
-}
-
-.tag-editor-container:focus-within {
-    border-color: light-dark(#3b82f6, var(--blue));
-    box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.15);
-}
-
-/* Pills container */
-.tag-pills {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-    align-items: center;
-}
-
-/* Individual tag pill */
-.tag-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    padding: 4px 8px 4px 10px;
-    background: var(--tag-bg, light-dark(#e2e8f0, var(--hint)));
-    color: var(--tag-fg, light-dark(#1e293b, var(--ink)));
-    font-size: 13px;
-    font-weight: 500;
-    border-radius: 16px;
-    white-space: nowrap;
-    transition: all 0.15s ease;
-    -webkit-font-smoothing: antialiased;
-    border: 1px solid var(--tag-border, light-dark(#cbd5e1, var(--line)));
-}
-
-.tag-pill:hover {
-    filter: brightness(0.98);
-}
-
-#result_list .tag-pill a.tag-link,
-.tag-pill a.tag-link {
-    color: inherit;
-    text-decoration: none;
-}
-
-#result_list .tag-pill:has(> .tag-remove-btn) > a.tag-link {
-    /* The text ink sits below its centered line box beside the geometric ×. */
-    position: relative;
-    top: -1px;
-}
-
-#result_list .tag-pill a.tag-link:hover,
-.tag-pill a.tag-link:hover {
-    filter: brightness(0.75);
-}
-
-.tag-pill a.tag-link:focus-visible {
-    outline: 1px solid currentColor;
-    outline-offset: -1px;
-}
-
-/* Remove button on pills */
-.tag-remove-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 16px;
-    height: 16px;
-    padding: 0;
-    margin: 0;
-    background: rgba(15, 23, 42, 0.08);
-    border: 1px solid rgba(15, 23, 42, 0.12);
-    border-radius: 50%;
-    color: inherit;
-    line-height: 1;
-    cursor: pointer;
-    opacity: 0.7;
-    transition: all 0.15s ease;
-}
-
-.tag-remove-btn:hover {
-    background: rgba(15, 23, 42, 0.18);
-    opacity: 1;
-}
-
-/* Inline input for adding tags */
-.tag-inline-input {
-    flex: 1;
-    min-width: 120px;
-    padding: 4px 0;
-    border: none;
-    outline: none;
-    font-size: 14px;
-    font-family: inherit;
-    background: transparent;
-    color: light-dark(#1e293b, var(--ink));
-}
-
-.tag-inline-input::placeholder {
-    color: light-dark(#94a3b8, var(--muted));
-}
-
-/* Inline editor for list view - more compact */
-.tag-editor-inline {
-    display: inline-flex;
-    flex-wrap: wrap;
-    align-items: center;
-    min-width: 0;
-    max-width: 100%;
-    box-sizing: border-box;
-    gap: 4px;
-    padding: 2px 4px;
-    background: transparent;
-    border-radius: 4px;
-    cursor: text;
-    vertical-align: middle;
-}
-
-.tag-pills-inline {
-    display: inline-flex;
-    flex-wrap: wrap;
-    gap: 4px;
-    align-items: center;
-    min-width: 0;
-    max-width: 100%;
-}
-
-.tag-editor-inline .tag-pill {
-    min-width: 0;
-    max-width: min(160px, 100%);
-    box-sizing: border-box;
-    padding: 2px 6px 2px 8px;
-    font-size: 11px;
-    border-radius: 12px;
-}
-
-.tag-editor-inline .tag-link {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-
-.tag-editor-inline .tag-remove-btn {
-    flex-shrink: 0;
-    width: 14px;
-    height: 14px;
-}
-
-#content .tag-editor-inline input.tag-inline-input-sm {
-    width: 22px;
-    min-width: 22px;
-    max-width: 140px;
-    height: 22px;
-    padding: 0 6px;
-    border: 1px solid transparent;
-    outline: none;
-    font-size: 12px;
-    font-family: inherit;
-    background: light-dark(#f1f5f9, var(--base));
-    color: light-dark(#94a3b8, var(--muted));
-    border-radius: 999px;
-    text-align: center;
-    cursor: text;
-    transition: width 0.15s ease, color 0.15s ease, border-color 0.15s ease, background 0.15s ease;
-}
-
-#content .tag-editor-inline input.tag-inline-input-sm:hover {
-    border-color: light-dark(#e2e8f0, var(--line));
-}
-
-#content .tag-editor-inline input.tag-inline-input-sm:focus {
-    width: 120px;
-    color: light-dark(#1e293b, var(--ink));
-    border-color: light-dark(#94a3b8, var(--muted));
-    background: var(--paper);
-    text-align: left;
-}
-
-#content .tag-editor-inline input.tag-inline-input-sm::placeholder {
-    color: light-dark(#94a3b8, var(--muted));
-}
 
 /* Actions bar tag editor (compact to avoid crowding buttons) */
 body.change-list #changelist .actions .tag-editor-container {

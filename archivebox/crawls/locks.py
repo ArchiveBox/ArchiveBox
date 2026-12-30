@@ -474,7 +474,7 @@ def crawl_claim_lost() -> bool:
 
 @contextmanager
 def crawl_lifecycle_lock(crawl_id: str, *, blocking: bool = True, concurrent: bool = False, capture: bool = False) -> Generator[bool]:
-    from archivebox.uuid_compat import compact_uuid
+    from django_compact_uuid import compact_uuid
 
     # Even an ad hoc CLI without a machine ID can share the database with
     # a named runner. A lock in its private temp directory cannot see that

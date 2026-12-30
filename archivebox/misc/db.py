@@ -8,6 +8,7 @@ Post-bootstrap: requires archivebox.config constants and uses Django lazily
 __package__ = "archivebox.misc"
 
 from functools import lru_cache
+from django_sqlite_backend.base import log_sqlite_lock_holders, sqlite_lock_error
 from io import StringIO
 from pathlib import Path
 from typing import TextIO
@@ -31,42 +32,6 @@ from archivebox.misc.util import enforce_types
 # section. Code elsewhere should call these helpers instead of checking
 # ``connection.vendor``, building ``DATABASES`` entries, or touching
 # ``CONSTANTS.DATABASE_FILE`` directly.
-
-
-def preview_timed_out(error):
-    cause = error.__cause__
-    return getattr(cause, "sqlite_errorcode", None) == 9 or getattr(cause, "sqlstate", None) == "57014"
-
-
-@contextmanager
-def preview_query_budget(using, milliseconds=200):
-    """Do not let a typed predicate or an unindexed sort monopolize the DB."""
-    from django.db import connections, transaction
-
-    connection = connections[using]
-    if connection.vendor == "sqlite":
-        connection.ensure_connection()
-        raw = connection.connection
-        deadline = time.monotonic() + milliseconds / 1000
-        raw.set_progress_handler(lambda: int(time.monotonic() >= deadline), 1_000)
-        try:
-            yield
-        finally:
-            raw.set_progress_handler(None, 0)
-    else:
-        previous = None
-        nested = connection.in_atomic_block
-        with transaction.atomic(using=using):
-            with connection.cursor() as cursor:
-                # SET LOCAL lasts until the outer transaction commits. Restore
-                # its deadline on success; PostgreSQL restores it on rollback.
-                if nested:
-                    cursor.execute("SHOW statement_timeout")
-                    previous = cursor.fetchone()[0]
-                cursor.execute("SELECT set_config('statement_timeout', %s, true)", [f"{milliseconds}ms"])
-                yield
-                if previous is not None:
-                    cursor.execute("SELECT set_config('statement_timeout', %s, true)", [previous])
 
 
 @contextmanager
@@ -393,40 +358,6 @@ def ensure_database_ready() -> None:
         rich_print(f"    + Created PostgreSQL database {params['NAME']}")
 
 
-def approximate_row_counts(connection) -> dict[str, int]:
-    """Cheap per-table approximate row counts from the backend's optimizer stats.
-
-    sqlite: reads sqlite_stat1 (populated by ANALYZE).
-    postgres: reads pg_class.reltuples (maintained by autovacuum/ANALYZE).
-    Returns {} on any failure; tables never analyzed may be absent.
-    """
-    counts: dict[str, int] = {}
-    try:
-        with connection.cursor() as cursor:
-            if connection.vendor == "sqlite":
-                cursor.execute("SELECT tbl, stat FROM sqlite_stat1")
-                for table, stat in cursor.fetchall():
-                    try:
-                        counts[str(table)] = int(str(stat).split()[0])
-                    except (IndexError, TypeError, ValueError):
-                        continue
-            elif connection.vendor == "postgresql":
-                cursor.execute(
-                    """
-                    SELECT c.relname, c.reltuples::bigint
-                      FROM pg_class c
-                      JOIN pg_namespace n ON n.oid = c.relnamespace
-                     WHERE c.relkind = 'r'
-                       AND n.nspname = current_schema()
-                       AND c.reltuples >= 0
-                    """,
-                )
-                counts = {str(table): int(estimate) for table, estimate in cursor.fetchall()}
-    except Exception:
-        return {}
-    return counts
-
-
 def truncate_overlong_charfields(instance=None, **kwargs) -> None:
     """Clamp a model instance's CharField values to their declared max_length.
 
@@ -528,56 +459,6 @@ def compact_command(cmdline: list[str] | None, fallback: str = "") -> str:
             if Path(part).name == marker or part == marker:
                 return " ".join([Path(parts[idx]).name, *parts[idx + 1 :]])[:220]
     return " ".join([Path(parts[0]).name, *parts[1:]])[:220]
-
-
-def sqlite_lock_holders(db_path: Path = CONSTANTS.DATABASE_FILE) -> list[str]:
-    import psutil
-
-    db_path = db_path.resolve()
-    db_sidecars = {
-        db_path,
-        db_path.with_name(f"{db_path.name}-wal"),
-        db_path.with_name(f"{db_path.name}-shm"),
-        db_path.with_name(f"{db_path.name}-journal"),
-    }
-    holders: list[str] = []
-    for proc in psutil.process_iter(["pid", "ppid", "name", "cmdline", "status"]):
-        try:
-            open_files = proc.open_files()
-        except (psutil.AccessDenied, psutil.NoSuchProcess, psutil.ZombieProcess, RuntimeError):
-            continue
-        for open_file in open_files:
-            try:
-                open_path = Path(open_file.path).resolve()
-            except (OSError, RuntimeError):
-                continue
-            if open_path in db_sidecars:
-                info = proc.info
-                cmdline = compact_command(info.get("cmdline"), fallback=info.get("name") or "")
-                holders.append(f"pid={info['pid']} ppid={info['ppid']} {info['status']} {cmdline}")
-                break
-    return holders
-
-
-def log_sqlite_lock_holders(console: Any, *, db_path: Path = CONSTANTS.DATABASE_FILE, limit: int = 8) -> None:
-    holders = sqlite_lock_holders(db_path)
-    if holders:
-        console.print("[yellow]    DB holders:[/yellow]")
-        for holder in holders[:limit]:
-            console.print(f"[yellow]    - {holder}[/yellow]")
-        if len(holders) > limit:
-            console.print(f"[yellow]    ... {len(holders) - limit} more[/yellow]")
-    else:
-        console.print(f"[yellow]    No local process with {db_path.name} open was visible to this user.[/yellow]")
-
-
-def sqlite_lock_error(error: BaseException) -> bool:
-    from django.db import OperationalError as DjangoOperationalError
-
-    message = str(error).lower()
-    return isinstance(error, (SQLiteOperationalError, DjangoOperationalError)) and (
-        "database is locked" in message or "database table is locked" in message
-    )
 
 
 def retry_sqlite_locks(action: Callable[[], Any], *, label: str, stderr: TextIO | None = None) -> Any:

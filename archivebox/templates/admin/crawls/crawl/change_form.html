@@ -21,7 +21,7 @@
     white-space: nowrap;
   }
   .crawl-toolbar-status strong { color: light-dark(#0f172a, var(--ink)); }
-  .archivebox-toolbar .ab-btn-form { margin: 0; }
+  .admin-toolbar .admin-btn-form { margin: 0; }
 </style>
 {% endblock %}
 
@@ -46,7 +46,7 @@
 
 {% block toolbar_extras %}
 {% if original %}
-  <div class="ab-toolbar-group">
+  <div class="admin-toolbar-group">
     <span class="crawl-toolbar-status" title="Stop reason for this crawl">
       Stop reason:
       {% if crawl_stop_reason %}
@@ -56,24 +56,24 @@
       {% endif %}
     </span>
     {% if original.status != "sealed" and not original.is_paused %}
-      <form method="post" action="{% url 'admin:crawls_crawl_changelist' %}" class="ab-btn-form">
+      <form method="post" action="{% url 'admin:crawls_crawl_changelist' %}" class="admin-btn-form">
         {% csrf_token %}
         <input type="hidden" name="action" value="pause_selected_crawls">
         <input type="hidden" name="_selected_action" value="{{ original.pk }}">
         <input type="hidden" name="index" value="0">
-        <button type="submit" class="ab-btn ab-btn-warning" title="Pause this crawl">{% include "admin/action_icon.html" with action="pause" %}Pause</button>
+        <button type="submit" class="admin-btn admin-btn-warning" title="Pause this crawl">{% include "django_admin_change_form/action_icon.html" with action="pause" %}Pause</button>
       </form>
     {% endif %}
     {% if request.user.is_superuser and original.status == "sealed" and not original.retry_at %}
-      <a href="{% url 'admin:crawls_crawl_transfer_owner' original.pk %}" class="ab-btn">Transfer ownership</a>
+      <a href="{% url 'admin:crawls_crawl_transfer_owner' original.pk %}" class="admin-btn">Transfer ownership</a>
     {% endif %}
     {% if original.status == "sealed" or original.is_paused %}
-      <form method="post" action="{% url 'admin:crawls_crawl_changelist' %}" class="ab-btn-form">
+      <form method="post" action="{% url 'admin:crawls_crawl_changelist' %}" class="admin-btn-form">
         {% csrf_token %}
         <input type="hidden" name="action" value="resume_selected_crawls">
         <input type="hidden" name="_selected_action" value="{{ original.pk }}">
         <input type="hidden" name="index" value="0">
-        <button type="submit" class="ab-btn ab-btn-success" title="Resume this crawl">{% include "admin/action_icon.html" with action="resume" %}Resume</button>
+        <button type="submit" class="admin-btn admin-btn-success" title="Resume this crawl">{% include "django_admin_change_form/action_icon.html" with action="resume" %}Resume</button>
       </form>
     {% endif %}
   </div>

@@ -2495,7 +2495,7 @@ def test_snapshot_change_form_saves_new_folder_on_mobile(configured_snapshot_adm
         for index, name in enumerate(("alpha", "beta")):
             expect(pills.nth(index)).to_have_attribute("data-tag", name)
             expect(pills.nth(index)).to_have_text(f"{name}×")
-        expect(page.locator(".ab-diagram")).to_contain_text(snapshot.domain)
+        expect(page.locator(".admin-diagram")).to_contain_text(snapshot.domain)
         with page.expect_popup() as popup:
             page.locator("#add_id_folder").click()
         folder = popup.value
@@ -2507,7 +2507,7 @@ def test_snapshot_change_form_saves_new_folder_on_mobile(configured_snapshot_adm
 
         page.set_viewport_size({"width": 390, "height": 844})
         page.get_by_role("button", name="Re-Archive").click()
-        menu = page.locator(".ab-dropdown-menu")
+        menu = page.locator(".admin-dropdown-menu")
         expect(menu).to_be_visible()
         box = menu.bounding_box()
         assert box and 0 <= box["x"] < box["x"] + box["width"] <= 390
@@ -3116,7 +3116,7 @@ def test_snapshot_folder_action_is_one_native_button_menu(admin_client, snapshot
     assert 'class="actions-folder"' not in html
     assert html.count('name="folder_destination"') == 1
     assert 'class="action-folder-select" aria-label="Move to folder"' in html
-    assert 'data-picker="folder" data-picker-destination="true"' in html
+    assert 'data-picker="/api/v1/core/folders/autocomplete/" data-picker-label="Find a folder" data-picker-destination="true"' in html
     # The native menu searches the bounded picker API instead of embedding
     # every collection folder into each snapshot list response.
     assert f'value="{folder.pk}"' not in html
@@ -3377,7 +3377,7 @@ def test_change_form_sharing(configured_snapshot_admin, browser_runtime, admin_u
             route = f"admin:{record._meta.app_label}_{record._meta.model_name}_change"
             page.goto(origin + reverse(route, args=[record.pk]))
             expect(page.locator("select[name=permissions], #id_permissions_config")).to_have_count(0)
-            page.locator(".archivebox-toolbar [data-change-share]").click()
+            page.locator(".admin-toolbar [data-change-share]").click()
             dialog = page.get_by_role("dialog", name="Share")
             expect(dialog).to_be_visible()
             return dialog
@@ -3437,7 +3437,7 @@ def test_change_form_sharing(configured_snapshot_admin, browser_runtime, admin_u
             if key == "persona":
                 dialog.get_by_role("menuitemradio", name="Unlisted").click()
                 page.keyboard.press("Escape")
-                page.locator('.archivebox-toolbar button[name="_continue"]').click()
+                page.locator('.admin-toolbar button[name="_continue"]').click()
                 expect(page.locator(".messagelist")).to_contain_text("changed successfully")
             else:
                 expect(dialog.get_by_role("menuitemradio")).to_have_count(0)
@@ -3499,7 +3499,7 @@ def test_add_form_sharing(configured_snapshot_admin, browser_runtime, admin_user
             expect(dialog.get_by_role("menuitemradio", name="Private")).to_be_checked()
             page.keyboard.press("Escape")
             if route != "add":
-                page.locator('.archivebox-toolbar button[name="_save"]').click()
+                page.locator('.admin-toolbar button[name="_save"]').click()
                 expect(page.locator(".messagelist")).to_contain_text("successfully")
         page.locator("#submit").click()
         page.wait_for_url(lambda value: "/add/" not in value)

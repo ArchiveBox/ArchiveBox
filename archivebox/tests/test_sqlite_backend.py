@@ -18,7 +18,8 @@ from django.db import connection
 from django.conf import settings
 from django.test import override_settings
 
-from archivebox.core.sqlite_backend.base import DatabaseWrapper, close_idle_connections
+from archivebox.core.sqlite_backend.base import DatabaseWrapper
+from django_sqlite_backend.base import close_idle_connections
 
 # pytest-django blocks all connections unless the test opts in.
 pytestmark = pytest.mark.django_db
@@ -109,7 +110,7 @@ if sys.argv[1] == "cli":
     expected = -131072
 assert actual == expected, (sys.argv[1], actual, expected)
 
-from archivebox.core.sqlite_backend.base import prepare_list_query
+from django_sqlite_backend.base import prepare_list_query
 from django.test import override_settings
 from django.conf import settings
 

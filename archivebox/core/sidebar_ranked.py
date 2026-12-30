@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from django.db import connections
 from django.db.models import BigIntegerField, Case, Count, DateTimeField, Exists, Max, OuterRef, Q, Subquery, Sum, Value, When
 from django.db.models.functions import Coalesce
-from archivebox.uuid_compat import compact_uuid
+from django_compact_uuid import compact_uuid
 
 from archivebox.core.domain_grouping import domain_search_term, group_domain_key
 from archivebox.core.snapshot_list_cache import read_snapshot_list, save_snapshot_list

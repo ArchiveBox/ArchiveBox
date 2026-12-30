@@ -140,7 +140,7 @@ class TestMachineAdmin:
         from lxml.html import fromstring
 
         diagram = fromstring(response.content).find_class("machine-diagram")[0]
-        nodes = diagram.find_class("ab-node")
+        nodes = diagram.find_class("admin-node")
         assert [node.find("div/span").text for node in nodes] == ["Machine", "Provider", "Binary", "Process"]
         assert [node.get("aria-current") for node in nodes] == [None, None, "page", None]
         assert machine.hostname in nodes[0].text_content()
@@ -149,7 +149,7 @@ class TestMachineAdmin:
         for index in (0, 1):
             page = client.get(nodes[index].get("href"), HTTP_HOST=ADMIN_TEST_HOST)
             assert page.status_code == 200
-            links = fromstring(page.content).find_class("ab-node")
+            links = fromstring(page.content).find_class("admin-node")
             assert links[index].get("aria-current") == "page"
             assert binary.name in links[2].text_content()
 

@@ -13,7 +13,7 @@ import socket
 from collections.abc import Iterable
 from copy import deepcopy
 from pathlib import Path
-from archivebox.uuid_compat import CompactUUIDField, uuid7
+from django_compact_uuid import CompactUUIDField, uuid7
 from datetime import timedelta, datetime
 from typing import TYPE_CHECKING, Any, ClassVar, cast
 
@@ -32,7 +32,8 @@ from django.utils.functional import cached_property
 from archivebox.config import CONSTANTS
 from archivebox.config.common import _environment_config, is_sensitive_config_key, rprint
 from archivebox.config.paths import get_native_machine_guid
-from archivebox.base_models.models import PagedQuerySet, ModelWithDeleteAfter, ModelWithHealthStats, normalize_config_json_values
+from django_queryset_pagination.models import PagedQuerySet
+from archivebox.base_models.models import ModelWithDeleteAfter, ModelWithHealthStats, normalize_config_json_values
 from archivebox.workers.models import ModelWithQueue
 from .detect import get_host_guid, get_os_info, get_vm_info, get_host_network, get_host_stats
 

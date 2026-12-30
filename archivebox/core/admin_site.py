@@ -241,7 +241,7 @@ class ArchiveBoxAdmin(admin.AdminSite):
         if not models_by_table:
             return response
 
-        from archivebox.misc.db import approximate_row_counts
+        from django_migration_live_progress.progress import approximate_row_counts
 
         for table, count in approximate_row_counts(connection).items():
             if table not in models_by_table:

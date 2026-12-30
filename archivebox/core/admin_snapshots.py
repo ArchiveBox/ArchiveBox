@@ -35,13 +35,13 @@ from django.contrib.admin.options import ActionLocation
 from archivebox.core.permissions import personal_snapshots, is_superuser, scoped_records
 from archivebox.config.common import get_config
 from archivebox.misc.util import htmldecode, urldecode
-from archivebox.misc.paginators import (
+from django_queryset_pagination.paginators import (
     AcceleratedPaginator,
-    direct_snapshot_page,
+    direct_queryset_page,
     field_has_index,
     indexed_order_field,
-    snapshot_page,
-    snapshot_page_count,
+    queryset_page,
+    queryset_page_count,
 )
 from archivebox.misc.logging_util import printable_filesize
 from archivebox.misc.serve_static import serve_static_with_byterange_support
@@ -63,7 +63,7 @@ from archivebox.core.routes_util import (
     get_snapshot_output_anchor,
 )
 from archivebox.core.exports import SIDEBAR_LABEL_PARAMS
-from archivebox.core.tag_colors import tag_color_style
+from django_tag_editor.tag_colors import tag_color_style
 from archivebox.core.tag_util import get_or_create_tag
 from archivebox.core.templatetags.core_tags import snapshot_thumbnail, snapshot_url_text
 from archivebox.plugins.hooks import discover_hooks
@@ -388,8 +388,8 @@ class SnapshotChangeList(SearchResultsChangeList):
 
     def _indexed_scope_page(self, queryset, root, offset, limit, *, search=False):
         from django.db import connections
-        from archivebox.misc.db import approximate_row_counts
-        from archivebox.uuid_compat import compact_uuid
+        from django_migration_live_progress.progress import approximate_row_counts
+        from django_compact_uuid import compact_uuid
 
         db = connections[queryset.db]
         if db.vendor != "sqlite":
@@ -403,7 +403,7 @@ class SnapshotChangeList(SearchResultsChangeList):
         indexed = self._indexed_scope_field(queryset.query.where)
         if not search and indexed is None and not all(self._indexed_lookup(leaf) for leaf in queryset.query.where.leaves()):
             # A nested predicate can require a whole scan. Keep the bounded
-            # probes in snapshot_page for those filters.
+            # probes in queryset_page for those filters.
             return None
         if order_field is not None and order_field == self._indexed_scope_field(queryset.query.where, allow_union=False):
             # A range ordered by the same column can seek to its boundary.
@@ -497,7 +497,7 @@ class SnapshotChangeList(SearchResultsChangeList):
         # Send the real sidebar, viewer switcher and search form first. Keep
         # POST, numbered pages and partial search responses synchronous.
         self.defer_viewer = bool(
-            (self.snapshot_view_plugin or direct_snapshot_page(self.queryset))
+            (self.snapshot_view_plugin or direct_queryset_page(self.queryset))
             and not self.embedded_changelist
             and isinstance(request, ASGIRequest)
             and request.method == "GET"
@@ -536,7 +536,7 @@ class SnapshotChangeList(SearchResultsChangeList):
         search_ranks = getattr(request, "_archivebox_search_ranks", None)
         sql_search = getattr(request, "_archivebox_search_sql", False)
         if sql_search and (page := getattr(request, "_archivebox_sql_page", None)) is not None:
-            from archivebox.uuid_compat import compact_uuid
+            from django_compact_uuid import compact_uuid
 
             streamed_ids = [compact_uuid(pk) for pk in page]
         scope = self.snapshot_scope
@@ -563,7 +563,7 @@ class SnapshotChangeList(SearchResultsChangeList):
             and self.snapshot_view_plugin
             and unedited
             and viewer_query.startswith("filetype:")
-            and direct_snapshot_page(queryset_ids)
+            and direct_queryset_page(queryset_ids)
             and self.snapshot_views[self.snapshot_view_plugin]["template"].is_relative_to(BUILTIN_PLUGINS_DIR)
             and not (pending or sql_search or search_ranks or streamed_ids is not None)
             and request.headers.get("X-ArchiveBox-Search-Rows") in (None, "0")
@@ -601,7 +601,7 @@ class SnapshotChangeList(SearchResultsChangeList):
                 page = self._indexed_scope_page(queryset_ids, root_ids, offset, limit)
                 if page is not None:
                     return page
-            return snapshot_page(queryset_ids, base_queryset=root_ids, start=offset, size=limit)
+            return queryset_page(queryset_ids, base_queryset=root_ids, start=offset, size=limit)
 
         preview = bool(self.query and not self.show_all and not start and request.headers.get("X-ArchiveBox-Search-Fragment") == "preview")
         page_ids = cached[0] if cached else read_page(0 if self.show_all else start, 2 if preview else size + 1)
@@ -632,7 +632,7 @@ class SnapshotChangeList(SearchResultsChangeList):
             count = len(search_ranks)
             self.result_count_exact = False
         # Other queries retain the lookahead lower bound for next/previous links.
-        self.queryset.query._archivebox_count_hint = count
+        self.queryset.query._count_hint = count
         super().get_results(request)
         # Keep wide snapshot columns and related rows out of the full sort and
         # OFFSET scan, as on the public index. Preserve the selected order while
@@ -653,7 +653,7 @@ class SnapshotChangeList(SearchResultsChangeList):
         page_ids = page_ids[:1] if preview else page_ids
         hydration = rank_scope.filter(pk__in=page_ids[:size]).order_by()
         # Membership must still be checked, but the PKs are already bounded.
-        setattr(hydration.query, "_archivebox_candidate_row", True)
+        setattr(hydration.query, "_candidate_row", True)
         rows = {obj.pk: obj for obj in hydration}
         self.result_list = [rows[pk] for pk in page_ids[:size] if pk in rows]
         # Rank is a presentation attribute only on displayed rows. Keep the
@@ -667,7 +667,7 @@ class SnapshotChangeList(SearchResultsChangeList):
         summary = None
         estimate = None
         if not self.result_count_exact and not self.queryset.query.where:
-            from archivebox.misc.db import approximate_row_counts
+            from django_migration_live_progress.progress import approximate_row_counts
             from archivebox.progressmonitor.collection import collection_summary
 
             # A cold exact count reads the whole index even when a display
@@ -1063,7 +1063,7 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
                     from archivebox.core.models import SnapshotTag
 
                     queryset = SnapshotTag.objects.using(queryset.db).filter(tag_id=cl.single_tag_id)
-                total = snapshot_page_count(queryset)
+                total = queryset_page_count(queryset)
                 if total is None:
                     return HttpResponse(status=204, headers={"Cache-Control": "no-store"})
                 cl.display_result_count = total
@@ -1702,7 +1702,6 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
             name=f"tags_inline_{obj.pk}",
             value=tags if tags is not None else obj.tags.all(),
             attrs={"id": f"tags_inline_{obj.pk}"},
-            snapshot_id=str(obj.pk),
         )
         return format_html('<span class="tags-inline-editor tags-inline-editor--compact">{}</span>', tags_html)
 
@@ -1714,7 +1713,6 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
             name=f"tags_readonly_{obj.pk}",
             value=tags if tags is not None else obj.tags.all(),
             attrs={"id": f"tags_readonly_{obj.pk}"},
-            snapshot_id=str(obj.pk),
         )
         return mark_safe(f'<span class="tags-inline-editor">{tags_html}</span>')
 

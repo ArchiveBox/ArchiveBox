@@ -41,7 +41,7 @@ from archivebox.core.shutdown_util import (
 from archivebox.misc.logging_util import pretty_path
 
 if TYPE_CHECKING:
-    from archivebox.base_models.models import PagedQuerySet
+    from django_queryset_pagination.models import PagedQuerySet
 
 
 logger = logging.getLogger(__name__)

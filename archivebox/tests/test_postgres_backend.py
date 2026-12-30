@@ -486,7 +486,7 @@ for query in (
 ):
     assert list(SnapshotSearch(scope, query, streaming=True).stream()) == [exact.pk]
     matches = scope.filter(compiler.compile({"query": query}))
-    matches.query._archivebox_candidate_row = True
+    matches.query._candidate_row = True
     assert list(matches) == [exact]
 for grid in (False, True):
     summaries = load_snapshot_list_results([exact, overlap], images_only=True, grid=grid)
@@ -530,7 +530,7 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from archivebox.core.models import ArchiveResult, Folder, Snapshot
 from archivebox.crawls.models import Crawl
-from archivebox.misc.paginators import snapshot_page
+from django_queryset_pagination.paginators import queryset_page
 from archivebox.search.interpreter import SnapshotSearch
 
 owner = get_user_model().objects.create_superuser("listener", "", None)
@@ -566,18 +566,18 @@ for kind, expected in (("music", [mix, song]), ("podcast", [mix, feed, episode])
     # A sparse result must not repeat the manifest search for a succession
     # of overlapping speculative windows before reading the ordered page.
     with CaptureQueriesContext(connection) as queries:
-        assert snapshot_page(query, base_queryset=scope, start=0, size=51) == expected, kind
+        assert queryset_page(query, base_queryset=scope, start=0, size=51) == expected, kind
     assert len(queries) == 1, (kind, len(queries))
     # The same expression can arrive via a folder, where it is composed with
     # other predicates and the original search queryset no longer exists.
     from archivebox.core.smart_folders import RuleQuery
     stacked = scope.filter(RuleQuery().compile({"query": f"filetype:{kind} AND ~domain:example.org"})).order_by("created_at", "pk")
     with CaptureQueriesContext(connection) as queries:
-        assert snapshot_page(stacked, base_queryset=scope, start=0, size=51) == expected[::-1]
+        assert queryset_page(stacked, base_queryset=scope, start=0, size=51) == expected[::-1]
     assert len(queries) == 1, (kind, len(queries), "repeated the file search")
-    assert snapshot_page(query, base_queryset=scope, start=1, size=1) == expected[1:2]
+    assert queryset_page(query, base_queryset=scope, start=1, size=1) == expected[1:2]
     bounded = query.filter(pk__in=[paper, episode, song, video, article])
-    bounded.query._archivebox_candidate_row = True
+    bounded.query._candidate_row = True
     assert list(bounded) == [pk for pk in expected if pk not in (feed, mix)]
 
 # A plugin OR alongside domains must probe only the current candidate.

@@ -71,4 +71,5 @@ def test_snapshot_list_assets_keep_relative_urls_and_order(tmp_path):
             assert finders.find(url), url
     assert css.index(".snapshot-library-page") < css.index('--font-family-primary: "Open Sans"')
     js = (tmp_path / "snapshot-list.js").read_text()
-    assert js.index("window.archiveboxSearchField") < js.index("window.archiveboxLibraryLayout")
+    assert js.index("window.archiveboxSearchField") < js.index("window.djangoSearchField")
+    assert js.index("window.djangoSearchField") < js.index("window.FolderSidebar =") < js.index("window.archiveboxLibraryLayout")

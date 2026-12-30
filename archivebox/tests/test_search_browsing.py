@@ -487,7 +487,7 @@ def test_ordered_stream_continues_past_sparse_related_matches(crawl, field):
     from django.test.utils import CaptureQueriesContext
 
     from archivebox.core.models import ArchiveResult
-    from archivebox.misc.paginators import iter_snapshot_page
+    from django_queryset_pagination.paginators import iter_queryset_page
     from archivebox.search.interpreter import SnapshotSearch
 
     rows = Snapshot.objects.bulk_create(
@@ -512,9 +512,9 @@ def test_ordered_stream_continues_past_sparse_related_matches(crawl, field):
     expected = list(query[:22])
     assert len(expected) == 22 and expected[0] == rows[-1].pk
     with CaptureQueriesContext(connection) as queries:
-        page = list(iter_snapshot_page(query, base_queryset=base, start=0, size=11, chunk_size=1))
+        page = list(iter_queryset_page(query, base_queryset=base, start=0, size=11, chunk_size=1))
     assert page == expected[:11]
-    assert list(iter_snapshot_page(query, base_queryset=base, start=11, size=11, chunk_size=1)) == expected[11:]
+    assert list(iter_queryset_page(query, base_queryset=base, start=11, size=11, chunk_size=1)) == expected[11:]
     if connection.vendor == "sqlite":
         with connection.cursor() as cursor:
             cursor.execute("EXPLAIN QUERY PLAN " + queries[-1]["sql"])

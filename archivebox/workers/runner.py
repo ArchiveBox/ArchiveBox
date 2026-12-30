@@ -58,14 +58,14 @@ from archivebox.config.common import (
     _is_cookie_file_config_key,
     _plugin_enabled_config_keys,
 )
-from archivebox.base_models.models import PagedQuerySet
+from django_queryset_pagination.models import PagedQuerySet
 from archivebox.misc.archive_ownership import same_archive_owner
 from archivebox.misc.db import collection_read_only, run_db_optimize, uses_crawl_claims
 from archivebox.core.shutdown_util import foreground_shutdown_signals, raise_if_shutdown_requested
 from archivebox.plugins.discovery import current_process_attributes, get_plugin_catalog, plugin_operation, register_plugin_eventbus
 from archivebox.plugins.selection import parse_plugin_selection
 from archivebox.workers.models import ACTIVE_STATE_LEASE_SECONDS
-from archivebox.uuid_compat import compact_uuid
+from django_compact_uuid import compact_uuid
 from archivebox.config.constants import CONSTANTS
 from archivebox.crawls.locks import after_lifecycle_locks, crawl_claim_lost, crawl_lifecycle_lock, owned_crawl_ids
 

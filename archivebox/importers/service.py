@@ -18,7 +18,7 @@ from django.utils import timezone
 from archivebox.config.common import build_crawl_config_snapshot, get_config
 from archivebox.config.constants import CONSTANTS
 from archivebox.crawls.models import Crawl
-from archivebox.crawls.schedule_util import next_run_for_schedule
+from django_schedule_presets.schedule_util import next_run_for_schedule
 from archivebox.machine.models import Process
 from archivebox.misc.util import iri_to_uri, validate_url
 from archivebox.plugins.discovery import get_opencode_provider_keys, get_plugin_catalog

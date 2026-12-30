@@ -92,68 +92,7 @@
     </div>
   </div>
   {% if cl.has_filters and not embedded_changelist %}
-  <div id="changelist-filter">
-    <h2>
-      {% translate 'Filter' %}
-      <button
-        type="button"
-        id="changelist-filter-toggle"
-        class="filter-toggle"
-        aria-expanded="true"
-        data-show-label="{% translate 'Filters' %}"
-        data-hide-label="{% translate 'Hide' %}"
-      >
-        {% translate 'Hide' %}
-      </button>
-    </h2>
-    {% if cl.is_facets_optional or cl.has_active_filters %}<div id="changelist-filter-extra-actions">
-      {% if cl.is_facets_optional %}<h3>
-        {% if cl.add_facets %}<a href="{{ cl.remove_facet_link }}" class="hidelink">{% translate "Hide counts" %}</a>
-        {% else %}<a href="{{ cl.add_facet_link }}" class="viewlink">{% translate "Show counts" %}</a>{% endif %}
-      </h3>{% endif %}
-      {% if cl.has_active_filters %}<h3>
-        <a href="{{ cl.clear_all_filters_qs }}">&#10006; {% translate "Clear all filters" %}</a>
-      </h3>{% endif %}
-    </div>{% endif %}
-    {% for spec in cl.filter_specs %}{% admin_list_filter cl spec %}{% endfor %}
-  </div>
+  {% include "django_admin_change_list/filters.html" %}
   {% endif %}
 </div>
-
-{% if cl.has_filters and not embedded_changelist %}
-  <script>
-    window.archiveboxInitChangelistFilters = function() {
-      var storageKey = 'admin-filters-collapsed';
-      var toggle = document.getElementById('changelist-filter-toggle');
-      var toolbarToggle = document.getElementById('changelist-toolbar-filter-toggle');
-      if (!toggle) return;
-
-      function applyState(collapsed) {
-        document.body.classList.toggle('filters-collapsed', collapsed);
-        toggle.textContent = collapsed ? toggle.dataset.showLabel : toggle.dataset.hideLabel;
-        toggle.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
-        if (toolbarToggle) toolbarToggle.setAttribute('aria-expanded', String(!collapsed));
-      }
-
-      function toggleFilters() {
-        var collapsed = !document.body.classList.contains('filters-collapsed');
-        try { localStorage.setItem(storageKey, String(collapsed)); } catch (_) {}
-        applyState(collapsed);
-      }
-
-      if (!toggle.dataset.archiveboxFiltersReady) {
-        toggle.dataset.archiveboxFiltersReady = '1';
-        toggle.addEventListener('click', toggleFilters);
-      }
-
-      if (toolbarToggle && !toolbarToggle.dataset.archiveboxFiltersReady) {
-        toolbarToggle.dataset.archiveboxFiltersReady = '1';
-        toolbarToggle.addEventListener('click', toggleFilters);
-      }
-
-      applyState(document.body.classList.contains('filters-collapsed'));
-    };
-    window.archiveboxInitChangelistFilters();
-  </script>
-{% endif %}
 {% if not search_fragment %}{% include "admin/snapshot_search_stream.html" %}{% endif %}

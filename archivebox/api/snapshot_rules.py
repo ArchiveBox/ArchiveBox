@@ -16,7 +16,8 @@ from archivebox.core.models import Snapshot
 from archivebox.core.smart_folders import RuleQuery
 from archivebox.crawls.models import Crawl
 from archivebox.misc.util import validate_url
-from archivebox.misc.db import preview_query_budget, sqlite_immediate_transaction_mode
+from archivebox.misc.db import sqlite_immediate_transaction_mode
+from django_queryset_pagination.db import preview_query_budget
 from archivebox.api.webhook_actions import bulk_tag_action, apply_tags
 
 logger = logging.getLogger(__name__)
@@ -50,7 +51,7 @@ def matching_snapshots(rule, candidates, compiler=None):
         candidates = candidates.filter((compiler or RuleQuery()).compile({"query": rule.query}))
         # Look up a candidate's own tags instead of rebuilding a growing list
         # of every tagged snapshot for each batch.
-        candidates.query._archivebox_candidate_row = True
+        candidates.query._candidate_row = True
     return candidates
 
 

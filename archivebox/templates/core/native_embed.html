@@ -29,9 +29,9 @@
     {% if native_activity %}root.classList.add('archivebox-native-activity');{% endif %}
 
     function searchEditor() {
-        const form = document.querySelector('#changelist-search, .abx-search-standalone > form[role="search"]');
+        const form = document.querySelector('#changelist-search, .django-search-standalone > form[role="search"]');
         if (!form) return;
-        const enhanced = form.querySelector('.abx-search-field');
+        const enhanced = form.querySelector('.django-search-field');
         const field = enhanced?.dataset.ready
             ? enhanced.querySelector('[role="combobox"]')
             : (!enhanced || document.readyState === 'complete') && form.querySelector('input[name="q"], #searchbar');
@@ -71,7 +71,7 @@
                 crumbs.setAttribute('aria-label', 'Breadcrumbs');
                 // Move the model link into the native header. Leave the
                 // form heading in the toolbar without a duplicate breadcrumb.
-                const list = document.querySelector('#content .ab-toolbar-title > a:first-child');
+                const list = document.querySelector('#content .admin-toolbar-title > a:first-child');
                 if (list) {
                     const separator = list.nextElementSibling;
                     if (separator?.matches('span[aria-hidden="true"]')) separator.remove();

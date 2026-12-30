@@ -576,7 +576,7 @@ def test_process_admin_links_binary_and_iface(real_hook_result, admin_client):
         assert response.status_code == 200
         doc = fromstring(response.content)
         binary_url = reverse("admin:machine_binary_change", args=[binary.pk])
-        (node,) = doc.xpath('//a[contains(@class, "ab-node") and @href=$url]', url=binary_url)
+        (node,) = doc.xpath('//a[contains(@class, "admin-node") and @href=$url]', url=binary_url)
         assert binary.name in node.text_content()
         assert "93_hashes.py" in node.text_content()
         if record == result:

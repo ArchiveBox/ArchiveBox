@@ -73,13 +73,15 @@ def _write_snapshot_list_assets(files: dict[str, Path], directory: Path) -> None
     # cascade order of the stock list and grid, including the nested font imports.
     styles = (
         "admin/css/base.css",
-        "tag-badges.css",
-        "record-picker.css",
+        "django_tag_editor/tag-badges.css",
+        "django_record_picker/record-picker.css",
         "admin-base.css",
         "admin/css/changelists.css",
+        "django_folder_sidebar/folders.css",
         "library/folders.css",
         "admin/css/responsive.css",
         "admin.css",
+        "django_search_field/field.css",
         "search/field.css",
         "progress-monitor.css",
     )
@@ -97,7 +99,7 @@ def _write_snapshot_list_assets(files: dict[str, Path], directory: Path) -> None
         # All these installed sheets use url(...) for imports and resources.
         return re.sub(r"""(@import\s+)?url\(['"]?([^'")]+)['"]?\)(;?)""", resolve, files[name].read_text(encoding="utf-8"))
 
-    scripts = ("search/field.js", "library/layout.js")
+    scripts = ("search/field.js", "django_search_field/field.js", "django_folder_sidebar/folders.js", "library/layout.js")
     for name, content in (
         ("snapshot-list.css", "\n".join(map(stylesheet, styles))),
         ("snapshot-list.js", "\n;\n".join(files[script].read_text(encoding="utf-8") for script in scripts)),

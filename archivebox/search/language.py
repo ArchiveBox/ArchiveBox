@@ -1,11 +1,17 @@
 """Snapshot search expressions shared by web, API, CLI and Smart Folders."""
 
 from typing import Any, cast
-import json
 import logging
 import re
 import sys
-from dataclasses import dataclass
+from django_search_query_language import (
+    Expr,
+    Term,
+    has_uppercase,
+    parse as parse_query,
+    substring,
+)
+from django_queryset_pagination.paginators import sql_predicate_cost
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache, reduce
 from operator import and_, or_
@@ -20,18 +26,14 @@ from django.db.models import (
     JSONField,
     OuterRef,
     Q,
-    QuerySet,
     Subquery,
     TextField,
     Value,
     When,
 )
 from django.db.models.expressions import RawSQL
-from django.db.models.functions import Cast, Coalesce, Length, Lower, StrIndex
-from django.db.models.fields.json import HasKeyLookup
-from django.db.models.lookups import Exact, GreaterThan, IContains, IRegex, Regex
-from django.db.models.sql import Query
-from django.db.models.sql.where import WhereNode
+from django.db.models.functions import Cast, Coalesce, Length
+from django.db.models.lookups import GreaterThan, IContains, IRegex, Regex
 
 from archivebox.config import CONSTANTS
 from archivebox.core.models import ArchiveResult, Snapshot, SnapshotQuerySet
@@ -40,24 +42,6 @@ from archivebox.core.tag_util import tag_assignments_matching
 logger = logging.getLogger(__name__)
 
 
-@dataclass(frozen=True)
-class Term:
-    field: str
-    value: str
-    items: tuple = ()
-
-
-@dataclass(frozen=True)
-class Expr:
-    op: str
-    args: tuple
-
-
-# Scan at the current offset. In particular, an unclosed literal must fail
-# there instead of restarting a search at each escaped quote inside it.
-TOKEN = re.compile(r'\s+|[()~]|[^\s()~"]+')
-UNQUOTED_ITEM = re.compile(r'[^",\s]+')
-JSON_STRING = json.JSONDecoder()
 ALIASES = {"tag": "tags", "plugin": "plugins", "site": "domain", "linkedto": "linksto"}
 PUBLIC_ADVANCED_FIELDS = {"title", "url", "bookmarked_at", "created_at", "status", "permissions", "tags__name", "domain", "output_size"}
 OPERATORS = {
@@ -113,222 +97,14 @@ def plugin_operators():
 
 
 def parse(source, *, django=False):
-    if len(source) > 4096:
-        raise ValueError("Query exceeds 4096 characters")
-    tokens = []
-    end = 0
-    while end < len(source):
-        start = end
-        if source[start] == '"':
-            try:
-                _, end = JSON_STRING.raw_decode(source, start)
-            except ValueError as error:
-                raise ValueError(f"Invalid quoted text at {start}") from error
-        else:
-            match = TOKEN.match(source, start)
-            if match is None:
-                raise ValueError(f"Invalid token at {start}")
-            end = match.end()
-        token = source[start:end]
-        if not token.isspace():
-            tokens.append((token, start, end))
-    if not tokens or len(tokens) > 128:
-        raise ValueError("Empty, incomplete, or overlong query")
-    i = 0
-
-    def peek():
-        return tokens[i][0] if i < len(tokens) else None
-
-    def primary():
-        nonlocal i
-        word = peek()
-        if word in (None, ")", "AND", "OR"):
-            raise ValueError("Expected a search term")
-        i += 1
-        if word == "~":
-            return Expr("not", (primary(),))
-        if word == "(":
-            node = disjunction()
-            if peek() != ")":
-                raise ValueError("Expected closing parenthesis")
-            i += 1
-            return node
-        if word.startswith('"'):
-            return Term("literal", json.loads(word))
-        field, sep, value = word.partition(":")
-        # Accept Django lookup notation pasted from a filter. Keep plain
-        # key=value text and URL query parameters as ordinary search terms.
-        if not django and re.match(r"^[a-z][a-z0-9_.]*__[a-z_]+=", word, re.I):
-            field, sep, value = word.partition("=")
-        if not sep or word.lower().startswith(("https://", "http://")):
-            return Term("word", word)
-        # Django resolves model paths itself. Preserve case for JSON keys
-        # and avoid applying Snapshot-specific aliases to other models.
-        if not django:
-            field = field.lower()
-            field = ALIASES.get(field) or field
-            if (
-                field != "deep"
-                and field not in OPERATORS
-                and not re.fullmatch(r"[a-z][a-z0-9_.]*__[a-z_]+", field)
-                and field not in plugin_operators()
-            ):
-                raise ValueError(f"Unknown field {field}")
-        if not django and field in ("tags", "plugins", "filetype"):
-            # A quoted list item can contain commas, spaces or colons. Split
-            # before decoding quotes; splitting the decoded value loses that boundary.
-            start = tokens[i - 1][1] + word.index(":") + 1
-            while i < len(tokens) and tokens[i][1] == tokens[i - 1][2] and peek() not in ("(", ")", "~"):
-                i += 1
-            raw = source[start : tokens[i - 1][2]]
-            values = []
-            cursor = 0
-            while cursor < len(raw):
-                if raw[cursor] == '"':
-                    part, cursor = JSON_STRING.raw_decode(raw, cursor)
-                else:
-                    item = UNQUOTED_ITEM.match(raw, cursor)
-                    if not item:
-                        raise ValueError(f"Invalid {field} list")
-                    part, cursor = item[0], item.end()
-                if not part or len(values) == 100:
-                    raise ValueError(f"Use between 1 and 100 nonempty values for {field}")
-                values.append(part)
-                if cursor == len(raw):
-                    break
-                if raw[cursor] != "," or cursor + 1 == len(raw):
-                    raise ValueError(f"Invalid {field} list")
-                cursor += 1
-            if not values:
-                raise ValueError(f"Invalid {field} list")
-            decoded = ",".join(values)
-            return Term(
-                field,
-                decoded,
-                tuple(values) if any("," in part for part in values) else (),
-            )
-        if not value and (quoted := peek()) and quoted.startswith('"') and tokens[i][1] == tokens[i - 1][2]:
-            value = json.loads(quoted)
-            if not django and field == "deep":
-                field = "literal"
-            i += 1
-        if not value:
-            raise ValueError(f"Empty {field}")
-        # Bookmarked searches from the old UI now use ordinary indexed text.
-        return Term("word" if not django and field == "deep" else field, value)
-
-    def conjunction():
-        nonlocal i
-        terms = [primary()]
-        while peek() not in (None, ")", "OR"):
-            if peek() == "AND":
-                i += 1
-            terms.append(primary())
-        return terms[0] if len(terms) == 1 else Expr("and", tuple(terms))
-
-    def disjunction():
-        nonlocal i
-        terms = [conjunction()]
-        while peek() == "OR":
-            i += 1
-            terms.append(conjunction())
-        return terms[0] if len(terms) == 1 else Expr("or", tuple(terms))
-
-    tree = disjunction()
-    if peek() is not None or any(not t.value for t in leaves(tree)):
-        raise ValueError("Unexpected token or empty literal")
-    if any("\x00" in term.value or re.search(r"[\ud800-\udfff]", term.value) for term in leaves(tree)):
-        raise ValueError("Search values must contain valid text")
-    return tree
-
-
-def leaves(node):
-    if isinstance(node, bool):
-        return
-    if isinstance(node, Term):
-        yield node
-    else:
-        for arg in node.args:
-            yield from leaves(arg)
-
-
-def simplify(node, values):
-    """Keep unverified leaves symbolic so a missing artifact cannot prove NOT."""
-    if isinstance(node, Term):
-        return values.get(node, node)
-    if isinstance(node, bool):
-        return node
-    args = [simplify(arg, values) for arg in node.args]
-    if node.op == "not":
-        child = args[0]
-        if isinstance(child, bool):
-            return not child
-        if isinstance(child, Expr):
-            if child.op == "not":
-                return child.args[0]
-            # Push NOT through groups without distributing AND over OR. This
-            # exposes contradictory operands while keeping tree size linear.
-            return simplify(Expr("or" if child.op == "and" else "and", tuple(Expr("not", (arg,)) for arg in child.args)), {})
-        return Expr("not", (child,))
-    decisive = node.op == "or"
-    args = [part for arg in args for part in (arg.args if isinstance(arg, Expr) and arg.op == node.op else (arg,))]
-    # A sibling must be true in AND (false in OR) for another branch to matter.
-    # Substitute only these logical requirements, never an index omission.
-    facts = {}
-    for arg in args:
-        term = arg if isinstance(arg, Term) else arg.args[0] if isinstance(arg, Expr) and arg.op == "not" else None
-        if isinstance(term, Term):
-            value = not decisive if isinstance(arg, Term) else decisive
-            if term in facts and facts[term] != value:
-                return decisive
-            facts[term] = value
-    if facts:
-        args = [simplify(arg, facts) if isinstance(arg, Expr) and arg.op != "not" else arg for arg in args]
-    if decisive in args:
-        return decisive
-    remaining = tuple(dict.fromkeys(a for a in args if not isinstance(a, bool)))
-    if not remaining:
-        return not decisive
-    return remaining[0] if len(remaining) == 1 else Expr(node.op, remaining)
-
-
-def sql_predicate_cost(predicate):
-    """Prefer column checks over related-row probes and JSON iteration within each WHERE group."""
-    # Inspect the actual proof: a metadata term can compile to a simple
-    # hostname seek in one wave and recursive JSON traversal in the next.
-    json_iterations = subqueries = expressions = 0
-
-    def count(expr):
-        nonlocal json_iterations, subqueries, expressions
-        expressions += 1
-        # Expressions own the cost of operations hidden inside their SQL.
-        # Composing an operator must not require teaching the scheduler its
-        # class name, field name, or JSON key/value matching semantics.
-        iteration_cost, query_cost, expression_cost = getattr(expr, "sql_cost", (0, 0, 0))
-        json_iterations += iteration_cost + isinstance(expr, HasKeyLookup)
-        subqueries += query_cost
-        expressions += expression_cost
-        if isinstance(expr, QuerySet):
-            expr = expr.query
-        if isinstance(expr, Query):
-            subqueries += 1
-            count(expr.where)
-            for child in (*expr.select, *expr.annotation_select.values()):
-                count(child)
-        elif isinstance(expr, (Q, WhereNode)):
-            for child in expr.children:
-                count(child)
-        elif isinstance(expr, tuple) and len(expr) == 2 and isinstance(expr[0], str):
-            count(expr[1])
-        elif get_cost := getattr(expr, "get_cost_expressions", None):
-            for child in get_cost():
-                count(child)
-        elif get_sources := getattr(expr, "get_source_expressions", None):
-            for child in get_sources():
-                count(child)
-
-    count(predicate)
-    return json_iterations, subqueries, expressions
+    return parse_query(
+        source,
+        django=django,
+        operators=OPERATORS.keys() | plugin_operators().keys() if not django else (),
+        aliases=ALIASES,
+        list_fields=("tags", "plugins", "filetype"),
+        text_field="deep",
+    )
 
 
 def sql_predicate_bounds(predicate, max_cost):
@@ -465,49 +241,6 @@ def sql_bounds(node, sql, text=None, *, db=None, max_cost=None):
         return lower, combine(tuple(pair[1] for pair in bounds))
 
     return visit(node)
-
-
-def has_uppercase(value):
-    # Each operator decides from its decoded value. Field names, Boolean
-    # keywords and neighboring operands never affect the decision.
-    return any(char.isupper() for char in value)
-
-
-@lru_cache(maxsize=128)
-def literal_pattern(value):
-    return re.compile(re.escape(value), 0 if has_uppercase(value) else re.IGNORECASE)
-
-
-class InsensitiveLiteral(Func):
-    def __init__(self, *expressions, **extra):
-        super().__init__(*expressions, output_field=BooleanField(), **extra)
-
-    def as_sql(self, compiler, connection, function=None, template=None, arg_joiner=None, **extra_context):
-        text, needle = self.get_source_expressions()
-        return compiler.compile(IRegex(text, Value(re.escape(needle.value))))
-
-    def as_sqlite(self, compiler, connection, **extra_context):
-        text, needle = self.get_source_expressions()
-        if not needle.value.isascii():
-            return self.as_sql(compiler, connection)
-        # SQLite's built-in lower() handles ASCII in C. Only non-ASCII
-        # haystacks can need Django's Python Unicode regex after a miss.
-        return compiler.compile(
-            Case(
-                When(GreaterThan(StrIndex(Lower(text), Value(needle.value.lower())), Value(0)), then=True),
-                When(Exact(Length(text), Length(Cast(text, BinaryField()))), then=False),
-                default=IRegex(text, Value(re.escape(needle.value))),
-            ),
-        )
-
-
-def substring(field, value, *, match_case=None):
-    if match_case is None:
-        match_case = has_uppercase(value)
-    text = Coalesce(field, Value(""), output_field=TextField())
-    if match_case:
-        return Q(GreaterThan(StrIndex(text, Value(value)), Value(0)))
-    return Q(InsensitiveLiteral(text, Value(value)))
 
 
 def domain_substring(value, db):
@@ -855,7 +588,7 @@ class _CandidateRowPredicate(Func):
 
     def as_sql(self, compiler, connection, function=None, template=None, arg_joiner=None, **extra_context):
         indexed, point = self.source_expressions
-        return compiler.compile(point if getattr(compiler.query, "_archivebox_candidate_row", False) else indexed)
+        return compiler.compile(point if getattr(compiler.query, "_candidate_row", False) else indexed)
 
 
 def snapshots_with_matching_tags(names):

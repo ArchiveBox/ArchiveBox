@@ -28,8 +28,8 @@ def test_url_presets_match_hosts_and_routes_with_deny_precedence(admin_user):
         },
     )
     assert {snapshot.url for snapshot in crawl.create_snapshots_from_urls()} == {urls[0], urls[1], urls[4]}
-    assert crawl._pattern_matches_url(urls[5], "preset:messages")
-    assert not crawl._pattern_matches_url(urls[5], "preset:social")
+    assert crawl.url_passes_compiled_filters(urls[5], allowlist=["preset:messages"], denylist=[])
+    assert not crawl.url_passes_compiled_filters(urls[5], allowlist=["preset:social"], denylist=[])
 
 
 def test_discovered_asset_rules_can_be_edited_without_blocking_seeds():

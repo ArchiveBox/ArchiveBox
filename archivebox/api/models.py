@@ -3,7 +3,7 @@ __package__ = "archivebox.api"
 import secrets
 from typing import TYPE_CHECKING
 from uuid import NAMESPACE_URL, uuid5, UUID
-from archivebox.uuid_compat import CompactUUIDField, uuid7
+from django_compact_uuid import CompactUUIDField, uuid7
 
 from django.conf import settings
 from django.db import models

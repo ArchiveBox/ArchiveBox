@@ -11,8 +11,8 @@ from archivebox.core.permissions import scoped_records
 from archivebox.core.sidebar import _sidebar_sort
 from archivebox.core.sidebar_ranked import _rank, annotate_snapshot_metric, sidebar_cursor_filter, sidebar_cursor_key
 from archivebox.crawls.models import Crawl, CrawlSchedule
-from archivebox.crawls.schedule_util import SCHEDULE_ALIASES, normalize_schedule
-from archivebox.uuid_compat import compact_uuid
+from django_schedule_presets.schedule_util import SCHEDULE_ALIASES, normalize_schedule
+from django_compact_uuid import compact_uuid
 
 
 FREQUENCIES = {SCHEDULE_ALIASES[alias]: alias.capitalize() for alias in ("minutely", "hourly", "daily", "weekly", "monthly", "yearly")}

@@ -23,14 +23,6 @@
     },
     {
       "files": [
-        "**/archivebox/templates/static/tag-colors.js"
-      ],
-      "globals": {
-        "archiveBoxTagColorHues": "readonly"
-      }
-    },
-    {
-      "files": [
         "**/static/preview_mode.html.js",
         "**/static/directory_index.html.js"
       ],

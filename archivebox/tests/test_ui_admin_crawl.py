@@ -66,7 +66,7 @@ def test_crawl_config_links_and_save(admin_user, crawl, live_server, browser_run
         assert changed.value.json()["permissions"] == "unlisted"
         page.keyboard.press("Escape")
         with page.expect_response(lambda response: response.request.method == "POST" and response.url == url) as saved:
-            page.locator(".ab-settings-save-footer [name=_continue]").click()
+            page.locator(".admin-settings-save-footer [name=_continue]").click()
         assert saved.value.status == 302
         browser.close()
     crawl.refresh_from_db()
@@ -85,11 +85,11 @@ def test_crawl_admin_change_diagram(admin_client, admin_user, crawl, snapshot):
     response = admin_client.get(reverse("admin:crawls_crawl_change", args=[crawl.pk]), HTTP_HOST=ADMIN_TEST_HOST)
     assert response.status_code == 200
     diagram = fromstring(response.content).find_class("crawl-diagram")[0]
-    nodes = diagram.find_class("ab-node")
+    nodes = diagram.find_class("admin-node")
     assert [node.find("div/span").text for node in nodes] == ["Persona", "Crawl", "Snapshot", "Archive Result"]
     assert nodes[0].get("href") == reverse("admin:personas_persona_change", args=[crawl.persona_id])
     assert nodes[1].get("aria-current") == "page"
-    assert len(diagram.find_class("ab-connector")) == len(nodes) - 1
+    assert len(diagram.find_class("admin-connector")) == len(nodes) - 1
 
     schedule = CrawlSchedule.objects.create(template=crawl, schedule="@daily", created_by=admin_user)
     result = ArchiveResult.objects.create(snapshot=snapshot, plugin="title")
@@ -98,7 +98,7 @@ def test_crawl_admin_change_diagram(admin_client, admin_user, crawl, snapshot):
     for index, path in enumerate(paths):
         response = admin_client.get(path, HTTP_HOST=ADMIN_TEST_HOST)
         assert response.status_code == 200
-        nodes = fromstring(response.content).find_class("ab-node")
+        nodes = fromstring(response.content).find_class("admin-node")
         assert [node.find("div/span").text for node in nodes[:5]] == ["Persona", "Scheduled Crawl", "Crawl", "Snapshot", "Archive Result"]
         assert [node for node in nodes if node.get("aria-current")] == [nodes[index]]
         for i, node in enumerate(nodes[:5]):
@@ -347,7 +347,7 @@ def test_admin_change_toolbar_uses_single_save_continue_button(admin_client, cra
 
     assert response.status_code == 200
     toolbars = re.findall(
-        r'<div class="archivebox-toolbar".*?<div class="ab-toolbar-spacer"></div>',
+        r'<div class="admin-toolbar".*?<div class="admin-toolbar-spacer"></div>',
         response.content.decode(),
         flags=re.DOTALL,
     )
@@ -369,7 +369,7 @@ def test_admin_add_toolbar_hides_save_and_add_another(admin_client):
 
     assert response.status_code == 200
     toolbars = re.findall(
-        r'<div class="archivebox-toolbar".*?<div class="ab-toolbar-spacer"></div>',
+        r'<div class="admin-toolbar".*?<div class="admin-toolbar-spacer"></div>',
         response.content.decode(),
         flags=re.DOTALL,
     )

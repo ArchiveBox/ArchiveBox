@@ -7,7 +7,7 @@
 
 {% block toolbar_extras %}
   {% if result_detail.docs_url %}
-    <a class="ab-btn result-docs" href="{{ result_detail.docs_url }}" target="_blank" rel="noopener">{% include "admin/action_icon.html" with action="book" %}Plugin</a>
+    <a class="admin-btn result-docs" href="{{ result_detail.docs_url }}" target="_blank" rel="noopener">{% include "django_admin_change_form/action_icon.html" with action="book" %}Plugin</a>
   {% endif %}
 {% endblock %}
 
@@ -21,7 +21,7 @@
     <header class="result-heading">
       <div class="result-title">
         <span class="result-icon" aria-hidden="true">{% plugin_icon original.plugin %}</span>
-        <h2 id="result-overview-heading">{% if detail.docs_url %}<a href="{{ detail.docs_url }}" target="_blank" rel="noopener">{{ original.plugin }} {% include "admin/action_icon.html" with action="external" %}</a>{% else %}{{ original.plugin }}{% endif %}</h2>
+        <h2 id="result-overview-heading">{% if detail.docs_url %}<a href="{{ detail.docs_url }}" target="_blank" rel="noopener">{{ original.plugin }} {% include "django_admin_change_form/action_icon.html" with action="external" %}</a>{% else %}{{ original.plugin }}{% endif %}</h2>
         {{ detail.status_badge }}
       </div>
       {% if detail.description %}<p>{{ detail.description }}</p>{% endif %}
@@ -31,10 +31,10 @@
       {% with binary=crawl_diagram.binary %}
         <a class="result-binary" href="{% url 'admin:machine_binary_change' binary.pk %}">
           <div class="result-title">
-            <span class="result-icon">{% include "admin/action_icon.html" with action="terminal" %}</span>
+            <span class="result-icon">{% include "django_admin_change_form/action_icon.html" with action="terminal" %}</span>
             {# Let narrow cards wrap before the distinctive part of the hook without changing copied text. #}
             <strong>{{ binary.name }} <span class="result-hook">{% for part in hook|split:"__" %}{% if not forloop.first %}__<wbr>{% endif %}{{ part }}{% endfor %}</span></strong>
-            {% include "admin/action_icon.html" with action="external" %}
+            {% include "django_admin_change_form/action_icon.html" with action="external" %}
           </div>
           <div class="result-binary-info">
             {% if binary.version %}<code>v{{ binary.version }}</code>{% endif %}
@@ -49,27 +49,27 @@
   <ol class="result-timeline" aria-label="Capture timeline">
     {% if detail.crawl %}
     <li>
-      <span class="result-timeline-label">{% include "admin/action_icon.html" with action="rearchive" %}Crawl</span>
+      <span class="result-timeline-label">{% include "django_admin_change_form/action_icon.html" with action="rearchive" %}Crawl</span>
       <a href="{% url 'admin:crawls_crawl_change' detail.crawl.pk %}">{{ detail.crawl.label|default:"Open crawl" }}</a>
       <span class="status-badge {{ detail.crawl.status }}">{{ detail.crawl.get_status_display }}</span>
       <time datetime="{{ detail.crawl.created_at|date:'c' }}">{{ detail.crawl.created_at|date:"Y-m-d H:i:s" }}</time>
     </li>
     {% endif %}
     <li>
-      <span class="result-timeline-label">{% include "admin/action_icon.html" with action="view" %}Snapshot</span>
+      <span class="result-timeline-label">{% include "django_admin_change_form/action_icon.html" with action="view" %}Snapshot</span>
       <a href="{{ detail.snapshot_url }}">{{ detail.snapshot.title|default:detail.snapshot.url }}</a>
       <span class="status-badge {{ detail.snapshot.status }}">{{ detail.snapshot.get_status_display }}</span>
       <time datetime="{{ detail.snapshot.created_at|date:'c' }}">{{ detail.snapshot.created_at|date:"Y-m-d H:i:s" }}</time>
     </li>
     <li>
-      <span class="result-timeline-label">{% include "admin/action_icon.html" with action="seal" %}Result</span>
+      <span class="result-timeline-label">{% include "django_admin_change_form/action_icon.html" with action="seal" %}Result</span>
       <span><code>{{ original.pk }}</code>{% if original.end_ts %} <span class="result-muted">· Finished {{ original.end_ts|date:"H:i:s" }}</span>{% endif %}</span>
       {{ detail.status_badge }}
       {% with when=original.start_ts|default:original.created_at %}<time datetime="{{ when|date:'c' }}">{{ when|date:"Y-m-d H:i:s" }}</time>{% endwith %}
     </li>
     {% if user.is_superuser %}
     <li class="result-command">
-      <span class="result-timeline-label">{% include "admin/action_icon.html" with action="terminal" %}Command</span>
+      <span class="result-timeline-label">{% include "django_admin_change_form/action_icon.html" with action="terminal" %}Command</span>
       <code>{{ detail.command|default:"No process command recorded" }}</code>
       {% if detail.process %}
         {% if detail.process.exit_code is not None %}<a class="status-badge {% if detail.process.exit_code == 0 %}succeeded{% else %}failed{% endif %}" href="{% url 'admin:machine_process_change' detail.process.pk %}">Exit {{ detail.process.exit_code }}</a>
@@ -79,7 +79,7 @@
     </li>
     {% endif %}
     <li class="result-output">
-      <span class="result-timeline-label" title="output_str">{% include "admin/action_icon.html" with action="book" %}Output</span>
+      <span class="result-timeline-label" title="output_str">{% include "django_admin_change_form/action_icon.html" with action="book" %}Output</span>
       <code>{{ detail.output_preview|default:"—" }}{% if detail.output_truncated %}…{% endif %}</code>
     </li>
   </ol>
@@ -97,7 +97,7 @@
   {% endpartialdef %}
   <div class="result-output-grid">
     <section class="result-panel" aria-labelledby="result-files-heading">
-      <header>{% include "admin/action_icon.html" with action="folder" %}<h3 id="result-files-heading">Output files</h3><a href="{{ detail.files_url }}" target="_blank" rel="noopener noreferrer">Open files ↗</a></header>
+      <header>{% include "django_admin_change_form/action_icon.html" with action="folder" %}<h3 id="result-files-heading">Output files</h3><a href="{{ detail.files_url }}" target="_blank" rel="noopener noreferrer">Open files ↗</a></header>
       {% if detail.primary or detail.file_count or detail.total_size or detail.mimes %}<div class="result-file-meta">
         {% if detail.primary %}
           <a href="{{ detail.output_url }}"><code>{{ detail.primary }}</code></a>
@@ -119,7 +119,7 @@
     <section class="result-panel" aria-labelledby="result-preview-heading">
       {# The adjacent Output files panel already provides the file browser. #}
       {% if detail.primary %}{% snapshot_preview_url detail.snapshot detail.primary original snapshot_files=False as preview_url %}{% endif %}
-      <header>{% include "admin/action_icon.html" with action="view" %}<h3 id="result-preview-heading">Plugin preview</h3><a href="{{ preview_url|default:detail.output_url }}" target="_blank" rel="noopener noreferrer">Open output ↗</a></header>
+      <header>{% include "django_admin_change_form/action_icon.html" with action="view" %}<h3 id="result-preview-heading">Plugin preview</h3><a href="{{ preview_url|default:detail.output_url }}" target="_blank" rel="noopener noreferrer">Open output ↗</a></header>
       {% if preview_url %}
         {% with frame_url=preview_url frame_class="result-preview-frame" frame_title=original.plugin %}
           {% partial replay_frame %}
@@ -144,7 +144,7 @@
 {% endwith %}
 <details class="result-fields"{% if errors %} open{% endif %}>
   <summary>Result fields and raw data</summary>
-  {% if user.is_superuser %}<button type="button" class="ab-btn" data-command-url="{% url 'admin:core_archiveresult_replay_command' original.pk %}">Copy replay command</button>{% endif %}
+  {% if user.is_superuser %}<button type="button" class="admin-btn" data-command-url="{% url 'admin:core_archiveresult_replay_command' original.pk %}">Copy replay command</button>{% endif %}
   {{ block.super }}
 </details>
 {% else %}{{ block.super }}{% endif %}

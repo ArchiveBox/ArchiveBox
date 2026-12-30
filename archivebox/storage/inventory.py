@@ -16,7 +16,7 @@ from django.utils.encoding import repercent_broken_unicode
 from archivebox.config.constants import CONSTANTS
 from archivebox.core.models import ArchiveResult, Snapshot
 from archivebox.misc.db import sqlite_immediate_transaction_mode
-from archivebox.uuid_compat import uuid7
+from django_compact_uuid import uuid7
 
 from .backends import valid_name
 

@@ -1,81 +1,24 @@
-/* Scope the shared editor to Django fieldsets. Plugin settings and result
-   detail pages supply their own layouts in the field_sets block. */
-body.change-form #content:has(.archivebox-fields) {
-    --accent: light-dark(#862747, #ef91a6);
-    --control-line: light-dark(#cbd4df, var(--line));
-    --control-ink: light-dark(#202936, var(--ink));
-    --select-arrows: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='m5 6 3-3 3 3M5 10l3 3 3-3' fill='none' stroke='%2341556c' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.5'/%3E%3C/svg%3E");
-    box-sizing: border-box;
-    margin: 0 auto;
-    width: 100%;
-    max-width: 1830px;
-    padding: 0 24px 48px;
+.admin-settings-save-footer {
+  display: flex;
+  flex: 1 0 100%;
+  grid-column: 1 / -1;
+  justify-content: flex-end;
+  margin-top: 12px;
+  gap: 10px;
+  flex-wrap: wrap;
 }
-#content .archivebox-toolbar:has(.ab-toolbar-title) {
-    top: 0;
-    z-index: 30;
-    display: flex !important;
-    padding: 16px 0;
-    margin: 0;
-    background: light-dark(#f8fafc, var(--base));
-    border: 0;
-    border-radius: 0;
-    box-shadow: none;
+@media (max-width: 640px) {
+  .admin-toolbar .ab-settings-save-top { grid-column: -2 / -1; }
+  .admin-settings-save-footer .admin-btn { min-height: 40px; }
 }
-#content .ab-settings-save-footer .ab-btn.ab-btn-primary {
+#content .admin-settings-save-footer .admin-btn.admin-btn-primary {
     background: linear-gradient(#a2395d, #812341);
     border-color: #781b3c;
     color: white;
 }
 /* Settings already have a second Save at the end of the form. */
-#content .archivebox-toolbar:has(.ab-toolbar-title):not(:has(.ab-settings-save-top)) { position: sticky; }
-.ab-toolbar-title {
-    display: flex;
-    align-items: center;
-    flex: 1;
-    min-width: 0;
-    gap: 10px;
-    line-height: 1.25;
-}
-#content .ab-toolbar-title h1 {
-    display: block;
-    margin: 0;
-    font-size: 20px;
-    font-weight: 650;
-    color: var(--control-ink);
-    letter-spacing: -.025em;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-#content .ab-toolbar-title > a { color: var(--accent); font-size: 14px; font-weight: 550; white-space: nowrap; }
-.ab-toolbar-title > span { color: light-dark(#aab3bf, var(--muted)); }
-#content .archivebox-toolbar:has(.ab-toolbar-title) {
-    .ab-toolbar-spacer { display: none; }
-    .ab-btn.ab-btn-primary {
-        order: 2;
-        padding-inline: 18px;
-        background: linear-gradient(#a2395d, #812341);
-        border-color: #781b3c;
-        color: white;
-        text-shadow: 0 -1px #621932;
-        box-shadow: inset 0 1px #ffffff42, 0 1px 2px #55132530;
-    }
-    .ab-btn.ab-btn-primary:hover { background: #771d3c; }
-    .ab-btn.ab-btn-danger:hover { color: light-dark(#b4232d, #ff9996); background: light-dark(#fff1f2, #48282e); border-color: light-dark(#fecdd3, var(--line)); }
-    .ab-dropdown { width: auto; }
-    .ab-dropdown-menu:popover-open { max-width: calc(100vw - 20px); }
-    /* Keep the native centered popup on browsers without anchor positioning. */
-    @supports (top: anchor(bottom)) {
-        .ab-dropdown > button { anchor-name: --admin-menu; }
-        .ab-dropdown-menu:popover-open {
-            position-anchor: --admin-menu;
-            inset: calc(anchor(bottom) + 6px) anchor(right) auto auto;
-            margin: 0;
-            position-try-fallbacks: flip-inline;
-        }
-    }
-    .ab-dropdown-item { margin: 0; justify-content: flex-start; }
+#content .admin-toolbar:has(.ab-settings-save-top):not(.is-dirty) { position: static; }
+#content .admin-toolbar:has(.admin-toolbar-title) {
     .snapshot-export-links { display: grid !important; gap: 0 !important; }
     .snapshot-export-links a {
         padding: 9px 10px;
@@ -86,224 +29,61 @@ body.change-form #content:has(.archivebox-fields) {
     }
     .snapshot-export-links a:hover { background: light-dark(#edf1f5, var(--base)); }
     .snapshot-export-links small { margin-left: 6px; color: light-dark(#606f81, var(--muted)); }
-    .ab-btn:focus:not(:focus-visible) { outline: 0; }
-    .ab-btn:focus-visible { outline-color: var(--accent); }
-}
-
-/* Every view keeps the same slots, even if an optional relation is absent. */
-#content .ab-diagram {
-    --steps: 3;
-    --min-step: 0px;
-    --arrow: 5%;
-    box-sizing: border-box;
-    display: grid;
-    grid-template-columns: repeat(var(--steps), minmax(var(--min-step), 1fr) var(--arrow)) minmax(var(--min-step), 1fr);
-    align-items: center;
-    width: 100%;
-    margin: 0 0 16px;
-    padding: 14px 1.5%;
-    background:
-        radial-gradient(#6486a326 .8px, transparent 1px) 0 0 / 10px 10px,
-        linear-gradient(165deg, light-dark(#fbfdff, var(--paper)), light-dark(#edf3fa, var(--base)));
-    border-radius: 12px;
-    border: 1px solid light-dark(#c7d4e2, var(--line));
-    box-shadow: inset 0 1px light-dark(white, #ffffff12), inset 0 -2px 3px #879bb126, 0 2px 4px #1727400d;
-    .ab-node {
-        min-width: 0;
-        display: flex;
-        align-items: center;
-        align-self: stretch;
-        justify-content: center;
-        gap: 10px;
-        padding: 10px;
-        border: 1px solid transparent;
-        border-radius: 10px;
-        text-decoration: none;
-        transition: background .16s, border-color .16s;
-    }
-    .ab-node > svg {
-        flex: none;
-        height: 56px;
-        width: 56px;
-        filter: drop-shadow(0 3px 2px #22395638);
-        transition: transform .2s ease;
-    }
-    .ab-node > div { min-width: 0; }
-    .ab-node span {
-        color: light-dark(#50657e, var(--muted));
-        font: 650 11px/1.4 var(--font-family-primary);
-        text-transform: uppercase;
-        letter-spacing: .05em;
-    }
-    .ab-node :is(strong, small) {
-        display: block;
-        white-space: nowrap;
-        text-overflow: ellipsis;
-        overflow: hidden;
-    }
-    .ab-node strong { font-size: 16px; line-height: 1.45; font-weight: 600; color: light-dark(#152942, var(--ink)); }
-    .ab-node small { font: 12px/1.4 ui-monospace, monospace; color: light-dark(#43617b, var(--muted)); }
-    .ab-node[href]:is(:hover, :focus-visible) { background: var(--paper); border-color: light-dark(#c7d4e2, var(--line)); }
-    .ab-node[href]:is(:hover, :focus-visible) > svg { transform: translateY(-3px); }
-    .ab-node[aria-current] {
-        background: linear-gradient(var(--paper), light-dark(#dff5f1, #203d41));
-        border-color: light-dark(#5ab4aa, #7edbd5);
-        box-shadow: 0 0 0 3px #7dc9c32b, inset 0 1px light-dark(white, #ffffff12), 0 2px 4px #0d5a5924;
-    }
-    .ab-node[aria-current] :is(span, small) { color: light-dark(#086860, #7edbd5); }
-    .ab-node:not([href], [aria-current], .ab-related) { filter: grayscale(1); opacity: .62; }
-    .ab-connector {
-        height: 2px;
-        position: relative;
-        margin: 0 10px;
-        background: repeating-linear-gradient(to right, #8fa6bc 0 4px, transparent 4px 8px);
-    }
-    .ab-connector::after {
-        content: "";
-        position: absolute;
-        top: 50%;
-        right: 0;
-        width: 7px;
-        height: 7px;
-        border-right: 2px solid light-dark(#728ba4, var(--muted));
-        border-top: 2px solid light-dark(#728ba4, var(--muted));
-        transform: translateY(-50%) rotate(45deg);
-    }
 }
 #content .crawl-diagram {
     --steps: 4;
-    --arrow: 3%;
     --min-step: 116px;
     overflow-x: auto;
     overscroll-behavior-x: contain;
     scroll-snap-type: x proximity;
     scrollbar-width: thin;
     &.result-diagram { --steps: 6; }
-    .ab-node {
-        flex-direction: column;
-        justify-content: flex-start;
-        text-align: center;
-        gap: 6px;
-        scroll-snap-align: center;
+    .admin-node { scroll-snap-align: center; }
+}
+@media (width > 1000px) {
+    #content .crawl-diagram {
+        --arrow: 3%;
+        .admin-node { flex-direction: column; justify-content: flex-start; text-align: center; gap: 6px; }
+        .admin-node > div { width: 100%; }
+        .admin-node > svg { width: 46px; height: 46px; }
+        .admin-node strong { font-size: 15px; }
+        .admin-connector { align-self: start; margin: 33px 6px 0; }
     }
-    .ab-node > div { width: 100%; }
-    .ab-node > svg { width: 46px; height: 46px; }
-    .ab-node strong { font-size: 15px; }
-    .ab-connector { align-self: start; margin: 33px 6px 0; }
 }
 
 @media (max-width: 1000px) {
-    #content .ab-diagram {
-        --arrow: 16px;
-        padding: 8px;
-        margin-bottom: 12px;
-        .ab-node { flex-direction: column; justify-content: flex-start; text-align: center; gap: 3px; padding: 6px 0; }
-        .ab-node > svg { width: 42px; height: 42px; }
-        .ab-node > div { width: 100%; }
-        .ab-node span { font-size: 10px; letter-spacing: 0; }
-        .ab-node strong { font-size: 12px; }
-        .ab-node small { font-size: 11px; }
-        .ab-connector { align-self: start; margin: 27px 6px 0 2px; background: none; }
-        .ab-connector::after { width: 5px; height: 5px; }
+    #content .admin-diagram {
         .ab-process-tree a { gap: 5px; padding-inline: 5px; font-size: 12px; flex-wrap: wrap; }
         .ab-process-tree ul { padding-left: 4px; }
     }
     #content .machine-diagram {
         --arrow: 0px;
-        .ab-node[aria-current] {
+        .admin-node[aria-current] {
             background: none;
             border-color: transparent;
             box-shadow: none;
         }
-        .ab-node[aria-current] > svg {
+        .admin-node[aria-current] > svg {
             background: linear-gradient(var(--paper), light-dark(#d2f6ee, #203e34));
             box-shadow: 0 0 0 1px #58b2a8, 0 0 0 4px #62c4b633;
             border-radius: 10px;
         }
-        .ab-node[aria-current] :is(span, strong) { color: light-dark(#00695f, #7edbd5); }
-        .ab-connector { margin-inline: 0; }
+        .admin-node[aria-current] :is(span, strong) { color: light-dark(#00695f, #7edbd5); }
+        .admin-connector { margin-inline: 0; }
     }
 }
 
 /* Show the active record and both neighbours in full on small screens. */
 @media (max-width: 460px) {
     #content .crawl-diagram { --min-step: calc((100% - 2 * var(--arrow)) / 3); }
-    #content .crawl-diagram .ab-node span { line-height: 1.15; display: block; }
+    #content .crawl-diagram .admin-node span { line-height: 1.15; display: block; }
     #content .crawl-diagram .ab-count { padding-inline: 3px; margin-left: 2px; }
 }
 
-/* The fieldsets stay in document order so Tab follows the visible rows.
-   Validation messages and inlines occupy their own full-width rows. */
-body.change-form #content-main > form > div:has(> .archivebox-fields) {
-    display: block !important;
-}
-#content .archivebox-fields {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 16px;
-    min-width: 0;
-}
-#content .archivebox-fields > .ab-section {
-    position: relative;
-    min-width: 0;
-    padding: 18px 22px 20px;
-    border: 1px solid var(--control-line);
-    border-radius: 12px;
-    background: light-dark(#fdfefe, var(--paper));
-    box-shadow: inset 0 1px light-dark(white, #ffffff12), 0 1px 2px #19273716, 0 4px 10px #19273708;
-}
-#content .ab-section:has(> .admin-action-icon)::before {
-    content: "";
-    position: absolute;
-    inset: 0 0 auto;
-    height: 53px;
-    background: linear-gradient(light-dark(#fbfcfe, var(--base)), light-dark(#e7ecf3, var(--hint)));
-    border-bottom: 1px solid light-dark(#c8d1dd, var(--line));
-    border-radius: 11px 11px 0 0;
-    box-shadow: inset 0 1px light-dark(white, #ffffff12), inset 0 -1px light-dark(#ffffff80, #ffffff12);
-}
-#content .ab-section > fieldset { position: relative; }
-#content .ab-section:has(> .admin-action-icon) {
-    --icon-top: #7689a2;
-    --icon-bottom: #455972;
-}
-#content .ab-section:has(.field-status) { --icon-top: #41ac9e; --icon-bottom: #16756c; }
-#content .ab-section:has(.field-snapshot_summary, .field-machine) { --icon-top: #619de4; --icon-bottom: #3567b4; }
-#content .ab-section:has(.field-created_at):not(:has(.field-status)) { --icon-top: #9681d2; --icon-bottom: #6951a9; }
-#content .ab-section:has(.field-archiveresults_list) { --icon-top: #dba053; --icon-bottom: #a1651c; }
-#content .ab-section:first-child:has(> .admin-action-icon) {
-    --icon-top: #b74f75;
-    --icon-bottom: #822343;
-}
-#content .ab-section > .admin-action-icon {
-    position: absolute;
-    top: 12px;
-    width: 19px;
-    height: 19px;
-    padding: 4px;
-    box-sizing: content-box;
-    color: #fff;
-    border: 1px solid var(--icon-bottom);
-    border-radius: 8px;
-    background: linear-gradient(var(--icon-top), var(--icon-bottom));
-    box-shadow: 0 1px 2px #1f304838, inset 0 1px light-dark(#ffffff63, #ffffff18), inset 0 -1px #00000019;
-}
-#content #content-main .ab-section > fieldset.module {
-    display: block;
-    width: auto !important;
-    min-width: 0 !important;
-    max-width: none !important;
-    margin: 0 !important;
-    padding: 0 !important;
-    border: 0 !important;
-    background: transparent !important;
-    box-shadow: none;
-    overflow: visible;
-}
-#content .archivebox-fields > .ab-section:is(:only-child, :last-child:nth-child(odd), :has(> .wide, .selector)) {
-    grid-column: 1 / -1;
-}
-body.change-form #content:has(.ab-section:only-child > fieldset:not(.wide)) { max-width: 1260px; }
+#content .admin-section:has(.field-status) { --icon-top: #41ac9e; --icon-bottom: #16756c; }
+#content .admin-section:has(.field-snapshot_summary, .field-machine) { --icon-top: #619de4; --icon-bottom: #3567b4; }
+#content .admin-section:has(.field-created_at):not(:has(.field-status)) { --icon-top: #9681d2; --icon-bottom: #6951a9; }
+#content .admin-section:has(.field-archiveresults_list) { --icon-top: #dba053; --icon-bottom: #a1651c; }
 #content .ab-terminal {
     display: grid;
     place-items: center;
@@ -314,84 +94,13 @@ body.change-form #content:has(.ab-section:only-child > fieldset:not(.wide)) { ma
     height: 26px;
     box-shadow: 0 1px 2px #19273736;
 }
-#content #content-main .archivebox-fields {
-    fieldset.module > .fieldset-heading {
-        padding: 0 0 13px 39px !important;
-        margin: 0 0 16px !important;
-        border-bottom: 0 !important;
-        text-shadow: 0 1px white;
-    }
-    .fieldset-heading {
-        font: 650 17px/1.35 var(--font-family-primary) !important;
-        letter-spacing: -.02em;
-        padding: 0 !important;
-        text-transform: none;
-        color: var(--control-ink) !important;
-        background: transparent !important;
-    }
-    fieldset.collapse > details > summary { background: transparent; border: none; padding: 0; color: var(--accent); cursor: pointer; }
-    .ab-section:has(.fieldset-heading) :is(.field-urls, .field-url_filters) > div > label {
+#content #content-main .admin-fields {
+    .admin-section:has(.fieldset-heading) :is(.field-urls, .field-url_filters) > div > label {
         position: absolute;
         clip-path: inset(50%);
     }
-    summary .fieldset-heading { display: inline; margin-left: 4px !important; }
-    .form-row, .description {
-        border: 0;
-        margin: 0;
-        padding: 0;
-        min-height: 0;
-        overflow: visible;
-        min-width: 0;
-        max-width: 100% !important;
-    }
-    :is(.form-row, .description) + .form-row, :is(summary, .fieldset-heading) + .form-row { margin-top: 15px; }
-    .form-row.form-multiline {
-        display: grid !important;
-        grid-template-columns: repeat(auto-fit, minmax(min(100%, 165px), 1fr));
-        gap: 14px;
-        align-items: start;
-        margin-top: 15px !important;
-    }
-    .form-row > .flex-container:not(.hidden) {
-        display: flex !important;
-        flex-direction: column;
-        align-items: stretch;
-        width: 100%;
-        min-width: 0;
-        max-width: 100% !important;
-        gap: 5px;
-    }
-    .form-row.hidden, .form-row .hidden { display: none !important; }
     :is(.field-admin_actions, .field-snapshot_summary, .field-archiveresults_list) > div > label { display: none; }
-    .form-row fieldset > .flex-container { max-width: 100% !important; }
-    .form-row > fieldset { width: 100%; max-width: 100% !important; min-width: 0; }
-    .form-row :is(label, legend) {
-        color: light-dark(#3d4858, var(--muted)) !important;
-        font: 550 13px/1.4 var(--font-family-primary) !important;
-        letter-spacing: 0;
-        margin: 0;
-    }
-    .form-row legend { margin-bottom: 5px; }
-    .form-row { scroll-margin-top: 9rem; }
-    .help, .description {
-        order: 2;
-        font-size: 12px;
-        color: light-dark(#606f81, var(--muted));
-        margin: 0;
-        line-height: 1.45;
-        overflow-wrap: anywhere;
-    }
-    .form-row .readonly {
-        padding: 0;
-        background: transparent;
-        border: 0;
-        font: 14px/1.45 var(--font-family-primary);
-        color: var(--control-ink);
-        min-width: 0;
-        overflow-wrap: anywhere;
-    }
-    .form-row .readonly pre { white-space: pre-wrap; max-height: 22rem; overflow: auto; }
-    .form-row :is(input:not([type=hidden],[type=checkbox],[type=radio],[type=submit],[type=button],[type=file]), select, textarea, .tag-editor-container) {
+    .form-row .tag-editor-container {
         border: 1px solid light-dark(#bdc8d5, var(--line));
         box-sizing: border-box;
         background: linear-gradient(light-dark(#f6f8fb, var(--base)), var(--paper) 14px);
@@ -400,25 +109,12 @@ body.change-form #content:has(.ab-section:only-child > fieldset:not(.wide)) { ma
         border-radius: 7px;
         min-height: 37px;
         margin: 0;
-        padding: 7px 10px;
+        padding: 5px 9px;
+        gap: 6px;
         font: 14px/1.45 var(--font-family-primary);
         min-width: 0;
         width: 100%;
     }
-    .form-row select:not([multiple]), .form-row .select2-selection--single {
-        appearance: none;
-        cursor: pointer;
-        border-color: light-dark(#b9c4d1, var(--muted));
-        padding-right: 31px;
-        text-overflow: ellipsis;
-        background:
-            var(--select-arrows) right 7px center/16px no-repeat,
-            linear-gradient(var(--paper), light-dark(#eef2f7, var(--base)));
-        box-shadow: inset 0 1px 0 light-dark(white, #ffffff12), inset 0 -1px 0 light-dark(#fff9, #ffffff12), 0 1px 2px #23365012;
-    }
-    .form-row .select2-selection__arrow { display: none; }
-    .form-row .select2-selection--single .select2-selection__rendered { padding-right: 0; }
-    .form-row select:hover { border-color: light-dark(#8c9db1, var(--muted)); }
     .field-status select:not([multiple]) {
         padding-left: 28px;
         background-image:
@@ -431,20 +127,17 @@ body.change-form #content:has(.ab-section:only-child > fieldset:not(.wide)) { ma
     }
     .field-status select:has(:checked:is([value="installed"],[value="sealed"],[value="succeeded"])) { --status-color: light-dark(#199d7b, #81d7aa); }
     .field-status select:has(:checked[value="failed"]) { --status-color: light-dark(#c9474e, #ff9996); }
-    .form-row textarea { resize: vertical; height: auto; max-height: 25rem; }
-    .form-row textarea.vLargeTextField, .form-row textarea[name=overrides], .form-row textarea[name=rules] {
+    .form-row textarea[name=overrides], .form-row textarea[name=rules] {
         min-height: 6rem;
         field-sizing: content;
         font: 13px/1.5 ui-monospace, monospace;
     }
     .form-row textarea[name=title] { min-height: 60px; field-sizing: content; font-size: 16px; font-weight: 500; }
-    .form-row :is(input, textarea, select):focus, .tag-editor-container:focus-within {
+    .tag-editor-container:focus-within {
         outline: 0;
         border-color: var(--accent);
         box-shadow: 0 0 0 3px #86274718;
     }
-    .errors :is(input, textarea, select) { border-color: light-dark(#c22d41, #ef91a6); }
-    .form-row .tag-editor-container { padding: 5px 9px; gap: 6px; }
     .tag-editor-container input.tag-inline-input {
         border: 0;
         flex: 1 1 100px;
@@ -454,87 +147,7 @@ body.change-form #content:has(.ab-section:only-child > fieldset:not(.wide)) { ma
         background: transparent;
     }
     .tag-pills:empty { display: none; }
-    .related-widget-wrapper { display: flex; flex-wrap: nowrap; gap: 4px; align-items: center; }
     .record-picker { flex: 1; min-width: 0; }
-    .related-widget-wrapper-link {
-        display: inline-grid;
-        place-items: center;
-        width: 30px;
-        height: 34px;
-        flex: none;
-        margin: 0;
-        padding: 0;
-        border-radius: 6px;
-    }
-    .related-widget-wrapper-link img { width: 16px; height: 16px; filter: grayscale(1); opacity: .8; }
-    .related-widget-wrapper-link:hover { background: light-dark(#edf1f5, var(--base)); }
-    .related-widget-wrapper-link:hover img { filter: none; opacity: 1; }
-    .related-widget-wrapper .select2-container { flex: 1; min-width: 0; width: auto !important; }
-    .select2-selection--single {
-        height: 37px;
-        border-radius: 7px;
-        border: 1px solid light-dark(#bdc8d5, var(--line));
-        background: var(--paper);
-    }
-    .select2-selection--single :is(.select2-selection__rendered,.select2-selection__arrow) {
-        line-height: 35px;
-        height: 35px;
-        color: var(--control-ink);
-    }
-    .related-widget-wrapper-link:not([href]) { display: none; }
-    div:has(> input.vForeignKeyRawIdAdminField) {
-        display: grid;
-        grid-template-columns: minmax(0, 1fr) auto;
-        gap: 6px;
-        align-items: center;
-    }
-    input.vForeignKeyRawIdAdminField { font: 13px/1.4 monospace; }
-    .related-lookup { padding: 9px; background-position: center; margin: 0; }
-    .related-lookup + strong { grid-column: 1 / -1; overflow-wrap: anywhere; font: 13px/1.4 var(--font-family-primary); }
-    /* Preserve Django’s calendar, clock, and timezone handling while keeping
-       each shortcut with its input even when the editor is narrow. */
-    .form-row p.datetime {
-        display: grid;
-        grid-template-columns: 1fr 1fr;
-        gap: 4px 12px;
-        margin: 0;
-        padding: 0;
-        min-width: 0;
-        width: 100%;
-    }
-    .datetime br { display: none; }
-    .datetime label { font-size: 12px !important; font-weight: 400 !important; color: light-dark(#606f81, var(--muted)) !important; }
-    .datetime input { grid-row: 2; }
-    .datetimeshortcuts {
-        grid-row: 1;
-        grid-column: 1;
-        display: flex;
-        align-items: center;
-        justify-self: end;
-        gap: 5px;
-        margin: 0;
-        font-size: 0;
-    }
-    .datetime :is(label:first-child, label:first-child + input) { grid-column: 1; }
-    .datetime label { grid-row: 1; grid-column: 2; justify-self: start; }
-    .datetime .datetimeshortcuts:last-child { grid-column: 2; }
-    .datetimeshortcuts a { font-size: 12px; padding: 0; background: transparent; color: var(--accent); }
-    .datetimeshortcuts button { padding: 0; margin: 0; min-height: 0; border: 0; background: transparent; }
-    .datetimeshortcuts :is(.date-icon, .clock-icon) {
-        width: 16px;
-        height: 16px;
-        background-size: 16px auto;
-        background-position: 0 0;
-        filter: grayscale(1);
-    }
-    .datetimeshortcuts button:hover span { filter: none; }
-    .form-row .checkbox { display: flex; align-items: center; gap: 8px; }
-    .form-row input[type=checkbox] { accent-color: var(--accent); margin: 0; }
-    .selector :is(.selector-available, .selector-chosen) > :is(h2, .selector-available-title, .selector-chosen-title) {
-        background: light-dark(#edf1f5, var(--base)) !important;
-        color: var(--control-ink) !important;
-        padding: 10px !important;
-    }
     .field-output_dir .readonly { font: 13px/1.6 monospace; word-break: break-all; color: light-dark(#526070, var(--muted)); }
     .kv-inputs button[data-remove-config-row] {
         background: var(--paper) !important;
@@ -548,10 +161,10 @@ body.change-form #content:has(.ab-section:only-child > fieldset:not(.wide)) { ma
     .field-archiveresults_list .readonly, .field-snapshots .readonly { overflow: auto; }
 }
 
-:is(.model-snapshot,.model-binary) #content .archivebox-fields {
+:is(.model-snapshot,.model-binary) #content .admin-fields {
     grid-template-columns: minmax(0, 1.55fr) minmax(360px, 1fr);
 }
-#content #content-main #snapshot_form .archivebox-fields {
+#content #content-main #snapshot_form .admin-fields {
     .archivebox-snapshot-summary-preview {
         display: block;
         width: 100%;
@@ -593,7 +206,7 @@ body.change-form #content:has(.ab-section:only-child > fieldset:not(.wide)) { ma
     .snapshot-links a { width: 100%; text-decoration: none; }
     .snapshot-links a:first-child { color: var(--accent); background: light-dark(#fcf5f8, var(--base)); border-color: light-dark(#ecd4de, var(--line)); }
 }
-#content #content-main :is(#snapshot_form, #binary_form) .archivebox-fields {
+#content #content-main :is(#snapshot_form, #binary_form) .admin-fields {
     :is(.field-created_at, .field-modified_at, .field-downloaded_at) > .flex-container {
         flex-direction: row;
         flex-wrap: wrap;
@@ -605,41 +218,11 @@ body.change-form #content:has(.ab-section:only-child > fieldset:not(.wide)) { ma
     }
 }
 @media (max-width: 900px) {
-    body.change-form #content:has(.archivebox-fields) { padding-inline: 12px; }
-    body.change-form #content .archivebox-fields { grid-template-columns: minmax(0,1fr); gap: 12px; }
-    #content .archivebox-fields > .ab-section { padding-inline: 16px; }
-    #content .archivebox-toolbar:has(.ab-toolbar-title) {
-        padding: 10px 0;
-        flex-wrap: wrap;
-        gap: 6px !important;
-        .ab-toolbar-title { flex-basis: 100%; }
-        .ab-btn { padding-inline: 10px; }
-        .ab-btn.ab-btn-primary { margin-left: auto; }
-        @supports (top: anchor(bottom)) {
-            .ab-dropdown-menu:popover-open { right: auto; left: min(anchor(left), calc(100vw - 250px)); }
-        }
+    #content .admin-toolbar:has(.admin-toolbar-title) {
         .crawl-toolbar-status { order: 1; margin-right: auto; height: 22px; border: 0; padding: 0; }
     }
 }
-@media (max-width: 540px) {
-    body.change-form #content .archivebox-toolbar:has(.ab-toolbar-title) {
-        .ab-btn { padding-inline: 7px; min-height: 38px; gap: 4px; }
-        .ab-btn.ab-btn-primary { padding-inline: 10px; }
-        .ab-btn-danger .admin-action-icon { display: none; }
-        .ab-dropdown .ab-caret { display: none; }
-    }
-    #content #content-main .archivebox-fields .form-row.form-multiline { grid-template-columns: minmax(0, 1fr); }
-    #content #content-main .archivebox-fields .form-row :is(input, select, textarea) { font-size: 16px; }
-}
-
-body.popup.change-form #content:has(.archivebox-fields) {
-    padding: 12px;
-    .submit-row { padding: 12px 0; border: 0; background: transparent; }
-    .submit-row .default { background: #862747; color: white; text-transform: none; }
-}
-
 @media (max-width: 365px) {
-    #content .archivebox-toolbar:has(.ab-toolbar-title) .ab-btn .admin-action-icon { display: none; }
     #content #content-main #snapshot_form .snapshot-links a { padding-inline: 3px; gap: 4px; }
 }
 
@@ -689,8 +272,8 @@ body.popup.change-form #content:has(.archivebox-fields) {
 }
 /* Runtime values remain real form controls. Reserve the same border space
    in every state so the text never jumps when tabbing through the record. */
-#content #content-main :is(#binary_form, #machine_form, #process_form) .archivebox-fields {
-    .ab-section { container-type: inline-size; }
+#content #content-main :is(#binary_form, #machine_form, #process_form) .admin-fields {
+    .admin-section { container-type: inline-size; }
     .help { display: none; }
     .form-row:not(.form-multiline) > .flex-container:not(.hidden,.checkbox-row) {
         display: grid !important;
@@ -754,21 +337,9 @@ body.popup.change-form #content:has(.archivebox-fields) {
         box-shadow: none;
     }
 }
-@media (prefers-reduced-motion: reduce) {
-    #content .ab-diagram .ab-node, #content .ab-diagram .ab-node > svg,
-    #content #content-main .archivebox-fields .form-row :is(input, textarea, select) { transition: none; }
-}
 #content .machine-diagram .ab-process-tree a { text-decoration: none; }
 #content .machine-diagram .ab-process-tree a:hover { text-decoration: underline; }
-#content .archivebox-toolbar .ab-btn { text-decoration: none; }
-#machine_form .archivebox-fields { margin-top: 16px; }
-@media (prefers-reduced-motion: no-preference) {
-    #content .ab-diagram .ab-node[href]:hover + .ab-connector,
-    #content .ab-diagram .ab-connector:has(+ .ab-node[href]:hover) {
-        animation: ab-flow .65s linear infinite;
-    }
-}
-@keyframes ab-flow { to { background-position-x: 8px; } }
+#machine_form .admin-fields { margin-top: 16px; }
 
 /* Keep the shared vertical tab list and its scrollbar on narrow screens. */
 @media (max-width: 700px) {
@@ -794,15 +365,15 @@ body.popup.change-form #content:has(.archivebox-fields) {
             .plugin-config-control { grid-column: 2; grid-row: 1 / span 3; margin: 0; }
         }
     }
-    body.change-form:is(.model-machine, .model-persona) #content .archivebox-toolbar:has(.ab-toolbar-title) {
-        .ab-action-label { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
-        .ab-btn:has(.ab-action-label) { width: 38px; padding: 0; }
-        .ab-btn .admin-action-icon { display: block; width: 17px; height: 17px; }
+    body.change-form:is(.model-machine, .model-persona) #content .admin-toolbar:has(.admin-toolbar-title) {
+        .admin-action-label { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+        .admin-btn:has(.admin-action-label) { width: 38px; padding: 0; }
+        .admin-btn .admin-action-icon { display: block; width: 17px; height: 17px; }
     }
 }
 
-#content .ab-diagram {
-    .ab-related > div { min-width: 0; }
+#content .admin-diagram {
+    .admin-related > div { min-width: 0; }
     .ab-count {
         display: inline-block;
         margin-left: 4px;
@@ -832,6 +403,6 @@ body.popup.change-form #content:has(.archivebox-fields) {
     .ab-item i.queued { background: #dc9e3d; }
 }
 @media (max-width: 700px) {
-    #content .ab-diagram .ab-item { font-size: 12px; line-height: 2.15; }
+    #content .admin-diagram .ab-item { font-size: 12px; line-height: 2.15; }
     #content .machine-diagram .ab-count { font-size: 10px; padding: 0 3px; }
 }

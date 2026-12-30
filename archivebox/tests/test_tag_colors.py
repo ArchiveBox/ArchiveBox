@@ -5,7 +5,7 @@ import pytest
 from playwright.sync_api import expect, sync_playwright
 
 from archivebox.core.models import Snapshot, Tag
-from archivebox.core.tag_colors import tag_color_style
+from django_tag_editor.tag_colors import tag_color_style
 from archivebox.machine.models import Machine
 
 
@@ -58,7 +58,7 @@ def test_browser_keeps_the_rendered_tag_colors(live_server, admin_user, browser_
                 page.evaluate(
                     """name => {
                     const badge = document.createElement('span');
-                    window.applyArchiveBoxTagColor(badge, name);
+                    window.applyTagColor(badge, name);
                     return Object.fromEntries([...badge.style].map(prop => [prop, badge.style.getPropertyValue(prop)]));
                 }""",
                     name,

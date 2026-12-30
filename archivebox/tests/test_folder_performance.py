@@ -255,7 +255,7 @@ def test_display_count_refresh_aggregates_in_database_and_is_debounced(admin_use
     [(11, "-created_at", True), (29, "-created_at", False), (11, "title", False)],
 )
 def test_ordered_page_probe_preserves_sparse_filters_and_order(admin_user, interval, first_order, extends_probe):
-    from archivebox.misc.paginators import snapshot_page
+    from django_queryset_pagination.paginators import queryset_page
 
     crawl = Crawl.objects.create(urls="https://news.ycombinator.com/", created_by=admin_user)
     folder = Folder.objects.create(name="Sparse")
@@ -276,14 +276,14 @@ def test_ordered_page_probe_preserves_sparse_filters_and_order(admin_user, inter
     query = base.filter(title__isnull=True, folder=folder)
     expected = list(query.all())
     with CaptureQueriesContext(connection) as queries:
-        first = snapshot_page(query, base_queryset=base, start=0, size=10)
+        first = queryset_page(query, base_queryset=base, start=0, size=10)
     if first_order == "title" and connection.vendor == "sqlite":
         assert len(queries) == 1, "Sort the leading NULLs once in the filtered query"
     elif first_order != "title":
         assert any("LIMIT 80 OFFSET 80" in query["sql"] for query in queries) == extends_probe
         if extends_probe:
             assert len(queries) == 3, "Skip the full filtered query when the extra probe fills the page"
-    second = snapshot_page(query, base_queryset=base, start=10, size=10)
+    second = queryset_page(query, base_queryset=base, start=10, size=10)
     assert first == expected[:10]
     assert second == expected[10:20]
 

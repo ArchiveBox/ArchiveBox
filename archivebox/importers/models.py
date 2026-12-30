@@ -7,7 +7,7 @@ from django.db import models
 from django.urls import reverse
 from django.utils import timezone
 
-from archivebox.uuid_compat import CompactUUIDField, uuid7
+from django_compact_uuid import CompactUUIDField, uuid7
 
 
 if TYPE_CHECKING:

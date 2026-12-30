@@ -163,7 +163,7 @@ def test_unfiltered_snapshot_list_reuses_collection_total_without_starting_a_sec
 
 def test_unfiltered_snapshot_list_prefers_a_hydrated_list_total_to_planner_statistics(admin_client, crawl, paginated_snapshots):
     from archivebox.core.models import Snapshot
-    from archivebox.misc.db import approximate_row_counts
+    from django_migration_live_progress.progress import approximate_row_counts
     from archivebox.progressmonitor.collection import snapshot_list_count
 
     url = reverse("admin:core_snapshot_changelist")

@@ -7,7 +7,7 @@ from archivebox.core.sidebar import _sidebar_sort
 from archivebox.core.sidebar_ranked import annotate_snapshot_metric, sidebar_cursor_filter, sidebar_cursor_key
 
 from archivebox.personas.models import Persona
-from archivebox.uuid_compat import compact_uuid
+from django_compact_uuid import compact_uuid
 
 
 def _persona_admin(request):

@@ -656,7 +656,7 @@ def test_prefer_previous_importer_machine_for_one_poll(admin_client, import_site
     from django.utils import timezone
     from archivebox.importers.models import ImporterSource
     from archivebox.importers.service import run_next_importer
-    from archivebox.uuid_compat import uuid7
+    from django_compact_uuid import uuid7
 
     _, url = import_site
     response = admin_client.post(

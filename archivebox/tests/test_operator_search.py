@@ -11,7 +11,8 @@ from django.urls import reverse
 
 from archivebox.core.models import ArchiveResult, Snapshot
 from archivebox.search.interpreter import SnapshotSearch
-from archivebox.search.language import Term, parse
+from django_search_query_language import Term
+from archivebox.search.language import parse
 from archivebox.tests.conftest import WEB_TEST_HOST, run_archivebox_cmd
 from archivebox.tests.test_orm_helpers import use_archivebox_db
 from archivebox.tests.test_search import consume_streaming_response
@@ -126,7 +127,7 @@ def test_domain_prefix_matches_complete_labels_with_ports(crawl):
 def test_plugin_scoped_search(crawl):
     from django.core.exceptions import ValidationError
     from archivebox.core.smart_folders import RuleQuery
-    from archivebox.search.language import sql_predicate_cost
+    from django_queryset_pagination.paginators import sql_predicate_cost
 
     row = Snapshot.objects.create(crawl=crawl, url="https://feeds.npr.org/510282/podcast.xml")
     other = Snapshot.objects.create(crawl=crawl, url="https://feeds.npr.org/510019/podcast.xml")
@@ -420,7 +421,7 @@ def test_grouped_domain_and_tag_alternatives_on_known_snapshots(crawl):
         assert matches is not None
         assert set(matches.values_list("pk", flat=True)) == expected
         candidate = matches.filter(pk=OuterRef("pk"))
-        setattr(candidate.query, "_archivebox_candidate_row", True)
+        setattr(candidate.query, "_candidate_row", True)
         probe = scope.filter(Exists(candidate))
         assert set(probe.values_list("pk", flat=True)) == expected
         assert str(matches.query).count("SELECT DISTINCT") == 1
@@ -522,7 +523,7 @@ def test_hostname_page_probes_only_the_selected_rows(crawl):
     from django.db import connection
     from django.test.utils import CaptureQueriesContext
 
-    from archivebox.misc.paginators import snapshot_page
+    from django_queryset_pagination.paginators import queryset_page
 
     fragments = "solar sun energy grid battery power electric inverter photovoltaic storage charge panel".split()
     hosts = ["unmatched.example"] + [f"{part}.example" for part in fragments]
@@ -533,8 +534,8 @@ def test_hostname_page_probes_only_the_selected_rows(crawl):
     assert query is not None
     assert list(query.all()) == expected
     with CaptureQueriesContext(connection) as queries:
-        assert snapshot_page(query, base_queryset=scope, start=0, size=3) == expected[:3]
-    assert snapshot_page(query, base_queryset=scope, start=3, size=3) == expected[3:6]
+        assert queryset_page(query, base_queryset=scope, start=0, size=3) == expected[:3]
+    assert queryset_page(query, base_queryset=scope, start=3, size=3) == expected[3:6]
     assert query.count() == len(expected)
     if connection.vendor == "sqlite":
         assert queries

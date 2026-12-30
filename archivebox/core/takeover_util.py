@@ -23,7 +23,7 @@ from archivebox.config import CONSTANTS
 from archivebox.config.common import rprint
 
 if TYPE_CHECKING:
-    from archivebox.base_models.models import PagedQuerySet
+    from django_queryset_pagination.models import PagedQuerySet
 
 
 RUNNER_ACTIVE_WORKER_TYPE = "worker_runner"

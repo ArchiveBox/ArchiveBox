@@ -15,7 +15,7 @@ from archivebox.core.sidebar_ranked import _rank, annotate_snapshot_metric, side
 from archivebox.core.sidebar_schedules import crawl_actions
 from archivebox.crawls.models import Crawl
 from archivebox.search.query import crawl_date_filters
-from archivebox.uuid_compat import compact_uuid
+from django_compact_uuid import compact_uuid
 
 
 def crawl_sidebar_allowed(request):

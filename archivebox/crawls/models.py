@@ -6,9 +6,8 @@ import uuid
 import json
 import re
 from datetime import datetime, timedelta
-from archivebox.uuid_compat import CompactUUIDField, compact_uuid, uuid7
+from django_compact_uuid import CompactUUIDField, compact_uuid, uuid7
 from pathlib import Path
-from urllib.parse import urlparse
 
 from django.db import IntegrityError, models, transaction
 from django.db.models import Q
@@ -21,8 +20,10 @@ from django.utils import timezone
 from archivebox.config.common import rprint as print
 from archivebox.core.permissions import PERMISSIONS_VALUES, normalize_permissions
 
+from django_queryset_pagination.models import PagedQuerySet
+from django_url_filters.filters import normalize_domain, split_filter_patterns, url_passes_compiled_filters
+from archivebox.config.url_presets import normalize_preset_host, url_presets
 from archivebox.base_models.models import (
-    PagedQuerySet,
     ModelWithUUID,
     ModelWithDeleteAfter,
     ModelWithOutputDir,
@@ -32,7 +33,7 @@ from archivebox.base_models.models import (
     get_or_create_system_user_pk,
 )
 from archivebox.workers.models import RETRY_AT_MAX, ModelWithQueue
-from archivebox.crawls.schedule_util import next_run_for_schedule, validate_schedule
+from django_schedule_presets.schedule_util import next_run_for_schedule, validate_schedule
 from archivebox.misc.util import equivalent_urls, htmldecode, htmlencode, iri_to_uri, parse_date, sanitize_html_text, validate_url
 
 if TYPE_CHECKING:
@@ -770,79 +771,6 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
             return []
         return [url for _raw_line, url in self._iter_url_lines() if url]
 
-    @staticmethod
-    def normalize_domain(value: str) -> str:
-        candidate = (value or "").strip().lower()
-        if not candidate:
-            return ""
-        if "://" not in candidate and "/" not in candidate:
-            candidate = f"https://{candidate.lstrip('.')}"
-        try:
-            # münchen.de and xn--mnchen-3ya.de are one domain; compare as IDNA.
-            parsed = urlparse(iri_to_uri(candidate))
-            hostname = parsed.hostname or ""
-            if not hostname:
-                return ""
-            if parsed.port:
-                return f"{hostname}_{parsed.port}"
-            return hostname
-        except Exception:
-            return ""
-
-    @staticmethod
-    def split_filter_patterns(value) -> list[str]:
-        patterns = []
-        seen = set()
-        if isinstance(value, list):
-            raw_values = value
-        elif isinstance(value, str):
-            raw_values = value.splitlines()
-        else:
-            raw_values = []
-
-        for raw_value in raw_values:
-            pattern = str(raw_value or "").strip()
-            if not pattern or pattern in seen:
-                continue
-            seen.add(pattern)
-            patterns.append(pattern)
-        return patterns
-
-    @classmethod
-    def _pattern_matches_url(cls, url: str, pattern: str) -> bool:
-        normalized_pattern = str(pattern or "").strip()
-        if not normalized_pattern:
-            return False
-
-        if normalized_pattern.startswith("preset:"):
-            from archivebox.config.url_presets import matches_url_preset
-
-            return matches_url_preset(url, normalized_pattern.removeprefix("preset:"))
-
-        if re.fullmatch(r"[\w.*:-]+", normalized_pattern):
-            wildcard_only_subdomains = normalized_pattern.startswith("*.")
-            normalized_domain = cls.normalize_domain(
-                normalized_pattern[2:] if wildcard_only_subdomains else normalized_pattern,
-            )
-            normalized_url_domain = cls.normalize_domain(url)
-            if not normalized_domain or not normalized_url_domain:
-                return False
-
-            pattern_host = normalized_domain.split("_", 1)[0]
-            url_host = normalized_url_domain.split("_", 1)[0]
-
-            if wildcard_only_subdomains:
-                return url_host.endswith(f".{pattern_host}")
-
-            if normalized_url_domain == normalized_domain:
-                return True
-            return url_host == pattern_host or url_host.endswith(f".{pattern_host}")
-
-        try:
-            return bool(re.search(normalized_pattern, url))
-        except re.error:
-            return False
-
     def get_current_config(self, *, refresh: bool = False, snapshot=None) -> dict[str, Any]:
         if refresh and self.pk:
             config = type(self).objects.filter(pk=self.pk).values_list("config", flat=True).first()
@@ -864,49 +792,48 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
 
     def get_url_allowlist(self, *, use_effective_config: bool = False, snapshot=None) -> list[str]:
         config = self.get_current_config(refresh=use_effective_config, snapshot=snapshot)
-        return self.split_filter_patterns(config.get("URL_ALLOWLIST", ""))
+        return split_filter_patterns(config.get("URL_ALLOWLIST", ""))
 
     def get_url_denylist(self, *, use_effective_config: bool = False, snapshot=None) -> list[str]:
         config = self.get_current_config(refresh=use_effective_config, snapshot=snapshot)
         if use_effective_config:
             return self.effective_url_denylist(config)
-        return self.split_filter_patterns(config.get("URL_DENYLIST", ""))
+        return split_filter_patterns(config.get("URL_DENYLIST", ""))
 
-    @classmethod
-    def effective_url_denylist(cls, config, *, depth: int = 0) -> list[str]:
+    @staticmethod
+    def effective_url_denylist(config, *, depth: int = 0) -> list[str]:
         from archivebox.config.schema import ArchivingConfig
 
         # Keep inherited exclusions separate from the editable crawl list.
         # Older crawls predate the frozen key. An explicit empty value clears it.
         defaults = config.get("DEFAULT_URL_DENYLIST", ArchivingConfig.model_fields["DEFAULT_URL_DENYLIST"].default)
-        patterns = cls.split_filter_patterns(defaults) + cls.split_filter_patterns(config.get("URL_DENYLIST", ""))
+        patterns = split_filter_patterns(defaults) + split_filter_patterns(config.get("URL_DENYLIST", ""))
         # A link excluded during discovery can still be an explicit seed.
         if depth > 0:
             discovered = config.get("DISCOVERED_URL_DENYLIST", ArchivingConfig.model_fields["DISCOVERED_URL_DENYLIST"].default)
-            patterns.extend(cls.split_filter_patterns(discovered))
+            patterns.extend(split_filter_patterns(discovered))
         return patterns
 
     def url_passes_filters(self, url: str, *, depth: int = 0, snapshot=None, use_effective_config: bool = True) -> bool:
         config = self.get_current_config(refresh=use_effective_config, snapshot=snapshot)
-        allowlist = self.split_filter_patterns(config.get("URL_ALLOWLIST", ""))
+        allowlist = split_filter_patterns(config.get("URL_ALLOWLIST", ""))
         denylist = self.effective_url_denylist(config, depth=depth)
-        return self.url_passes_compiled_filters(url, depth=depth, allowlist=allowlist, denylist=denylist)
+        return self.url_passes_compiled_filters(url, allowlist=allowlist, denylist=denylist)
 
-    @classmethod
-    def url_passes_compiled_filters(cls, url: str, *, depth: int = 0, allowlist: list[str], denylist: list[str]) -> bool:
-        for pattern in denylist:
-            if cls._pattern_matches_url(url, pattern):
-                return False
-
-        if allowlist:
-            return any(cls._pattern_matches_url(url, pattern) for pattern in allowlist)
-
-        return True
+    @staticmethod
+    def url_passes_compiled_filters(url: str, *, allowlist: list[str], denylist: list[str]) -> bool:
+        return url_passes_compiled_filters(
+            url,
+            allowlist=allowlist,
+            denylist=denylist,
+            presets=url_presets()["urlPresets"],
+            normalize_host=normalize_preset_host,
+        )
 
     def set_url_filters(self, allowlist, denylist) -> None:
         config = dict(self.config or {})
-        allow_patterns = self.split_filter_patterns(allowlist)
-        deny_patterns = self.split_filter_patterns(denylist)
+        allow_patterns = split_filter_patterns(allowlist)
+        deny_patterns = split_filter_patterns(denylist)
 
         if allow_patterns:
             config["URL_ALLOWLIST"] = "\n".join(allow_patterns)
@@ -1049,7 +976,7 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
         return len(removed)
 
     def exclude_domain(self, domain: str) -> dict[str, int | str | bool]:
-        normalized_domain = self.normalize_domain(domain)
+        normalized_domain = normalize_domain(domain)
         if not normalized_domain:
             return {
                 "domain": "",
@@ -1485,7 +1412,7 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
 
         config = self.get_current_config(refresh=True, snapshot=parent_snapshot)
         server_config = get_config()
-        allowlist = self.split_filter_patterns(config.get("URL_ALLOWLIST", ""))
+        allowlist = split_filter_patterns(config.get("URL_ALLOWLIST", ""))
         denylist = self.effective_url_denylist(config, depth=depth)
         tag_pattern = self._config_value(config, "TAG_SEPARATOR_PATTERN", r"[,]")
 
@@ -1515,7 +1442,7 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
             if Snapshot.is_archivebox_internal_url(url, config=server_config):
                 print(f"[yellow][!] Skipping internal ArchiveBox discovered snapshot URL: {url}[/yellow]")
                 continue
-            if self.url_passes_compiled_filters(url, depth=depth, allowlist=allowlist, denylist=denylist):
+            if self.url_passes_compiled_filters(url, allowlist=allowlist, denylist=denylist):
                 url = url_for_uri.setdefault(iri_to_uri(url), url)
                 # A src can lack an extension. Another parser may see the same URL
                 # as plain text, so honor the resource type regardless of read order.

@@ -114,10 +114,7 @@ function fix_actions(container) {
             return
         }
         if (action === 'add_tags' || action === 'remove_tags') flushPendingActionTags()
-        const actionInput = container.querySelector('select[name=action]')
-        actionInput.value = action
-        actionInput.dispatchEvent(new Event('change', { bubbles: true }))
-        container.closest('form').querySelector('button[name="index"]').click()
+        window.djangoAdminChangeList.submitAction(container, action)
         document.querySelector('#logo').outerHTML = '<div class="loader"></div>'
     }
 
@@ -126,13 +123,7 @@ function fix_actions(container) {
         this.setAttribute('aria-expanded', String(expanded))
         if (expanded) container.querySelector('.actions-tags-with-buttons input:not([type="hidden"])')?.focus()
     })
-    container.querySelectorAll('button[data-admin-action]').forEach(function(button) {
-        button.addEventListener('click', function(event) {
-            event.preventDefault()
-            event.stopPropagation()
-            submitAction(button.dataset.adminAction, button)
-        })
-    })
+    window.djangoAdminChangeList.bindActionButtons(container, submitAction)
     container.addEventListener('change', function(event) {
         const control = event.target
         if (control.matches('.action-folder-select') && control.value !== '__choose__') {
@@ -492,34 +483,3 @@ if ($) {
         setTimeOffset()
     })
 }
-
-// All is a shortcut for Django's four model permissions. Keep custom
-// permissions independent and submit only the original, named inputs.
-for (const row of document.querySelectorAll('.permission-actions')) {
-    const all = row.querySelector('[data-permission-all]')
-    const actions = [...row.querySelectorAll('[data-action]')].filter(input =>
-        ['view', 'add', 'change', 'delete'].includes(input.dataset.action))
-    if (!all || actions.length !== 4) continue
-    const sync = () => {
-        all.checked = actions.every(input => input.checked)
-        all.indeterminate = !all.checked && actions.some(input => input.checked)
-    }
-    all.disabled = actions.some(input => input.disabled)
-    all.parentElement.hidden = false
-    row.addEventListener('change', event => {
-        if (event.target === all) for (const input of actions) input.checked = all.checked
-        sync()
-    })
-    sync()
-}
-
-document.addEventListener('keydown', event => {
-    if (event.key === 'Enter' && event.target.matches('.permission-list input[type=search]')) event.preventDefault()
-})
-document.addEventListener('input', event => {
-    if (!event.target.matches('.permission-list input[type=search]')) return
-    const term = event.target.value.trim().toLowerCase()
-    for (const row of event.target.closest('.permission-list').querySelectorAll('.permission-row')) {
-        row.hidden = !row.textContent.toLowerCase().includes(term)
-    }
-})

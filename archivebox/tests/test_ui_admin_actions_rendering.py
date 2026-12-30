@@ -1,5 +1,6 @@
 """The action toolbar renders its final controls before JavaScript starts."""
 
+from django_url_filters.filters import split_filter_patterns
 from archivebox.tests import require
 import pytest
 from django.urls import reverse
@@ -75,6 +76,8 @@ def test_snapshot_action_toolbar_in_browser(live_server, browser_runtime, admin_
         expect(page.locator(".actions-top .action-buttons")).to_be_hidden()
         page.locator("input.action-select").first.check()
         expect(page.locator(".actions-top .action-buttons")).to_be_visible()
+        expect(page.locator(".action-selected-current")).to_have_text("1")
+        expect(page.locator(".action-page-select")).to_have_text("50")
         expect(page.locator(".action-rearchive-select")).to_have_count(1)
         expect(page.locator('.actions-tags button[name="add_tags"]')).to_be_visible()
         for width in (1280, 768, 390, 1280):
@@ -399,6 +402,6 @@ def test_crawl_entire_domain_normalizes_and_deduplicates_roots(admin_client, cra
         "https://[2606:4700:4700::1111]:8443/sitemap.xml",
     }
     assert len(payload["text"].splitlines()) == 6
-    patterns = Crawl.split_filter_patterns(payload["fields"]["url_filters_allowlist"])
+    patterns = split_filter_patterns(payload["fields"]["url_filters_allowlist"])
     assert all(crawl.url_passes_compiled_filters(url, allowlist=patterns, denylist=[]) for url in payload["text"].splitlines())
     assert not crawl.url_passes_compiled_filters("https://news.ycombinator.com.evil.test/", allowlist=patterns, denylist=[])

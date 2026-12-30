@@ -1,5 +1,6 @@
 __package__ = "archivebox.crawls"
 
+from django_url_filters.filters import split_filter_patterns
 import json
 from copy import copy
 from typing import TYPE_CHECKING, ClassVar, cast
@@ -39,9 +40,10 @@ from archivebox.core.permissions import (
 )
 from archivebox.core.routes_util import build_snapshot_detail_url, build_snapshot_export_urls, domain_favicon_url
 from archivebox.core.forms import URLFiltersField
-from archivebox.core.widgets import FolderPicker, ScheduleWidget, TagEditorWidget
+from django_schedule_presets.widgets import ScheduleWidget
+from archivebox.core.widgets import FolderPicker, TagEditorWidget
 from archivebox.crawls.models import Crawl, CrawlSchedule
-from archivebox.misc.paginators import AcceleratedPaginator, snapshot_page_count
+from django_queryset_pagination.paginators import AcceleratedPaginator, queryset_page_count
 from archivebox.progressmonitor.views import progress_endpoint
 from archivebox.workers.models import RETRY_AT_MAX
 from archivebox.plugins.forms import PLUGIN_GROUPS, PluginConfigFormMixin
@@ -167,7 +169,7 @@ def render_snapshots_list(snapshots_qs, request=None, crawl=None, page_size=50, 
     if not page_ids and page_number != 1:
         # Match Paginator.get_page for stale links when the last page can
         # be found cheaply. A slow total should still leave a usable page.
-        total = snapshot_page_count(filtered_qs)
+        total = queryset_page_count(filtered_qs)
         page_number = max(1, ((total or 0) + page_size - 1) // page_size)
         start = (page_number - 1) * page_size
         page_ids = list(ids[start : start + page_size + 1])
@@ -682,7 +684,7 @@ class CrawlAdminForm(PluginConfigFormMixin, forms.ModelForm):
 
     @classmethod
     def derive_filter_toggles(cls, urls, allowlist):
-        normalized_allowlist = "\n".join(Crawl.split_filter_patterns(allowlist))
+        normalized_allowlist = "\n".join(split_filter_patterns(allowlist))
         if not normalized_allowlist:
             return {"same_domain_only": False, "subpaths_only": False}
         if normalized_allowlist == cls.generated_subpath_allowlist(urls):
@@ -1505,14 +1507,14 @@ class CrawlScheduleAdmin(ScopedAdminMixin, BaseModelAdmin):
     def num_crawls(self, obj):
         count = obj.__dict__.get("crawl_count")
         if count is None:
-            count = snapshot_page_count(scoped_records(self.request.user, obj.crawl_set.all()))
+            count = queryset_page_count(scoped_records(self.request.user, obj.crawl_set.all()))
         return count
 
     @admin.display(description="# Snapshots", ordering="snapshot_count")
     def num_snapshots(self, obj):
         count = obj.__dict__.get("snapshot_count")
         if count is None:
-            count = snapshot_page_count(scoped_records(self.request.user, Snapshot.objects.filter(crawl__schedule=obj)))
+            count = queryset_page_count(scoped_records(self.request.user, Snapshot.objects.filter(crawl__schedule=obj)))
         return count
 
     @admin.display(description="Crawl Jobs")

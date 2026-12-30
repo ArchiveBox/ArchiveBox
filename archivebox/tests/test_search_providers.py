@@ -136,7 +136,7 @@ def test_url_operator_prefers_indexed_matches_and_keeps_embedded_urls(crawl, val
 
 def test_native_substrings_preserve_literal_unicode_and_punctuation(crawl):
     import re
-    from archivebox.search.language import has_uppercase, substring
+    from django_search_query_language import has_uppercase, substring
 
     names = ["a%_b", "aXXb", "Key", "Key", "key", "ſtudy", "İstanbul", "café", "CAFÉ"]
     for i, name in enumerate(names):
@@ -263,7 +263,7 @@ def test_json_substring_prefilters_preserve_escapes_and_value_boundaries(crawl):
     import re
     from django.db.models import Value
     from django.db.models.lookups import IRegex, Regex
-    from archivebox.search.language import has_uppercase
+    from django_search_query_language import has_uppercase
 
     for needle in ("quaternions", "quAternions", "quaternions.html", "html", "keyboard", "study"):
         lookup = Regex if has_uppercase(needle) else IRegex
@@ -510,7 +510,8 @@ def test_index_hits_do_not_wait_for_late_metadata_matches(crawl):
 def test_cost_bounds_preserve_sql_operator_boolean_proofs(crawl):
     import math
 
-    from archivebox.search.language import sql_bounds, sql_predicate_cost
+    from django_queryset_pagination.paginators import sql_predicate_cost
+    from archivebox.search.language import sql_bounds
 
     title = Snapshot.objects.create(crawl=crawl, url="https://research.example/title", title="orbit")
     configured = Snapshot.objects.create(crawl=crawl, url="https://research.example/config", config={"description": "orbit"})
@@ -549,7 +550,9 @@ def test_json_expression_costs_compose_across_fields(crawl):
     from django.db.models import Exists, OuterRef, Q, TextField
     from django.db.models.expressions import RawSQL
 
-    from archivebox.search.language import ConfigContains, OutputPathExists, sql_predicate_bounds, sql_predicate_cost, substring
+    from django_search_query_language import substring
+    from django_queryset_pagination.paginators import sql_predicate_cost
+    from archivebox.search.language import ConfigContains, OutputPathExists, sql_predicate_bounds
 
     snapshot = Snapshot.objects.create(crawl=crawl, url="https://research.example/json", config={"nested": {"description": "orbit"}})
     ArchiveResult.objects.create(snapshot=snapshot, plugin="wget", output_files={"orbit.pdf": {"description": "rocket"}})

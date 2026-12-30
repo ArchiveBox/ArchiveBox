@@ -11,19 +11,19 @@
 <style>
     {% if setup_editor %}
     #container #content { margin:0; padding:0; }
-    #content .archivebox-toolbar, #content .ab-settings-save-footer, #content .object-tools,
-    #content .ab-section:not(:has(.persona-card-browser)), #content .crawl-diagram { display:none !important; }
+    #content .admin-toolbar, #content .admin-settings-save-footer, #content .object-tools,
+    #content .admin-section:not(:has(.persona-card-browser)), #content .crawl-diagram { display:none !important; }
     {% endif %}
-    .archivebox-toolbar.is-dirty {
+    .admin-toolbar.is-dirty {
         position: sticky;
         top: 0;
         z-index: 20;
         box-shadow: 0 4px 12px rgb(15 23 42 / 12%);
     }
     /* Keep focused fields and the independently scrolling plugin list below Save. */
-    html:has(.archivebox-toolbar.is-dirty) { scroll-padding-top: var(--toolbar-height); }
+    html:has(.admin-toolbar.is-dirty) { scroll-padding-top: var(--toolbar-height); }
     @media (min-width: 701px) {
-        .archivebox-toolbar.is-dirty ~ #content-main .plugin-settings-sidebar {
+        .admin-toolbar.is-dirty ~ #content-main .plugin-settings-sidebar {
             top: calc(16px + var(--toolbar-height));
             height: calc(100dvh - 32px - var(--toolbar-height));
         }

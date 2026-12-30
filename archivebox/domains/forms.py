@@ -1,3 +1,4 @@
+from django_url_filters.filters import split_filter_patterns
 from typing import cast
 from django.forms import ModelChoiceField
 import ipaddress
@@ -12,9 +13,10 @@ from django.utils import timezone
 from archivebox.config.common import get_config
 from archivebox.core.permissions import PERMISSIONS_CHOICES
 from archivebox.core.forms import URLFiltersField
-from archivebox.core.widgets import ScheduleWidget, TagEditorWidget, URLFiltersWidget
+from django_schedule_presets.widgets import ScheduleWidget
+from archivebox.core.widgets import TagEditorWidget, URLFiltersWidget
 from archivebox.crawls.models import Crawl, CrawlSchedule
-from archivebox.crawls.schedule_util import next_run_for_schedule, validate_schedule
+from django_schedule_presets.schedule_util import next_run_for_schedule, validate_schedule
 from archivebox.personas.models import Persona
 
 
@@ -131,8 +133,8 @@ class DomainCrawlForm(forms.Form):
         # Native /add/ semantics: explicit patterns replace the generated host/path
         # defaults; do not silently constrain them with a synthetic deny rule.
         allowlist = filters["allowlist"] or effective.URL_ALLOWLIST or f"{boundary}\n^{re.escape(sitemap)}$"
-        denylist = Crawl.split_filter_patterns(effective.URL_DENYLIST)
-        denylist.extend(Crawl.split_filter_patterns(filters["denylist"]))
+        denylist = split_filter_patterns(effective.URL_DENYLIST)
+        denylist.extend(split_filter_patterns(filters["denylist"]))
         clone_config = {
             "URL_ALLOWLIST": allowlist,
             # Preserve native per-pattern matching and inline regex flags.

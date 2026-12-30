@@ -370,7 +370,7 @@ def test_sidebar_list_and_detail_delete_tags_without_confirmation(live_server, a
 
         page.goto(live_server.url + reverse("admin:core_tag_change", args=[detail_tag.pk]))
         page.locator("#id_name").fill("")
-        page.locator(".archivebox-toolbar").get_by_role("button", name="Delete").click()
+        page.locator(".admin-toolbar").get_by_role("button", name="Delete").click()
         expect(page).to_have_url(tags_url)
         expect(page.get_by_role("link", name="Detail tag", exact=True)).to_have_count(0)
 

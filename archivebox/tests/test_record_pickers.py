@@ -182,7 +182,9 @@ def test_folder_picker_on_admin_forms_and_add(live_server, browser_runtime, admi
         assert require(page.goto(admin + reverse("admin:personas_persona_change", args=[persona.pk]))).ok
         expect(page.locator("#persona_form")).to_be_visible()
         # Persona configures browser profiles. Filesystem paths are not archive folder IDs.
-        expect(page.locator('#persona_form select[data-picker="folder"], #persona_form select[name="folder"]')).to_have_count(0)
+        expect(
+            page.locator('#persona_form select[data-picker="/api/v1/core/folders/autocomplete/"], #persona_form select[name="folder"]')
+        ).to_have_count(0)
         browser.close()
 
 

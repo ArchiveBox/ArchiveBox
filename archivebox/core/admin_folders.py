@@ -21,10 +21,10 @@ from archivebox.core.permissions import can_manage_sharing, scoped_records
 from archivebox.core.admin_permissions import PermissionsAdminMixin
 from archivebox.core.models import Folder, Snapshot
 from archivebox.core.widgets import FolderPicker
-from archivebox.misc.db import preview_query_budget, preview_timed_out
+from django_queryset_pagination.db import preview_query_budget, preview_timed_out
 from archivebox.plugins.discovery import get_snapshot_list_views
 from archivebox.plugins.documentation import get_plugin_documentation
-from archivebox.uuid_compat import compact_uuid
+from django_compact_uuid import compact_uuid
 
 
 def _preview_page(base, matches, ordering, size, after=None, shown=()):
@@ -45,7 +45,7 @@ def _preview_page(base, matches, ordering, size, after=None, shown=()):
     # after this window without counting or sorting the entire matching scope.
     ordered = base.order_by(*ordering)
     candidate = matches.filter(pk=OuterRef("pk"))
-    candidate.query._archivebox_candidate_row = True
+    candidate.query._candidate_row = True
     deadline = monotonic() + 0.15
     offset, window = after or (0, 1024)
     start_offset = offset

@@ -25,7 +25,7 @@ from django.utils import timezone
 
 from archivebox.core.permissions import PERMISSIONS_VALUES, normalize_permissions
 from archivebox.base_models.models import ModelWithConfig, get_or_create_system_user_pk
-from archivebox.uuid_compat import CompactUUIDField, compact_uuid, uuid7
+from django_compact_uuid import CompactUUIDField, compact_uuid, uuid7
 
 _fcntl: Any | None = None
 try:

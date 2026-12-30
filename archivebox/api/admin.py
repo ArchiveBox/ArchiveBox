@@ -7,7 +7,7 @@ from archivebox.base_models.admin import BaseModelAdmin
 
 from archivebox.api.models import APIToken
 from archivebox.core.admin_permissions import SuperuserAdminMixin
-from archivebox.core.widgets import PermissionWidget
+from django_permission_widget.widgets import PermissionWidget
 
 
 class APITokenForm(forms.ModelForm):

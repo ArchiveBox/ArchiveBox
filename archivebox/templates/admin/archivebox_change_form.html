@@ -1,57 +1,5 @@
-{% extends "admin/change_form.html" %}
-{% load i18n admin_urls static core_tags %}
-{% load add_preserved_filters from admin_urls %}
-
-{% comment %}
-Shared ArchiveBox admin change-form template.
-
-Renders a single unified action toolbar at the top of every admin detail
-page so admins stop scattering the same actions across the built-in
-object-tools list, an "Actions" fieldset, and the built-in submit row.
-
-Extension points:
-  {% block toolbar_extras %}  - inject custom widgets (badges, status pills,
-                                 forms) between the model actions and the
-                                 django-object-actions group.
-
-Context inputs used by the toolbar:
-  original                     - the edited model instance (empty on add)
-  opts                         - the model's admin opts
-  has_change_permission        - Django admin context flag
-  has_add_permission           - Django admin context flag
-  has_delete_permission        - Django admin context flag
-  archivebox_admin_actions     - list[dict] from BaseModelAdmin.get_admin_toolbar_actions
-  objectactions                - django-object-actions per-object tools (optional)
-  tools_view_name              - django-object-actions URL name (optional)
-
-Each action dict may set:
-  label, icon, title           - visible text
-  url                          - href for anchor buttons
-  button                       - if true, renders <button type=button> for JS actions
-  submit_name                  - if set, renders <button type=submit name=...>
-  formaction, formmethod       - optional POST target for submit buttons
-  onclick                      - inline handler
-  target                       - anchor target (e.g. "_blank")
-  css_classes                  - extra class names (space separated)
-  kind                         - primary | default | accent | success | warning | danger
-  extra_attrs                  - list of (name, value) tuples
-{% endcomment %}
-
-{% block breadcrumbs %}
-{% endblock %}
-
-{% block field_sets %}
-    <div class="archivebox-fields">
-      {% for fieldset in adminform %}
-        <div class="ab-section">
-          {% if fieldset.name and not fieldset.is_collapsible %}{% include "admin/fieldset_icon.html" with name=fieldset.name %}{% endif %}
-          {% block fieldset %}{% include "admin/includes/fieldset.html" with heading_level=2 prefix="fieldset" id_prefix=0 id_suffix=forloop.counter0 %}{% endblock %}
-          {% if forloop.first %}{% block after_first_fieldset %}{% endblock %}{% endif %}
-        </div>
-        {% block after_fieldset %}{% endblock %}
-      {% endfor %}
-    </div>
-{% endblock %}
+{% extends "django_admin_change_form/change_form.html" %}
+{% load i18n admin_urls static %}
 
 {% block admin_form_assets %}
   {{ block.super }}
@@ -59,274 +7,85 @@ Each action dict may set:
   {% if opts.model_name == 'snapshot' %}<script src="{% static 'admin-snapshot-previews.js' %}" defer></script>{% endif %}
 {% endblock %}
 
-{% block extrastyle %}{{ block.super }}
-<style>
-  /* !important overrides base.html's "body #content-main form > div" card-grid
-     rule (specificity 1,1,3), which otherwise forces this toolbar back to a
-     20px-gap stretch flexbox and breaks the mobile grid below. */
-  .archivebox-toolbar {
-    display: flex !important;
-    flex-wrap: wrap;
-    align-items: center !important;
-    gap: 8px !important;
-    margin: 0 0 20px;
-    padding: 10px 12px;
-    background: var(--paper);
-    border: 1px solid light-dark(#e2e8f0, var(--line));
-    border-radius: 10px;
-    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
-  }
-  /* Groups (used only by a couple of child-template toolbar_extras) and the
-     <form> wrappers around django-object-actions buttons are transparent: their
-     buttons flow as direct children of the toolbar in both the desktop flex row
-     and the mobile grid, so every button lines up on the same axis. */
-  .archivebox-toolbar .ab-toolbar-group,
-  .archivebox-toolbar .ab-btn-form { display: contents; }
-  .archivebox-toolbar .ab-toolbar-spacer { flex: 1 1 auto; }
-  :is(.archivebox-toolbar, .ab-settings-save-footer) .ab-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
-    height: 34px;
-    padding: 0 14px;
-    border: 1px solid light-dark(#cbd5e1, var(--line));
-    border-radius: 8px;
-    background: light-dark(#f8fafc, var(--base));
-    color: light-dark(#1f2937, var(--ink));
-    font: 600 13px/1 var(--font-family-primary);
-    text-decoration: none;
-    cursor: pointer;
-    box-sizing: border-box;
-    white-space: nowrap;
-    transition: background 0.12s, border-color 0.12s, color 0.12s;
-  }
-  :is(.archivebox-toolbar, .ab-settings-save-footer) .ab-btn:hover { background: light-dark(#eef2f7, var(--base)); border-color: light-dark(#94a3b8, var(--muted)); text-decoration: none; }
-  :is(.archivebox-toolbar, .ab-settings-save-footer) .ab-btn:focus { outline: 2px solid light-dark(#2563eb, var(--blue)); outline-offset: 2px; }
-  :is(.archivebox-toolbar, .ab-settings-save-footer) .ab-btn-primary { background: #1d4ed8; border-color: light-dark(#1d4ed8, var(--blue)); color: #f8fafc; }
-  :is(.archivebox-toolbar, .ab-settings-save-footer) .ab-btn-primary:hover { background: #1e40af; border-color: #1e40af; color: #ffffff; }
-  .archivebox-toolbar .ab-btn-accent { background: light-dark(#eff6ff, var(--selected)); border-color: light-dark(#bfdbfe, var(--line)); color: light-dark(#1d4ed8, var(--blue)); }
-  .archivebox-toolbar .ab-btn-accent:hover { background: light-dark(#dbeafe, var(--selected)); border-color: light-dark(#93c5fd, var(--line)); }
-  .archivebox-toolbar .ab-btn-success { background: light-dark(#ecfdf5, #203e34); border-color: light-dark(#a7f3d0, var(--line)); color: light-dark(#065f46, #81d7aa); }
-  .archivebox-toolbar .ab-btn-success:hover { background: light-dark(#d1fae5, #203e34); border-color: light-dark(#6ee7b7, #81d7aa); color: light-dark(#065f46, #81d7aa); }
-  .archivebox-toolbar .ab-btn-warning { background: light-dark(#fffbeb, #403520); border-color: light-dark(#fde68a, #edd195); color: light-dark(#92400e, #edd195); }
-  .archivebox-toolbar .ab-btn-warning:hover { background: light-dark(#fef3c7, #403520); border-color: light-dark(#fcd34d, #edd195); color: light-dark(#78350f, #edd195); }
-  .archivebox-toolbar .ab-btn-danger { background: light-dark(#fef2f2, #48282e); border-color: light-dark(#fecaca, var(--line)); color: light-dark(#b91c1c, #ff9996); }
-  .archivebox-toolbar .ab-btn-danger:hover { background: light-dark(#fee2e2, #48282e); border-color: light-dark(#fca5a5, var(--line)); color: light-dark(#991b1b, #ff9996); }
-  .archivebox-toolbar .ab-dropdown { display: inline-flex; }
-  .archivebox-toolbar .ab-caret { font-size: 10px; opacity: .75; }
-  .archivebox-toolbar .ab-dropdown-menu:popover-open {
-    min-width: 220px;
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    padding: 6px;
-    background: var(--paper);
-    border: 1px solid light-dark(#e2e8f0, var(--line));
-    border-radius: 10px;
-    box-shadow: 0 12px 28px rgba(15, 23, 42, 0.14);
-  }
-  .archivebox-toolbar .ab-dropdown-form { margin: 0; }
-  .archivebox-toolbar .ab-dropdown-item {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    width: 100%;
-    height: 34px;
-    padding: 0 10px;
-    border: 0;
-    border-radius: 6px;
-    background: transparent;
-    color: light-dark(#1f2937, var(--ink));
-    font: 600 13px/1 var(--font-family-primary);
-    text-align: left;
-    white-space: nowrap;
-    cursor: pointer;
-    transition: background 0.12s;
-  }
-  .archivebox-toolbar .ab-dropdown-item:hover { background: light-dark(#f1f5f9, var(--base)); }
-  .archivebox-toolbar .ab-dropdown-item-icon { width: 18px; text-align: center; }
-  .ab-settings-save-footer {
-    display: flex;
-    flex: 1 0 100%;
-    grid-column: 1 / -1;
-    justify-content: flex-end;
-    margin-top: 12px;
-    gap: 10px;
-    flex-wrap: wrap;
-  }
-  @media (max-width: 640px) {
-    .archivebox-toolbar .ab-settings-save-top { grid-column: -2 / -1; }
-    .ab-settings-save-footer .ab-btn { min-height: 40px; }
-    /* One uniform 2-column grid: every action button is the same size,
-       regardless of which logical group it came from. */
-    .archivebox-toolbar {
-      display: grid !important;
-      grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
-      gap: 8px !important;
-      padding: 8px;
-    }
-    .archivebox-toolbar .ab-toolbar-spacer { display: none; }
-    .archivebox-toolbar .ab-btn {
-      width: 100%;
-      height: 40px;
-      padding: 0 12px;
-    }
-  }
-</style>
+{% block fieldset_icon %}
+  {% if fieldset.name == "Binary Info" %}{% include "django_admin_change_form/fieldset_icon.html" with name="Package" %}
+  {% elif fieldset.name == "Snapshot" %}{% include "django_admin_change_form/fieldset_icon.html" with name="URLs" %}
+  {% elif fieldset.name == "Persona" %}{% include "django_admin_change_form/fieldset_icon.html" with name="User" %}
+  {% elif fieldset.name == "Browser state" or fieldset.name == "Browser Import" %}{% include "django_admin_change_form/fieldset_icon.html" with name="Browser" %}
+  {% elif fieldset.name == "Archive Results" or fieldset.name == "Recent Snapshots" %}{% include "django_admin_change_form/fieldset_icon.html" with name="Checklist" %}
+  {% else %}{{ block.super }}{% endif %}
 {% endblock %}
 
-{% comment %}
-Keep the toolbar outside the edit form. Capture and crawl actions submit
-independent POSTs, while Save uses the main form via its form attribute.
-{% endcomment %}
-{% block content %}
-{% if not is_popup %}
-<div class="archivebox-toolbar" role="toolbar" aria-label="Actions">
-    {% url opts|admin_urlname:'changelist' as list_url %}
-    <div class="ab-toolbar-title">
-      {% if result_detail %}
-        <a href="{% add_preserved_filters list_url %}">{{ opts.verbose_name_plural|capfirst }}</a>
-        <h1>{{ original.plugin }}</h1>
-        {% include "admin/share_button.html" %}
-        <a class="result-source" href="{{ result_detail.snapshot_url }}" title="{{ result_detail.snapshot.url }}">{{ result_detail.snapshot.url }}</a>
-      {% else %}
-      {% if has_view_permission %}<a href="{% add_preserved_filters list_url %}">{{ opts.verbose_name_plural|capfirst }}</a><span aria-hidden="true">/</span>{% endif %}
-      {{ snapshot_favicon }}
-      {% if opts.model_name == 'binary' %}<span class="ab-terminal">{% include 'admin/action_icon.html' with action='terminal' %}</span>{% endif %}
-      <h1>{% if original and opts.model_name == 'machine' %}{{ original.hostname }}{% elif original and opts.model_name == 'process' %}{{ original.get_process_type_display }}{% if original.pid %} · PID {{ original.pid }}{% endif %}{% elif original and opts.model_name == 'crawlschedule' %}{% firstof original.label original.schedule %}{% elif original and opts.model_name == 'snapshot' %}{{ original.domain|default:title }}{% elif original %}{{ original.name|default:original|truncatechars:85 }}{% else %}{{ title }}{% endif %}</h1>
-      {% endif %}
-    </div>
-  {% if opts.model_name != 'machine' and opts.model_name != 'persona' %}
-  {% if original and has_change_permission %}
-    <button type="submit" form="{{ opts.model_name }}_form" name="_continue" class="ab-btn ab-btn-primary" title="{% translate 'Save changes' %}"{% if adminform.form.plugin_groups %} data-settings-submit disabled{% endif %}>{% include "admin/action_icon.html" with action="save" %}{% translate 'Save' %}</button>
-  {% elif not original and has_add_permission %}
-    <button type="submit" form="{{ opts.model_name }}_form" name="_save" class="ab-btn ab-btn-primary" title="{% translate 'Save' %}"{% if adminform.form.plugin_groups %} data-settings-submit disabled{% endif %}>{% include "admin/action_icon.html" with action="save" %}{% translate 'Save' %}</button>
+{% block toolbar_heading %}
+  {% if result_detail %}
+    <a href="{% add_preserved_filters list_url %}">{{ opts.verbose_name_plural|capfirst }}</a>
+    <h1>{{ original.plugin }}</h1>
+    {% include "admin/share_button.html" %}
+    <a class="result-source" href="{{ result_detail.snapshot_url }}" title="{{ result_detail.snapshot.url }}">{{ result_detail.snapshot.url }}</a>
+  {% else %}{{ block.super }}{% endif %}
+{% endblock %}
+
+{% block toolbar_icon %}
+  {{ snapshot_favicon }}
+  {% if opts.model_name == 'binary' %}<span class="ab-terminal">{% include 'django_admin_change_form/action_icon.html' with action='terminal' %}</span>{% endif %}
+{% endblock %}
+
+{% block toolbar_title %}
+  {% if original and opts.model_name == 'machine' %}{{ original.hostname }}
+  {% elif original and opts.model_name == 'process' %}{{ original.get_process_type_display }}{% if original.pid %} · PID {{ original.pid }}{% endif %}
+  {% elif original and opts.model_name == 'crawlschedule' %}{% firstof original.label original.schedule %}
+  {% elif original and opts.model_name == 'snapshot' %}{{ original.domain|default:title }}
+  {% else %}{{ block.super }}{% endif %}
+{% endblock %}
+
+{# Plugin settings enable Save after their inputs have loaded. #}
+{% partialdef settings_save %}
+  {% if original and has_change_permission or not original and has_add_permission %}
+    <button type="submit" form="{{ opts.model_name }}_form" name="{% if original %}_continue{% else %}_save{% endif %}"
+            class="admin-btn admin-btn-primary{% if opts.model_name == 'machine' or opts.model_name == 'persona' %} ab-settings-save-top{% endif %}"
+            title="{% if original %}{% translate 'Save changes' %}{% else %}{% translate 'Save' %}{% endif %}"{% if adminform.form.plugin_groups %} data-settings-submit disabled{% endif %}>{% include "django_admin_change_form/action_icon.html" with action="save" %}{% translate 'Save' %}</button>
   {% endif %}
+{% endpartialdef %}
+
+{% block toolbar_save %}
+  {% if opts.model_name != 'machine' and opts.model_name != 'persona' %}
+    {% if adminform.form.plugin_groups %}{% partial settings_save %}{% else %}{{ block.super }}{% endif %}
   {% endif %}
   {% if not result_detail %}{% include "admin/share_button.html" %}{% endif %}
-  {% if original %}
-    {% url opts|admin_urlname:'history' original.pk|admin_urlquote as history_url %}
-    <a class="ab-btn" role="button" href="{{ history_url }}" title="{% translate 'View change history' %}">{% include "admin/action_icon.html" with action="history" %}<span class="ab-action-label">{% translate 'History' %}</span></a>
-  {% endif %}
-
-  {% for action in archivebox_admin_actions %}
-    {% if action.dropdown %}
-      <div class="ab-dropdown">
-        <button type="button" popovertarget="ab-menu-{{ forloop.counter }}" class="ab-btn ab-btn-{{ action.kind|default:'default' }}"{% if action.title %} title="{{ action.title }}"{% endif %}>
-          {% include "admin/action_icon.html" with action="rearchive" %}{{ action.label }} <span class="ab-caret" aria-hidden="true">▾</span>
-        </button>
-        <div popover id="ab-menu-{{ forloop.counter }}" class="ab-dropdown-menu">
-          {% for item in action.items %}
-            <form method="post" action="{{ item.post_url|default:action.post_url }}" class="ab-dropdown-form"{% if item.confirm %} onsubmit="return confirm('{{ item.confirm|escapejs }}')"{% endif %}>
-              {% csrf_token %}
-              {% if item.action %}
-              <input type="hidden" name="action" value="{{ item.action }}">
-              <input type="hidden" name="_selected_action" value="{{ original.pk }}">
-              <input type="hidden" name="index" value="0">
-              <input type="hidden" name="select_across" value="0">
-              {% endif %}
-              <button type="submit" class="ab-dropdown-item"{% if item.title %} title="{{ item.title }}"{% endif %}>
-                {% if item.icon %}<span class="ab-dropdown-item-icon">{{ item.icon }}</span>{% endif %}{{ item.label }}
-              </button>
-            </form>
-          {% endfor %}
-        </div>
-      </div>
-    {% elif action.submit_name or action.formaction or action.button %}
-      <button type="{% if action.button %}button{% else %}submit{% endif %}"
-              form="{{ opts.model_name }}_form"
-              {% if action.submit_name %}name="{{ action.submit_name }}"{% endif %}
-              {% if action.formaction %}formaction="{{ action.formaction }}"{% endif %}
-              {% if action.formmethod %}formmethod="{{ action.formmethod }}"{% endif %}
-              formnovalidate
-              class="ab-btn ab-btn-{{ action.kind|default:'default' }}{% if action.css_classes %} {{ action.css_classes }}{% endif %}"
-              {% if action.title %}title="{{ action.title }}"{% endif %}
-              {% if action.onclick %}onclick="{{ action.onclick }}"{% endif %}
-              {% for attr, value in action.extra_attrs %}{{ attr }}="{{ value }}" {% endfor %}>
-        {% if action.svg_icon %}{% include "admin/action_icon.html" with action=action.svg_icon %}<span class="ab-action-label">{{ action.label }}</span>{% else %}{{ action.icon }} {{ action.label }}{% endif %}
-      </button>
-    {% else %}
-      <a class="ab-btn ab-btn-{{ action.kind|default:'default' }}{% if action.css_classes %} {{ action.css_classes }}{% endif %}"
-         role="button"
-         href="{{ action.url }}"
-         {% if action.target %}target="{{ action.target }}"{% endif %}
-         {% if action.title %}title="{{ action.title }}"{% endif %}
-         {% if action.onclick %}onclick="{{ action.onclick }}"{% endif %}
-         {% for attr, value in action.extra_attrs %}{{ attr }}="{{ value }}" {% endfor %}>
-        {% if action.svg_icon %}{% include "admin/action_icon.html" with action=action.svg_icon %}<span class="ab-action-label">{{ action.label }}</span>{% else %}{{ action.icon }} {{ action.label }}{% endif %}
-      </a>
-    {% endif %}
-  {% endfor %}
-
-  {% block toolbar_extras %}{% endblock %}
-  {% if original and snapshot_export_urls and opts.model_name != "crawl" %}
-    <div class="ab-dropdown">
-      <button type="button" popovertarget="ab-export" class="ab-btn">{% include "admin/action_icon.html" with action="download" %}{% translate "Export" %} <span class="ab-caret" aria-hidden="true">▾</span></button>
-      <div popover id="ab-export" class="ab-dropdown-menu">{% include "core/snapshot_export_links.html" with export_urls=snapshot_export_urls %}</div>
-    </div>
-  {% endif %}
-
-  {% for tool in objectactions %}
-    {% url tools_view_name pk=object_id tool=tool.name as action_url %}
-    {% if tool.button_type == 'form' %}
-      <form method="post" action="{% add_preserved_filters action_url %}" class="ab-btn-form">
-        {% csrf_token %}
-        <button type="submit"
-                class="ab-btn"
-                title="{{ tool.standard_attrs.title }}"
-                {% for k, v in tool.custom_attrs.items %}{{ k }}="{{ v }}" {% endfor %}>
-          {% if tool.name == "recrawl" %}{% include "admin/action_icon.html" with action="rearchive" %}{% endif %}{{ tool.label|capfirst }}
-        </button>
-      </form>
-    {% else %}
-      <a class="ab-btn"
-         role="button"
-         href="{% add_preserved_filters action_url %}"
-         title="{{ tool.standard_attrs.title }}"
-         {% for k, v in tool.custom_attrs.items %}{{ k }}="{{ v }}" {% endfor %}>
-        {% if tool.name == "recrawl" %}{% include "admin/action_icon.html" with action="rearchive" %}{% endif %}{{ tool.label|capfirst }}
-      </a>
-    {% endif %}
-  {% endfor %}
-
-  <div class="ab-toolbar-spacer"></div>
-
-  {% if original and has_delete_permission %}
-    {% url opts|admin_urlname:'delete' original.pk|admin_urlquote as delete_url %}
-    {% if delete_with_post %}
-    <button class="ab-btn ab-btn-danger" type="submit" form="{{ opts.model_name }}_form" formmethod="post" formaction="{% add_preserved_filters delete_url %}" formnovalidate title="{% translate 'Delete this object' %}">{% include "admin/action_icon.html" with action="delete" %}<span class="ab-action-label">{% translate 'Delete' %}</span></button>
-    {% else %}
-    <a class="ab-btn ab-btn-danger" role="button" href="{{ delete_url }}" title="{% translate 'Delete this object' %}">{% include "admin/action_icon.html" with action="delete" %}<span class="ab-action-label">{% translate 'Delete' %}</span></a>
-    {% endif %}
-  {% endif %}
-
-  {% if opts.model_name == 'machine' or opts.model_name == 'persona' %}
-  {% if original and has_change_permission %}
-    <button type="submit" form="{{ opts.model_name }}_form" name="_continue" class="ab-btn ab-btn-primary ab-settings-save-top" title="{% translate 'Save changes' %}"{% if adminform.form.plugin_groups %} data-settings-submit disabled{% endif %}>{% include "admin/action_icon.html" with action="save" %}{% translate 'Save' %}</button>
-  {% elif not original and has_add_permission %}
-    <button type="submit" form="{{ opts.model_name }}_form" name="_save" class="ab-btn ab-btn-primary ab-settings-save-top" title="{% translate 'Save' %}"{% if adminform.form.plugin_groups %} data-settings-submit disabled{% endif %}>{% include "admin/action_icon.html" with action="save" %}{% translate 'Save' %}</button>
-  {% endif %}
-  {% endif %}
-</div>
-{% if machine_diagram or crawl_diagram %}{% include "admin/change_diagram.html" %}{% endif %}
-{% else %}
-  {% include "admin/share_button.html" %}
-{% endif %}
-{{ block.super }}
 {% endblock %}
 
-{% block submit_buttons_top %}{% endblock %}
+{% block toolbar_extras %}
+  {% if original and snapshot_export_urls and opts.model_name != "crawl" %}
+    <div class="admin-dropdown">
+      <button type="button" popovertarget="ab-export" class="admin-btn">{% include "django_admin_change_form/action_icon.html" with action="download" %}{% translate "Export" %} <span class="admin-caret" aria-hidden="true">▾</span></button>
+      <div popover id="ab-export" class="admin-dropdown-menu">{% include "core/snapshot_export_links.html" with export_urls=snapshot_export_urls %}</div>
+    </div>
+  {% endif %}
+{% endblock %}
+
+{% block toolbar_end %}
+  {% if opts.model_name == 'machine' or opts.model_name == 'persona' %}{% partial settings_save %}{% endif %}
+{% endblock %}
+
+{% block change_diagram %}
+  {% if machine_diagram or crawl_diagram %}{% include "admin/change_diagram.html" %}{% endif %}
+{% endblock %}
+
+{% block content %}
+  {% if is_popup %}{% include "admin/share_button.html" %}{% endif %}
+  {{ block.super }}
+{% endblock %}
+
 {% block submit_buttons_bottom %}
-{% if is_popup %}{{ block.super }}{% endif %}
+{{ block.super }}
 {% if not is_popup and adminform.form.plugin_groups %}
   {% if opts.model_name == 'machine' or opts.model_name == 'persona' or opts.model_name == 'crawl' %}
     {% if original and has_change_permission or not original and has_add_permission %}
-      <div class="ab-settings-save-footer">
-        <input type="submit" name="{% if original %}_continue{% else %}_save{% endif %}" class="ab-btn ab-btn-primary"
+      <div class="admin-settings-save-footer">
+        <input type="submit" name="{% if original %}_continue{% else %}_save{% endif %}" class="admin-btn admin-btn-primary"
                value="{% translate 'Save' %}" data-settings-submit disabled>
         {% if opts.model_name == 'machine' and request.user.is_superuser and request.GET.BASE_URL and request.GET.SERVER_SECURITY_MODE %}
-          <button type="submit" name="_storage" class="ab-btn" data-settings-submit disabled>{% translate "Save and set up storage" %} →</button>
+          <button type="submit" name="_storage" class="admin-btn" data-settings-submit disabled>{% translate "Save and set up storage" %} →</button>
         {% endif %}
       </div>
     {% endif %}

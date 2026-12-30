@@ -122,7 +122,7 @@ document.addEventListener('DOMContentLoaded', () => {
       folderForm.elements.folder_id.value = button.dataset.id || '';
       folderForm.elements.name.value = button.dataset.name || '';
       const parent = folderForm.elements.parent;
-      const parentPicker = window.ArchiveBoxPicker.mount(parent);
+      const parentPicker = window.RecordPicker.mount(parent);
       parentPicker.reset();
       const parentId = button.dataset.parent || picker?.value || '';
       const row = button.closest('.folder-row');
@@ -131,7 +131,7 @@ document.addEventListener('DOMContentLoaded', () => {
       for (const option of Array.from(parent.options)) {
         if (option.value && !option.dataset.pickerCommand) option.remove();
       }
-      if (parentId && label) window.ArchiveBoxPicker.selectChoice(parent, parentId, label);
+      if (parentId && label) window.RecordPicker.selectChoice(parent, parentId, label);
       parent.dataset.pickerExclude = button.dataset.id || '';
       document.querySelector('#folder-dialog-title').textContent = moving ? 'Move folder' : button.dataset.id ? (button.dataset.smart === 'true' ? 'Edit smart folder rules' : 'Edit folder') : button.dataset.smart === 'true' ? 'New smart folder' : 'New folder';
       const subtitle = dialog.querySelector('#folder-dialog-subtitle');
@@ -254,7 +254,7 @@ document.addEventListener('DOMContentLoaded', () => {
       advanced.open = !!rules;
       layout.querySelector('.folder-query').hidden = schema.container;
       queryInput.value = savedQuery;
-      queryInput.dispatchEvent(new Event('archivebox:load'));
+      queryInput.dispatchEvent(new Event('search:load'));
       queryInput.oninput = () => serialize(300);
       queryInput.onchange = () => serialize();
       const specs = new Map(schema.fields.map(field => [field.name, field]));
@@ -263,7 +263,7 @@ document.addEventListener('DOMContentLoaded', () => {
         [model, new Map(choices.map(choice => [String(choice.id), choice.name]))]));
       if (schema.parent_choice) {
         const parent = folderForm.elements.parent;
-        window.ArchiveBoxPicker.selectChoice(parent, schema.parent_choice.id, schema.parent_choice.name);
+        window.RecordPicker.selectChoice(parent, schema.parent_choice.id, schema.parent_choice.name);
       }
       smart ||= schema.rules !== null;
       kind.value = smart ? 'smart' : 'normal';
@@ -335,8 +335,8 @@ document.addEventListener('DOMContentLoaded', () => {
           for (const id of selected) {
             const name = known.get(String(id)) || 'Unavailable selection';
             const chip = element('span', 'tag-pill', name);
-            if (known.has(String(id)) && typeof window.applyArchiveBoxTagColor === 'function' && model === 'core.tag') {
-              window.applyArchiveBoxTagColor(chip, name);
+            if (known.has(String(id)) && typeof window.applyTagColor === 'function' && model === 'core.tag') {
+              window.applyTagColor(chip, name);
             }
             const remove = button('×', () => {
               selected.splice(selected.indexOf(id), 1);
@@ -355,7 +355,8 @@ document.addEventListener('DOMContentLoaded', () => {
           // Folder relationships use the same paged path lookup as direct
           // folder rules. The chips keep the existing exact/in rule format.
           choices.hidden = false;
-          choices.dataset.picker = 'folder';
+          choices.dataset.picker = '/api/v1/core/folders/autocomplete/';
+          choices.dataset.pickerLabel = 'Find a folder';
           const placeholder = new Option('Choose a folder', '', true, true);
           placeholder.disabled = true;
           choices.add(placeholder);
@@ -369,7 +370,7 @@ document.addEventListener('DOMContentLoaded', () => {
             sync();
           });
           row.append(chips, choices);
-          window.ArchiveBoxPicker.mount(choices);
+          window.RecordPicker.mount(choices);
           sync();
           return;
         }
@@ -380,9 +381,9 @@ document.addEventListener('DOMContentLoaded', () => {
           for (const [key, item] of available) choices.add(new Option(item.name, key));
           choices.hidden = false;
         }
-        const find = window.ArchiveBoxPicker.connect(
+        const find = window.RecordPicker.connect(
           search,
-          window.ArchiveBoxPicker.lookup(null, () => ({ related_field: node.field }), folderForm.dataset.rulesUrl),
+          window.RecordPicker.lookup(folderForm.dataset.rulesUrl, () => ({ related_field: node.field })),
           ({choices: results = [], error}) => show(results, error ? 'Could not load choices' : 'No matches'),
         );
         search.addEventListener('focus', () => find());
@@ -420,9 +421,10 @@ document.addEventListener('DOMContentLoaded', () => {
           }
           const control = select(options, node.value, 'Folder', value => node.value=value);
           control.options[0].dataset.pickerFixed = '';
-          control.dataset.picker = 'folder';
+          control.dataset.picker = '/api/v1/core/folders/autocomplete/';
+          control.dataset.pickerLabel = 'Find a folder';
           row.append(control);
-          window.ArchiveBoxPicker.mount(control);
+          window.RecordPicker.mount(control);
         } else if (spec.related_model) {
           const model = schema.related_fields?.[spec.name];
           if (model && ['exact', 'in'].includes(node.lookup)) renderRelatedValues(row, node, model);
@@ -685,7 +687,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!response.ok) throw new Error(result.error || 'Could not save folder.');
         if (picker) {
           const label = result.path_label;
-          window.ArchiveBoxPicker.selectChoice(picker, result.id, label);
+          window.RecordPicker.selectChoice(picker, result.id, label);
           picker.dispatchEvent(new Event('change', {bubbles:true}));
           dialog.close();
           picker.focus();
@@ -789,7 +791,6 @@ document.addEventListener('DOMContentLoaded', () => {
           }
         });
       } else buttons.forEach(trigger => trigger.addEventListener('click', () => activate(trigger)));
-      const items = [...menu.querySelectorAll('[role=menuitem], [role=menuitemradio]')];
       const removal = menu.querySelector('.folder-delete-snapshots');
       let removalGeneration = 0;
       async function refreshRemoval() {
@@ -853,21 +854,7 @@ document.addEventListener('DOMContentLoaded', () => {
       removal?.addEventListener('keydown', event => {
         if (event.key === 'Enter' || event.key === ' ') {event.preventDefault(); removal.click();}
       });
-      function positionMenu() {
-        const rect = button.getBoundingClientRect();
-        const box = menu.getBoundingClientRect();
-        menu.style.left = `${Math.max(8, Math.min(innerWidth - box.width - 8, rect.right - box.width))}px`;
-        const top = rect.bottom + box.height + 12 <= innerHeight ? rect.bottom + 4 : rect.top - box.height - 4;
-        menu.style.top = `${Math.max(8, Math.min(innerHeight - box.height - 8, top))}px`;
-      }
-      // The browser opens the popover before it delivers toggle. Measure it
-      // while invisible so even a reused menu first appears at its new trigger.
-      menu.addEventListener('beforetoggle', event => {
-        if (event.newState === 'open') menu.removeAttribute('data-positioned');
-      });
-      function syncMenu(open) {
-        if (open && menu.hasAttribute('data-positioned')) return;
-        button.setAttribute('aria-expanded', String(open));
+      window.FolderSidebar.initializeMenu(menu, () => button, open => {
         button.closest('.library-entry')?.classList.toggle('has-open-menu', open);
         if (open) {
           if (removal) {
@@ -875,13 +862,6 @@ document.addEventListener('DOMContentLoaded', () => {
             removal.querySelector('.folder-menu-label').textContent = 'Delete…';
           }
           if (share?.hasAttribute('data-copy-view')) share.querySelector('.folder-menu-label').textContent = 'Copy link';
-          positionMenu();
-          menu.setAttribute('data-positioned', '');
-          // Keep the first focused item visible when a tall menu is reopened.
-          menu.scrollTop = 0;
-          items.find(item => !item.hidden && !item.disabled && item.getClientRects().length)?.focus({preventScroll:true});
-          window.addEventListener('resize', positionMenu);
-          window.addEventListener('scroll', positionMenu, true);
         } else {
           if (removal) {
             removal.removeAttribute('href');
@@ -890,13 +870,8 @@ document.addEventListener('DOMContentLoaded', () => {
             removal.querySelector('.folder-menu-label').textContent = 'Delete…';
           }
           removalGeneration++;
-          window.removeEventListener('resize', positionMenu);
-          window.removeEventListener('scroll', positionMenu, true);
         }
-      }
-      menu.addEventListener('toggle', event => syncMenu(event.newState === 'open'));
-      // Native triggers can open a menu before this deferred script has run.
-      if (menu.matches(':popover-open')) syncMenu(true);
+      });
       if (id !== 'library-entry-menu') buttons.forEach(trigger => trigger.addEventListener('keydown', event => {
         if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
           event.preventDefault();
@@ -904,16 +879,6 @@ document.addEventListener('DOMContentLoaded', () => {
           if (!menu.matches(':popover-open')) menu.showPopover();
         }
       }));
-      menu.addEventListener('keydown', event => {
-        if (event.target.matches("[data-tag-merge-input]")) return;
-        if (['ArrowDown','ArrowUp','Home','End'].includes(event.key)) {
-          event.preventDefault();
-          const visibleItems = items.filter(item => !item.hidden && !item.disabled && item.getClientRects().length);
-          const index = visibleItems.indexOf(document.activeElement);
-          const next = event.key === 'Home' ? 0 : event.key === 'End' ? visibleItems.length - 1 : (index + (event.key === 'ArrowDown' ? 1 : -1) + visibleItems.length) % visibleItems.length;
-          visibleItems[next]?.focus();
-        } else if (event.key === 'Tab') menu.hidePopover();
-      });
     });
   }
   window.archiveboxInitLibraryMenus = initializeMenus;
@@ -945,184 +910,23 @@ document.addEventListener('DOMContentLoaded', () => {
   window.addEventListener('hashchange', confirmScopedSnapshotDeletion);
   if (confirmScopedSnapshotDeletion()) return;
   const status = sidebar.querySelector('.folder-drop-status');
-  const tree = sidebar.querySelector('.folder-tree');
   const folderMode = sidebar.dataset.mode === 'folders';
   const treeNavigation = sidebar.hasAttribute('data-tree-navigation');
   const objectMode = treeNavigation && !folderMode;
   const search = sidebar.querySelector('.folder-search');
-  const empty = sidebar.querySelector('.folder-search-empty');
-  const more = sidebar.querySelector('.library-load-more');
   const loading = sidebar.querySelector('.library-load-status');
-  more.dataset.cursor = sidebar.dataset.next || '';
-  let sidebarQuery = search.value;
-  let pageRequests = new AbortController();
-  let searchTimer;
-  const pendingPages = new Set();
-  let loadError = '';
   const sidebarLayout = window.archiveboxLibraryLayout.initializeSidebar(sidebar);
-  const {rows, rowsById, folderExpansion, revealedFolders, searchCollapsed,
-    saveFolderExpansion, isFolderExpanded, renderTree, initializeTreeRows} = sidebarLayout;
-  function refreshFolderTree(html, createdId, next) {
-    if (sidebarQuery || searchTimer !== undefined) {
-      searchSidebar();
-    } else {
-      const fragment = document.createElement('template');
-      fragment.innerHTML = html;
-      resetPageRequests();
-      replaceTree(fragment.content, next);
-      refreshRows();
-      let parent = rowsById.get(createdId)?.dataset.parentId;
-      while (parent) {
-        revealedFolders.add(parent);
-        parent = rowsById.get(parent)?.dataset.parentId;
-      }
-      loading.hidden = true;
-      renderTree();
-    }
-
-  }
+  const {rows, rowsById, folderExpansion, revealedFolders,
+    saveFolderExpansion, isFolderExpanded, renderTree, initializePaging} = sidebarLayout.tree;
+  const paging = initializePaging({onRows: refreshRows, loadSearchChildren: !folderMode});
+  const {refreshFolderTree, searchSidebar, toggleFolderSearch, loadChildren} = paging;
   function refreshRows() {
-    initializeTreeRows();
     initializeMenus(sidebar);
     if (sidebar.dataset.moveUrl && folderMode) {
       const fresh = rows.filter(row => !row.dataset.dragInitialized);
       initializeFolderDragging(fresh); initializeDropTargets(fresh);
       fresh.forEach(row => row.dataset.dragInitialized = 'true');
     }
-  }
-  function resetPageRequests() {
-    pageRequests.abort();
-    pageRequests = new AbortController();
-    pendingPages.clear();
-    more.disabled = false;
-    loadError = '';
-  }
-  function replaceTree(fragment, next = '') {
-    tree.querySelectorAll('.library-child-more').forEach(button => observer.unobserve(button));
-    tree.replaceChildren(fragment, more, loading);
-    more.dataset.cursor = next;
-    more.hidden = !next;
-  }
-  function appendSearchFolders(fragment) {
-    // A later page can have more children of a folder from an earlier page.
-    const branchEnds = new Map();
-    function recordBranchEnd(row) {
-      for (let ancestor = row; ancestor; ancestor = rowsById.get(ancestor.dataset.parentId)) {
-        const id = ancestor.dataset.folderId;
-        const end = branchEnds.get(id);
-        if (end && (row.compareDocumentPosition(end) & Node.DOCUMENT_POSITION_FOLLOWING)) break;
-        branchEnds.set(id, row);
-      }
-    }
-    rows.forEach(recordBranchEnd);
-    for (const row of fragment.querySelectorAll('.folder-row')) {
-      const id = row.dataset.folderId;
-      if (rowsById.has(id)) continue;
-      const parentEnd = branchEnds.get(row.dataset.parentId);
-      if (parentEnd) parentEnd.after(row);
-      else more.before(row);
-      rowsById.set(id, row);
-      recordBranchEnd(row);
-    }
-  }
-  async function loadPage(button, replace=false) {
-    if (button.disabled || (!replace && button.hidden) || !tree.contains(button)) return;
-    const signal = pageRequests.signal;
-    button.disabled = true;
-    if (!pendingPages.size) loadError = '';
-    pendingPages.add(button);
-    loading.hidden = false; loading.textContent = 'Loading…';
-    try {
-      const url = new URL(sidebar.dataset.sidebarUrl, location.href);
-      url.search = location.search;
-      url.searchParams.set('sidebar', sidebar.dataset.mode);
-      url.searchParams.set('sidebar_q', sidebarQuery);
-      url.searchParams.delete('cursor');
-      url.searchParams.delete('parent');
-      if (!replace && button.dataset.cursor) url.searchParams.set('cursor', button.dataset.cursor);
-      if (button.dataset.parent) url.searchParams.set('parent', button.dataset.parent);
-      const response = await fetch(url, {credentials:'same-origin', signal});
-      if (!response.ok) throw new Error('Could not load sidebar.');
-      const result = await response.json();
-      if (signal.aborted) return;
-      const fragment = document.createElement('template');
-      fragment.innerHTML = result.html;
-      if (replace) {
-        replaceTree(fragment.content, result.next);
-      } else {
-        if (sidebarQuery && treeNavigation && !button.dataset.parent) {
-          appendSearchFolders(fragment.content);
-        } else {
-          fragment.content.querySelectorAll('.folder-row').forEach(row => {
-            if (rowsById.has(row.dataset.folderId)) row.remove();
-          });
-          button.before(fragment.content);
-        }
-        button.dataset.cursor = result.next;
-        button.hidden = !result.next;
-        if (button.dataset.parent) rowsById.get(button.dataset.parent).dataset.childrenLoaded = 'true';
-      }
-      refreshRows();
-      renderTree();
-      empty.hidden = !sidebarQuery || Boolean(result.next || tree.querySelector('.folder-row, .library-entry'));
-      observer.unobserve(button);
-      if (!button.hidden) observer.observe(button);
-    } catch (error) {
-      if (!signal.aborted) loadError = error.message;
-    } finally {
-      if (!signal.aborted) {
-        button.disabled = false;
-        pendingPages.delete(button);
-        if (!pendingPages.size) {
-          loading.hidden = !loadError;
-          if (loadError) loading.textContent = loadError;
-        }
-      }
-    }
-  }
-  function loadChildren(row) {
-    if ((sidebarQuery && folderMode) || !tree.contains(row)) return;
-    row.dataset.childrenRequested = 'true';
-    let button = [...tree.querySelectorAll('.library-child-more')].find(item => item.dataset.parent === row.dataset.folderId);
-    if (!button) {
-      button = document.createElement('button'); button.type = 'button';
-      button.className = 'library-child-more'; button.textContent = 'Load more';
-      button.dataset.parent = row.dataset.folderId;
-      button.dataset.cursor = row.dataset.childrenNext || '';
-      let branchEnd = row;
-      for (let next = row.nextElementSibling; next?.classList.contains('folder-row'); next = next.nextElementSibling) {
-        let parent = next.dataset.parentId;
-        while (parent && parent !== row.dataset.folderId) parent = rowsById.get(parent)?.dataset.parentId;
-        if (!parent) break;
-        branchEnd = next;
-      }
-      branchEnd.after(button);
-      button.addEventListener('click', () => loadPage(button));
-      observer.observe(button);
-    }
-    button.hidden = false;
-    return loadPage(button);
-  }
-  const observer = new IntersectionObserver(items => {
-    for (const item of items) if (item.isIntersecting && item.target.dataset.cursor) loadPage(item.target);
-  }, {root:tree, rootMargin:'100px'});
-  observer.observe(more);
-  more.addEventListener('click', () => loadPage(more));
-  function searchSidebar() {
-    clearTimeout(searchTimer);
-    resetPageRequests();
-    sidebarQuery = search.value.trim();
-    searchCollapsed.clear();
-    replaceTree(document.createDocumentFragment());
-    rows.length = 0;
-    rowsById.clear();
-    empty.hidden = true;
-    loading.hidden = false;
-    loading.textContent = 'Loading…';
-    searchTimer = setTimeout(() => {
-      searchTimer = undefined;
-      loadPage(more, true);
-    }, 25);
   }
   const sortMenu = sidebar.querySelector('#library-sort-menu');
   sortMenu?.addEventListener('click', event => {
@@ -1165,7 +969,7 @@ document.addEventListener('DOMContentLoaded', () => {
       });
       if (!response.ok || !(await response.json()).deleted) throw new Error('Could not delete tag.');
       menu.hidePopover();
-      document.dispatchEvent(new CustomEvent('archivebox:tag-deleted', {detail: tagId}));
+      document.dispatchEvent(new CustomEvent('tag-deleted', {detail: tagId}));
       status.textContent = 'Tag deleted.';
       searchSidebar();
     } catch {
@@ -1174,26 +978,8 @@ document.addEventListener('DOMContentLoaded', () => {
       button.disabled = false;
     }
   });
-  search.addEventListener('input', () => {
-    if (sidebarQuery || search.value.trim()) searchSidebar();
-  });
   const searchToggle = sidebar.querySelector('.folder-search-toggle');
   const sectionLabel = sidebar.querySelector('.folder-section-label');
-  function toggleFolderSearch(open) {
-    search.hidden = !open;
-    sectionLabel.hidden = open;
-    searchToggle.setAttribute('aria-expanded', String(open));
-    searchToggle.setAttribute('aria-label', open ? 'Close sidebar search' : search.getAttribute('aria-label'));
-    searchToggle.title = open ? 'Close sidebar search' : search.getAttribute('aria-label');
-    if (open) search.focus();
-    else {
-      search.value = '';
-      if (sidebarQuery) searchSidebar();
-      searchToggle.focus();
-    }
-  }
-  if (sidebarQuery) toggleFolderSearch(true);
-  searchToggle.addEventListener('click', () => toggleFolderSearch(search.hidden));
   const tagName = sidebar.querySelector('.library-tag-name');
   const addTag = tagName ? sidebar.querySelector('.library-add') : null;
   if (addTag) {
@@ -1210,7 +996,7 @@ document.addEventListener('DOMContentLoaded', () => {
       addTag.title = open ? 'Cancel new tag' : 'Add tag';
       if (open) {tagName.value = ''; tagName.focus();}
       else {
-        if (searchTimer === undefined && !pendingPages.size) loading.hidden = true;
+        if (!paging.loading) loading.hidden = true;
         addTag.focus();
       }
     }
@@ -1243,13 +1029,6 @@ document.addEventListener('DOMContentLoaded', () => {
       } finally {tagName.disabled = false; addTag.disabled = false;}
     });
   }
-  search.addEventListener('keydown', event => {
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      event.stopPropagation();
-      toggleFolderSearch(false);
-    }
-  });
   const mobileToggle = sidebar.querySelector('.folder-mobile-toggle');
   const mobileViewport = sidebarLayout.viewport;
   let sidebarDwellTimer = null;
@@ -1285,8 +1064,6 @@ document.addEventListener('DOMContentLoaded', () => {
     showDesktopSidebar();
     mobileToggle.focus();
   });
-  // Any branches opened before the pager was available still need their children.
-  sidebarLayout.loadChildren = loadChildren;
   const params = new URLSearchParams(location.search);
   const domain = params.get('domain_label');
   if (sidebar.dataset.mode === 'domains' && domain && params.has('domain')) {
@@ -1303,8 +1080,8 @@ document.addEventListener('DOMContentLoaded', () => {
     } else {
       rowsById.get(domain).scrollIntoView({block: 'nearest'});
     }
+    renderTree();
   }
-  renderTree();
   // Public folders share navigation and exports, but have no move endpoint.
   if (!sidebar.dataset.moveUrl) return;
 
@@ -1460,7 +1237,7 @@ document.addEventListener('DOMContentLoaded', () => {
         target.classList.toggle('drop-before', position === 'before');
         target.classList.toggle('drop-after', position === 'after');
         target.classList.toggle('drop-active', position === 'inside');
-        if (position === 'inside' && !sidebarQuery && !isFolderExpanded(target.dataset.folderId) && target.querySelector('.folder-toggle') && !expandTimer) {
+        if (position === 'inside' && !paging.query && !isFolderExpanded(target.dataset.folderId) && target.querySelector('.folder-toggle') && !expandTimer) {
           expandTimer = setTimeout(() => {
             revealedFolders.add(target.dataset.folderId);
             if (!target.dataset.childrenLoaded) loadChildren(target);
@@ -1497,7 +1274,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const action = form.querySelector('select[name=action]');
         if (!destination || !action) {clearDrag(); status.textContent = 'Folder moves are unavailable for this account.'; return;}
         const id = target.dataset.smart === 'true' && target.dataset.container !== 'true' ? '' : target.dataset.folderId;
-        window.ArchiveBoxPicker.selectChoice(destination, id, target.querySelector('.folder-link')?.title || target.dataset.folderName);
+        window.RecordPicker.selectChoice(destination, id, target.querySelector('.folder-link')?.title || target.dataset.folderName);
         action.value = 'move_to_folder';
         clearDrag(); status.textContent = 'Moving snapshots…';
         form.requestSubmit(form.querySelector('button[name=index]'));
@@ -1511,7 +1288,7 @@ document.addEventListener('DOMContentLoaded', () => {
       window.archiveboxLibraryLayout?.initializeTags(form, added);
       for (const row of added) {
         if (!objectMode) initializeSnapshotDragging(row);
-        window.ArchiveBoxPicker.initialize(row);
+        window.RecordPicker.initialize(row);
       }
       return;
     }
@@ -1525,7 +1302,7 @@ document.addEventListener('DOMContentLoaded', () => {
       }
       window.archiveboxLibraryLayout?.initializeTags(form);
       if (form) {
-        window.ArchiveBoxPicker.initialize(form);
+        window.RecordPicker.initialize(form);
         initializeMenus(form);
       }
       if (!objectMode) initializeSnapshotDragging();

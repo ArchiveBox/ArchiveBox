@@ -1,5 +1,6 @@
 """Browser checks for native domain capture filter controls."""
 
+from django_url_filters.filters import split_filter_patterns
 from archivebox.tests.conftest import set_machine_config
 from archivebox.tests import require
 import re
@@ -116,7 +117,7 @@ def test_domain_scope_controls_and_blank_allowlist(live_server, browser_runtime,
             allow.get_by_role("button", name="Remove GitHub").click()
             expect(allow.get_by_role("switch", name="GitHub", exact=True)).not_to_be_checked()
             options = parse_qs(urlsplit(require(page.locator("#site-more-options").get_attribute("href"))).query)
-            patterns = Crawl.split_filter_patterns(options["url_filters_allowlist"][0])
+            patterns = split_filter_patterns(options["url_filters_allowlist"][0])
             assert patterns
             assert crawl.url_passes_compiled_filters("https://news.ycombinator.com/newest", allowlist=patterns, denylist=[])
             assert crawl.url_passes_compiled_filters("https://news.ycombinator.com/sitemap.xml", allowlist=patterns, denylist=[])

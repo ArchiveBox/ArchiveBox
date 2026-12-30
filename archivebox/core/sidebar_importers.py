@@ -11,7 +11,7 @@ from archivebox.core.sidebar_ranked import annotate_snapshot_metric, sidebar_cur
 from archivebox.importers.catalog import get_importer_providers, get_importers
 from archivebox.importers.models import ImporterSource
 from archivebox.plugins.discovery import USER_PLUGINS_DIR, get_plugin_catalog
-from archivebox.uuid_compat import compact_uuid
+from django_compact_uuid import compact_uuid
 
 
 CUSTOM_AI_FAMILY = "importer-family:custom-ai"

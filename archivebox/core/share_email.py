@@ -20,8 +20,8 @@ from archivebox.core.list_results_util import load_snapshot_list_results, snapsh
 from archivebox.core.models import Snapshot, SnapshotQuerySet
 from archivebox.core.permissions import discoverable_snapshots_queryset, folder_descendants
 from archivebox.core.routes_util import build_snapshot_detail_url
-from archivebox.misc.db import preview_query_budget, preview_timed_out
-from archivebox.misc.paginators import snapshot_page_count
+from django_queryset_pagination.db import preview_query_budget, preview_timed_out
+from django_queryset_pagination.paginators import queryset_page_count
 from archivebox.misc.serve_static import _open_archive_path
 
 
@@ -50,7 +50,7 @@ def folder_preview(request, folder):
             )
             # Only a fourth row can justify a separate total.
             rows = list(snapshots[:4])
-        count = len(rows) if len(rows) <= 3 else snapshot_page_count(snapshots, milliseconds=75)
+        count = len(rows) if len(rows) <= 3 else queryset_page_count(snapshots, milliseconds=75)
     except DatabaseError as error:
         if not preview_timed_out(error):
             raise

@@ -8,7 +8,8 @@ from django.core.exceptions import EmptyResultSet, FieldError, ValidationError
 from django.db.models import Exists, OuterRef, Q
 
 from archivebox.machine.models import Machine, NetworkInterface
-from archivebox.search.language import leaves, parse, sql_bounds
+from django_search_query_language import leaves
+from archivebox.search.language import parse, sql_bounds
 
 
 FIELDS = {prefix + field.name: field for prefix, model in (("", Machine), ("iface__", NetworkInterface)) for field in model._meta.fields}

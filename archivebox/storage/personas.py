@@ -377,7 +377,7 @@ def delete_local_persona(pk, name, lost):
 
 def delete_remote_persona(remote, pk, lost):
     from archivebox.misc.db import require_writable
-    from archivebox.uuid_compat import compact_uuid
+    from django_compact_uuid import compact_uuid
     from django.core.files.storage import FileSystemStorage
     from .connection import BACKENDS, delete_if_exists, remove_tree
     from .maintenance import remote_files

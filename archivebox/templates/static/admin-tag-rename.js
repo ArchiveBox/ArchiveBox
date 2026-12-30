@@ -91,8 +91,8 @@
                 url.searchParams.set("tag_label", result.name);
                 link.href = url.search;
                 link.title = result.name;
-                window.applyArchiveBoxTagColor(link, result.name);
-                window.applyArchiveBoxTagColor(cell.querySelector("[data-tag-rename-field]"), result.name);
+                window.applyTagColor(link, result.name);
+                window.applyTagColor(cell.querySelector("[data-tag-rename-field]"), result.name);
             }
             finish(cell);
         } catch (error) {

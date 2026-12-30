@@ -1,5 +1,6 @@
-import json
 from django import template
+from django.urls import reverse
+from django_search_field.templatetags.search_field import search_field as render_search_field
 from archivebox.search.language import ALIASES, OPERATORS, plugin_operators
 from archivebox.search.advanced import search_lookups
 from archivebox.search.fields import snapshot_plugin_choices
@@ -44,12 +45,19 @@ def search_field(context, value="", name="q", field_id="searchbar", placeholder=
     if admin:
         examples.insert(0, "failed_plugins__gt:5")
     return {
-        "placeholder": placeholder or "Search snapshots…",
-        "value": value or "",
-        "name": name,
-        "field_id": field_id,
-        "operators": json.dumps(operators),
+        **render_search_field(
+            context,
+            value,
+            name,
+            field_id,
+            placeholder or "Search snapshots…",
+            operators=operators,
+            suggestions=reverse("search-suggestions"),
+            list_fields=("tags", "plugins", "filetype"),
+            literal_fields=("meta",),
+            free_suggestions=("title", "url", "linksto", "linkedfrom", "after", "before", "bookmarked"),
+            examples=examples,
+        ),
+        "label": "Search snapshots",
         "lookups": search_lookups(admin, catalog=admin and is_superuser(request)),
-        "examples": json.dumps(examples),
-        "assets_in_head": context.get("search_field_assets_in_head"),
     }

@@ -93,7 +93,7 @@ def test_duplicate_requires_superuser_even_with_view_and_add_permissions(client,
 def test_persona_test_capture_uses_add_form_and_native_crawl_results(admin_client, admin_user, recursive_test_site):
     persona = Persona.objects.create(name="Research & notes", created_by=admin_user, config={"WGET_TIMEOUT": 75, "PERMISSIONS": "private"})
     page = admin_client.get(reverse("admin:personas_persona_change", args=[persona.pk]), HTTP_HOST=ADMIN_TEST_HOST)
-    action = next(action for action in page.context["archivebox_admin_actions"] if action["label"] == "Test capture")
+    action = next(action for action in page.context["admin_actions"] if action["label"] == "Test capture")
     assert parse_qs(urlsplit(action["url"]).query) == {"persona": [persona.name], "depth": ["0"], "max_urls": ["1"]}
     capture = admin_client.get(action["url"], HTTP_HOST=ADMIN_TEST_HOST)
     assert capture.status_code == 200

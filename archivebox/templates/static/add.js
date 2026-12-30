@@ -224,7 +224,7 @@
         }
         limits.addEventListener('toggle', updateMatches);
         section.addEventListener('input', updateMatches);
-        affinity.addEventListener('archivebox:load', updateMatches);
+        affinity.addEventListener('search:load', updateMatches);
         updateMatches();
     }
     const personaFieldKeys = {
@@ -408,7 +408,7 @@
         updatePersonaButtonHighlights(personaName);
         if (affinity) {
             affinity.value = effectiveConfig.CRAWL_AFFINITY || '';
-            affinity.dispatchEvent(new Event('archivebox:load'));
+            affinity.dispatchEvent(new Event('search:load'));
         }
         const concurrencyInput = document.querySelector('input[name="crawl_max_concurrent_snapshots"]');
         const concurrencyValue = effectiveConfig.CRAWL_MAX_CONCURRENT_SNAPSHOTS;
@@ -1464,7 +1464,6 @@
                 if (el.tagName === 'SELECT' && ![...el.options].some(option => option.value === value)) continue;
                 el.value = value;
                 if (el.type === 'hidden') {
-                    el.dispatchEvent(new Event('archivebox:sync-tags', {bubbles: true}));
                     el.dispatchEvent(new Event('change', {bubbles: true}));
                 }
             }
@@ -1496,9 +1495,9 @@
 
     function restorePrefilledField({el, value, checked}) {
         el.value = value;
-        if (el === affinity) el.dispatchEvent(new Event('archivebox:load'));
+        if (el === affinity) el.dispatchEvent(new Event('search:load'));
         if (el.type === 'checkbox' || el.type === 'radio') el.checked = checked;
-        if (el.type === 'hidden') el.dispatchEvent(new Event('archivebox:sync-tags', {bubbles: true}));
+        if (el.closest('.tag-editor-container')) el.dispatchEvent(new Event('change'));
         // Keep the visible quantity controls synchronized with their canonical inputs.
         el.dispatchEvent(new Event('input', {bubbles: true}));
     }

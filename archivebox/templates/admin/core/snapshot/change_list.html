@@ -104,15 +104,17 @@
 <script src="{% static 'admin/js/actions.js' %}" defer></script>
 {% endif %}
 {% endblock %}
-{% block extrastyle %}{{ block.super }}{% if not snapshot_list_assets %}<link rel="stylesheet" href="{% static 'library/folders.css' %}">{% endif %}{% endblock %}
+{% block extrastyle %}{{ block.super }}{% if not snapshot_list_assets %}<link rel="stylesheet" href="{% static 'django_folder_sidebar/folders.css' %}"><link rel="stylesheet" href="{% static 'library/folders.css' %}">{% endif %}{% endblock %}
 {% block extrahead %}
 {% if not embedded_changelist %}
 {% if snapshot_list_assets %}
 <script src="{% static 'snapshot-list.js' %}"></script>
 {% else %}
+<link rel="stylesheet" href="{% static 'django_search_field/field.css' %}">
 <link rel="stylesheet" href="{% static 'search/field.css' %}">
 <script src="{% static 'search/field.js' %}"></script>
-<script src="{% static 'library/layout.js' %}"></script>
+<script src="{% static 'django_search_field/field.js' %}"></script>
+<script src="{% static 'django_folder_sidebar/folders.js' %}"></script><script src="{% static 'library/layout.js' %}"></script>
 {% endif %}
 {% endif %}
 {% if admin_timing_clean_url %}<script>history.replaceState(history.state, '', '{{ admin_timing_clean_url|escapejs }}' + location.hash);</script>{% endif %}

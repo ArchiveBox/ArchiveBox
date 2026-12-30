@@ -169,7 +169,7 @@ def test_nonstaff_timing_query_never_emits_metrics(client, django_user_model, is
 
 
 def test_runnable_counter_omits_unknown_and_nonmatching_samples(tmp_path):
-    from archivebox.core.admin_timing import _read_schedstat, _runnable_metric
+    from django_admin_timing import _read_schedstat, _runnable_metric
 
     source = tmp_path / "schedstat"
     assert _read_schedstat(source) is None

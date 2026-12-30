@@ -23,7 +23,7 @@ from time import time
 from django.conf import settings
 from django.core.cache import cache, caches
 from django.db import DatabaseError, close_old_connections, connections
-from archivebox.misc.db import preview_query_budget, preview_timed_out
+from django_queryset_pagination.db import preview_query_budget, preview_timed_out
 from django.db.models import Count, Exists, F, Max, Min, OuterRef, Q, RowRange, Sum, Window
 from django.db.models.functions import Coalesce, Greatest, Now, Substr
 from django.utils import timezone
@@ -519,9 +519,9 @@ def snapshot_list_count(queryset, *, refresh=True):
         def refresh_counts():
             try:
                 close_old_connections()
-                from archivebox.misc.paginators import snapshot_page_count
+                from django_queryset_pagination.paginators import queryset_page_count
 
-                count = snapshot_page_count(queryset)
+                count = queryset_page_count(queryset)
                 if count is not None:
                     cache.set(key, {"count": count, "sampled_at": time()}, timeout=3600)
             except Exception:

@@ -18,7 +18,8 @@ from archivebox.config.common import get_request_config
 from archivebox.core.domain_grouping import domain_authority_from_key
 from archivebox.core.models import ArchiveResult, Folder, Snapshot, Tag, SnapshotQuerySet
 from archivebox.core.permissions import can_view_snapshots, discoverable_snapshots_queryset, is_admin_user, is_superuser, scoped_records
-from archivebox.search.language import ALIASES, FILETYPE_EXTENSIONS, literal_pattern, substring
+from django_search_query_language import literal_pattern, substring
+from archivebox.search.language import ALIASES, FILETYPE_EXTENSIONS
 
 
 def snapshot_plugin_choices():

@@ -27,7 +27,7 @@ from archivebox.core.admin_site import archivebox_admin
 from archivebox.core.list_results_util import favicon_results, snapshot_favicon_data
 from archivebox.core.models import Snapshot
 from archivebox.core.domain_grouping import domain_key_from_url, domain_row_data, domains_with_nested_suffixes
-from archivebox.misc.paginators import snapshot_page_count
+from django_queryset_pagination.paginators import queryset_page_count
 from archivebox.progressmonitor.collection import _refresh_lock, refresh_context
 from archivebox.core.permissions import PERMISSIONS_PUBLIC, get_snapshot_permissions
 from archivebox.core.routes_util import build_original_url, build_snapshot_detail_url, build_snapshot_export_urls, is_snapshot_subdomain
@@ -269,7 +269,7 @@ def index(request):
                     # Match the legacy-host fallback used by domain_page_summary.
                     matches = snapshots.filter(reversed_domain=domain_key_from_url(root.url))
                 remaining = int((deadline - monotonic()) * 1000)
-                total = snapshot_page_count(matches, milliseconds=remaining) if remaining > 0 else None
+                total = queryset_page_count(matches, milliseconds=remaining) if remaining > 0 else None
                 if total is not None:
                     row["snapshot_count"] = total
                 elif nested or row.get("totals_limited"):

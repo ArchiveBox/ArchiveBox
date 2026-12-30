@@ -173,7 +173,7 @@ def prepare_crawl_owner_transfer(
     """
     from archivebox.config import CONSTANTS
     from archivebox.core.models import Snapshot
-    from archivebox.uuid_compat import compact_uuid
+    from django_compact_uuid import compact_uuid
     from archivebox.workers.archive_jobs import archive_progress
 
     destination = destination.resolve(strict=True)
@@ -290,7 +290,7 @@ def transfer_inactive_crawl_owner(
     from archivebox.storage.move import move_snapshot
     from archivebox.storage.workers import active_upload, replace_output
     from time import time
-    from archivebox.uuid_compat import compact_uuid
+    from django_compact_uuid import compact_uuid
 
     from django.contrib.auth import get_user_model
     from django.db import connection, transaction

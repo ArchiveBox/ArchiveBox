@@ -230,7 +230,7 @@
     const e = eventOf(current);
     $("match-fields").hidden = !canSearch(current);
     $("match-query").value = current.query || "";
-    $("match-query").dispatchEvent(new Event("archivebox:load"));
+    $("match-query").dispatchEvent(new Event("search:load"));
     const previous = window.jQuery($("scope"));
     if (previous.data("select2")) previous.select2("destroy");
     // Each event owns its control. A pending folder lookup from a previous
@@ -242,7 +242,8 @@
     $("scope-field").hidden = !e.membership && !e.tag && !e.relationship;
     $("scope-label").textContent = e.membership ? "Folder" : e.tag ? "Tag" : "Relationship";
     if (e.membership) {
-      scope.dataset.picker = "folder";
+      scope.dataset.picker = "/api/v1/core/folders/autocomplete/";
+      scope.dataset.pickerLabel = "Find a folder";
       const placeholder = new Option("Choose a folder", "", true, true);
       placeholder.disabled = true;
       scope.add(placeholder);
@@ -250,8 +251,8 @@
       wildcard.dataset.pickerFixed = "";
       scope.add(wildcard);
       const selected = folderOf(current);
-      if (selected) window.ArchiveBoxPicker.selectChoice(scope, selected.id, selected.name);
-      window.ArchiveBoxPicker.mount(scope);
+      if (selected) window.RecordPicker.selectChoice(scope, selected.id, selected.name);
+      window.RecordPicker.mount(scope);
     } else if (e.tag) {
       const selected = current.tag_id === "*" ? anyTag : { id: current.tag_id, name: current.tag_name };
       scope.add(new Option("", ""));
@@ -266,7 +267,7 @@
           transport(params, success, failure) {
             const term = params.data.term || "";
             const controller = new AbortController();
-            const lookup = window.ArchiveBoxPicker.lookup("tag");
+            const lookup = window.RecordPicker.lookup("/api/v1/core/tags/autocomplete/");
             lookup(term, controller.signal, params.data.after)
               .then(({ choices, next }) => {
                 cursor = next;
@@ -355,7 +356,7 @@
         "Visibility",
       );
     if (a.type === "move_folder")
-      return '<select data-picker="folder" data-picker-destination="true" aria-label="Destination folder">' +
+      return '<select data-picker="/api/v1/core/folders/autocomplete/" data-picker-label="Find a folder" data-picker-destination="true" aria-label="Destination folder">' +
         '<option value="">No folder</option>' +
         (a.value ? `<option value="${esc(a.value)}" selected>${esc(folders.get(a.value)?.name || "Unavailable folder")}</option>` : "") +
         '</select>';
@@ -462,7 +463,7 @@
       const placeholder = row.querySelector("[data-tag-editor]");
       if (placeholder) mountTagEditor(current.actions[Number(row.dataset.index)], placeholder);
     }
-    window.ArchiveBoxPicker.initialize($("actions"));
+    window.RecordPicker.initialize($("actions"));
     $("action-count").textContent = current.actions.length;
     $("keep-last-response-option").hidden = !current.actions.some((action) => action.type === "http_request");
     $("keep-last-response").checked = !!current.keep_last_response;
@@ -628,7 +629,7 @@
     if (id && id !== "*") folders.set(id, { id, name: select.selectedOptions[0].textContent });
   }
   $("actions").onchange = (e) => {
-    if (!e.target.matches('[data-picker="folder"]')) return;
+    if (!e.target.matches('[data-picker="/api/v1/core/folders/autocomplete/"]')) return;
     rememberFolder(e.target);
     current.actions[Number(e.target.closest(".action-row").dataset.index)].value = e.target.value;
     setDirty();

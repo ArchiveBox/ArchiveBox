@@ -273,7 +273,7 @@ def check_native_result_detail(browser, origin, admin_user, result, mode):
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     page.locator(".result-files-frame").scroll_into_view_if_needed()
     expect(page.frame_locator(".result-files-frame").get_by_text("main.png", exact=True)).to_be_visible()
-    expect(page.locator(".archivebox-toolbar button[name='_continue']")).to_be_visible()
+    expect(page.locator(".admin-toolbar button[name='_continue']")).to_be_visible()
     page.locator(".result-fields > summary").click()
     expect(page.get_by_role("button", name="Copy replay command")).to_have_attribute(
         "data-command-url",

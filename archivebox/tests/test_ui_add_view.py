@@ -1749,7 +1749,7 @@ def test_crawl_affinity(client, admin_user, initialized_persona, add_staff):
     client.force_login(add_staff)
     page = client.get(reverse("add"), HTTP_HOST=ADMIN_HOST)
     assert fromstring(page.content).xpath('//div[@id="crawl-affinity"]//input/@value') == [other]
-    assert b"search/field.js" in page.content and b"search/field.css" in page.content
+    assert b"django_search_field/field.js" in page.content and b"django_search_field/field.css" in page.content
     selected = client.get(reverse("add"), {"persona_config": initialized_persona.name}, HTTP_HOST=ADMIN_HOST)
     assert selected.json()["effective_config"]["CRAWL_AFFINITY"] == other
     pin = f'os_arch__iexact:"{machine.os_arch}"'

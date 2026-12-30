@@ -6,24 +6,26 @@ import json
 import threading
 import time
 from contextlib import ExitStack
-from contextvars import copy_context
 from copy import copy
+from functools import partial
 from itertools import batched
-from queue import Empty, Full, Queue
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
-from django.core.cache import caches
 from django.core.exceptions import ValidationError
 from django.db import close_old_connections, connections
 from django.db.models import Case, CharField, Q, Value, When
 from django.db.models.functions import Cast
 from django.http import HttpResponse, HttpResponseBadRequest, HttpResponseForbidden, QueryDict, StreamingHttpResponse
 
+from django_search_stream import SearchResultCache, search_fragment_due, search_worker
+from django_search_stream import search_state as get_search_state
+
 from archivebox.search.progress import SearchProgress
 from archivebox.search.config import get_search_mode, get_search_mode_base
 from archivebox.misc.util import equivalent_urls
-from archivebox.search.language import owner_predicate, sql_predicate_cost, url_prefix_upper_bound
+from django_queryset_pagination.paginators import sql_predicate_cost
+from archivebox.search.language import owner_predicate, url_prefix_upper_bound
 from archivebox.search.query import (
     MAX_SEARCH_RANK_IDS,
     IncompleteSearch,
@@ -33,15 +35,7 @@ from archivebox.search.query import (
 )
 
 
-SEARCH_RESULT_CACHE_TTL = 60
-
-
-def search_state(request, key):
-    cache = caches["search_results"]
-    generation = request.headers.get("X-ArchiveBox-Search-Generation") or cache.get(key)
-    if not isinstance(generation, str) or len(generation) != 32 or not all(c in "0123456789abcdef" for c in generation):
-        return None
-    return cache.get(f"{key}:{generation}")
+search_state = partial(get_search_state, cache_alias="search_results", generation_header="X-ArchiveBox-Search-Generation")
 
 
 def ranked_page_ids(scope, ids, *, start, size):
@@ -571,77 +565,20 @@ def snapshot_search_stream_response(
         last_sent_at = time.monotonic()
         stream_max_delay = 0.05
         stream_padding = " " * 4096
-        queue = Queue(maxsize=256)
-        stop_event = threading.Event()
-        cache = caches["search_results"]
-        state_key = f"{cache_key}:{generation}"
-        last_cached_at = time.monotonic()
-        cached_generation = None
-
         scan_partial = False
+        cache = SearchResultCache(cache_key, generation, cache_alias="search_results")
+        await cache.publish()
 
-        def cache_results(done):
-            nonlocal last_cached_at, cached_generation
-            partial = bool(scan_partial or (search and search.partial))
-            state = {"ids": ids, "done": done, "partial": partial}
-            if total is not None:
-                state["count"] = total
-            cache.set(state_key, state, SEARCH_RESULT_CACHE_TTL)
-            cached_generation = len(ids), done, partial
-            last_cached_at = time.monotonic()
-
-        await asyncio.to_thread(cache_results, False)
-        # Sorts and exports resolve the latest submission by scope. Each stream
-        # updates only its own generation, even when another tab repeats it.
-        await cache.aset(cache_key, generation, timeout=None)
-
-        def emit(item):
-            while not stop_event.is_set():
-                try:
-                    queue.put(item, timeout=0.1)
-                    return
-                except Full:
-                    continue
-
-        def next_batch(limit):
-            # A producer may find several rows then block on remote storage.
-            # Flush on the consumer clock even when no next match arrives.
-            batch = []
-            try:
-                batch.append(queue.get(timeout=stream_max_delay))
-                while len(batch) < limit:
-                    batch.append(queue.get_nowait())
-            except Empty:
-                pass
-            return batch
-
-        def run_search():
-            with ExitStack() as stack:
-                if progress:
-                    stack.enter_context(progress.phase("matching"))
-                    stack.enter_context(connections[base_queryset.db].execute_wrapper(progress.sql))
-                produce()
-
-        def produce():
+        def produce(stop_event, emit):
             nonlocal scan_partial
             iterator = None
-            db = raw_sqlite = None
             try:
-                close_old_connections()
-                db = connections[base_queryset.db]
-                if db.vendor == "sqlite":
-                    # A replaced search may still be inside one long SQL scan
-                    # with no rows to yield. Stop that worker's own statement
-                    # as soon as the HTTP stream disconnects.
-                    db.ensure_connection()
-                    raw_sqlite = db.connection
-                    raw_sqlite.set_progress_handler(stop_event.is_set, 10_000)
                 if ranked_query is not None and stream_fragments and not ordered_page:
                     # The bookmarked page uses its own SQL slice and requests
                     # a footer only if that slice includes a lookahead.
                     return
                 if page_query is not None:
-                    from archivebox.misc.paginators import iter_snapshot_page
+                    from django_queryset_pagination.paginators import iter_queryset_page
 
                     if stream_fragments and search and search.indexed_evidence:
                         # The index can prove a match before we know its final
@@ -652,7 +589,7 @@ def snapshot_search_stream_response(
                         if isinstance(quick, Q) and quick != search.complete_sql_predicate:
                             if match := next(search.indexed_witnesses(quick), None):
                                 emit(match)
-                    iterator = iter_snapshot_page(
+                    iterator = iter_queryset_page(
                         page_query.values_list("pk", flat=True),
                         base_queryset=base_queryset.model.objects.using(base_queryset.db).values_list("pk", flat=True),
                         start=0,
@@ -710,26 +647,28 @@ def snapshot_search_stream_response(
                 # The preview remains useful, but its IDs must never become
                 # authoritative for a later select-across POST.
                 scan_partial = True
-            except BaseException as err:
-                emit(err)
             finally:
                 if iterator is not None:
                     try:
                         iterator.close()
                     except AttributeError:
                         pass
-                if raw_sqlite is not None and db is not None and db.connection is raw_sqlite:
-                    raw_sqlite.set_progress_handler(None, 0)
-                close_old_connections()
-                emit(None)
 
         fragment_count = fragment_at = 0
         cursor = "start"
         page_filled = False
-        try:
-            # Preserve the streaming request's context through SQL and filesystem
-            # search, so its work stays attached to the requesting user and trace.
-            threading.Thread(target=copy_context().run, args=(run_search,), name=thread_name, daemon=True).start()
+        with ExitStack() as stack:
+            if progress:
+                stack.callback(progress.print_first_result_trace)
+            next_batch = stack.enter_context(
+                search_worker(
+                    produce,
+                    using=base_queryset.db,
+                    progress=progress,
+                    thread_name=thread_name,
+                    stream_max_delay=stream_max_delay,
+                )
+            )
             yield f"0{stream_padding}\n"
             heartbeat = time.monotonic()
             last_work, work_sent_at = None, 0
@@ -738,7 +677,7 @@ def snapshot_search_stream_response(
                 indexed_match = None
                 # Publish the first row on its own before batching the rest,
                 # even when a fast producer already filled the queue.
-                for item in await asyncio.to_thread(next_batch, 1 if not last_sent else queue.maxsize):
+                for item in await asyncio.to_thread(next_batch, 1 if not last_sent else None):
                     if isinstance(item, BaseException):
                         raise item
                     if item is None:
@@ -752,20 +691,24 @@ def snapshot_search_stream_response(
                             progress.mark_first_result("scoped_id_dequeued")
                         ids.append(item)
                 now = time.monotonic()
-                if now - last_cached_at >= SEARCH_RESULT_CACHE_TTL / 2:
-                    await asyncio.to_thread(cache_results, False)
+                if cache.refresh_due(now):
+                    await cache.update(ids, False, bool(scan_partial or (search and search.partial)), total)
                 needs_preview = fragment_due = False
                 if stream_fragments:
-                    added = len(ids) - fragment_count
-                    needs_preview = not fragment_at and bool(ids or indexed_match) and not done
-                    page_ready = bool(ids) and fragment_count < page_size + 1 <= len(ids)
-                    revised_sort_page = not requested_sort or fragment_count < page_size or added >= page_size
-                    needs_rows = not page_filled and bool(added) and revised_sort_page and (page_ready or now - fragment_at >= 0.3)
-                    needs_final = done and (not page_token or not fragment_count or bool(added))
-                    fragment_due = needs_preview or needs_rows or needs_final
+                    needs_preview, fragment_due = search_fragment_due(
+                        len(ids),
+                        done,
+                        now=now,
+                        page_size=page_size,
+                        requested_sort=requested_sort,
+                        fragment_count=fragment_count,
+                        fragment_at=fragment_at,
+                        page_filled=page_filled,
+                        indexed_match=indexed_match,
+                        page_token=page_token,
+                    )
                 if fragment_due or done or (len(ids) != last_sent and (not last_sent or now - last_sent_at >= stream_max_delay)):
-                    if cached_generation != (len(ids), done, bool(scan_partial or (search and search.partial))):
-                        await asyncio.to_thread(cache_results, done)
+                    await cache.update(ids, done, bool(scan_partial or (search and search.partial)), total)
                     first_count = not last_sent and bool(ids)
                     count_line = None
                     count = total if total is not None else len(ids)
@@ -836,10 +779,6 @@ def snapshot_search_stream_response(
                 if now - heartbeat >= 10:
                     heartbeat = now
                     yield "\n"
-        finally:
-            stop_event.set()
-            if progress:
-                progress.print_first_result_trace()
 
     response = StreamingHttpResponse(snapshot_ids(), content_type="text/plain")
     setattr(response, "_archivebox_defer_stream_end", True)

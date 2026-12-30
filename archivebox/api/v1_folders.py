@@ -11,7 +11,7 @@ from pydantic import Field
 
 from archivebox.core.models import Folder, Snapshot
 from archivebox.core.smart_folders import OPERATORS, RuleQuery
-from archivebox.uuid_compat import compact_uuid
+from django_compact_uuid import compact_uuid
 from .auth import authenticated_user_from_request
 
 router = Router(tags=["Folders"])

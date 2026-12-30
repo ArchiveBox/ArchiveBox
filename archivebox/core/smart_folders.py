@@ -1,40 +1,20 @@
 """Model-derived, parameterized snapshot predicates shared by folder views and exports."""
 
-from typing import cast
-from datetime import timedelta
-from decimal import Decimal, InvalidOperation
 from functools import cached_property, lru_cache
 
-from django.conf import settings
+import django_rule_query
 from django.core.exceptions import ValidationError
 from django.db import models
-from django.db.models import Q, Exists, OuterRef, F, Value, Field
+from django.db.models import Q, Exists, OuterRef, F, Value
 from django.db.models.functions import Cast, Concat, MD5
-from django.utils import timezone
 
 CHILDREN_RULES = {"field": "folder", "lookup": "in_children", "value": "self"}
 OPERATORS = {
-    "exact": "is",
-    "not_exact": "is not",
-    "icontains": "contains",
-    "not_contains": "does not contain",
-    "istartswith": "starts with",
-    "iendswith": "ends with",
-    "in": "is one of",
-    "not_in": "is not one of",
-    "gt": "is greater than",
-    "gte": "is at least",
-    "lt": "is less than",
-    "lte": "is at most",
-    "isnull": "is empty",
-    "present": "is present",
-    "past_days": "in the last days",
-    "has_key": "has key",
+    **django_rule_query.OPERATORS,
     "in_folder": "is in folder",
     "not_in_folder": "is not in folder",
     "in_children": "is in children of",
 }
-UNITS = {"B": 1, "KB": 1000, "MB": 1000**2, "GB": 1000**3, "TB": 1000**4, "KiB": 1024, "MiB": 1024**2, "GiB": 1024**3}
 
 
 @lru_cache(maxsize=1)
@@ -65,45 +45,6 @@ def model_fields():
     return fields
 
 
-def field_spec(name, field):
-    from archivebox.core.models import Snapshot
-
-    model, labels = Snapshot, []
-    descriptor = field
-    for part in name.split("__"):
-        if model is None:
-            raise ValueError(name)
-        descriptor = model._meta.get_field(part)
-        if descriptor.is_relation and descriptor.related_model is not None:
-            model = descriptor.related_model
-            label = model._meta.verbose_name_plural if descriptor.one_to_many or descriptor.many_to_many else model._meta.verbose_name
-        else:
-            label = cast(Field, descriptor).verbose_name
-        labels.append(str(label).capitalize())
-    if isinstance(field, models.BooleanField):
-        kind, lookups = "boolean", ["exact", "not_exact", "isnull", "present"]
-    elif isinstance(field, (models.IntegerField, models.FloatField, models.DecimalField)):
-        kind, lookups = "number", ["exact", "not_exact", "gt", "gte", "lt", "lte", "in", "not_in", "isnull", "present"]
-    elif isinstance(field, (models.DateField, models.TimeField)):
-        kind, lookups = "date", ["exact", "gt", "gte", "lt", "lte", "past_days", "isnull", "present"]
-    elif isinstance(field, models.JSONField):
-        kind, lookups = "json", ["exact", "not_exact", "has_key", "isnull", "present"]
-    else:
-        kind, lookups = (
-            "text",
-            ["exact", "not_exact", "icontains", "not_contains", "istartswith", "iendswith", "in", "not_in", "isnull", "present"],
-        )
-    return {
-        "name": name,
-        "label": " → ".join(labels),
-        "type": kind,
-        "operators": lookups,
-        "choices": list(field.flatchoices) if field.choices else [],
-        "related_model": descriptor.related_model._meta.label_lower if descriptor.related_model is not None else None,
-        "units": list(UNITS) if kind == "number" and ("bytes" in str(field.help_text).lower() or name.endswith("_size")) else [],
-    }
-
-
 # Count plugins, not attempts. A hook can report multiple results and a
 # successful metadata-only operation need not have saved any output.
 PLUGIN_COUNTS = {
@@ -125,50 +66,10 @@ def plugin_count(name):
     return Coalesce(models.Subquery(counts.values("total")), 0)
 
 
-def clean_field_value(field, spec, lookup, value):
-    """Use identical typed comparisons in the builder and plugin-scoped searches."""
-    if lookup in {"isnull", "present"}:
-        value, lookup = lookup == "isnull", "isnull"
-    elif lookup == "past_days":
-        try:
-            days = int(value)
-            if not 0 <= days <= 365000:
-                raise ValueError
-            value = timezone.now() - timedelta(days=days)
-            if not isinstance(field, models.DateTimeField):
-                value = value.date()
-            lookup = "gte"
-        except (ValueError, TypeError, OverflowError) as error:
-            raise ValidationError("Enter a valid number of days.") from error
-    else:
-        values = value if lookup == "in" else [value]
-        if not isinstance(values, list) or not values or len(values) > 100:
-            raise ValidationError("Enter between 1 and 100 values.")
-        cleaned = []
-        for item in values:
-            try:
-                if isinstance(item, dict) and spec["units"]:
-                    amount = Decimal(str(item["amount"])) * UNITS[item["unit"]]
-                    if not amount.is_finite() or amount != amount.to_integral_value():
-                        raise ValueError
-                    item = int(amount)
-                if lookup != "has_key":
-                    item = field.clean(item, None)
-                    if isinstance(field, models.DateTimeField) and item is not None and settings.USE_TZ and timezone.is_naive(item):
-                        item = timezone.make_aware(item, timezone.get_default_timezone())
-                if lookup in {"icontains", "istartswith", "iendswith"} and not item:
-                    raise ValueError
-                cleaned.append(item)
-            except (ValueError, TypeError, KeyError, InvalidOperation, OverflowError) as error:
-                raise ValidationError("Enter a valid value for this field.") from error
-        value = cleaned if lookup == "in" else cleaned[0]
-    return lookup, value
+NEGATIVE_LOOKUPS = {**django_rule_query.NEGATIVE_LOOKUPS, "not_in_folder": "in_folder"}
 
 
-NEGATIVE_LOOKUPS = {"not_exact": "exact", "not_contains": "icontains", "not_in": "in", "not_in_folder": "in_folder"}
-
-
-class RuleQuery:
+class RuleQuery(django_rule_query.RuleQuery):
     @staticmethod
     def viewer_only(rules):
         return isinstance(rules, dict) and "viewer" in rules and not rules.keys() & {"query", "field", "op"}
@@ -196,6 +97,10 @@ class RuleQuery:
         return filtered if filtered is not None else queryset.none()
 
     def __init__(self, folders=None, *, validate=False, freeze_limits=False, scope=None):
+        from archivebox.core.models import Snapshot
+
+        self.model = Snapshot
+        self.fields = model_fields()
         self.scope = scope
         self.uses_url_count = False
         self._folders = folders
@@ -264,11 +169,11 @@ class RuleQuery:
             # playlist again before applying the user's filters and sort.
             return Q(pk__in=matches.values("pk")[:limit])
         if limit <= 1000:
-            from archivebox.misc.paginators import snapshot_page
+            from django_queryset_pagination.paginators import queryset_page
 
             # Reuse the bounded order-index probe for small playlists, avoiding
             # a full sort of a large folder before applying its limit.
-            ids = snapshot_page(
+            ids = queryset_page(
                 matches.values_list("pk", flat=True),
                 base_queryset=Snapshot.objects.values_list("pk", flat=True),
                 start=0,
@@ -293,7 +198,9 @@ class RuleQuery:
     @staticmethod
     @lru_cache(maxsize=1)
     def schema():
-        result = [field_spec(name, field) for name, (field, _) in model_fields().items() if name != "folder"]
+        from archivebox.core.models import Snapshot
+
+        result = [django_rule_query.field_spec(Snapshot, name, field) for name, (field, _) in model_fields().items() if name != "folder"]
         for name in PLUGIN_COUNTS:
             result.append(
                 dict(
@@ -353,7 +260,7 @@ class RuleQuery:
 
     def named_folders(self, value, stack, *, public=False):
         from archivebox.core.models import Folder
-        from archivebox.search.language import literal_pattern
+        from django_search_query_language import literal_pattern
 
         by_id = {folder.pk: folder for folder in self.folders.values()}
         candidates = Folder.tree(public=True, folders=by_id.values()) if public else by_id.values()
@@ -371,137 +278,107 @@ class RuleQuery:
         return result
 
     def compile(self, rules, stack=()):
-        from archivebox.core.models import Snapshot
-
-        count = 0
-
-        def build(node, depth=0):
-            nonlocal count
-            count += 1
-            if count > 100 or depth > 8 or not isinstance(node, dict):
-                raise ValidationError("Use at most 100 rules and 8 nested groups.")
-            if "query" in node:
-                from archivebox.search.interpreter import SnapshotSearch
-
-                try:
-                    if not isinstance(node["query"], str) or not node["query"].strip():
-                        raise ValueError("Enter a search expression.")
-                    # Stored builder conditions intersect the search, so matching
-                    # peers must also satisfy those conditions before grouping.
-                    scope = self.scope if self.scope is not None else Snapshot.objects.all()
-                    advanced = None
-                    if "field" in node or "op" in node:
-                        advanced = build({key: value for key, value in node.items() if key != "query"}, depth)
-                        scope = scope.filter(advanced)
-                    plan = SnapshotSearch(scope, node["query"], rules=self, stack=stack)
-                except (ValueError, OverflowError, RecursionError) as error:
-                    raise ValidationError(str(error)) from error
-                if len(plan.sql) != len(plan.terms):
-                    # This same predicate drives folder deletion, bulk moves and rules,
-                    # sometimes inside a write transaction. Missing evidence from a bounded
-                    # backend scan must never be interpreted as a definitive non-match.
-                    raise ValidationError(
-                        "Saved folders require complete membership. Use database fields such as title:, tags: or meta: "
-                        "instead of full-text or link searches.",
-                    )
-                query = plan.complete_sql_predicate
-                # Historical rule trees stay in their typed, lossless representation.
-                # Adding search intersects the entire tree, including a negated root.
-                if advanced is not None:
-                    query &= advanced
-                return query
-            if "op" in node:
-                op, children = node.get("op"), node.get("rules")
-                if (
-                    op not in {"AND", "OR", "NOT"}
-                    or not isinstance(children, list)
-                    or not 1 <= len(children) <= 2
-                    or (op == "NOT" and len(children) != 1)
-                ):
-                    raise ValidationError("AND/OR groups take one or two members; NOT takes one group or condition.")
-                parts = [build(child, depth + 1) for child in children]
-                result = parts[0]
-                for part in parts[1:]:
-                    result = result & part if op == "AND" else result | part
-                if op == "NOT":
-                    # SQLite can seek IS NULL, but NOT (column IS NOT NULL)
-                    # scans the index. Keep simple null predicates sargable.
-                    if len(result.children) == 1 and isinstance(result.children[0], tuple) and result.children[0][0].endswith("__isnull"):
-                        name, value = result.children[0]
-                        return Q(**{name: not value})
-                    return ~result
-                return result
-            name, lookup, value = node.get("field"), node.get("lookup"), node.get("value")
-            spec = self.specs.get(name)
-            if not spec or not isinstance(lookup, str) or lookup not in spec["operators"]:
-                raise ValidationError("Choose a supported model field and comparison.")
-            if name in PLUGIN_COUNTS:
-                if isinstance(value, str) and value in PLUGIN_COUNTS:
-                    rhs = plugin_count(value)
-                else:
-                    rhs = models.PositiveIntegerField().clean(value, None)
-                lhs = plugin_count(name)
-                comparison = lhs.get_lookup(lookup)
-                if comparison is None:
-                    raise ValidationError("Choose a supported comparison.")
-                return Q(comparison(lhs, rhs))
-            negative = lookup in NEGATIVE_LOOKUPS
-            lookup = NEGATIVE_LOOKUPS.get(lookup, lookup)
-            if name == "folder":
-                if lookup == "in_children":
-                    parent = stack[-1] if value == "self" and stack else str(value)
-                    if parent not in self.folders and self.validate:
-                        raise ValidationError("Choose an existing parent folder.")
-                    result = Q(pk__in=[])
-                    physical, pending, visited = [], [parent], set()
-                    while pending:
-                        key = pending.pop()
-                        if key in visited:
-                            raise ValidationError("Folders cannot contain a cycle.")
-                        visited.add(key)
-                        # Include any remaining source rows during a partial move.
-                        children = self.children.get(key, ())
-                        if key in self.folders and (self.folders[key].is_container or children):
-                            physical.append(key)
-                        for child in children:
-                            if child.is_container and not child.rules.get("limit"):
-                                pending.append(str(child.pk))
-                            elif child.is_smart:
-                                result |= self.folder(child.pk, stack)
-                            else:
-                                physical.append(str(child.pk))
-                    result |= Q(folder_id__in=physical)
-                else:
-                    if value != "*" and str(value) not in self.folders and self.validate:
-                        raise ValidationError("Choose an existing folder or ANY.")
-                    if value == "*":
-                        result, negative = Q(folder__isnull=negative), False
-                    else:
-                        result = self.folder(value, stack)
-            else:
-                field, multi = model_fields().get(name, (models.CharField(), False))
-                lookup, value = clean_field_value(field, spec, lookup, value)
-                if name == "domain":
-                    result = Snapshot.objects.domain_rule_q(lookup, value)
-                elif name == "tags__name" and lookup != "isnull":
-                    from archivebox.search.language import snapshots_with_matching_tags
-
-                    # Match tag names once, then find snapshots by their link
-                    # IDs. Empty-tag checks still need the original outer join.
-                    result = snapshots_with_matching_tags(Q(**{f"name__{lookup}": value}))
-                elif multi:
-                    result = Q(Exists(Snapshot.objects.filter(pk=OuterRef("pk")).filter(**{f"{name}__{lookup}": value})))
-                else:
-                    result = Q(**{f"{name}__{lookup}": value})
-            return ~result if negative else result
-
         # A viewer can be the only condition on a new folder. Never interpret
         # a missing plugin or an empty draft as a match for the whole library.
         if self.viewer_only(rules):
             if viewer_query := self.viewer_query(rules):
-                return build({"query": viewer_query})
+                return super().compile({"query": viewer_query}, stack=stack)
             from archivebox.plugins.discovery import get_snapshot_list_views
 
             if isinstance(rules["viewer"], str) and rules["viewer"] not in get_snapshot_list_views():
                 return Q(pk__in=[])
-        return build(rules)
+        return super().compile(rules, stack=stack)
+
+    def compile_node(self, node, build, depth, *, stack):
+        if "query" not in node:
+            return super().compile_node(node, build, depth, stack=stack)
+        from archivebox.search.interpreter import SnapshotSearch
+
+        try:
+            if not isinstance(node["query"], str) or not node["query"].strip():
+                raise ValueError("Enter a search expression.")
+            # Stored builder conditions intersect the search, so matching
+            # peers must also satisfy those conditions before grouping.
+            scope = self.scope if self.scope is not None else self.model.objects.all()
+            advanced = None
+            if "field" in node or "op" in node:
+                advanced = build({key: value for key, value in node.items() if key != "query"}, depth)
+                scope = scope.filter(advanced)
+            plan = SnapshotSearch(scope, node["query"], rules=self, stack=stack)
+        except (ValueError, OverflowError, RecursionError) as error:
+            raise ValidationError(str(error)) from error
+        if len(plan.sql) != len(plan.terms):
+            # This same predicate drives folder deletion, bulk moves and rules,
+            # sometimes inside a write transaction. Missing evidence from a bounded
+            # backend scan must never be interpreted as a definitive non-match.
+            raise ValidationError(
+                "Saved folders require complete membership. Use database fields such as title:, tags: or meta: "
+                "instead of full-text or link searches.",
+            )
+        query = plan.complete_sql_predicate
+        # Historical rule trees stay in their typed, lossless representation.
+        # Adding search intersects the entire tree, including a negated root.
+        if advanced is not None:
+            query &= advanced
+        return query
+
+    def compile_field(self, name, lookup, value, *, stack):
+        if name in PLUGIN_COUNTS:
+            if isinstance(value, str) and value in PLUGIN_COUNTS:
+                rhs = plugin_count(value)
+            else:
+                rhs = models.PositiveIntegerField().clean(value, None)
+            lhs = plugin_count(name)
+            comparison = lhs.get_lookup(lookup)
+            if comparison is None:
+                raise ValidationError("Choose a supported comparison.")
+            return Q(comparison(lhs, rhs))
+        if name not in {"folder", "domain", "tags__name"}:
+            return super().compile_field(name, lookup, value)
+        negative = lookup in NEGATIVE_LOOKUPS
+        lookup = NEGATIVE_LOOKUPS.get(lookup, lookup)
+        if name == "folder":
+            if lookup == "in_children":
+                parent = stack[-1] if value == "self" and stack else str(value)
+                if parent not in self.folders and self.validate:
+                    raise ValidationError("Choose an existing parent folder.")
+                result = Q(pk__in=[])
+                physical, pending, visited = [], [parent], set()
+                while pending:
+                    key = pending.pop()
+                    if key in visited:
+                        raise ValidationError("Folders cannot contain a cycle.")
+                    visited.add(key)
+                    # Include any remaining source rows during a partial move.
+                    children = self.children.get(key, ())
+                    if key in self.folders and (self.folders[key].is_container or children):
+                        physical.append(key)
+                    for child in children:
+                        if child.is_container and not child.rules.get("limit"):
+                            pending.append(str(child.pk))
+                        elif child.is_smart:
+                            result |= self.folder(child.pk, stack)
+                        else:
+                            physical.append(str(child.pk))
+                result |= Q(folder_id__in=physical)
+            else:
+                if value != "*" and str(value) not in self.folders and self.validate:
+                    raise ValidationError("Choose an existing folder or ANY.")
+                if value == "*":
+                    result, negative = Q(folder__isnull=negative), False
+                else:
+                    result = self.folder(value, stack)
+        else:
+            field, _ = self.fields.get(name, (models.CharField(), False))
+            lookup, value = django_rule_query.clean_field_value(field, self.specs[name], lookup, value)
+            if name == "domain":
+                result = self.model.objects.domain_rule_q(lookup, value)
+            elif name == "tags__name" and lookup != "isnull":
+                from archivebox.search.language import snapshots_with_matching_tags
+
+                # Match tag names once, then find snapshots by their link
+                # IDs. Empty-tag checks still need the original outer join.
+                result = snapshots_with_matching_tags(Q(**{f"name__{lookup}": value}))
+            else:
+                result = Q(Exists(self.model.objects.filter(pk=OuterRef("pk")).filter(**{f"{name}__{lookup}": value})))
+        return ~result if negative else result

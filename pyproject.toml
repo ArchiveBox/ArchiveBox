@@ -41,7 +41,27 @@ dependencies = [
     ### Django libraries
     "setuptools>=84.1.0",   # for: django 5 on python >=3.12, distutils is no longer in stdlib but django 5.1 expects distutils (TODO: check if this can be removed eventually)
     "django>=6.1.4",
+    "django-admin-change-form @ git+https://github.com/ArchiveBox/django-admin-change-form.git@e13d3f68cdb98e20a60c1abba2e77195219b019f",
+    "django-admin-change-list @ git+https://github.com/ArchiveBox/django-admin-change-list.git@327add5f346a4a1c7f7ee210101d3edf5812f409",
+    "django-admin-timing @ git+https://github.com/ArchiveBox/django-admin-timing.git@89053bd1097aacae95affdf1b22482df8b522020",
+    "django-compact-uuid @ git+https://github.com/ArchiveBox/django-compact-uuid.git@13aac7243f9c74efedd6d32e108b7391999d1f17",
+    "django-folder-sidebar @ git+https://github.com/ArchiveBox/django-folder-sidebar.git@b5257b1841aef06ddd5c5c8062b7f71f406a3ef8",
     "django-key-value-widget @ git+https://github.com/ArchiveBox/django-key-value-widget.git@5760ce88d8e9ce5128f5ddd449d7b5f55b840332",
+    "django-migration-live-progress @ git+https://github.com/ArchiveBox/django-migration-live-progress.git@0a6b037ba13dc4f4ede2ac0aadac1fbc9a344581",
+    "django-permission-widget @ git+https://github.com/ArchiveBox/django-permission-widget.git@f857a35c2279d6ac45bcebc4ea0fed50597d9528",
+    "django-queryset-pagination @ git+https://github.com/ArchiveBox/django-queryset-pagination.git@59e2ea5e9a9f7c16f285ba8a95a7dd4adb6349d0",
+    "django-record-picker @ git+https://github.com/ArchiveBox/django-record-picker.git@a59bd4085adc80b14c99fa85c2cb06f664f5fddc",
+    "django-rule-query @ git+https://github.com/ArchiveBox/django-rule-query.git@0ee0f8ff408b38e557e75c853ee98bfdbcc3dc04",
+    "django-schedule-presets @ git+https://github.com/ArchiveBox/django-schedule-presets.git@325b328ec5589533fb2797f1067fbe5a2465da66",
+    "django-search-backends @ git+https://github.com/ArchiveBox/django-search-backends.git@3760fa2149368aa4b798fcb36d5f0426e0867d95",
+    "django-search-field @ git+https://github.com/ArchiveBox/django-search-field.git@828b4dc74ddd67e91eaed36ba19fa9e50ae836c3",
+    "django-search-query-language @ git+https://github.com/ArchiveBox/django-search-query-language.git@1f2e323c85a2dd956220554c8920b9ac4173db94",
+    "django-search-stream @ git+https://github.com/ArchiveBox/django-search-stream.git@118acfcb010d68d8a4eb7c4d306859e507d1b381",
+    "django-sqlite-backend @ git+https://github.com/ArchiveBox/django-sqlite-backend.git@ba61c50aaf18a673b1a849641798a1a2d4939fee",
+    "django-streaming-zip @ git+https://github.com/ArchiveBox/django-streaming-zip.git@3cc7ae32961fd6365081c88872119b36c04c4981",
+    "django-tag-editor @ git+https://github.com/ArchiveBox/django-tag-editor.git@831c4cce0106b0d8ad6985530dfeb538e9a272ca",
+    "django-template-streaming @ git+https://github.com/ArchiveBox/django-template-streaming.git@ae9b585f3685b6f31e5132b5e41d29933a18d2e9",
+    "django-url-filters @ git+https://github.com/ArchiveBox/django-url-filters.git@5e9dd76a3f98552fbc487e3bc61eebc2410f375a",
     "django-storages[s3]>=1.14.6",
     # Psycopg's binary extra already excludes PyPy. Express that split with the
     # same marker as Autobahn/cbor2 so uv does not combine incompatible PyPy and
@@ -263,7 +283,7 @@ repo = "https://github.com/codespell-project/codespell"
 rev = "v2.4.3"
 hooks = [
     # Captured JavaScript and exact model vocabulary are not prose.
-    { id = "codespell", exclude = '^archivebox/(tests/fixtures/crontab-resources/index\.js|templates/static/tag-color-hues\.js)$', additional_dependencies = ["tomli"] },
+    { id = "codespell", exclude = '^archivebox/tests/fixtures/crontab-resources/index\.js$', additional_dependencies = ["tomli"] },
 ]
 
 [[tool.prek.repos]]

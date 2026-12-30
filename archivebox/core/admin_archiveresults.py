@@ -40,7 +40,7 @@ from archivebox.crawls.models import Crawl
 from archivebox.machine.env_util import env_to_shell_exports
 from archivebox.machine.models import Process
 from archivebox.misc.logging_util import printable_filesize
-from archivebox.misc.paginators import AcceleratedPaginator, snapshot_page
+from django_queryset_pagination.paginators import AcceleratedPaginator, queryset_page
 from archivebox.plugins.discovery import get_plugin_catalog, get_plugin_icon, get_plugin_name
 from archivebox.plugins.documentation import get_plugin_documentation
 from archivebox.plugins.views import LIVE_PLUGIN_BASE_URL
@@ -428,7 +428,7 @@ class ArchiveResultChangeList(ChangeList):
         size = self.list_max_show_all if self.show_all else self.list_per_page
         queryset_ids = self.queryset.values_list("pk", flat=True)
         root_ids = self.root_queryset.values_list("pk", flat=True)
-        page_ids = snapshot_page(
+        page_ids = queryset_page(
             queryset_ids,
             base_queryset=root_ids,
             start=0 if self.show_all else start,
@@ -437,7 +437,7 @@ class ArchiveResultChangeList(ChangeList):
         if self.show_all and len(page_ids) > size:
             self.show_all = False
             size = self.list_per_page
-            page_ids = snapshot_page(queryset_ids, base_queryset=root_ids, start=start, size=size + 1) if start else page_ids[: size + 1]
+            page_ids = queryset_page(queryset_ids, base_queryset=root_ids, start=start, size=size + 1) if start else page_ids[: size + 1]
         elif self.show_all:
             start = 0
             self.page_num = 1
@@ -445,7 +445,7 @@ class ArchiveResultChangeList(ChangeList):
             raise IncorrectLookupParameters
         observed = start + len(page_ids)
         self.result_count_exact = len(page_ids) <= size
-        self.queryset.query._archivebox_count_hint = observed
+        self.queryset.query._count_hint = observed
         super().get_results(request)
         # Sort only IDs, then load payloads and related rows for this page.
         rows = {row.pk: row for row in self.queryset.filter(pk__in=page_ids[:size]).order_by()}
@@ -969,7 +969,6 @@ class ArchiveResultAdmin(ScopedAdminMixin, BaseModelAdmin):
             name=f"tags_{result.snapshot_id}",
             value=result.snapshot.tags.all(),
             attrs={"id": f"tags_{result.snapshot_id}"},
-            snapshot_id=str(result.snapshot_id),
         )
         return mark_safe(f'<span class="tags-inline-editor">{tags_html}</span>')
 

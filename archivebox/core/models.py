@@ -31,8 +31,8 @@ from django.utils.functional import cached_property
 from django.utils.safestring import mark_safe
 from django.utils.text import slugify
 
+from django_queryset_pagination.models import PagedQuerySet
 from archivebox.base_models.models import (
-    PagedQuerySet,
     ModelWithConfig,
     ModelWithDeleteAfter,
     ModelWithHealthStats,
@@ -67,7 +67,7 @@ from archivebox.plugins.discovery import (
     get_plugin_name,
     get_plugins,
 )
-from archivebox.uuid_compat import CompactUUIDField, UUIDSuffix, compact_uuid, uuid7
+from django_compact_uuid import CompactUUIDField, UUIDSuffix, compact_uuid, uuid7
 from archivebox.workers.models import ACTIVE_STATE_LEASE_SECONDS, RETRY_AT_MAX, ModelWithQueue
 
 if TYPE_CHECKING:
@@ -5343,7 +5343,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         from archivebox.config.common import get_request_config
         from archivebox.core.middleware import admin_login_hint
         from archivebox.core.permissions import discoverable_snapshots_queryset, get_snapshot_permissions, render_permission_icon
-        from archivebox.core.tag_colors import tag_color_style
+        from django_tag_editor.tag_colors import tag_color_style
         from archivebox.misc.logging_util import printable_filesize
         from archivebox.progressmonitor.views import progress_endpoint
         from archivebox.plugins.discovery import get_snapshot_role_names
