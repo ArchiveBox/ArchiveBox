@@ -46,7 +46,7 @@ def launch_next_export():
             try:
                 queued.launch(background=True, cwd=str(CONSTANTS.DATA_DIR))
             except OSError:
-                Process.objects.filter(pk=queued.pk).update(status=Process.StatusChoices.EXITED, exit_code=1, ended_at=timezone.now())
+                queued.mark_exited(exit_code=1)
                 raise
 
 
