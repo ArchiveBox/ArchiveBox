@@ -1,0 +1,21 @@
+docker-compose.yml
+  s_b5799e2ebf146c::t_a3a93016033297 31
+docs/Production-Setup.md
+  s_b5799e2ebf146c::t_6a7c7b27c9d062 3,18,303,434
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "81d31c14ab370b00e6d11575e3be27f26a04a9f3",
+  "prompts": {},
+  "sessions": {
+    "s_b5799e2ebf146c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c558-f57d-7eb2-98a7-496d34cdbdac",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
