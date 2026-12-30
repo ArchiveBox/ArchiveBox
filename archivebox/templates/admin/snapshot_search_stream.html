@@ -60,7 +60,7 @@
       options.initialForm = initialForm;
     }
     {% endif %}
-    const streamSnapshotSearch = changelistSearch(options);
+    const streamSnapshotSearch = window.changelistSearch(options);
     document.addEventListener("submit", streamSnapshotSearch);
   })();
 </script>

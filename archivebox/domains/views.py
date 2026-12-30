@@ -7,7 +7,6 @@ from time import monotonic
 from urllib.parse import urlencode, urlsplit
 
 from django.contrib import messages
-from django.contrib.admin.helpers import ActionForm
 from django.core.cache import cache
 from django.core.paginator import Paginator
 from django.core import signing
@@ -24,6 +23,7 @@ from archivebox.config.common import get_request_config
 from archivebox.machine.models import Machine
 from .scope import crawl_site_scope, normalize_site_scope
 from archivebox.core.admin_site import archivebox_admin
+from archivebox.core.admin_snapshots import SnapshotActionMenu
 from archivebox.core.list_results_util import favicon_results, snapshot_favicon_data
 from archivebox.core.models import Snapshot
 from archivebox.core.domain_grouping import domain_key_from_url, domain_row_data, domains_with_nested_suffixes
@@ -332,7 +332,7 @@ def index(request):
                 "descending": ordering.startswith("-"),
             },
         )
-    action_form = ActionForm(initial={"select_across": False})
+    action_form = SnapshotActionMenu(initial={"select_across": False})
     cast(ChoiceField, action_form.fields["action"]).choices = [
         ("", "---------"),
         ("resnapshot_snapshot", "Re-Snapshot"),

@@ -113,9 +113,8 @@ if TYPE_CHECKING:
     from django.contrib.admin.options import _FieldsetSpec
 
 
-class SnapshotActionForm(ActionForm):
-    # Tag and snapshot lists share this menu. Django filters the available actions per request.
-    mobile_action_icons = True
+class SnapshotActionMenu(ActionForm):
+    # Domains, tags and snapshots share the menu. Each view supplies its allowed actions.
     action_groups = {
         "rearchive": ("crawl_outlinks", "crawl_entire_domain", "resnapshot_snapshot", "update_snapshots", "overwrite_snapshots"),
     }
@@ -125,6 +124,10 @@ class SnapshotActionForm(ActionForm):
         "update_snapshots": "▶️ Retry only failed subtasks",
         "overwrite_snapshots": "♻️ Reset & retry from scratch",
     }
+
+
+class SnapshotActionForm(SnapshotActionMenu):
+    mobile_action_icons = True
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
