@@ -384,6 +384,21 @@ def test_pr_image_exports_use_release_compression_and_size_budget():
     assert "if total > limit:" in validation["run"]
 
 
+@pytest.mark.parametrize(("workflow", "job"), [(DOCKER_WORKFLOW, "build"), (CI_WORKFLOW, "docker-validation")], ids=["build", "validation"])
+def test_docker_dependencies_use_proxy_only_on_trusted_pushes(workflow, job):
+    steps = yaml.safe_load(workflow.read_text())["jobs"][job]["steps"]
+    setup = next(index for index, step in enumerate(steps) if step.get("uses") == "./.github/actions/setup-docker")
+    (proxy,) = [step for step in steps[:setup] if "/setup-archivebox-proxy@" in step.get("uses", "")]
+    # A manual Docker build may select any source SHA, including one with
+    # modified local actions. Only the repository's own release branches qualify.
+    assert proxy["if"] == (
+        "github.repository == 'ArchiveBox/ArchiveBox' && github.event_name == 'push' && "
+        "(github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main')"
+    )
+    assert proxy["with"]["proxy"] == "${{ vars.ARCHIVEBOX_PROXY_TAILNET_URL }}"
+    assert {"docker.io", ".docker.io", "docker.com", ".docker.com", "ghcr.io"} <= set(proxy["env"]["NO_PROXY"].split(","))
+
+
 def test_dev_promotion_does_not_wait_for_its_own_deployment():
     ci = yaml.safe_load(CI_WORKFLOW.read_text())
     assert set(ci["jobs"]["required"]["needs"]) == {

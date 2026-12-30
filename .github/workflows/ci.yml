@@ -261,6 +261,23 @@ jobs:
           mapfile -t digests < <(find /tmp/digests -maxdepth 1 -type f -exec basename {} \; | grep -E '^[0-9a-f]{64}$')
           [[ "${#digests[@]}" -eq 1 ]]
           echo "digest=sha256:${digests[0]}" >> "$GITHUB_OUTPUT"
+
+      # Deferred validation runs on a fresh hosted runner and installs its own tools.
+      - name: Set up archivebox-proxy
+        if: >-
+          github.repository == 'ArchiveBox/ArchiveBox' && github.event_name == 'push' &&
+          (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main')
+        uses: ArchiveBox/monorepo/.github/actions/setup-archivebox-proxy@81b4ac2adaca365b104adb905fd609abf5a6c139
+        env:
+          # Registry credentials and mutable image tags must go directly to Docker Hub and GHCR.
+          NO_PROXY: docker.io,.docker.io,docker.com,.docker.com,ghcr.io,pkg-containers.githubusercontent.com
+        with:
+          proxy: ${{ vars.ARCHIVEBOX_PROXY_TAILNET_URL }}
+          ca: ${{ vars.ARCHIVEBOX_PROXY_CA }}
+          tailscale-tags: ${{ vars.ARCHIVEBOX_PROXY_TAILSCALE_TAGS }}
+          tailscale-client-id: ${{ vars[github.ref_name == 'dev' && 'ARCHIVEBOX_PROXY_TAILSCALE_CLIENT_ID_DEV' || 'ARCHIVEBOX_PROXY_TAILSCALE_CLIENT_ID'] }}
+          tailscale-audience: ${{ vars[github.ref_name == 'dev' && 'ARCHIVEBOX_PROXY_TAILSCALE_AUDIENCE_DEV' || 'ARCHIVEBOX_PROXY_TAILSCALE_AUDIENCE'] }}
+
       - uses: ./.github/actions/setup-docker
       - uses: docker/login-action@06fb636fac595d6fb4b28a5dfcb21a6f5091859c # v4.5.0
         with:

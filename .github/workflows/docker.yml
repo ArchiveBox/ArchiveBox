@@ -146,6 +146,23 @@ jobs:
           [[ "$SOURCE_REF" =~ ^[0-9a-f]{40}$ ]]
           [[ "$(git rev-parse HEAD)" == "$SOURCE_REF" ]]
 
+      # A manual build can check out an arbitrary SHA. Grant tailnet access
+      # only on trusted pushes, before the runner installs the Docker tools.
+      - name: Set up archivebox-proxy
+        if: >-
+          github.repository == 'ArchiveBox/ArchiveBox' && github.event_name == 'push' &&
+          (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main')
+        uses: ArchiveBox/monorepo/.github/actions/setup-archivebox-proxy@81b4ac2adaca365b104adb905fd609abf5a6c139
+        env:
+          # Registry credentials and mutable image tags must go directly to Docker Hub and GHCR.
+          NO_PROXY: docker.io,.docker.io,docker.com,.docker.com,ghcr.io,pkg-containers.githubusercontent.com
+        with:
+          proxy: ${{ vars.ARCHIVEBOX_PROXY_TAILNET_URL }}
+          ca: ${{ vars.ARCHIVEBOX_PROXY_CA }}
+          tailscale-tags: ${{ vars.ARCHIVEBOX_PROXY_TAILSCALE_TAGS }}
+          tailscale-client-id: ${{ vars[github.ref_name == 'dev' && 'ARCHIVEBOX_PROXY_TAILSCALE_CLIENT_ID_DEV' || 'ARCHIVEBOX_PROXY_TAILSCALE_CLIENT_ID'] }}
+          tailscale-audience: ${{ vars[github.ref_name == 'dev' && 'ARCHIVEBOX_PROXY_TAILSCALE_AUDIENCE_DEV' || 'ARCHIVEBOX_PROXY_TAILSCALE_AUDIENCE'] }}
+
       - uses: ./.github/actions/setup-docker
 
       - name: Set up Docker Buildx
