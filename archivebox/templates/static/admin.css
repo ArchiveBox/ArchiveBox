@@ -4165,6 +4165,9 @@ html.archivebox-native-app:has(body > #progress-monitor) #progress-monitor #prog
 }
 
 #content #changelist #changelist-form .actions .library-export-toggle > svg { flex: 0 0 16px; }
+/* Django gives every action span a full row on mobile. The export caret
+   belongs beside its label or it pushes the download icon off the button. */
+#content #changelist #changelist-form .actions .library-export-toggle > span { flex: none; margin: 0; }
 #content #changelist #changelist-form .actions .actions-tags-with-buttons {
     flex: 1 1 180px;
     width: auto !important;

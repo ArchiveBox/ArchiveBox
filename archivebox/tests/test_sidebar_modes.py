@@ -476,6 +476,10 @@ def test_sidebar_modes_in_browser(live_server, admin_user, browser_runtime, tmp_
             page.locator(".action-summary"),
         ]
         boxes = [control.bounding_box() for control in controls]
+        # A full-width caret can push the icon outside a correctly sized button.
+        export_box = require(boxes[0])
+        icon = require(controls[0].locator("svg").bounding_box())
+        assert icon["width"] > 0 and export_box["x"] < icon["x"] < export_box["x"] + export_box["width"] - icon["width"]
         assert max(require(box)["y"] for box in boxes) < min(require(box)["y"] + require(box)["height"] for box in boxes)
         assert len({require(box)["height"] for box in boxes[:3]}) == 1
         page.screenshot(path=str(evidence / "admin-domain-actions-tablet.png"))
