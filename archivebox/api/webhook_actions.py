@@ -66,13 +66,13 @@ def validate_actions(hook):
 
                 if index != 1 or len(hook.actions) == 1:
                     raise ValueError("Place the search before the actions.")
-                if result and hook.signal in {"CREATE", "UPDATE", "CAPTURE_COMPLETED"}:
+                if (result and hook.signal in {"CREATE", "UPDATE", "CAPTURE_COMPLETED"}) or (snapshot and hook.signal == "BEFORE_CAPTURE"):
                     from archivebox.search.advanced import result_query
 
                     result_query(action.get("query") or "")
                     continue
                 if not snapshot or hook.signal not in {"UPDATE", "CAPTURE_COMPLETED", "PERIODIC"}:
-                    raise ValueError("Choose Updated, Capture completed or Periodic for snapshots.")
+                    raise ValueError("Choose Before capture, Updated, Capture completed or Periodic for snapshots.")
                 RuleQuery(validate=True).compile({"query": action.get("query")})
             elif kind in {"enable_plugins", "disable_plugins"}:
                 names = action.get(kind)

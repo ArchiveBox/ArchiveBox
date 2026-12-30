@@ -105,11 +105,11 @@ def test_plugin_rule_ownership(editor):
     for plugin in set(owners.values()) - {None}:
         assert f'href="https://plugins.archivebox.io/#{plugin}"' in page
         assert f"abx-output-icon--{plugin}" in page
-    assert sorted(owner for owner in owners.values() if owner) == sorted(
-        plugin
-        for plugin in ("amazon", "amazon", "chrome", "github", "github", "papersdl", "papersdl", "twocaptcha", "twocaptcha", "twocaptcha")
-        if plugin in apps
-    )
+    # The plugin bundle can advance independently of the host. Check every
+    # declared rule ID and its owner, including renamed defaults.
+    assert {pk: owner for pk, owner in owners.items() if owner} == {
+        pk.hex: name for name, app in apps.items() for pk in getattr(app, "RULE_IDS", ())
+    }
 
 
 def test_capture_outcomes_and_manual_retry(editor):
@@ -550,3 +550,38 @@ def test_new_crawl_seed(editor, only_new, depth, expected):
     assert Crawl.objects.count() == Snapshot.objects.filter(url=url).count() == expected
     if expected == 2:
         assert Snapshot.objects.exclude(pk=source.pk).get().crawl.config["ONLY_NEW"] is only_new
+
+
+def test_before_capture_result_search(editor, captures):
+    from datetime import timedelta
+
+    from archivebox.api.webhook_events import emit_event
+
+    source, other = captures[:2]
+    result = source.archiveresult_set.get(status="succeeded")
+    hook = save_rule(
+        editor,
+        signal="BEFORE_CAPTURE",
+        enabled=True,
+        actions=[
+            {"type": "search", "query": f"plugin:{result.plugin} status:succeeded end_ts__past_days:90"},
+            {"type": "disable_plugins", "disable_plugins": [result.plugin]},
+        ],
+    )
+    crawl = Crawl.objects.create(urls=source.url, config={"PLUGINS": result.plugin})
+    seed = Snapshot.objects.create(crawl=crawl, url=source.url)
+    # The right plugin succeeded too long ago. A recent failure on the same
+    # page and a recent success on a different URL must not satisfy the rule.
+    source.archiveresult_set.update(end_ts=timezone.now())
+    source.archiveresult_set.filter(pk=result.pk).update(end_ts=timezone.now() - timedelta(days=91))
+    other.archiveresult_set.update(end_ts=timezone.now())
+    emit_event(seed, "BEFORE_CAPTURE")
+    seed.refresh_from_db()
+    assert "PLUGINS" not in seed.config
+    assert not post(editor, "preview/", {"id": hook["id"]}).json()["objects"]
+    source.archiveresult_set.filter(pk=result.pk).update(end_ts=timezone.now() - timedelta(days=89))
+    preview = post(editor, "preview/", {"id": hook["id"]}).json()["objects"]
+    assert [row["id"] for row in preview] == [str(seed.pk)]
+    emit_event(seed, "BEFORE_CAPTURE")
+    seed.refresh_from_db()
+    assert result.plugin not in seed.config["PLUGINS"].split(",")

@@ -234,12 +234,16 @@
   }
   function canSearch(hook) {
     if (modelName(hook.ref) === "ArchiveResult") return ["CREATE", "UPDATE", "CAPTURE_COMPLETED"].includes(hook.signal);
-    return modelName(hook.ref) === "Snapshot" && ["UPDATE", "CAPTURE_COMPLETED", "PERIODIC"].includes(hook.signal);
+    return modelName(hook.ref) === "Snapshot" && ["BEFORE_CAPTURE", "UPDATE", "CAPTURE_COMPLETED", "PERIODIC"].includes(hook.signal);
   }
   function fillScope() {
     const e = eventOf(current);
     $("match-fields").hidden = !canSearch(current);
-    const result = modelName(current.ref) === "ArchiveResult";
+    const beforeCapture = current.signal === "BEFORE_CAPTURE" && modelName(current.ref) === "Snapshot";
+    const result = modelName(current.ref) === "ArchiveResult" || beforeCapture;
+    $("result-search").querySelector("label").textContent = beforeCapture
+      ? "Previous ArchiveResult for this URL"
+      : "ArchiveResult search";
     $("snapshot-search").hidden = result;
     $("result-search").hidden = !result;
     const input = $(result ? "result-query" : "match-query");
@@ -620,6 +624,7 @@
     setDirty();
   };
   $("event-timeline").onchange = (e) => {
+    if (current.signal === "BEFORE_CAPTURE" || e.target.value === "BEFORE_CAPTURE") current.query = "";
     current.signal = e.target.value;
     keepAvailableActions();
     renderTimeline();

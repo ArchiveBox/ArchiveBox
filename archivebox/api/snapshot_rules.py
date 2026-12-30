@@ -6,13 +6,13 @@ from datetime import datetime, timezone
 
 from django.core.exceptions import ValidationError
 from django.db import DatabaseError, transaction
-from django.db.models import F, Max
+from django.db.models import Exists, F, Max, OuterRef
 from django.utils import timezone as django_timezone
 from signal_webhooks.settings import webhook_settings
 
 from archivebox.api.models import Rule
 from archivebox.api.webhooks import deliver_webhooks
-from archivebox.core.models import Snapshot
+from archivebox.core.models import ArchiveResult, Snapshot
 from archivebox.core.smart_folders import RuleQuery
 from archivebox.crawls.models import Crawl
 from archivebox.misc.util import equivalent_urls
@@ -46,6 +46,15 @@ def matching_snapshots(rule, candidates, compiler=None):
     if rule.signal == "CAPTURE_COMPLETED" and rule.ref == "archivebox.core.models.Snapshot":
         candidates = candidates.filter(status=Snapshot.StatusChoices.SEALED, retry_at=None)
     if rule.query:
+        if rule.signal == "BEFORE_CAPTURE":
+            from archivebox.search.advanced import result_query
+
+            # Start at the URL index. A join can make SQLite scan every
+            # successful result for each queued snapshot. The inner EXISTS
+            # keeps all comparisons on one result of one previous snapshot.
+            results = ArchiveResult.objects.filter(result_query(rule.query), snapshot_id=OuterRef("pk"))
+            previous = Snapshot.objects.filter(url=OuterRef("url")).exclude(pk=OuterRef("pk"))
+            return candidates.filter(Exists(previous.filter(Exists(results))))
         if rule.signal == "PERIODIC":
             candidates = candidates.exclude(crawl__status="paused").exclude(status=Snapshot.DELETING_STATE)
         candidates = candidates.filter((compiler or RuleQuery()).compile({"query": rule.query}))
