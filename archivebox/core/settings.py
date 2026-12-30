@@ -99,6 +99,7 @@ INSTALLED_APPS = [
     "django_search_stream",
     "django_folder_sidebar",
     "django_rule_query",
+    "django_smart_folders",
     # Django default apps
     "django.contrib.auth",
     "django.contrib.contenttypes",

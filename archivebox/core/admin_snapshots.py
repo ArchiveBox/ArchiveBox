@@ -64,7 +64,7 @@ from archivebox.core.routes_util import (
     get_snapshot_output_anchor,
 )
 from archivebox.core.exports import SIDEBAR_LABEL_PARAMS
-from django_tag_editor.tag_colors import tag_color_style
+from django_tag_editor import widgets as tag_widgets
 from archivebox.core.tag_util import get_or_create_tag
 from archivebox.core.templatetags.core_tags import snapshot_thumbnail, snapshot_url_text
 from archivebox.plugins.hooks import discover_hooks
@@ -1756,36 +1756,13 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
     @admin.display(description="Tags", ordering="tag_count")
     def tags_inline(self, obj):
         if self.public_context is not None:
-            # The editor links tags to the admin. Public rows only need the
-            # names loaded with the page, including tags containing commas.
-            pills = "".join(
-                f'<span class="tag-pill snapshot-tag" style="{tag_color_style(name)}" title="{escape(name)}">'
-                f'<span class="tag-link">{escape(name)}</span></span>'
-                for name in obj._public_tags
-            )
-            return mark_safe(
-                '<span class="tags-inline-editor tags-inline-editor--compact"><span class="tag-editor-inline readonly">'
-                f'<span class="tag-pills-inline">{pills}</span></span></span>',
-            )
-        widget = InlineTagEditorWidget(snapshot_id=str(obj.pk), editable=True)
-        tags = self._get_prefetched_tags(obj)
-        tags_html = widget.render(
-            name=f"tags_inline_{obj.pk}",
-            value=tags if tags is not None else obj.tags.all(),
-            attrs={"id": f"tags_inline_{obj.pk}"},
-        )
-        return format_html('<span class="tags-inline-editor tags-inline-editor--compact">{}</span>', tags_html)
+            # The public list only loads names and must not expose admin links.
+            return tag_widgets.InlineTagEditorWidget(editable=False).render(f"tags_{obj.pk}", obj._public_tags)
+        return InlineTagEditorWidget(snapshot_id=str(obj.pk), editable=True).render("tags", obj.tags)
 
     @admin.display(description="Tags")
     def tags_badges(self, obj):
-        widget = InlineTagEditorWidget(snapshot_id=str(obj.pk), editable=False)
-        tags = self._get_prefetched_tags(obj)
-        tags_html = widget.render(
-            name=f"tags_readonly_{obj.pk}",
-            value=tags if tags is not None else obj.tags.all(),
-            attrs={"id": f"tags_readonly_{obj.pk}"},
-        )
-        return mark_safe(f'<span class="tags-inline-editor">{tags_html}</span>')
+        return InlineTagEditorWidget(snapshot_id=str(obj.pk), editable=False).render("tags", obj.tags)
 
     def _get_favicon_data(self, obj):
         results = self._get_prefetched_results(obj)
@@ -2158,12 +2135,6 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
             return len(discover_hooks("Snapshot", config=get_config(crawl=crawl, snapshot=obj if snapshot_config else None)))
         except Exception:
             return 0
-
-    def _get_prefetched_tags(self, obj):
-        prefetched_cache = obj.__dict__.get("_prefetched_objects_cache", {})
-        if "tags" in prefetched_cache:
-            return list(prefetched_cache["tags"])
-        return None
 
     def _get_ordering_fields(self, request):
         ordering = request.GET.get("o")

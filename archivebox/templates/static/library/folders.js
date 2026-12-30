@@ -164,12 +164,6 @@ document.addEventListener('DOMContentLoaded', () => {
       const layout = dialog.querySelector('.folder-rule-layout');
       const root = layout.querySelector('.folder-rules');
       const matches = layout.querySelector('.folder-matches');
-      let previewTimer, previewRequest, lastPreview;
-      function cancelPreview() {
-        clearTimeout(previewTimer);
-        previewRequest?.abort();
-      }
-      dialog.addEventListener('close', cancelPreview, {once:true});
       function previewRow(snapshot) {
         const row = element('div', 'folder-match');
         const monogram = element('span', 'folder-match-icon', (snapshot.domain || '?').slice(0, 1).toUpperCase());
@@ -179,56 +173,6 @@ document.addEventListener('DOMContentLoaded', () => {
           element('small', '', [snapshot.domain, snapshot.date].filter(Boolean).join(' · ')));
         row.append(monogram, text);
         return row;
-      }
-      function schedulePreview(delay) {
-        const serialized = folderForm.elements.rules.value;
-        if (serialized === lastPreview) return;
-        lastPreview = serialized;
-        cancelPreview();
-        matches.replaceChildren();
-        if (!serialized || layout.hidden || layout.querySelector(':invalid') || dialog.querySelector('.folder-options :invalid')) return;
-        previewTimer = setTimeout(() => {
-          if (!dialog.open || version !== editorVersion) return;
-          const controller = new AbortController();
-          previewRequest = controller;
-          const body = new FormData();
-          for (const name of ['csrfmiddlewaretoken', 'folder_id', 'parent']) body.set(name, folderForm.elements[name].value);
-          body.set('rules', serialized);
-          const status = element('p');
-          matches.append(status);
-          const current = () => !controller.signal.aborted && dialog.open && version === editorVersion;
-          async function load() {
-            status.textContent = 'Loading…';
-            try {
-              // Bound automatic requests for sparse rules. Keep the cursor so
-              // continuing a long preview or retrying an outage preserves its rows.
-              for (let page = 0; page < 4; page++) {
-                const response = await fetch(folderForm.dataset.rulesUrl, {method:'POST', body, credentials:'same-origin', signal:controller.signal});
-                if (!current()) return;
-                if (!response.ok) {
-                  const error = await response.json().catch(() => ({}));
-                  if (!current()) return;
-                  status.textContent = error.error || `Preview unavailable (HTTP ${response.status}).`;
-                  if (response.status >= 500 || response.status === 429) status.append(' ', button('Retry', load));
-                  return;
-                }
-                const result = await response.json();
-                if (!current()) return;
-                status.before(...result.snapshots.map(previewRow));
-                if (!result.next) {
-                  if (matches.querySelector('.folder-match')) status.remove();
-                  else status.textContent = 'No matching snapshots.';
-                  return;
-                }
-                body.set('after', result.next);
-              }
-              status.replaceChildren(button('Continue preview', load));
-            } catch (_) {
-              if (current()) status.replaceChildren('Preview unavailable. ', button('Retry', load));
-            }
-          }
-          load();
-        }, delay);
       }
       const {limit: savedLimit, sort: savedSort, viewer: savedViewer, query: savedQuery = '', ...predicate} = schema.rules || {};
       let limit = savedLimit ?? '', sort = savedSort || '-created_at', viewer = savedViewer || '';
@@ -263,7 +207,13 @@ document.addEventListener('DOMContentLoaded', () => {
           },
         },
       });
-      const {element, button, select, input} = editor;
+      const {element, select, input} = editor;
+      const schedulePreview = window.SmartFolderPreview(folderForm, matches, editor, {
+        key: 'snapshots',
+        row: previewRow,
+        empty: 'No matching snapshots.',
+        active: () => dialog.open && version === editorVersion,
+      });
       // Keep saved manual predicates intact. Opening or closing Advanced only
       // changes their presentation; it must never change folder membership.
       advanced.open = !!editor.value;
@@ -293,7 +243,7 @@ document.addEventListener('DOMContentLoaded', () => {
         viewerFilter.querySelector('code').textContent = filter || '';
         viewerFilter.querySelector('.boolean').hidden = !query && !rules;
         folderForm.elements.rules.value = kind.value === 'smart' ? JSON.stringify({...predicate, ...options}) : '';
-        schedulePreview(delay);
+        schedulePreview(delay, !layout.hidden && !layout.querySelector(':invalid') && !dialog.querySelector('.folder-options :invalid'));
       }
       function render() {
         root.replaceChildren(); layout.hidden=kind.value !== 'smart' || dialog.dataset.mode==='move';

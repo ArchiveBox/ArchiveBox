@@ -602,62 +602,11 @@
 }
 :is(.tags-persona-row, .persona-field) :is(select, [data-share-add]) { padding-right: 30px; }
 .persona-field select { width: min(250px, 32%); }
-.tag-editor-container {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px;
-  cursor: text;
-}
-
-.tag-pills {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  align-items: center;
-}
-
-.tag-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 4px 8px 4px 10px;
-  background: var(--tag-bg, light-dark(#e2e8f0, var(--hint)));
-  color: var(--tag-fg, light-dark(#1e293b, var(--ink)));
-  border-radius: 16px;
-  border: 1px solid var(--tag-border, light-dark(#cbd5e1, var(--line)));
-  font-size: 13px;
-  font-weight: 500;
-}
-
-.tag-remove-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 16px;
-  height: 16px;
-  padding: 0;
-  margin: 0;
-  border: 1px solid rgba(15, 23, 42, 0.12);
-  border-radius: 50%;
-  background: rgba(15, 23, 42, 0.08);
-  color: inherit;
-  line-height: 1;
-  cursor: pointer;
-}
-
 .tag-editor-container .tag-inline-input {
-  flex: 1;
   min-width: 80px;
   padding: 0;
   border: none !important;
   box-shadow: none !important;
-  outline: none;
-  background: transparent;
-}
-
-.tag-inline-input::placeholder {
-  color: light-dark(#7c8b98, var(--muted));
 }
 
 .crawl-depth, .checkbox-field { display: flex; align-items: center; gap: 7px; margin: 0; min-height: 32px; }

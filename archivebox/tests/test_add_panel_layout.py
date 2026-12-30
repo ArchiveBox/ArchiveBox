@@ -12,7 +12,7 @@ from archivebox.personas.models import Persona
 
 @pytest.mark.django_db(transaction=True)
 def test_add_filter_panel_tracks_native_textarea_resize(live_server, browser_runtime, admin_user):
-    rules = "/login\n/private"
+    rules = "/login\n/private\n(?i)/simeronai/"
     Persona.get_or_create_default()
     Persona.objects.create(name="Reading", config={"URL_DENYLIST": rules}, created_by=admin_user)
     port = urlsplit(live_server.url).port
@@ -71,6 +71,9 @@ def test_add_filter_panel_tracks_native_textarea_resize(live_server, browser_run
         persona.select_option("Reading")
         expect(limits.locator("#id_url_filters_denylist")).to_have_value(rules)
         assert "URL_DENYLIST" not in page.locator("#id_config_rows .kv-key").evaluate_all("els => els.map(el => el.value)")
+        # A saved Python expression must exclude the same URL here and during submission.
+        editor.fill("https://github.com/simeronAI/marlin")
+        expect(panel.locator(".detected-url-denied .detected-url-value")).to_have_text("https://github.com/simeronAI/marlin")
         # An existing custom exclusion can cover many URLs. Jump to the
         # matching line so the user can decide how to change its scope.
         editor.fill("https://news.ycombinator.com/private")

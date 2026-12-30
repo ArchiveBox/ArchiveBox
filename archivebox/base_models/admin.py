@@ -52,7 +52,11 @@ class KeyValueWidget(key_value.KeyValueWidget):
     class Media(key_value.KeyValueWidget.Media):
         # Register the config-specific validation rules before the deferred editor initializes.
         extend = False
-        js = [forms.Script("key-value-editor.js", defer=True), *key_value.KeyValueWidget.Media.js]
+        js = [
+            forms.Script("django_url_rules/patterns.js", defer=True),
+            forms.Script("key-value-editor.js", defer=True),
+            *key_value.KeyValueWidget.Media.js,
+        ]
 
     def __init__(self, attrs=None, *, can_remove: bool = False, excluded_keys: frozenset[str] = frozenset()):
         from archivebox.config.common import UI_MANAGED_CONFIG_KEYS, is_sensitive_config_key

@@ -8,22 +8,7 @@ document.querySelectorAll('.key-value-editor').forEach(editor => {
             key.includes('REGEX');
     }
 
-    function isSimpleFilterPattern(pattern) {
-        return /^[\w.*:-]+$/.test(pattern);
-    }
-
-    function validateRegexPattern(pattern) {
-        if (!pattern || isSimpleFilterPattern(pattern)) {
-            return '';
-        }
-
-        try {
-            new RegExp(pattern);
-        } catch (error) {
-            return error && error.message ? error.message : 'Invalid regex';
-        }
-        return '';
-    }
+    const {splitFilterPatterns, validateRegexPattern} = window.URLRules;
 
     function validateRegexConfig(key, raw, typeName) {
         if (typeName === 'object') {
@@ -45,9 +30,10 @@ document.querySelectorAll('.key-value-editor').forEach(editor => {
             return { ok: true, value: parsed, message: '' };
         }
 
-        var patterns = raw.split(/[\n,]+/).map(function(pattern) {
-            return pattern.trim();
-        }).filter(Boolean);
+        // Commas are part of URL expressions such as bounded repetitions.
+        const patterns = key === 'URL_ALLOWLIST' || key === 'URL_DENYLIST'
+            ? splitFilterPatterns(raw)
+            : splitFilterPatterns(raw.replaceAll(',', '\n'));
         for (var i = 0; i < patterns.length; i++) {
             var regexError = validateRegexPattern(patterns[i]);
             if (regexError) {

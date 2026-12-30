@@ -14,6 +14,7 @@ from typing import Any, ClassVar, Literal, cast
 from urllib.parse import urlparse
 
 from abx_plugins.plugins.base.utils import build_config_model
+from django_url_rules.filters import compile_url_patterns
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, TypeAdapter, create_model, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -503,28 +504,11 @@ class ArchivingConfig(BaseConfigSet):
 
     @property
     def URL_ALLOWLIST_PTN(self) -> re.Pattern | None:
-        return self._compile_url_patterns(self.URL_ALLOWLIST) if self.URL_ALLOWLIST else None
+        return compile_url_patterns(self.URL_ALLOWLIST, CONSTANTS.ALLOWDENYLIST_REGEX_FLAGS) if self.URL_ALLOWLIST else None
 
     @property
     def URL_DENYLIST_PTN(self) -> re.Pattern:
-        return self._compile_url_patterns(self.DEFAULT_URL_DENYLIST + "\n" + self.URL_DENYLIST)
-
-    @staticmethod
-    def _compile_url_patterns(value: str) -> re.Pattern:
-        patterns = []
-        for line in value.splitlines():
-            pattern = line.strip()
-            if not pattern:
-                continue
-            # Each rule is independent. A leading (?i) is illegal after an
-            # alternation and must stay scoped to the line that supplied it.
-            if flags := re.match(r"^\(\?([aimsux]+)\)", pattern):
-                pattern = f"(?{flags[1]}:{pattern[flags.end() :]})"
-            elif re.fullmatch(r"[\w.*:-]+", pattern):
-                prefix = "+" if pattern.startswith("*.") else "*"
-                pattern = rf"^https?://(?:[^/?#:.]+\.){prefix}{re.escape(pattern.removeprefix('*.'))}(?::\d+)?(?:[/?#]|$)"
-            patterns.append(pattern)
-        return re.compile("|".join(patterns) or "(?!)", CONSTANTS.ALLOWDENYLIST_REGEX_FLAGS)
+        return compile_url_patterns(self.DEFAULT_URL_DENYLIST + "\n" + self.URL_DENYLIST, CONSTANTS.ALLOWDENYLIST_REGEX_FLAGS)
 
 
 class SearchBackendConfig(BaseConfigSet):

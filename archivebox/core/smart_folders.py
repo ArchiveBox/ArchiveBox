@@ -5,7 +5,7 @@ from functools import lru_cache
 import django_rule_query
 from django.core.exceptions import ValidationError
 from django.db import models
-from django.db.models import Q, Exists, OuterRef
+from django.db.models import Q, OuterRef
 from django_smart_folders.models import (
     NEGATIVE_LOOKUPS,
     RuleQuery as FolderRuleQuery,
@@ -110,7 +110,8 @@ class RuleQuery(FolderRuleQuery):
             if comparison is None:
                 raise ValidationError("Choose a supported comparison.")
             return Q(comparison(lhs, rhs))
-        if name not in {"domain", "tags__name"}:
+        # Empty-tag checks need the library's outer join, not the tag-name shortcut.
+        if name != "domain" and (name != "tags__name" or lookup in {"isnull", "present"}):
             return super().compile_field(name, lookup, value, stack=stack)
         negative = lookup in NEGATIVE_LOOKUPS
         lookup = NEGATIVE_LOOKUPS.get(lookup, lookup)
@@ -118,12 +119,10 @@ class RuleQuery(FolderRuleQuery):
         lookup, value = django_rule_query.clean_field_value(field, self.specs[name], lookup, value)
         if name == "domain":
             result = self.model.objects.domain_rule_q(lookup, value)
-        elif name == "tags__name" and lookup != "isnull":
+        else:
             from archivebox.search.language import snapshots_with_matching_tags
 
             # Match tag names once, then find snapshots by their link
-            # IDs. Empty-tag checks still need the original outer join.
+            # IDs.
             result = snapshots_with_matching_tags(Q(**{f"name__{lookup}": value}))
-        else:
-            result = Q(Exists(self.model.objects.filter(pk=OuterRef("pk")).filter(**{f"{name}__{lookup}": value})))
         return ~result if negative else result

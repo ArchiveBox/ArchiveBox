@@ -1182,23 +1182,6 @@ body.change-list #changelist .actions .actions-tags-with-buttons[hidden] {
     margin-right: 8px;
 }
 
-/* ============================================
-   Tag Editor Widget Styles
-   ============================================ */
-
-/* Actions bar tag editor (compact to avoid crowding buttons) */
-body.change-list #changelist .actions .tag-editor-container {
-    padding: 2px 6px;
-    min-height: 24px;
-    height: 24px;
-    width: 160px;
-    max-width: 160px;
-    flex: 0 0 160px;
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    overflow-y: hidden;
-    gap: 4px;
-}
 body.change-list #changelist .actions-tags {
     display: none;
     align-items: center;
@@ -1246,77 +1229,6 @@ body.app-Environment.change-list #result_list td code {
 body.filters-collapsed.change-list #changelist {
     grid-template-columns: minmax(0, 1fr);
 }
-
-.actions .tag-pills {
-    gap: 4px;
-    flex-wrap: nowrap;
-}
-
-.actions .tag-pill {
-    padding: 1px 6px 1px 8px;
-    font-size: 10px;
-}
-
-.actions .tag-inline-input {
-    min-width: 40px;
-    padding: 0;
-    margin: 0;
-    height: auto;
-    min-height: 0;
-    border: 0;
-    border-radius: 0;
-    box-shadow: none;
-    background: transparent;
-    font-size: 11px;
-}
-
-.model-snapshot.change-list #changelist .actions-tags-with-buttons {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) 34px 34px;
-    gap: 0;
-    align-items: stretch;
-    border: 1px solid light-dark(#cbd5e1, var(--line));
-    border-radius: 8px;
-    background: var(--paper);
-    overflow: hidden;
-}
-
-.model-snapshot.change-list #changelist .actions-tags-with-buttons .tag-editor-container {
-    width: auto;
-    max-width: none;
-    height: 34px;
-    min-height: 34px;
-    padding: 4px 9px;
-    border: 0;
-    border-radius: 0;
-    box-shadow: none;
-    overflow: hidden;
-}
-
-.model-snapshot.change-list #changelist .actions-tags-with-buttons .tag-inline-input {
-    height: auto;
-    min-height: 0;
-    padding: 0;
-    margin: 0;
-    border: 0;
-    border-radius: 0;
-    box-shadow: none;
-    background: transparent;
-}
-
-.model-snapshot.change-list #changelist .actions-tags-with-buttons .button[name="add_tags"],
-.model-snapshot.change-list #changelist .actions-tags-with-buttons .button[name="remove_tags"] {
-    width: 34px;
-    min-width: 34px;
-    height: 34px;
-    padding: 0;
-    margin: 0;
-    border: 0;
-    border-left: 1px solid light-dark(#cbd5e1, var(--line));
-    border-radius: 0;
-    justify-content: center;
-}
-
 
 /* Container in list view title column */
 .tags-inline-editor {

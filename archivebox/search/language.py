@@ -41,6 +41,7 @@ logger = logging.getLogger(__name__)
 
 
 ALIASES = {"tag": "tags", "plugin": "plugins", "site": "domain", "linkedto": "linksto"}
+LIST_FIELDS = ("tags", "plugins", "filetype")
 PUBLIC_ADVANCED_FIELDS = {"title", "url", "bookmarked_at", "created_at", "status", "permissions", "tags__name", "domain", "output_size"}
 OPERATORS = {
     "folder": ("folder", "Folder name or nested path"),
@@ -104,7 +105,7 @@ def parse(source, *, django=False):
         django=django,
         operators=OPERATORS.keys() | plugin_operators().keys() if not django else (),
         aliases=ALIASES,
-        list_fields=("tags", "plugins", "filetype"),
+        list_fields=LIST_FIELDS,
         text_field="deep",
     )
 

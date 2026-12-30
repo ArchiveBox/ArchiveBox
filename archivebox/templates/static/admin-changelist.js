@@ -71,28 +71,6 @@ function fix_actions(container) {
     if (!container.querySelector('.action-buttons') || container.dataset.actionsReady) return
     container.dataset.actionsReady = '1'
 
-    function flushPendingActionTags() {
-        const tagContainer = container.querySelector('.actions-tags')
-        const input = tagContainer?.querySelector('.tag-inline-input')
-        const hidden = tagContainer?.querySelector('input[type="hidden"][name="tags"]')
-        const pending = (input?.value || '').trim()
-        if (!pending || !hidden) return
-        const seen = new Set()
-        const tags = (hidden.value ? hidden.value.split(',') : [])
-            .concat(pending.split(','))
-            .map((tag) => tag.trim())
-            .filter((tag) => {
-                const key = tag.toLowerCase()
-                if (!tag || seen.has(key)) return false
-                seen.add(key)
-                return true
-            })
-        hidden.value = tags.join(',')
-        input.value = ''
-        hidden.dispatchEvent(new Event('input', { bubbles: true }))
-        hidden.dispatchEvent(new Event('change', { bubbles: true }))
-    }
-
     function submitAction(action, control) {
         const num_selected = (
             document.querySelector('.action-selected-count')?.textContent.split('/')[0].trim()
@@ -113,7 +91,6 @@ function fix_actions(container) {
             if (control.tagName === 'SELECT') control.value = ''
             return
         }
-        if (action === 'add_tags' || action === 'remove_tags') flushPendingActionTags()
         window.djangoAdminChangeList.submitAction(container, action)
         document.querySelector('#logo').outerHTML = '<div class="loader"></div>'
     }

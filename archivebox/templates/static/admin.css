@@ -263,15 +263,6 @@ body.change-list #content .object-tools li {
     }
 }
 
-body.change-list:not(.model-snapshot) #content #changelist #toolbar .changelist-toolbar-row {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: 8px;
-    align-items: start;
-    width: 100%;
-    min-width: 0;
-}
-
 #content #changelist #toolbar #searchbar {
     width: clamp(180px, 32vw, 420px);
     max-width: 100%;

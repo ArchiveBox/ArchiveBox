@@ -1,20 +1,17 @@
 """Match the same preset keys as the browser extension in multiline URL rules."""
 
 import json
-import re
 from functools import cache
 from pathlib import Path
+
+from django_url_rules.filters import compile_url_presets
 
 
 @cache
 def url_presets():
     # Share one catalog between initialization, validation and crawl matching.
     data = json.loads((Path(__file__).parent.parent / "templates/static/url-presets.json").read_text(encoding="utf-8"))
-    for preset in data["urlPresets"].values():
-        for rule in preset["rules"]:
-            rule["hosts"] = frozenset(rule["hosts"])
-            if route := rule.get("route"):
-                rule["route"] = re.compile(route["source"], re.ASCII | (re.I if "i" in route["flags"] else 0))
+    compile_url_presets(data["urlPresets"])
     data["google"] = frozenset(data["google"])
     return data
 

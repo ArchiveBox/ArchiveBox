@@ -76,6 +76,7 @@
     sameDomainToggleSlot.prepend(form.elements.url_filters_only_new.closest('label'));
     // Move the existing inputs, keeping their listeners, draft text and the
     // single named textarea that the preview and the server both read.
+    const {patternsForURL, splitFilterPatterns, isSimpleFilterPattern, setFilterPatternEntry} = window.URLRules;
     const filterGrid = form.querySelector('.url-filters-grid');
     const editorTemplate = document.getElementById('url-filter-editor');
     const ruleSummaries = {};
@@ -98,6 +99,8 @@
         editor.open = Boolean(invalid);
         widget.toggleAttribute('data-invalid', Boolean(invalid));
         if (!editorTemplate.hasAttribute('data-can-compose')) {
+            widget.removeAttribute('data-preview-url');
+            widget.querySelector('.config-rule-preview').hidden = true;
             widget.querySelector('.config-rule-presets').hidden = true;
             widget.querySelector('.config-rule-defaults').hidden = true;
         }
@@ -528,153 +531,20 @@
         return div.innerHTML;
     }
 
-    function splitFilterPatterns(value) {
-        const seen = new Set();
-        return String(value || '')
-            .split(/\r?\n+/)
-            .map(pattern => pattern.trim())
-            .filter(pattern => {
-                if (!pattern || seen.has(pattern)) {
-                    return false;
-                }
-                seen.add(pattern);
-                return true;
-            });
-    }
-
-    function escapeRegex(text) {
-        return String(text || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    }
-
-    function buildExactURLRegex(url) {
-        return `^${escapeRegex(url)}$`;
-    }
-
-    function buildDomainPattern(url) {
-        const normalized = normalizeDomain(url);
-        return normalized || '';
-    }
-
-    function getURLExtension(url) {
-        try {
-            const parsed = new URL(url);
-            const pathname = parsed.pathname || '';
-            const lastSegment = pathname.split('/').pop() || '';
-            const match = lastSegment.match(/(\.[A-Za-z0-9]{1,16})$/);
-            return match ? match[1].toLowerCase() : '';
-        } catch (error) {
-            return '';
-        }
-    }
-
-    function buildExtensionPattern(url) {
-        const extension = getURLExtension(url);
-        if (!extension) {
-            return '';
-        }
-        return `^https?://.+${escapeRegex(extension)}(?:[?#].*)?$`;
-    }
-
-    function normalizeDomain(value) {
-        let candidate = String(value || '').trim().toLowerCase();
-        if (!candidate) {
-            return '';
-        }
-        if (!candidate.includes('://') && !candidate.includes('/')) {
-            candidate = 'https://' + candidate.replace(/^\.+/, '');
-        }
-        try {
-            const parsed = new URL(candidate);
-            if (!parsed.hostname) {
-                return '';
-            }
-            return parsed.port ? `${parsed.hostname}_${parsed.port}` : parsed.hostname;
-        } catch (error) {
-            return '';
-        }
-    }
-
-    function isSimpleFilterPattern(pattern) {
-        return /^[\w.*:-]+$/.test(pattern);
-    }
-
-    function patternMatchesURL(url, pattern) {
-        const normalizedPattern = String(pattern || '').trim();
-        if (!normalizedPattern) {
-            return false;
-        }
-
-        if (isSimpleFilterPattern(normalizedPattern)) {
-            const wildcardOnlySubdomains = normalizedPattern.startsWith('*.');
-            const normalizedDomain = normalizeDomain(
-                wildcardOnlySubdomains ? normalizedPattern.slice(2) : normalizedPattern
-            );
-            const normalizedURLDomain = normalizeDomain(url);
-            if (!normalizedDomain || !normalizedURLDomain) {
-                return false;
-            }
-
-            const patternHost = normalizedDomain.split('_', 1)[0];
-            const urlHost = normalizedURLDomain.split('_', 1)[0];
-
-            if (wildcardOnlySubdomains) {
-                return urlHost.endsWith(`.${patternHost}`);
-            }
-            if (normalizedURLDomain === normalizedDomain) {
-                return true;
-            }
-            return urlHost === patternHost || urlHost.endsWith(`.${patternHost}`);
-        }
-
-        try {
-            return new RegExp(normalizedPattern).test(url);
-        } catch (error) {
-            return false;
-        }
-    }
-
-    function getFilterState(url, presets) {
-        const matches = pattern => pattern.startsWith('preset:') ? presets?.includes(pattern) : patternMatchesURL(url, pattern);
-        // Inherited rules are edited on the machine or persona, never copied
-        // into the crawl's additional exclusions.
-        if (splitFilterPatterns(form.dataset.defaultDenylist).some(matches)) {
-            return {status: 'denied', message: 'Matches an exclusion.', inherited: true};
-        }
-        const allowPatterns = splitFilterPatterns(form.elements.url_filters_allowlist.value);
-        const denyPatterns = splitFilterPatterns(form.elements.url_filters_denylist.value);
-
-        const matchedDenyPattern = denyPatterns.find(matches);
-        const matchedAllowPattern = allowPatterns.find(matches);
-        if (matchedDenyPattern) {
+    function getFilterState(row, inherited) {
+        if (row?.reason === 'denylist') {
+            // Inherited exclusions can only be edited on the machine or persona.
+            const pattern = row.deny_matches[0];
+            if (inherited.has(pattern)) return {status: 'denied', message: 'Matches an exclusion.', inherited: true};
             return {
                 status: 'denied',
-                message: matchedAllowPattern ? 'In scope, but explicitly excluded.' : 'Matches an exclusion.',
-                pattern: matchedDenyPattern,
+                message: row.allow_matches.length ? 'In scope, but explicitly excluded.' : 'Matches an exclusion.',
+                pattern,
             };
         }
-
-        if (allowPatterns.length) {
-            if (matchedAllowPattern) {
-                return {
-                    status: 'allowlisted',
-                    message: 'Within crawl scope.',
-                    pattern: matchedAllowPattern,
-                };
-            }
-            return {
-                status: 'filtered',
-                message: 'Outside crawl scope.',
-            };
-        }
-
-        return {
-            status: 'neutral',
-            message: 'No URL filters applied',
-        };
-    }
-
-    function getCurrentDenyPatterns() {
-        return splitFilterPatterns(form.elements.url_filters_denylist.value);
+        if (row?.reason === 'allowlist') return {status: 'allowlisted', message: 'Within crawl scope.', pattern: row.allow_matches[0]};
+        if (row?.reason === 'not_allowlisted') return {status: 'filtered', message: 'Outside crawl scope.'};
+        return {status: 'neutral', message: 'No URL filters applied'};
     }
 
     function getMaxURLsLimit() {
@@ -712,10 +582,6 @@
                 },
             };
         });
-    }
-
-    function hasDenyPattern(pattern) {
-        return !!pattern && getCurrentDenyPatterns().includes(pattern);
     }
 
     function findURLStarts(text) {
@@ -875,33 +741,32 @@
         summaryParts.push(`${hasMore && summary.total === 100 ? '>' : ''}${summary.total} total`);
         detectedURLsSummary.textContent = summaryParts.join(' • ');
 
+        const exclusions = new Set(splitFilterPatterns(form.elements.url_filters_denylist.value));
         detectedURLsList.innerHTML = matches.map(match => {
             const color = urlPalette[match.colorIndex];
             const messageHTML = match.filter.status === 'neutral'
                 ? ''
                 : `<div class="detected-url-message" title="${escapeHTML(match.filter.pattern || '').replaceAll('"', '&quot;')}">${escapeHTML(match.filter.message)}</div>`;
-            const exactPattern = buildExactURLRegex(match.url);
-            const domainPattern = buildDomainPattern(match.url);
-            const extensionPattern = buildExtensionPattern(match.url);
+            const {exactPattern, domainPattern, extensionPattern, extension} = patternsForURL(match.url);
             const controls = [
                 {
                     pattern: exactPattern,
-                    active: hasDenyPattern(exactPattern),
+                    active: exclusions.has(exactPattern),
                     label: 'URL',
                     titleAdd: 'Exclude this URL',
                     titleRemove: 'Remove the exclusion for this URL',
                 },
                 {
                     pattern: domainPattern,
-                    active: hasDenyPattern(domainPattern),
+                    active: exclusions.has(domainPattern),
                     label: 'Domain',
                     titleAdd: 'Exclude this domain',
                     titleRemove: 'Remove the exclusion for this domain',
                 },
                 {
                     pattern: extensionPattern,
-                    active: hasDenyPattern(extensionPattern),
-                    label: getURLExtension(match.url) || 'EXT',
+                    active: exclusions.has(extensionPattern),
+                    label: extension || 'EXT',
                     titleAdd: 'Exclude this file type',
                     titleRemove: 'Remove the exclusion for this file type',
                 },
@@ -957,18 +822,6 @@
         }));
     }
 
-    function setFilterPatternEntry(field, pattern, add) {
-        if (!pattern) {
-            return;
-        }
-        const existingPatterns = splitFilterPatterns(field.value);
-        const nextPatterns = add
-            ? (existingPatterns.includes(pattern) ? existingPatterns : [...existingPatterns, pattern])
-            : existingPatterns.filter(existingPattern => existingPattern !== pattern);
-        field.value = nextPatterns.join('\n');
-        dispatchChange(field);
-    }
-
     let scrollTop = 0;
     let scrollLeft = 0;
     function syncHighlightScroll() {
@@ -983,34 +836,18 @@
     let originalPreviewFile;
     let previewResult;
     let previewQueued = false;
-    let presetRequest;
-    async function previewPresets(urls, signal) {
-        // Reuse the authenticated Test URLs matcher for the bounded preview.
-        // This keeps the host lists, route regexes and SHA-256 handling in sync
-        // even when Web Crypto isn't available on an HTTP installation.
-        const patterns = [form.dataset.defaultDenylist, form.elements.url_filters_allowlist.value, form.elements.url_filters_denylist.value];
-        const presets = splitFilterPatterns(patterns.join('\n')).filter(pattern => pattern.startsWith('preset:'));
-        if (!urls.length || !presets.length || !editorTemplate.hasAttribute('data-can-compose')) return;
-        const response = await fetch(filterGrid.querySelector('.config-url-rules').dataset.previewUrl, {
-            method: 'POST', signal,
-            headers: {'Content-Type': 'application/json', 'X-CSRFToken': form.elements.csrfmiddlewaretoken.value},
-            body: JSON.stringify({urls: urls.join('\n'), allowlist: presets.join('\n'), default_denylist: ''}),
-        });
-        if (!response.ok) throw new Error('Unable to preview presets.');
-        const data = await response.json();
-        return new Map(data.results.map(row => [row.url, row.allow_matches]));
-    }
+    let ruleRequest;
     function queueURLPreview() {
-        // A persona, URL filter, or restored form can update several inputs together.
-        // Render their final values once, before the browser's next paint.
+        // Chromium can emit separate input events for each pasted line and
+        // newline. Wait for the next paint so they share one preview request.
         if (previewQueued) return;
         previewQueued = true;
-        queueMicrotask(updateURLPreview);
+        requestAnimationFrame(updateURLPreview);
     }
     async function updateURLPreview() {
         previewQueued = false;
-        presetRequest?.abort();
-        const {signal} = presetRequest = new AbortController();
+        ruleRequest?.abort();
+        const {signal} = ruleRequest = new AbortController();
         // Previewing partial uploads competes with the workbook request needed to finish reading them.
         // Appending plain sitemap URLs would invalidate JSON or CSV imports.
         wholeDomain.disabled = true;
@@ -1062,12 +899,18 @@
         const truncated = text.length > 50000 || previewMatches.length > 100;
         if (signal.aborted) return;
         const visible = previewMatches.slice(0, 100);
-        let presetMatches;
+        const inherited = new Set(splitFilterPatterns(form.dataset.defaultDenylist));
+        const rules = new Map();
         try {
-            presetMatches = await previewPresets(visible.map(match => match.url), signal);
+            if (visible.length && (inherited.size || form.elements.url_filters_allowlist.value || form.elements.url_filters_denylist.value)) {
+                // Use the same Python expressions and presets as Test URLs.
+                const widget = filterGrid.querySelector('.config-url-rules');
+                const {results} = await window.URLRules.preview(widget, visible.map(match => match.url).join('\n'), signal);
+                for (const row of results) rules.set(row.url, row);
+            }
         } catch {
             if (signal.aborted) return;
-            urlCounter.textContent = 'Unable to preview presets.';
+            urlCounter.textContent = 'Unable to preview URL rules.';
             urlHighlightLayer.replaceChildren();
             detectedURLsList.replaceChildren();
             return;
@@ -1077,7 +920,7 @@
             ...match,
             number: index + 1,
             colorIndex: index % urlPalette.length,
-            filter: getFilterState(match.url, presetMatches?.get(match.url)),
+            filter: getFilterState(rules.get(match.url), inherited),
         }));
         const uniqueMatches = dedupeMatchesForFilterView(matches);
         const limitedMatches = applyMaxURLsLimit(uniqueMatches);

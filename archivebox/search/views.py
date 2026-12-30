@@ -1,9 +1,7 @@
 __package__ = "archivebox.search"
 
-import asyncio
 import hashlib
 import json
-from collections.abc import AsyncIterator
 from copy import copy
 from functools import partial
 from urllib.parse import urlsplit
@@ -16,7 +14,7 @@ from django.db.models.functions import Cast
 from django.http import HttpResponse, HttpResponseBadRequest, HttpResponseForbidden, QueryDict, StreamingHttpResponse
 
 from django_search_backends import iter_filtered_search_result_ids
-from django_search_stream import SearchCount, SearchPreview, render_search_fragment, search_stream_response, search_worker
+from django_search_stream import SearchCount, SearchPreview, external_search_stream_response, render_search_fragment, search_stream_response
 from django_search_stream import search_state as get_search_state
 
 from archivebox.search.progress import SearchProgress
@@ -500,43 +498,25 @@ def snapshot_search_stream_response(
                 close()
 
     if external and list_request:
+        from archivebox.search.backends import iter_external_snapshots
 
-        def produce(stop_event, emit):
-            from archivebox.search.backends import iter_external_snapshots
-
-            for row in iter_external_snapshots(*list_request, stop_event=stop_event):
-                if stop_event.is_set():
-                    break
-                emit(row)
-
-        async def records():
-            count = 0
-            with search_worker(produce, using=None, progress=progress, thread_name=thread_name) as next_batch:
-                yield "0" + " " * 4096 + "\n"
-                while True:
-                    batch = await asyncio.to_thread(next_batch, 1 if not count else 8)
-                    done = bool(batch and batch[-1] is None)
-                    if done:
-                        batch.pop()
-                    for item in batch:
-                        if isinstance(item, BaseException):
-                            raise item
-                    if done or batch:
-                        fragment = await asyncio.to_thread(render_fragment, "rows", count, external=batch)
-                        if not fragment:
-                            yield "error Could not load snapshot results\n"
-                            return
-                        count += len(batch)
-                        yield "rows " + json.dumps({"count": count, "done": done, **fragment}) + "\n"
-                    if done:
-                        return
-
-        response = StreamingHttpResponse(records(), content_type="text/plain")
-        response["Cache-Control"] = "private, no-store"
-        response["X-ArchiveBox-Search-Generation"] = generation
-        response["X-Accel-Buffering"] = "no"
+        response = external_search_stream_response(
+            partial(iter_external_snapshots, *list_request),
+            render_fragment=render_fragment,
+            progress=progress,
+            thread_name=thread_name,
+            header_prefix="X-ArchiveBox-Search-",
+            generation=generation,
+            error_message="Could not load snapshot results",
+        )
         setattr(response, "_archivebox_defer_stream_end", True)
         return response
+
+    extra_results = None
+    if stream_fragments and not public and list_request and not numbered:
+        from archivebox.search.backends import external_snapshots
+
+        extra_results = partial(external_snapshots, *list_request)
 
     response = search_stream_response(
         matches,
@@ -555,29 +535,9 @@ def snapshot_search_stream_response(
         batch_progress=(lambda: search.archive_batch) if report_work == "1" and search else None,
         trace=progress.mark_first_result if progress and progress.first_result_trace is not None else None,
         on_close=progress.print_first_result_trace if progress else None,
+        extra_results=extra_results,
     )
     setattr(response, "_archivebox_defer_stream_end", True)
-    if stream_fragments and not public and list_request and not numbered:
-        from archivebox.search.backends import external_snapshots
-
-        local_rows = response.streaming_content
-        assert isinstance(local_rows, AsyncIterator)
-
-        async def combined():
-            count = 0
-            async for line in local_rows:
-                yield line
-                if line[:1].isdigit():
-                    count = int(line)
-                if line.startswith(b"error "):
-                    return
-            extra = await asyncio.to_thread(external_snapshots, *list_request)
-            if extra:
-                fragment = await asyncio.to_thread(render_fragment, "rows", "start", external=extra)
-                if fragment:
-                    yield "rows " + json.dumps({"count": count, "done": True, **fragment}) + "\n"
-
-        response.streaming_content = combined()
     return response
 
 

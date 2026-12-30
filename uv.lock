@@ -332,7 +332,7 @@ requires-dist = [
     { name = "dateparser", specifier = ">=1.2.0" },
     { name = "django", specifier = ">=6.1.4" },
     { name = "django-admin-change-form", url = "https://github.com/ArchiveBox/django-admin-change-form/archive/f8cbf7d9d24f3a400583bf177d206a391dc066d4.tar.gz" },
-    { name = "django-admin-change-list", url = "https://github.com/ArchiveBox/django-admin-change-list/archive/eb08565cf35bd5e0c398e77fd06883c1d195fef7.tar.gz" },
+    { name = "django-admin-change-list", url = "https://github.com/ArchiveBox/django-admin-change-list/archive/0d41e4514134bebcc88e549e2d127605fe9bdee8.tar.gz" },
     { name = "django-admin-data-views", specifier = ">=0.4.1" },
     { name = "django-admin-timing", url = "https://github.com/ArchiveBox/django-admin-timing/archive/f0298ed81dc3d59cc8092ae710fd697056bcb3ca.tar.gz" },
     { name = "django-allauth", extras = ["saml"], marker = "extra == 'saml'", specifier = ">=65.22.1,<66" },
@@ -344,7 +344,7 @@ requires-dist = [
     { name = "django-extensions", specifier = ">=3.2.3" },
     { name = "django-folder-sidebar", url = "https://github.com/ArchiveBox/django-folder-sidebar/archive/4fe8e7cc1086b5c5d55b84c7cea5883cc0a1be07.tar.gz" },
     { name = "django-key-value-editor", url = "https://github.com/ArchiveBox/django-key-value-editor/archive/9d9ad7949055f5b46c212b8c571bf77f1e433cc1.tar.gz" },
-    { name = "django-migration-live-progress", url = "https://github.com/ArchiveBox/django-migration-live-progress/archive/0daffde9c555eae571d733f17426845bd48e21e0.tar.gz" },
+    { name = "django-migration-live-progress", url = "https://github.com/ArchiveBox/django-migration-live-progress/archive/79efb41821b0f1490606f0b70f50793745828d54.tar.gz" },
     { name = "django-ninja", specifier = ">=1.7.3" },
     { name = "django-object-actions", specifier = ">=4.3.0" },
     { name = "django-permission-grid", url = "https://github.com/ArchiveBox/django-permission-grid/archive/7846656b45eadf1fbbd61b48488a96fb59c303fa.tar.gz" },
@@ -352,20 +352,20 @@ requires-dist = [
     { name = "django-record-picker", specifier = ">=0.1.0" },
     { name = "django-rule-query", specifier = ">=0.1.0" },
     { name = "django-schedule-presets", url = "https://github.com/ArchiveBox/django-schedule-presets/archive/e69cd5f3eb8dbbaa18c996cb63789c3dd62487b7.tar.gz" },
-    { name = "django-search-backends", url = "https://github.com/ArchiveBox/django-search-backends/archive/75821393e1d23b2dec73f867eeee838d4286e031.tar.gz" },
+    { name = "django-search-backends", url = "https://github.com/ArchiveBox/django-search-backends/archive/9f07da61c60f6d9f0e376d4fc9c21b3e377a5c98.tar.gz" },
     { name = "django-search-query-input", url = "https://github.com/ArchiveBox/django-search-query-input/archive/22c4b7e745ca16c58c03f67770c3260878e0cd5d.tar.gz" },
     { name = "django-search-query-language", specifier = ">=0.1.0" },
-    { name = "django-search-stream", url = "https://github.com/ArchiveBox/django-search-stream/archive/52f08ee988b59739fb7d75c1bdef28f7de752c5e.tar.gz" },
+    { name = "django-search-stream", url = "https://github.com/ArchiveBox/django-search-stream/archive/5c6e1d37bd8de58f029c54a4a1310f7225282a53.tar.gz" },
     { name = "django-signal-webhooks", specifier = ">=0.3.0" },
-    { name = "django-smart-folders", url = "https://github.com/ArchiveBox/django-smart-folders/archive/60a5c129cef227f31e4aa6b6030bfe3a0b97c0f9.tar.gz" },
+    { name = "django-smart-folders", url = "https://github.com/ArchiveBox/django-smart-folders/archive/66bb399d73c1d6d12bfeecd03e51575516d1c4d3.tar.gz" },
     { name = "django-sqlite-backend", url = "https://github.com/ArchiveBox/django-sqlite-backend/archive/16ba3cacac6728ea23af22e5a64c14ff45c11808.tar.gz" },
     { name = "django-storages", extras = ["azure", "dropbox", "google", "sftp"], marker = "extra == 'storage'", specifier = ">=1.14.6" },
     { name = "django-storages", extras = ["s3"], specifier = ">=1.14.6" },
     { name = "django-streaming-zip", url = "https://github.com/ArchiveBox/django-streaming-zip/archive/f3ff770966ae818646717deacb8d799a8f25cafc.tar.gz" },
     { name = "django-stubs", specifier = ">=6.1.3" },
-    { name = "django-tag-editor", url = "https://github.com/ArchiveBox/django-tag-editor/archive/dfd7d5014a803e7c10e0762feee39933a5133316.tar.gz" },
+    { name = "django-tag-editor", url = "https://github.com/ArchiveBox/django-tag-editor/archive/659ecf9bb438a334b5c2cfda3df9627cdc8821e2.tar.gz" },
     { name = "django-template-streaming", url = "https://github.com/ArchiveBox/django-template-streaming/archive/a61650b3937f97703941ddaadbbebd62f311232e.tar.gz" },
-    { name = "django-url-rules", url = "https://github.com/ArchiveBox/django-url-rules/archive/626455cb677aa4b1b80c7b4d6b141c83f930ba49.tar.gz" },
+    { name = "django-url-rules", url = "https://github.com/ArchiveBox/django-url-rules/archive/67c3761eb6a6694cb539cff76e7bca1c9a3db745.tar.gz" },
     { name = "djdt-flamegraph", marker = "extra == 'debug'", specifier = ">=0.2.13" },
     { name = "ipdb", marker = "extra == 'debug'", specifier = ">=0.13.13" },
     { name = "ipython", specifier = ">=8.27.0" },
@@ -1178,11 +1178,11 @@ requires-dist = [{ name = "django", specifier = ">=6.0" }]
 [[package]]
 name = "django-admin-change-list"
 version = "0.1.0"
-source = { url = "https://github.com/ArchiveBox/django-admin-change-list/archive/eb08565cf35bd5e0c398e77fd06883c1d195fef7.tar.gz" }
+source = { url = "https://github.com/ArchiveBox/django-admin-change-list/archive/0d41e4514134bebcc88e549e2d127605fe9bdee8.tar.gz" }
 dependencies = [
     { name = "django" },
 ]
-sdist = { hash = "sha256:73345d94e8b6a60be6d4985c8ba2350b63256285b2ebeb09213bfc20d5fd5cc9" }
+sdist = { hash = "sha256:216fa55cb359487dd1dbdb9b13586c8434da5cf6e0a0092cfabc178e17a2c591" }
 
 [package.metadata]
 requires-dist = [{ name = "django", specifier = ">=5.2" }]
@@ -1329,12 +1329,12 @@ requires-dist = [{ name = "django", specifier = ">=5.2" }]
 [[package]]
 name = "django-migration-live-progress"
 version = "0.1.0"
-source = { url = "https://github.com/ArchiveBox/django-migration-live-progress/archive/0daffde9c555eae571d733f17426845bd48e21e0.tar.gz" }
+source = { url = "https://github.com/ArchiveBox/django-migration-live-progress/archive/79efb41821b0f1490606f0b70f50793745828d54.tar.gz" }
 dependencies = [
     { name = "django" },
     { name = "rich" },
 ]
-sdist = { hash = "sha256:fe3a4b6ee15d615206a8613cafcdef37365554a6cf2b47a5167a0e07fdfe9ca4" }
+sdist = { hash = "sha256:eda5c14c53075d10b21d85f5e90b83d3785b389376111348e880e931b2465d0a" }
 
 [package.metadata]
 requires-dist = [
@@ -1431,11 +1431,11 @@ requires-dist = [
 [[package]]
 name = "django-search-backends"
 version = "0.1.0"
-source = { url = "https://github.com/ArchiveBox/django-search-backends/archive/75821393e1d23b2dec73f867eeee838d4286e031.tar.gz" }
+source = { url = "https://github.com/ArchiveBox/django-search-backends/archive/9f07da61c60f6d9f0e376d4fc9c21b3e377a5c98.tar.gz" }
 dependencies = [
     { name = "django" },
 ]
-sdist = { hash = "sha256:ab918e27a431f20ce181cf491878003eaeffc6a6fe4d4f04273d09ba72b2613c" }
+sdist = { hash = "sha256:62eb5aad99fea053aba10bdf444997bce585813386fc3860cbcb10814ce00c1c" }
 
 [package.metadata]
 requires-dist = [{ name = "django", specifier = ">=5.2" }]
@@ -1467,11 +1467,11 @@ wheels = [
 [[package]]
 name = "django-search-stream"
 version = "0.1.0"
-source = { url = "https://github.com/ArchiveBox/django-search-stream/archive/52f08ee988b59739fb7d75c1bdef28f7de752c5e.tar.gz" }
+source = { url = "https://github.com/ArchiveBox/django-search-stream/archive/5c6e1d37bd8de58f029c54a4a1310f7225282a53.tar.gz" }
 dependencies = [
     { name = "django" },
 ]
-sdist = { hash = "sha256:d17fb60e28f60502369d08394d8b7c0d025ac9691f514de23526e283e1ece573" }
+sdist = { hash = "sha256:9310fecad08f9c0db49f742969ba7038236eff6e75b8e9d94b54a56aae12e4ec" }
 
 [package.metadata]
 requires-dist = [{ name = "django", specifier = ">=5.2" }]
@@ -1507,7 +1507,7 @@ wheels = [
 [[package]]
 name = "django-smart-folders"
 version = "0.1.0"
-source = { url = "https://github.com/ArchiveBox/django-smart-folders/archive/60a5c129cef227f31e4aa6b6030bfe3a0b97c0f9.tar.gz" }
+source = { url = "https://github.com/ArchiveBox/django-smart-folders/archive/66bb399d73c1d6d12bfeecd03e51575516d1c4d3.tar.gz" }
 dependencies = [
     { name = "django" },
     { name = "django-queryset-pagination" },
@@ -1515,7 +1515,7 @@ dependencies = [
     { name = "django-rule-query" },
     { name = "django-search-query-language" },
 ]
-sdist = { hash = "sha256:4641d3cc4f6a6b89d345423f8af516675fb6342dd9e0ef509347c18a16e9e129" }
+sdist = { hash = "sha256:82206e35da5b075a6dbe73aa917f825a408b5e0e05c36e39e215e3ecf9a970c1" }
 
 [package.metadata]
 requires-dist = [
@@ -1617,11 +1617,11 @@ wheels = [
 [[package]]
 name = "django-tag-editor"
 version = "0.1.0"
-source = { url = "https://github.com/ArchiveBox/django-tag-editor/archive/dfd7d5014a803e7c10e0762feee39933a5133316.tar.gz" }
+source = { url = "https://github.com/ArchiveBox/django-tag-editor/archive/659ecf9bb438a334b5c2cfda3df9627cdc8821e2.tar.gz" }
 dependencies = [
     { name = "django" },
 ]
-sdist = { hash = "sha256:580ea706f7cb905393f4387e8fb419c0348532690c43a2cc44fb69a608fab4a1" }
+sdist = { hash = "sha256:35cfa6f3255840763d1c35ea3ee71d07250603d562238ac506e5265be474662c" }
 
 [package.metadata]
 requires-dist = [{ name = "django", specifier = ">=5.2" }]
@@ -1641,12 +1641,12 @@ requires-dist = [{ name = "django", specifier = ">=5.2" }]
 [[package]]
 name = "django-url-rules"
 version = "0.1.0"
-source = { url = "https://github.com/ArchiveBox/django-url-rules/archive/626455cb677aa4b1b80c7b4d6b141c83f930ba49.tar.gz" }
+source = { url = "https://github.com/ArchiveBox/django-url-rules/archive/67c3761eb6a6694cb539cff76e7bca1c9a3db745.tar.gz" }
 dependencies = [
     { name = "django" },
     { name = "pydantic-core" },
 ]
-sdist = { hash = "sha256:830d51647fe5ce0bd8a5a4af766131d2757ec9b7ba2e03a2344901737b375fd1" }
+sdist = { hash = "sha256:5ce3c0b2e4a39a2a4e9dcf64a2e917414ff648d6039fd2f745912e0e58824a81" }
 
 [package.metadata]
 requires-dist = [

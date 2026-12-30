@@ -964,13 +964,7 @@ class ArchiveResultAdmin(ScopedAdminMixin, BaseModelAdmin):
 
     @admin.display(description="Tags", ordering="snapshot_first_tag")
     def tags_inline(self, result):
-        widget = InlineTagEditorWidget(snapshot_id=str(result.snapshot_id), editable=False)
-        tags_html = widget.render(
-            name=f"tags_{result.snapshot_id}",
-            value=result.snapshot.tags.all(),
-            attrs={"id": f"tags_{result.snapshot_id}"},
-        )
-        return mark_safe(f'<span class="tags-inline-editor">{tags_html}</span>')
+        return InlineTagEditorWidget(snapshot_id=str(result.snapshot_id), editable=False).render("tags", result.snapshot.tags)
 
     @admin.display(description="Status", ordering="status")
     def status_badge(self, result):

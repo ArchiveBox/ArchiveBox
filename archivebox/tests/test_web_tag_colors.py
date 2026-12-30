@@ -52,6 +52,15 @@ def test_same_color_for_web_tag_badges(browser_runtime, live_server, admin_user,
             assert badge_colors(pill) == palette
             inline_input.blur()
             expect(pill.get_by_role("link", name=name)).to_have_attribute("href", f"/admin/core/snapshot/?tags__id__exact={tag.pk}")
+            # Both toolbar buttons must submit text still in the editor without
+            # requiring Enter or a separate tag creation request first.
+            for action, count in (("remove_tags", 0), ("add_tags", 1)):
+                page.locator("input.action-select").check()
+                toolbar = page.locator(".actions-top .actions-tags")
+                toolbar.locator(".tag-inline-input").fill(name)
+                toolbar.locator(f'button[name="{action}"]').click()
+                expect(pill).to_have_count(count)
+            assert badge_colors(pill) == palette
             with page.expect_request(f"{origin}/admin/core/snapshot/?tags__id__exact={tag.pk}", timeout=4000):
                 pill.get_by_role("link", name=name).click()
 
@@ -59,7 +68,9 @@ def test_same_color_for_web_tag_badges(browser_runtime, live_server, admin_user,
             assert badge_colors(page.locator(".header-tags > summary .tag-pill").filter(has_text=name)) == palette
             public_page = browser.new_page(viewport={"width": 1440, "height": 900})
             public_page.goto(f"{origin}/public/")
-            assert badge_colors(public_page.locator(".snapshot-tag").filter(has_text=name)) == palette
+            public_tags = public_page.locator(".tag-editor-inline.readonly")
+            assert badge_colors(public_tags.locator(".tag-pill").filter(has_text=name)) == palette
+            expect(public_tags.locator("a, button:not(.library-tags-toggle), input")).to_have_count(0)
             public_page.close()
 
             page.goto(f"{origin}/add/")
