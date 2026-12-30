@@ -741,6 +741,21 @@ class SnapshotQuerySet(PagedQuerySet):
 
     search_partial: bool
 
+    def with_snapshot_paths(self):
+        # Checkpoint names include the full output path, including the crawl
+        # owner's username. Load its components together without the crawl body.
+        return self.select_related("crawl__created_by").only(
+            "id",
+            "url",
+            "fs_version",
+            "bookmarked_at",
+            "modified_at",
+            "downloaded_at",
+            "timestamp",
+            "created_at",
+            "crawl__created_by__username",
+        )
+
     def in_folder(self, folder_id, *, folders=None):
         from archivebox.core.smart_folders import RuleQuery
 
@@ -1555,6 +1570,10 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
     DELETING_STATE = "deleting"
     owner_id: int | None
 
+    if TYPE_CHECKING:
+        @classmethod
+        def settled(cls, *, include_retries=False) -> SnapshotQuerySet: ...
+
     id = CompactUUIDField(primary_key=True, default=uuid7, editable=False, unique=True)
     created_at = models.DateTimeField(default=timezone.now, db_index=True)
     modified_at = models.DateTimeField(auto_now=True)
@@ -1722,6 +1741,48 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
     def __str__(self):
         return f"[{self.id}] {self.url[:64]}"
 
+    def settled_capture(self, *, unchanged=False):
+        # Publication is tied to the capture attempt, even if the title
+        # was edited afterwards. Moving a directory also requires the exact
+        # revision and original username that produced the paths.
+        eligible = type(self).settled().filter(
+            pk=self.pk, crawl_id=self.crawl_id, crawl__created_by_id=self.crawl.created_by_id,
+            fs_version=self.fs_version, downloaded_at=self.downloaded_at,
+        )
+        if unchanged:
+            return eligible.filter(modified_at=self.modified_at, crawl__created_by__username=self.created_by.username)
+        return eligible.filter(modified_at=self.modified_at) if self.downloaded_at is None else eligible
+
+    def local_upload_results(self, prefix, *, other_processes=None):
+        """Identify the machine for index.jsonl and the capture processes for individual paths."""
+        from django.db.models import Q
+        from django.db.models.functions import Coalesce
+        from archivebox.config.constants import CONSTANTS
+        from archivebox.machine.models import Process
+        from archivebox.storage.cleanup import destination
+        from archivebox.storage.models import File
+
+        # An abandoned attempt can retain one result (e.g. a PDF) while its
+        # screenshots were superseded. Only the last runner before sealing can
+        # publish the tree. Late hooks do not transfer ownership of the manifest.
+        local = Process.current().machine_id
+        hooks = self.process_set.filter(parent__isnull=False).filter(
+            Q(machine_id=local) | Q(machine__config___ARCHIVE_STORAGE_WORKER=destination()),
+        )
+        # The hook's env vars inherit the runner's Crawl.config. Order by
+        # that attempt even if a superseded process finished out of order.
+        sealed = self.downloaded_at or self.modified_at
+        attempt = Coalesce("config_set__parent__created_at", "created_at")
+        writers = list(hooks.order_by(attempt.desc(), "-pk").values_list("pk", "machine_id", "created_at"))
+        publisher = next((machine for _, machine, created in writers if created <= sealed), None)
+        if other_processes is not None:
+            other_processes.update(pk for pk, machine, _ in writers if machine != local)
+        if publisher is None or publisher == local:
+            return None
+        if not File.objects.filter(snapshot=self, path=prefix + CONSTANTS.JSONL_INDEX_FILENAME).exists():
+            return set()
+        return {pk for pk, machine, _ in writers if machine == local}
+
     @property
     def output_dir_candidates(self) -> tuple[Path, ...]:
         # Peer jobs are queued in the delete transaction. Only the target
@@ -1808,14 +1869,19 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         return total + removed, counts
 
     @classmethod
+    def pending_deletions(cls, requested_after=None):
+        rows = cls.objects.filter(status=cls.DELETING_STATE)
+        if requested_after is not None:
+            rows = rows.filter(modified_at__gt=requested_after)
+        return rows
+
+    @classmethod
     def delete_requested(cls, *, batch_size=100, drain: bool = False, requested_after: datetime | None = None):
         from archivebox.crawls.locks import crawl_lifecycle_lock, owned_crawl_ids
 
         # Finish the bounded read before touching files: even an open SELECT
         # cursor can hold a SQLite read lock for the duration of slow cleanup.
-        queryset = cls.objects.get_queryset().filter(status=cls.DELETING_STATE).select_related("crawl__created_by").order_by("pk")
-        if requested_after is not None:
-            queryset = queryset.filter(modified_at__gt=requested_after)
+        queryset = cls.pending_deletions(requested_after).select_related("crawl__created_by").order_by("pk")
         queryset = queryset.exclude(crawl_id__in=owned_crawl_ids())
         # The daemon's existing filesystem job can drain successive pages.
         # Keyset iteration advances past failed rows, attempting each only once.
@@ -1857,7 +1923,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
                             # Waiting for another writer is not deletion work.
                             # Count the queue once, regardless of page size.
                             if not counts["total"]:
-                                counts["total"] = cls.objects.filter(status=cls.DELETING_STATE).count()
+                                counts["total"] = cls.pending_deletions().count()
                             report_accounts()
                             archive_progress(
                                 cls.DELETING_STATE,

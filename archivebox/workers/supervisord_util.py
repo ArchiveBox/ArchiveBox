@@ -340,10 +340,13 @@ def _stop_older_supervisord_processes(*, current_pid: int, current_started_at: f
             pass
 
 
-def RUNNER_WORKER():
+def RUNNER_WORKER(*, maintenance_only=False):
+    name = "worker_runner_maintenance" if maintenance_only else "worker_runner"
     command = archivebox_cmd("run", "--daemon")
+    if maintenance_only:
+        command.append("--maintenance-only")
     return {
-        "name": "worker_runner",
+        "name": name,
         "command": _shell_join(command),
         "autostart": "false",
         "autorestart": "true",
@@ -355,7 +358,7 @@ def RUNNER_WORKER():
         "stopasgroup": "true",
         "killasgroup": "true",
         "stopwaitsecs": "30",
-        "stdout_logfile": "logs/worker_runner.log",
+        "stdout_logfile": f"logs/{name}.log",
         "redirect_stderr": "true",
     }
 
@@ -1512,7 +1515,12 @@ def build_server_worker_plan(
     # Only the supervisor that owns a service should scan it. External
     # indexes may already be maintained by a different machine.
     managed = " ".join(service["name"] for service in services)
-    bg_workers[0][0]["environment"] += f",ARCHIVEBOX_MANAGED_SERVICES={json.dumps(managed)}"
+    # Keep slow directory walks and deletion off the capture runner's
+    # process and claim. Web-only replicas returned before this point.
+    maintenance = RUNNER_WORKER(maintenance_only=True)
+    maintenance["environment"] += f",ARCHIVEBOX_MANAGED_SERVICES={json.dumps(managed)}"
+    bg_workers.append((maintenance, False))
+    log_files.append(maintenance["stdout_logfile"])
 
     # Manual uploads still need a worker to remove deleted remote files.
     if "archive_remote" in settings.STORAGES:

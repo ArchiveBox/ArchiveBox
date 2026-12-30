@@ -90,19 +90,13 @@ def rescan_snapshot(snapshot, storage, *, migrate=False, restore=False, manifest
     from archivebox.misc.progress import observe_layout
     from django.utils import timezone
     from .move import move_snapshot
-    from .workers import settled, upload_claim
+    from .workers import upload_claim
 
-    with upload_claim(snapshot) as lost:
+    with upload_claim(snapshot, all_machines=True) as lost:
         prefixes = [path.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix() + "/" for path in snapshot_roots(snapshot)]
         prefix = prefixes[0]
         remote = storage.remote
-        live = settled(type(snapshot)).filter(
-            pk=snapshot.pk,
-            modified_at=snapshot.modified_at,
-            crawl_id=snapshot.crawl_id,
-            fs_version=snapshot.fs_version,
-            crawl__created_by__username=snapshot.created_by.username,
-        )
+        live = snapshot.settled_capture(unchanged=True)
 
         def check():
             if lost.is_set() or not live.exists():
@@ -309,7 +303,7 @@ def pending_deletions(snapshot_ids=None):
     # An offline peer may still need to clear its local cache. Its job
     # must not block cleanup of the shared storage indefinitely.
     kind = "storage-delete" if "archive_remote" in settings.STORAGES else "storage-delete-local"
-    jobs = Process.objects.filter(process_type="worker", worker_type=kind, status__in=["queued", "running"])
+    jobs = Process.objects.archive_jobs([kind], include_shared=True).filter(status__in=["queued", "running"])
     target = destination()
     pending = set()
     if snapshot_ids == set():
@@ -337,13 +331,12 @@ def root_indexes(files):
     return files.filter(path__endswith=suffix)
 
 
-def missing_indexes():
+def missing_indexes(ids=None):
     from random import randrange
     from django.db.models import Q, Subquery
     from archivebox.core.models import ArchiveResult, Snapshot
-    from .workers import sealed_without_lease, with_snapshot_paths
 
-    rows = with_snapshot_paths(sealed_without_lease(Snapshot)).order_by("pk")
+    rows = Snapshot.settled(include_retries=True).with_snapshot_paths().order_by("pk")
     files = File.objects.filter(snapshot_id=OuterRef("pk"))
     indexes = root_indexes(files)
     outputs = ArchiveResult.objects.filter(snapshot_id=OuterRef("pk"), status="succeeded").exclude(output_files={})
@@ -359,6 +352,9 @@ def missing_indexes():
     empty = legacy & Q(output_size=0) & ~Exists(files) & ~Exists(outputs)
 
     def selections():
+        if ids is not None:
+            yield rows.filter(pk__in=ids)
+            return
         # Empty imports may contain a real remote manifest. Check those
         # prefixes after handling known outputs on every pass.
         for selection, offsets in (
@@ -393,20 +389,24 @@ def missing_indexes():
                 if pk in candidates and (CONSTANTS.ARCHIVE_DIR / name).parent in candidates[pk].storage_path_candidates():
                     del candidates[pk]
             if candidates:
-                pending = pending_deletions()
-                yield from (s for s in candidates.values() if str(s.pk) not in pending)
+                pending = pending_deletions({pk.hex for pk in candidates})
+                yield from (s for s in candidates.values() if s.pk.hex not in pending)
 
 
 def reconcile_catalog(storage):
     from django.conf import settings
-    from .workers import UploadBusy
+    from .workers import UploadBusy, queued_captures, scan_captures
+    from archivebox.workers.archive_jobs import CATALOG_WORKER_TYPE, archive_jobs
 
+    worker = archive_jobs()[CATALOG_WORKER_TYPE]
+    candidates = (s for s in worker["scan"]() if settings.ARCHIVE_STORAGE_UPLOAD or not s.fs_migration_needed)
     repaired = missing = 0
-    for snapshot in missing_indexes():
+    jobs = scan_captures(candidates, worker_type=CATALOG_WORKER_TYPE)
+    for job, snapshot, _ in queued_captures(jobs, worker_type=CATALOG_WORKER_TYPE):
         try:
             if snapshot.fs_migration_needed and not settings.ARCHIVE_STORAGE_UPLOAD:
                 continue
-            if rescan_snapshot(snapshot, storage, migrate=settings.ARCHIVE_STORAGE_UPLOAD):
+            if worker["run"](snapshot, storage, migrate=settings.ARCHIVE_STORAGE_UPLOAD):
                 repaired += 1
                 if repaired % 100 == 0:
                     logger.info("Storage catalog reconciled %d snapshots", repaired)
@@ -417,6 +417,7 @@ def reconcile_catalog(storage):
         except FileNotFoundError:
             missing += 1
         except Exception:
+            job.exit_code = 1
             logger.exception("Unable to reconcile snapshot %s", snapshot.pk)
     logger.info("Storage catalog reconciled %d snapshots, %d missing index.jsonl", repaired, missing)
 
@@ -424,16 +425,16 @@ def reconcile_catalog(storage):
 def update_storage(snapshots, action, *, batch_size):
     from archivebox.core.collection_dedupe import deduplicate_sealed
     from archivebox.misc.progress import current_progress, observe_layout, track
-    from .workers import settled, upload_capture, with_snapshot_paths
+    from .workers import upload_capture
 
-    selected = snapshots.filter(pk__in=settled(snapshots.model).values("pk"))
+    selected = snapshots.filter(pk__in=snapshots.model.settled().values("pk"))
     if action == "backfill":
         from archivebox.core.models import ArchiveResult
         from .inventory import migrate_local, register_snapshots
 
         # Fetch only the fields needed to resolve historical directory layouts.
         # A single crawl's URL list can otherwise dwarf the entire page.
-        selected = with_snapshot_paths(selected.prefetch_related(None))
+        selected = selected.prefetch_related(None).with_snapshot_paths()
 
         batch_size = min(64, max(1, batch_size))
         completed = failed = 0

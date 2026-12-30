@@ -3272,6 +3272,10 @@ def run_pending_crawls(
     from archivebox.machine.models import Process
 
     crawl_claim_lock_seconds = 10
+    # A supervised server starts a dedicated --maintenance-only child.
+    # A standalone runner still owns its collection when no supervisor
+    # supplies that process. One-shot commands keep their existing scope.
+    maintain = maintenance_only or not daemon or os.environ.get("SUPERVISOR_PROCESS_NAME") != "worker_runner"
     runtime_config = get_config()
     operation_config = normalize_runtime_config(runtime_config)
     operation_attributes = current_process_attributes()
@@ -3301,12 +3305,12 @@ def run_pending_crawls(
 
         from archivebox.storage.backends import archive_storage
         from archivebox.storage.cleanup import drain_deletions
-        from archivebox.workers.archive_jobs import pending_archive_jobs, run_next_archive_job
+        from archivebox.workers.archive_jobs import archive_jobs, pending_archive_jobs, run_next_archive_job
 
         try:
             try:
                 with plugin_operation("Snapshot.delete_requested", operation_config, attributes=operation_attributes):
-                    Snapshot.delete_requested(batch_size=100, drain=True, requested_after=requested_after)
+                    archive_jobs()[Snapshot.DELETING_STATE]["run"](batch_size=100, drain=True, requested_after=requested_after)
             finally:
                 draining_deletions.clear()
             drain_deletions(archive_storage(), local_only=True)
@@ -3334,31 +3338,29 @@ def run_pending_crawls(
             now_monotonic = time.monotonic()
             # A busy queue may never reach the idle pass. Retire expired
             # owners before selecting work, on the existing recovery cadence.
-            if daemon and now_monotonic - last_recovery_at >= 30.0:
+            if daemon and not maintenance_only and now_monotonic - last_recovery_at >= 30.0:
                 from archivebox.core.recovery_util import recover_orchestrator_state
 
                 recover_orchestrator_state(crawl_id=crawl_id)
                 last_recovery_at = now_monotonic
-            if crawl_id is None and (daemon or not maintenance_only):
+            if crawl_id is None and not maintenance_only:
                 from archivebox.importers.service import tick as tick_importers
 
                 if tick_importers(daemon=daemon):
                     continue
             retention_due = crawl_id is None and now_monotonic - last_retention_at >= (60.0 if daemon else 1.0)
-            if daemon and crawl_id is None and (retention_due or now_monotonic >= next_deletion_check):
+            if maintain and daemon and crawl_id is None and (retention_due or now_monotonic >= next_deletion_check):
                 # Check the indexed queue on the normal idle cadence. A busy
                 # capture loop must not query it for every dispatched hook.
                 next_deletion_check = now_monotonic + idle_seconds
                 if deletion_thread is None or not deletion_thread.is_alive():
                     from archivebox.storage.cleanup import pending_persona_deletions
-                    from archivebox.workers.archive_jobs import pending_archive_jobs
+                    from archivebox.workers.archive_jobs import archive_jobs, pending_archive_jobs
 
                     # New requests need not wait for retention. Only revisit
                     # locked crawls or failed removals on the full sweep.
                     requested_after = None if retention_due else last_deletion_started
-                    pending = Snapshot.objects.filter(status=Snapshot.DELETING_STATE)
-                    if requested_after is not None:
-                        pending = pending.filter(modified_at__gt=requested_after)
+                    pending = archive_jobs()[Snapshot.DELETING_STATE]["scan"](requested_after)
                     if (
                         pending.exists()
                         or scanner.pop("queued", False)
@@ -3381,6 +3383,8 @@ def run_pending_crawls(
                         rule_cursor = tick_rules(seen_rules, rule_cursor)
                     except Exception:
                         logging.getLogger(__name__).exception("Could not check scheduled snapshot rules")
+                last_retention_at = now_monotonic
+            if maintain and retention_due:
                 if not daemon:
                     Snapshot.delete_requested(batch_size=100)
                 for model in (ArchiveResult, Snapshot, Crawl, Process):
@@ -3391,9 +3395,8 @@ def run_pending_crawls(
                     # correctness, but it belongs in the idle maintenance block
                     # below, not ahead of every claim attempt.
                     model.delete_expired(batch_size=100, backfill_missing=False)
-                last_retention_at = now_monotonic
 
-            if daemon and crawl_id is None:
+            if daemon and not maintenance_only and crawl_id is None:
                 now = timezone.now()
                 for schedule in (
                     CrawlSchedule.objects.filter(is_enabled=True)
@@ -3408,7 +3411,7 @@ def run_pending_crawls(
                     if schedule.is_due(now):
                         schedule.dispatch_if_due(now)
 
-            if maintenance_only:
+            if maintenance_only and not draining_deletions.is_set():
                 # Filesystem migration is independent of lifecycle status; do not
                 # tick current-layout queued snapshots or start extraction here.
                 # Sealed rows can also have index/metadata ticks without a layout
@@ -3555,7 +3558,7 @@ def run_pending_crawls(
             # skip rows until the next retention sweep. Only defer this idle
             # cleanup, leaving live captures and archive jobs independent.
             run_sealed_maintenance = not maintenance_only and not draining_deletions.is_set()
-            if run_sealed_maintenance and not skip_sealed_snapshot_maintenance and has_due_snapshots:
+            if maintain and run_sealed_maintenance and not skip_sealed_snapshot_maintenance and has_due_snapshots:
                 # Final snapshots can still have an explicit filesystem/index-json
                 # maintenance tick. Search extraction is invoked directly by the
                 # update path and never enters this scheduler through ArchiveResult.
@@ -3589,7 +3592,7 @@ def run_pending_crawls(
                     continue
 
             now_monotonic = time.monotonic()
-            if crawl_id is None and now_monotonic - last_retention_repair_at >= (60.0 if daemon else 0.0):
+            if maintain and crawl_id is None and now_monotonic - last_retention_repair_at >= (60.0 if daemon else 0.0):
                 for model in (ArchiveResult, Snapshot, Crawl, Process):
                     # No runnable work was found on this scheduler pass. This is
                     # the bounded repair point for missing retention deadlines,
@@ -3604,7 +3607,7 @@ def run_pending_crawls(
                 now_monotonic = time.monotonic()
                 # Only idle collection daemons get a turn. Schedule from
                 # now so a backlog or a slow mount never earns catch-up pages.
-                if crawl_id is None and not maintenance_only and now_monotonic >= next_rescan:
+                if maintain and crawl_id is None and now_monotonic >= next_rescan:
                     try:
                         from archivebox.core.rescan import SCAN_INTERVAL, start_continuous_rescan
 
@@ -3620,7 +3623,7 @@ def run_pending_crawls(
                 # Consider planner statistics at most daily, after an hour of uptime
                 # and only while idle. SQLite decides which tables need refreshing;
                 # unchanged history must not pay for repeated full index-page counts.
-                if now_monotonic - orchestrator_started_at >= 3600.0 and now_monotonic - last_optimize_at >= 86400.0:
+                if maintain and now_monotonic - orchestrator_started_at >= 3600.0 and now_monotonic - last_optimize_at >= 86400.0:
                     run_db_optimize()
                     last_optimize_at = now_monotonic
             elif crawl_id:

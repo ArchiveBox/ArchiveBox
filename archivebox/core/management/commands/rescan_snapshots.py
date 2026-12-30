@@ -5,7 +5,6 @@ from uuid import UUID
 
 from django.core.management.base import BaseCommand, CommandError
 
-from archivebox.core.rescan import reconcile_plugin, reconcile_rescan, rescan_paths
 from archivebox.machine.models import Process
 from archivebox.workers.archive_jobs import RESCAN_COMMAND, archive_jobs, clear_archive_progress, rescan_command, worker_types
 
@@ -19,7 +18,7 @@ class Command(BaseCommand):
         parser.add_argument("--process-id", type=UUID, required=True)
 
     def handle(self, *args, **options):
-        process = Process.objects.get(pk=options["process_id"], worker_type__in=worker_types(scanned=True))
+        process = Process.objects.archive_jobs(worker_types(scanned=True)).get(pk=options["process_id"])
         prefix: list[str] = list(RESCAN_COMMAND)
         if options["storage"]:
             prefix.append(f"--storage={options['storage']}")
@@ -30,10 +29,8 @@ class Command(BaseCommand):
         try:
             if prefix != rescan_command():
                 raise ValueError("Storage destination changed.")
-            if task := archive_jobs()[process.worker_type].get("task"):
-                reconcile_plugin(task, options["paths"], process.pk)
-            else:
-                reconcile_rescan(rescan_paths(options["paths"]), process.pk)
+            job = archive_jobs()[process.worker_type]
+            job["run"](job["parse"](options["paths"]), process.pk)
             code = 0
         except (OSError, ValueError) as error:
             Process.objects.filter(pk=process.pk).update(stderr=str(error))

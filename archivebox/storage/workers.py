@@ -14,6 +14,7 @@ from contextlib import ExitStack, contextmanager
 from datetime import timedelta
 from itertools import batched, chain
 from pathlib import Path
+from typing import cast
 
 from archivebox.storage import UPLOAD_BATCH_SIZE
 
@@ -368,32 +369,15 @@ class UploadBusy(RuntimeError):
     """Another worker is already publishing this capture."""
 
 
-def active_upload(key, *, local=False):
+def active_upload(key, *, all_machines=False):
     from django.db.models.functions import Now
-    from archivebox.machine.models import Machine, Process
+    from archivebox.machine.models import Process
 
-    rows = Process.objects.filter(status=Process.StatusChoices.RUNNING, env__STORAGE_UPLOAD=key, retry_at__gt=Now())
-    if local:
-        machine = Machine.current_readonly(fields=["id"])
-        return machine is not None and rows.filter(machine_id=machine.pk).exists()
-    return rows.exists()
-
-
-def settled_capture(capture):
-    from archivebox.core.models import Snapshot
-
-    # A queued page or an in-flight batch may predate a takeover and a
-    # second seal of this UUID. Match the attempt whose files we walked.
-    eligible = settled(type(capture)).filter(pk=capture.pk)
-    if isinstance(capture, Snapshot):
-        eligible = eligible.filter(fs_version=capture.fs_version, downloaded_at=capture.downloaded_at)
-        if capture.downloaded_at is None:
-            eligible = eligible.filter(modified_at=capture.modified_at)
-    return eligible
+    return Process.objects.uploads(key, all_machines=all_machines).filter(retry_at__gt=Now()).exists()
 
 
 @contextmanager
-def upload_claim(capture, *, local=False):
+def upload_claim(capture, *, all_machines=False):
     from archivebox.misc.db import notify_storage_upload, sqlite_immediate_transaction_mode
     from django.db import transaction
     from django.db.models.functions import Now
@@ -410,14 +394,10 @@ def upload_claim(capture, *, local=False):
     key = f"{capture._meta.label_lower}:{pk}"
     process = Process.current()
     running = Process.objects.filter(status=Process.StatusChoices.RUNNING)
-    owners = running.filter(env__STORAGE_UPLOAD=key)
-    if local:
-        # Only local workers share a checkpoint. Capture processes determine
-        # the files each machine may publish, independently of scan order.
-        # Deletion, moves and explicit maintenance still need to know about
-        # all active writes before removing or renaming shared objects.
-        owners = owners.filter(machine_id=process.machine_id)
-    eligible = settled_capture(capture)
+    # Only the local uploader owns these checkpoints. Explicit moves and
+    # removal of shared files must instead exclude writers on every peer.
+    owners = Process.objects.uploads(key, all_machines=all_machines)
+    eligible = capture.settled_capture()
     with sqlite_immediate_transaction_mode("default"), transaction.atomic():
         if not eligible.select_for_update(no_key=True).exists():
             raise UploadBusy(key)
@@ -436,59 +416,6 @@ def upload_claim(capture, *, local=False):
     finally:
         owner.update(env=previous, retry_at=retry_at)
         notify_storage_upload(pk)
-
-
-def crawl_taken_over(crawl):
-    from django.contrib.contenttypes.models import ContentType
-    from archivebox.machine.models import ConfigSet, Process
-    from archivebox.storage.cleanup import destination
-
-    # Each runner records Crawl.config before starting its setup hooks. The
-    # live Process claim is gone by upload time, but these rows still identify
-    # the attempts that wrote separate crawl logs under the same archive key.
-    attempts = ConfigSet.objects.filter(
-        created_from_type=ContentType.objects.get_for_model(crawl),
-        created_from_id=str(crawl.pk),
-        created_from_label="Crawl.config",
-    ).order_by("-created_at", "-pk")
-    latest = attempts.values_list("process__machine_id", "process__machine__config___ARCHIVE_STORAGE_WORKER").first()
-    machine_id = Process.current().machine_id
-    if not latest or latest[0] == machine_id or latest[1] != destination():
-        return False
-    # Imported or moved files may be the only copy. Require evidence that
-    # this machine ran an earlier attempt before leaving its log local.
-    return attempts.filter(process__machine_id=machine_id).exists()
-
-
-def local_upload_results(snapshot, prefix, *, other_processes=None):
-    """Identify the machine for index.jsonl and the capture processes for individual paths."""
-    from django.db.models import Q
-    from django.db.models.functions import Coalesce
-    from archivebox.config.constants import CONSTANTS
-    from archivebox.machine.models import Process
-    from archivebox.storage.cleanup import destination
-    from archivebox.storage.models import File
-
-    # An abandoned attempt can retain one result (e.g. a PDF) while its
-    # screenshots were superseded. Only the last runner before sealing can
-    # publish the tree. Late hooks do not transfer ownership of the manifest.
-    local = Process.current().machine_id
-    hooks = snapshot.process_set.filter(parent__isnull=False).filter(
-        Q(machine_id=local) | Q(machine__config___ARCHIVE_STORAGE_WORKER=destination()),
-    )
-    # The hook's env vars inherit the runner's Crawl.config. Order by
-    # that attempt even if a superseded process finished out of order.
-    sealed = snapshot.downloaded_at or snapshot.modified_at
-    attempt = Coalesce("config_set__parent__created_at", "created_at")
-    writers = list(hooks.order_by(attempt.desc(), "-pk").values_list("pk", "machine_id", "created_at"))
-    publisher = next((machine for _, machine, created in writers if created <= sealed), None)
-    if other_processes is not None:
-        other_processes.update(pk for pk, machine, _ in writers if machine != local)
-    if publisher is None or publisher == local:
-        return None
-    if not File.objects.filter(snapshot=snapshot, path=prefix + CONSTANTS.JSONL_INDEX_FILENAME).exists():
-        return set()
-    return {pk for pk, machine, _ in writers if machine == local}
 
 
 def upload_capture(capture, storage, since=0, *, candidates=None, automatic=False, retry_since=None, progress=None) -> bool:
@@ -529,7 +456,7 @@ def _upload_capture(capture, storage, since, candidates, stack, automatic, retry
             return False
         upgrading = capture.fs_migration_needed or any(path.is_dir() and not path.is_symlink() for path in legacy)
         if upgrading or not (root / CONSTANTS.JSONL_INDEX_FILENAME).is_file() and (root / CONSTANTS.JSON_INDEX_FILENAME).is_file():
-            with upload_claim(capture):
+            with upload_claim(capture, all_machines=True):
                 report_work()
                 root = migrate_local(capture, automatic=automatic)
                 if root is None:
@@ -564,7 +491,7 @@ def _upload_capture(capture, storage, since, candidates, stack, automatic, retry
     # This check can only decline work. Recheck under the claim before any PUT.
     completed = read_checkpoint(checkpoint)
     if not completed and isinstance(capture, Snapshot) and not rerunning:
-        if local_upload_results(capture, prefix) == set():
+        if capture.local_upload_results(prefix) == set():
             return False
         if automatic and not (root / CONSTANTS.JSONL_INDEX_FILENAME).is_file():
             if not File.objects.filter(snapshot=capture, path=prefix + CONSTANTS.JSONL_INDEX_FILENAME).exists():
@@ -655,7 +582,7 @@ def _upload_capture(capture, storage, since, candidates, stack, automatic, retry
                 capture._state.db,
             )
         if publish and manifest and failure is None:
-            if claim is None or claim.is_set() or not settled_capture(capture).exists():
+            if claim is None or claim.is_set() or not capture.settled_capture().exists():
                 raise UploadBusy(str(capture.pk))
             name, signature, replacement, source_name = manifest
             try:
@@ -763,12 +690,12 @@ def _upload_capture(capture, storage, since, candidates, stack, automatic, retry
     batch_size = UPLOAD_BATCH_SIZE
     for batch in batched(pending_files(), batch_size):
         # A page can take time to drain. A plugin rerun may now hold the lease.
-        if not settled_capture(capture).exists():
+        if not capture.settled_capture().exists():
             finish_uploads()
             return False
         if claim is None:
-            claim = stack.enter_context(upload_claim(capture, local=automatic))
-            if isinstance(capture, Crawl) and crawl_taken_over(capture):
+            claim = stack.enter_context(upload_claim(capture, all_machines=not automatic))
+            if isinstance(capture, Crawl) and capture.crawl_taken_over():
                 return False
             request = read_checkpoint(marker)
             started = request.get("started")
@@ -781,7 +708,7 @@ def _upload_capture(capture, storage, since, candidates, stack, automatic, retry
                 # A CLI upload and a local rerun marker grant no ownership
                 # over siblings from an abandoned attempt. A result deletion
                 # after publication may rewrite the index on a peer.
-                permitted = local_upload_results(capture, prefix, other_processes=other_processes)
+                permitted = capture.local_upload_results(prefix, other_processes=other_processes)
                 peer_index = (
                     permitted is not None
                     and started
@@ -861,7 +788,7 @@ def _upload_capture(capture, storage, since, candidates, stack, automatic, retry
                         if (
                             claim is None
                             or claim.is_set()
-                            or not settled(Snapshot).filter(pk=capture.pk, modified_at=capture.modified_at).exists()
+                            or not capture.settled_capture(unchanged=True).exists()
                         ):
                             raise UploadBusy(str(capture.pk))
 
@@ -945,14 +872,14 @@ def _upload_capture(capture, storage, since, candidates, stack, automatic, retry
             if (previous[:5] == signature and (previous[5] or (not shared and key not in completed))) or failure:
                 continue
             if claim is None:
-                claim = stack.enter_context(upload_claim(capture, local=automatic))
-                if not settled_capture(capture).exists():
+                claim = stack.enter_context(upload_claim(capture, all_machines=not automatic))
+                if not capture.settled_capture().exists():
                     return False
                 if isinstance(capture, Snapshot):
-                    permitted = local_upload_results(capture, prefix, other_processes=other_processes)
+                    permitted = capture.local_upload_results(prefix, other_processes=other_processes)
                     if permitted == set():
                         return False
-                elif crawl_taken_over(capture):
+                elif capture.crawl_taken_over():
                     return False
             if claim.is_set():
                 raise UploadBusy(str(capture.pk))
@@ -1017,7 +944,7 @@ def _upload_capture(capture, storage, since, candidates, stack, automatic, retry
             if name.startswith(prefix) and not (name in existing if existing is not None else storage.remote.exists(name))
         ]
         for names in batched(stale, 500):
-            if claim is None or claim.is_set() or not settled_capture(capture).exists():
+            if claim is None or claim.is_set() or not capture.settled_capture().exists():
                 raise UploadBusy(str(capture.pk))
             catalog.filter(snapshot=capture, path__in=names).delete()
     if started:
@@ -1025,19 +952,6 @@ def _upload_capture(capture, storage, since, candidates, stack, automatic, retry
     if total and candidates is not None:
         candidates.append((last_used, capture.pk, total, checkpoint, native_paths, links))
     return True
-
-
-def sealed_without_lease(model):
-    from django.db.models import Q
-
-    # Explicit plugin reruns can be pending on an already sealed snapshot.
-    return model.objects.filter(status=model.StatusChoices.SEALED, retry_at__isnull=True).annotate(
-        has_retry_plugins=Q(config__RETRY_PLUGINS__0__isnull=False),
-    )
-
-
-def settled(model):
-    return sealed_without_lease(model).filter(has_retry_plugins=False)
 
 
 def upload(kind, pk):
@@ -1049,9 +963,9 @@ def upload(kind, pk):
     storage = archive_storage()
     if storage.remote is None:
         raise ImproperlyConfigured("Configure remote storage in /admin/storage/setup/ before uploading")
-    capture = settled({"crawl": Crawl, "snapshot": Snapshot}[kind]).get(pk=pk)
+    capture = {"crawl": Crawl, "snapshot": Snapshot}[kind].settled().get(pk=pk)
     if kind == "crawl":
-        if capture.snapshot_set.exclude(pk__in=settled(Snapshot).values("pk")).exists():
+        if capture.snapshot_set.exclude(pk__in=Snapshot.settled().values("pk")).exists():
             raise ValueError("Crawl contains unsettled snapshots")
         snapshots = capture.snapshot_set.select_related("crawl__created_by").order_by("pk")
         remaining = snapshots
@@ -1064,22 +978,6 @@ def upload(kind, pk):
                     logger.info("Skipping active snapshot upload %s", snapshot.pk)
             remaining = snapshots.filter(pk__gt=page[-1].pk)
     upload_capture(capture, storage)
-
-
-def with_snapshot_paths(rows):
-    # Checkpoint names include the full output path, including the crawl
-    # owner's username. Load its components together without the crawl body.
-    return rows.select_related("crawl__created_by").only(
-        "id",
-        "url",
-        "fs_version",
-        "bookmarked_at",
-        "modified_at",
-        "downloaded_at",
-        "timestamp",
-        "created_at",
-        "crawl__created_by__username",
-    )
 
 
 def local_capture_pages(rows, progress=None):
@@ -1161,21 +1059,21 @@ def local_capture_pages(rows, progress=None):
 
 def sealed_captures(since, retry, *, models=None, progress=None):
     from django.db.models import Q
-    from archivebox.core.models import Snapshot
+    from archivebox.core.models import Snapshot, SnapshotQuerySet
     from archivebox.crawls.models import Crawl
 
     for model in models or (Snapshot, Crawl):
         # PostgreSQL drastically underestimates how many rows lack a JSON
         # key. Filtering on it here can scan and sort the entire collection
         # for every page. Project just the flag so the primary key drives LIMIT.
-        rows = sealed_without_lease(model)
+        rows = model.settled(include_retries=True)
         if since is not None:
             # Failed captures need another turn even without a model change.
             rows = rows.filter(Q(modified_at__gte=since) | Q(pk__in=[pk for cls, pk in retry if cls is model]))
         # Limit each query to one page. An iterator with an open database cursor
         # can hold a SQLite read transaction throughout a slow remote upload.
         if model is Snapshot:
-            rows = with_snapshot_paths(rows)
+            rows = cast(SnapshotQuerySet, rows).with_snapshot_paths()
         else:
             rows = rows.select_related("created_by").only("id", "created_at", "urls", "created_by__username")
         rows = rows.order_by("-pk")
@@ -1267,8 +1165,8 @@ def trim_snapshot(storage, pk, checkpoint, excess, cutoff, *, native_paths=None,
     from archivebox.core.models import Snapshot
     from archivebox.storage.models import File
 
-    rows = settled(Snapshot).filter(pk=pk)
-    snapshot = with_snapshot_paths(rows).first()
+    rows = Snapshot.settled().filter(pk=pk)
+    snapshot = rows.with_snapshot_paths().first()
     if snapshot is None or checkpoint_path(storage, snapshot) != checkpoint:
         return 0
     root = snapshot.output_dir
@@ -1361,40 +1259,37 @@ def trim_snapshot(storage, pk, checkpoint, excess, cutoff, *, native_paths=None,
     return freed
 
 
-def scan_uploads(captures):
+def scan_captures(captures, *, worker_type):
     """Discovery only. Persist one local job per page, never one per file."""
     from archivebox.machine.models import Process
-    from archivebox.workers.archive_jobs import UPLOAD_WORKER_TYPE, enqueue_archive_job
+    from archivebox.workers.archive_jobs import enqueue_archive_job
 
     for page in batched(captures, 256):
         # Standalone storage workers need the same registered parent as
         # the runner. Empty incremental scans must not write Process rows.
         Process.current()
         # The worker rechecks ownership and derives paths from these IDs.
-        job = enqueue_archive_job(UPLOAD_WORKER_TYPE, [f"{capture._meta.label_lower}:{capture.pk}" for capture in page])
+        job = enqueue_archive_job(worker_type, [f"{capture._meta.label_lower}:{capture.pk}" for capture in page])
         # The query annotation is a scheduling hint only. A recovered job
         # was itself interrupted, so prioritize its whole page on restart.
         yield job, {row.pk for row in page if hasattr(row, "resume_from")}
 
 
-def queued_uploads(jobs, *, progress=None):
+def queued_captures(jobs, *, worker_type, progress=None):
     from uuid import UUID
     from django.db.models.functions import Now
     from archivebox.core.models import Snapshot
     from archivebox.crawls.models import Crawl
     from archivebox.machine.models import Process
-    from archivebox.storage.cleanup import destination, storage_claim
-    from archivebox.workers.archive_jobs import UPLOAD_WORKER_TYPE
+    from archivebox.storage.cleanup import storage_claim
+    from archivebox.workers.archive_jobs import archive_jobs
 
     # Resume a worker interrupted after enqueue, including a page claimed
     # before a restart. Never take a page from another machine or bucket.
-    target = destination()
-    pending = Process.objects.filter(
-        machine_id=Process.current().machine_id,
-        worker_type=UPLOAD_WORKER_TYPE,
+    Process.current()
+    pending = Process.objects.archive_jobs([worker_type]).filter(
         status="queued",
         retry_at__lte=Now(),
-        cmd__0=target,
     ).order_by("retry_at", "pk")
     # Evaluate before enqueue so a new page cannot appear in both streams.
     # The worker pulls one page at a time, keeping the queue bounded even
@@ -1411,11 +1306,20 @@ def queued_uploads(jobs, *, progress=None):
                 continue
             ids = [item.split(":", 1) for item in job.cmd[1:]]
             rows = {}
-            for model in (Snapshot, Crawl):
+            candidates = archive_jobs()[worker_type].get("recheck")
+            for model in ((Snapshot,) if candidates else (Snapshot, Crawl)):
                 keys = [UUID(pk) for label, pk in ids if label == model._meta.label_lower]
                 if keys:
-                    ready = settled(model).filter(pk__in=keys)
-                    ready = with_snapshot_paths(ready) if model is Snapshot else ready.select_related("created_by")
+                    if candidates:
+                        # A peer may have restored the index or queued a
+                        # deletion while this page waited for its worker.
+                        ready = candidates(keys)
+                    else:
+                        ready = (
+                            Snapshot.settled().filter(pk__in=keys).with_snapshot_paths()
+                            if model is Snapshot
+                            else Crawl.settled().filter(pk__in=keys).select_related("created_by")
+                        )
                     rows.update(((model._meta.label_lower, row.pk), row) for row in ready)
             for label, pk in ids:
                 if lost.is_set():
@@ -1462,10 +1366,14 @@ def reconcile(storage, verified, *, since=None, retry=None, max_bytes=0, min_age
     # pass. Keep one counter, including while recovering an expired claim.
     if progress is None:
         progress = {"done": 0, "total": 0}
+    from archivebox.workers.archive_jobs import UPLOAD_WORKER_TYPE, archive_jobs
+
+    worker = archive_jobs()[UPLOAD_WORKER_TYPE]
     jobs = chain.from_iterable(
-        scan_uploads(sealed_captures(since, retry, models=(model,), progress=progress)) for model in (Snapshot, Crawl)
+        scan_captures(worker["scan"](since, retry, models=(model,), progress=progress), worker_type=UPLOAD_WORKER_TYPE)
+        for model in (Snapshot, Crawl)
     )
-    for job, capture, resuming in queued_uploads(jobs, progress=progress):
+    for job, capture, resuming in queued_captures(jobs, worker_type=UPLOAD_WORKER_TYPE, progress=progress):
         # Each incremental pass drains an entire batch of newer seals. Don't
         # let that queue jump ahead of every interrupted upload after restart.
         # Imports and cache checks still yield between captures.
@@ -1481,7 +1389,7 @@ def reconcile(storage, verified, *, since=None, retry=None, max_bytes=0, min_age
             # Every peer sees the same rows, but most directories exist on
             # just one node. A missing or skipped directory proves nothing
             # about the ctime of files that may later move here.
-            if upload_capture(
+            if worker["run"](
                 capture,
                 storage,
                 0 if since is None else verified.get(key, 0),

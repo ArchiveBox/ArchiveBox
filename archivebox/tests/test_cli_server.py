@@ -339,6 +339,7 @@ def test_web_only_starts_just_http(archivebox_daemon_server):
     state = server.wait_for_workers(("worker_uvicorn",))
     assert state["worker_uvicorn"]["statename"] == "RUNNING", state
     assert state["worker_runner"] is None, state
+    assert state["worker_runner_maintenance"] is None, state
     assert state["worker_sonic"] is None, state
 
 
@@ -671,7 +672,7 @@ def test_port_compatibility_does_not_add_listeners_outside_docker_defaults(tmp_p
             str(debug),
         ],
         cwd=tmp_path,
-        env=cli_env(IN_DOCKER=str(in_docker), SEARCH_BACKEND_SONIC_ENABLED="False", DISPLAY="", ARCHIVEBOX_VNC_PERSONA=""),
+        env=cli_env(IN_DOCKER=str(in_docker), SEARCH_BACKEND_SONIC_ENABLED="False", PEERS_ENABLED="False", DISPLAY="", ARCHIVEBOX_VNC_PERSONA=""),
         capture_output=True,
         text=True,
         check=True,
@@ -680,7 +681,10 @@ def test_port_compatibility_does_not_add_listeners_outside_docker_defaults(tmp_p
     assert [worker["name"] for worker in workers] == [
         "worker_runserver" if debug else "worker_uvicorn",
         "worker_runner",
+        "worker_runner_maintenance",
     ]
+    assert "--maintenance-only" not in shlex.split(workers[1]["command"])
+    assert shlex.split(workers[2]["command"])[-2:] == ["--daemon", "--maintenance-only"]
     command = shlex.split(workers[0]["command"])
     assert "--endpoint" not in command
     assert (f"127.0.0.1:{port}" if debug else f"--port={port}") in command
@@ -749,10 +753,12 @@ def test_server_daemon_starts_real_plugin_owned_sonic_worker(initialized_archive
         SEARCH_BACKEND_ENGINE="sonic",
         **sonic_env,
     )
-    state = server.wait_for_workers(("worker_uvicorn", "worker_sonic", "worker_runner"))
+    state = server.wait_for_workers(("worker_uvicorn", "worker_sonic", "worker_runner", "worker_runner_maintenance"))
 
     assert state["worker_uvicorn"]["statename"] == "RUNNING", state
     assert state["worker_runner"]["statename"] == "RUNNING", state
+    assert state["worker_runner_maintenance"]["statename"] == "RUNNING", state
+    assert state["worker_runner_maintenance"]["pid"] != state["worker_runner"]["pid"]
     assert state["worker_sonic"]["statename"] == "RUNNING", state
     assert "sonic" in state["worker_sonic"]["name"]
 

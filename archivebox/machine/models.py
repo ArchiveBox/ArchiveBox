@@ -1004,6 +1004,45 @@ class ProcessEnvContains(IContains):
 
 
 class ProcessQuerySet(PagedQuerySet):
+    def archive_jobs(self, kinds, *, include_shared=False, all_machines=False):
+        """Return only this machine's registered work unless inspecting peers."""
+        from archivebox.workers.archive_jobs import archive_jobs
+        from archivebox.storage.cleanup import destination
+
+        jobs = archive_jobs()
+        kinds = tuple(kinds)
+        if not kinds or not all(kind in jobs for kind in kinds):
+            return self.none()
+        accepted = Q(process_type=Process.TypeChoices.WORKER, worker_type__in=kinds)
+        leased = [kind for kind in kinds if jobs[kind].get("leased")]
+        if not all_machines:
+            # A web-only server may submit a transfer to any worker using
+            # the same storage, and display its upload counts. A peer's
+            # local index, filesystem and checkpoints still belong to it.
+            parent = Process.current_readonly()
+            machine = parent.machine_id if parent else Machine.current_readonly(fields=["pk"])
+            owned = Q(machine_id=machine)
+            if include_shared:
+                shared = [kind for kind in kinds if jobs[kind].get("shared")]
+                owned |= Q(worker_type__in=shared + leased)
+                # Signed requests validate their destination when opened.
+                commands = [kind for kind in shared if jobs[kind].get("command")]
+                if commands:
+                    accepted &= ~Q(worker_type__in=commands) | Q(env___ARCHIVE_STORAGE_WORKER=destination())
+            accepted &= owned
+        if leased:
+            accepted &= ~Q(worker_type__in=leased) | Q(cmd__0=destination())
+        # Leave status as the indexable predicate. Otherwise SQLite picks
+        # worker_type and walks years of exited batches on every admin poll.
+        return self.filter(models.Case(models.When(accepted, then=True), default=False)).order_by()
+
+    def uploads(self, key, *, all_machines=False):
+        rows = self.filter(status=Process.StatusChoices.RUNNING, env__STORAGE_UPLOAD=key)
+        if all_machines:
+            return rows
+        machine = Machine.current_readonly(fields=["pk"])
+        return rows.filter(machine=machine) if machine else rows.none()
+
     def update(self, *, hook_subscribed=None, **kwargs):
         from archivebox.api.webhook_events import track_lifecycle_update
 
@@ -1019,6 +1058,11 @@ class ProcessQuerySet(PagedQuerySet):
 
 class ProcessManager(models.Manager.from_queryset(ProcessQuerySet)):  # ty: ignore[unsupported-base]
     """Manager for Process model."""
+
+    if TYPE_CHECKING:
+        # Django forwards these methods from ProcessQuerySet.
+        def archive_jobs(self, kinds, *, include_shared=False, all_machines=False) -> ProcessQuerySet: ...
+        def uploads(self, key, *, all_machines=False) -> ProcessQuerySet: ...
 
     def current(self) -> Process:
         """Get the Process record for the current OS process."""
@@ -1604,6 +1648,42 @@ class Process(ModelWithDeleteAfter, models.Model):
     # =========================================================================
     # Process.current() and hierarchy methods
     # =========================================================================
+
+    @classmethod
+    def archive_job(cls, worker_type, items, *, machine_id=None, parent_id=None):
+        """Construct the same request for a single enqueue or a bulk insert."""
+        from django.core.exceptions import ValidationError
+        from django.db.models.functions import Now
+        from archivebox.storage.cleanup import destination
+        from archivebox.workers.archive_jobs import archive_jobs, rescan_command
+
+        job = archive_jobs()[worker_type]
+        if not items:
+            raise ValueError("An archive job needs work")
+        if job.get("signed"):
+            # A delete signal may target an offline peer while the current
+            # machine is inside the collector transaction. Its signed payload
+            # binds both the original scope and the requested operation.
+            if machine_id is None or len(items) != 1:
+                raise ValueError("Invalid storage cleanup request")
+            command = ()
+        else:
+            parent = cls.current_readonly()
+            if parent is None or machine_id is not None or parent_id is not None:
+                raise ValidationError("The current ArchiveBox process is not registered.")
+            machine_id, parent_id = parent.machine_id, parent.pk
+            command = [destination()] if job.get("leased") else rescan_command() if job.get("scan") else job["command"]
+        # SQLite's millisecond clock can put a Python timestamp just in
+        # the future. The on-commit worker must see the new job immediately.
+        return cls(
+            machine_id=machine_id,
+            parent_id=parent_id,
+            process_type=cls.TypeChoices.WORKER,
+            worker_type=worker_type,
+            cmd=[*command, *items],
+            env={"_ARCHIVE_STORAGE_WORKER": destination()} if job.get("shared") and not job.get("signed") else {},
+            retry_at=Now(),
+        )
 
     @classmethod
     def current_readonly(cls) -> Process | None:

@@ -5,7 +5,7 @@ import sys
 import time
 from contextlib import suppress
 from datetime import datetime, timedelta
-from functools import cache
+from functools import cache, partial
 from uuid import UUID
 
 from django.core.cache import caches
@@ -14,7 +14,7 @@ from django.db.models import Case, Count, IntegerField, Q, Value, When
 from django.utils import timezone
 
 from archivebox.config import CONSTANTS
-from archivebox.machine.models import PROCESS_PID_NAMESPACE_KEY, Machine, Process, get_current_pid_namespace
+from archivebox.machine.models import PROCESS_PID_NAMESPACE_KEY, Process, get_current_pid_namespace
 from archivebox.workers.models import ACTIVE_STATE_LEASE_SECONDS
 
 
@@ -26,35 +26,98 @@ RESCAN_WORKER_TYPE = "snapshot-rescan"
 RESCAN_COMMAND = ("manage", "rescan_snapshots")
 MIGRATE_WORKER_TYPE = "snapshot-migration"
 UPLOAD_WORKER_TYPE = "storage-upload"
+CATALOG_WORKER_TYPE = "storage-catalog"
+
+
+def transfer_args(items):
+    raw_crawl, raw_before, raw_after, *options = items
+    before, after = int(raw_before), int(raw_after)
+    if min(before, after) < 1 or before == after:
+        raise ValueError
+    args = [str(UUID(raw_crawl)), str(before), str(after)]
+    if options:
+        (option,) = options
+        if not option.startswith("--snapshot-id="):
+            raise ValueError
+        args.append(f"--snapshot-id={UUID(option.split('=', 1)[1]).hex}")
+    return args
+
+
+def delete_args(items):
+    target, actor, *options = items
+    if actor.startswith("--deleted-at="):
+        when = datetime.fromisoformat(actor.removeprefix("--deleted-at="))
+        if not timezone.is_aware(when):
+            raise ValueError
+        actor = f"--deleted-at={when.isoformat()}"
+    elif int(actor) < 1:
+        raise ValueError
+    if int(target) < 1 or options not in ([], ["--resume"]):
+        raise ValueError
+    return [str(int(target)), actor, *options]
+
+
+def snapshot_ids(items):
+    from archivebox.core.rescan import SCAN_BUDGET
+
+    if not 0 < len(items) <= SCAN_BUDGET:
+        raise ValueError
+    return [UUID(pk).hex for pk in items]
+
+
+def snapshot_paths(items):
+    from archivebox.core.rescan import rescan_paths
+
+    return [path.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix() for path in rescan_paths(items)]
 
 
 @cache
 def archive_jobs():
-    """One queue per worker type. The command and payload stay on Process."""
-    from archivebox.core.models import Snapshot
-    from archivebox.plugins.updates import get_update_jobs
+    """Register the scanner, worker and progress display together.
 
+    Only installed code selects executable commands and validators. A plugin
+    contributes a membership check and a hook through get_update_jobs. Its
+    queued payload is restricted to the same bounded snapshot IDs on both
+    sides of the subprocess boundary.
+    """
+    from archivebox.core.models import Snapshot
+    from archivebox.core.rescan import reconcile_plugin, reconcile_rescan, rescan_paths, scan_page
+    from archivebox.core.management.commands.delete_archive_user import delete_archive_user
+    from archivebox.crawls.owner_transfer import transfer_inactive_crawl_owner
+    from archivebox.plugins.updates import get_update_jobs
+    from archivebox.storage.cleanup import delete_outputs
+    from archivebox.storage.personas import delete_local_persona
+    from archivebox.storage.maintenance import missing_indexes, rescan_snapshot
+    from archivebox.storage.workers import sealed_captures, upload_capture
+
+    paths = dict(command=RESCAN_COMMAND, scan=scan_page, validate=snapshot_paths, run=reconcile_rescan, parse=rescan_paths)
     jobs = {
-        # These use the existing dedicated storage workers so a slow transfer
-        # never occupies the runner that processes ownership changes.
-        UPLOAD_WORKER_TYPE: dict(label="Uploading captures", unit="captures", command=None, leased=True),
+        UPLOAD_WORKER_TYPE: dict(
+            label="Uploading captures", unit="captures", scan=sealed_captures, run=upload_capture, leased=True,
+        ),
+        CATALOG_WORKER_TYPE: dict(scan=missing_indexes, run=rescan_snapshot, leased=True, recheck=missing_indexes),
         Snapshot.DELETING_STATE: dict(
-            label="Deleting snapshots",
-            unit="snapshots",
-            command=None,
-            sampled=True,
-            pending=lambda: Snapshot.objects.filter(status=Snapshot.DELETING_STATE).count(),
+            label="Deleting snapshots", unit="snapshots", sampled=True,
+            scan=Snapshot.pending_deletions, run=Snapshot.delete_requested,
         ),
-        DELETE_WORKER_TYPE: dict(label="Deleting user accounts", unit="records", queued_unit="users", command=DELETE_COMMAND),
-        TRANSFER_WORKER_TYPE: dict(label="Transferring ownership", unit="snapshots", queued_unit="crawls", command=TRANSFER_COMMAND),
+        DELETE_WORKER_TYPE: dict(
+            label="Deleting user accounts", unit="records", queued_unit="users", command=DELETE_COMMAND, shared=True,
+            validate=delete_args, run=delete_archive_user, priority=0,
+        ),
+        TRANSFER_WORKER_TYPE: dict(
+            label="Transferring ownership", unit="snapshots", queued_unit="crawls", command=TRANSFER_COMMAND, shared=True,
+            validate=transfer_args, run=transfer_inactive_crawl_owner,
+        ),
         MIGRATE_WORKER_TYPE: dict(
-            label="Upgrading storage",
-            unit="snapshots",
-            command=RESCAN_COMMAND,
-            sampled=True,
-            detail=f"→ v{Snapshot._fs_current_version()}",
+            label="Upgrading storage", unit="snapshots", sampled=True, detail=f"→ v{Snapshot._fs_current_version()}", **paths,
         ),
-        RESCAN_WORKER_TYPE: dict(label="Reading changes from disk", unit="snapshots", command=RESCAN_COMMAND),
+        RESCAN_WORKER_TYPE: dict(label="Reading changes from disk", unit="snapshots", **paths),
+        # These signed requests are part of the parent operation. A peer
+        # cleaning its own cache must never produce a second progress bar.
+        "storage-delete": dict(signed=True, run=delete_outputs, shared=True),
+        "storage-refresh": dict(signed=True, run=delete_outputs),
+        "storage-delete-local": dict(signed=True, run=delete_outputs),
+        "persona-delete-local": dict(signed=True, run=delete_local_persona),
     }
     for flag, plugins in get_update_jobs().items():
         for plugin, job in plugins.items():
@@ -62,28 +125,17 @@ def archive_jobs():
                 name = job.get("worker_type", plugin)
                 if name in jobs or len(name) > 32:
                     raise ValueError(f"Invalid scanner worker type: {name}")
-                jobs[name] = dict(label=job.get("label", job["help"]), unit="snapshots", command=RESCAN_COMMAND, task=(plugin, flag))
+                task = (plugin, flag)
+                jobs[name] = dict(
+                    label=job.get("label", job["help"]), unit="snapshots", command=RESCAN_COMMAND,
+                    task=task, worker_type=name, scan=job["scan"], validate=snapshot_ids, parse=snapshot_ids,
+                    run=partial(reconcile_plugin, task), plugin=job,
+                )
     return jobs
 
 
 def worker_types(*, scanned=False):
-    return tuple(name for name, job in archive_jobs().items() if job["command"] and (not scanned or job["command"] == RESCAN_COMMAND))
-
-
-def _archive_processes(*statuses, kinds=None):
-    # Keep status as the indexable predicate. With ordinary ANDs SQLite
-    # picks the worker_type index and walks years of exited batches on each
-    # poll, even with a subquery of live IDs. CASE keeps the filter in SQL.
-    parent = Process.current_readonly()
-    # HTTP workers may serve the first poll before process registration.
-    machine = None if parent else Machine.current_readonly(fields=["id"])
-    local = Q(machine_id=parent.machine_id if parent else machine)
-    # Shared databases can have independent local indexes and archive roots.
-    accepted = Q(process_type=Process.TypeChoices.WORKER, worker_type__in=kinds or worker_types())
-    # Only the admin monitor requests upload jobs here. Their counters
-    # travel with the batch. queued_uploads still claims local work only.
-    accepted &= local | ~Q(worker_type__in=worker_types(scanned=True))
-    return Process.objects.filter(Case(When(accepted, then=True), default=False), status__in=statuses).order_by()
+    return tuple(name for name, job in archive_jobs().items() if job.get("command") and (not scanned or job.get("scan")))
 
 
 def archive_progress(key, counts, *, detail="", queued=False):
@@ -124,10 +176,7 @@ def clear_archive_progress(key):
 
 def archive_job_progress(*, live=False):
     """One row per operation. The queue also includes work that has not started."""
-    from archivebox.storage.cleanup import destination
-
     now = time.time()
-    target = destination()
     cache = caches["progress"]
     jobs = archive_jobs()
     rows = {}
@@ -154,10 +203,10 @@ def archive_job_progress(*, live=False):
     # mechanism differs: local workers use the progress cache, workers with
     # a renewable claim include the same sample in their existing heartbeat.
     # Never select arbitrary stdout or a list of capture IDs on a live poll.
-    leased = tuple(kind for kind, job in jobs.items() if job.get("leased"))
+    leased = tuple(kind for kind, job in jobs.items() if job.get("leased") and "label" in job)
     pending, running = Process.StatusChoices.QUEUED, Process.StatusChoices.RUNNING
-    active = _archive_processes(pending, running, kinds=(*worker_types(), *leased))
-    claimed = Q(worker_type__in=leased, cmd__0=target, retry_at__gt=timezone.now())
+    active = Process.objects.archive_jobs((*worker_types(), *leased), include_shared=True).filter(status__in=[pending, running])
+    claimed = Q(worker_type__in=leased, retry_at__gt=timezone.now())
     active = active.filter(~Q(worker_type__in=leased) | claimed)
     fields = ("pk", "worker_type", "status", "progress", "machine__hostname")
     if live:
@@ -198,8 +247,8 @@ def archive_job_progress(*, live=False):
             sample = cache.get(f"archive-job:{kind}")
             # A queued batch can outlive the disposable progress cache.
             # Count the indexed status until a worker reports its own totals.
-            if not live and job.get("pending") and (not sample or sample.get("queued")):
-                sample = dict(done=0, total=job["pending"](), at=now, queued=True)
+            if not live and job.get("scan") and not job.get("command") and (not sample or sample.get("queued")):
+                sample = dict(done=0, total=job["scan"]().count(), at=now, queued=True)
             add(kind, sample)
     for kind, row in rows.items():
         if row["queued"] and not row["done"] and not row.get("start"):
@@ -265,8 +314,9 @@ def pending_account_deletion(user_id, using):
     # paused this account. Bind its cleanup jobs to the same request so
     # finalization never waits for unrelated users or offline cache copies.
     return (
-        Process.objects.using(using)
-        .filter(worker_type=DELETE_WORKER_TYPE, status__in=["queued", "running"])
+        Process.objects.archive_jobs([DELETE_WORKER_TYPE], all_machines=True)
+        .using(using)
+        .filter(status__in=["queued", "running"])
         .filter(Q(cmd__2=str(user_id)) | Q(cmd__5=str(user_id)))
         .order_by("created_at", "pk")
         .values_list("pk", flat=True)
@@ -288,44 +338,18 @@ def rescan_command() -> list[str]:
 
 def enqueue_archive_job(worker_type: str, items: list[str]) -> Process:
     """Scanners supply work, never an executable or a storage destination."""
-    from django.db.models.functions import Now
-    from archivebox.storage.cleanup import destination
-
-    job = archive_jobs()[worker_type]
-    if not items:
-        raise ValueError("An archive job needs work")
-    # Keep the destination bound to discovery. A delayed worker must never
-    # silently switch buckets after configuration changes.
-    command = job["command"]
-    if job.get("leased"):
-        command = [destination()]
-    elif command == RESCAN_COMMAND:
-        command = rescan_command()
-    if not command:
-        raise ValueError(f"Invalid archive job: {worker_type}")
-    parent = Process.current_readonly()
-    if parent is None:
-        raise ValidationError("The current ArchiveBox process is not registered.")
-    return Process.objects.create(
-        machine_id=parent.machine_id,
-        parent_id=parent.pk,
-        process_type=Process.TypeChoices.WORKER,
-        worker_type=worker_type,
-        cmd=[*command, *items],
-        # The worker can claim this page immediately. SQLite's Now() has
-        # millisecond precision. A Python default can look like a future
-        # deadline to the very next statement on that same connection.
-        retry_at=Now(),
-    )
+    job = Process.archive_job(worker_type, items)
+    job.save(force_insert=True)
+    return job
 
 
 def pending_archive_jobs():
     return (
-        _archive_processes(Process.StatusChoices.QUEUED)
+        Process.objects.archive_jobs(worker_types(), include_shared=True).filter(status=Process.StatusChoices.QUEUED)
         .filter(retry_at__lte=timezone.now())
         .order_by(
             Case(
-                When(worker_type=DELETE_WORKER_TYPE, then=Value(0)),
+                *(When(worker_type=kind, then=Value(job["priority"])) for kind, job in archive_jobs().items() if "priority" in job),
                 When(worker_type__in=worker_types(scanned=True), then=Value(2)),
                 default=Value(1),
                 output_field=IntegerField(),
@@ -338,7 +362,7 @@ def pending_archive_jobs():
 
 def run_next_archive_job() -> None:
     runner = Process.current()
-    running = set(_archive_processes(Process.StatusChoices.RUNNING).values_list("worker_type", flat=True))
+    running = set(Process.objects.archive_jobs(worker_types()).filter(status=Process.StatusChoices.RUNNING).values_list("worker_type", flat=True))
     jobs = pending_archive_jobs()
     # Different operations share the queue, not the lifetime of one
     # subprocess. Their existing crawl locks and publication checks protect
@@ -363,52 +387,11 @@ def run_next_archive_job() -> None:
         return
 
     try:
-        command = tuple(job.cmd[:2])
-        if job.worker_type == TRANSFER_WORKER_TYPE and command == TRANSFER_COMMAND:
-            raw_crawl, raw_before, raw_after, *options = job.cmd[2:]
-            before, after = int(raw_before), int(raw_after)
-            if min(before, after) < 1 or before == after:
-                raise ValueError
-            args = [*TRANSFER_COMMAND, str(UUID(raw_crawl)), str(before), str(after)]
-            if options:
-                (option,) = options
-                if not option.startswith("--snapshot-id="):
-                    raise ValueError
-                args.append(f"--snapshot-id={UUID(option.split('=', 1)[1]).hex}")
-        elif job.worker_type == DELETE_WORKER_TYPE and command == DELETE_COMMAND:
-            target, actor = job.cmd[2:4]
-            if actor.startswith("--deleted-at="):
-                when = datetime.fromisoformat(actor.removeprefix("--deleted-at="))
-                if not timezone.is_aware(when):
-                    raise ValueError
-                actor = f"--deleted-at={when.isoformat()}"
-            elif int(actor) < 1:
-                raise ValueError
-            if int(target) < 1:
-                raise ValueError
-            args = [*DELETE_COMMAND, str(int(target)), actor]
-            if job.cmd[4:]:
-                if job.cmd[4:] != ["--resume"]:
-                    raise ValueError
-                args.append("--resume")
-        elif job.worker_type in worker_types(scanned=True) and command == RESCAN_COMMAND:
-            from archivebox.core.rescan import rescan_paths
-
-            prefix = rescan_command()
-            if job.cmd[: len(prefix)] != prefix:
-                raise ValueError
-            items = job.cmd[len(prefix) :]
-            if archive_jobs()[job.worker_type].get("task"):
-                from archivebox.core.rescan import SCAN_BUDGET
-
-                if not 0 < len(items) <= SCAN_BUDGET:
-                    raise ValueError
-                args = [*prefix, *(UUID(pk).hex for pk in items)]
-            else:
-                paths = rescan_paths(items)
-                args = [*prefix, *(path.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix() for path in paths)]
-        else:
+        registration = archive_jobs()[job.worker_type]
+        prefix = rescan_command() if registration.get("scan") else list(registration["command"])
+        if job.cmd[:len(prefix)] != prefix:
             raise ValueError
+        args = [*prefix, *registration["validate"](job.cmd[len(prefix):])]
     except (TypeError, ValueError, AttributeError):
         job.stderr = "Invalid archive maintenance request."
         job.save(update_fields=["stderr"])
@@ -419,7 +402,14 @@ def run_next_archive_job() -> None:
     # commands or environments. The children own their terminal result.
     job.cmd = [sys.executable, "-m", "archivebox", *args, "--process-id", str(job.pk)]
     job.pwd = str(CONSTANTS.LOGS_DIR / job.worker_type / str(job.pk))
+    # A deletion can return to the queue while its child jobs finish.
+    # Keep its original storage binding, never copy arbitrary environment
+    # values from the submitted job into a privileged subprocess.
     job.env = {PROCESS_PID_NAMESPACE_KEY: get_current_pid_namespace()}
+    if registration.get("shared"):
+        from archivebox.storage.cleanup import destination
+
+        job.env["_ARCHIVE_STORAGE_WORKER"] = destination()
     job.retry_at = None
     try:
         job.launch(background=True, cwd=str(CONSTANTS.DATA_DIR))

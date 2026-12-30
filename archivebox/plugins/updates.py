@@ -34,13 +34,15 @@ def scan_jobs(config):
     import os
     from archivebox.plugins.discovery import get_enabled_plugins
 
+    from archivebox.workers.archive_jobs import archive_jobs
+
     managed = os.environ.get("ARCHIVEBOX_MANAGED_SERVICES", "").split()
     enabled = get_enabled_plugins(config=config)
     return {
-        (plugin, flag): job
-        for flag, jobs in get_update_jobs().items()
-        for plugin, job in jobs.items()
-        if plugin in enabled and callable(job.get("scan")) and (not job.get("service") or job["service"] in managed)
+        job["task"]: job
+        for job in archive_jobs().values()
+        if "task" in job and job["task"][0] in enabled
+        and (not (service := job["plugin"].get("service")) or service in managed)
     }
 
 
@@ -75,7 +77,7 @@ def snapshot_inputs(snapshot, scratch, accepts):
             return root
         if snapshot.downloaded_at is None and not root.is_dir():
             return metadata()
-    if "index.jsonl" not in files or active_upload(f"core.snapshot:{snapshot.pk}"):
+    if "index.jsonl" not in files or active_upload(f"core.snapshot:{snapshot.pk}", all_machines=True):
         raise UploadPending(f"Snapshot not published: {snapshot.pk}")
 
     def stage(name):
@@ -123,11 +125,10 @@ async def execute(snapshot, job, plugin, env, root, output):
 
 
 def process_snapshot(eligible, pk, job, plugin, env):
-    from archivebox.storage.workers import with_snapshot_paths
 
     # Recheck eligibility after the plugin's lookup. A deletion or rerun
     # can start while a remote service is answering the membership query.
-    snapshot = with_snapshot_paths(eligible).filter(pk=pk).first()
+    snapshot = eligible.with_snapshot_paths().filter(pk=pk).first()
     if snapshot is None:
         return False
     # Finish synchronous ORM and storage work before entering asyncio.

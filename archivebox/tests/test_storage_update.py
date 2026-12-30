@@ -101,9 +101,11 @@ def test_index_only_reads_remote_files_without_restoring_or_rewriting(snapshot, 
     Process.current()
     scanner = {}
     assert scan_plugins(get_config(), scanner, history={}) == 1
-    from archivebox.workers.archive_jobs import archive_job_progress
+    from archivebox.workers.archive_jobs import archive_job_progress, archive_jobs
 
     job = Process.objects.get(worker_type="search_backend_sqlite")
+    registered = archive_jobs()[job.worker_type]
+    assert callable(registered["scan"]) and callable(registered["run"])
     row = next(row for row in archive_job_progress() if row["label"] == "Updating SQLite FTS5 index")
     assert (row["queued"], row["done"], row["total"]) == (True, 0, 1)
     assert job.cmd[-1:] == [snapshot.pk.hex]
@@ -2002,7 +2004,7 @@ def test_rescan_expires_only_account_marker(request, remote, admin_user, reused)
     from datetime import timedelta
     from django.utils import timezone
     from archivebox.core.rescan import scan_page
-    from archivebox.storage.cleanup import deletion_marker, write_deletion_marker
+    from archivebox.storage.cleanup import deletion_marker, drain_deletions, write_deletion_marker
 
     from archivebox.machine.models import Process
     from archivebox.workers.archive_jobs import DELETE_WORKER_TYPE
@@ -2022,7 +2024,10 @@ def test_rescan_expires_only_account_marker(request, remote, admin_user, reused)
         # The scanner queues only the user. It never recursively deletes the directory.
         keep = marker.parent / "notes.txt"
         keep.write_text(admin_user.username)
+        deletion_marker_text = marker.read_text()
         assert scan_page({}, 20) <= 20
+        assert marker.read_text() == deletion_marker_text
+        drain_deletions(archive_storage())
         assert marker.exists() == (days < 90)
         assert keep.read_text() == admin_user.username
         jobs = Process.objects.filter(worker_type=DELETE_WORKER_TYPE)
@@ -2333,6 +2338,22 @@ def test_rescan_expires_only_deleted_snapshots(snapshot, request, remote):
         assert marker.read_text() == when.isoformat()
         assert marker.stat().st_mtime_ns == original.st_mtime_ns
         assert scan_page(state, 20) <= 20
+        assert marker.read_text() == when.isoformat()
+        if days > 90:
+            # Replacement after discovery revokes the queued expiry. A
+            # later pass can expire the original restored marker normally.
+            assert jobs.count() == 1
+            replacement = timezone.now().isoformat()
+            marker.write_text(replacement)
+            drain_deletions(archive_storage())
+            assert marker.read_text() == replacement
+            marker.write_text(when.isoformat())
+            # Restore the original date as well. A newly written marker
+            # without siblings is eligible for a read only after 90 days.
+            os.utime(marker, (when.timestamp(), when.timestamp()))
+            assert scan_page({}, 20) <= 20
+            assert jobs.count() == 1
+        drain_deletions(archive_storage())
         assert marker.exists() == (days < 90)
         assert "jobs" not in state
         if days < 90:
@@ -2499,3 +2520,32 @@ def test_owner_changes_move_saved_files_after_commit(snapshot, bucket, django_us
     assert records[0]["created_by_username"] == owner.username
     assert records[0]["crawl_id"] == str(snapshot.crawl_id)
     assert next(r for r in records if r["type"] == "Crawl")["created_by"] == owner.username
+
+@pytest.mark.django_db(transaction=True)
+def test_repeated_owner_transfer_keeps_remote_history(snapshot, bucket, django_user_model):
+    from archivebox.cli.archivebox_crawl import transfer_owner_cmd
+    from archivebox.machine.models import Process
+    from archivebox.workers.archive_jobs import enqueue_crawl_owner_transfer
+
+    Process.current()
+    crawl = snapshot.crawl
+    crawl.status, crawl.retry_at = "sealed", None
+    crawl.save(update_fields=["status", "retry_at"])
+    snapshot.write_index_jsonl()
+    assert snapshot.seal()
+    original = snapshot.output_dir
+    remote = bucket / original.relative_to(CONSTANTS.ARCHIVE_DIR)
+    remote.mkdir(parents=True)
+    (remote / "index.jsonl").write_bytes((original / "index.jsonl").read_bytes())
+    for number, owner in enumerate((django_user_model.objects.create_user(username="archivebox"), crawl.created_by), 1):
+        job = enqueue_crawl_owner_transfer(crawl, owner.pk)
+        transfer_owner_cmd.main(args=[*job.cmd[2:], "--process-id", str(job.pk)], standalone_mode=False)
+        crawl.refresh_from_db()
+        snapshot.refresh_from_db()
+        assert crawl.created_by_id == owner.pk
+        local = snapshot.output_dir
+        remote = bucket / local.relative_to(CONSTANTS.ARCHIVE_DIR)
+        history = (local / "moves.jsonl").read_bytes()
+        assert len(history.splitlines()) == number
+        assert (remote / "moves.jsonl").read_bytes() == history
+        assert (remote / "index.jsonl").read_bytes() == (local / "index.jsonl").read_bytes()

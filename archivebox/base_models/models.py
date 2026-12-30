@@ -371,6 +371,24 @@ class ModelWithOutputDir(ModelWithUUID):
     class Meta(ModelWithUUID.Meta):
         abstract = True
 
+    if TYPE_CHECKING:
+        has_retry_plugins: bool  # Annotated by settled().
+
+    @classmethod
+    def settled(cls, *, include_retries=False) -> models.QuerySet:
+        # A sealed snapshot may have an explicit rerun pending. Only the
+        # paged discovery queries may opt out to filter after LIMIT: filtering
+        # JSON before LIMIT can force a full sort on PostgreSQL.
+        rows = cls.objects.filter(status="sealed", retry_at__isnull=True).annotate(
+            has_retry_plugins=models.Q(config__RETRY_PLUGINS__0__isnull=False),
+        )
+        return rows if include_retries else rows.filter(has_retry_plugins=False)
+
+    def settled_capture(self):
+        # A queued page can predate a transfer or a new capture with the
+        # same UUID. Recheck the owner and the attempt before publishing.
+        return type(self).settled().filter(pk=self.pk, created_by_id=self.created_by_id)
+
     _delete_signal_registered = False
     _prepared_delete_paths: tuple[Path, ...]
 

@@ -117,7 +117,6 @@ def _rescan_outputs(directory: Path) -> None:
 
 def _marked_deleted(directory, snapshot, remote=None, *, collect=False, leftovers=None, state=None):
     """A marker vetoes import even if the writer has not finished it yet."""
-    from archivebox.storage.workers import settled
 
     marker = directory / DELETED_AT
     key = marker.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
@@ -161,20 +160,9 @@ def _marked_deleted(directory, snapshot, remote=None, *, collect=False, leftover
         # before spending a request to prove an expired directory is empty.
         return True
     if snapshot is None and leftovers is None:
-        from archivebox.storage.connection import object_page
+        from archivebox.storage.cleanup import has_marked_outputs
 
-        # A late sync can restore any output, including a subtree with no
-        # manifest. Never enumerate the entire payload in the scanner.
-        prefix = key.removesuffix(DELETED_AT)
-        if remote is None:
-            with os.scandir(directory) as entries:
-                leftovers = any(entry.name != DELETED_AT for entry in entries)
-        elif (page := object_page(remote, prefix, None, limit=3, recursive=False)) is not None:
-            entries, token = page
-            leftovers = bool(token) or any(name not in (key, prefix) for name, _, _ in entries)
-        else:
-            children, files = remote.listdir(prefix)
-            leftovers = bool(children or set(files) - {DELETED_AT})
+        leftovers = has_marked_outputs(directory, remote)
     if state is not None and expired and leftovers:
         # A sync client can give an already expired marker today's
         # mtime. Finish collection after the deletion queue drains.
@@ -183,26 +171,16 @@ def _marked_deleted(directory, snapshot, remote=None, *, collect=False, leftover
         # still works when a large restore fills this bounded checkpoint.
         if len(pending) < 4096:
             pending[directory.name] = state.get("started", state.get("walked"))
-    if snapshot is None and leftovers:
+    if snapshot is None and (leftovers or (collect and expired)):
         from archivebox.storage.cleanup import queue_marked_deletion
 
-        queue_marked_deletion(directory, text.split("\n", 1)[0], remote)
-    elif collect and expired:
-        from archivebox.misc.db import require_writable
-        from archivebox.storage.backends import archive_storage
-        from archivebox.storage.connection import delete_if_exists
-
-        # Only an otherwise empty directory can lose its marker. A retry
-        # never advances the timestamp or collects the marker itself.
-        require_writable()
-        delete_if_exists(remote or archive_storage(), key)
-        if state is not None:
+        # Discovery cannot delete anything. A delayed worker checks the
+        # original marker again and owns all mutations, including expiry.
+        queue_marked_deletion(directory, text.split("\n", 1)[0], remote, expired=not leftovers)
+        if not leftovers and state is not None:
             state.get("expired", {}).pop(directory.name, None)
-        if remote is None:
-            with suppress(OSError):
-                directory.rmdir()
     elif snapshot and directory == snapshot.get_storage_path_for_version(Snapshot._fs_current_version()):
-        settled(Snapshot).filter(pk=snapshot.pk, crawl_id=snapshot.crawl_id, modified_at__lte=when, crawl__status="sealed").request_delete()
+        Snapshot.settled().filter(pk=snapshot.pk, crawl_id=snapshot.crawl_id, modified_at__lte=when, crawl__status="sealed").request_delete()
     return True
 
 
@@ -644,9 +622,8 @@ def scan_page(state: dict, budget: int, listings: dict | None = None) -> int:
         # daily pass for mounts that do not propagate directory mtimes.
         if mtime is None and not changed and started // 86400 == state.get("walked", 0) // 86400:
             return True
-        # Reserve the verification read and delete, including the local
-        # path check and optional rmdir. The listing may already give us
-        # the timestamp, in which case we need no extra metadata calls.
+        # Reserve the marker read. Only the worker may remove the marker
+        # or the empty directory, after checking the timestamp again.
         if used + (2 if mtime is not None else 4 if remote else 5) > budget:
             return False
         try:
@@ -1034,7 +1011,6 @@ def _reconcile_remote_legacy(path, storage):
     """Stage just the index. The existing storage migration verifies and moves the payload."""
     from archivebox.storage.inventory import snapshot_roots
     from archivebox.storage.maintenance import pending_deletions, rescan_snapshot
-    from archivebox.storage.workers import settled
 
     remote = storage.remote
     prefix = path.name + "/"
@@ -1061,7 +1037,7 @@ def _reconcile_remote_legacy(path, storage):
             snapshot.save(force_insert=True)
         else:
             snapshot._validate_migration_metadata_identity(index)
-        if not settled(Snapshot).filter(pk=snapshot.pk, crawl__status="sealed").exists():
+        if not Snapshot.settled().filter(pk=snapshot.pk, crawl__status="sealed").exists():
             return
         snapshot.reconcile_with_index(output_dir=root, update_existing_archive_results=False)
         snapshot.refresh_from_db()
@@ -1077,7 +1053,6 @@ def reconcile_rescan(directories: list[Path], process_id=None) -> None:
     from archivebox.misc.db import require_writable
     from archivebox.storage.inventory import register_local_snapshot
     from archivebox.storage.models import File
-    from archivebox.storage.workers import settled
     from archivebox.storage.backends import archive_storage
     from archivebox.storage.maintenance import pending_deletions, rescan_snapshot
     from archivebox.workers.archive_jobs import archive_progress
@@ -1120,7 +1095,7 @@ def reconcile_rescan(directories: list[Path], process_id=None) -> None:
             if _marked_deleted(path, snapshot, remote):
                 continue
             if remote is not None:
-                if snapshot and not settled(Snapshot).filter(pk=pk, crawl__status="sealed").exists():
+                if snapshot and not Snapshot.settled().filter(pk=pk, crawl__status="sealed").exists():
                     continue
                 name = (path / CONSTANTS.JSONL_INDEX_FILENAME).relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
                 report()
@@ -1140,7 +1115,7 @@ def reconcile_rescan(directories: list[Path], process_id=None) -> None:
                 # Slow stats on a mount should never reserve a crawl. Only
                 # claim existing captures when we may rewrite files, and
                 # reject a change in ownership or activity while we waited.
-                ready = settled(Snapshot).filter(pk=pk, crawl_id=crawl_id, crawl__status="sealed")
+                ready = Snapshot.settled().filter(pk=pk, crawl_id=crawl_id, crawl__status="sealed")
                 snapshot = ready.first()
                 if snapshot is None:
                     continue
@@ -1190,11 +1165,10 @@ def reconcile_rescan(directories: list[Path], process_id=None) -> None:
 def _scan_candidates():
     from django.db.models import Exists, OuterRef, Q
     from archivebox.storage.models import File
-    from archivebox.storage.workers import settled
 
     # Legacy captures may have no download timestamp. Use existing inventory
     # evidence without touching storage for an empty bookmark.
-    return settled(Snapshot).filter(
+    return Snapshot.settled().filter(
         Q(downloaded_at__isnull=False)
         | Q(output_size__gt=0)
         | Exists(File.objects.filter(snapshot_id=OuterRef("pk")))
@@ -1248,7 +1222,7 @@ def scan_plugins(config, scanner, history=None):
                     rows = rows.filter(pk__lt=before)
                 # Charge a single batched lookup once and each individual
                 # membership request separately. Failed probes count too.
-                batch = job.get("scan_batch_size", SCAN_BUDGET)
+                batch = job["plugin"].get("scan_batch_size", SCAN_BUDGET)
                 share = max(1, SCAN_BUDGET // (2 * len(jobs)))
                 size = min(SCAN_BUDGET - len(fresh), batch * share)
                 page = list(rows.values_list("pk", flat=True)[:size])
@@ -1265,7 +1239,7 @@ def scan_plugins(config, scanner, history=None):
                 missing = set(job["scan"](scanner["env"], ids))
                 if paths := [pk for pk in ids if pk in missing]:
                     with transaction.atomic():
-                        queued = enqueue_archive_job(job.get("worker_type", task[0]), paths)
+                        queued = enqueue_archive_job(job["worker_type"], paths)
                     scanner.setdefault("pending", []).append(queued.pk)
                     scanner["queued"] = True
             seen.update(ready.intersection(recent))
@@ -1297,7 +1271,7 @@ def reconcile_plugin(task, ids, process_id=None):
     for pk in (pk for pk in ids if pk in missing):
         archive_progress(process_id, counts)
         try:
-            process_snapshot(eligible, pk, job, task[0], env)
+            process_snapshot(eligible, pk, job["plugin"], task[0], env)
             counts["done"] += 1
         except UploadPending:
             # Peer publication is independent of the DB seal. Retry on
@@ -1336,7 +1310,7 @@ def continuous_rescan(listings: dict | None = None, *, config=None, state=None, 
     from archivebox.machine.models import Process
     from archivebox.storage import backends
     from archivebox.storage.workers import read_checkpoint, save_checkpoint
-    from archivebox.workers.archive_jobs import worker_types
+    from archivebox.workers.archive_jobs import archive_jobs, worker_types
     from archivebox.storage.cleanup import destination
 
     checkpoint = CONSTANTS.CACHE_DIR / "storage" / "rescan.json"
@@ -1377,7 +1351,7 @@ def continuous_rescan(listings: dict | None = None, *, config=None, state=None, 
         if jobs := state.pop("jobs", {}):
             with transaction.atomic():
                 previous = list(
-                    Process.objects.filter(pk__in=jobs.values(), worker_type__in=worker_types(scanned=True)).values("status", "exit_code"),
+                    Process.objects.archive_jobs(worker_types(scanned=True)).filter(pk__in=jobs.values()).values("status", "exit_code"),
                 )
             if any(job["status"] != Process.StatusChoices.EXITED for job in previous):
                 return
@@ -1402,7 +1376,11 @@ def continuous_rescan(listings: dict | None = None, *, config=None, state=None, 
                 used = scan_plugins(config, scanner, state.setdefault("plugins", {}))
             except Exception:
                 logger.exception("Background plugin scan failed")
-        used += scan_page(state, SCAN_BUDGET - used, listings)
+        # Migration and import share one walk. Run each registered path
+        # scanner once, even when it can enqueue several kinds of work.
+        jobs = archive_jobs()
+        for scan in dict.fromkeys(jobs[kind]["scan"] for kind in worker_types(scanned=True) if "task" not in jobs[kind]):
+            used += scan(state, SCAN_BUDGET - used, listings)
         if scanner is not None and (jobs := state.get("jobs")):
             scanner.setdefault("pending", []).extend(jobs.values())
             scanner["queued"] = True

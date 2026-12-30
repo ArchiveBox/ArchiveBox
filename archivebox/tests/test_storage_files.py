@@ -2267,7 +2267,7 @@ def test_storage_pages_past_pending_plugin_retries(crawl):
     from django.utils import timezone
 
     from archivebox.core.models import Snapshot
-    from archivebox.storage.workers import sealed_captures, settled
+    from archivebox.storage.workers import sealed_captures
 
     pages = Snapshot.objects.bulk_create(
         [
@@ -2291,7 +2291,7 @@ def test_storage_pages_past_pending_plugin_retries(crawl):
     # The first page contains only pending reruns. Pagination must advance
     # using the last row read even when the worker can publish none of them.
     expected = [ordered[1].pk, ordered[0].pk]
-    assert list(settled(Snapshot).order_by("-pk").values_list("pk", flat=True)) == expected
+    assert list(Snapshot.settled().order_by("-pk").values_list("pk", flat=True)) == expected
     progress = {}
     with CaptureQueriesContext(connection) as queries:
         assert [row.pk for row in sealed_captures(None, set(), progress=progress) if isinstance(row, Snapshot)] == expected
@@ -2309,7 +2309,8 @@ def test_storage_pages_past_pending_plugin_retries(crawl):
 @pytest.mark.django_db(transaction=True)
 def test_scanner_queues_only_and_worker_rechecks_seal(snapshot, settings, tmp_path):
     from archivebox.machine.models import Process
-    from archivebox.storage.workers import scan_uploads, reconcile
+    from archivebox.storage.workers import reconcile, scan_captures
+    from archivebox.workers.archive_jobs import UPLOAD_WORKER_TYPE
     from archivebox.workers.archive_jobs import archive_job_progress
 
     bucket = tmp_path / "bucket"
@@ -2323,7 +2324,7 @@ def test_scanner_queues_only_and_worker_rechecks_seal(snapshot, settings, tmp_pa
     snapshot.write_index_jsonl()
     assert snapshot.seal()
     remote = bucket / output.relative_to(CONSTANTS.ARCHIVE_DIR)
-    ((job, _),) = scan_uploads([snapshot])
+    ((job, _),) = scan_captures([snapshot], worker_type=UPLOAD_WORKER_TYPE)
     assert job.status == "queued"
     assert job.machine_id == Process.current().machine_id
     assert not remote.exists()
@@ -2340,7 +2341,7 @@ def test_scanner_queues_only_and_worker_rechecks_seal(snapshot, settings, tmp_pa
     assert (job.status, job.exit_code) == ("exited", 0)
     assert not remote.exists()
     assert snapshot.seal()
-    ((job, _),) = scan_uploads([snapshot])
+    ((job, _),) = scan_captures([snapshot], worker_type=UPLOAD_WORKER_TYPE)
     from django.utils import timezone
 
     reconcile(storages["archive"], {}, since=timezone.now())
@@ -2378,11 +2379,12 @@ def test_periodic_upload_only_loads_local_captures(crawl):
     assert peer.pk not in found
     # A seal notification is visible on every machine. A peer with no
     # local tree has nothing to verify, even when it sees the same DB row.
-    from archivebox.storage.workers import scan_uploads
+    from archivebox.storage.workers import scan_captures
+    from archivebox.workers.archive_jobs import UPLOAD_WORKER_TYPE
     from django.utils import timezone
 
     recent = sealed_captures(timezone.now(), {(Snapshot, peer.pk)}, models=(Snapshot,))
-    assert not list(scan_uploads(recent))
+    assert not list(scan_captures(recent, worker_type=UPLOAD_WORKER_TYPE))
     assert sorted(found) == sorted(page.pk for page in (local, legacy, dashed))
 
 
@@ -2536,11 +2538,13 @@ def test_restart_publishes_interrupted_snapshots_before_rechecking_completed_one
     # newer seals, even when no files have been published yet.
     assert order.index(static.pk) < order.index(interrupted.pk)
     assert order.index(interrupted.pk) < order.index(later.pk) < order.index(untouched.pk)
-    from archivebox.storage.workers import queued_uploads, scan_uploads
+    from archivebox.storage.workers import queued_captures, scan_captures
+    from archivebox.workers.archive_jobs import UPLOAD_WORKER_TYPE
 
     # Discovery and execution read different model instances. The worker
     # must preserve the interrupted uploads' priority across that boundary.
-    resumed = {row.pk for _, row, resuming in queued_uploads(scan_uploads(sealed_captures(None, set()))) if resuming}
+    jobs = scan_captures(sealed_captures(None, set()), worker_type=UPLOAD_WORKER_TYPE)
+    resumed = {row.pk for _, row, resuming in queued_captures(jobs, worker_type=UPLOAD_WORKER_TYPE) if resuming}
     assert resumed == {static.pk, interrupted.pk, later.pk, untouched.pk}
     reconcile(storage, {})
     for snap in pages:

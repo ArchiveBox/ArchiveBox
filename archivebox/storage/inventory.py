@@ -759,7 +759,6 @@ def insert_files(manager, file_model, using, batch):
 def move_file_rows(snapshot, verified, *, claim=None):
     """Keep the original File identity when a verified object changes paths."""
     from .models import File
-    from .workers import settled
 
     current, *old = (root.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix() + "/" for root in snapshot_roots(snapshot))
     rows = File.objects.filter(snapshot=snapshot)
@@ -772,11 +771,7 @@ def move_file_rows(snapshot, verified, *, claim=None):
         ]
         for batch in batched(moves, 500):
             with sqlite_immediate_transaction_mode(rows.db), transaction.atomic(using=rows.db):
-                if not settled(type(snapshot)).select_for_update().filter(
-                    pk=snapshot.pk,
-                    modified_at=snapshot.modified_at,
-                    fs_version=snapshot.fs_version,
-                ).exists() or (claim is not None and claim.is_set()):
+                if not snapshot.settled_capture(unchanged=True).select_for_update().exists() or (claim is not None and claim.is_set()):
                     raise OSError(f"Snapshot {snapshot.pk} changed during migration")
                 present = set(rows.filter(path__in=[name for _, name in batch]).values_list("path", flat=True))
                 # Only merge old references after their destination exists.

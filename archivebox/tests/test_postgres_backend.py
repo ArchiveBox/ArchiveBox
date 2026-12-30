@@ -1733,6 +1733,33 @@ register_storage_worker()
 
 
 @pytest.mark.parametrize("engine", ["sqlite", "postgres"])
+def test_web_only_archive_jobs(request, tmp_path, engine):
+    nodes, common = _storage_nodes(request, tmp_path, engine)
+    web, worker = nodes[:2]
+    common += """
+from archivebox.workers.archive_jobs import TRANSFER_WORKER_TYPE, enqueue_crawl_owner_transfer, pending_archive_jobs
+from archivebox.machine.models import Process
+from django.contrib.auth import get_user_model
+Process.current()
+"""
+    submit = common + """
+with override_settings(ARCHIVE_STORAGE_UPLOAD=False):
+    crawl = Crawl.objects.create(urls="https://www.postgresql.org/docs/current/", status="sealed")
+    owner = get_user_model().objects.create_user(username="archivebox")
+    job = enqueue_crawl_owner_transfer(crawl, owner.pk)
+    assert pending_archive_jobs().get().pk == job.pk
+"""
+    run_archivebox_cmd(["manage", "shell", "-c", submit], cwd=web[0], env=web[1], check=True)
+    dispatch = common + """
+assert not Process.objects.archive_jobs([TRANSFER_WORKER_TYPE]).exists()
+assert pending_archive_jobs().get().worker_type == TRANSFER_WORKER_TYPE
+with override_settings(STORAGES={"default": settings.STORAGES["default"]}):
+    assert not pending_archive_jobs().exists()
+"""
+    run_archivebox_cmd(["manage", "shell", "-c", dispatch], cwd=worker[0], env=worker[1], check=True)
+
+
+@pytest.mark.parametrize("engine", ["sqlite", "postgres"])
 @pytest.mark.parametrize("resume", [False, True])
 def test_storage_progress_across_workers(request, tmp_path, engine, resume):
     # Block an actual remote comparison across a heartbeat. The web server
@@ -1745,7 +1772,8 @@ def test_storage_progress_across_workers(request, tmp_path, engine, resume):
         + """
 import os
 from django.utils import timezone
-from archivebox.storage.workers import reconcile, scan_uploads
+from archivebox.storage.workers import reconcile, scan_captures
+from archivebox.workers.archive_jobs import UPLOAD_WORKER_TYPE
 from archivebox.storage.backends import archive_storage
 storage = archive_storage()
 crawl = Crawl.objects.create(urls="https://www.postgresql.org/docs/current/")
@@ -1765,7 +1793,7 @@ for index, url in enumerate((crawl.urls, "https://www.postgresql.org/about/")):
     # them. The replacement must see the full pending count before its
     # first new scan, even if the second transfer stalls.
     if RESUME:
-        list(scan_uploads([snapshot]))
+        list(scan_captures([snapshot], worker_type=UPLOAD_WORKER_TYPE))
 reconcile(storage, {})
 assert File.objects.filter(snapshot=snapshot, path__endswith="/title/title.txt").exists()
 """
@@ -1781,7 +1809,8 @@ assert File.objects.filter(snapshot=snapshot, path__endswith="/title/title.txt")
             + """
 import time
 from archivebox.workers.archive_jobs import archive_job_progress
-from archivebox.storage.workers import queued_uploads
+from archivebox.workers.archive_jobs import UPLOAD_WORKER_TYPE
+from archivebox.storage.workers import queued_captures
 from archivebox.machine.models import Process
 with override_settings(ARCHIVE_STORAGE_UPLOAD=False):
     deadline = time.monotonic() + 22
@@ -1794,9 +1823,12 @@ with override_settings(ARCHIVE_STORAGE_UPLOAD=False):
     row, = rows
     assert row["unit"] == "captures", row
     assert row["label"] == "Uploading captures" and row["done"] == 1 and row["total"] == 2 and not row["queued"], row
-    worker = Process.objects.get(worker_type="storage-upload", status="queued")
+    # Monitoring may read a peer's counter. A worker must opt in
+    # explicitly to see any other machine's queue.
+    assert not Process.objects.archive_jobs(["storage-upload"]).filter(status="queued").exists()
+    worker = Process.objects.archive_jobs(["storage-upload"], all_machines=True).get(status="queued")
     assert row["detail"] == worker.machine.hostname + " · www.postgresql.org", row
-    assert not list(queued_uploads([]))
+    assert not list(queued_captures([], worker_type=UPLOAD_WORKER_TYPE))
 """
         )
         result = run_archivebox_cmd(["manage", "shell", "-c", monitor], cwd=data, env=env)

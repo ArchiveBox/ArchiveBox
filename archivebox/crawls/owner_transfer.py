@@ -142,6 +142,18 @@ def _rewrite_index(
     }
 
 
+def _move_record(operation_id, source, after, changed):
+    from archivebox.config import CONSTANTS
+
+    event = {
+        "operation_id": operation_id.hex,
+        "before": source.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix(),
+        "after": after.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix(),
+        "changed_files": [changed] if changed else [],
+    }
+    return json.dumps(event).encode("utf-8") + b"\n"
+
+
 def prepare_crawl_owner_transfer(
     crawl,
     new_owner,
@@ -210,6 +222,7 @@ def prepare_crawl_owner_transfer(
     # after its last storage pass. The crawl's own files add no snapshots.
     counts["total"] = len(snapshots)
     prepared = {}
+    histories = {}
     for source, after in paths.items():
         if source.resolve() != source or after.resolve() != after:
             raise ValidationError("Crawl and Snapshot paths must not contain symlinks.")
@@ -235,18 +248,13 @@ def prepare_crawl_owner_transfer(
         hashes_dir = work / "hashes"
         if not (work / "hashes.json").is_file() and not hashes_dir.is_symlink() and (hashes_dir / "hashes.json").is_file():
             log = hashes_dir / "moves.jsonl"
-        event = {
-            "operation_id": operation_id.hex,
-            "before": source.relative_to(archive_dir).as_posix(),
-            "after": after.relative_to(archive_dir).as_posix(),
-            "changed_files": [changed] if changed else [],
-        }
         with os.fdopen(os.open(log, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600), "ab") as log_file:
-            log_file.write(json.dumps(event).encode("utf-8") + b"\n")
+            log_file.write(_move_record(operation_id, source, after, changed))
+        histories[after] = (log.relative_to(work).as_posix(), log)
         prepared[work] = after
         if not remote and source != current:
             counts["done"] += 1
-    return prepared, paths, snapshots
+    return prepared, paths, snapshots, histories
 
 
 def _crawl_revision(crawl, snapshot_id=None) -> list:
@@ -344,11 +352,12 @@ def transfer_inactive_crawl_owner(
         counts = dict(done=0, total=0)
         CONSTANTS.ARCHIVE_DIR.mkdir(parents=True, exist_ok=True)
         with TemporaryDirectory(prefix=".crawl-transfer-", dir=CONSTANTS.ARCHIVE_DIR) as temporary:
-            copies, moves, snapshots = prepare_crawl_owner_transfer(
+            operation_id = uuid4()
+            copies, moves, snapshots, histories = prepare_crawl_owner_transfer(
                 crawl,
                 new_owner,
                 Path(temporary),
-                operation_id=uuid4(),
+                operation_id=operation_id,
                 process_id=process_id,
                 counts=counts,
                 remote=storage.remote,
@@ -387,21 +396,50 @@ def transfer_inactive_crawl_owner(
                         key = f"core.snapshot:{roots[old]}" if old in roots else f"crawls.crawl:{crawl.pk}"
 
                         def check(key=key):
-                            if active_upload(key):
+                            if active_upload(key, all_machines=True):
                                 raise OSError(f"Upload in progress for {key}")
 
                         check()
                         archive_progress(process_id, counts, detail=new_owner.get_username())
                         objects = move_snapshot(remote, [dest, prefix], check=check, require_index=False, staged=staged)
                         index_key = dest + CONSTANTS.JSONL_INDEX_FILENAME
+                        changed = None
                         if index_key in objects:
                             index = Path(temporary) / CONSTANTS.JSONL_INDEX_FILENAME
                             with remote.open(index_key, "rb") as source, index.open("wb") as out:
                                 for chunk in source.chunks():
                                     out.write(chunk)
-                            if _rewrite_index(index, crawl_id, owner_id, new_owner.get_username(), moves, replacement):
+                            changed = _rewrite_index(index, crawl_id, owner_id, new_owner.get_username(), moves, replacement)
+                            if changed:
                                 with index.open("rb") as src:
-                                    replace_output(remote, index_key, src, objects, time(), hashlib.sha256(index.read_bytes()).digest())
+                                    digest = hashlib.file_digest(src, "sha256").hexdigest()
+                                    src.seek(0)
+                                    replace_output(remote, index_key, src, objects, time(), digest)
+                        if objects:
+                            # The next upload is deliberately forbidden to
+                            # overwrite different bytes. Publish the history
+                            # with the owner change while the old keys still
+                            # exist for rollback. Never discard a longer or
+                            # divergent copy from a different machine.
+                            from django.core.files.base import ContentFile
+
+                            name, local = histories.get(target, ("moves.jsonl", None))
+                            history = dest + name
+                            prior = b""
+                            if history in objects:
+                                with remote.open(history, "rb") as saved:
+                                    prior = saved.read()
+                            record = _move_record(operation_id, old, target, changed)
+                            body = local.read_bytes() if local else prior + record
+                            if not body.removesuffix(record).startswith(prior):
+                                raise ValidationError("Ownership transfer histories differ.")
+                            if history in objects:
+                                replace_output(remote, history, io.BytesIO(body), objects, time(), hashlib.sha256(body).hexdigest())
+                            else:
+                                saved_name = remote.save(history, ContentFile(body))
+                                staged.append((None, saved_name))
+                                if saved_name != history:
+                                    raise FileExistsError(history)
                         if old in roots:
                             counts["done"] += 1
                 for copy, target in copies.items():
@@ -461,7 +499,8 @@ def transfer_inactive_crawl_owner(
                     delete_if_exists(remote, key)
                 raise
         for key, _ in staged:
-            delete_if_exists(remote, key)
+            if key is not None:
+                delete_if_exists(remote, key)
         for item in snapshots:
             old = item.output_dir
             if replacement:

@@ -40,6 +40,7 @@ from archivebox.workers.archive_jobs import (
     enqueue_crawl_owner_transfer,
     advance_archive_progress,
     archive_progress,
+    archive_jobs,
     clear_archive_progress,
     pending_account_deletion,
 )
@@ -180,7 +181,7 @@ def delete_archive_user(
     # Honor transfers requested before this deletion, including whole
     # crawls. Their source paths must remain available to the transfer job.
     if (
-        Process.objects.filter(worker_type=TRANSFER_WORKER_TYPE, status__in=["queued", "running"])
+        Process.objects.archive_jobs([TRANSFER_WORKER_TYPE], all_machines=True).filter(status__in=["queued", "running"])
         .filter(Q(cmd__3=str(user_id)) | Q(cmd__6=str(user_id)))
         .exists()
     ):
@@ -193,7 +194,7 @@ def delete_archive_user(
         # A destination conflict must preserve both copies. Do not repeat
         # the same failed move on every pass through the deletion queue.
         failed = (
-            Process.objects.filter(worker_type=TRANSFER_WORKER_TYPE, status="exited", created_at__gte=process.created_at)
+            Process.objects.archive_jobs([TRANSFER_WORKER_TYPE], all_machines=True).filter(status="exited", created_at__gte=process.created_at)
             .exclude(exit_code=0)
             .filter(Q(cmd__3=str(user_id)) | Q(cmd__6=str(user_id)))
             .values_list("stderr", flat=True)
@@ -306,7 +307,7 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         from archivebox.core.admin_site import archivebox_admin
 
-        process = Process.objects.get(pk=options["process_id"], worker_type=DELETE_WORKER_TYPE)
+        process = Process.objects.archive_jobs([DELETE_WORKER_TYPE]).get(pk=options["process_id"])
         deleted_at = options["deleted_at"]
         if (options["actor_id"] is None) == (deleted_at is None) or (deleted_at and not timezone.is_aware(deleted_at)):
             raise CommandError("Invalid account deletion request.")
@@ -321,7 +322,7 @@ class Command(BaseCommand):
         retry_at = None
         next_command = [*args, "--resume"]
         try:
-            retry_at = delete_archive_user(
+            retry_at = archive_jobs()[process.worker_type]["run"](
                 options["user_id"],
                 options["actor_id"],
                 archivebox_admin,

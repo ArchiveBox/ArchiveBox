@@ -418,11 +418,11 @@ def transfer_owner_cmd(crawl_id, expected_owner_id, new_owner_id, process_id, sn
     """Move a completed Crawl to another collection user."""
     from django.core.exceptions import ObjectDoesNotExist, ValidationError
 
-    from archivebox.crawls.owner_transfer import transfer_inactive_crawl_owner
+    from archivebox.workers.archive_jobs import archive_jobs
     from archivebox.workers.archive_jobs import TRANSFER_COMMAND as COMMAND, TRANSFER_WORKER_TYPE as WORKER_TYPE
     from archivebox.machine.models import Process
 
-    process = Process.objects.get(pk=process_id, worker_type=WORKER_TYPE)
+    process = Process.objects.archive_jobs([WORKER_TYPE]).get(pk=process_id)
     expected = [*COMMAND, str(crawl_id), str(expected_owner_id), str(new_owner_id)]
     if snapshot_id:
         expected.append(f"--snapshot-id={snapshot_id.hex}")
@@ -434,7 +434,7 @@ def transfer_owner_cmd(crawl_id, expected_owner_id, new_owner_id, process_id, sn
 
     code = 1
     try:
-        transfer_inactive_crawl_owner(
+        archive_jobs()[process.worker_type]["run"](
             crawl_id,
             new_owner_id,
             expected_owner_id=expected_owner_id,

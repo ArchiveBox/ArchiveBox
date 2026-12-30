@@ -566,6 +566,27 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
             updated += len(batch)
         return updated
 
+    def crawl_taken_over(self):
+        from django.contrib.contenttypes.models import ContentType
+        from archivebox.machine.models import ConfigSet, Process
+        from archivebox.storage.cleanup import destination
+
+        # Each runner records Crawl.config before starting its setup hooks. The
+        # live Process claim is gone by upload time, but these rows still identify
+        # the attempts that wrote separate crawl logs under the same archive key.
+        attempts = ConfigSet.objects.filter(
+            created_from_type=ContentType.objects.get_for_model(self),
+            created_from_id=str(self.pk),
+            created_from_label="Crawl.config",
+        ).order_by("-created_at", "-pk")
+        latest = attempts.values_list("process__machine_id", "process__machine__config___ARCHIVE_STORAGE_WORKER").first()
+        machine_id = Process.current().machine_id
+        if not latest or latest[0] == machine_id or latest[1] != destination():
+            return False
+        # Imported or moved files may be the only copy. Require evidence that
+        # this machine ran an earlier attempt before leaving its log local.
+        return attempts.filter(process__machine_id=machine_id).exists()
+
     @property
     def api_url(self) -> str:
         return str(reverse_lazy("api-1:get_crawl", args=[self.id]))
