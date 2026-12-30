@@ -1,0 +1,30 @@
+archivebox/tests/test_cli_mcp.py
+  s_c322df0635aed9::t_f50cc7d62d5719 340-341
+archivebox/mcp/server.py
+  s_c322df0635aed9::t_1afea2b45374e1 738-740,745
+  s_c322df0635aed9::t_9110405616b9f9 741-744
+archivebox/mcp/plugin.json
+  s_c322df0635aed9::t_1afea2b45374e1 4
+archivebox/mcp/.claude-plugin/plugin.json
+  s_c322df0635aed9::t_1afea2b45374e1 3
+archivebox/mcp/manifest.json
+  s_c322df0635aed9::t_1afea2b45374e1 5
+archivebox/mcp/servers.html
+  s_c322df0635aed9::t_1afea2b45374e1 95
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a517408f668304d33cbce422f9a2e3ff655a1e2c",
+  "prompts": {},
+  "sessions": {
+    "s_c322df0635aed9": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c6f3-df05-7fb0-a593-b25d785b0d69",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
