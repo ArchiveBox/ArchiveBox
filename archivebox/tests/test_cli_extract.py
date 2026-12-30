@@ -224,11 +224,14 @@ def test_extract_runs_custom_plugin_discovered_from_data_dir(initialized_archive
     # This copy must register separately from the bundled parser.
     manifest_path = custom_plugin_dir / "config.json"
     manifest = json.loads(manifest_path.read_text())
+    # The copied hook still reads the original schema's enable flag even
+    # though only the custom plugin is selected for extraction.
+    enabled_key = f"{manifest['name'].upper()}_ENABLED"
     manifest["name"] = custom_plugin_name
     manifest_path.write_text(json.dumps(manifest))
     input_path = initialized_archive / "custom-plugin-input.txt"
     input_path.write_text("https://example.com\nhttps://example.org\n", encoding="utf-8")
-    env = cli_env(PLUGINS=f"{custom_plugin_name},hashes", HASHES_ENABLED="True")
+    env = cli_env(PLUGINS=f"{custom_plugin_name},hashes", HASHES_ENABLED="True", **{enabled_key: "True"})
 
     create_result = run_archivebox_cmd(
         ["snapshot", "create", "https://archivebox.example/custom-plugin-input"],
