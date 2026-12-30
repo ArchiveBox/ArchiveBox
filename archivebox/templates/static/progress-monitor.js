@@ -2,6 +2,9 @@
     const monitor = document.getElementById('progress-monitor');
     // Opening the files view can remove the panel before this deferred script runs.
     if (!monitor) return;
+    // Only the embedded admin strip starts empty. Dedicated Activity and
+    // snapshot pages need their controls even when the archive is idle.
+    const hideWhenIdle = monitor.classList.contains('empty');
     const collapseBtn = document.getElementById('progress-collapse');
     const treeContainer = document.getElementById('tree-container');
     const crawlTree = document.getElementById('crawl-tree');
@@ -1191,6 +1194,10 @@
     }
 
     function setOrchestratorState(state, label) {
+        if (state === 'error') {
+            monitor.classList.remove('empty');
+            document.getElementById('metric-status').hidden = false;
+        }
         const dot = document.getElementById('orchestrator-dot');
         dot.classList.remove('stopped', 'idle', 'running', 'error');
         dot.classList.add(state);
@@ -1321,7 +1328,7 @@
             const perHour = `${hourly} URLs/hr`;
             const showInterval = hourly > 0 && hourly <= 60;
             const alternate = showInterval ? perHour : interval;
-            metricBadge('throughput', showInterval ? interval : perHour,
+            metricBadge('throughput', hourly ? (showInterval ? interval : perHour) : null,
                 `${hourly ? alternate + ' · ' : ''}Last hour · ${rate.successful} URLs saved, ${rate.last_hour} attempts, ${rate.navigation_failures || 0} Chrome navigation failures. Last 30 minutes · ${rate.last_30_minutes} attempts. ${sampled(metrics.sampled_at)}`, '', [metrics.sampled_at]);
         } else {
             document.getElementById('metric-throughput').hidden = true;
@@ -1331,7 +1338,7 @@
         const nodes = !stale && metrics?.nodes;
         const showNodes = nodes?.count > 1;
         const archiveBytes = data.collection?.bytes;
-        const showSize = archiveBytes > 1024 ** 2;
+        const showSize = archiveBytes >= 1024 ** 3;
         storage.hidden = !showNodes && !showSize;
         if (showNodes) {
             renderNodes(nodes);
@@ -1382,7 +1389,7 @@
             [io.path, !io.device && io.mount_device, io.filesystem, io.mountpoint !== io.path && io.mountpoint && `mounted at ${io.mountpoint}`].filter(Boolean).join(' · '),
             io.archive && [io.archive.mountpoint, io.archive.device, io.archive.filesystem].filter(Boolean).join(' · '),
         ].filter(Boolean).join('\n') : '';
-        metricBadge('iops', iops < 1000 ? `${iops} IOPS` : null, io ? `${detail}\n${sampled(system.sampled_at)}` : '',
+        metricBadge('iops', io?.busy_percent >= 90 && iops < 1000 ? `${iops} IOPS` : null, io ? `${detail}\n${sampled(system.sampled_at)}` : '',
             slow ? 'warning' : '', [system.sampled_at]);
         resource('io-delay', slow && 'warning', `I/O ${io?.mean_io_ms}ms`, detail);
     }
@@ -1501,8 +1508,10 @@
             ].filter(([value]) => value > 0).map(([value, unit]) => `${value}${unit}`);
             queueEta = ` (~${parts.join(' ')})`;
         }
-        document.getElementById('orchestrator-text').textContent = data.snapshots_active === 0 && data.snapshots_queued === 0
-            ? '0 queued' : `${count(data.snapshots_active)} - ${count(data.snapshots_queued)} queued${queueEta}`;
+        status.hidden = !data.snapshots_queued && !data.snapshots_active;
+        document.getElementById('orchestrator-text').textContent = data.snapshots_queued
+            ? `${data.snapshots_active ? count(data.snapshots_active) + ' - ' : ''}${count(data.snapshots_queued)} queued${queueEta}`
+            : data.snapshots_active ? `${count(data.snapshots_active)} active` : '';
         status.title = `${hasWorkers ? 'Running' : data.orchestrator_running ? 'Idle' : 'Waiting for activity'}. Snapshots: ${count(data.snapshots_active)} active, ${count(data.snapshots_queued)} queued. Crawl Jobs: ${count(data.crawls_active)} active, ${count(data.crawls_queued)} queued. Downloads: ${count(data.downloads_active)} active, ${count(data.downloads_queued)} queued.${data.orchestrator_pid ? ` Runner PID ${data.orchestrator_pid}.` : ''}`;
         if (data.total_workers == null) {
             status.title = `Snapshots: ${count(data.snapshots_active)} active, ${count(data.snapshots_queued)} queued. Expand for live worker counts.`;
@@ -1510,6 +1519,10 @@
         status.setAttribute('aria-label', `${status.textContent.trim()}. ${status.title}`);
         metricBadge('indexing', data.indexing_active || data.indexing_queued ? `Indexing ${count(data.indexing_active)}${data.indexing_queued ? ` · ${count(data.indexing_queued)} queued` : ''}` : null,
             `Indexing: ${count(data.indexing_active)} active, ${count(data.indexing_queued)} queued.`);
+
+        if (hideWhenIdle) {
+            monitor.classList.toggle('empty', !hasActivity(data) && !metricStrip.querySelector('.metric-badge:not([hidden])'));
+        }
 
         // Collapsed polls omit the tree (tree=0); keep the hidden DOM as-is.
         if (!data.active_crawls || !detailsVisible()) return;
@@ -1996,7 +2009,8 @@
         // A visible snapshot header must still see its own completion when
         // the expanded details are outside the viewport.
         const snapshotPoll = progressEndpoint.searchParams.has('snapshot_id');
-        const mode = detailsVisible() ? 'detail' : onScreen && (isCollapsed || snapshotPoll) && !document.hidden ? 'summary' : 'away';
+        const summary = isCollapsed || snapshotPoll || monitor.classList.contains('empty');
+        const mode = detailsVisible() ? 'detail' : onScreen && summary && !document.hidden ? 'summary' : 'away';
         if (mode === pollMode) {
             if (document.hidden && summaryViewportPause) {
                 summaryViewportPause = false;
@@ -2031,7 +2045,9 @@
             const visible = entry.isIntersecting && entry.intersectionRect.width > 0 && entry.intersectionRect.height > 0;
             if (entry.target === screencastPanel) frameOnScreen = visible;
             else if (entry.target === detailPanel) detailOnScreen = visible;
-            else onScreen = visible;
+            // The idle strip has zero height. Its position still tells us
+            // whether to poll for new work or back off while scrolled away.
+            else onScreen = entry.isIntersecting && entry.intersectionRect.width > 0;
         }
         visibilityChanged();
         if (frameOnScreen && selectedTab && !placeholder.hidden) loadScreencastFrame();

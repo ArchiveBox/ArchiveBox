@@ -22,8 +22,9 @@ def isolate_progress_samples():
 
 
 @pytest.mark.django_db(transaction=True)
-def test_offscreen_progress_backs_off_and_resumes(admin_user, live_server, browser_runtime):
-
+def test_offscreen_progress_backs_off_and_resumes(admin_user, snapshot, live_server, browser_runtime):
+    snapshot.status = "queued"
+    snapshot.save(update_fields=["status"])
     port = urlsplit(live_server.url).port
     set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}")
     with sync_playwright() as playwright:
@@ -123,7 +124,8 @@ def test_offscreen_progress_backs_off_and_resumes(admin_user, live_server, brows
 
 @pytest.mark.django_db(transaction=True)
 def test_compact_progress_header_reveals_overflow_on_expand(admin_user, snapshot, live_server, browser_runtime, tmp_path):
-    from archivebox.core.models import Snapshot
+    from django.utils import timezone
+    from archivebox.core.models import ArchiveResult, Snapshot
     from archivebox.machine.models import Machine, Process
     from archivebox.tests.test_ui_admin_links import _create_machine
 
@@ -131,8 +133,14 @@ def test_compact_progress_header_reveals_overflow_on_expand(admin_user, snapshot
     machine = Machine.current()
     machine.config = {**(machine.config or {}), "BASE_URL": f"http://archivebox.localhost:{port}"}
     machine.save(update_fields=["config"])
-    # Include a healthy cluster so the compact strip has optional badges
-    # to overflow even on an otherwise idle server.
+    # Throughput is visible only during a live capture with recent output.
+    now = timezone.now()
+    Process.objects.create(machine=machine, process_type="binary", pwd=str(snapshot.output_dir), status="running", started_at=now)
+    Snapshot.objects.create(crawl=snapshot.crawl, url="https://news.ycombinator.com/", status="queued")
+    saved = Snapshot.objects.create(crawl=snapshot.crawl, url="https://archivebox.io/", status="sealed", downloaded_at=now)
+    ArchiveResult.objects.create(
+        snapshot=saved, plugin="dom", hook_name="on_Snapshot__51_dom", status="succeeded", output_size=500, start_ts=now, end_ts=now
+    )
     for node in (machine, _create_machine(), _create_machine()):
         Machine.objects.filter(pk=node.pk).update(
             stats={"sampled_at": time.time(), "cpu_count": 4, "cpu_load": [1, 2, 3], "mem_virt_used_pct": 50, "disk_data_free_gb": 25},

@@ -429,7 +429,8 @@ def test_browser_reuses_telemetry_between_real_samples(admin_user, crawl, live_s
             expect(low.locator("td.error")).to_have_text("0.5 GiB")
             expect(low.locator("td.error")).to_have_css("background-color", "rgb(254, 226, 226)")
             tooltip.screenshot(path=str(tmp_path / "node-tooltip.png"))
-            page.locator("#metric-throughput").hover()
+            expect(page.locator("#metric-throughput")).to_be_hidden()
+            page.locator("#progress-collapse").hover()
             expect(tooltip).to_be_hidden()
             nodes.focus()
             expect(tooltip).to_be_visible()
@@ -455,7 +456,6 @@ def test_browser_reuses_telemetry_between_real_samples(admin_user, crawl, live_s
             page.evaluate("() => new Promise(requestAnimationFrame)")
             assert storage.text_content() == before
             assert page.evaluate("window.telemetryMutations") == 0
-            page.locator("#metric-throughput").focus()
             assert "seconds ago" in require(page.locator("#metric-throughput").get_attribute("title"))
             first_sample = json.loads(require(page.locator("#metric-throughput").get_attribute("data-sample-times")))[0]
 
@@ -505,8 +505,9 @@ def test_browser_reuses_telemetry_between_real_samples(admin_user, crawl, live_s
                             assert {"warning", "error"} & set(require(badge.get_attribute("class")).split())
                     iops = page.locator("#metric-iops")
                     expect(iops).to_have_attribute("data-sample-times", json.dumps([system["sampled_at"]]))
-                    expect(iops).to_have_js_property("hidden", io["operations_per_second"] >= 1000)
-                    if io["operations_per_second"] < 1000:
+                    show_iops = (io["busy_percent"] or 0) >= 90 and io["operations_per_second"] < 1000
+                    expect(iops).to_have_js_property("hidden", not show_iops)
+                    if show_iops:
                         expect(iops).to_have_text(f"{io['operations_per_second']} IOPS")
                         assert ("warning" in require(iops.get_attribute("class")).split()) is slow
                         title = require(iops.get_attribute("title"))
@@ -611,15 +612,15 @@ def test_large_crawl_cached_progress_workload(client, admin_user, crawl):
     ("active", "queued", "completed", "label"),
     [
         (1, 15, 60, "1 - 15 queued (~15min)"),
-        (1, 0, 62, "1 - 0 queued"),
-        (1, 0, 63, "1 - 0 queued"),
+        (1, 0, 62, "1 active"),
+        (1, 0, 63, "1 active"),
         (1, 15, 290, "1 - 15 queued (~4min)"),
         (1, 870, 60, "1 - 870 queued (~14hr 30min)"),
         (1, 1501, 60, "1 - 1,501 queued (~1d 1hr 1min)"),
-        (0, 15, 56, "0 - 15 queued (~17min)"),
-        (0, 15, 0, "0 - 15 queued"),
-        (1, 0, 60, "1 - 0 queued"),
-        (0, 0, 2, "0 queued"),
+        (0, 15, 56, "15 queued (~17min)"),
+        (0, 15, 0, "15 queued"),
+        (1, 0, 60, "1 active"),
+        (0, 0, 2, ""),
     ],
 )
 def test_queue_eta_from_real_completion_rate(admin_user, crawl, live_server, browser_runtime, active, queued, completed, label):
@@ -701,16 +702,18 @@ def test_queue_eta_from_real_completion_rate(admin_user, crawl, live_server, bro
             page.locator('input[type="submit"]').click()
             page.wait_for_url(f"{origin}/admin/")
             expect(page.locator("#orchestrator-text")).to_have_text(label)
+            expect(page.locator("#metric-status")).to_have_js_property("hidden", not label)
             rate = page.locator("#metric-throughput")
-            expect(rate).to_be_visible()
             if active and successful:
+                expect(rate).to_be_visible()
                 hourly = f"{successful} URLs/hr"
                 interval = f"~{int(3600 / successful + 0.5)}s/URL"
                 expect(rate).to_have_text(hourly if successful > 60 else interval)
                 rate.hover()
                 assert (interval if successful > 60 else hourly) in require(rate.get_attribute("title"))
             else:
-                expect(rate).to_have_text("0 URLs/hr")
+                expect(rate).to_be_hidden()
+                expect(rate).to_have_text("")
             if completed:
                 assert f"{completed} attempts, 2 Chrome navigation failures" in require(rate.get_attribute("title"))
                 assert "stale" not in require(rate.get_attribute("class")).split()

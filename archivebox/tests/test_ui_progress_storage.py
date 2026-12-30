@@ -1,6 +1,7 @@
 """Progress storage labels describe the recorded capture bytes at small sizes."""
 
 from pathlib import Path
+import re
 from urllib.parse import urlsplit
 
 import pytest
@@ -9,7 +10,7 @@ import pytest
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize(
     ("size", "label"),
-    [(0, None), (13303, None), (1024**2, None), (1024**2 + 1, "1 MB"), (1500000, "1 MB"), (1700000, "2 MB")],
+    [(0, None), (13303, None), (1024**2, None), (193 * 1024**2, None), (1024**3 - 1, None), (1024**3, "1 GB")],
 )
 def test_progress_storage_uses_capture_size_units(live_server, browser_runtime, admin_user, crawl, size, label):
     from django.core.cache import cache
@@ -26,7 +27,9 @@ def test_progress_storage_uses_capture_size_units(live_server, browser_runtime, 
     snapshot = Snapshot.objects.create(url="https://example.com/storage", title="Stored capture", crawl=crawl, status="sealed")
     output = Path(snapshot.output_dir) / "title/title.txt"
     output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_bytes(b"x" * size)
+    # The size boundary needs a real file but no gigabyte of allocated data.
+    with output.open("wb") as stream:
+        stream.truncate(size)
     ArchiveResult.objects.create(
         snapshot=snapshot,
         plugin="title",
@@ -49,10 +52,14 @@ def test_progress_storage_uses_capture_size_units(live_server, browser_runtime, 
             page.get_by_role("button", name="Log in", exact=True).click()
             storage = page.locator("#metric-storage")
             # Wait for the sampler before checking that a small collection stays hidden.
-            expect(page.locator("#metric-throughput")).to_be_visible()
+            expect(page.locator("#metric-throughput")).to_have_attribute("data-sample-times", re.compile(r"\[\d+"))
+            expect(page.locator("#metric-throughput")).to_be_hidden()
+            expect(page.locator("#metric-status")).to_be_hidden()
             expect(storage.locator("#metric-nodes")).to_be_hidden()
             if label is None:
                 expect(storage).to_be_hidden()
+                if not page.locator(".metric-badge:not([hidden])").count():
+                    expect(page.locator("#progress-monitor")).to_be_hidden()
             else:
                 expect(storage).to_be_visible()
                 expect(storage).to_have_text(label)

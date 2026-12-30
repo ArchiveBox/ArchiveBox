@@ -1,6 +1,6 @@
 {% load static core_tags %}
 {% plugin_ui "chrome" "browser_style" %}
-<div id="progress-monitor" class="{% if not progress_auto_expand %}collapsed{% endif %}"
+<div id="progress-monitor" class="{% if not progress_auto_expand %}collapsed{% endif %}{% if not progress_standalone and not progress_scope %} empty{% endif %}"
      data-progress-endpoint="{{ progress_endpoint|default:'/progress.json' }}"
      data-progress-scope="{{ progress_scope|default:'global' }}"
      data-auto-expand="{% if progress_auto_expand %}1{% else %}0{% endif %}">
