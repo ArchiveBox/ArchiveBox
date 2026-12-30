@@ -62,7 +62,8 @@ def collection_identity(machine) -> str:
         if existing:
             return existing["_COLLECTION_ID"]
         identity = uuid4().hex
-        owner.config = {**owner.config, "_COLLECTION_ID": identity}
+        # The oldest machine can predate config overrides and still have SQL NULL.
+        owner.config = {**(owner.config or {}), "_COLLECTION_ID": identity}
         machines.filter(pk=owner.pk).update(config=owner.config)
         if owner.pk == machine.pk:
             machine.config = owner.config

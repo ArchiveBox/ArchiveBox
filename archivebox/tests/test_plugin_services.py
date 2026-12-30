@@ -69,3 +69,16 @@ def test_browser_service_is_only_selected_for_server_startup(initialized_archive
     assert 'COOKIES_FILE=""' in worker["environment"]
     assert worker["service"] == {"label": "browser"}
     assert worker["autorestart"] == "false"
+
+
+def test_service_routes_without_request(initialized_archive):
+    from archivebox.tests.conftest import run_archivebox_cmd
+
+    result = run_archivebox_cmd(
+        ["shell", "-c", "from archivebox.plugins.host import host; print(host.route_urls(None)['api'])"],
+        cwd=initialized_archive,
+        env={"BASE_URL": "https://archivebox.io", "SERVER_SECURITY_MODE": "safe-subdomains-fullreplay"},
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines()[-1] == "https://api.archivebox.io/api/"
