@@ -103,7 +103,11 @@ def test_metrics_scope_finished_attempts_and_cached_read_only_access(admin_user,
     assert summary["throughput"] == {"successful": 0, "last_hour": 3, "last_30_minutes": 2}
     system = summary["system"]
     assert system["cpu_count"] > 0
-    assert len(system["load_avg"]) == 3
+    if "usage_usec" in system:
+        assert system["usage_usec"] >= 0 and system["throttled_usec"] >= 0
+        assert system["load_avg"] is None and "cpu_percent" not in system
+    else:
+        assert len(system["load_avg"]) == 3
     assert 0 <= system["memory_available_bytes"] <= system["memory_total_bytes"]
     assert 0 < system["disk_free_bytes"] <= system["disk_total_bytes"]
     assert "storage" not in summary
@@ -199,7 +203,7 @@ def test_navigation_failures_count_pages_once(admin_user, snapshot):
 
 
 def test_live_system_stats_reads_real_counters_without_database(tmp_path):
-    from archivebox.machine.detect import cpu_load_percent, get_host_stats, get_live_system_stats
+    from archivebox.machine.detect import cgroup_paths, cpu_load_percent, get_host_stats, get_live_system_stats
     from archivebox.workers.resource_admission import resource_admission
     import psutil
 
@@ -213,14 +217,19 @@ def test_live_system_stats_reads_real_counters_without_database(tmp_path):
             stream.write(b"archivebox-progress-metrics" * 4096)
             stream.flush()
             os.fsync(stream.fileno())
-        second = get_live_system_stats(tmp_path)
+        second = get_live_system_stats(tmp_path, previous=first)
     assert len(queries) == 0
     assert node["cpu_capacity"] == resource_admission.cpu_capacity()
     assert round(cpu_load_percent(26, 24)) == 108
     assert cpu_load_percent(2, 2.5) == 80
-    for sample in (first, second):
-        assert sample["cpu_capacity"] == node["cpu_capacity"]
-        assert sample["cpu_percent"] == 100 * sample["load_avg"][0] / sample["cpu_capacity"]
+    assert first["cpu_capacity"] == second["cpu_capacity"] == node["cpu_capacity"]
+    if (cgroup_paths()[0] / "cpu.max").exists():
+        assert first["load_avg"] is None and "cpu_percent" not in first
+        delta = sum(second[key] - first[key] for key in ("usage_usec", "throttled_usec"))
+        assert second["load_avg"][0] == delta / ((second["sampled_at"] - first["sampled_at"]) * 1_000_000)
+    else:
+        assert first["cpu_percent"] == 100 * first["load_avg"][0] / first["cpu_capacity"]
+    assert second["cpu_percent"] == 100 * second["load_avg"][0] / second["cpu_capacity"]
     assert node["disk_tmp_free_gb"] <= psutil.disk_usage(str(tmp_path)).total / 1024**3 + 0.001
     assert node["disk_tmp_free_gb"] >= 0
     assert all(0 <= value <= 100 for value in node["pressure_percent"].values())

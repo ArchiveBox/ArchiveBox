@@ -1,4 +1,5 @@
 import os
+import math
 import socket
 import shutil
 import urllib.request
@@ -20,6 +21,7 @@ PACKAGE_DIR = Path(__file__).parent
 DATA_DIR = Path(os.getcwd()).resolve()
 LOW_DISK_THRESHOLD_GB = 1.0
 _live_io_sample: dict[str, Any] | None = None
+_host_cpu_sample: dict[str, Any] | None = None
 
 
 def cgroup_paths() -> list[Path]:
@@ -43,23 +45,58 @@ def cpu_load_percent(load: float, capacity: float) -> float:
     return 100 * load / capacity
 
 
-def get_live_system_stats(data_dir: Path) -> dict[str, Any]:
+def _cpu_stats(previous: dict[str, Any] | None) -> dict[str, Any]:
+    from archivebox.workers.resource_admission import resource_admission
+
+    stats: dict[str, Any] = {"sampled_at": time.time(), "cpu_capacity": resource_admission.cpu_capacity(), "load_avg": None}
+    group = cgroup_paths()[0]
+    # A private cgroup namespace can mount its own group at /. cpu.max
+    # distinguishes it from the host root even with an unlimited quota.
+    if not (group / "cpu.max").exists():
+        from archivebox.config.paths import IN_DOCKER
+
+        if not (IN_DOCKER or Path("/.dockerenv").exists() or Path("/run/.containerenv").exists() or group != Path("/sys/fs/cgroup")):
+            stats["load_avg"] = list(psutil.getloadavg())
+        return stats
+
+    # Linux loadavg is host-wide. Read only this group's counters. Parent
+    # limits constrain capacity, but parent usage would include siblings.
+    # Throttled time estimates demand beyond quota, not a runnable task count.
+    try:
+        counters = dict(line.split() for line in (group / "cpu.stat").read_text().splitlines())
+        stats["usage_usec"] = int(counters["usage_usec"])
+        stats["throttled_usec"] = int(counters["throttled_usec"])
+    except (OSError, KeyError, ValueError):
+        return stats
+    if not previous or "throttled_usec" not in previous:
+        return stats
+    seconds = stats["sampled_at"] - previous["sampled_at"]
+    used = stats["usage_usec"] - previous["usage_usec"]
+    throttled = stats["throttled_usec"] - previous["throttled_usec"]
+    if seconds <= 0 or min(used, throttled) < 0:
+        return stats
+    # Reuse the existing sample intervals. Heartbeats and UI refreshes can
+    # be irregular, so weight each average by elapsed time, not poll count.
+    load = (used + throttled) / (seconds * 1_000_000)
+    averages = previous["load_avg"] or [load] * 3
+    stats["load_avg"] = [load + (old - load) * math.exp(-seconds / window) for old, window in zip(averages, (60, 300, 900))]
+    return stats
+
+
+def get_live_system_stats(data_dir: Path, *, previous: dict[str, Any] | None = None) -> dict[str, Any]:
     """Cheap OS counters for the background progress sampler, never a request probe.
 
     No process walk, subprocess, archive traversal, blocking CPU sample, or writes.
     I/O rates are deltas between samples; their first observation is unknown.
     Host counters are labelled as such; container RAM headroom is also reported.
     """
-    from archivebox.workers.resource_admission import resource_admission
-
     global _live_io_sample
     sampled_at = time.time()
     stats: dict[str, Any] = {"sampled_at": sampled_at, "io": None}
     try:
-        # Busy time saturates at 100%. The one-minute load also includes work
-        # waiting to run. On Linux this load can include other containers.
-        stats.update(cpu_count=psutil.cpu_count(), cpu_capacity=resource_admission.cpu_capacity(), load_avg=list(psutil.getloadavg()))
-        stats["cpu_percent"] = cpu_load_percent(stats["load_avg"][0], stats["cpu_capacity"])
+        stats.update(_cpu_stats(previous), cpu_count=psutil.cpu_count())
+        if stats["load_avg"] is not None:
+            stats["cpu_percent"] = cpu_load_percent(stats["load_avg"][0], stats["cpu_capacity"])
     except (OSError, AttributeError):
         pass
     try:
@@ -357,7 +394,8 @@ def read_pressure(path: Path, signal: str) -> tuple[int, float]:
 
 def get_host_stats(*, tmp_dir: str | None = None) -> dict[str, Any]:
     from archivebox.config.version import VERSION
-    from archivebox.workers.resource_admission import resource_admission
+
+    global _host_cpu_sample
 
     try:
         # disk_usage only needs the filesystem. Sampling each runner's
@@ -390,16 +428,16 @@ def get_host_stats(*, tmp_dir: str | None = None) -> dict[str, Any]:
             swap_used_pct = 0.0
             swap_used_gb = 0.0
             swap_free_gb = 0.0
+        _host_cpu_sample = cpu = _cpu_stats(_host_cpu_sample)
         return {
-            "sampled_at": time.time(),
+            "sampled_at": cpu["sampled_at"],
             "node": os.environ.get("ARCHIVEBOX_MACHINE_ID", "").strip(),
             "archivebox_version": VERSION,
             "cpu_boot_time": datetime.fromtimestamp(psutil.boot_time()).isoformat(),
             "cpu_count": psutil.cpu_count(logical=False),
-            "cpu_capacity": resource_admission.cpu_capacity(),
+            "cpu_capacity": cpu["cpu_capacity"],
             "pressure_percent": pressure,
-            "cpu_load": psutil.getloadavg(),
-            # "cpu_pct": psutil.cpu_percent(interval=1),
+            "cpu_load": cpu["load_avg"],
             "mem_virt_used_pct": mem_usage.percent,
             "mem_virt_used_gb": round(mem_usage.used / 1024 / 1024 / 1024, 3),
             "mem_virt_free_gb": round(mem_usage.free / 1024 / 1024 / 1024, 3),

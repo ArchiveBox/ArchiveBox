@@ -1069,10 +1069,8 @@ def machine_health_warning(stats):
         return {"mode": "high_memory", "mem_pct": f"{mem_pct:.1f}"}
 
     cpu_load = stats.get("cpu_load") or ()
-    cpu_count = stats.get("cpu_count") or 1
-    # ``cpu_load`` is the (1min, 5min, 15min) tuple from psutil.getloadavg();
-    # we take the 15-min figure because the operator's threshold was
-    # "sustained for 15min" and the kernel already maintains that EMA.
+    cpu_count = stats.get("cpu_capacity") or stats.get("cpu_count") or 1
+    # Use the same 15-minute load and available CPU capacity as the node list.
     load_15 = cpu_load[2] if isinstance(cpu_load, (list, tuple)) and len(cpu_load) >= 3 else None
     if isinstance(load_15, (int, float)) and load_15 > _HIGH_LOAD_MULTIPLE * cpu_count:
         if os.environ.get("UI_SCREENSHOT_HIDE_HIGH_LOAD_WARNING") == "1":

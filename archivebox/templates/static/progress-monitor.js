@@ -1359,7 +1359,7 @@
             metricBadge(name, label, `${detail} ${sampled(system.sampled_at)}`, health, [system.sampled_at]);
         };
         resource('cpu', pressure(system.cpu_percent), `CPU ${Math.round(system.cpu_percent)}%`,
-            `1-minute host load ${system.load_avg?.[0].toFixed(2)} / ${system.cpu_capacity} available cores.`);
+            `1-minute ${system.usage_usec != null ? 'container CPU demand' : 'host load'} ${system.load_avg?.[0].toFixed(2)} / ${system.cpu_capacity} available cores.`);
         const host = usedPercent(system.memory_available_bytes, system.memory_total_bytes);
         const container = usedPercent(system.container_memory_available_bytes, system.container_memory_limit_bytes);
         const available = container > host ? system.container_memory_available_bytes : system.memory_available_bytes;
