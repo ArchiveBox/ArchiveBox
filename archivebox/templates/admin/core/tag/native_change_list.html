@@ -1,7 +1,7 @@
 {% extends "admin/change_list.html" %}
-{% block object-tools %}{% endblock %}
+{% block changelist_tools %}{% endblock %}
 {% load static %}
 {% block extrahead %}
   {{ block.super }}
-  {% if cl.merge_max_tags %}<script src="{% static 'admin-tag-merge.js' %}" defer></script>{% endif %}
+  {% if cl.merge_max_tags %}<script src="{% static 'django_tag_editor/admin-tag-merge.js' %}" defer></script>{% endif %}
 {% endblock %}

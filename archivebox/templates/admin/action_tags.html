@@ -1,4 +1,4 @@
-          <span class="actions-tags{% if cl.opts.model_name == "snapshot" or enhanced_actions < 11 or snapshot_action_choices %} actions-tags-with-buttons{% endif %}"{% if cl.opts.model_name == "snapshot" or enhanced_actions < 11 or snapshot_action_choices %} hidden{% endif %}>
+          <span class="actions-tags{% if cl.opts.model_name == "snapshot" or enhanced_actions < 11 or snapshot_action_choices %} actions-tags-with-buttons{% endif %}"{% if cl.opts.model_name == "snapshot" or enhanced_actions < 11 or snapshot_action_choices %} data-show-selected hidden{% endif %}>
             {{ tags_field }}
             {% if cl.opts.model_name == "snapshot" or enhanced_actions < 11 or snapshot_action_choices %}
               {% for value, label in action_choices %}

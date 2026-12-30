@@ -9,9 +9,9 @@ from django.urls import reverse
 from django.utils import timezone
 
 from archivebox.core.models import Folder
-from django_schedule_presets.widgets import ScheduleWidget
+from django_schedule_presets.widgets import ScheduleField
 from archivebox.core.widgets import FolderPicker, TagEditorWidget
-from django_schedule_presets.schedule_util import next_run_for_schedule, validate_schedule
+from django_schedule_presets.schedule_util import next_run_for_schedule
 from archivebox.personas.models import Persona
 
 from .models import ImporterSource
@@ -29,7 +29,8 @@ class ImporterSourceForm(forms.ModelForm):
     class Meta:
         model = ImporterSource
         fields = ("name", "persona", "folder", "limit", "tags", "schedule")
-        widgets = {"tags": TagEditorWidget(), "schedule": ScheduleWidget(), "folder": FolderPicker(destination=True)}
+        field_classes = {"schedule": ScheduleField}
+        widgets = {"tags": TagEditorWidget(), "folder": FolderPicker(destination=True)}
         help_texts: ClassVar = {
             "limit": "Items per batch (1–500). Each import continues until the source is exhausted.",
             "tags": "Comma-separated tags to apply to imported captures.",
@@ -126,13 +127,6 @@ class ImporterSourceForm(forms.ModelForm):
 
     def clean_limit(self):
         return self.cleaned_data["limit"] or 100
-
-    def clean_schedule(self):
-        value = self.cleaned_data["schedule"].strip()
-        try:
-            return validate_schedule(value) if value else ""
-        except ValueError as error:
-            raise forms.ValidationError(str(error)) from error
 
     def clean(self):
         super().clean()

@@ -4,8 +4,9 @@ from typing import Any, cast
 import logging
 import re
 import sys
+import django_search_query_language as query_language
+from django_queryset_pagination.prefetch import CandidateRowPredicate
 from django_search_query_language import (
-    Expr,
     Term,
     has_uppercase,
     parse as parse_query,
@@ -13,7 +14,7 @@ from django_search_query_language import (
 )
 from django_queryset_pagination.paginators import sql_predicate_cost
 from datetime import UTC, datetime, timedelta
-from functools import lru_cache, reduce
+from functools import lru_cache, partial, reduce
 from operator import and_, or_
 
 from django.db import connections
@@ -107,140 +108,49 @@ def parse(source, *, django=False):
     )
 
 
-def sql_predicate_bounds(predicate, max_cost):
-    """Keep cheap proofs of a SQL operator without evaluating its expensive branches."""
-    if max_cost is None or sql_predicate_cost(predicate) <= max_cost:
-        return predicate, predicate
-    if not isinstance(predicate, Q) or predicate.connector not in {Q.AND, Q.OR}:
-        return False, True
-    bounds = [sql_predicate_bounds(child, max_cost) for child in predicate.children]
+def grouped_predicates(members, sql, db):
+    # Identical comparisons on alternative plugins need one scan of
+    # ArchiveResult. Keep independent AND and negative lookups separate
+    # because they may be witnessed by different hooks or snapshots.
+    plugin_groups = {}
+    for arg, term in members.items():
+        leaf = sql.get(term)
+        if not isinstance(leaf, Q) or leaf.negated or len(leaf.children) != 1:
+            continue
+        proof = leaf.children[0]
+        if isinstance(proof, CandidateRowPredicate) and proof.group:
+            plugin, path, comparison = proof.group
+            plugin_groups.setdefault((path, comparison), {})[arg] = plugin
+    for (path, comparison), plugins in plugin_groups.items():
+        if len(plugins) < 2:
+            continue
+        from archivebox.search.advanced import result_predicate
 
-    def combine(parts):
-        decisive = predicate.connector == Q.OR
-        if any(part is decisive for part in parts):
-            return decisive
-        known = [part for part in parts if not isinstance(part, bool)]
-        return Q(*known, _connector=predicate.connector) if known else not decisive
+        predicate = result_predicate({"plugin__in": list(plugins.values())}, comparison, db, path=path)
+        yield plugins, predicate
+    for field in ("domain", "tags"):
+        terms = {
+            arg: term
+            for arg, term in members.items()
+            if isinstance(term, Term)
+            and term.field == field
+            and term in sql
+            # Several comma-separated tags require ALL of their
+            # assignments. They cannot join a single tag-name union.
+            and (field != "tags" or len(term.items or term.value.split(",")) == 1)
+        }
+        if len(terms) < 2:
+            continue
+        if field == "domain":
+            predicate = domain_substring(",".join(term.value for term in terms.values()), db)
+        else:
+            names = reduce(or_, (substring("name", (term.items or (term.value,))[0]) for term in terms.values()))
+            predicate = snapshots_with_matching_tags(names)
+        yield terms, predicate
 
-    lower, upper = (combine(parts) for parts in zip(*bounds)) if bounds else (True, True)
-    # Unknown expensive work remains unknown under NOT. Negating only its
-    # cheap candidate set would exclude valid results instead of delaying them.
-    if predicate.negated:
-        return tuple(not part if isinstance(part, bool) else ~part for part in (upper, lower))
-    return lower, upper
 
-
-def sql_bounds(node, sql, text=None, *, db=None, max_cost=None):
-    """Bound membership before file/index I/O. NOT reverses possible and certain."""
-
-    def visit(node, negated=False):
-        if isinstance(node, bool):
-            value = node != negated
-            return value, value
-        if isinstance(node, Term):
-            if node in sql:
-                bounds = sql_predicate_bounds(sql[node], max_cost)
-            else:
-                proof = (text or {}).get(node, False)
-                bounds = (sql_predicate_bounds(proof, max_cost)[0], True)
-            return tuple(not q if isinstance(q, bool) else ~q for q in reversed(bounds)) if negated else bounds
-        if node.op == "not":
-            return visit(node.args[0], not negated)
-
-        # Push negation to the leaves using De Morgan's laws. Flatten only
-        # associative groups: distributing AND over OR could grow exponentially.
-        disjunction = (node.op == "or") != negated
-        connector = Q.OR if disjunction else Q.AND
-        args = node.args
-        grouped = []
-        if db:
-            # Boolean simplification can turn NOT(OR) into an AND of negated
-            # leaves. Both forms can share a single posting set.
-            negated_members = node.op == "and"
-
-            def alternatives(children):
-                for child in children:
-                    if isinstance(child, Expr) and child.op == node.op:
-                        yield from alternatives(child.args)
-                    else:
-                        yield child
-
-            args = list(alternatives(args))
-            members = {
-                arg: arg.args[0] if negated_members else arg
-                for arg in args
-                if not negated_members or (isinstance(arg, Expr) and arg.op == "not")
-            }
-            # Identical comparisons on alternative plugins need one scan of
-            # ArchiveResult. Keep independent AND and negative lookups separate
-            # because they may be witnessed by different hooks or snapshots.
-            plugin_groups = {}
-            for arg, term in members.items():
-                leaf = sql.get(term)
-                if not isinstance(leaf, Q) or leaf.negated or len(leaf.children) != 1:
-                    continue
-                proof = leaf.children[0]
-                if isinstance(proof, _CandidateRowPredicate) and proof.plugin_filter:
-                    plugin, path, comparison = proof.plugin_filter
-                    plugin_groups.setdefault((path, comparison), {})[arg] = plugin
-            for (path, comparison), plugins in plugin_groups.items():
-                if len(plugins) < 2:
-                    continue
-                from archivebox.search.advanced import result_predicate
-
-                predicate = result_predicate({"plugin__in": list(plugins.values())}, comparison, db, path=path)
-                grouped.append(~predicate if negated != negated_members else predicate)
-                args = [arg for arg in args if arg not in plugins]
-            for field in ("domain", "tags"):
-                terms = {
-                    arg: term
-                    for arg, term in members.items()
-                    if isinstance(term, Term)
-                    and term.field == field
-                    and term in sql
-                    # Several comma-separated tags require ALL of their
-                    # assignments. They cannot join a single tag-name union.
-                    and (field != "tags" or len(term.items or term.value.split(",")) == 1)
-                }
-                if len(terms) < 2:
-                    continue
-                if field == "domain":
-                    predicate = domain_substring(",".join(term.value for term in terms.values()), db)
-                else:
-                    names = reduce(or_, (substring("name", (term.items or (term.value,))[0]) for term in terms.values()))
-                    predicate = snapshots_with_matching_tags(names)
-                grouped.append(~predicate if negated != negated_members else predicate)
-                args = [arg for arg in args if arg not in terms]
-
-        bounds = [visit(arg, negated) for arg in args]
-        bounds.extend(sql_predicate_bounds(predicate, max_cost) for predicate in grouped)
-
-        def combine(column):
-            if any(part is disjunction for part in column):
-                return disjunction
-            parts = []
-            for part in column:
-                if isinstance(part, Q):
-                    if part.children and not part.negated and part.connector == connector:
-                        parts.extend(part.children)
-                    else:
-                        parts.append(part)
-            if not parts:
-                return not disjunction
-            if len(parts) == 1 and isinstance(parts[0], Q):
-                return parts[0]
-            # Short-circuit inexpensive proofs/rejections first, including
-            # siblings that were originally inside a parenthesized group.
-            if len(parts) > 1:
-                parts.sort(key=sql_predicate_cost)
-            return Q(*parts, _connector=connector)
-
-        lower = combine(tuple(pair[0] for pair in bounds))
-        if all(pair[0] is pair[1] for pair in bounds):
-            return lower, lower
-        return lower, combine(tuple(pair[1] for pair in bounds))
-
-    return visit(node)
+sql_bounds = partial(query_language.sql_bounds, cost=sql_predicate_cost, group=grouped_predicates)
+sql_predicate_bounds = partial(query_language.sql_predicate_bounds, cost=sql_predicate_cost)
 
 
 def domain_substring(value, db):
@@ -287,7 +197,7 @@ def domain_substring(value, db):
     # An order-index probe already has the snapshot. Checking its hostname
     # avoids scanning the entire hostname index for each bounded probe.
     indexed = Q(reversed_domain__in=keys.order_by().values("reversed_domain").distinct())
-    return matching | Q(_CandidateRowPredicate(indexed, point))
+    return matching | Q(CandidateRowPredicate(indexed, point))
 
 
 def url_substring_hint(value, db):
@@ -571,32 +481,12 @@ def matching_tag_assignments(value, *, match_case=None):
     return tag_assignments_matching(substring("name", value, match_case=match_case))
 
 
-class _CandidateRowPredicate(Func):
-    """Use an equivalent point lookup when the paginator has already chosen snapshot IDs."""
-
-    arity = 2
-
-    def __init__(self, indexed, point, *, candidates=None, plugin_filter=None):
-        super().__init__(indexed, point, output_field=BooleanField())
-        self.candidates = candidates
-        self.plugin_filter = plugin_filter
-
-    def get_cost_expressions(self):
-        # The two forms are alternatives, not cumulative work. Global scan
-        # planning costs the indexed form; bounded verification uses the other.
-        return self.source_expressions[:1]
-
-    def as_sql(self, compiler, connection, function=None, template=None, arg_joiner=None, **extra_context):
-        indexed, point = self.source_expressions
-        return compiler.compile(point if getattr(compiler.query, "_candidate_row", False) else indexed)
-
-
 def snapshots_with_matching_tags(names):
     assignments = tag_assignments_matching(names)
     # Find snapshots by tag for the full query. When checking known snapshots,
     # seek their own assignments instead of materializing the entire matching set.
     return Q(
-        _CandidateRowPredicate(
+        CandidateRowPredicate(
             Q(pk__in=assignments.values("snapshot_id")),
             Q(Exists(assignments.filter(snapshot_id=OuterRef("pk")))),
         ),
@@ -630,7 +520,7 @@ def filetype_predicate(filetype, db):
     # even when a folder, domain or tag narrows this to a few snapshots.
     # A semi-join lets PostgreSQL choose either existing index.
     indexed = Q(pk__in=results.values("snapshot_id"))
-    return Q(_CandidateRowPredicate(indexed, point))
+    return Q(CandidateRowPredicate(indexed, point))
 
 
 def tags_predicate(term, *, exact=False):
@@ -667,7 +557,7 @@ def text_metadata(term, *, public):
         fields.append("notes")
         crawls = Crawl.objects.filter(substring("notes", term.value) | substring("label", term.value)).order_by()
         crawl_match |= Q(
-            _CandidateRowPredicate(
+            CandidateRowPredicate(
                 Q(crawl_id__in=crawls.values("pk")),
                 Q(Exists(crawls.filter(pk=OuterRef("crawl_id")))),
             ),
@@ -825,7 +715,7 @@ def sql_leaf(term, db, *, rules=None, stack=(), public=False):
             # makes the whole relation expensive, including cheap NOT rejection.
             crawls = Crawl.objects.filter(predicate).order_by()
             result |= Q(
-                _CandidateRowPredicate(
+                CandidateRowPredicate(
                     Q(crawl_id__in=crawls.values("pk")),
                     Q(Exists(crawls.filter(pk=OuterRef("crawl_id")))),
                 ),

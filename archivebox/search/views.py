@@ -1,30 +1,27 @@
 __package__ = "archivebox.search"
 
-import asyncio
 import hashlib
 import json
-import threading
-import time
-from contextlib import ExitStack
 from copy import copy
 from functools import partial
-from itertools import batched
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
 from django.core.exceptions import ValidationError
-from django.db import close_old_connections, connections
+from django.db import connections
 from django.db.models import Case, CharField, Q, Value, When
 from django.db.models.functions import Cast
 from django.http import HttpResponse, HttpResponseBadRequest, HttpResponseForbidden, QueryDict, StreamingHttpResponse
 
-from django_search_stream import SearchResultCache, search_fragment_due, search_worker
+from django_search_backends import iter_filtered_search_result_ids
+from django_search_stream import SearchCount, SearchPreview, render_search_fragment, search_stream_response
 from django_search_stream import search_state as get_search_state
 
 from archivebox.search.progress import SearchProgress
 from archivebox.search.config import get_search_mode, get_search_mode_base
 from archivebox.misc.util import equivalent_urls
 from django_queryset_pagination.paginators import sql_predicate_cost
+from django_queryset_pagination.prefetch import iter_ranked_ids
 from archivebox.search.language import owner_predicate, url_prefix_upper_bound
 from archivebox.search.query import (
     MAX_SEARCH_RANK_IDS,
@@ -36,39 +33,6 @@ from archivebox.search.query import (
 
 
 search_state = partial(get_search_state, cache_alias="search_results", generation_header="X-ArchiveBox-Search-Generation")
-
-
-def ranked_page_ids(scope, ids, *, start, size):
-    """Keep provider order and recheck current visibility without sorting the whole cache in SQL."""
-    page = []
-    for batch in batched(ids, min(512, max(16, size))):
-        valid = {pk.hex: pk for pk in scope.filter(pk__in=batch).order_by().values_list("pk", flat=True)}
-        for snapshot_id in batch:
-            if snapshot_id not in valid:
-                continue
-            if start:
-                start -= 1
-                continue
-            page.append(valid[snapshot_id])
-            if len(page) == size:
-                return page
-    return page
-
-
-def search_row_cursor(rows, previous):
-    """Acknowledge an ordered page prefix without storing browser state on the server."""
-    # Validate against current, permission-filtered rows. A new sort, removed
-    # permission or changed prefix gets an authoritative replacement page.
-    # A long-running disk scan can resume even after a server cache expires.
-    digest = hashlib.sha256()
-    retained = 0
-    length = 0
-    head, _, signature = previous.partition(".")
-    for length, row in enumerate(rows, 1):
-        digest.update(row.pk.bytes)
-        if str(length) == head and digest.hexdigest() == signature:
-            retained = length
-    return retained, f"{length}.{digest.hexdigest()}"
 
 
 def sql_page_key(request, url, token):
@@ -216,51 +180,6 @@ def url_prefix_predicate(prefix, db):
     return Q(url__startswith=prefix)
 
 
-def iter_ranked_ids(waves, ordering, *, limit=None, stop_event=None, parallel=False):
-    # ORDER BY CASE must evaluate every rank before returning even one ID.
-    # Each wave can overlap every preceding row, so each needs at most the
-    # same page and lookahead. No collection-sized ID list crosses into Python.
-    waves = tuple(waves)
-
-    def rows(wave):
-        scope, predicate = wave
-        return scope.filter(predicate).order_by(*ordering).values_list("pk", flat=True)[:limit]
-
-    def matches():
-        from archivebox.search.interpreter import prefetch_sql
-
-        # A new connection has a cold SQLite page cache. Overlap independent
-        # scalar and JSON scans only after the indexed seeks fall short. A
-        # separate reader cannot see the caller's uncommitted rows.
-        scope, _ = waves[-1]
-        if not parallel or not limit or len(waves) < 2 or connections[scope.db].in_atomic_block:
-            for wave in waves:
-                yield from rows(wave).iterator(chunk_size=1)
-            return
-        for wave in waves[:-2]:
-            yield from rows(wave).iterator(chunk_size=1)
-        ready = threading.Event()
-        with prefetch_sql(rows(waves[-1]), stop_event, ready) as read:
-            yield from rows(waves[-2]).iterator(chunk_size=1)
-            while True:
-                ready.clear()
-                batch = read()
-                if batch is None:
-                    return
-                if batch:
-                    yield from batch
-                else:
-                    ready.wait()
-
-    seen = set()
-    for pk in matches():
-        if pk not in seen:
-            seen.add(pk)
-            yield pk
-            if len(seen) == limit:
-                return
-
-
 def iter_meta_search_ids(query, queryset, *, limit=None, stop_event=None, public=False):
     """Yield the same URL, scalar and JSON ranks as the settled Meta page."""
     waves = ((queryset, wave) for wave in metadata_waves(query, queryset, prefixes=True, public=public))
@@ -340,43 +259,6 @@ def normalize_search_result_id(snapshot_id) -> str | None:
     return snapshot_id
 
 
-def iter_filtered_search_result_ids(iterator, queryset, *, flush_max_delay=0.05):
-    """Yield provider IDs that still match the filtered queryset.
-
-    Search backends can discover IDs outside the current list scope. Flush by
-    elapsed time so sparse providers do not wait for a fixed batch size.
-    """
-    batch = []
-    seen = set()
-    queued = set()
-    last_flush_at = 0.0
-
-    def flush_batch():
-        nonlocal batch, queued, last_flush_at
-        if not batch:
-            return
-        batch_ids = batch
-        batch = []
-        queued = set()
-        last_flush_at = time.monotonic()
-        valid = {pk.hex for pk in queryset.filter(pk__in=batch_ids).order_by().values_list("pk", flat=True)}
-        for snapshot_id in batch_ids:
-            if snapshot_id in valid and snapshot_id not in seen:
-                seen.add(snapshot_id)
-                yield snapshot_id
-
-    for snapshot_id in iterator:
-        snapshot_id = normalize_search_result_id(snapshot_id)
-        if not snapshot_id or snapshot_id in seen or snapshot_id in queued:
-            continue
-        batch.append(snapshot_id)
-        queued.add(snapshot_id)
-        if not seen or len(batch) >= MAX_SEARCH_RANK_IDS or time.monotonic() - last_flush_at >= flush_max_delay:
-            yield from flush_batch()
-    if batch:
-        yield from flush_batch()
-
-
 def iter_search_result_ids(query, base_queryset, *, search_mode, config, stop_event=None, progress=None, allow_search_fallback=False):
     """Yield filtered Snapshot IDs from the selected search provider."""
     search_mode_base = get_search_mode_base(search_mode, config=config)
@@ -424,7 +306,9 @@ def iter_search_result_ids(query, base_queryset, *, search_mode, config, stop_ev
                     seen.add(snapshot_id)
                     yield snapshot_id
         else:
-            yield from iter_filtered_search_result_ids(provider, base_queryset)
+            yield from iter_filtered_search_result_ids(
+                provider, base_queryset, normalize=normalize_search_result_id, batch_size=MAX_SEARCH_RANK_IDS
+            )
     finally:
         provider.close()
 
@@ -504,288 +388,124 @@ def snapshot_search_stream_response(
     requested_sort = bool(list_request and "o" in QueryDict(urlsplit(list_request[1]).query))
     page_size = config.SNAPSHOTS_PER_PAGE
 
-    def render_fragment(phase, cursor, sql_page=None, indexed_match=None):
+    def render_fragment(phase, cursor, ids=(), *, done=False, indexed_match=None):
         # Use the normal list renderer for these same authorized results.
         # A second HTTP request would compete with this stream's own slot.
-        from django.urls import resolve, reverse
+        from django.urls import reverse
 
         assert list_request is not None
         request, list_url = list_request
-        target = urlsplit(list_url)
         allowed = (reverse("public-index"),) if public else (reverse("admin:core_snapshot_changelist"), reverse("admin:grid"))
-        if target.path not in allowed:
-            return None
         fragment = copy(request)
         fragment._archivebox_search_preview = indexed_match
-        if sql_page is not None:
-            # Only this in-process render shares the producer's page.
-            # Subsequent navigation (including other sorts) reruns live SQL.
-            fragment._archivebox_sql_page = sql_page
-        fragment.path = fragment.path_info = target.path
-        fragment.GET = QueryDict(target.query)
-        fragment.META = {
-            **request.META,
-            "QUERY_STRING": target.query,
-            "PATH_INFO": target.path,
-            "HTTP_X_REQUESTED_WITH": "XMLHttpRequest",
-            "HTTP_X_ARCHIVEBOX_SEARCH_GENERATION": generation,
-            "HTTP_X_ARCHIVEBOX_SEARCH_FRAGMENT": phase,
-            "HTTP_X_ARCHIVEBOX_SEARCH_ROWS": cursor,
-            "HTTP_X_ARCHIVEBOX_SEARCH_PAGE": page_token or "",
-        }
-        fragment.__dict__.pop("headers", None)
-        fragment.resolver_match = resolve(target.path)
-        try:
-            if not public and stream_fragments:
-                from django.contrib.auth.middleware import AuthenticationMiddleware
-                from django.contrib.sessions.middleware import SessionMiddleware
+        if done and ordered_page and ranked_query is not None:
+            # A subsequent navigation must rerun SQL with its own permissions and ordering.
+            fragment._archivebox_sql_page = ids
+        return render_search_fragment(
+            fragment,
+            list_url,
+            phase=phase,
+            cursor=cursor,
+            generation=generation,
+            allowed_paths=allowed,
+            header_prefix="X-ArchiveBox-Search-",
+            page_token=page_token,
+            refresh_user=not public and stream_fragments,
+        )
 
-                # A later fragment must see the same current session and
-                # permissions as publishing it via a new list request.
-                fragment.__dict__.pop("_cached_user", None)
-                fragment.__dict__.pop("_acached_user", None)
-                SessionMiddleware(lambda request: HttpResponse()).process_request(fragment)
-                AuthenticationMiddleware(lambda request: HttpResponse()).process_request(fragment)
-            response = fragment.resolver_match.func(fragment)
-            if response.status_code != 200 or not hasattr(response, "render"):
-                return None
-            response.render()
-            return {
-                "html": response.content.decode(response.charset),
-                "headers": {k: v for k, v in response.items() if k.startswith("X-ArchiveBox-Search-")},
-            }
-        finally:
-            close_old_connections()
+    def matches(stop_event):
+        if ranked_query is not None and stream_fragments and not ordered_page:
+            # The bookmarked page uses its own SQL slice and requests
+            # a footer only if that slice includes a lookahead.
+            return
+        if page_query is not None:
+            from django_queryset_pagination.paginators import iter_queryset_page
 
-    async def snapshot_ids():
-        seen = set()
-        ids = []
-        total = None
-        last_sent = 0
-        last_sent_at = time.monotonic()
-        stream_max_delay = 0.05
-        stream_padding = " " * 4096
-        scan_partial = False
-        cache = SearchResultCache(cache_key, generation, cache_alias="search_results")
-        await cache.publish()
-
-        def produce(stop_event, emit):
-            nonlocal scan_partial
-            iterator = None
-            try:
-                if ranked_query is not None and stream_fragments and not ordered_page:
-                    # The bookmarked page uses its own SQL slice and requests
-                    # a footer only if that slice includes a lookahead.
-                    return
-                if page_query is not None:
-                    from django_queryset_pagination.paginators import iter_queryset_page
-
-                    if stream_fragments and search and search.indexed_evidence:
-                        # The index can prove a match before we know its final
-                        # position. Keep that preview out of the ordered page,
-                        # its cache, and the pagination cursor's result count.
-                        search.stop_event = stop_event
-                        quick, _ = search.indexed_bounds
-                        if isinstance(quick, Q) and quick != search.complete_sql_predicate:
-                            if match := next(search.indexed_witnesses(quick), None):
-                                emit(match)
-                    iterator = iter_queryset_page(
-                        page_query.values_list("pk", flat=True),
-                        base_queryset=base_queryset.model.objects.using(base_queryset.db).values_list("pk", flat=True),
-                        start=0,
-                        size=config.SNAPSHOTS_PER_PAGE + 1,
-                        chunk_size=1,
-                    )
-                elif ranked_query is not None:
-                    if requested_sort:
-                        # An explicit column order can promote a late match.
-                        # Only the ordered query can certify its first row.
-                        iterator = ranked_query.values_list("pk", flat=True)[: page_size + 1].iterator(chunk_size=1)
-                    elif search is None:
-                        iterator = iter_meta_search_ids(query, base_queryset, limit=page_size + 1, stop_event=stop_event, public=public)
-                    else:
-                        waves = (*search.sql_priorities, (base_queryset, search.complete_sql_predicate))
-                        iterator = iter_ranked_ids(
-                            waves,
-                            search.sql_ordering,
-                            limit=page_size + 1,
-                            stop_event=stop_event,
-                            parallel=bool(sql_predicate_cost(search.complete_sql_predicate)[0]),
-                        )
-                elif search is not None:
-                    search.stop_event = stop_event
-                    iterator = search.stream()
-                else:
-                    iterator = iter_search_result_ids(
-                        query,
-                        base_queryset,
-                        search_mode=search_mode,
-                        config=config,
-                        stop_event=stop_event,
-                        progress=progress,
-                    )
-                if progress and (page_query is not None or ranked_query is not None):
-                    iterator = progress.reading(iterator, "sql")
-                for snapshot_id in iterator:
-                    if stop_event.is_set():
-                        break
-                    snapshot_id = normalize_search_result_id(snapshot_id)
-                    if not snapshot_id or snapshot_id in seen:
-                        continue
-                    seen.add(snapshot_id)
-                    if progress and progress.first_result_trace is not None and len(seen) == 1:
-                        progress.mark_first_result("scoped_id_queued")
-                    emit(snapshot_id)
-                    if ranked_query is not None and len(seen) == page_size + 1:
-                        # Browser totals are optional and budgeted by the footer.
-                        # Numeric clients explicitly request an exact result count.
-                        # Preserve their contract and the worker's cancellation handler.
-                        if not stream_fragments and not stop_event.is_set():
-                            emit(ranked_query.order_by().values("pk").count())
-                        break
-            except IncompleteSearch:
-                # The preview remains useful, but its IDs must never become
-                # authoritative for a later select-across POST.
-                scan_partial = True
-            finally:
-                if iterator is not None:
-                    try:
-                        iterator.close()
-                    except AttributeError:
-                        pass
-
-        fragment_count = fragment_at = 0
-        cursor = "start"
-        page_filled = False
-        with ExitStack() as stack:
-            if progress:
-                stack.callback(progress.print_first_result_trace)
-            next_batch = stack.enter_context(
-                search_worker(
-                    produce,
-                    using=base_queryset.db,
-                    progress=progress,
-                    thread_name=thread_name,
-                    stream_max_delay=stream_max_delay,
-                )
+            if stream_fragments and search and search.indexed_evidence:
+                # The index can prove a match before we know its final
+                # position. Keep that preview out of the ordered page,
+                # its cache, and the pagination cursor's result count.
+                search.stop_event = stop_event
+                quick, _ = search.indexed_bounds
+                if isinstance(quick, Q) and quick != search.complete_sql_predicate:
+                    if match := next(search.indexed_witnesses(quick), None):
+                        yield SearchPreview(match)
+            iterator = iter_queryset_page(
+                page_query.values_list("pk", flat=True),
+                base_queryset=base_queryset.model.objects.using(base_queryset.db).values_list("pk", flat=True),
+                start=0,
+                size=config.SNAPSHOTS_PER_PAGE + 1,
+                chunk_size=1,
             )
-            yield f"0{stream_padding}\n"
-            heartbeat = time.monotonic()
-            last_work, work_sent_at = None, 0
-            while True:
-                done = False
-                indexed_match = None
-                # Publish the first row on its own before batching the rest,
-                # even when a fast producer already filled the queue.
-                for item in await asyncio.to_thread(next_batch, 1 if not last_sent else None):
-                    if isinstance(item, BaseException):
-                        raise item
-                    if item is None:
-                        done = True
-                    elif isinstance(item, UUID):
-                        indexed_match = item
-                    elif isinstance(item, int):
-                        total = item
-                    else:
-                        if progress and progress.first_result_trace is not None and not ids:
-                            progress.mark_first_result("scoped_id_dequeued")
-                        ids.append(item)
-                now = time.monotonic()
-                if cache.refresh_due(now):
-                    await cache.update(ids, False, bool(scan_partial or (search and search.partial)), total)
-                needs_preview = fragment_due = False
-                if stream_fragments:
-                    needs_preview, fragment_due = search_fragment_due(
-                        len(ids),
-                        done,
-                        now=now,
-                        page_size=page_size,
-                        requested_sort=requested_sort,
-                        fragment_count=fragment_count,
-                        fragment_at=fragment_at,
-                        page_filled=page_filled,
-                        indexed_match=indexed_match is not None,
-                        page_token=page_token,
-                    )
-                if fragment_due or done or (len(ids) != last_sent and (not last_sent or now - last_sent_at >= stream_max_delay)):
-                    await cache.update(ids, done, bool(scan_partial or (search and search.partial)), total)
-                    first_count = not last_sent and bool(ids)
-                    count_line = None
-                    count = total if total is not None else len(ids)
-                    if count != last_sent:
-                        last_sent, last_sent_at = count, now
-                        count_line = f"{last_sent}{stream_padding}\n"
-                    if stream_fragments and count_line is not None:
-                        if progress and progress.first_result_trace is not None and first_count:
-                            progress.mark_first_result("first_count")
-                        yield count_line
-                    if fragment_due:
-                        if done:
-                            # Verification is complete, but the final page still
-                            # needs to render and reach the browser.
-                            yield 'work {"phase":"rendering"}\n'
-                        preview = needs_preview
-                        # A full page plus one extra ID proves Next, never a total.
-                        sql_page = ids if done and ordered_page and ranked_query is not None else None
-                        if fragment := await asyncio.to_thread(
-                            render_fragment,
-                            "preview" if preview else "rows",
-                            cursor,
-                            sql_page,
-                            indexed_match,
-                        ):
-                            cursor = fragment["headers"].get("X-ArchiveBox-Search-Rows", "start")
-                            page_filled = "X-ArchiveBox-Search-Page-Filled" in fragment["headers"]
-                            if progress and progress.first_result_trace is not None and not fragment_at:
-                                progress.mark_first_result("first_html")
-                            fragment_count, fragment_at = len(ids), time.monotonic()
-                            kind = "first" if preview else "rows"
-                            yield (
-                                kind
-                                + " "
-                                + json.dumps(
-                                    {"count": 1 if indexed_match else count, "done": done, **fragment},
-                                    ensure_ascii=False,
-                                    separators=(",", ":"),
-                                )
-                                + "\n"
-                            )
-                        else:
-                            yield "error Could not load snapshot results\n"
+        elif ranked_query is not None:
+            if requested_sort:
+                # An explicit column order can promote a late match.
+                # Only the ordered query can certify its first row.
+                iterator = ranked_query.values_list("pk", flat=True)[: page_size + 1].iterator(chunk_size=1)
+            elif search is None:
+                iterator = iter_meta_search_ids(query, base_queryset, limit=page_size + 1, stop_event=stop_event, public=public)
+            else:
+                waves = (*search.sql_priorities, (base_queryset, search.complete_sql_predicate))
+                iterator = iter_ranked_ids(
+                    waves,
+                    search.sql_ordering,
+                    limit=page_size + 1,
+                    stop_event=stop_event,
+                    parallel=bool(sql_predicate_cost(search.complete_sql_predicate)[0]),
+                )
+        elif search is not None:
+            search.stop_event = stop_event
+            iterator = search.stream()
+        else:
+            iterator = iter_search_result_ids(
+                query,
+                base_queryset,
+                search_mode=search_mode,
+                config=config,
+                stop_event=stop_event,
+                progress=progress,
+            )
+        if progress and (page_query is not None or ranked_query is not None):
+            iterator = progress.reading(iterator, "sql")
+        remaining = page_size + 1
+        try:
+            for snapshot_id in iterator:
+                if stop_event.is_set():
+                    return
+                if pk := normalize_search_result_id(snapshot_id):
+                    yield pk
+                    if ranked_query is not None:
+                        remaining -= 1
+                        if not remaining:
+                            # A lookahead proves Next, but numeric clients require the actual total.
+                            if not stream_fragments and not stop_event.is_set():
+                                yield SearchCount(ranked_query.order_by().values("pk").count())
                             return
-                    elif preview_only and not stream_fragments and first_count:
-                        if fragment := await asyncio.to_thread(render_fragment, "preview", "start"):
-                            yield "first " + json.dumps({"count": len(ids), **fragment}) + "\n"
-                    if not stream_fragments and count_line is not None:
-                        yield count_line
-                # File workers already know their current batch. Opt in on this
-                # stream so older clients still receive only numeric match counts.
-                if report_work == "1" and search and not done and now - work_sent_at >= 0.5:
-                    work = search.archive_batch
-                    if work[1] and work != last_work:
-                        yield f"batch {work[0]} {work[1]}\n"
-                        last_work, work_sent_at = work, now
-                # The browser advances the clock locally. Piggyback state changes
-                # on the existing half-second cadence, and use the normal
-                # heartbeat to resync idle timers even when no new row matches.
-                if progress and not done and now - work_sent_at >= 0.5:
-                    work_sent_at = now
-                    key, sample = progress.sample()
-                    if key != last_work or now - heartbeat >= 10:
-                        yield "work " + json.dumps(sample, separators=(",", ":")) + "\n"
-                        last_work, heartbeat = key, now
-                if done:
-                    break
-                if now - heartbeat >= 10:
-                    heartbeat = now
-                    yield "\n"
+            if search and search.partial:
+                raise IncompleteSearch
+        finally:
+            if close := getattr(iterator, "close", None):
+                close()
 
-    response = StreamingHttpResponse(snapshot_ids(), content_type="text/plain")
+    response = search_stream_response(
+        matches,
+        cache_key=cache_key,
+        generation=generation,
+        cache_alias="search_results",
+        header_prefix="X-ArchiveBox-Search-",
+        page_token=page_token,
+        render_fragment=render_fragment if stream_fragments or preview_only else None,
+        preview_only=preview_only and not stream_fragments,
+        page_size=page_size,
+        requested_sort=requested_sort,
+        using=base_queryset.db,
+        thread_name=thread_name,
+        progress=progress,
+        batch_progress=(lambda: search.archive_batch) if report_work == "1" and search else None,
+        trace=progress.mark_first_result if progress and progress.first_result_trace is not None else None,
+        on_close=progress.print_first_result_trace if progress else None,
+    )
     setattr(response, "_archivebox_defer_stream_end", True)
-    response["X-ArchiveBox-Search-Generation"] = generation
-    if page_token:
-        response["X-ArchiveBox-Search-Page"] = page_token
-    response["X-Accel-Buffering"] = "no"
     return response
 
 

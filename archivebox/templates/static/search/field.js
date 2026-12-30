@@ -1,27 +1,10 @@
 (() => {
   if (window.archiveboxSearchField) return;
-  // The sidebar and the results table live in separate scroll panes. They share
-  // a base toolbar height, but a wrapped query (or its help) adds real rows.
-  // Observe only the current results toolbar; streaming can replace it.
-  const toolbarSize = new ResizeObserver(entries => {
-    for (const {target, borderBoxSize} of entries) {
-      // Only the sidebar heading consumes this property. Updating it on the
-      // library would invalidate inherited styles throughout the results.
-      const heading = target.closest('.snapshot-library')?.querySelector(':scope > .folder-sidebar > .folder-section-heading');
-      const height = borderBoxSize[0].blockSize + 'px';
-      if (heading && heading.style.getPropertyValue('--search-toolbar-height') !== height) {
-        heading.style.setProperty('--search-toolbar-height', height);
-      }
-    }
-  });
   window.archiveboxSearchField = ({target: root, detail: config}) => {
     // The machine affinity editor has its own fields and no snapshot suggestions.
     if (!root.dataset.suggestions) return;
-    const toolbar = root.closest('#changelist-search')?.closest('.public-snapshot-toolbar, #toolbar');
-    if (toolbar) {
-      toolbarSize.disconnect();
-      toolbarSize.observe(toolbar, {box: 'border-box'});
-    }
+    config.toolbar = root.closest('#changelist-search')?.closest('.public-snapshot-toolbar, #toolbar');
+    config.heading = root.closest('.snapshot-library')?.querySelector(':scope > .folder-sidebar > .folder-section-heading');
 
     const hidden = root.querySelector('input[name]');
     // Visiting an old bookmarked mode URL still runs its original query.

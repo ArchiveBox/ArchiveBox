@@ -1,4 +1,4 @@
-    .django-search-query-input .host-filter { color: light-dark(#305e60,#b6dddd); background: light-dark(#e1f1ef,#284345); }
+.django-search-query-input .host-filter { color: light-dark(#305e60,#b6dddd); background: light-dark(#e1f1ef,#284345); }
 
 @media (max-width: 600px), (pointer: coarse) {
   .public-snapshot-toolbar input[type=submit] { display: none; }
@@ -36,6 +36,3 @@ body.model-snapshot.change-list .snapshot-library #changelist #toolbar:has(.djan
 body.model-snapshot.change-list #content .snapshot-library #changelist #toolbar:has(.suggestions:not([hidden])) {
   z-index: 10;
 }
-
-html[data-theme="light"] .django-search-query-input { color-scheme: light; }
-html[data-theme="dark"] .django-search-query-input { color-scheme: dark; }

@@ -241,7 +241,7 @@ def test_public_search_actual_http_next_and_expired_page(live_server, client, cr
     first = session.get(live_server.url + path, timeout=20)
     assert first.status_code == 200
     assert "var initialForm =" not in first.text
-    next_href = re.search(r'<a class="snapshot-pagination-control" href="([^"]+)" rel="next">Next</a>', first.text)
+    next_href = re.search(r'<a class="queryset-pagination-control" href="([^"]+)" rel="next">Next</a>', first.text)
     assert next_href is not None
     next_url = urljoin(first.url, html.unescape(next_href[1]))
     second = session.get(next_url, timeout=20)

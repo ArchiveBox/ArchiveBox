@@ -1,5 +1,3 @@
-from functools import partial
-from pathlib import Path
 import django_template_streaming
 
 from django.conf import settings
@@ -24,29 +22,17 @@ _SENTRY_REQUEST_MIDDLEWARE = "abx_plugins.plugins.sentry.middleware.RequestAttri
 
 
 def render_settings_grid(context, form):
-    template = context.template.engine.get_template("plugins/plugin_config_grid.html")
-    if prepare := context.get("prepare_add_plugin_groups"):
-        if defer := context.get("defer_settings_grid"):
-            values = context.flatten()
-            values.pop("defer_settings_grid", None)
-            values.pop("prepare_add_plugin_groups", None)
-            render_context = context.new(values)
-
-            def render_add_grid():
-                prepare()
-                with render_context.push(plugin_groups=form.plugin_groups):
-                    return template.render(render_context)
-
-            return defer(render_add_grid)
-        prepare()
-    # Resolve settings and binary links before sending headers. The deferred
-    # callback only renders the built-in settings grid from this request's data.
-    with context.push(plugin_groups=form.plugin_groups):
-        if defer := context.get("defer_settings_grid"):
-            values = context.flatten()
-            values.pop("defer_settings_grid", None)
-            return defer(partial(template.render, context.new(values)))
-        return template.render(context)
+    # Bound forms must resolve settings before headers. The add form populates
+    # its plugin groups only when the deferred renderer is called.
+    return django_template_streaming.render_deferred_template(
+        context,
+        "plugins/plugin_config_grid.html",
+        defer_key="defer_settings_grid",
+        prepare_key="prepare_add_plugin_groups",
+        values=(lambda: {"plugin_groups": form.plugin_groups})
+        if context.get("prepare_add_plugin_groups")
+        else {"plugin_groups": form.plugin_groups},
+    )
 
 
 def stream_ui_response(request, response):
@@ -100,26 +86,8 @@ def _stream_ui_response(request, response):
     # during rendering. Keep those on the ordinary render-before-headers path.
     # The bundled Sentry app appends middleware that only records request
     # attributes and never reads or modifies the response body.
-    middleware = tuple(settings.MIDDLEWARE)
-    if middleware[-1:] == (_SENTRY_REQUEST_MIDDLEWARE,):
-        middleware = middleware[:-1]
-    if middleware not in settings.BUILTIN_MIDDLEWARE_CHAINS:
-        return response
-    if tuple(settings.INSTALLED_APPS) != settings.BUILTIN_INSTALLED_APPS:
-        return response
-    if len(settings.TEMPLATES) != 1 or set(settings.TEMPLATES[0].get("OPTIONS", ())) - {"context_processors"}:
-        return response
-    if any(
-        Path(directory) not in {_TEMPLATES, _TEMPLATES / "core", _TEMPLATES / "admin"}
-        for directory in settings.TEMPLATES[0].get("DIRS", ())
-    ):
-        return response
+    chains = settings.BUILTIN_MIDDLEWARE_CHAINS
     if any(plugin.path.parent != BUILTIN_PLUGINS_DIR for plugin in get_plugin_catalog().values()):
-        return response
-    if (
-        response.context_data is None
-        or Path(getattr(response.resolve_template(name), "origin").name) != _TEMPLATES / _STREAM_TEMPLATES[name]
-    ):
         return response
 
     def on_stream(streamed):
@@ -131,4 +99,13 @@ def _stream_ui_response(request, response):
             # cleanup first when the form occupies the only ordinary slot.
             setattr(streamed, "_archivebox_defer_stream_end", True)
 
-    return django_template_streaming.stream_ui_response(request, response, defer_key=defer_key, on_stream=on_stream)
+    return django_template_streaming.stream_ui_response(
+        request,
+        response,
+        defer_key=defer_key,
+        on_stream=on_stream,
+        middleware_chains=(*chains, *(chain + (_SENTRY_REQUEST_MIDDLEWARE,) for chain in chains)),
+        installed_apps=settings.BUILTIN_INSTALLED_APPS,
+        template_dirs={_TEMPLATES, _TEMPLATES / "core", _TEMPLATES / "admin"},
+        template_path=_TEMPLATES / _STREAM_TEMPLATES[name],
+    )

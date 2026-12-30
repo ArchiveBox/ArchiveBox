@@ -1,10 +1,8 @@
 __package__ = "archivebox.crawls"
 
-from django_url_rules.filters import split_filter_patterns
-import json
+from django_url_rules.filters import derive_filter_toggles
 from copy import copy
 from typing import TYPE_CHECKING, ClassVar, cast
-from urllib.parse import urlparse
 
 from django import forms
 from django.contrib import admin, messages
@@ -27,7 +25,8 @@ from django_object_actions import action
 
 from archivebox.config.common import ArchiveBoxConfig, config_field_metadata, get_config
 from archivebox.core.admin_permissions import PermissionsAdminMixin, ScopedAdminMixin
-from archivebox.base_models.admin import BaseModelAdmin, ConfigEditorMixin, related_preview, restore_masked_config_values
+from django_admin_change_form.admin import related_preview
+from archivebox.base_models.admin import BaseModelAdmin, ConfigEditorMixin, restore_masked_config_values
 from archivebox.core.models import ArchiveResult, Folder, FolderQuerySet, Snapshot
 from archivebox.core.permissions import (
     PERMISSIONS_CHOICES,
@@ -571,127 +570,14 @@ class CrawlAdminForm(PluginConfigFormMixin, forms.ModelForm):
             return
         config = dict(self.instance.config or {}) if self.instance and self.instance.pk else {}
         effective_only_new = self.effective_only_new(self.instance if self.instance and self.instance.pk else None)
-        derived_filter_toggles = self.derive_filter_toggles(
-            self.instance.urls if self.instance and self.instance.pk else "",
-            config.get("URL_ALLOWLIST", ""),
-        )
         self.initial["url_filters"] = {
             "allowlist": config.get("URL_ALLOWLIST", ""),
             "denylist": config.get("URL_DENYLIST", ""),
             "default_denylist": config.get("DEFAULT_URL_DENYLIST"),
             "persona_id": self.instance.persona_id,
-            "same_domain_only": derived_filter_toggles["same_domain_only"],
-            "subpaths_only": derived_filter_toggles["subpaths_only"],
+            **derive_filter_toggles(self.instance.urls, config.get("URL_ALLOWLIST", "")),
             "only_new": effective_only_new,
         }
-
-    @staticmethod
-    def extract_url_line(line):
-        line = str(line or "").strip()
-        if not line or line.startswith("#"):
-            return ""
-        if line.startswith("{"):
-            try:
-                return str(json.loads(line).get("url", "")).strip()
-            except (TypeError, ValueError, json.JSONDecodeError):
-                return ""
-        return line
-
-    @staticmethod
-    def regex_escape(text):
-        escaped = ""
-        for char in str(text or ""):
-            escaped += f"\\{char}" if char in r".*+?^${}()|[]\\" else char
-        return escaped
-
-    @classmethod
-    def generated_host_allowlist(cls, urls):
-        seen = set()
-        domains = []
-        for raw_line in str(urls or "").splitlines():
-            url = cls.extract_url_line(raw_line)
-            if not url:
-                continue
-            parsed = urlparse(url)
-            domain = (parsed.hostname or "").lower()
-            # URL authorities include brackets around IPv6 literals, while
-            # urllib's hostname strips them; match the actual URL spelling.
-            domain = f"[{domain}]" if ":" in domain else domain
-            if not domain or domain in seen:
-                continue
-            seen.add(domain)
-            domains.append(domain)
-        if not domains:
-            return ""
-        return "^https?://(" + "|".join(cls.regex_escape(domain) for domain in domains) + ")([:/]|$)"
-
-    @staticmethod
-    def subpath_prefix(pathname):
-        path = str(pathname or "/")
-        while "//" in path:
-            path = path.replace("//", "/")
-        if not path or path == "/":
-            return "/"
-        if path.endswith("/"):
-            return path
-        last_slash = path.rfind("/")
-        last_part = path[last_slash + 1 :]
-        if "." in last_part:
-            return path[: last_slash + 1] or "/"
-        return path
-
-    @staticmethod
-    def parsed_host_and_port(parsed):
-        host = (parsed.hostname or "").lower()
-        if not host:
-            return ""
-        try:
-            port = parsed.port
-        except ValueError:
-            port = None
-        return f"{host}:{port}" if port is not None else host
-
-    @classmethod
-    def generated_subpath_allowlist(cls, urls):
-        seen = set()
-        paths = []
-        for raw_line in str(urls or "").splitlines():
-            url = cls.extract_url_line(raw_line)
-            if not url:
-                continue
-            parsed = urlparse(url)
-            domain = (parsed.hostname or "").lower()
-            if domain:
-                seen.add(domain)
-            host = cls.parsed_host_and_port(parsed)
-            path = cls.subpath_prefix(parsed.path)
-            path_key = f"{host}{path}"
-            if not host or path_key in seen:
-                continue
-            seen.add(path_key)
-            paths.append((host, path))
-        if not paths:
-            return ""
-        patterns = []
-        for host, path in paths:
-            if path == "/":
-                patterns.append(f"^https?://{cls.regex_escape(host)}([/?#]|$)")
-            elif path.endswith("/"):
-                patterns.append(f"^https?://{cls.regex_escape(host)}{cls.regex_escape(path)}")
-            else:
-                patterns.append(f"^https?://{cls.regex_escape(host)}{cls.regex_escape(path)}([/?#]|$)")
-        return "\n".join(patterns)
-
-    @classmethod
-    def derive_filter_toggles(cls, urls, allowlist):
-        normalized_allowlist = "\n".join(split_filter_patterns(allowlist))
-        if not normalized_allowlist:
-            return {"same_domain_only": False, "subpaths_only": False}
-        if normalized_allowlist == cls.generated_subpath_allowlist(urls):
-            return {"same_domain_only": True, "subpaths_only": True}
-        if normalized_allowlist == cls.generated_host_allowlist(urls):
-            return {"same_domain_only": True, "subpaths_only": False}
-        return {"same_domain_only": False, "subpaths_only": False}
 
     @staticmethod
     def effective_only_new(crawl=None):

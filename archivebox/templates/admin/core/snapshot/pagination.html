@@ -1,17 +1,12 @@
+{% extends "django_queryset_pagination/pagination.html" %}
 {% load core_tags %}
-<nav class="paginator snapshot-pagination" aria-label="Snapshot pages"{% if cl.pagination_pending %} data-pagination-pending{% elif cl.result_count_exact %} data-total="{{ cl.display_result_count }}"{% endif %}>
-  <div class="snapshot-pagination-controls">
-    {% if cl.previous_page_url %}<a class="snapshot-pagination-control" href="{{ cl.previous_page_url }}" rel="prev">Previous</a>{% endif %}
-    {% for link in cl.display_page_links %}
-      {% if link.number == cl.page_num %}<span class="snapshot-pagination-control" aria-current="page">{{ link.number }}</span>
-      {% elif link.url %}<a class="snapshot-pagination-control" data-page-width="{{ link.widths|join:' ' }}" href="{{ link.url }}" aria-label="Page {{ link.number }}">{{ link.number }}</a>
-      {% else %}<span class="snapshot-pagination-gap" data-page-width="{{ link.widths|join:' ' }}" aria-hidden="true">{{ link.number }}</span>{% endif %}
-    {% empty %}<span class="snapshot-pagination-control" aria-current="page">{{ cl.page_num }}</span>{% endfor %}
-    {% if cl.next_page_url %}<a class="snapshot-pagination-control" href="{{ cl.next_page_url }}" rel="next">Next</a>{% endif %}
-  </div>
-  <p class="snapshot-pagination-summary">
+{% block classes %}paginator {{ block.super }}{% endblock %}
+{% block attributes %}aria-label="Snapshot pages"{% if cl.pagination_pending %} data-pagination-pending{% elif cl.result_count_exact %} data-total="{{ cl.display_result_count }}"{% endif %}{% endblock %}
+{% block controls %}
+    {% with page_number=cl.page_num page_links=cl.display_page_links previous_page_url=cl.previous_page_url next_page_url=cl.next_page_url %}{{ block.super }}{% endwith %}
+{% endblock %}
+{% block summary %}
     {% if cl.display_num_pages %}Page {{ cl.page_num }} of {% if cl.result_count_cached %}≈{% endif %}{{ cl.display_num_pages|intcomma }} · {% endif %}
     <span data-pagination-count>{% if cl.result_count_cached %}≈{% endif %}{{ cl.display_result_count|intcomma }}{% if not cl.result_count_exact and not cl.result_count_cached %}+{% endif %}</span>
     {% if cl.display_result_count == 1 and cl.result_count_exact %}{{ cl.opts.verbose_name|lower }}{% else %}{{ cl.opts.verbose_name_plural|lower }}{% endif %}
-  </p>
-</nav>
+{% endblock %}

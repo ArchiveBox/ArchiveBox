@@ -1,15 +1,15 @@
 """Bounded, keyset-paginated navigation shared by the two snapshot libraries."""
 
 from typing import cast
-from collections import defaultdict, deque
+from collections import defaultdict
 from urllib.parse import urlencode
 
 from django.core import signing
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.db.models import Exists, OuterRef, Q
+from django.db.models import Exists, Q
 from django.db.models.functions import Lower
 from django.http import JsonResponse
-from django.template.loader import render_to_string
+from django_folder_sidebar.views import SidebarPage, sidebar_navigation, sidebar_response
 from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_GET
@@ -19,7 +19,7 @@ from archivebox.config.common import get_request_config
 from archivebox.core.domain_grouping import domain_row_data
 from archivebox.core.exports import normalize_export_query
 from archivebox.core.list_results_util import favicon_results, snapshot_favicon_data
-from archivebox.core.models import Folder, Snapshot, Tag, FolderQuerySet, SnapshotQuerySet
+from archivebox.core.models import Folder, Snapshot, Tag, SnapshotQuerySet
 from archivebox.core.permissions import can_view_snapshots, discoverable_snapshots_queryset, public_snapshots_queryset, scoped_records
 from archivebox.core.routes_util import build_snapshot_export_urls
 from archivebox.core.sidebar_ranked import ranked_domains_page, ranked_tags_page
@@ -27,12 +27,11 @@ from django_tag_editor.tag_colors import tag_color_style
 from archivebox.core.snapshot_list_cache import read_snapshot_list, save_snapshot_list, snapshot_list_key
 from archivebox.core.tag_util import _tag_snapshot_memberships
 
-from django_compact_uuid import compact_uuid
 
 SIDEBAR_PAGE_SIZE = 100
 DOMAIN_SIDEBAR_PAGE_SIZE = 50
 INITIAL_FOLDER_PAGE_SIZE = 50
-SIDEBAR_SORTS = {"count", "name", "newest", "size"}
+SIDEBAR_SORTS = {"count": "Most snapshots", "size": "Total size", "name": "Alphabetical", "newest": "Newest snapshot first"}
 SORTABLE_SIDEBARS = {"tags", "domains", "importers", "personas", "scheduled-crawls", "crawls"}
 
 SIDEBAR_SCOPES = {"folders": "folder", "tags": "tag", "domains": "domain"}
@@ -139,49 +138,25 @@ def sidebar_context(request, *, public=False, folder_tree=None):
     mode = request.GET.get("sidebar", "folders")
     if mode not in modes:
         mode = "folders"
-    label, search_label, icon, active_scopes = modes[mode]
     export_filters = _sidebar_view_filters(request)
-    mode_filters = export_filters.copy()
-    # A single crawl can be reached through both Crawls and Scheduled Crawls.
-    selected = list(dict.fromkeys(scope for _, _, _, scopes in modes.values() for scope in scopes if export_filters.get(scope)))
-    if len(selected) == 1 and selected[0] in active_scopes:
-        mode_filters.pop(selected[0], None)
-
-    mode_queries = {}
-    mode_items = []
-    for option, (item_label, _, item_icon, _) in modes.items():
-        query = mode_filters.copy()
-        if option != "folders":
-            query["sidebar"] = option
-        if option in SORTABLE_SIDEBARS and _sidebar_sort(request) != "count":
-            query["sidebar_sort"] = _sidebar_sort(request)
-        mode_queries[option] = query.urlencode()
-        mode_items.append({"mode": option, "label": item_label, "icon": item_icon, "query": mode_queries[option]})
-
-    root_filters = export_filters.copy()
-    for scope in active_scopes:
+    navigation = sidebar_navigation(
+        modes,
+        mode,
+        export_filters,
+        sort=_sidebar_sort(request),
+        sorts=SIDEBAR_SORTS,
+        sortable=SORTABLE_SIDEBARS,
+    )
+    for scope in modes[mode][3]:
         export_filters.pop(scope, None)
-        root_filters.pop(scope, None)
-    if mode != "folders":
-        root_filters["sidebar"] = mode
-    if mode in SORTABLE_SIDEBARS and _sidebar_sort(request) != "count":
-        root_filters["sidebar_sort"] = _sidebar_sort(request)
-
     today = timezone.localdate().isoformat()
     return {
-        "sidebar_date_path": (today[:4], today[:7], today) if mode == "crawls" and not selected else (),
-        "sidebar_mode_queries": mode_queries,
-        "sidebar_mode_items": mode_items,
-        "sidebar_mode": mode,
-        "sidebar_sort": _sidebar_sort(request),
-        "sidebar_sortable": mode in SORTABLE_SIDEBARS,
-        "sidebar_label": label,
-        "sidebar_search_label": search_label,
-        "sidebar_object_icon": icon,
-        "sidebar_object_mode": mode in adapters,
+        **navigation,
+        "library_root_url": request.path,
+        "sidebar_date_path": (today[:4], today[:7], today) if mode == "crawls" and not navigation["sidebar_active_scope"] else (),
+        "sidebar_entries_template": _sidebar_template(mode),
+        "sidebar_add_label": "New importer" if mode == "importers" else "",
         "sidebar_tree_navigation": mode in {"folders", "domains"} or mode in adapters,
-        "sidebar_active_scope": bool(selected),
-        "sidebar_root_query": root_filters.urlencode(),
         "sidebar_url": reverse("public-sidebar" if public else "admin-sidebar"),
         "sidebar_add_actions": adapters[mode][1](request) if mode in adapters else [],
         "sidebar_export_urls": build_snapshot_export_urls(export_filters, api=public, request=request),
@@ -190,18 +165,9 @@ def sidebar_context(request, *, public=False, folder_tree=None):
 
 
 def sidebar_page(request, *, mode, public=False, folder_tree=None, adapters=None):
-    term = request.GET.get("sidebar_q", "").strip()[:253]
-    parent = request.GET.get("parent", "")
     sort = _sidebar_sort(request) if mode in SORTABLE_SIDEBARS else None
-    cursor_scope = [mode, term, parent]
-    if sort:
-        cursor_scope += [sort, public]
-    cursor = None
-    if token := request.GET.get("cursor"):
-        cursor = signing.loads(token, salt="library-sidebar")
-        if cursor[: len(cursor_scope)] != cursor_scope:
-            raise ValueError("Cursor does not match this sidebar query")
-        cursor = cursor[len(cursor_scope) :]
+    page_request = SidebarPage(request, mode, sort=sort, public=public)
+    term, parent, cursor = page_request.term, page_request.parent, page_request.cursor
     entries, folders, next_key = [], [], None
     member = request.user.is_authenticated and (public or not request.user.is_superuser)
     snapshots = public_snapshots_queryset(Snapshot.objects.all()) if public else Snapshot.objects.all()
@@ -339,81 +305,14 @@ def sidebar_page(request, *, mode, public=False, folder_tree=None, adapters=None
                 if public
                 else Folder.tree(folders=scoped_records(request.user, Folder.objects.all()))
             )
-        loaded_by_id = {folder.pk: folder for folder in folder_tree} if folder_tree is not None else None
-        if folder_tree is not None:
-            candidates = [
-                folder
-                for folder in folder_tree
-                if (term.casefold() in folder.name.casefold() if term else str(folder.parent_id or "") == parent)
-            ]
-            if cursor:
-                candidates = [folder for folder in candidates if (folder.position, folder.name, str(folder.pk)) > tuple(cursor)]
-            candidates.sort(key=lambda folder: (folder.position, folder.name, str(folder.pk)))
-            rows = candidates[: SIDEBAR_PAGE_SIZE + 1]
-        else:
-            candidates = Folder.objects.annotate(has_children=Exists(Folder.objects.filter(parent_id=OuterRef("pk"))))
-            candidates = cast(FolderQuerySet, candidates).matching_name(term) if term else candidates.filter(parent_id=parent or None)
-            if cursor:
-                position, name, pk = cursor
-                candidates = candidates.filter(
-                    Q(position__gt=position) | Q(position=position, name__gt=name) | Q(position=position, name=name, pk__gt=pk),
-                )
-            rows = list(candidates.order_by("position", "name", "pk")[: SIDEBAR_PAGE_SIZE + 1])
-        folders = rows[:SIDEBAR_PAGE_SIZE]
-        if len(rows) > SIDEBAR_PAGE_SIZE:
-            last = folders[-1]
-            next_key = [last.position, last.name, str(last.pk)]
-
-        preload = folder_tree is not None and not (term or parent or cursor)
-        children = defaultdict(list)
-        preloaded_ids = set()
-        if preload and folder_tree is not None:
-            for folder in folder_tree:
-                children[folder.parent_id].append(folder)
-            for siblings in children.values():
-                siblings.sort(key=lambda folder: (folder.position, folder.name, str(folder.pk)))
-            queue = deque(children[None])
-            folders = []
-            while queue and len(folders) < INITIAL_FOLDER_PAGE_SIZE:
-                folder = queue.popleft()
-                folders.append(folder)
-                queue.extend(children[folder.pk])
-            preloaded_ids = {folder.pk for folder in folders}
-            roots = [folder for folder in folders if not folder.parent_id]
-            next_key = None
-            if len(roots) < len(children[None]):
-                last = roots[-1]
-                next_key = [last.position, last.name, str(last.pk)]
-
-        def folder_by_id(pk):
-            if loaded_by_id is not None:
-                return loaded_by_id.get(pk)
-            return Folder.objects.annotate(has_children=Exists(Folder.objects.filter(parent_id=OuterRef("pk")))).filter(pk=pk).first()
-
-        # Keep the selected branch reachable even when its siblings are beyond
-        # this page. Every ancestor is emitted before its selected descendant.
-        reveal = []
-        if not term and not cursor and (selected := request.GET.get("folder")):
-            try:
-                item = folder_by_id(compact_uuid(selected))
-            except (ValueError, TypeError):
-                item = None
-            while item:
-                reveal.append(item)
-                item = folder_by_id(item.parent_id) if item.parent_id else None
-            if parent:
-                reveal = [item for item in reveal if str(item.parent_id or "") == parent]
-        by_id = {folder.pk: folder for folder in [*folders, *reveal]}
-        pending = {folder.parent_id for folder in folders if folder.parent_id} - by_id.keys()
-        while pending:
-            if loaded_by_id is not None:
-                ancestors = [loaded_by_id[pk] for pk in pending if pk in loaded_by_id]
-            else:
-                ancestors = list(
-                    Folder.objects.filter(pk__in=pending).annotate(has_children=Exists(Folder.objects.filter(parent_id=OuterRef("pk")))),
-                )
-            by_id.update((folder.pk, folder) for folder in ancestors)
-            pending = {folder.parent_id for folder in ancestors if folder.parent_id} - by_id.keys()
+        folders, by_id, next_key = page_request.folders(
+            Folder.objects.all(),
+            folder_tree=folder_tree,
+            selected=request.GET.get("folder"),
+            matches=Folder.objects.matching_name(term) if term and folder_tree is None else None,
+            limit=SIDEBAR_PAGE_SIZE,
+            initial_limit=INITIAL_FOLDER_PAGE_SIZE,
+        )
         export_filters = _sidebar_view_filters(request)
         # Read grants include public folders. Resolve writable destinations
         # once for this page, not once per menu or drag target.
@@ -422,47 +321,12 @@ def sidebar_page(request, *, mode, public=False, folder_tree=None, adapters=None
             writable = set(scoped_records(request.user, Folder.objects.filter(pk__in=by_id), "change").values_list("pk", flat=True))
         for folder in by_id.values():
             folder.can_write = not public and (writable is None or folder.pk in writable)
-            if preload:
-                siblings = children[folder.pk]
-                included = [child for child in siblings if child.pk in preloaded_ids]
-                folder.sidebar_children_loaded = len(included) == len(siblings)
-                folder.sidebar_children_next = ""
-                if included and not folder.sidebar_children_loaded:
-                    last = included[-1]
-                    folder.sidebar_children_next = signing.dumps(
-                        [mode, term, str(folder.pk), last.position, last.name, str(last.pk)],
-                        salt="library-sidebar",
-                        compress=True,
-                    )
             path = folder.path_parts(by_id)
             folder.level = len(path) - 1
             folder.path_label = " / ".join(path)
             export_filters["folder"] = str(folder.pk)
             folder.export_urls = build_snapshot_export_urls(export_filters, api=public, request=request)
-        if preload or term or (reveal and not parent):
-            # Search and selected branches include ancestors before their leaves.
-            folders = []
-
-            visible_children = defaultdict(list)
-            for folder in by_id.values():
-                visible_children[folder.parent_id].append(folder)
-            for siblings in visible_children.values():
-                siblings.sort(key=lambda item: (item.position, item.name, str(item.pk)))
-
-            def append_children(parent_id):
-                for folder in visible_children[parent_id]:
-                    folders.append(folder)
-                    append_children(folder.pk)
-
-            append_children(None)
-        elif reveal:
-            folders = list({folder.pk: folder for folder in [*folders, *reveal]}.values())
-    page = {
-        "sidebar_query": term,
-        "sidebar_entries": entries,
-        "sidebar_folder_tree": folders,
-        "sidebar_next": signing.dumps([*cursor_scope, *next_key], salt="library-sidebar", compress=True) if next_key else "",
-    }
+    page = page_request.context(entries, next_key, folders=folders)
     save_snapshot_list(page_key, page)
     return page
 
@@ -483,23 +347,13 @@ def sidebar_view(request, *, public=False):
         context = sidebar_page(request, mode=mode, public=public, adapters=adapters)
     except (ValueError, signing.BadSignature):
         return JsonResponse({"error": "Invalid sidebar cursor"}, status=400)
-    html = render_to_string(
+    return sidebar_response(
+        request,
+        context,
         _sidebar_template(mode),
-        {
-            **context,
-            "folder_tree": context["sidebar_folder_tree"],
-            "folder_readonly": public,
-            "sidebar_mode": mode,
-            "sidebar_object_icon": OBJECT_SIDEBAR_MODES[mode][2] if mode in adapters else "",
-            "sidebar_rows_only": True,
-            "selected_folder": request.GET.get("folder", ""),
-        },
-        request=request,
-    )
-    return JsonResponse(
-        {
-            "html": html,
-            "next": context["sidebar_next"],
-            "choices": [{"id": str(row["id"]), "name": row["name"]} for row in context["sidebar_entries"]],
-        },
+        folder_tree=context["sidebar_folder_tree"],
+        folder_readonly=public,
+        sidebar_mode=mode,
+        sidebar_object_icon=OBJECT_SIDEBAR_MODES[mode][2] if mode in adapters else "",
+        selected_folder=request.GET.get("folder", ""),
     )

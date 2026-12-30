@@ -3178,7 +3178,7 @@ def test_album_selection_submits_only_the_selected_snapshot(configured_snapshot_
                     page.mouse.wheel(0, 240)
                     expect(page.locator(".music-tracks .music-row")).to_have_count(3)
                 assert second.value.ok
-                expect(page.locator(".snapshot-pagination")).to_be_hidden()
+                expect(page.locator(".queryset-pagination")).to_be_hidden()
                 expect(page.locator(".action-page-select")).to_have_text("2")
                 assert "p" not in parse_qs(urlsplit(page.url).query)
             else:
@@ -3282,7 +3282,7 @@ def test_mobile_selection_menu_preserves_django_scope(configured_snapshot_admin,
         expect(page.locator(".action-summary")).to_have_attribute("data-summary-ready", "1")
         # Use the shipped function in Chrome with the server filter's exact
         # boundary cases, including rounding up from thousands to millions.
-        assert page.evaluate("counts => counts.map(compactCount)", [value for value, _ in MOBILE_COUNTS]) == [
+        assert page.evaluate("counts => counts.map(window.djangoAdminChangeList.compactCount)", [value for value, _ in MOBILE_COUNTS]) == [
             label for _, label in MOBILE_COUNTS
         ]
         browser.close()
@@ -3304,13 +3304,6 @@ MOBILE_COUNTS = [
     (1050000, "1.1M"),
     (9800000, "9.8M"),
 ]
-
-
-@pytest.mark.parametrize(("count", "label"), MOBILE_COUNTS)
-def test_mobile_compact_count(count, label):
-    from archivebox.core.templatetags.core_tags import compact_count
-
-    assert compact_count(count) == label
 
 
 def test_mobile_view_only_staff_keep_filters(configured_snapshot_admin, browser_runtime, django_user_model, crawl):

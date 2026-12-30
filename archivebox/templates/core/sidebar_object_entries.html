@@ -1,22 +1,15 @@
 {% extends "django_folder_sidebar/sidebar_object_entries.html" %}
 
-{% block actions %}
-    {% if entry.actions or entry.export_urls %}
-      <div class="folder-row-actions"><button type="button" class="folder-menu-toggle icon-button" aria-label="Actions for {{ entry.name }}" title="Actions for {{ entry.name }}" aria-haspopup="menu" aria-expanded="false" popovertarget="library-object-menu-{{ entry.id }}"><svg aria-hidden="true"><use href="#library-more"/></svg></button></div>
-      <div id="library-object-menu-{{ entry.id }}" class="folder-menu" popover role="menu" aria-label="{{ entry.name }}">
-        {% if entry.url %}{% include "core/sidebar_share.html" %}{% endif %}
-        {% for action in entry.actions %}{% include "core/sidebar_object_action.html" %}{% endfor %}
-        {% if entry.actions and entry.export_urls %}<hr>{% endif %}
-        {% if entry.export_urls %}{% include "core/snapshot_export_links.html" with export_urls=entry.export_urls export_menu=True %}{% endif %}
-        {% if not folder_readonly and entry.url %}
-          {% if entry.delete_url or perms.core.delete_snapshot %}<hr>{% endif %}
-          {% if entry.delete_url %}<a class="library-delete" role="menuitem" href="{{ entry.delete_url }}"><svg class="folder-menu-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg><span class="folder-menu-label">{{ entry.delete_label }}</span></a>{% endif %}
-          {% if perms.core.delete_snapshot %}<a class="library-delete" role="menuitem" href="{% url 'admin:core_snapshot_changelist' %}{{ entry.url }}#delete-snapshots"><svg class="folder-menu-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg><span class="folder-menu-label">Delete Snapshots</span></a>{% endif %}
-        {% endif %}
-      </div>
-    {% endif %}
+{% block before_actions %}
+{% if entry.url %}{% include "core/sidebar_share.html" %}{% endif %}
 {% endblock %}
 
-{% block empty %}
-  {% if not sidebar_query and not sidebar_rows_only %}<div class="folder-empty"><p>No {{ sidebar_label|lower }} yet.</p></div>{% endif %}
+{% block after_actions %}
+{% if entry.actions and entry.export_urls %}<hr>{% endif %}
+{% if entry.export_urls %}{% include "core/snapshot_export_links.html" with export_urls=entry.export_urls export_menu=True %}{% endif %}
+{% if not folder_readonly and entry.url %}
+  {% if entry.delete_url or perms.core.delete_snapshot %}<hr>{% endif %}
+  {% if entry.delete_url %}<a class="library-delete" role="menuitem" href="{{ entry.delete_url }}"><svg class="folder-menu-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg><span class="folder-menu-label">{{ entry.delete_label }}</span></a>{% endif %}
+  {% if perms.core.delete_snapshot %}<a class="library-delete" role="menuitem" href="{% url 'admin:core_snapshot_changelist' %}{{ entry.url }}#delete-snapshots"><svg class="folder-menu-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg><span class="folder-menu-label">Delete Snapshots</span></a>{% endif %}
+{% endif %}
 {% endblock %}

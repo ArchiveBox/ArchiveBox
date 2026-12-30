@@ -8,7 +8,15 @@ Post-bootstrap: requires archivebox.config constants and uses Django lazily
 __package__ = "archivebox.misc"
 
 from functools import lru_cache
-from django_sqlite_backend.base import log_sqlite_lock_holders, sqlite_lock_error
+
+from django_migration_live_progress.history import migration_files, migration_graph_state
+
+# Historical migrations also import the transaction context from this module.
+from django_sqlite_backend.base import (
+    retry_sqlite_locks,
+    run_db_optimize as run_db_optimize,
+    sqlite_immediate_transaction_mode as sqlite_immediate_transaction_mode,
+)
 from io import StringIO
 from pathlib import Path
 from typing import TextIO
@@ -19,7 +27,6 @@ import socket
 import time
 from collections.abc import Callable
 from contextlib import closing, contextmanager, nullcontext, suppress
-from sqlite3 import OperationalError as SQLiteOperationalError
 
 from archivebox.config import CONSTANTS
 from archivebox.misc.util import enforce_types
@@ -32,25 +39,6 @@ from archivebox.misc.util import enforce_types
 # section. Code elsewhere should call these helpers instead of checking
 # ``connection.vendor``, building ``DATABASES`` entries, or touching
 # ``CONSTANTS.DATABASE_FILE`` directly.
-
-
-@contextmanager
-def sqlite_immediate_transaction_mode(using: str):
-    """Reserve the SQLite writer when the caller starts its atomic write."""
-    from django.db import connections
-
-    connection = connections[using]
-    if connection.vendor != "sqlite":
-        yield
-        return
-
-    connection.ensure_connection()
-    previous_mode = getattr(connection, "transaction_mode")
-    setattr(connection, "transaction_mode", "IMMEDIATE")
-    try:
-        yield
-    finally:
-        setattr(connection, "transaction_mode", previous_mode)
 
 
 _IS_POSTGRES: bool | None = None
@@ -424,32 +412,6 @@ def drop_models_on_postgres(apps, schema_editor, app_label: str, model_names: li
             schema_editor.delete_model(model)
 
 
-def run_db_optimize() -> None:
-    """Let SQLite refresh missing or stale planner statistics during idle time.
-
-    An analysis_limit bounds sampled entries, but ANALYZE can still count
-    every index page. Do not force that work on unchanged collection history.
-    SQLite's optimize policy considers missing statistics and substantial size
-    changes, with its own temporary sampling limit on SQLite 3.46 and newer.
-    Needed analyses can still require index-page reads in some SQLite builds.
-    Older SQLite may ignore unsupported optimize flags; this is best effort
-    and must not impose a newer SQLite requirement or force an ANALYZE scan.
-    PostgreSQL owns its statistics through autovacuum/autoanalyze.
-    """
-    from django.db import connection
-
-    if connection.vendor != "sqlite":
-        return
-    try:
-        with connection.cursor() as cursor:
-            # Include tables this runner connection has not queried (0x10000)
-            # and retain optimize's bounded sampling option (0x10).
-            cursor.execute("PRAGMA optimize = 0x10012")
-    except Exception:
-        # Optional planner maintenance must not prevent queued captures.
-        return
-
-
 def compact_command(cmdline: list[str] | None, fallback: str = "") -> str:
     parts = [str(part) for part in (cmdline or []) if str(part)]
     if not parts:
@@ -459,36 +421,6 @@ def compact_command(cmdline: list[str] | None, fallback: str = "") -> str:
             if Path(part).name == marker or part == marker:
                 return " ".join([Path(parts[idx]).name, *parts[idx + 1 :]])[:220]
     return " ".join([Path(parts[0]).name, *parts[1:]])[:220]
-
-
-def retry_sqlite_locks(action: Callable[[], Any], *, label: str, stderr: TextIO | None = None) -> Any:
-    from django.conf import settings
-    from django.db import OperationalError, connections
-    from rich.console import Console
-
-    console = Console(file=stderr or None, stderr=stderr is None)
-    started_at = time.monotonic()
-    retry_timeout = settings.CONFIG.SQLITE_LOCK_RETRY_TIMEOUT
-    retry_interval = settings.CONFIG.SQLITE_LOCK_RETRY_INTERVAL
-    while True:
-        try:
-            return action()
-        except (OperationalError, SQLiteOperationalError) as err:
-            if not sqlite_lock_error(err):
-                raise
-            if retry_timeout:
-                remaining = retry_timeout - (time.monotonic() - started_at)
-                if remaining <= 0:
-                    raise
-                sleep_for = min(retry_interval, remaining)
-            else:
-                sleep_for = retry_interval
-
-        connections.close_all()
-        console.print(f"[yellow][*] SQLite database is locked while {label}; retrying in {sleep_for:g}s...[/yellow]")
-        log_sqlite_lock_holders(console, db_path=Path(database_display_location()))
-        with console.status("[yellow]Waiting for SQLite database lock to clear...[/yellow]", spinner="dots"):
-            time.sleep(sleep_for)
 
 
 @contextmanager
@@ -860,47 +792,6 @@ HISTORICAL_GHOST_MIGRATIONS: frozenset[tuple[str, str]] = frozenset(
 )
 
 
-@lru_cache(maxsize=1)
-def _migration_files(app_labels):
-    # A running process serves the build it imported, even when a different
-    # image has already upgraded the collection.
-    from importlib import import_module
-    from pkgutil import iter_modules
-
-    from django.db.migrations.loader import MigrationLoader
-
-    disk_names = set()
-    for app_label in app_labels:
-        module_name, explicit = MigrationLoader.migrations_module(app_label)
-        if module_name is None:
-            continue
-        try:
-            module = import_module(module_name)
-        except ModuleNotFoundError as error:
-            if explicit or "migrations" in (error.name or "").split("."):
-                continue
-            raise
-        if not hasattr(module, "__path__") or (getattr(module, "__file__", None) is None and not isinstance(module.__path__, list)):
-            continue
-        disk_names.update(
-            (app_label, name) for _, name, is_package in iter_modules(module.__path__) if not is_package and name[0] not in "_~"
-        )
-    return disk_names
-
-
-def migration_name(label: str) -> str:
-    """Expand an abbreviated PostgreSQL progress label when unambiguous."""
-    from django.apps import apps
-
-    app, _, number = label.partition(".")
-    if number.isdigit():
-        files = _migration_files(frozenset(config.label for config in apps.get_app_configs()))
-        names = [name for owner, name in files if owner == app and name.startswith(number + "_")]
-        if len(names) == 1:
-            return f"{app}.{names[0]}"
-    return label
-
-
 def _migration_history(*, serving=False, guard_write=False, wait=False):
     """Return the history needing Django's replacement-aware graph, or None for an exact match."""
     from django.apps import apps
@@ -948,7 +839,7 @@ def _migration_history(*, serving=False, guard_write=False, wait=False):
             label="checking applied migrations",
         )
     recorded = {(app, name) for app, name in recorded if app in app_labels}
-    disk_names = _migration_files(app_labels)
+    disk_names = migration_files(app_labels)
 
     # The usual startup has every shipped migration recorded, including the
     # squash and its originals. Listing names proves no work is pending without
@@ -986,39 +877,13 @@ def migration_state(
         return MigrationLoader(connection, ignore_no_migrations=True)
 
     loader = load_graph() if serving else retry_sqlite_locks(load_graph, label="checking applied migrations")
-    applied = set(loader.applied_migrations)
-    disk_migrations: set[tuple[str, str]] = set()
-    # Names that any current migration declares it ``replaces=``. Whether or
-    # not we use ``replaces=`` today, supporting it costs nothing and keeps
-    # the checker honest if a future migration adopts it.
-    squashed_replaced: set[tuple[str, str]] = set()
-    for (app_label, migration_name), migration in loader.disk_migrations.items():
-        disk_migrations.add((app_label, migration_name))
-        for replaced_app, replaced_name in migration.replaces or ():
-            squashed_replaced.add((replaced_app, replaced_name))
-
-    applied = {(app, name) for app, name in applied if app in app_labels}
-    pending = [f"{app}.{name}" for app, name in sorted(set(loader.graph.nodes) - applied)]
-    missing_pairs = sorted(applied - disk_migrations - squashed_replaced - HISTORICAL_GHOST_MIGRATIONS)
-    missing_from_code = [f"{app}.{name}" for app, name in missing_pairs]
-    if record_replacements and not pending and not missing_from_code and set(loader.replacements) - recorded:
-        from django.db.migrations.executor import MigrationExecutor
-
-        # A newly shipped squash can already be satisfied by its originals.
-        # Django's normal migrate bookkeeping records that fact without running
-        # schema operations. Do it once during writable CLI startup so later
-        # processes can use the filename check instead of rebuilding this graph.
-        # Read-only callers and incomplete/newer schemas never write here.
-        MigrationExecutor(connection).check_replacements()
-    rollback_targets = {
-        app: (
-            max(name for disk_app, name in disk_migrations if disk_app == app)
-            if any(disk_app == app for disk_app, _name in disk_migrations)
-            else "zero"
-        )
-        for app, _name in missing_pairs
-    }
-    return pending, missing_from_code, rollback_targets
+    return migration_graph_state(
+        loader,
+        app_labels,
+        recorded,
+        ignore_missing=HISTORICAL_GHOST_MIGRATIONS,
+        record_replacements=record_replacements,
+    )
 
 
 @enforce_types

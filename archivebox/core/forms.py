@@ -1,6 +1,6 @@
 __package__ = "archivebox.core"
 
-from django_url_rules.filters import split_filter_patterns
+from django_url_rules import fields as url_fields
 from typing import Any, cast
 from django.forms import ModelChoiceField
 import re
@@ -12,9 +12,8 @@ from archivebox.base_models.admin import KeyValueWidget
 from archivebox.config.common import get_config, get_request_config, host_config_keys, parse_delete_after
 from archivebox.core.permissions import PERMISSIONS_CHOICES, PERMISSIONS_PUBLIC
 from archivebox.core.models import Folder
-from django_schedule_presets.widgets import ScheduleWidget
+from django_schedule_presets.widgets import ScheduleField, ScheduleWidget
 from archivebox.core.widgets import FolderPicker, TagEditorWidget, URLFiltersWidget
-from django_schedule_presets.schedule_util import validate_schedule
 from archivebox.misc.util import URL_REGEX, find_all_urls, parse_filesize_to_bytes, validate_url
 from archivebox.personas.models import Persona
 from archivebox.plugins.discovery import get_plugin_catalog
@@ -95,25 +94,13 @@ def edit_string_for_tag_names(tags) -> str:
     return ", ".join(sorted(names))
 
 
-class URLFiltersField(forms.Field):
-    """Keep validation and normalization identical on Add, Domains and crawl edits."""
-
+class URLFiltersField(url_fields.URLFiltersField):
     widget = URLFiltersWidget(source_selector="#id_urls")
 
-    def to_python(self, value):
-        from archivebox.config.rule_views import url_rule_errors
+    def get_presets(self):
+        from archivebox.config.url_presets import url_presets
 
-        value = value if isinstance(value, dict) else {}
-        errors = url_rule_errors(value.get("allowlist", ""), value.get("denylist", ""))
-        if errors:
-            raise forms.ValidationError([f"URL_{error['field'].upper()}: {error['message']}" for error in errors])
-        return {
-            "allowlist": "\n".join(split_filter_patterns(value.get("allowlist", ""))),
-            "denylist": "\n".join(split_filter_patterns(value.get("denylist", ""))),
-            "same_domain_only": bool(value.get("same_domain_only")),
-            "subpaths_only": bool(value.get("subpaths_only")),
-            "only_new": bool(value.get("only_new")),
-        }
+        return url_presets()["urlPresets"]
 
 
 class AddLinkForm(PluginConfigFormMixin, forms.Form):
@@ -321,7 +308,8 @@ class AddLinkForm(PluginConfigFormMixin, forms.Form):
     )
 
     # Advanced options
-    schedule = forms.CharField(
+    schedule = ScheduleField(
+        normalize=False,
         label="Repeat schedule",
         max_length=64,
         required=False,
@@ -596,18 +584,6 @@ class AddLinkForm(PluginConfigFormMixin, forms.Form):
         if value < 0:
             raise forms.ValidationError("Max concurrent snapshots must be at least 0.")
         return value
-
-    def clean_schedule(self):
-        schedule = (self.cleaned_data.get("schedule") or "").strip()
-        if not schedule:
-            return ""
-
-        try:
-            validate_schedule(schedule)
-        except ValueError as err:
-            raise forms.ValidationError(str(err))
-
-        return schedule
 
 
 class SavePageNowForm(AddLinkForm):

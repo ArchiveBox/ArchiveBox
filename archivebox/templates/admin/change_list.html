@@ -1,18 +1,10 @@
-{% extends changelist_base_template|default:"admin/base_site.html" %}
-{% load i18n admin_urls static admin_list %}
-
-{% block title %}{% if cl.formset and cl.formset.errors %}{% translate "Error:" %} {% endif %}{{ block.super }}{% endblock %}
+{% extends "django_admin_change_list/base.html" %}
+{% load static %}
+{% block changelist_css %}{% if not snapshot_list_assets %}{{ block.super }}{% endif %}{% endblock %}
+{% block jsi18n %}{% static 'admin/jsi18n.js' %}{% endblock %}
 {% block extrastyle %}
   {{ block.super }}
-  {% if not snapshot_list_assets %}<link rel="stylesheet" href="{% static "admin/css/changelists.css" %}">{% endif %}
-  {% if cl.formset %}
-    <link rel="stylesheet" href="{% static "admin/css/forms.css" %}">
-  {% endif %}
-  {{ media.css }}
   <style>
-    {% if not actions_on_top and not actions_on_bottom %}
-      #changelist table thead th:first-child {width: inherit}
-    {% endif %}
     #changelist:is(.search-mode-contents, .search-mode-deep) #result_list tbody tr.search-rank-0 {
       background: var(--paper);
       color: light-dark(#111827, var(--ink));
@@ -36,49 +28,4 @@
     }
   </style>
 {% endblock %}
-
-{% block extrahead %}
-{{ block.super }}
-{% block changelist_scripts %}
-  {% if cl.formset or action_form %}
-    <script src="{% static 'admin/jsi18n.js' %}"></script>
-  {% endif %}
-  {{ media.js }}
-{% endblock %}
-<script src="{% static 'admin/js/filters.js' %}" defer></script>
-{% endblock %}
-
-{% block bodyclass %}{{ block.super }} app-{{ opts.app_label }} model-{{ opts.model_name }} change-list filters-collapsed{% if embedded_changelist %} embedded-change-list{% endif %}{% endblock %}
-
-{% if not is_popup %}
-{% block breadcrumbs %}
-<div class="breadcrumbs">
-<a href="{% url 'admin:index' %}">{% translate 'Home' %}</a>
-<span aria-hidden="true">&rsaquo;</span> <a href="{% url 'admin:app_list' app_label=cl.opts.app_label %}">{{ cl.opts.app_config.verbose_name }}</a>
-&rsaquo; <span>{{ cl.opts.verbose_name_plural|capfirst }}</span>
-</div>
-{% endblock %}
-{% endif %}
-
-{% block coltype %}{% endblock %}
-
-{% block content %}
-  <div id="content-main">
-    {% block object-tools %}
-      {% if not embedded_changelist %}
-        <ul class="object-tools">
-          {% block object-tools-items %}
-            {% change_list_object_tools %}
-          {% endblock %}
-        </ul>
-      {% endif %}
-    {% endblock %}
-    {% if cl.formset and cl.formset.errors %}
-        <p class="errornote">
-        {% blocktranslate count counter=cl.formset.total_error_count %}Please correct the error below.{% plural %}Please correct the errors below.{% endblocktranslate %}
-        </p>
-        {{ cl.formset.non_form_errors }}
-    {% endif %}
-    {% include "admin/change_list_panel.html" %}
-  </div>
-{% endblock %}
+{% block change_list_panel %}{% include "admin/change_list_panel.html" %}{% endblock %}

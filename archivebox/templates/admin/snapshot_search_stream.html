@@ -17,7 +17,7 @@
       const footer = form?.querySelector('.changelist-footer');
       const rows = form?.querySelector('.cards, [data-snapshot-rows]');
       if (!footer || !rows || !window.IntersectionObserver) return;
-      let nav = footer.querySelector('.snapshot-pagination');
+      let nav = footer.querySelector('.queryset-pagination');
       if (!nav) return;
       const controller = new AbortController();
       paging = controller;
@@ -63,7 +63,7 @@
           const doc = searchFragment(await response.text());
           if (!form.isConnected || controller.signal.aborted) return;
           const incoming = doc.querySelector('#content-main .cards, #content-main [data-snapshot-rows]');
-          const next = doc.querySelector('.snapshot-pagination');
+          const next = doc.querySelector('.queryset-pagination');
           // A search can expire or a capture can be added between offsets.
           // Never append a provisional first page or duplicate action inputs.
           const requested = new URL(link.href, location.href).searchParams.get('p');
@@ -96,7 +96,7 @@
         } catch (error) {
           if (controller.signal.aborted || !form.isConnected) return;
           // Retain a working manual Next link when automatic loading fails.
-          footer.querySelector('.snapshot-pagination')?.replaceWith(nav);
+          footer.querySelector('.queryset-pagination')?.replaceWith(nav);
           footer.classList.remove('infinite-scroll');
         } finally {
           footer.removeAttribute('aria-busy');

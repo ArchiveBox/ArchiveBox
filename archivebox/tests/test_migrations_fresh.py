@@ -39,7 +39,7 @@ def test_squashed_migration_preserves_historical_model_state(app, last_migration
 
 def test_migration_eta_requires_measured_progress():
     from archivebox.misc.checks import migration_counters
-    from archivebox.misc.db import migration_name
+    from django_migration_live_progress.history import migration_name
     from django_migration_live_progress.progress import migration_remaining
 
     # Sample from crawls.0018 while migrating 4,500 existing crawl configs.

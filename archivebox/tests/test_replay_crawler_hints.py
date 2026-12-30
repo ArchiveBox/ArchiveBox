@@ -185,7 +185,7 @@ def test_crawlers_are_refused_before_database_or_replay_work(client, user_agent)
     assert "User-Agent" in response["Vary"]
     assert len(queries) == 0, [query["sql"] for query in queries]
     calls = {name for (_filename, _line, name) in profile_stats(profile)}
-    assert calls.isdisjoint({"_build_snapshot_replay_response", "_resolve_archive_path", "resolve", "_iter_visible_files"}), calls
+    assert calls.isdisjoint({"_build_snapshot_replay_response", "_resolve_archive_path", "resolve", "iter_visible_files"}), calls
 
 
 @pytest.mark.django_db

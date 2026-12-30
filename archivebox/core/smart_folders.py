@@ -21,28 +21,14 @@ OPERATORS = {
 def model_fields():
     from archivebox.core.models import Snapshot
 
-    fields = {}
-
-    def visit(model, prefix="", multi=False, ancestors=()):
-        for field in model._meta.get_fields():
-            if field.hidden or field.name.startswith("_") or field.name == "reversed_domain":
-                continue
-            path = prefix + field.name
-            if field.is_relation:
-                related = field.related_model
-                if not related or related in ancestors or related is Snapshot:
-                    continue
-                many = multi or field.one_to_many or field.many_to_many
-                fields[path] = (related._meta.pk, many)
-                if len(ancestors) < 2 and related._meta.app_label in {"core", "crawls"}:
-                    visit(related, path + "__", many, (*ancestors, model))
-                elif related._meta.label_lower == "auth.user":
-                    fields[path + "__username"] = (related._meta.get_field("username"), many)
-            elif not isinstance(field, models.BinaryField):
-                fields[path] = (getattr(field, "output_field", field), multi)
-
-    visit(Snapshot)
-    return fields
+    return django_rule_query.model_fields(
+        Snapshot,
+        "__all__",
+        exclude={"reversed_domain"},
+        related_apps={"core", "crawls"},
+        related_fields={"auth.user": ("username",)},
+        max_depth=2,
+    )
 
 
 # Count plugins, not attempts. A hook can report multiple results and a
@@ -195,7 +181,7 @@ class RuleQuery(django_rule_query.RuleQuery):
         cutoff |= Q(_folder_order__isnull=False) if value is None else Q(**{f"_folder_order__{'gt' if descending else 'lt'}": value})
         return Q(pk__in=matches.filter(cutoff).order_by().values("pk"))
 
-    def schema(self=None):
+    def schema(self: "RuleQuery | None" = None):
         # The CLI and admin read the schema before creating a query. Cache only
         # snapshot fields, never a RuleQuery and its request-specific scope.
         return RuleQuery._snapshot_schema()

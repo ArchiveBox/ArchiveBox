@@ -17,7 +17,8 @@ from django_rule_query import clean_field_value
 from archivebox.core.smart_folders import NEGATIVE_LOOKUPS, OPERATORS, RuleQuery, model_fields
 from archivebox.machine.models import Process
 from archivebox.plugins.discovery import get_plugin_catalog
-from archivebox.search.language import PUBLIC_ADVANCED_FIELDS, _CandidateRowPredicate
+from archivebox.search.language import PUBLIC_ADVANCED_FIELDS
+from django_queryset_pagination.prefetch import CandidateRowPredicate
 
 REGEX_LOOKUPS = {"regex": "matches regular expression", "iregex": "matches regular expression ignoring case"}
 URL_COUNT_LOOKUPS = ("exact", "gt", "gte", "lt", "lte")
@@ -106,7 +107,7 @@ def result_predicate(filters, comparison, db, *, path=None):
     # Limit the input before evaluating any output data. A LIMIT on successful
     # matches could still read every file manifest in a sparse collection.
     candidates = ArchiveResult.objects.filter(**plugins).order_by().values("snapshot_id") if plugins else None
-    return Q(_CandidateRowPredicate(Q(pk__in=results.values("snapshot_id")), point, candidates=candidates, plugin_filter=plugin_filter))
+    return Q(CandidateRowPredicate(Q(pk__in=results.values("snapshot_id")), point, candidates=candidates, group=plugin_filter))
 
 
 @lru_cache(maxsize=128)

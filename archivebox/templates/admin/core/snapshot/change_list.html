@@ -114,7 +114,7 @@
 <link rel="stylesheet" href="{% static 'search/field.css' %}">
 <script src="{% static 'search/field.js' %}"></script>
 <script src="{% static 'django_search_query_input/field.js' %}"></script>
-<script src="{% static 'django_folder_sidebar/folders.js' %}"></script><script src="{% static 'library/layout.js' %}"></script>
+<script src="{% static 'django_folder_sidebar/folders.js' %}"></script><script src="{% static 'django_tag_editor/tag-layout.js' %}"></script><script src="{% static 'library/layout.js' %}"></script>
 {% endif %}
 {% endif %}
 {% if admin_timing_clean_url %}<script>history.replaceState(history.state, '', '{{ admin_timing_clean_url|escapejs }}' + location.hash);</script>{% endif %}
@@ -127,7 +127,7 @@
 {% include "core/folder_sidebar.html" %}
 <template data-sidebar-share-menu>{% include "admin/share.html" with sidebar_share=True choices=cl.model_admin.snapshot_permissions_choices %}</template>
 <script>
-  window.archiveboxLibraryLayout?.initializeSidebar(document.getElementById('folder-sidebar'));
+  window.FolderSidebar?.initializeSidebar(document.getElementById('folder-sidebar'));
 </script>
 {% endif %}
 {{ block.super }}

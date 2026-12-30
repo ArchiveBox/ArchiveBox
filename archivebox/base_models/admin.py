@@ -4,19 +4,17 @@ __package__ = "archivebox.base_models"
 
 import uuid
 from functools import lru_cache
-from typing import cast
 
 from django import forms
 from django.contrib import admin
 from django.db import connections, DatabaseError, models, router
 from django.http import HttpRequest
-from django.urls import path, register_converter, reverse
+from django.urls import path, register_converter
 from django.utils.safestring import SafeString
 from django_admin_change_form import admin as change_form
+from django_admin_timing import timed_admin_view
 from django_key_value_editor import widgets as key_value
 from django_object_actions import DjangoObjectActions
-
-from archivebox.core.admin_timing import timed_admin_view
 
 
 class HexUUIDConverter:
@@ -203,25 +201,7 @@ class ConfigEditorMixin(admin.ModelAdmin):
         super().save_model(request, obj, form, change)
 
 
-def related_preview(queryset, filters):
-    """Link to the same filtered set as the preview, without counting large histories."""
-    opts = queryset.model._meta
-    rows = list(queryset.filter(**filters)[:4])
-    return {
-        "items": rows[:3],
-        "more": len(rows) > 3,
-        "url": reverse(f"admin:{opts.app_label}_{opts.model_name}_changelist", query=filters),
-    }
-
-
 class BaseModelAdmin(DjangoObjectActions, change_form.BaseModelAdmin):
-    diagram_lookups: tuple[str, ...] = ()
-
-    def lookup_allowed(self, lookup, value, request=None):
-        # Only allow the exact relation paths linked by the diagram. Django
-        # already handles the direct FK filters on the immediate children.
-        return lookup in self.diagram_lookups or super().lookup_allowed(lookup, value, request=cast(HttpRequest, request))
-
     list_display = ("id", "created_at", "created_by")
     readonly_fields = ("id", "created_at", "modified_at")
     show_search_mode_selector = False

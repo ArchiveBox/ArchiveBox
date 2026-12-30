@@ -11,7 +11,6 @@ from pydantic import Field
 
 from archivebox.core.models import Folder, Snapshot
 from archivebox.core.smart_folders import OPERATORS, RuleQuery
-from django_compact_uuid import compact_uuid
 from .auth import authenticated_user_from_request
 
 router = Router(tags=["Folders"])
@@ -81,27 +80,22 @@ def folders_autocomplete(request, q: str = "", destination: bool = False, exclud
     ):
         raise HttpError(403, "Folder lookup is unavailable for this account.")
     term = q.strip()[:100]
-    scope = [term, destination, str(exclude or "")]
-    salt = "folder-autocomplete-tree"
     from archivebox.core.permissions import scoped_records
 
     # Match the form's writable destinations. Read-only shares remain
     # available when the picker is choosing a filter instead of a target.
     folders = scoped_records(user, Folder.objects.all(), "change" if destination else "view")
-    last = None
-    if after:
-        try:
-            cursor = signing.loads(after, salt=salt)
-            if cursor[:3] != scope:
-                raise ValueError
-            last = compact_uuid(cursor[3])
-        except (signing.BadSignature, ValueError, TypeError, IndexError) as error:
-            raise HttpError(400, "Invalid folder cursor.") from error
-    page = folders.picker_page(limit=21, term=term, destination=destination, after=last, exclude=exclude)
-    return {
-        "choices": page[:20],
-        "next": signing.dumps([*scope, page[19]["id"]], salt=salt) if len(page) > 20 else "",
-    }
+    matches = folders.matching_name(term)
+    try:
+        return folders.picker_results(
+            term=term,
+            matches=matches.destinations() if destination else matches,
+            destination=destination,
+            exclude=exclude,
+            after=after,
+        )
+    except (signing.BadSignature, ValidationError, ValueError, TypeError, IndexError) as error:
+        raise HttpError(400, "Invalid folder cursor.") from error
 
 
 @router.post("/folders", response=FolderSchema)

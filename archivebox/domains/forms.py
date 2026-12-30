@@ -8,15 +8,13 @@ from urllib.parse import urlsplit, urlunsplit
 
 from django import forms
 from django.db import connections, router, transaction
-from django.utils import timezone
 
 from archivebox.config.common import get_config
 from archivebox.core.permissions import PERMISSIONS_CHOICES
 from archivebox.core.forms import URLFiltersField
-from django_schedule_presets.widgets import ScheduleWidget
+from django_schedule_presets.widgets import ScheduleField, ScheduleWidget
 from archivebox.core.widgets import TagEditorWidget, URLFiltersWidget
 from archivebox.crawls.models import Crawl, CrawlSchedule
-from django_schedule_presets.schedule_util import next_run_for_schedule, validate_schedule
 from archivebox.personas.models import Persona
 
 
@@ -49,7 +47,8 @@ class DomainCrawlForm(forms.Form):
         min_value=0,
         initial=lambda: ceil(get_config(resolve_plugins=False).CRAWL_TIMEOUT / 60),
     )
-    schedule = forms.CharField(
+    schedule = ScheduleField(
+        check_next_run=True,
         required=False,
         max_length=64,
         label="Repeat (optional)",
@@ -87,17 +86,6 @@ class DomainCrawlForm(forms.Form):
             host = f"[{host}]"
         authority = f"{host}:{parts.port}" if parts.port is not None else host
         return urlunsplit((parts.scheme.lower(), authority, parts.path or "/", parts.query, ""))
-
-    def clean_schedule(self):
-        value = self.cleaned_data["schedule"].strip()
-        if not value:
-            return ""
-        try:
-            value = validate_schedule(value)
-            next_run_for_schedule(value, timezone.now())
-        except ValueError as error:
-            raise forms.ValidationError(str(error)) from error
-        return value
 
     def clean(self):
         super().clean()

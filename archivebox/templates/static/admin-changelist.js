@@ -135,221 +135,7 @@ function fix_actions(container) {
     if (window.jQuery && window.jQuery.fn.select2) {
         window.jQuery('select[multiple]').select2();
     }
-    updateActionControlVisibility()
-}
-function updateActionControlVisibility() {
-    const selectAcross = document.querySelector('div.actions input.select-across')?.value === '1'
-    const checked = selectAcross
-        ? Number(document.querySelector('.action-summary')?.dataset.resultCount || 0)
-        : document.querySelectorAll('#changelist-form input.action-select:checked').length
-    document.querySelectorAll('.action-buttons, .actions-tags-with-buttons').forEach(function(el) {
-        el.hidden = checked === 0
-    })
-    if (!checked) document.querySelectorAll('.action-folder-select').forEach(function(el) { el.value = '__choose__' })
-    if (!checked) document.querySelectorAll('.action-tags-toggle').forEach(function(el) { el.setAttribute('aria-expanded', 'false') })
-}
-function compactCount(count) {
-    if (count < 1000) return String(count)
-    if (count < 10000) return `${Math.ceil(count / 100) / 10}k`
-    if (count < 999500) return `${Math.round(count / 1000)}k`
-    return `${Math.round(count / 100000) / 10}M`
-}
-
-function setupActionSummary() {
-    const summary = document.querySelector('.action-summary')
-    if (!summary || summary.dataset.summaryReady) return
-    summary.dataset.summaryReady = '1'
-    const selectedCount = summary.querySelector('.action-selected-count')
-    const selectedCurrent = summary.querySelector('.action-selected-current')
-    const pageSelect = summary.querySelector('.action-page-select')
-    const counter = summary.querySelector('.action-counter')
-    const formatter = new Intl.NumberFormat()
-    const selectAllParam = '_archivebox_select_all'
-    const mobileButton = summary.querySelector('.snapshot-count-toggle')
-    const mobileMenu = mobileButton?.popoverTargetElement
-    const getSelectedCount = function() {
-        const selectAcross = document.querySelector('div.actions input.select-across')?.value === '1'
-        if (selectAcross) {
-            return Number(summary.dataset.resultCount || 0)
-        }
-        return document.querySelectorAll('#changelist-form input.action-select:checked').length
-    }
-    const selectCurrentResultsWithDjango = function() {
-        const allToggle = document.getElementById('action-toggle')
-        const questionLink = summary.querySelector('.question a')
-        const selectAcross = document.querySelector('div.actions input.select-across')
-        const pageCount = Number(summary.dataset.pageCount || 0)
-        const resultCount = Number(summary.dataset.resultCount || pageCount)
-
-        if (allToggle) {
-            if (!allToggle.checked) {
-                allToggle.click()
-            }
-            if (questionLink && resultCount > pageCount) {
-                questionLink.click()
-            }
-            if (selectAcross) selectAcross.value = '1'
-            return true
-        }
-
-        document.querySelectorAll('#changelist-form input.action-select').forEach(function(checkbox) {
-            if (!checkbox.checked) {
-                checkbox.checked = true
-                checkbox.dispatchEvent(new Event('change', { bubbles: true }))
-            }
-            const card = checkbox.closest('.card')
-            if (card) {
-                card.classList.add('selected-card')
-            }
-        })
-        if (selectAcross) {
-            selectAcross.value = '1'
-        }
-        return false
-    }
-    const selectCurrentPageWithDjango = function() {
-        const allToggle = document.getElementById('action-toggle')
-
-        if (allToggle) {
-            if (!allToggle.checked) {
-                allToggle.click()
-            }
-            return true
-        }
-
-        const selectAcross = document.querySelector('div.actions input.select-across')
-        if (selectAcross) selectAcross.value = '0'
-        document.querySelectorAll('#changelist-form input.action-select').forEach(function(checkbox) {
-            if (!checkbox.checked) {
-                checkbox.checked = true
-                checkbox.dispatchEvent(new Event('change', { bubbles: true }))
-            }
-            const card = checkbox.closest('.card')
-            if (card) {
-                card.classList.add('selected-card')
-            }
-        })
-        return false
-    }
-    const selectAllRowsWithDjango = function() {
-        const resultCount = Number(summary.dataset.resultCount || 0)
-        const fullResultCount = Number(summary.dataset.fullResultCount || resultCount)
-        if (fullResultCount > resultCount) {
-            const url = new URL(window.location.href)
-            url.search = '?' + selectAllParam + '=1'
-            window.location.href = url.toString()
-            return
-        }
-        selectCurrentResultsWithDjango()
-    }
-    const update = function() {
-        if (!counter) return
-        const selectAcross = document.querySelector('div.actions input.select-across')?.value === '1'
-        const selected = getSelectedCount()
-        const pageCount = Number(summary.dataset.pageCount || 0)
-        const selectedLimit = selectAcross ? Number(summary.dataset.resultCount || pageCount) : pageCount
-        if (selectedCurrent && pageSelect) {
-            selectedCurrent.textContent = selectAcross && summary.dataset.countExact === 'false' ? 'All' : formatter.format(selected)
-            pageSelect.textContent = selectAcross && summary.dataset.countExact === 'false' ? 'matching' : formatter.format(selectedLimit)
-        } else if (selectedCount) {
-            selectedCount.textContent = formatter.format(selected) + ' / ' + formatter.format(selectedLimit) + ' selected'
-        }
-        summary.classList.toggle('action-summary-has-selection', selected > 0)
-        summary.classList.toggle('action-summary-select-across', selectAcross)
-        const totalCount = summary.querySelector('.action-total-count')
-        if (totalCount) {
-            totalCount.hidden = false
-        }
-        if (mobileMenu) {
-            // Cached totals and streaming lower bounds are presentation only.
-            // select_across remains Django's authority for selecting unseen rows.
-            const matches = Number(summary.dataset.displayCount || summary.dataset.resultCount || 0)
-            const exact = summary.dataset.countExact === 'true'
-            const all = selectAcross || (exact && selected > 0 && selected === Number(summary.dataset.resultCount))
-            mobileButton.classList.toggle('has-selection', selected > 0)
-            mobileButton.classList.toggle('all-selected', all)
-            mobileButton.querySelector('[data-mobile-count]').textContent =
-                (selected && !all ? compactCount(selected) + '/' : '') + compactCount(matches)
-            const qualifier = exact ? '' : summary.dataset.countCached === 'true' ? 'approximately ' : 'at least '
-            const description = `${qualifier}${formatter.format(matches)} matches`
-            mobileButton.setAttribute('aria-label', `${all ? 'All matches selected; ' : selected ? formatter.format(selected) + ' selected; ' : ''}${description}. ${selectedCount ? 'Selection and filters' : 'Filters'}`)
-            mobileButton.title = mobileButton.getAttribute('aria-label')
-            if (!selectedCount) return
-            mobileMenu.querySelector('[data-selection="none"]').hidden = !selected && !selectAcross
-            mobileMenu.querySelector('[data-select-matches]').textContent = `Select all ${formatter.format(matches)} matches`
-            mobileMenu.querySelector('[data-select-page]').textContent = `Select all ${formatter.format(pageCount)} on this page only`
-            mobileMenu.querySelector('[data-selection="matches"]').disabled = !matches
-            mobileMenu.querySelector('[data-selection="page"]').disabled = !pageCount
-        }
-        updateActionControlVisibility()
-    }
-    mobileMenu?.addEventListener('click', function(event) {
-        const item = event.target.closest('[data-selection]')
-        if (!item) return
-        event.preventDefault()
-        const command = item.dataset.selection
-        if (command === 'none' || command === 'page') {
-            // Going from all matches to this page must clear select_across even
-            // when every visible checkbox was already checked. Use Django's
-            // clear link first so its counter and lastChecked state stay in sync.
-            if (document.getElementById('action-toggle')) summary.querySelector('.clear a')?.click()
-            const across = document.querySelector('div.actions input.select-across')
-            if (across) across.value = '0'
-            document.querySelectorAll('#changelist-form input.action-select:checked').forEach(box => {
-                box.checked = false
-                box.dispatchEvent(new Event('change', {bubbles: true}))
-                box.closest('.card')?.classList.remove('selected-card')
-            })
-            const toggle = document.getElementById('action-toggle')
-            if (toggle) toggle.checked = false
-            if (command === 'page') selectCurrentPageWithDjango()
-        } else if (command === 'matches') {
-            selectCurrentResultsWithDjango()
-        } else if (command === 'filters') {
-            if (document.body.classList.contains('filters-collapsed')) document.getElementById('changelist-toolbar-filter-toggle')?.click()
-        } else if (command === 'reset') {
-            const url = new URL(location.href)
-            // Keep presentation choices; remove search, scopes and pagination.
-            url.hash = ''
-            const keep = new Set(['o', 'ot', 'viewer', 'sidebar', 'sidebar_sort', 'search_mode'])
-            // oxlint-disable-next-line no-useless-spread -- Deleting keys during live iteration would skip following parameters.
-            for (const key of [...url.searchParams.keys()]) if (!keep.has(key)) url.searchParams.delete(key)
-            location.assign(url.href)
-        }
-        mobileMenu.hidePopover()
-        update()
-    })
-    new MutationObserver(update).observe(counter, { childList: true, characterData: true, subtree: true })
-    document.querySelector('#changelist-form')?.addEventListener('change', function() {
-        window.setTimeout(update, 0)
-    })
-    summary.addEventListener('click', function(event) {
-        const pageSelect = event.target.closest('.action-page-select')
-        const explicitSelectAll = event.target.closest('.action-total-select, .action-total-count .question a')
-        const totalReset = event.target.closest('.action-total-reset')
-        if (pageSelect || explicitSelectAll || (totalReset && getSelectedCount() === 0)) {
-            event.preventDefault()
-            if (pageSelect) {
-                selectCurrentPageWithDjango()
-            } else if (totalReset) {
-                selectAllRowsWithDjango()
-            } else {
-                selectCurrentResultsWithDjango()
-            }
-        }
-        window.setTimeout(update, 0)
-    })
-    if (new URLSearchParams(window.location.search).get(selectAllParam) === '1') {
-        const cleanUrl = new URL(window.location.href)
-        cleanUrl.searchParams.delete(selectAllParam)
-        window.history.replaceState(null, '', cleanUrl.toString())
-        window.setTimeout(function() {
-            selectAllRowsWithDjango()
-            update()
-        }, 0)
-    }
-    window.archiveboxInitLibraryMenus?.(document)
-    update()
+    window.djangoAdminChangeList.updateActionControlVisibility()
 }
 function setupSearchModeSelect() {
     const storageKey = 'archivebox-admin-search-mode'
@@ -372,40 +158,11 @@ function setupSearchModeSelect() {
             localStorage.setItem(storageKey, select.value)
             const search = select.closest('#changelist-search')
             if (search && search.dataset.embeddedSearch === '1') {
-                submitEmbeddedChangelistSearch(search)
+                window.djangoAdminChangeList.submitEmbeddedChangelistSearch(search)
                 return
             }
             if (search && search.tagName === 'FORM' && document.activeElement === select) {
                 search.requestSubmit()
-            }
-        })
-    })
-}
-function submitEmbeddedChangelistSearch(search) {
-    const params = new URLSearchParams(window.location.search)
-    search.querySelectorAll('[name]').forEach(function(input) {
-        const value = (input.value || '').trim()
-        if (value) {
-            params.set(input.name, value)
-        } else {
-            params.delete(input.name)
-        }
-    })
-    params.delete('p')
-    const query = params.toString()
-    window.location.href = window.location.pathname + (query ? '?' + query : '') + window.location.hash
-}
-function setupEmbeddedChangelistSearch() {
-    document.querySelectorAll('#changelist-search[data-embedded-search="1"]').forEach(function(search) {
-        if (search.dataset.searchReady) return
-        search.dataset.searchReady = '1'
-        search.querySelector('.changelist-search-submit')?.addEventListener('click', function() {
-            submitEmbeddedChangelistSearch(search)
-        })
-        search.querySelector('#searchbar')?.addEventListener('keydown', function(event) {
-            if (event.key === 'Enter') {
-                event.preventDefault()
-                submitEmbeddedChangelistSearch(search)
             }
         })
     })
@@ -440,7 +197,7 @@ function setupChangelistFormHandlers() {
                     if (selectAcross) selectAcross.value = '0'
                 }
             }
-            updateActionControlVisibility()
+            window.djangoAdminChangeList.updateActionControlVisibility()
         })
     }
 }
@@ -465,10 +222,11 @@ window.archiveboxInitAdminChangelist = function() {
     window.archiveboxCloseFilesIconPile?.()
     document.querySelectorAll('div.actions').forEach(fix_actions)
     if ($) fixInlineAddRow()
-    updateActionControlVisibility()
-    setupActionSummary()
+    window.djangoAdminChangeList.updateActionControlVisibility()
+    window.djangoAdminChangeList.setupActionSummary()
+    window.archiveboxInitLibraryMenus?.(document)
     setupSearchModeSelect()
-    setupEmbeddedChangelistSearch()
+    window.djangoAdminChangeList.setupEmbeddedChangelistSearch()
     setupChangelistFormHandlers()
     selectSnapshotIfHotlinked()
 }

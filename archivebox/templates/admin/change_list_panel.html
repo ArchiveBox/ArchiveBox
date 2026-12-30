@@ -1,98 +1,76 @@
+{% extends "django_admin_change_list/change_list_panel.html" %}
 {% load i18n admin_list core_tags %}
-
-{% if cl.has_filters and not embedded_changelist %}
-  <script>
-    try { document.body.classList.toggle('filters-collapsed', localStorage.getItem('admin-filters-collapsed') !== 'false'); } catch (_) {}
-  </script>
+{% block changelist_classes %}{% if cl.model_admin.show_search_mode_selector %}{% with current_search_mode=cl.params.search_mode|default:cl.model_admin.get_default_search_mode %}{% if current_search_mode == 'contents' %} search-mode-contents{% elif current_search_mode|slice:':4' == 'deep' %} search-mode-deep{% endif %}{% endwith %}{% endif %}{% endblock %}
+{% block before_form %}
+{% if not public %}
+{% if cl.opts.model_name == "crawl" and perms.crawls.change_crawl or cl.opts.model_name == "folder" and perms.core.change_folder or cl.opts.model_name == "snapshot" and perms.core.change_snapshot or cl.opts.model_name == "tag" and perms.core.change_snapshot %}
+  {# One inert menu also covers rows added by streamed search. #}
+  <template data-snapshot-permissions-menu>
+    {% include "admin/share.html" with choices=cl.model_admin.snapshot_permissions_choices %}
+  </template>
 {% endif %}
-
-{% if cl.model_admin.show_search_mode_selector %}
-  {% with current_search_mode=cl.params.search_mode|default:cl.model_admin.get_default_search_mode %}
-    <div class="module{% if cl.has_filters %} filtered{% endif %}{% if current_search_mode == 'contents' %} search-mode-contents{% elif current_search_mode|slice:':4' == 'deep' %} search-mode-deep{% endif %}" id="changelist">
-  {% endwith %}
-{% else %}
-    <div class="module{% if cl.has_filters %} filtered{% endif %}" id="changelist">
 {% endif %}
-  {% if not public %}
-  {% if cl.opts.model_name == "crawl" and perms.crawls.change_crawl or cl.opts.model_name == "folder" and perms.core.change_folder or cl.opts.model_name == "snapshot" and perms.core.change_snapshot or cl.opts.model_name == "tag" and perms.core.change_snapshot %}
-    {# One inert menu also covers rows added by streamed search. #}
-    <template data-snapshot-permissions-menu>
-      {% include "admin/share.html" with choices=cl.model_admin.snapshot_permissions_choices %}
-    </template>
+{% endblock %}
+{% block search %}
+{% if public %}
+  {% if not search_fragment %}{% include "admin/search_form.html" with search_var="q" %}{% endif %}
+  {% if public_search_stream_pending %}
+    <span class="archivebox-search-stream-status" role="status" aria-live="polite"><progress value="0" max="{{ paginator.per_page }}" aria-label="Matches found for first page"></progress> Searching...</span>
   {% endif %}
-  {% endif %}
-  <div class="changelist-form-container">
-    <div>
-      {% if public %}
-        {% if not search_fragment %}{% include "admin/search_form.html" with search_var="q" %}{% endif %}
-        {% if public_search_stream_pending %}
-          <span class="archivebox-search-stream-status" role="status" aria-live="polite"><progress value="0" max="{{ paginator.per_page }}" aria-label="Matches found for first page"></progress> Searching...</span>
-        {% endif %}
-        <div class="public-snapshot-count visually-hidden">
-          {% if not public_search_stream_pending %}
-            {{ page_obj.start_index }}-{{ page_obj.end_index }}{% if public_snapshot_count != None %} of {{ public_snapshot_count }}{% else %}<span data-public-total></span>{% endif %}
-            <span>(page {{ page_obj.number }}{% if public_page_count != None %} of {{ public_page_count }}{% else %}<span data-public-pages></span>{% endif %})</span>
-          {% endif %}
-        </div>
-        <div id="changelist-form">
-      {% else %}
-        {% search_form cl %}
-        {% if cl.date_hierarchy %}{% date_hierarchy cl %}{% endif %}
-        <form id="changelist-form" method="post"{% if changelist_form_action %} action="{{ changelist_form_action }}"{% endif %}{% if cl.formset and cl.formset.is_multipart %} enctype="multipart/form-data"{% endif %} novalidate>{% csrf_token %}
-        {% if cl.formset %}
-          <div>{{ cl.formset.management_form }}</div>
-        {% endif %}
-      {% endif %}
-
-      {% partialdef changelist_results %}
-      {% if action_form and actions_on_top and cl.show_admin_actions %}
-        {% admin_actions %}
-      {% elif not action_form and cl.opts.model_name == "snapshot" and not embedded_changelist %}
-        {# Django omits the action form for view-only staff. The mobile filter menu still needs the count. #}
-        <div class="actions actions-top"><div class="actions-left">{% include "admin/action_summary.html" %}</div></div>
-      {% endif %}
-      {% if cl.opts.model_name == "snapshot" and not embedded_changelist and not cl.defer_viewer %}<span id="snapshot-library-toolbar-ready" class="snapshot-library-toolbar-ready" hidden></span>{% endif %}
-      {% if public_search_stream_pending and not cl.result_count %}
-        <div class="results search-empty-state"><p>Searching matching snapshots...</p></div>
-      {% elif cl.opts.model_name == "snapshot" and not embedded_changelist and not cl.result_count and not cl.show_search_index_hint and not cl.snapshot_view_plugin %}
-        <div class="results library-empty">
-            <h2>{% if cl.query %}No results{% else %}No snapshots here yet{% endif %}</h2>
-            {% if cl.query or cl.has_active_filters %}
-            <p>Adjust your search or <a href="{{ request.path }}">clear filters</a>.</p>
-            <a href="{{ request.path }}">Browse all snapshots →</a>
-            {% endif %}
-        </div>
-      {% elif public %}
-        {% include "snapshot_list/list/index.html" with page=cl %}
-      {% elif cl.snapshot_views %}
-        {% snapshot_list cl %}
-      {% else %}
-        {% result_list cl %}
-      {% endif %}
-      {% if action_form and actions_on_bottom and cl.show_admin_actions %}{% admin_actions %}{% endif %}
-      <div class="changelist-footer">
-        {% if public and not search_retained %}{% include "core/snapshot_export_links.html" with export_urls=snapshot_export_urls export_caption=True export_class="snapshot-list-exports" %}{% endif %}
-        {% partialdef pagination inline %}
-        {% if public %}<div class="public-pagination"{% if not cl.result_count_exact and not public_search_stream_pending and search_fragment != "preview" %} data-pagination-pending{% elif cl.result_count_exact %} data-total="{{ cl.display_result_count }}" data-pages="{{ cl.display_num_pages }}"{% endif %}>{% endif %}
-        {% if cl.display_result_count != None %}{% include "admin/core/snapshot/pagination.html" %}{% else %}{% pagination cl %}{% endif %}
-        {% if public %}</div>{% endif %}
-        {% endpartialdef %}
-        {% if cl.formset and cl.result_count %}<input type="submit" name="_save" class="default" value="{% translate 'Save' %}">{% endif %}
-      </div>
-      {% endpartialdef %}
-      {% if cl.defer_viewer %}
-        <span id="snapshot-library-toolbar-ready" class="snapshot-library-toolbar-ready" hidden></span>
-        {% if defer_viewer_form %}<progress class="snapshot-view-progress" aria-label="{% translate 'Loading snapshots' %}"></progress>{% endif %}
-        {% snapshot_viewer_results cl %}
-      {% else %}{% partial changelist_results %}{% endif %}
-      {% if public %}</div>{% else %}</form>{% endif %}
-      {% if cl.opts.model_name == "snapshot" %}
-        <script>window.archiveboxLibraryLayout?.initializeTags(document.getElementById('changelist-form'));</script>
-      {% endif %}
-    </div>
+  <div class="public-snapshot-count visually-hidden">
+    {% if not public_search_stream_pending %}
+      {{ page_obj.start_index }}-{{ page_obj.end_index }}{% if public_snapshot_count != None %} of {{ public_snapshot_count }}{% else %}<span data-public-total></span>{% endif %}
+      <span>(page {{ page_obj.number }}{% if public_page_count != None %} of {{ public_page_count }}{% else %}<span data-public-pages></span>{% endif %})</span>
+    {% endif %}
   </div>
-  {% if cl.has_filters and not embedded_changelist %}
-  {% include "django_admin_change_list/filters.html" %}
-  {% endif %}
+{% else %}{% search_form cl %}{% endif %}
+{% endblock %}
+{% block results %}
+{% partialdef changelist_results %}
+{% if action_form and actions_on_top and cl.show_admin_actions %}
+  {% admin_actions %}
+{% elif not action_form and cl.opts.model_name == "snapshot" and not embedded_changelist %}
+  {# Django omits the action form for view-only staff. The mobile filter menu still needs the count. #}
+  <div class="actions actions-top"><div class="actions-left">{% include "admin/action_summary.html" %}</div></div>
+{% endif %}
+{% if cl.opts.model_name == "snapshot" and not embedded_changelist and not cl.defer_viewer %}<span id="snapshot-library-toolbar-ready" class="snapshot-library-toolbar-ready" hidden></span>{% endif %}
+{% if public_search_stream_pending and not cl.result_count %}
+  <div class="results search-empty-state"><p>Searching matching snapshots...</p></div>
+{% elif cl.opts.model_name == "snapshot" and not embedded_changelist and not cl.result_count and not cl.show_search_index_hint and not cl.snapshot_view_plugin %}
+  <div class="results library-empty">
+      <h2>{% if cl.query %}No results{% else %}No snapshots here yet{% endif %}</h2>
+      {% if cl.query or cl.has_active_filters %}
+      <p>Adjust your search or <a href="{{ request.path }}">clear filters</a>.</p>
+      <a href="{{ request.path }}">Browse all snapshots →</a>
+      {% endif %}
+  </div>
+{% elif public %}
+  {% include "snapshot_list/list/index.html" with page=cl %}
+{% elif cl.snapshot_views %}
+  {% snapshot_list cl %}
+{% else %}
+  {% result_list cl %}
+{% endif %}
+{% if action_form and actions_on_bottom and cl.show_admin_actions %}{% admin_actions %}{% endif %}
+<div class="changelist-footer">
+  {% if public and not search_retained %}{% include "core/snapshot_export_links.html" with export_urls=snapshot_export_urls export_caption=True export_class="snapshot-list-exports" %}{% endif %}
+  {% partialdef pagination inline %}
+  {% if public %}<div class="public-pagination"{% if not cl.result_count_exact and not public_search_stream_pending and search_fragment != "preview" %} data-pagination-pending{% elif cl.result_count_exact %} data-total="{{ cl.display_result_count }}" data-pages="{{ cl.display_num_pages }}"{% endif %}>{% endif %}
+  {% if cl.display_result_count != None %}{% include "admin/core/snapshot/pagination.html" %}{% else %}{% pagination cl %}{% endif %}
+  {% if public %}</div>{% endif %}
+  {% endpartialdef %}
+  {% if cl.formset and cl.result_count %}<input type="submit" name="_save" class="default" value="{% translate 'Save' %}">{% endif %}
 </div>
-{% if not search_fragment %}{% include "admin/snapshot_search_stream.html" %}{% endif %}
+{% endpartialdef %}
+{% if cl.defer_viewer %}
+  <span id="snapshot-library-toolbar-ready" class="snapshot-library-toolbar-ready" hidden></span>
+  {% if defer_viewer_form %}<progress class="snapshot-view-progress" aria-label="{% translate 'Loading snapshots' %}"></progress>{% endif %}
+  {% snapshot_viewer_results cl %}
+{% else %}{% partial changelist_results %}{% endif %}
+{% endblock %}
+{% block after_form %}
+{% if cl.opts.model_name == "snapshot" %}
+  <script>window.archiveboxLibraryLayout?.initializeTags(document.getElementById('changelist-form'));</script>
+{% endif %}
+{% endblock %}
+{% block after_panel %}{% if not search_fragment %}{% include "admin/snapshot_search_stream.html" %}{% endif %}{% endblock %}

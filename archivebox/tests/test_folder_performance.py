@@ -156,7 +156,7 @@ def test_indexed_smart_grid_fetches_exact_pages_lazily(admin_client, admin_user,
         cards = document.xpath('//section[@class="cards"]/div/@data-snapshot-id')
         assert len(cards) == count
         seen.extend(cards)
-        footer = document.find_class("snapshot-pagination")[0]
+        footer = document.find_class("queryset-pagination")[0]
         if page == 1:
             assert "data-pagination-pending" in footer.attrib and footer.xpath('.//a[@rel="next"]')
             totals = admin_client.get(path, params, HTTP_HOST=ADMIN_TEST_HOST, HTTP_X_ARCHIVEBOX_SEARCH_FRAGMENT="pagination")

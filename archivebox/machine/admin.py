@@ -23,7 +23,8 @@ from django.utils.html import format_html
 from django_object_actions import action
 
 from archivebox.core.admin_permissions import SuperuserAdminMixin
-from archivebox.base_models.admin import BaseModelAdmin, ConfigEditorMixin, related_preview
+from django_admin_change_form.admin import related_preview
+from archivebox.base_models.admin import BaseModelAdmin, ConfigEditorMixin
 from archivebox.machine.env_util import env_to_dotenv_text
 from archivebox.machine.forms import MachineAdminForm
 from archivebox.machine.models import Binary, Machine, NetworkInterface, Process

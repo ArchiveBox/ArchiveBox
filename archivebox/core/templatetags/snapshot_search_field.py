@@ -47,20 +47,18 @@ def search_field(context, value="", name="q", field_id="searchbar", placeholder=
     examples = ["tags__name__istartswith:retried", "created_at__past_days:7", "output_size__gte:50MB"]
     if admin:
         examples.insert(0, "failed_plugins__gt:5")
-    return {
-        **render_search_field(
-            context,
-            value,
-            name,
-            field_id,
-            placeholder or "Search snapshots…",
-            operators=operators,
-            suggestions=reverse("search-suggestions"),
-            list_fields=("tags", "plugins", "filetype"),
-            literal_fields=("meta",),
-            free_suggestions=("title", "url", "linksto", "linkedfrom", "after", "before", "bookmarked"),
-            examples=examples,
-        ),
-        "label": "Search snapshots",
-        "lookups": search_lookups(admin, catalog=catalog),
-    }
+    return render_search_field(
+        context,
+        value,
+        name,
+        field_id,
+        placeholder or "Search snapshots…",
+        operators=operators,
+        suggestions=reverse("search-suggestions"),
+        list_fields=("tags", "plugins", "filetype"),
+        literal_fields=("meta",),
+        free_suggestions=("title", "url", "linksto", "linkedfrom", "after", "before", "bookmarked"),
+        examples=examples,
+        label="Search snapshots",
+        lookups=search_lookups(admin, catalog=catalog),
+    )

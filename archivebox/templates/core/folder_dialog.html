@@ -1,4 +1,6 @@
-{% load snapshot_search_field %}
+{% load static snapshot_search_field %}
+<link rel="stylesheet" href="{% static 'django_rule_query/rules.css' %}">
+<script defer src="{% static 'django_rule_query/rules.js' %}"></script>
 <dialog id="folder-dialog" aria-labelledby="folder-dialog-title"><form data-delete-url="{% url 'admin:core_folder_remove' %}" data-rules-url="{% url 'admin:core_folder_rules' %}" method="post" action="{% url 'admin:core_folder_save' %}">{% csrf_token %}
   <div class="folder-dialog-heading"><div class="folder-dialog-heading-copy"><h2 id="folder-dialog-title">New folder</h2><span id="folder-owner"></span><p id="folder-dialog-subtitle" class="folder-dialog-subtitle" hidden>Automatically updates based on the rules you define below.</p></div><button type="button" class="folder-dialog-close icon-button" aria-label="Close">×</button></div>
   <input type="hidden" name="folder_id" value="">
@@ -6,7 +8,7 @@
     <div class="folder-name-field"><label for="folder-name">Name</label><input id="folder-name" name="name" maxlength="100" required autocomplete="off"></div>
     <div class="folder-options" hidden></div>
   </div>
-  <div class="folder-move-field" hidden><label for="folder-parent">Move to</label>{% include "core/record_picker.html" with id="folder-parent" name="parent" kind="folder" empty_label="Top level" %}</div>
+  <div class="folder-move-field" hidden><label for="folder-parent">Move to</label>{% url "api-1:folders_autocomplete" as picker_endpoint %}{% include "django_record_picker/record_picker.html" with id="folder-parent" name="parent" endpoint=picker_endpoint picker_label="Find a folder" empty_label="Top level" %}</div>
   <input type="hidden" id="folder-kind" value="normal">
   <input type="hidden" name="rules" value="">
   <div class="folder-rule-layout" hidden>
@@ -20,7 +22,7 @@
       </div>
       <details class="folder-advanced"><summary>Advanced rules</summary>
         <p class="help">Snapshots must match both the search and these rules.</p>
-        <div class="folder-rules"></div>
+        <div id="rule-query" class="folder-rules"></div>
       </details>
     </section>
     <section class="folder-match-panel" aria-labelledby="folder-matches-title">

@@ -68,7 +68,7 @@ from archivebox.config.common import (
     redact_sensitive_config,
 )
 from archivebox.config.configset import RUNTIME_REPORTING_CONFIG_KEYS
-from archivebox.core.admin_timing import timed_admin_view
+from django_admin_timing import timed_admin_view
 from archivebox.core.forms import AddLinkForm, SavePageNowForm
 from archivebox.core.models import ArchiveResult, Folder, Snapshot, SnapshotTag, SnapshotQuerySet
 from archivebox.memento.views import add_memento_headers, timegate_response, timemap_response
@@ -144,10 +144,11 @@ from archivebox.search.config import (
     get_search_mode_options,
 )
 from archivebox.search.query import url_search_q
+from django_search_backends import ranked_page_ids
+from django_search_stream import search_row_cursor
 from archivebox.search.views import (
     get_cached_public_search_state,
-    ranked_page_ids,
-    search_row_cursor,
+    normalize_search_result_id,
     snapshot_search_queryset,
     streamed_page_ids,
 )
@@ -2145,7 +2146,7 @@ class PublicIndexView(ListView):
             # Counting the full cached membership would repeat the search
             # before the first row could be rendered.
             hydration = self.public_rank_scope
-            page_ids = ranked_page_ids(hydration, state["ids"], start=start, size=limit)
+            page_ids = ranked_page_ids(hydration, state["ids"], start=start, size=limit, normalize=normalize_search_result_id)
         elif page_ids is None and self.public_search_uses_sql:
             # SQLite can otherwise sort every match before applying LIMIT.
             page_ids = queryset_page(

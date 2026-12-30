@@ -421,47 +421,11 @@ def _format_direntry_timestamp(stat_result: os.stat_result | DirectoryEntryStat)
     return datetime.fromtimestamp(timestamp, tz=UTC).strftime("%Y-%m-%d %H:%M")
 
 
-def _iter_visible_files(root: Path, cancelled: threading.Event | None = None):
-    """Yield non-hidden files in a stable order so ZIP output is deterministic."""
-
-    if cancelled is not None and cancelled.is_set():
-        return
-    root = root.resolve()
-    for current_root, dirnames, filenames in os.walk(root):
-        # Empty directories and denied links never produce ZIP bytes, so queue
-        # shutdown cannot stop their metadata reads. Check between entries to
-        # release remote storage work as soon as an in-flight call returns.
-        if cancelled is not None and cancelled.is_set():
-            return
-        dirnames[:] = sorted(dirname for dirname in dirnames if not dirname.startswith("."))
-        directory = Path(current_root)
-        try:
-            if directory != root:
-                directory = _resolve_contained_path(root, directory)
-        except Http404:
-            dirnames[:] = []
-            continue
-        for filename in sorted(name for name in filenames if not name.startswith(".")):
-            if cancelled is not None and cancelled.is_set():
-                return
-            entry = directory / filename
-            # os.walk skips directory links but still yields file links; ZIP
-            # creation must not dereference those into files outside this tree.
-            # As for directory listings, ordinary files need only one lstat;
-            # resolving every file repeats the complete FUSE ancestor walk.
-            try:
-                metadata = entry.lstat()
-                if stat.S_ISLNK(metadata.st_mode):
-                    metadata = _resolve_contained_path(root, entry).stat()
-            except (Http404, OSError):
-                continue
-            if stat.S_ISREG(metadata.st_mode):
-                yield entry
-
-
 def _iter_zip_files(root: Path, cancelled: threading.Event, remote: bool, included: set[str] | None):
+    from django_streaming_zip import iter_visible_files
+
     seen = set()
-    for entry in _iter_visible_files(root, cancelled):
+    for entry in iter_visible_files(root, cancelled, resolve=_resolve_contained_path):
         if included is not None or remote:
             relative = entry.relative_to(root).as_posix()
             if included is not None and relative not in included:

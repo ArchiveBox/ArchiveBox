@@ -267,7 +267,7 @@
         <script src="{% static 'django_tag_editor/admin-inline-tags.js' %}"></script>
         <script>
             document.addEventListener("tag-request", ({ target, detail }) => {
-                if (!["/api/v1/core/tags/add-to-snapshot/", "/api/v1/core/tags/remove-from-snapshot/"].includes(detail.url)) return;
+                if (!["{% url 'api-1:tags_add_to_snapshot' %}", "{% url 'api-1:tags_remove_from_snapshot' %}"].includes(detail.url)) return;
                 detail.data.snapshot_id = target.dataset.objectId;
                 if (window.ARCHIVEBOX_API_KEY) detail.headers["X-ArchiveBox-API-Key"] = window.ARCHIVEBOX_API_KEY;
             });

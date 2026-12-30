@@ -858,19 +858,6 @@ def intcomma(value: int | str | None) -> str:
         return str(value or "")
 
 
-@register.filter
-def compact_count(value: int | str | None) -> str:
-    """Keep the mobile button narrow; full counts remain in its menu and label."""
-    count = int(value or 0)
-    if count < 1000:
-        return str(count)
-    if count < 10000:
-        return f"{((count + 99) // 100) / 10:g}k"
-    if count < 999500:
-        return f"{(count + 500) // 1000}k"
-    return f"{((count + 50000) // 100000) / 10:g}M"
-
-
 @register.inclusion_tag("admin/snapshots_grid.html", takes_context=True, name="snapshots_grid")
 def result_list(context, cl, *, filetype=None, related=""):
     """Render the first grid cards from the same hydrated page as the rest."""
@@ -1883,9 +1870,9 @@ def write_static_plugin_previews(context, *, player_files: dict[str, str] | None
     import zipfile
 
     from django.template.loader import render_to_string
-    from django_streaming_zip import _safe_zip_stem
+    from django_streaming_zip import iter_visible_files, safe_zip_stem
     from archivebox.misc.serve_static import (
-        _iter_visible_files,
+        _resolve_contained_path,
         _render_directory_index,
         _render_text_preview_document,
         _render_image_preview_document,
@@ -2109,12 +2096,12 @@ def write_static_plugin_previews(context, *, player_files: dict[str, str] | None
             # Chrome ignores the download filename across opaque file: origins.
             # Keep the generated key in the parent and the folder name on disk.
             key = hashlib.sha256(folder.relative_to(directory).as_posix().encode()).hexdigest()[:16]
-            stem = _safe_zip_stem(folder.name, "archivebox")[:240]
+            stem = safe_zip_stem(folder.name, "archivebox")[:240]
             bundle = generated / key / f"{stem}.zip"
             bundle.parent.mkdir()
             root = folder.resolve()
             with zipfile.ZipFile(bundle, "x", zipfile.ZIP_DEFLATED) as archive:
-                for entry in _iter_visible_files(root):
+                for entry in iter_visible_files(root, resolve=_resolve_contained_path):
                     archive.write(entry, Path(stem) / entry.relative_to(root))
             response = _render_directory_index(
                 None,
@@ -2535,7 +2522,8 @@ def snapshot_result_list(context, cl):
         if cl.formset or cl.is_popup or names not in (tuple(admin.list_display), ("action_checkbox", *admin.list_display)):
             return result_list(cl)
 
-    links = admin.list_display_links if public else cl.list_display_links
+    # Django uses None to explicitly disable row links.
+    links = (admin.list_display_links if public else cl.list_display_links) or ()
     columns = []
     for name in names:
         method = getattr(admin, name)

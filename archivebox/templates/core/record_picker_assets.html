@@ -1,17 +1,10 @@
-{% load static %}
-{% if not snapshot_list_assets %}<link rel="stylesheet" href="{% static 'django_record_picker/record-picker.css' %}">{% endif %}
-<script src="{% static 'django_record_picker/record-picker.js' %}" defer></script>
+{% include "django_record_picker/record_picker_assets.html" with bundled_css=snapshot_list_assets %}
 <script>
-  document.addEventListener("picker-request", ({ target, detail }) => {
+  document.addEventListener("picker-request", ({ detail }) => {
     const { url } = detail;
     if (url.origin !== location.origin) return;
-    if (url.pathname === "/api/v1/core/tags/autocomplete/") {
-      detail.choicesKey = "tags";
-    } else if (url.pathname === "/api/v1/core/folders/autocomplete/") {
-      // The same dialog can move different folders without reloading the page.
-      if (target.dataset?.pickerDestination) url.searchParams.set("destination", target.dataset.pickerDestination);
-      if (target.dataset?.pickerExclude) url.searchParams.set("exclude", target.dataset.pickerExclude);
-    } else return;
+    if (url.pathname === "{% url 'api-1:tags_autocomplete' %}") detail.choicesKey = "tags";
+    else if (url.pathname !== "{% url 'api-1:folders_autocomplete' %}") return;
     if (window.ARCHIVEBOX_API_KEY) detail.headers["X-ArchiveBox-API-Key"] = window.ARCHIVEBOX_API_KEY;
   });
 </script>

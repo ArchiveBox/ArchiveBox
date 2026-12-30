@@ -1,3 +1,4 @@
+@import url("../django_queryset_pagination/pagination.css");
 .snapshot-library{--library-accent:var(--archivebox-accent);--archivebox-accent:light-dark(#a51c50, #ef91a6);--library-control-size:32px;--library-row-height:32px;--folder-indent:20px;--library-toolbar-height:44px;display:grid;grid-template-columns:244px minmax(0,1fr);gap:0;clear:both;padding:0;box-sizing:border-box;align-items:stretch}
 .snapshot-library :is(
   #result_list .field-title_str > a,
@@ -113,10 +114,9 @@ body.model-snapshot.change-list .snapshot-library #changelist .changelist-form-c
 .snapshot-library #changelist-form > .changelist-footer { grid-area: footer; }
 /* Keep the footer as a scroll target while the plugin appends pages. */
 .snapshot-library #changelist-form > .changelist-footer.infinite-scroll { padding: 0; min-height: 1px; }
-#changelist .changelist-footer.infinite-scroll .snapshot-pagination { display: none; }
+#changelist .changelist-footer.infinite-scroll .queryset-pagination { display: none; }
 .folder-sidebar{--library-row-height:inherit;--library-accent:var(--archivebox-accent);max-height:none;width:auto}
 .library-entry .folder-menu-toggle svg,.library-domain-icon svg{width:16px;height:16px;flex:0 0 16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
-.folder-current{display:none}
 /* Keep the table's leading columns on the toolbar's search-control grid. */
 .model-snapshot .snapshot-library{
   --library-toolbar-inline:6px;
@@ -139,52 +139,10 @@ body.model-snapshot.change-list .snapshot-library #changelist .changelist-form-c
 /* The search and count controls share a grid; status belongs across both. */
 .snapshot-library #changelist .archivebox-search-stream-status{grid-column:1/-1;box-sizing:border-box;margin:0;padding:4px 12px;color:var(--body-fg,#1d2939);background:var(--darkened-bg,#f7f8fa);border-bottom:1px solid var(--hairline-color,#e4e7ec);font-size:12px;font-weight:600;line-height:16px}
 
-.snapshot-library #changelist #toolbar :is(.snapshot-view-icon-toggle,.filter-pane-toggle,.search-input-wrap,.folder-sidebar-reopen),
-#changelist .snapshot-pagination .snapshot-pagination-control{box-sizing:border-box;height:var(--library-control-size,32px);min-height:var(--library-control-size,32px);border:1px solid var(--border-color,#d0d5dd);border-radius:4px;background:var(--body-bg,#fff);box-shadow:none}
+.snapshot-library #changelist #toolbar :is(.snapshot-view-icon-toggle,.filter-pane-toggle,.search-input-wrap,.folder-sidebar-reopen){box-sizing:border-box;height:var(--library-control-size,32px);min-height:var(--library-control-size,32px);border:1px solid var(--border-color,#d0d5dd);border-radius:4px;background:var(--body-bg,#fff);box-shadow:none}
 .snapshot-library #changelist #toolbar .snapshot-view-icon-toggle{width:var(--library-control-size);min-width:var(--library-control-size);flex:0 0 var(--library-control-size)}
 .snapshot-library #changelist #toolbar .filter-pane-toggle{width:auto;min-width:70px;padding:0 10px;font-size:12px;align-self:center}
-#changelist .snapshot-pagination {
-  container: snapshot-pagination / inline-size;
-  box-sizing: border-box;
-  display: block;
-  flex: 1 0 100%;
-  width: 100%;
-  min-width: 0;
-  margin: 0;
-  padding: 12px 8px;
-  border-top: 1px solid var(--hairline-color, #e4e7ec);
-  background: var(--body-bg, #fff);
-  color: var(--body-quiet-color, #667085);
-  text-align: center;
-}
-.snapshot-pagination-controls { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px; }
-#changelist .snapshot-pagination .snapshot-pagination-control {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: var(--library-control-size, 32px);
-  padding: 0 8px;
-  margin: 0;
-  color: var(--body-fg, #1d2939);
-  font-size: 12px;
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-  text-decoration: none;
-}
-#changelist .snapshot-pagination a.snapshot-pagination-control:hover,
-#changelist .snapshot-pagination .snapshot-pagination-control[aria-current=page] { background: var(--darkened-bg, #f7f8fa); }
-#changelist .snapshot-pagination .snapshot-pagination-control[aria-current=page] { font-weight: 700; }
-#changelist .snapshot-pagination a.snapshot-pagination-control:focus-visible { outline: 2px solid var(--archivebox-accent, #a51c50); outline-offset: 1px; }
-#changelist .snapshot-pagination-summary { margin: 6px 0 0; color: inherit; font-size: 12px; line-height: 16px; }
-@container snapshot-pagination (width < 620px) {
-  #changelist .snapshot-pagination [data-page-width]:not([data-page-width~="compact"]) { display: none; }
-}
-@container snapshot-pagination (620px <= width < 1080px) {
-  #changelist .snapshot-pagination [data-page-width]:not([data-page-width~="medium"]) { display: none; }
-}
-@container snapshot-pagination (width >= 1080px) {
-  #changelist .snapshot-pagination [data-page-width]:not([data-page-width~="wide"]) { display: none; }
-}
+#changelist .queryset-pagination { --pagination-control-size:var(--library-control-size,32px); --accent: var(--archivebox-accent); }
 .snapshot-library #changelist #toolbar .search-input-addon{width:44px;min-width:44px;max-width:44px;border-radius:0;background:var(--darkened-bg,#f7f8fa)}
 .snapshot-library #changelist #toolbar .search-mode-select{width:44px!important;min-width:44px!important;max-width:44px!important;padding:0!important}
 .snapshot-library #changelist #toolbar .search-input-wrap-with-mode .search-input-addon::before{left:8px;top:50%;width:16px;height:16px;border:0;border-radius:0;background:url('../admin/img/search.svg') center/16px no-repeat;transform:translateY(-50%)}
@@ -199,28 +157,8 @@ body.model-snapshot.change-list .snapshot-library #changelist #changelist-form>.
     border-bottom: 1px solid var(--hairline-color, #e4e7ec);
   }
 }
-.library-entry .folder-menu-toggle{display:grid;place-items:center;flex:0 0 24px;width:24px;height:24px;padding:0;border:0;border-radius:4px;background:transparent;color:var(--body-quiet-color,#667085);cursor:pointer}
-.library-entry .folder-menu-toggle:is(:hover,[aria-expanded=true]),.folder-row-actions:has(+ .snapshot-permissions-menu:popover-open)>.folder-menu-toggle{color:var(--archivebox-accent,#a51c50);background:color-mix(in srgb,var(--archivebox-accent,#a51c50) 8%,var(--body-bg,#fff))}
-.folder-sidebar-reopen:focus-visible,.library-entry .folder-menu-toggle:focus-visible{outline:2px solid var(--archivebox-accent,#a51c50);outline-offset:1px}
-.folder-sidebar .folder-mobile-toggle{margin-left:4px;width:var(--library-control-size);height:var(--library-control-size);flex-basis:var(--library-control-size);border:1px solid var(--border-color,#d0d5dd);border-radius:4px}
+.folder-row-actions:has(+ .snapshot-permissions-menu:popover-open)>.folder-menu-toggle{color:var(--archivebox-accent,#a51c50);background:color-mix(in srgb,var(--archivebox-accent,#a51c50) 8%,var(--body-bg,#fff))}
 .folder-sidebar :is(.library-tag-rename-field,.folder-inline-editor){display:flex;align-items:center;gap:8px;box-sizing:border-box;min-height:var(--library-row-height);min-width:0;margin:0;padding:6px 8px;border-radius:4px;color:var(--body-quiet-color,#667085);font-size:12px;font-weight:400;line-height:20px;text-decoration:none!important}
-.folder-sidebar .folder-count{margin-left:auto;min-width:18px;text-align:right;font-size:10px;font-weight:400;color:var(--body-quiet-color,#667085);font-variant-numeric:tabular-nums}
-/* Keep the hand across the full hit area while hover reveals the menu and
-   shifts the label. Inline rename fields keep their text cursor. */
-.folder-row:has(> .folder-link:is(a, button):not([hidden])),
-.folder-row > .folder-row-actions { cursor: pointer; }
-.folder-row>a.folder-link[hidden]{display:none}
-.folder-sidebar .folder-inline-name{field-sizing:content;box-sizing:border-box;width:auto;min-width:5ch;max-width:100%;padding:0 2px;border:1px solid var(--border-color,#d0d5dd);border-radius:4px;background:var(--body-bg,#fff);color:var(--body-fg,#1d2939);font:inherit}
-.folder-row:has(>.folder-toggle)>.folder-row-actions{position:relative;flex:none;margin-inline-start:auto}
-.folder-row-actions{position:absolute;right:0;display:flex;gap:0;opacity:0;pointer-events:none;background:inherit;border-radius:4px}
-.folder-row:hover .folder-row-actions,.folder-row:focus-within .folder-row-actions,.folder-row:has(:popover-open) .folder-row-actions{opacity:1;pointer-events:auto}
-.folder-row:has(.folder-row-actions):is(:hover,:focus-within,:has(:popover-open)) .folder-link{padding-right:52px}
-.folder-row:is(:hover,:focus-within,:has(:popover-open)) .folder-count{display:none}
-.folder-empty{padding:12px 8px;text-align:center;font-size:12px}
-.folder-empty>svg{display:none}.folder-empty p{margin:4px 0;font-size:12px}
-.folder-empty button{padding:4px;background:none;border:0;color:var(--archivebox-accent);cursor:pointer;font-size:12px}
-.folder-actions{margin-top:auto;padding:6px 12px;border-top:1px solid var(--hairline-color,#e4e7ec)}
-.folder-actions a{color:var(--body-quiet-color,#667085);text-decoration:none!important}
 .library-transfer-actions{display:flex;align-items:center;gap:12px}
 .library-transfer-actions>button{flex:1 1 auto;width:auto;min-width:0;white-space:nowrap}
 .library-export-toggle,.library-import-toggle{display:flex;align-items:center;gap:8px;width:100%;box-sizing:border-box;padding:5px 0;border:0;background:none;color:var(--body-quiet-color,#667085);text-align:left;font:inherit;font-size:11px;line-height:18px;cursor:pointer}
@@ -231,11 +169,8 @@ body.model-snapshot.change-list .snapshot-library #changelist #changelist-form>.
 
 .snapshot-library.sidebar-hidden .snapshot-list-exports{display:block}
 .public-pagination { width: 100%; }
-.folder-drop-status:empty{display:none}.folder-drop-status{padding:6px 12px;font-size:11px;color:var(--archivebox-accent)}
 .folder-menu.library-import-menu{width:max-content;min-width:min(342px,calc(100vw - 16px))}.folder-menu .snapshot-export-menu{display:block}
 .folder-menu small{color:var(--body-quiet-color,#667085);font-size:10px;white-space:nowrap}.snapshot-export-links a{gap:5px}.snapshot-export-links small{font-size:9px;white-space:nowrap}
-#library-sort-menu [role=menuitemradio]::after{content:"✓";visibility:hidden;color:var(--archivebox-accent,#a51c50)}
-#library-sort-menu [aria-checked=true]::after{visibility:visible}
 .folder-menu [role=menuitem]>small{margin-left:auto}.folder-menu .snapshot-export-menu a{gap:8px}
 .library-import-menu .folder-menu-label{min-width:0;white-space:normal}
 .library-import-row{display:flex;align-items:center;min-height:32px;padding-right:8px}
@@ -293,15 +228,10 @@ body.model-snapshot.change-list .snapshot-library #changelist #changelist-form>.
   .library-import-icons :is(svg,img){width:14px;height:14px}
 }
 .folder-menu [role=menuitem].folder-delete-snapshots,.folder-menu .folder-delete-snapshots .folder-menu-icon{color:var(--error-fg,#ba2121)}
-.folder-menu-section{display:block;padding:5px 8px 3px;color:var(--body-quiet-color,#667085);font-size:10px;line-height:16px;font-weight:400}
-.folder-menu hr{height:0;margin:4px 0;border:0;border-top:1px solid var(--hairline-color,#e4e7ec)}
-.folder-drop-target.drop-active{background:color-mix(in srgb,var(--archivebox-accent) 12%,var(--body-bg))!important;outline:2px solid var(--archivebox-accent);outline-offset:-2px}
 .snapshot-dragging{opacity:.45}.snapshot-drag-badge{position:absolute;left:-9999px;padding:8px 12px;border-radius:6px;background:#a51c50;color:#fff;font-size:12px;box-shadow:0 4px 15px #0003}
-.folder-row.drop-before::before,.folder-row.drop-after::after{content:'';position:absolute;left:0;right:0;height:2px;background:var(--archivebox-accent);z-index:1}.folder-row.drop-before::before{top:0}.folder-row.drop-after::after{bottom:0}
 .actions-folder[hidden]{display:none!important}.actions-folder select{max-width:170px}
 .snapshot-library .cards .card[draggable=true] .card-title .title-text{user-select:none}
 .snapshot-library #result_list .field-tags_inline .tag-pills-inline{max-height:70px;overflow:auto;scrollbar-width:thin}.snapshot-library #result_list .field-preview_icon img{max-height:76px!important;object-fit:cover;object-position:top}.snapshot-library #result_list .field-tags_inline{max-width:240px}
-.snapshot-library #result_list .tag-pills-inline.library-tags-expanded{max-height:none}.library-tags-toggle{border:0;background:none;color:var(--archivebox-accent,#a51c50);padding:4px 0;font-size:9px;cursor:pointer}.library-tags-toggle[hidden]{display:none}
 /* Django gives results the full grid width, so padding must fit inside it. */
 .library-empty {
   box-sizing: border-box;
@@ -319,24 +249,19 @@ body.model-snapshot.change-list .snapshot-library #changelist #changelist-form>.
   font-weight: 600;
 }
 .library-empty p{font-size:12px;color:var(--body-quiet-color)}.library-empty a{font-size:12px;color:var(--archivebox-accent)!important}
-.folder-sidebar-reopen{display:inline-flex;align-items:center;gap:6px;flex:none;padding:5px 8px;min-height:30px;border:1px solid var(--hairline-color,#ddd);border-radius:6px;background:var(--body-bg,#fff);color:var(--body-quiet-color,#667085);font:inherit;font-size:12px;cursor:pointer}
-.folder-sidebar-reopen[hidden]{display:none!important}.folder-sidebar-reopen:hover{border-color:var(--archivebox-accent);color:var(--archivebox-accent)}
-.folder-sidebar-reopen svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
-.folder-sidebar-reopen span{max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @media(min-width:768px){
   .snapshot-library{--library-column-header-height:var(--library-toolbar-height)}
   .folder-section-heading{height:var(--library-toolbar-height);min-height:var(--library-toolbar-height)}
   .snapshot-library #result_list thead tr{height:var(--library-column-header-height)}
   body.model-snapshot.change-list .snapshot-library #changelist #result_list thead th{border-top:0;border-bottom:1px solid var(--hairline-color,#e4e7ec)}
 
-  .snapshot-library.sidebar-hidden{grid-template-columns:minmax(0,1fr)}.snapshot-library.sidebar-hidden>.folder-sidebar{display:none}
+  .snapshot-library.sidebar-hidden{grid-template-columns:minmax(0,1fr)}
   body.snapshot-library-page #container{height:100dvh;overflow:hidden}
   body.snapshot-library-page #container>:not(#content){flex-shrink:0}
   body.snapshot-library-page #content{display:flex;flex-direction:column;flex:1;min-height:0}
   body.snapshot-library-page #content>.clear{display:none}
   .snapshot-library{flex:1;min-height:0;grid-template-rows:minmax(0,1fr)}
   .snapshot-library>#content-main{overflow:auto}
-  .folder-sidebar>*{flex-shrink:0}
 }
 @media (min-width: 1025px) {
   /* Keep clipping at the library edge without making the changelist a
@@ -349,11 +274,7 @@ body.model-snapshot.change-list .snapshot-library #changelist #changelist-form>.
 }
 @media(min-width:768px) and (max-width:1100px){.snapshot-library{grid-template-columns:228px minmax(0,1fr)}}
 @media(max-width:767px){
-  .snapshot-library{grid-template-columns:minmax(0,1fr)}.folder-sidebar{border-right:0;border-bottom:1px solid var(--hairline-color,#e4e7ec)}
-  .folder-sidebar.is-collapsed .folder-current{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;line-height:16px;font-weight:500;color:var(--body-fg,#1d2939)}
-  .folder-sidebar.is-collapsed .folder-current:empty{display:none}
-  .folder-sidebar.is-collapsed .folder-section-heading{border-bottom:0}
-  .folder-sidebar.is-collapsed .folder-section-heading>.icon-button:not(.folder-mobile-toggle){display:none}
+  .snapshot-library{grid-template-columns:minmax(0,1fr)}
   /* Leave room for the heading, pinned actions and one row in short landscape viewports. */
   .snapshot-library>.folder-sidebar{box-sizing:border-box;max-height:max(25dvh,124px)}
   /* Folder search shows the ancestors and result together, even in a short viewport. */
@@ -361,8 +282,6 @@ body.model-snapshot.change-list .snapshot-library #changelist #changelist-form>.
   .snapshot-library>.folder-sidebar>*{flex-shrink:0}
   .snapshot-library>.folder-sidebar>.folder-tree{min-height:0;flex-shrink:1}
   .snapshot-library:has(>.folder-sidebar.is-collapsed) .snapshot-list-exports{display:block}
-  .folder-sidebar.is-collapsed>:not(.folder-section-heading){display:none!important}
-  .folder-sidebar :is(a.library-link,.library-tag-rename-field,.folder-inline-editor){font-size:13px}
   .model-snapshot.change-list .snapshot-library #result_list tbody td.field-tags_inline .tag-pills-inline{display:flex}
 }
 /* The admin uses a folder bar on portrait tablets as well as phones. */
@@ -377,22 +296,7 @@ body.model-snapshot.change-list .snapshot-library #changelist #changelist-form>.
     height: auto;
     overflow: visible;
   }
-  body.model-snapshot.change-list #folder-sidebar {
-    max-height: 30dvh;
-    border-right: 0;
-    border-bottom: 1px solid var(--hairline-color);
-  }
-  body.model-snapshot.change-list #folder-sidebar.is-collapsed > :not(.folder-section-heading),
-  body.model-snapshot.change-list #folder-sidebar.is-collapsed .folder-section-heading > .icon-button:not(.folder-mobile-toggle) {
-    display: none !important;
-  }
   body.model-snapshot.change-list .snapshot-library:has(>.folder-sidebar.is-collapsed) .snapshot-list-exports { display: block; }
-  body.model-snapshot.change-list #folder-sidebar.is-collapsed .folder-current:not(:empty) {
-    display: block;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
 }
 
 @media (max-width: 1024px) {
@@ -513,10 +417,6 @@ body.model-snapshot.change-list .snapshot-library #changelist #changelist-form>.
   .snapshot-library{--library-control-size:36px;--library-toolbar-height:48px;--library-row-height:36px}
   /* Keep the wider grid toggle centered over the same checkbox column. */
   .model-snapshot .snapshot-library{--library-toolbar-inline:4px}
-  .folder-sidebar .icon-button{width:36px;height:36px;flex-basis:36px}
-  .folder-row,.folder-sidebar :is(a.library-link,.library-tag-rename-field,.folder-inline-editor){min-height:36px}
-  .folder-row-actions{opacity:1;pointer-events:auto}.folder-row:has(.folder-row-actions) .folder-link{padding-right:76px!important}.folder-row:not(:has(.folder-row-actions>.folder-new)) .folder-link{padding-right:40px!important}.folder-row .folder-count{display:none}
-  .folder-menu :is([role=menuitem],[role=menuitemradio]),.library-import-row{min-height:40px}
 }
 #folder-dialog{box-sizing:border-box;max-height:calc(100dvh - 32px);overflow:auto;border:1px solid var(--hairline-color,#e4e7ec);background:var(--body-bg,#fff);color:var(--body-fg,#1d2939);border-radius:16px;padding:28px;width:min(420px,calc(100vw - 32px));box-shadow:0 24px 80px #10182840}#folder-dialog::backdrop{background:#10182855;backdrop-filter:blur(3px)}.folder-dialog-heading{display:flex;justify-content:space-between;align-items:center}.folder-dialog-heading h2{font-size:20px;letter-spacing:-.025em;margin:0!important}.folder-dialog-heading button{background:none;border:0;font-size:24px;color:var(--body-quiet-color);cursor:pointer}#folder-dialog p{font-size:12px;color:var(--body-quiet-color);line-height:1.5}#folder-dialog label{display:block;font-size:11px;font-weight:600;margin:20px 0 8px}#folder-dialog input:not([type=hidden]),#folder-dialog select{box-sizing:border-box;width:100%;border:1px solid var(--border-color,#d0d5dd);border-radius:8px;padding:11px 12px;background:var(--body-bg);color:var(--body-fg);font-size:13px}#folder-dialog input:focus,#folder-dialog select:focus{outline:2px solid color-mix(in srgb,light-dark(#a51c50, #ef91a6) 20%,transparent);border-color:#a51c50}.folder-dialog-footer{display:flex;justify-content:flex-end;gap:10px;margin-top:24px}.folder-dialog-footer button{min-height:36px;padding:8px 12px;border:1px solid var(--border-color,#d0d5dd);border-radius:6px;background:var(--body-bg,#fff);color:var(--body-quiet-color,#667085);cursor:pointer;font:500 13px/1.4 var(--font-family-primary)}.folder-dialog-footer .folder-save{font-weight:600;color:var(--body-fg,#344054)}.folder-dialog-footer button:hover{background:var(--darkened-bg,#f8f9fb);border-color:var(--body-quiet-color,#667085)}.folder-dialog-footer button:focus-visible{outline:2px solid var(--link-fg,#a51c50);outline-offset:2px}.folder-dialog-footer .folder-delete{color:var(--error-fg,#b42318)}.folder-form-error{color:var(--error-fg,#b42318)!important}
 
@@ -537,6 +437,7 @@ body.model-snapshot.change-list .snapshot-library #changelist #changelist-form>.
 .folder-rule-layout{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);align-items:start;gap:16px;margin-top:16px}
 .folder-rule-layout h3{margin:0 0 8px}
 .folder-rule-panel{min-width:0;container-type:inline-size}
+.folder-rules{--rule-accent:var(--archivebox-accent,#a51c50)}
 .folder-match-panel{min-width:0;padding:12px;border:1px solid var(--hairline-color,#e4e7ec);border-radius:6px}
 .folder-match{display:flex;align-items:center;gap:9px;padding:7px 0;border-top:1px solid var(--hairline-color,#e4e7ec)}
 .folder-match-icon{display:grid;place-items:center;flex:0 0 24px;height:24px;border-radius:4px;background:var(--darkened-bg,#f7f8fa);font-size:11px}
@@ -544,26 +445,6 @@ body.model-snapshot.change-list .snapshot-library #changelist #changelist-form>.
 .folder-match-body strong,.folder-match-body small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .folder-match-body strong{font-size:12px}
 .folder-match-body small{font-size:11px;color:var(--body-quiet-color,#667085)}
-.rule-group{border-left:2px dotted var(--border-color,#d0d5dd);padding:0 0 0 10px;margin:8px 0}
-.rule-group .rule-group{margin-left:8px}
-.rule-group-toolbar{display:flex;align-items:center;gap:6px;margin-top:8px}
-.rule-group-toolbar button,.rule-remove{border:0;border-radius:4px;background:var(--darkened-bg,#f7f8fa);color:var(--body-quiet-color,#667085);padding:7px 8px;cursor:pointer;white-space:nowrap}
-.rule-group-toolbar button:hover,.rule-remove:hover{color:var(--archivebox-accent,#a51c50);background:color-mix(in srgb,var(--archivebox-accent,#a51c50) 8%,var(--body-bg,#fff))}
-.rule-condition>.rule-actions{grid-column:5}
-.rule-condition{display:grid;grid-template-columns:minmax(100px,1.2fr) 74px minmax(100px,1fr) minmax(100px,1fr) 52px;align-items:center;gap:6px;margin:6px 0}
-.rule-remove{font-size:18px;line-height:20px;padding:4px;min-width:24px}
-.rule-quantity{display:flex;min-width:0;gap:4px}
-#folder-dialog .rule-quantity select{width:68px;flex-shrink:0}
-#folder-dialog .rule-condition input,#folder-dialog .rule-condition select{font-size:12px;height:34px}
-@container(max-width:475px){
- .rule-condition{grid-template-columns:74px minmax(0,1fr) 52px;gap:6px;padding:6px 0}
- .rule-condition>:first-child{grid-column:1/3;grid-row:1}.rule-condition>.rule-actions{grid-column:3;grid-row:1}
- .rule-condition>.rule-polarity{grid-column:1;grid-row:2}.rule-condition>select[aria-label="Comparison"]{grid-column:2/4;grid-row:2}
- .rule-condition>.rule-value{grid-column:1/4;grid-row:3}
- .rule-group{padding-left:6px}.rule-group .rule-group{margin-left:4px}
-}
-
-.folder-title-emoji{display:inline-flex;align-items:center;justify-content:center;flex:0 0 16px;width:16px;height:16px;font-size:16px;line-height:1}
 
 #folder-dialog.has-rules{width:min(1040px,calc(100vw - 24px))}
 #folder-dialog .folder-dialog-heading{min-height:28px;gap:12px}
@@ -577,7 +458,6 @@ body.model-snapshot.change-list .snapshot-library #changelist #changelist-form>.
 #folder-owner a:hover .plugin-name{text-decoration:underline}
 #folder-dialog input:not([type=hidden]),#folder-dialog select{height:36px;line-height:20px;padding:7px 8px}
 .folder-location{display:grid;grid-template-columns:minmax(0,2fr) minmax(120px,1fr);gap:12px}
-#folder-dialog .rule-condition input,#folder-dialog .rule-condition select{line-height:20px;padding:6px 8px}
 
 .folder-dialog-footer .folder-delete{margin-right:auto;color:var(--error-fg,#b42318);background:transparent;border-color:transparent}
 .folder-dialog-footer .folder-delete:hover{border-color:var(--error-fg,#b42318)}
@@ -586,27 +466,9 @@ body.model-snapshot.change-list .snapshot-library #changelist #changelist-form>.
 #folder-dialog .folder-name-field[hidden],#folder-dialog .folder-move-field[hidden]{display:none}
 
 @media(max-width:400px){
- #folder-dialog .rule-quantity select{width:54px;padding-left:4px;padding-right:2px}
- #folder-dialog .rule-quantity input{padding-left:4px;padding-right:4px}
- #folder-dialog .rule-quantity input::-webkit-inner-spin-button{-webkit-appearance:none}
  .folder-dialog-footer{gap:8px;flex-wrap:wrap}.folder-dialog-footer button{min-height:44px;padding:10px 12px}
 }
 
-@media(min-width:768px){.folder-section-heading>.icon-button{width:24px;height:24px;flex-basis:24px}.folder-section-heading>.folder-mobile-toggle{width:28px;height:28px;flex-basis:28px}}
-
-.rule-join{display:flex;align-items:center;gap:8px;margin:4px 0}
-.rule-join::after{content:"";flex:1;height:1px;background:var(--hairline-color,#e4e7ec)}
-#folder-dialog .rule-join select{width:72px;height:28px;margin:0;padding:3px 6px;font-size:11px;font-weight:600;line-height:20px}
-.rule-group.is-negated{border-left-color:var(--archivebox-accent,#a51c50)}
-
-
-.rule-actions{display:flex;justify-content:flex-end;gap:2px;align-items:center}
-.rule-value{min-width:0}.rule-value:empty{display:none}
-.rule-relation-value{display:grid;gap:4px}.rule-relation-value .tag-pills:empty{display:none}.rule-relation-value .tag-pill{max-width:100%;overflow-wrap:anywhere}.rule-legacy-value{font-size:12px;color:var(--body-quiet-color)}
-.rule-group-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:4px 0}
-#folder-dialog .rule-group-heading select{width:96px;height:28px;padding:3px 6px;font-size:11px;line-height:20px}
-.rule-group-heading .rule-actions{margin-left:auto}
-#folder-dialog .is-negated>.rule-polarity,#folder-dialog .is-negated>.rule-group-heading>select{color:var(--archivebox-accent,#a51c50);font-weight:600}
 
 #folder-dialog.has-rules form{display:flex;flex-direction:column;max-height:calc(100dvh - 66px)}
 #folder-dialog.has-rules .folder-rule-layout{overflow:auto;min-height:0;padding-right:2px}
@@ -620,106 +482,15 @@ body.model-snapshot.change-list .snapshot-library #changelist #changelist-form>.
 #folder-dialog.has-rules .folder-dialog-heading,#folder-dialog.has-rules .folder-name-field,#folder-dialog.has-rules .folder-dialog-footer{flex-shrink:0}
 #folder-dialog.has-rules .folder-dialog-footer{margin-top:12px;padding-top:12px;border-top:1px solid var(--hairline-color,#e4e7ec)}
 
-/* Bound compact tag rows with CSS, without per-row layout reads in JavaScript. */
-.model-snapshot.change-list .snapshot-library :is(#result_list:not(.library-tag-fit), .cards) .tag-editor-inline:not(:focus-within) .tag-pills-inline:not(.library-tags-expanded) .tag-pill:nth-child(n+3){display:none}
-.model-snapshot.change-list .snapshot-library :is(#result_list, .cards) .tag-pills-inline:not(.library-tags-expanded) .tag-pill{flex:0 1 auto;min-width:0;max-width:180px}
-.model-snapshot.change-list .snapshot-library :is(#result_list, .cards) .tag-pills-inline:not(.library-tags-expanded) .tag-link{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.model-snapshot.change-list .snapshot-library :is(#result_list, .cards) .tag-editor-inline:focus-within .tag-pills-inline{flex-wrap:wrap;max-height:none;overflow:visible}
-
-
-/* Only the native Snapshot table shares space between Title and Tags. */
-.snapshot-library #result_list.library-tag-fit th.column-tags_inline {
-  box-sizing: border-box;
-  width: var(--library-tags-width);
-  max-width: none;
-}
-.snapshot-library #result_list.library-tag-fit td.field-tags_inline {
-  max-width: none;
-}
-.snapshot-library #result_list.library-tag-fit td.field-tags_inline .tags-inline-editor {
-  display: block;
-  /* The measured track sets the budget. An ellipsized first label must not
-     raise the table's intrinsic minimum and steal width back from Title. */
-  contain: inline-size;
-  margin: 0;
-}
-.snapshot-library #result_list.library-tag-fit td.field-tags_inline .tag-editor-inline {
-  display: flex;
-  width: 100%;
-  max-width: none;
-}
-.snapshot-library #result_list.library-tag-fit .tag-editor-inline:not(:has(input:focus, .tag-remove-btn:focus, .library-tags-expanded)),
-.snapshot-library #result_list.library-tag-fit .tag-editor-inline:not(:has(input:focus, .tag-remove-btn:focus)) .tag-pills-inline:not(.library-tags-expanded) {
-  flex-wrap: nowrap;
-}
-.snapshot-library #result_list.library-tag-fit .tag-editor-inline:not(:has(input:focus, .tag-remove-btn:focus)) .tag-pills-inline:not(.library-tags-expanded) {
-  max-height: none;
-  overflow: hidden;
-}
-.snapshot-library #result_list.library-tag-fit .tag-pills-inline:not(.library-tags-expanded) .tag-pill {
-  flex: 0 1 auto;
-  min-width: 0;
-}
-.snapshot-library #result_list.library-tag-fit .tag-pills-inline .tag-pill[hidden] {
-  display: none;
-}
-.snapshot-library #result_list.library-tag-fit .library-tags-toggle {
-  flex: none;
-  font-variant-numeric: tabular-nums;
-  font-kerning: none;
-  white-space: nowrap;
-}
-/* Measure unwrapped pills and the counter without changing any table track. */
-.snapshot-library #result_list.library-tag-measuring td.field-tags_inline .tag-pills-inline,
-.snapshot-library #result_list.library-tag-measuring td.field-tags_inline .library-tags-toggle {
-  position: absolute;
-  visibility: hidden;
-  width: max-content;
-  max-width: none;
-}
-.snapshot-library #result_list.library-tag-measuring .tag-pills-inline .tag-pill[hidden] {
-  display: inline-flex;
-}
-.snapshot-library #result_list.library-tag-measuring .tag-pills-inline .tag-pill {
-  flex: none;
-  max-width: 180px;
-  white-space: nowrap;
-}
-
-.library-entry{position:relative;display:flex;align-items:center;border-radius:4px}
-.library-entry[hidden]{display:none}
-.library-entry>.library-link{flex:1;min-width:0}
-.library-entry:hover .folder-row-actions,.library-entry:focus-within .folder-row-actions,.library-entry:has(:popover-open) .folder-row-actions{opacity:1;pointer-events:auto;background:var(--body-bg,#fff)}
-.library-entry:is(:hover,:focus-within,:has(:popover-open))>.library-link{padding-right:28px}
-.library-tag-label{padding:1px 6px;border:1px solid var(--tag-border);border-radius:5px;background:var(--tag-bg);color:var(--tag-fg)}
-.library-entry>.library-link[hidden]{display:none}
-.library-tag-rename-field .library-tag-label{min-width:0}
+ .library-tag-label{min-width:0}
 .library-tag-rename-field .library-tag-label input{field-sizing:content;box-sizing:border-box;width:auto;max-width:100%;min-width:4ch;min-height:0;margin:0;padding:0;border:0;box-shadow:none;background:transparent;color:inherit;font:inherit;vertical-align:top}
 .library-tag-rename-field .tag-inline-error{white-space:normal}
 .folder-menu [data-sidebar-tag-merge-form] .tag-editor-container{min-height:32px;padding:2px 8px;margin:0 6px;box-sizing:border-box}
 .library-entry .library-tag-icon{color:var(--tag-fg)}
 .library-domain-icon{position:relative;display:inline-flex;flex:0 0 16px;width:16px;height:16px}
 .library-domain-icon img{position:absolute;inset:0;width:16px;height:16px;object-fit:contain;background:var(--body-bg,#fff)}
-.folder-menu [role=menuitem].library-delete,.folder-menu .library-delete .folder-menu-icon{color:var(--error-fg,#ba2121)}
-.library-entry.has-open-menu .folder-row-actions{opacity:1;pointer-events:auto;background:var(--body-bg,#fff)}
-
-/* Touch users cannot discover hover-only actions. Keep the same menus visible
-   on compact layouts and touch-capable devices, including hybrid laptops. */
-@media (max-width: 1024px), (hover: none), (any-pointer: coarse) {
-  .folder-sidebar .folder-row-actions { opacity: 1; pointer-events: auto; }
-  .folder-sidebar .folder-row-actions > .icon-button { width: 36px; height: 36px; flex-basis: 36px; }
-  /* The scroll container clips a taller button when its row stays at 32px. */
-  .folder-sidebar :is(.folder-row, .library-entry):has(> .folder-row-actions) { min-height: 36px; }
-  .folder-sidebar .folder-row-actions > .icon-button:focus-visible { outline-offset: -2px; }
-  .folder-row:not(:has(> .folder-toggle)):has(.folder-row-actions) .folder-link { padding-right: 40px !important; }
-  .folder-row:not(:has(> .folder-toggle)):has(.folder-row-actions > .folder-new) .folder-link { padding-right: 76px !important; }
-  .folder-sidebar .library-entry:has(.folder-row-actions) > .library-link { padding-right: 40px; }
-  .folder-row .folder-count { display: none; }
-  .folder-row > .folder-toggle[aria-expanded=true] > svg { visibility: visible; }
-}
 
 .folder-sidebar .library-tag-name[hidden],.folder-sidebar .folder-search-toggle[hidden]{display:none}
-.folder-sidebar .library-add[aria-expanded=true] svg{transform:rotate(45deg)}
 
 .folder-advanced{margin-top:1rem}
 .folder-advanced>summary{cursor:pointer;font-weight:600}
@@ -737,15 +508,11 @@ body.model-snapshot.change-list .snapshot-library #changelist #changelist-form>.
   }
 }
 
-/* Share the existing folder popovers and child pager for library object rows. */
-.library-object-create-menu .library-menu-group{padding:6px 8px 2px;color:var(--body-quiet-color,#667085);font-size:11px;font-weight:600}
-.library-object-create-menu .folder-menu-label{white-space:normal}
 
 /* Mobile reuses the real forms, sidebar and Django action summary. Flattening
    their layout boxes lets one grid place them without moving/recreating DOM,
    losing listeners, or waiting for JavaScript before the first paint. */
-.snapshot-mobile-mode, .snapshot-mobile-views, .snapshot-count-toggle,
-.library-mode-folder-mobile, .folder-search-filter { display: none !important; }
+.snapshot-mobile-mode, .snapshot-mobile-views, .snapshot-count-toggle { display: none !important; }
 /* On tablets the view picker normally occupies the first slot. Without it,
    keep the sidebar menu accessible from the same button used on phones. */
 @media (min-width: 768px) and (max-width: 1024px) {

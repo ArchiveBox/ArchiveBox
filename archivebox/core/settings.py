@@ -72,6 +72,7 @@ SQLITE_LOCK_RETRY_TIMEOUT = CONFIG.SQLITE_LOCK_RETRY_TIMEOUT
 SQLITE_LOCK_RETRY_INTERVAL = CONFIG.SQLITE_LOCK_RETRY_INTERVAL
 SQLITE_MEMORY_HEADROOM = sqlite_memory_headroom
 ADMIN_TIMING_HEADER = "X-ArchiveBox-Admin-Timing"
+ADMIN_TIMING_EXCLUDE_QUERY = {"_embedded": "crawl"}
 MIGRATION_PROGRESS = {
     "enabled": CONFIG.SHOW_PROGRESS,
     "console": "abx_dl.cli.ProgressConsole",
@@ -97,6 +98,7 @@ INSTALLED_APPS = [
     "django_search_query_input",
     "django_search_stream",
     "django_folder_sidebar",
+    "django_rule_query",
     # Django default apps
     "django.contrib.auth",
     "django.contrib.contenttypes",

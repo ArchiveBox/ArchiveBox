@@ -26,6 +26,7 @@ from archivebox.core.admin_snapshots import SnapshotActionForm
 from archivebox.core.permissions import can_view_snapshots, scoped_records
 from archivebox.core.models import Snapshot, SnapshotTag, Tag
 from archivebox.core.tag_merge import MERGE_MAX_TAGS, merge_selected_tags
+from django_tag_editor.widgets import tag_rename_input
 from archivebox.core.widgets import TagEditorWidget
 from archivebox.core.tag_util import add_snapshot_counts, annotate_tag_snapshot_counts, build_tag_card, get_matching_tags, rename_tag
 from archivebox.core.routes_util import build_snapshot_export_urls, domain_favicon_url
@@ -138,8 +139,8 @@ class TagAdmin(BaseModelAdmin):
     )
 
     class Media(BaseModelAdmin.Media):
-        css = {"all": ("admin-tag-rename.css",)}
-        js = ("admin-tag-rename.js",)
+        css = {"all": ("django_tag_editor/admin-tag-rename.css",)}
+        js = ("django_tag_editor/admin-tag-rename.js",)
 
     def get_urls(self):
         return [
@@ -157,19 +158,10 @@ class TagAdmin(BaseModelAdmin):
             change_url = reverse("admin:core_tag_change", args=[tag.pk])
             if not self.has_change_permission(request, tag):
                 return format_html('<a href="{}">{}</a>', change_url, tag.name)
-            return format_html(
-                '<span class="tag-inline-cell" data-tag-rename-url="{}">'
-                '<a class="tag-inline-name" href="{}">{}</a>'
-                '<button type="button" class="tag-inline-pencil" aria-label="Rename tag {}" title="Rename tag">'
-                '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" '
-                'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
-                '<path d="m15 5 4 4M4 20l4.5-1 11-11a2.8 2.8 0 0 0-4-4l-11 11L4 20Z"/></svg></button>'
-                '<input class="tag-inline-input" type="text" maxlength="{}" aria-label="Tag name" autocomplete="off" hidden>'
-                '<span class="tag-inline-error" role="alert" hidden></span></span>',
-                reverse("admin:core_tag_rename", args=[tag.pk]),
+            return tag_rename_input(
+                tag.name,
                 change_url,
-                tag.name,
-                tag.name,
+                reverse("admin:core_tag_rename", args=[tag.pk]),
                 cast(Field, Tag._meta.get_field("name")).max_length,
             )
 

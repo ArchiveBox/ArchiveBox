@@ -13,7 +13,7 @@ from django.conf import settings
 from django.core.handlers.asgi import ASGIRequest
 from django.core.exceptions import EmptyResultSet, PermissionDenied, ValidationError
 from django.core.paginator import InvalidPage
-from django.urls import path, re_path, reverse
+from django.urls import path, re_path, reverse, reverse_lazy
 from django.shortcuts import get_object_or_404, redirect, render
 from django.http import HttpResponse, HttpResponseBadRequest, Http404, HttpRequest
 from django.utils import timezone
@@ -21,7 +21,7 @@ from django.utils.dateformat import DateFormat
 from django.utils.html import format_html
 from django.utils.safestring import mark_safe
 from django.utils.cache import patch_vary_headers
-from django.utils.translation import gettext
+from django.utils.translation import gettext, gettext_lazy
 from django.db.models import BooleanField, Count, Prefetch
 from django.db.models.expressions import Col, RawSQL
 from django.db.models.lookups import Lookup
@@ -46,7 +46,8 @@ from django_queryset_pagination.paginators import (
 from archivebox.misc.logging_util import printable_filesize
 from archivebox.misc.serve_static import serve_static_with_byterange_support
 from archivebox.search.admin import SearchResultsAdminMixin, SearchResultsChangeList, cached_search_rank_page
-from archivebox.search.views import search_row_cursor, snapshot_search_stream_view, streamed_page_ids
+from django_search_stream import search_row_cursor
+from archivebox.search.views import snapshot_search_stream_view, streamed_page_ids
 from archivebox.search.query import (
     SNAPSHOT_PROVENANCE_SCOPES,
     IncompleteSearch,
@@ -87,7 +88,7 @@ from archivebox.base_models.admin import BaseModelAdmin, ConfigEditorMixin
 from archivebox.core.models import Tag, Snapshot, ArchiveResult, Folder
 from archivebox.core.list_results_util import favicon_results, load_snapshot_list_results, snapshot_favicon_data
 from archivebox.crawls.models import Crawl
-from archivebox.core.admin_timing import timed_admin_view
+from django_admin_timing import timed_admin_view
 from archivebox.core.snapshot_list_cache import read_snapshot_list, snapshot_list_key
 from archivebox.core.admin_archiveresults import render_archiveresults_list
 from archivebox.progressmonitor.views import progress_endpoint
@@ -155,8 +156,9 @@ class SnapshotDomainListFilter(admin.SimpleListFilter):
 class SnapshotFolderListFilter(admin.SimpleListFilter):
     title = "folder"
     parameter_name = "folder"
-    template = "admin/record_filter.html"
-    picker_kind = "folder"
+    template = "django_record_picker/record_filter.html"
+    picker_label = gettext_lazy("Find a folder")
+    picker_endpoint = reverse_lazy("api-1:folders_autocomplete")
 
     @staticmethod
     def selected_folder(request):
@@ -207,8 +209,10 @@ class SnapshotFolderListFilter(admin.SimpleListFilter):
 class TagNameListFilter(admin.SimpleListFilter):
     title = "By tag name"
     parameter_name = "tag"
-    template = "admin/record_filter.html"
-    picker_kind = "tag"
+    template = "django_record_picker/record_filter.html"
+    picker_label = gettext_lazy("Find a tag")
+    picker_endpoint = reverse_lazy("api-1:tags_autocomplete")
+    picker_inline = True
 
     def lookups(self, request, model_admin):
         selected = self.value()
@@ -2152,7 +2156,7 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
     @admin.action(description="🕸️ Crawl outlinks", permissions=["crawl_outlinks"])
     def crawl_outlinks(self, request, queryset, *, entire_domain=False):
         from django.template.response import TemplateResponse
-        from archivebox.crawls.admin import CrawlAdminForm
+        from django_url_rules.filters import generated_host_allowlist
         from archivebox.misc.util import iri_to_uri, validate_url
 
         urls = queryset.order_by().values_list("url", flat=True).iterator(chunk_size=2000)
@@ -2194,7 +2198,7 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
                 crawl_timeout="3600",
                 url_filters_same_domain_only=True,
                 url_filters_subpaths_only=False,
-                url_filters_allowlist=CrawlAdminForm.generated_host_allowlist(source),
+                url_filters_allowlist=generated_host_allowlist(source),
             )
         return TemplateResponse(
             request,

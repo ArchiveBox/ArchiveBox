@@ -1,10 +1,9 @@
 __package__ = "archivebox.core"
 
-import re
 from django import forms
 from django.template.loader import render_to_string
 from django.templatetags.static import static
-from django.urls import reverse
+from django.urls import reverse, reverse_lazy
 
 from django_record_picker.widgets import RecordPicker
 from django_tag_editor import widgets as tag_widgets
@@ -23,7 +22,7 @@ class FolderPicker(RecordPicker):
             options["data-picker-destination"] = "true"
         if exclude:
             options["data-picker-exclude"] = str(exclude)
-        super().__init__("/api/v1/core/folders/autocomplete/", label="Find a folder", attrs=options)
+        super().__init__(reverse_lazy("api-1:folders_autocomplete"), label="Find a folder", attrs=options)
 
     def format_value(self, value):
         from django_compact_uuid import compact_uuid
@@ -51,8 +50,8 @@ class TagEditorWidget(tag_widgets.TagEditorWidget):
         super().__init__(
             attrs,
             queryset=Tag.objects.all(),
-            autocomplete_url="/api/v1/core/tags/autocomplete/",
-            create_url="/api/v1/core/tags/create/",
+            autocomplete_url=reverse_lazy("api-1:tags_autocomplete"),
+            create_url=reverse_lazy("api-1:tags_create"),
             create_redirect=create_redirect,
             single_name=single_name,
         )
@@ -63,10 +62,10 @@ class InlineTagEditorWidget(tag_widgets.InlineTagEditorWidget):
         super().__init__(
             object_id=snapshot_id,
             editable=editable,
-            autocomplete_url="/api/v1/core/tags/autocomplete/",
-            add_url="/api/v1/core/tags/add-to-snapshot/",
-            remove_url="/api/v1/core/tags/remove-from-snapshot/",
-            tag_url="/admin/core/snapshot/?tags__id__exact=",
+            autocomplete_url=reverse_lazy("api-1:tags_autocomplete"),
+            add_url=reverse_lazy("api-1:tags_add_to_snapshot"),
+            remove_url=reverse_lazy("api-1:tags_remove_from_snapshot"),
+            tag_url=reverse("admin:core_snapshot_changelist") + "?tags__id__exact=",
         )
 
 
@@ -76,24 +75,16 @@ class URLFiltersWidget(url_widgets.URLFiltersWidget):
     def media(self):
         return forms.Media()
 
+    allowlist_label = "Limit crawl to"
+    toggles = (*url_widgets.URLFiltersWidget.toggles, "only_new")
+
     def render(self, name, value, attrs=None, renderer=None):
-        value = value if isinstance(value, dict) else {}
-        attrs = dict(attrs or {})
-        attrs["id"] = re.sub(r"[^A-Za-z0-9_]", "_", str(attrs.get("id", name))) or name
         context = self.get_context(name, value, attrs)
-        context["fields"][0]["label"] = "Limit crawl to"
         context.update(
             preview_url=reverse("config-url-rules-preview"),
             catalog_url=static("url-presets.json"),
             control_template="config/url_rules_control.html",
             input_class="plugin-config-input",
-            persona_id=value.get("persona_id"),
-            only_new=value.get("only_new"),
-            show_toggles=True,
+            persona_id=value.get("persona_id") if isinstance(value, dict) else None,
         )
         return render_to_string("config/url_filters.html", context)
-
-    def value_from_datadict(self, data, files, name):
-        value = super().value_from_datadict(data, files, name)
-        value["only_new"] = data.get(f"{name}_only_new") in ("1", "on", "true")
-        return value

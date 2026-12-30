@@ -14,7 +14,8 @@ from archivebox.search.config import (
     get_search_mode_options,
 )
 from archivebox.search.query import MAX_SEARCH_RANK_IDS, IncompleteSearch, filter_search_ids, query_search_index, url_search_q
-from archivebox.search.views import get_cached_admin_search_state, ranked_page_ids, snapshot_search_queryset
+from django_search_backends import ranked_page_ids
+from archivebox.search.views import get_cached_admin_search_state, normalize_search_result_id, snapshot_search_queryset
 
 
 class CachedSearchRank(Expression):
@@ -51,7 +52,7 @@ def cached_search_rank_page(request, *, start, size):
     scope = getattr(request, "_archivebox_search_rank_scope", None)
     if scope is None or "o" in request.GET:
         return None
-    return ranked_page_ids(scope, request._archivebox_search_ranks, start=start, size=size)
+    return ranked_page_ids(scope, request._archivebox_search_ranks, start=start, size=size, normalize=normalize_search_result_id)
 
 
 class SearchResultsChangeList(ChangeList):

@@ -80,7 +80,7 @@ def test_search_waits_for_final_table(live_server, admin_user, crawl, browser_ru
         expect(status).to_be_hidden()
         cdp.detach()
         assert page.locator(".snapshot-library > #content-main").evaluate("e => getComputedStyle(e).backgroundColor") == page.locator(
-            ".snapshot-pagination",
+            ".queryset-pagination",
         ).evaluate("e => getComputedStyle(e).backgroundColor")
         for suffix in ("", "grid/"):
             page.goto(f"{admin_url}/admin/core/snapshot/{suffix}?q=zoneinfo")
@@ -92,7 +92,7 @@ def test_search_waits_for_final_table(live_server, admin_user, crawl, browser_ru
             reserved = page.locator("#container").evaluate("e => parseFloat(getComputedStyle(e, '::after').height) || 0")
             assert footer is not None
             assert footer["y"] + footer["height"] == pytest.approx(1000 - reserved, abs=2)
-            expect(page.locator(".snapshot-pagination-summary")).to_have_text("Page 1 of 1 · 1 snapshot")
+            expect(page.locator(".queryset-pagination-summary")).to_have_text("Page 1 of 1 · 1 snapshot")
             expect(page.locator(".changelist-footer .snapshot-list-exports")).to_have_count(0)
             # The same controls remain available from the existing sidebar.
             expect(page.locator("#folder-sidebar .library-export-toggle")).to_have_count(1)
