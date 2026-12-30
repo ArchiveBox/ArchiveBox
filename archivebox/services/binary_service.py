@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import json
 from collections.abc import Mapping
 from datetime import datetime
@@ -17,10 +16,10 @@ from abxpkg.binary_service import BinaryEvent, BinaryRequestEvent
 from abxpkg.config import load_derived_cache, resolve_env_projection
 from abxpkg.exceptions import BinaryInstallError
 from abxbus import BaseEvent, EventBus
-from abx_dl.services.base import BaseService
+from django_abxbus import Projection
 
 
-class ArchiveBoxBinaryService(BaseService):
+class ArchiveBoxBinaryService(Projection):
     """Preserve ArchiveBox's legacy Binary Process rows around abxpkg requests."""
 
     LISTENS_TO = [BinaryRequestEvent, BinaryEvent]
@@ -32,7 +31,6 @@ class ArchiveBoxBinaryService(BaseService):
         self.installed: set[tuple[str, str, str, str]] | None = None
         self.process_ids_by_request_id: dict[str, str] = {}
         self.install_error: BinaryInstallError | None = None
-        self._missing_finalize_tasks: set[asyncio.Task] = set()
         # Explicit install and queue requests have their own lifecycle. During
         # a crawl, abxpkg first validates the actual local tool. Reusing that
         # installation must not manufacture another install process.
@@ -79,12 +77,7 @@ class ArchiveBoxBinaryService(BaseService):
         from archivebox.machine.models import Binary, Machine, Process
         from django_machine_process.models import canonical_binary_name
 
-        request = await self.bus.find(
-            BinaryRequestEvent,
-            past=True,
-            future=False,
-            where=lambda candidate: self.bus.event_is_child_of(event, candidate),
-        )
+        request = await self.find_ancestor(event, BinaryRequestEvent)
         request = request if isinstance(request, BinaryRequestEvent) else None
         binary_name = canonical_binary_name(event.name)
         if self.crawl and request is not None:
@@ -247,34 +240,14 @@ class ArchiveBoxBinaryService(BaseService):
         process.status = Process.StatusChoices.EXITED
         await process.asave(update_fields=["ended_at", "stderr", "exit_code", "status", "modified_at"])
 
-    async def _finalize_request_when_done(self, request: BinaryRequestEvent) -> None:
-        try:
-            await request.wait(timeout=request.event_timeout)
-        except TimeoutError:
-            await self._finalize_missing_process(request)
-            return
-        binary_event = await self.bus.find(
+    async def on_BinaryRequestEvent__schedule_missing_finalize(self, request: BinaryRequestEvent) -> None:
+        self.finalize_if_missing(
+            request,
             BinaryEvent,
-            child_of=request,
-            past=True,
-            future=False,
+            self._finalize_missing_process,
             name=request.name,
             where=lambda candidate: bool(candidate.abspath),
         )
-        if not isinstance(binary_event, BinaryEvent):
-            await self._finalize_missing_process(request)
-
-    def _schedule_missing_finalize(self, request: BinaryRequestEvent) -> None:
-        task = asyncio.create_task(self._finalize_request_when_done(request))
-        self._missing_finalize_tasks.add(task)
-        task.add_done_callback(lambda done: self._missing_finalize_tasks.discard(done) or (None if done.cancelled() else done.exception()))
-
-    async def flush_missing_finalizers(self) -> None:
-        if self._missing_finalize_tasks:
-            await asyncio.gather(*tuple(self._missing_finalize_tasks), return_exceptions=False)
-
-    async def on_BinaryRequestEvent__schedule_missing_finalize(self, request: BinaryRequestEvent) -> None:
-        self._schedule_missing_finalize(request)
 
     def _process_output_dir(self, binary, request: BinaryRequestEvent) -> Path:
         raw_output_dir = str(request.extra_context.get("output_dir") or "").strip()

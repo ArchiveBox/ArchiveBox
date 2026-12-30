@@ -41,6 +41,7 @@ dependencies = [
     ### Django libraries
     "setuptools>=84.1.0",   # for: django 5 on python >=3.12, distutils is no longer in stdlib but django 5.1 expects distutils (TODO: check if this can be removed eventually)
     "django>=6.1.4",
+    "django-abxbus @ https://github.com/ArchiveBox/django-abxbus/archive/cc74a0b9593aad965781099fac32e70bcc092b0c.tar.gz",
     "django-admin-change-form @ https://github.com/ArchiveBox/django-admin-change-form/archive/f8cbf7d9d24f3a400583bf177d206a391dc066d4.tar.gz",
     "django-admin-change-list @ https://github.com/ArchiveBox/django-admin-change-list/archive/0d41e4514134bebcc88e549e2d127605fe9bdee8.tar.gz",
     "django-admin-timing @ https://github.com/ArchiveBox/django-admin-timing/archive/f0298ed81dc3d59cc8092ae710fd697056bcb3ca.tar.gz",

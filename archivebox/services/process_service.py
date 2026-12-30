@@ -9,12 +9,11 @@ from datetime import datetime
 from pathlib import Path
 from typing import ClassVar
 
-from asgiref.sync import sync_to_async
 from django.utils import timezone
 
 from abxbus import BaseEvent
 from abx_dl.events import ProcessCompletedEvent, ProcessStartedEvent, SnapshotEvent
-from abx_dl.services.base import BaseService
+from django_abxbus import Projection, drain_write, measure_write
 
 
 def parse_event_datetime(value: str | None):
@@ -31,33 +30,10 @@ def parse_event_datetime(value: str | None):
 
 async def save_hook_event(callback, event, *args, **kwargs):
     """Time the existing thread-sensitive handoff without logging hook inputs."""
-    from django.db import connection
-
     queued = time.monotonic()
     timestamp = parse_event_datetime(event.start_ts if isinstance(event, ProcessStartedEvent) else event.end_ts)
     age = (timezone.now() - timestamp).total_seconds() if timestamp else 0
-    queries = 0
-    driver = 0.0
-
-    def measure(execute, sql, params, many, context):
-        nonlocal queries, driver
-        before = time.monotonic()
-        queries += 1
-        try:
-            return execute(sql, params, many, context)
-        finally:
-            driver += time.monotonic() - before
-
-    def save():
-        entered = time.monotonic()
-        cpu = time.thread_time()
-        # Django's migration guard surrounds this wrapper. Driver time is
-        # nested in worker time, which also includes guard checks and commit.
-        with connection.execute_wrapper(measure):
-            result = callback(event, *args, **kwargs)
-        return result, entered, time.monotonic(), time.thread_time() - cpu
-
-    result, entered, finished, cpu = await sync_to_async(save, thread_sensitive=True)()
+    result, timing = await measure_write(callback, event, *args, **kwargs)
     returned = time.monotonic()
     if age + returned - queued >= 1 or os.environ.get("ARCHIVEBOX_PERF_TRACE") == "1":
         logging.getLogger(__name__).info(
@@ -66,12 +42,12 @@ async def save_hook_event(callback, event, *args, **kwargs):
             event.hook_name,
             getattr(event, "pid", 0),
             age * 1000,
-            (entered - queued) * 1000,
-            (finished - entered) * 1000,
-            cpu * 1000,
-            queries,
-            driver * 1000,
-            (returned - finished) * 1000,
+            timing.queue * 1000,
+            timing.worker * 1000,
+            timing.cpu * 1000,
+            timing.queries,
+            timing.driver * 1000,
+            timing.resume * 1000,
         )
     return result
 
@@ -104,7 +80,7 @@ def normalize_process_env(env: dict) -> dict:
     return normalized
 
 
-class ProcessService(BaseService):
+class ProcessService(Projection):
     LISTENS_TO: ClassVar[list[type[BaseEvent]]] = [
         ProcessStartedEvent,
         ProcessCompletedEvent,
@@ -188,12 +164,7 @@ class ProcessService(BaseService):
             self.running_hooks[event.pid] = event.subprocess
         process = await save_hook_event(self._save_started_process_to_db, event)
         if event.hook_name.startswith("on_Snapshot"):
-            snapshot_event = await self.bus.find(
-                SnapshotEvent,
-                past=True,
-                future=False,
-                where=lambda candidate: self.bus.event_is_child_of(event, candidate),
-            )
+            snapshot_event = await self.find_ancestor(event, SnapshotEvent)
             if snapshot_event is not None:
                 from .archive_result_service import mark_archiveresult_started
 
@@ -288,13 +259,8 @@ class ProcessService(BaseService):
         # made every exit wait for every earlier exit to rejoin the ORM
         # executor between queries. Submit once, keeping ordinary autocommit
         # so no database lock spans config processing or another statement.
-        write = asyncio.create_task(save_hook_event(self._save_completed_process_to_db, event))
-        try:
-            return await asyncio.shield(write)
-        except asyncio.CancelledError:
-            # Cleanup must see the real exit even if the waiter timed out.
-            await write
-            raise
+        # Cleanup must see the real exit even if the waiter timed out.
+        return await drain_write(save_hook_event(self._save_completed_process_to_db, event))
 
     def _save_completed_process_to_db(self, event: ProcessCompletedEvent) -> dict | None:
         from django.db.models import Exists

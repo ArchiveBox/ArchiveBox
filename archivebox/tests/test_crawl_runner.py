@@ -458,7 +458,7 @@ def test_runner_task_context_clears_inherited_abxbus_handler_context(tmp_path):
 
     async def on_crawl(event):
         assert in_handler_context() is True
-        task = asyncio.create_task(emit_from_runner_task(), context=runner_module._runner_task_context())
+        task = asyncio.create_task(emit_from_runner_task(), context=runner_module.task_context())
         await task
 
     bus.on(CrawlEvent, on_crawl)
