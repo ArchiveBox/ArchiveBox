@@ -666,6 +666,14 @@ while [[ "$capture_index" -lt "${#VIEWS[@]}" ]]; do
                 'import os; from screenshot_gallery_helpers import prepare_snapshot_list_view; prepare_snapshot_list_view(os.environ["PLUGIN_SCREENSHOT_PLAN"], os.environ["UI_SCREENSHOT_NAME"])'
         ) || { record_unavailable "$name"; continue; }
     fi
+    # A timegate redirects to a capture-specific path. Validate that exact
+    # destination just as we do for the other saved snapshot views.
+    if [[ "$expected_path" == /archive/https://* || "$expected_path" == /archive/http://* ]]; then
+        expected_path="$(cd "$DATA_DIR" && UI_SCREENSHOT_PATH="$expected_path" uv run --no-sync --project "$REPO_DIR" archivebox manage shell --no-imports -c \
+            'import os; from screenshot_gallery_helpers import prepare_snapshot_view; print(prepare_snapshot_view(os.environ["UI_SCREENSHOT_PATH"]))'
+        )" || { record_unavailable "$name"; continue; }
+        url="$PUBLIC_BASE_URL$expected_path"
+    fi
     if [[ "$capture_mode" == "live-progress" ]]; then
         EXAMPLE_CAPTURE_STARTED_AT="$( (
             cd "$DATA_DIR"
