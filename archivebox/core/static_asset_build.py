@@ -81,7 +81,7 @@ def _write_snapshot_list_assets(files: dict[str, Path], directory: Path) -> None
         "library/folders.css",
         "admin/css/responsive.css",
         "admin.css",
-        "django_search_query_input/field.css",
+        "django_abx_search/field.css",
         "search/field.css",
         "progress-monitor.css",
     )
@@ -101,7 +101,7 @@ def _write_snapshot_list_assets(files: dict[str, Path], directory: Path) -> None
 
     scripts = (
         "search/field.js",
-        "django_search_query_input/field.js",
+        "django_abx_search/field.js",
         "django_folder_sidebar/folders.js",
         "django_tag_editor/tag-layout.js",
         "library/layout.js",

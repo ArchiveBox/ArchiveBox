@@ -1,6 +1,6 @@
 {% if public or opts.app_label == "core" and opts.model_name == "snapshot" and not embedded_changelist %}
 {% load static %}
-<script src="{% static 'django_search_stream/search_stream.js' %}"></script>
+<script src="{% static 'django_abx_search/search_stream.js' %}"></script>
 <script>
   (function() {
     if (window.archiveboxSnapshotSearchStreamReady) return;

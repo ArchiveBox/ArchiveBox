@@ -1,4 +1,4 @@
-{% extends "django_queryset_pagination/pagination.html" %}
+{% extends "django_abx_search/pagination.html" %}
 {% load core_tags %}
 {% block classes %}paginator {{ block.super }}{% endblock %}
 {% block attributes %}aria-label="Snapshot pages"{% if cl.pagination_pending %} data-pagination-pending{% elif cl.result_count_exact %} data-total="{{ cl.display_result_count }}"{% endif %}{% endblock %}

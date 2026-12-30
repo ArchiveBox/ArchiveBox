@@ -194,7 +194,7 @@ def search_external_snapshots(query, *, search_mode, user, config):
 
 
 def test_external_operator():
-    from archivebox.search.backends import external_query
+    from django_abx_search.language import external_query
 
     providers = {"archive": "peer"}
     assert external_query('peer:"archive.org" "NASA science"', providers) == ("archive", {"archive.org"}, '"NASA science"')

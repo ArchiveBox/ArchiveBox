@@ -487,7 +487,7 @@ def test_ordered_stream_continues_past_sparse_related_matches(crawl, field):
     from django.test.utils import CaptureQueriesContext
 
     from archivebox.core.models import ArchiveResult
-    from django_queryset_pagination.paginators import iter_queryset_page
+    from django_abx_search.pagination.paginators import iter_queryset_page
     from archivebox.search.interpreter import SnapshotSearch
 
     rows = Snapshot.objects.bulk_create(

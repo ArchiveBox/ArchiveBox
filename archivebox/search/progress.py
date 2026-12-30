@@ -5,7 +5,7 @@ import os
 import sys
 import time
 
-from django_search_stream import SearchProgress as BaseSearchProgress
+from django_abx_search.stream import SearchProgress as BaseSearchProgress
 from archivebox.plugins.output_groups import display_plugin_name
 
 

@@ -3,7 +3,8 @@ __package__ = "archivebox.search"
 from functools import cache
 from typing import Any
 
-import django_search_backends
+from django_abx_search import backends
+from django_abx_search.language import external_query
 
 from archivebox.config.common import ArchiveBoxBaseConfig, get_config
 
@@ -12,7 +13,7 @@ def iter_backend_content_ids(command, query, *, environ, timeout, stop_event=Non
     """Read raw full-text hits through the provider's streaming interface."""
     from archivebox.plugins.discovery import get_plugin_app
 
-    ids = django_search_backends.iter_backend_content_ids(
+    ids = backends.iter_backend_content_ids(
         get_plugin_app(command.plugin_name),
         query,
         environ=environ,
@@ -48,11 +49,11 @@ def _search_backends():
 
 
 def get_available_backends(config=None) -> dict:
-    return django_search_backends.get_available_backends(_search_backends(), config or get_config())
+    return backends.get_available_backends(_search_backends(), config or get_config())
 
 
 def get_backend(config: ArchiveBoxBaseConfig | dict[str, Any] | None = None, **config_kwargs: Any) -> Any:
-    return django_search_backends.get_backend(_search_backends(), config or get_config(**config_kwargs))
+    return backends.get_backend(_search_backends(), config or get_config(**config_kwargs))
 
 
 def external_search_providers(request):
@@ -69,57 +70,6 @@ def external_search_providers(request):
     }
 
 
-def external_query(query, providers):
-    """Extract provider restrictions from a normal search expression."""
-    import json
-    from django_search_query_language import Expr, Term, leaves
-    from archivebox.search.language import parse
-
-    fields = {key: name for name, key in providers.items() if key}
-    if not any(key + ":" in query.lower() for key in fields):
-        return None, set(), query
-
-    # A remote service may accept fields unknown to the local Snapshot model.
-    # The existing parser's unrestricted field mode keeps these operands intact.
-    tree = parse(query, django=True)
-    terms = tree.args if isinstance(tree, Expr) and tree.op == "and" else (tree,)
-    sources, remaining = set(), []
-    provider = None
-
-    def render(node):
-        if isinstance(node, Term):
-            if node.field == "word":
-                return node.value
-            if node.field == "literal":
-                return json.dumps(node.value, ensure_ascii=False)
-            value = json.dumps(node.value, ensure_ascii=False) if any(c in node.value for c in ' ()~"\\\t\n') else node.value
-            return f"{node.field}:{value}"
-        if node.op == "not":
-            return "~" + render(node.args[0])
-        return "(" + (" " + node.op.upper() + " ").join(map(render, node.args)) + ")"
-
-    for term in terms:
-        if not any(t.field.lower() in fields for t in leaves(term)):
-            remaining.append(term)
-            continue
-        # A selector may narrow a whole query or combine alternative sources.
-        # Never broaden an ambiguous OR or negative selector into a broadcast.
-        group = term.args if isinstance(term, Expr) and term.op == "or" else (term,)
-        for item in group:
-            if not isinstance(item, Term) or item.field.lower() not in fields:
-                raise ValueError("Choose the search source outside the expression")
-            name = fields[item.field.lower()]
-            if provider and name != provider:
-                raise ValueError("Choose one search provider")
-            provider = name
-            sources.add(item.value.lower())
-    return provider, sources, " ".join(map(render, remaining)) if provider else query
-
-
-def external_snapshots(request, url=None):
-    return list(iter_external_snapshots(request, url))
-
-
 def iter_external_snapshots(request, url=None, *, stop_event=None):
     """Fetch display-only rows from enabled application plugins for admin search."""
     import hashlib
@@ -134,7 +84,7 @@ def iter_external_snapshots(request, url=None, *, stop_event=None):
     from archivebox.core.routes_util import domain_favicon_url
     from archivebox.plugins.discovery import get_plugin_apps, get_plugin_catalog
     from archivebox.search.views import get_admin_search_cache_key
-    from django_search_stream import SEARCH_RESULT_CACHE_TTL
+    from django_abx_search.stream import SEARCH_RESULT_CACHE_TTL
 
     params = QueryDict(urlsplit(url).query) if url else request.GET
     # Local folder, tag and permission filters have no meaning on another

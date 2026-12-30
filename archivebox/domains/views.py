@@ -27,7 +27,7 @@ from archivebox.core.admin_site import archivebox_admin
 from archivebox.core.list_results_util import favicon_results, snapshot_favicon_data
 from archivebox.core.models import Snapshot
 from archivebox.core.domain_grouping import domain_key_from_url, domain_row_data, domains_with_nested_suffixes
-from django_queryset_pagination.paginators import queryset_page_count
+from django_abx_search.pagination.paginators import queryset_page_count
 from archivebox.progressmonitor.collection import _refresh_lock, refresh_context
 from archivebox.core.permissions import PERMISSIONS_PUBLIC, get_snapshot_permissions
 from archivebox.core.routes_util import build_original_url, build_snapshot_detail_url, build_snapshot_export_urls, is_snapshot_subdomain

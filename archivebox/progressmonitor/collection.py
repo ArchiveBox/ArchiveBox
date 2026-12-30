@@ -23,7 +23,7 @@ from time import time
 from django.conf import settings
 from django.core.cache import cache, caches
 from django.db import DatabaseError, close_old_connections, connections
-from django_queryset_pagination.db import preview_query_budget, preview_timed_out
+from django_abx_search.pagination.db import preview_query_budget, preview_timed_out
 from django.db.models import Count, Exists, F, Max, Min, OuterRef, Q, RowRange, Subquery, Sum, Window
 from django.db.models.functions import Coalesce, Greatest, Now, Substr
 from django.utils import timezone
@@ -526,7 +526,7 @@ def snapshot_list_count(queryset, *, refresh=True):
         def refresh_counts():
             try:
                 close_old_connections()
-                from django_queryset_pagination.paginators import queryset_page_count
+                from django_abx_search.pagination.paginators import queryset_page_count
 
                 count = queryset_page_count(queryset)
                 if count is not None:
