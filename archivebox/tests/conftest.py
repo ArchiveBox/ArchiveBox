@@ -1460,7 +1460,7 @@ from archivebox.workers.supervisord_util import get_existing_supervisord_process
 supervisor = get_existing_supervisord_process(quiet=True)
 workers = {}
 if supervisor:
-    for name in ("worker_uvicorn", "worker_sonic", "worker_runner", "worker_runner_maintenance"):
+    for name in ("worker_uvicorn", "worker_sonic", "worker_runner", "worker_maintenance"):
         workers[name] = get_worker(supervisor, name)
 print(json.dumps(workers, default=str))
 """,

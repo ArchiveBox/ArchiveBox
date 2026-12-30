@@ -63,7 +63,7 @@
     function escapeAttr(value) {
         return escapeHtml(value).replace(/`/g, '&#96;');
     }
-    function stableSnapshotMedia(snapshot, tabButton) {
+    function stableSnapshotMedia(snapshot, tabButton, preview = !tabButton) {
         // The progress endpoint can briefly omit media URLs while ArchiveResult
         // rows settle. Keep displaying the last *loaded* image while probing
         // new URLs offscreen: an output URL may 404 until its capture finishes.
@@ -74,7 +74,7 @@
             media.favicon_next_probe = 0;
             media.favicon_retry_delay = 5000;
         }
-        if (!tabButton && snapshot.preview_url) {
+        if (preview && snapshot.preview_url) {
             if (snapshot.preview_url !== media.preview_url) {
                 media.preview_url = snapshot.preview_url;
                 media.preview_next_probe = 0;
@@ -84,8 +84,8 @@
         }
         if (snapshotId) snapshotMedia.set(snapshotId, media);
         probeSnapshotImage(media, 'favicon', tabButton);
-        // A tab only needs its icon. The viewport owns screenshot loading.
-        if (!tabButton) probeSnapshotImage(media, 'preview');
+        // Tabs and compact rows only need icons. Leave screenshot loading to the open view.
+        if (preview) probeSnapshotImage(media, 'preview');
         return media;
     }
     function probeSnapshotImage(media, kind, tabButton) {
@@ -802,6 +802,7 @@
                 title: snapshot[2],
                 status: snapshot[3] || 'queued',
                 rate_limited_until: snapshot[4],
+                favicon_url: snapshot[5],
             };
         }
         const statusIcon = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg>';
@@ -819,6 +820,13 @@
         // starts over from scratch when its crawl runs again. Show it with the
         // queue, not as an active capture with stale hook badges.
         const isInterruptedWaiting = snapshot.status === 'started' && snapshot.worker_state === 'interrupted';
+        const collapsible = monitor.dataset.progressScope !== 'snapshot' && (snapshot.status === 'started' || snapshot.all_plugins?.length > 0);
+        const compact = isIdleQueued || isInterruptedWaiting || (collapsible && expandedSnapshot !== snapshot.id);
+        const media = stableSnapshotMedia(snapshot, null, !compact);
+        const faviconHtml = media.favicon_ready_src
+            ? `<img class="snapshot-favicon" data-stable-media="favicon" data-media-url="${escapeAttr(media.favicon_ready_url)}" src="${escapeAttr(media.favicon_ready_src)}" alt="" decoding="async" loading="lazy" onload="this.dataset.loaded='1'" onerror="failedProgressImage(this)">`
+            : '';
+        const icon = faviconHtml || `<span class="snapshot-favicon">${statusIcon}</span>`;
         if (isIdleQueued || isInterruptedWaiting) {
             const queuedUrl = snapshot.full_url || snapshot.url || '(no URL)';
             const queuedTooltip = (snapshot.title && snapshot.title !== queuedUrl ? `${snapshot.title}\n${queuedUrl}` : queuedUrl)
@@ -835,9 +843,10 @@
                 : renderStatusBadge(isInterruptedWaiting ? 'interrupted' : 'queued');
             return `
             <div class="snapshot-item queued-compact" data-snapshot-id="${escapeAttr(snapshot.id || '')}">
-                <div class="snapshot-header">
+                <div class="snapshot-header parallel">
                     <a class="snapshot-header-link" href="${adminUrl}" title="${escapeAttr(queuedTooltip)}">
                         <span class="snapshot-queued-icon"></span>
+                        ${icon}
                         <span class="snapshot-queued-label">${queuedLabel}</span>
                     </a>
                     ${history}
@@ -853,8 +862,7 @@
         const titleText = snapshot.title || urlText;
         // Keep rows compact even as the last siblings finish. Only build the
         // hook grid and load preview images for a snapshot the viewer opened.
-        const collapsible = monitor.dataset.progressScope !== 'snapshot' && (snapshot.status === 'started' || snapshot.all_plugins?.length > 0);
-        if (collapsible && expandedSnapshot !== snapshot.id) {
+        if (compact) {
             const hooks = snapshot.all_plugins || [];
             const running = hooks.filter(h => h.status === 'started');
             const foreground = running.find(h => !h.hook_name?.includes('.bg'));
@@ -865,6 +873,7 @@
             const total = snapshot.total_plugins || 0;
             const detail = running.map(h => h.label || h.plugin).join(', ') || stage;
             const toggle = `<button type="button" class="snapshot-toggle" aria-expanded="false" title="${escapeAttr(urlText + '\n' + detail)}">
+                ${icon}
                 <span class="snapshot-title">${escapeHtml(urlText.replace(/^https?:\/\//, ''))}</span>
                 ${snapshot.depth >= 1 ? `<span>Depth ${snapshot.depth}</span>` : ''}
                 <span class="snapshot-stage ${snapshot.navigation_error ? 'error' : work ? 'running' : ''}">${escapeHtml(stage)}</span>
@@ -876,10 +885,6 @@
                 <div class="snapshot-header parallel">${toggle}${snapshotDurationHtml || '<span class="duration-badge"></span>'}${cancelBtn}</div>
             </div>`;
         }
-        const media = stableSnapshotMedia(snapshot);
-        const faviconHtml = media.favicon_ready_src
-            ? `<img class="snapshot-favicon" data-stable-media="favicon" data-media-url="${escapeAttr(media.favicon_ready_url)}" src="${escapeAttr(media.favicon_ready_src)}" alt="" decoding="async" loading="lazy" onload="this.dataset.loaded='1'" onerror="failedProgressImage(this)">`
-            : '';
         const previewSrc = media.preview_ready_src || media.favicon_ready_src;
         const previewMediaUrl = media.preview_ready_src ? media.preview_ready_url : media.favicon_ready_url;
         const previewHtml = previewSrc
@@ -1524,7 +1529,7 @@
         }
         latestTree = data;
         // Keep the icon even when the selected tab's crawl is collapsed.
-        const visibleIds = new Set(data.active_crawls.flatMap(crawl => crawl.active_snapshots.map(snapshot => snapshot.id)));
+        const visibleIds = new Set(data.active_crawls.flatMap(crawl => crawl.active_snapshots.map(snapshot => snapshot.id || snapshot[0])));
         for (const tab of data.screencasts || []) visibleIds.add(tab.id);
         for (const id of snapshotMedia.keys()) {
             if (!visibleIds.has(id)) snapshotMedia.delete(id);

@@ -1183,7 +1183,7 @@ def scan_plugins(config, scanner, history=None):
     from archivebox.machine.models import Process
     from archivebox.plugins.host import plugin_command_env
     from archivebox.plugins.updates import scan_jobs
-    from archivebox.workers.archive_jobs import enqueue_archive_job
+    from archivebox.workers.archive_jobs import enqueue_archive_job, worker_types
 
     if "jobs" not in scanner:
         scanner["jobs"] = scan_jobs(config)
@@ -1191,10 +1191,8 @@ def scan_plugins(config, scanner, history=None):
     if not jobs:
         return 0
     if pending := scanner.get("pending"):
-        active = Process.objects.filter(pk__in=pending).exclude(status=Process.StatusChoices.EXITED)
-        if statuses := set(active.values_list("status", flat=True)):
-            if statuses == {Process.StatusChoices.QUEUED}:
-                scanner["queued"] = True
+        active = Process.objects.archive_jobs(worker_types(scanned=True)).filter(pk__in=pending)
+        if active.exclude(status=Process.StatusChoices.EXITED).exists():
             return 0
         scanner.pop("pending")
 
@@ -1241,7 +1239,6 @@ def scan_plugins(config, scanner, history=None):
                     with transaction.atomic():
                         queued = enqueue_archive_job(job["worker_type"], paths)
                     scanner.setdefault("pending", []).append(queued.pk)
-                    scanner["queued"] = True
             seen.update(ready.intersection(recent))
             if page and history is not None:
                 history[key] = page[-1].hex if len(page) == size else None
@@ -1383,7 +1380,6 @@ def continuous_rescan(listings: dict | None = None, *, config=None, state=None, 
             used += scan(state, SCAN_BUDGET - used, listings)
         if scanner is not None and (jobs := state.get("jobs")):
             scanner.setdefault("pending", []).extend(jobs.values())
-            scanner["queued"] = True
         save_checkpoint(checkpoint, state)
         logger.debug("Rescan used %d discovery operations", used)
     except Exception as error:

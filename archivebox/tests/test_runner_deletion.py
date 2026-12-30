@@ -62,13 +62,14 @@ def test_runner_retries_failed_deletion_without_blocking_captures(initialized_ar
     assert prepared.returncode == 0, prepared.stderr or prepared.stdout
     fixture = json.loads(prepared.stdout.strip().splitlines()[-1])
     protected = Path(fixture["path"])
-    worker_log = initialized_archive / "logs" / "worker_runner.log"
+    worker_log = initialized_archive / "logs" / "worker_maintenance.log"
     server = None
     try:
         server = start_archivebox_server(initialized_archive, port=port, env=env, log_name="delete-worker-server.log")
         wait_for_log(worker_log, "PermissionError", timeout=30)
         with use_archivebox_db(initialized_archive):
             assert Process.objects.filter(worker_type="worker_runner", status="running").exists()
+            assert Process.objects.filter(worker_type="worker_maintenance", status="running").exists()
             assert not Process.objects.filter(worker_type="worker_snapshot_delete").exists()
             assert Snapshot.objects.filter(pk=fixture["id"], status="deleting").exists()
             assert ArchiveResult.objects.filter(snapshot_id=fixture["id"]).exists()

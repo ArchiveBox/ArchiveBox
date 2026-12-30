@@ -234,7 +234,7 @@ def pending_persona_deletions(*, due=True, include_storage=False):
         kinds.append("storage-delete-local")
     if due:
         Machine.current()
-    pending = Process.objects.archive_jobs(kinds).filter(status="queued")
+    pending = Process.objects.archive_jobs(kinds, statuses=("queued",))
     return pending.filter(retry_at__lte=Now()) if due else pending
 
 
@@ -473,7 +473,7 @@ def drain_deletions(storage, *, local_only=False):
     kinds = ["storage-delete-local"]
     if storage.remote is not None:
         kinds.extend(["storage-delete", "storage-refresh"])
-    pending = Process.objects.archive_jobs(kinds, include_shared=True).filter(status="queued", retry_at__lte=Now()).order_by("retry_at")
+    pending = Process.objects.archive_jobs(kinds, statuses=("queued",), include_shared=True).filter(retry_at__lte=Now()).order_by("retry_at")
     for job in list(pending[:50]):
         try:
             target, model, pk, plugin, names, *details = signing.loads(job.cmd[0], salt=job.worker_type)
@@ -539,7 +539,7 @@ def queue_marked_deletion(directory, marker, remote, *, expired=False):
     cmd = cleanup_command(kind, capture, "", {name: marker}, marker=marker if expired else None)
     with transaction.atomic():
         if expired:
-            if Process.objects.archive_jobs([kind], include_shared=True).filter(status="queued", cmd=cmd).exists():
+            if Process.objects.archive_jobs([kind], statuses=("queued",), include_shared=True).filter(cmd=cmd).exists():
                 return
         elif directory.name in pending_deletions({directory.name}) or Snapshot.objects.filter(pk=directory.name).exists():
             return

@@ -905,7 +905,10 @@
 
 /* With several URLs in flight, keep the hook columns aligned as the
    number of running and finished hooks changes between polls. */
+/* Use the same inset and icon slots before and after a capture starts.
+   The URL and cancel button must stay put while the favicon loads. */
 #progress-monitor .snapshot-header.parallel { padding: 3px 8px; gap: 6px; }
+#progress-monitor .parallel .snapshot-header-link,
 #progress-monitor .snapshot-toggle {
     display: flex;
     align-items: center;
@@ -922,7 +925,9 @@
 }
 #progress-monitor .parallel .snapshot-toggle { flex: 1; }
 #progress-monitor .snapshot-toggle:hover { background: light-dark(#f3f7fc, var(--base)); }
-#progress-monitor .snapshot-toggle::before { flex: none; width: 5px; height: 5px; margin: 3px; }
+#progress-monitor .snapshot-toggle::before { flex: none; box-sizing: border-box; width: 7px; height: 7px; margin: 3.5px; }
+#progress-monitor .parallel .snapshot-favicon { position: static; transform: none; }
+#progress-monitor .parallel .snapshot-favicon svg { width: 100%; height: 100%; }
 #progress-monitor .snapshot-toggle[aria-expanded=true] { padding: 8px; }
 #progress-monitor .snapshot-toggle .snapshot-title { flex: 1; text-align: left; }
 #progress-monitor .snapshot-stage { width: 22%; overflow: hidden; text-overflow: ellipsis; text-align: left; }
@@ -938,12 +943,13 @@
     #progress-monitor .hook-counts [title="Succeeded"],
     #progress-monitor .snapshot-toggle .hook-progress { display: none; }
     #progress-monitor .hook-counts { width: auto; }
+    #progress-monitor .parallel .snapshot-header-link,
     #progress-monitor .snapshot-toggle { gap: 4px; }
     #progress-monitor .snapshot-toggle .progress-bar-container { width: 10%; }
 }
 @container (max-width: 480px) {
     #progress-monitor .parallel .snapshot-toggle { flex-wrap: wrap; }
-    #progress-monitor .snapshot-toggle .snapshot-title { flex-basis: 80%; }
+    #progress-monitor .snapshot-toggle .snapshot-title { flex-basis: calc(100% - 38px); }
     #progress-monitor .snapshot-stage { width: 47%; }
     #progress-monitor .snapshot-toggle .progress-bar-container { flex: 1; }
 }
@@ -1026,7 +1032,7 @@
     display: block;
 }
 #progress-monitor .snapshot-preview img:not([data-loaded]),
-#progress-monitor .snapshot-favicon:not([data-loaded]) {
+#progress-monitor img.snapshot-favicon:not([data-loaded]) {
     visibility: hidden;
 }
 #progress-monitor .snapshot-preview-loading {
@@ -1112,16 +1118,6 @@
 #progress-monitor .snapshot-progress {
     padding: 0 12px 8px;
 }
-#progress-monitor .snapshot-item.queued-compact .snapshot-header {
-    align-items: center;
-    gap: 8px;
-    padding: 5px 0;
-}
-#progress-monitor .snapshot-item.queued-compact .snapshot-header-link {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-}
 #content #result_list td.field-status_with_progress:has([data-rate-limited-until]) {
     width: 126px;
     max-width: 126px;
@@ -1161,7 +1157,7 @@ span[data-rate-limited-until] {
 #progress-monitor .snapshot-retry + .snapshot-retry { display: flex; color: light-dark(#526171, var(--muted)); }
 @container (max-width: 480px) {
     #progress-monitor .queued-compact .snapshot-header:has(.snapshot-retry) { gap: 4px; }
-    #progress-monitor .queued-compact .snapshot-header:has(.snapshot-retry) :is(.snapshot-queued-icon, .url-prefix) { display: none; }
+    #progress-monitor .queued-compact .snapshot-header:has(.snapshot-retry) .url-prefix { display: none; }
 }
 #progress-monitor .snapshot-queued-icon {
     flex: 0 0 6px;

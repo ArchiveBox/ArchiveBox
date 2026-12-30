@@ -271,7 +271,7 @@ def run_runner(
         # Only the capture runner enters the single-runner gate, recovers
         # crawls and renews their leases. Maintenance uses the individual
         # job claims and crawl locks and has its own supervised lifetime.
-        current.mark_running(process_type=Process.TypeChoices.WORKER, worker_type="worker_runner_maintenance", pwd=CONSTANTS.DATA_DIR)
+        current.mark_running(process_type=Process.TypeChoices.WORKER, worker_type="worker_maintenance", pwd=CONSTANTS.DATA_DIR)
         try:
             return run_pending_crawls(daemon=True, maintenance_only=True)
         finally:

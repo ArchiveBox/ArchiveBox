@@ -1004,7 +1004,7 @@ class ProcessEnvContains(IContains):
 
 
 class ProcessQuerySet(PagedQuerySet):
-    def archive_jobs(self, kinds, *, include_shared=False, all_machines=False):
+    def archive_jobs(self, kinds, *, statuses=(), claimed_at=None, include_shared=False, all_machines=False):
         """Return only this machine's registered work unless inspecting peers."""
         from archivebox.workers.archive_jobs import archive_jobs
         from archivebox.storage.cleanup import destination
@@ -1013,7 +1013,7 @@ class ProcessQuerySet(PagedQuerySet):
         kinds = tuple(kinds)
         if not kinds or not all(kind in jobs for kind in kinds):
             return self.none()
-        accepted = Q(process_type=Process.TypeChoices.WORKER, worker_type__in=kinds)
+        accepted = Q(process_type=Process.TypeChoices.WORKER)
         leased = [kind for kind in kinds if jobs[kind].get("leased")]
         if not all_machines:
             # A web-only server may submit a transfer to any worker using
@@ -1032,9 +1032,20 @@ class ProcessQuerySet(PagedQuerySet):
             accepted &= owned
         if leased:
             accepted &= ~Q(worker_type__in=leased) | Q(cmd__0=destination())
-        # Leave status as the indexable predicate. Otherwise SQLite picks
-        # worker_type and walks years of exited batches on every admin poll.
-        return self.filter(models.Case(models.When(accepted, then=True), default=False)).order_by()
+        types = Q(worker_type__in=kinds)
+        if claimed_at is not None:
+            # The storage worker renews retry_at while doing I/O. Ordinary
+            # commands run as subprocesses and have no such lease.
+            types = Q(worker_type__in=[kind for kind in kinds if kind not in leased]) | Q(worker_type__in=leased, retry_at__gt=claimed_at)
+        states = Q(status__in=statuses) if statuses else Q()
+        # SQLite must seek by status or it walks years of exited batches.
+        # PostgreSQL retains old "running" entries for every capture hook
+        # until vacuum. Polling that index rechecked 1.9M rows for four
+        # jobs. Let it seek by worker_type and retry_at instead. CASE keeps
+        # the other predicate out of the index choice on both engines.
+        by_type = "running" in statuses and connections[self.db].vendor == "postgresql"
+        seek, check = (types, states) if by_type else (states, types)
+        return self.filter(seek, models.Case(models.When(accepted & check, then=True), default=False)).order_by()
 
     def uploads(self, key, *, all_machines=False):
         rows = self.filter(status=Process.StatusChoices.RUNNING, env__STORAGE_UPLOAD=key)
@@ -1061,7 +1072,7 @@ class ProcessManager(models.Manager.from_queryset(ProcessQuerySet)):  # ty: igno
 
     if TYPE_CHECKING:
         # Django forwards these methods from ProcessQuerySet.
-        def archive_jobs(self, kinds, *, include_shared=False, all_machines=False) -> ProcessQuerySet: ...
+        def archive_jobs(self, kinds, *, statuses=(), claimed_at=None, include_shared=False, all_machines=False) -> ProcessQuerySet: ...
         def uploads(self, key, *, all_machines=False) -> ProcessQuerySet: ...
 
     def current(self) -> Process:

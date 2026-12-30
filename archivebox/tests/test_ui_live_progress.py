@@ -789,6 +789,20 @@ print(local)
                     page.goto(url)
                     card = page.locator(f'#progress-monitor .snapshot-item[data-snapshot-id="{snapshot.pk}"]')
                     if surface == "admin":
+                        waiting = page.locator(f'#progress-monitor .snapshot-item[data-snapshot-id="{queued.pk}"]')
+                        expect(waiting).to_be_visible()
+                        # A queued URL should stay in its column when capture starts,
+                        # even if the site has no saved icon or hooks wrap on mobile.
+                        for width in (320, 390, 520, 768, 1280):
+                            page.set_viewport_size({"width": width, "height": 844})
+                            for active_name, queued_name in (
+                                (".snapshot-title", ".snapshot-queued-label"),
+                                (".cancel-item-btn", ".cancel-item-btn"),
+                                (".snapshot-favicon", ".snapshot-favicon"),
+                            ):
+                                left = card.locator(active_name).bounding_box()
+                                right = waiting.locator(queued_name).bounding_box()
+                                assert left and right and abs(left["x"] - right["x"]) < 1, (width, active_name, left, right)
                         card.locator(".snapshot-toggle").click()
                     expect(card.locator(".snapshot-info")).to_be_visible()
                     for width in [390, 320, 520, 768, 1280]:
@@ -1912,10 +1926,16 @@ print(local)
         active_crawl = next(item for item in payload["active_crawls"] if item["id"] == str(crawl.pk))
         assert active_crawl["status"] == Crawl.StatusChoices.PAUSED
         assert active_crawl["pending_snapshots"] == 1
+        from archivebox.core.routes_util import domain_favicon_url
+
         assert active_crawl["active_snapshots"] == [
             [
                 str(snapshot.pk),
                 "https://example.com",
+                snapshot.title or "",
+                "queued",
+                None,
+                domain_favicon_url(snapshot.url),
             ],
         ]
 

@@ -341,7 +341,7 @@ def _stop_older_supervisord_processes(*, current_pid: int, current_started_at: f
 
 
 def RUNNER_WORKER(*, maintenance_only=False):
-    name = "worker_runner_maintenance" if maintenance_only else "worker_runner"
+    name = "worker_maintenance" if maintenance_only else "worker_runner"
     command = archivebox_cmd("run", "--daemon")
     if maintenance_only:
         command.append("--maintenance-only")
@@ -1444,7 +1444,7 @@ def format_runtime_components(components: list[str] | tuple[str, ...]) -> str:
 def worker_runtime_component(worker_name: str) -> str | None:
     if worker_name in {"worker_storage", "worker_storage_catalog"}:
         return "storage"
-    if worker_name in {"worker_runner", "worker_runner_watch"} or worker_name.startswith("worker_runner_"):
+    if worker_name in {"worker_runner", "worker_runner_watch", "worker_maintenance"} or worker_name.startswith("worker_runner_"):
         return "orchestrator"
     if worker_name in {"worker_uvicorn", "worker_daphne", "worker_runserver", "worker_runserver_compatibility"}:
         return "server"

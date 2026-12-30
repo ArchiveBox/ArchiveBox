@@ -1291,10 +1291,7 @@ def queued_captures(jobs, *, worker_type, progress=None):
     # Resume a worker interrupted after enqueue, including a page claimed
     # before a restart. Never take a page from another machine or bucket.
     Process.current()
-    pending = Process.objects.archive_jobs([worker_type]).filter(
-        status="queued",
-        retry_at__lte=Now(),
-    ).order_by("retry_at", "pk")
+    pending = Process.objects.archive_jobs([worker_type], statuses=("queued",)).filter(retry_at__lte=Now()).order_by("retry_at", "pk")
     # Evaluate before enqueue so a new page cannot appear in both streams.
     # The worker pulls one page at a time, keeping the queue bounded even
     # when discovery is much faster than a multi-gigabyte transfer.

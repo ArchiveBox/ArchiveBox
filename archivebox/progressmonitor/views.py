@@ -1556,11 +1556,16 @@ def live_progress_view(request, *, authorized_snapshot=None):
                     and not snapshot_process_pids.get(str(snapshot["id"]))
                     and not history
                 ):
-                    compact_snapshot = [
+                    compact_snapshot: list[str | int | None] = [
                         str(snapshot["id"]),
                         snapshot_display_url(snapshot["url"]),
                     ]
-                    if until := rate_limit_until(request, snapshot["crawl_id"], snapshot["id"], snapshot["retry_at"]):
+                    until = rate_limit_until(request, snapshot["crawl_id"], snapshot["id"], snapshot["retry_at"])
+                    # Reuse the list icon URL already resolved above. Never read
+                    # archived bytes or ask the original site during a poll.
+                    if snapshot_favicon_url:
+                        compact_snapshot.extend((snapshot_title or "", "queued", until, snapshot_favicon_url))
+                    elif until:
                         compact_snapshot.extend((snapshot_title or "", "queued", until))
                     elif snapshot_title:
                         compact_snapshot.append(snapshot_title)
@@ -1575,6 +1580,8 @@ def live_progress_view(request, *, authorized_snapshot=None):
                     "worker_state": worker_state,
                     "depth": snapshot.get("depth", 0),
                 }
+                if snapshot_favicon_url:
+                    snapshot_payload["favicon_url"] = snapshot_favicon_url
                 if history:
                     snapshot_payload["retry_history"] = history
                     until = rate_limit_until(request, snapshot["crawl_id"], snapshot["id"], snapshot["retry_at"])
@@ -1597,8 +1604,6 @@ def live_progress_view(request, *, authorized_snapshot=None):
                             "all_plugins": all_plugins,
                         },
                     )
-                    if snapshot_favicon_url:
-                        snapshot_payload["favicon_url"] = snapshot_favicon_url
                     if snapshot_preview_url:
                         snapshot_payload["preview_url"] = snapshot_preview_url
                         snapshot_payload["preview_link"] = snapshot_preview_link

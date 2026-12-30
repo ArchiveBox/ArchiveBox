@@ -1869,6 +1869,20 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         return total + removed, counts
 
     @classmethod
+    def pending_maintenance(cls):
+        from archivebox.crawls.locks import owned_crawl_ids
+
+        # Sealed snapshots may need index.jsonl even at the current version.
+        # An older layout can need migration before capture, but a maintenance
+        # worker must never take a live crawl or start a queued download.
+        return (
+            cls.objects.filter(retry_at__lte=timezone.now())
+            .filter(Q(status=cls.StatusChoices.SEALED) | ~Q(fs_version=cls._fs_current_version()))
+            .exclude(crawl_id__in=owned_crawl_ids())
+            .order_by("retry_at", "created_at")
+        )
+
+    @classmethod
     def pending_deletions(cls, requested_after=None):
         rows = cls.objects.filter(status=cls.DELETING_STATE)
         if requested_after is not None:

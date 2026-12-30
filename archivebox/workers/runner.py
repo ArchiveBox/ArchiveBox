@@ -2451,20 +2451,30 @@ def run_snapshot_maintenance(snapshot_id: str, *, output_dir: Path | None = None
     if snapshot.fs_migration_needed and snapshot.crawl.status == snapshot.crawl.StatusChoices.SEALED:
         snapshot.pause_if_unattempted()
     current_retry_at = snapshot.retry_at
-    has_pending_plugin_run = bool((snapshot.config or {}).get("RETRY_PLUGINS"))
+    sealed = snapshot.status == Snapshot.StatusChoices.SEALED
+    if sealed:
+        snapshot.finalize_completed_upload_results()
+    migrating = snapshot.fs_migration_needed
+    if migrating:
+        snapshot.migrate_filesystem_to_current_version()
+    if sealed:
+        # Both the foreground runner and worker_maintenance can settle a
+        # sealed snapshot. Recheck the claim after filesystem work so an
+        # intervening pause or new request wins. Older releases left explicit
+        # plugin requests sealed. Only the capture runner may execute them.
+        snapshot.refresh_from_db()
+        if snapshot.status != Snapshot.StatusChoices.SEALED or snapshot.retry_at != current_retry_at:
+            return True
+        if plugins := snapshot.config.get("RETRY_PLUGINS"):
+            return snapshot.schedule_plugin_run(plugins)
     if snapshot.is_paused:
         from archivebox.workers.models import RETRY_AT_MAX
 
         next_retry_at = RETRY_AT_MAX
-    elif snapshot.status == Snapshot.StatusChoices.SEALED and has_pending_plugin_run:
-        next_retry_at = current_retry_at
     elif snapshot.status in Snapshot.OPEN_STATES:
         next_retry_at = timezone.now()
     else:
         next_retry_at = None
-    migrating = snapshot.fs_migration_needed
-    if migrating:
-        snapshot.migrate_filesystem_to_current_version()
     updated = snapshot.safe_update(
         {"retry_at": next_retry_at},
         extra_filter={
@@ -2472,7 +2482,7 @@ def run_snapshot_maintenance(snapshot_id: str, *, output_dir: Path | None = None
             "retry_at": current_retry_at,
         },
     )
-    # Release the maintenance claim even on a cold node. Writing a new index
+    # Release the maintenance claim even when the files are remote. Writing a new index
     # there would make an absent capture look like a complete local archive.
     if not updated or snapshot.fs_migration_needed:
         return False
@@ -2726,18 +2736,6 @@ def _run_due_snapshot_locked(
     if snapshot.status == Snapshot.StatusChoices.SEALED:
         if not Snapshot.claim_for_worker(snapshot, lock_seconds=lock_seconds):
             return False
-        snapshot.refresh_from_db()
-        owned_retry_at = snapshot.retry_at
-        snapshot.finalize_completed_upload_results()
-        if snapshot.fs_migration_needed:
-            snapshot.migrate_filesystem_to_current_version()
-        snapshot.refresh_from_db()
-        if snapshot.status != Snapshot.StatusChoices.SEALED or snapshot.retry_at != owned_retry_at:
-            return True
-        # Older versions left pending extractions sealed. Put those requests
-        # back on the normal queue when their existing schedule comes due.
-        if plugins := snapshot.config.get("RETRY_PLUGINS"):
-            return snapshot.schedule_plugin_run(plugins)
         return run_snapshot_maintenance(str(snapshot.id))
 
     from archivebox.config.common import get_config
@@ -3305,7 +3303,7 @@ def run_pending_crawls(
 
         from archivebox.storage.backends import archive_storage
         from archivebox.storage.cleanup import drain_deletions
-        from archivebox.workers.archive_jobs import archive_jobs, pending_archive_jobs, run_next_archive_job
+        from archivebox.workers.archive_jobs import archive_jobs
 
         try:
             try:
@@ -3314,11 +3312,6 @@ def run_pending_crawls(
             finally:
                 draining_deletions.clear()
             drain_deletions(archive_storage(), local_only=True)
-            run_next_archive_job()
-            # After a restart only the durable queue knows about the rest
-            # of the batches. Keep draining it on the existing idle cadence.
-            if pending_archive_jobs().exists():
-                scanner["queued"] = True
         finally:
             connections.close_all()
 
@@ -3353,19 +3346,20 @@ def run_pending_crawls(
                 # Check the indexed queue on the normal idle cadence. A busy
                 # capture loop must not query it for every dispatched hook.
                 next_deletion_check = now_monotonic + idle_seconds
+                from archivebox.workers.archive_jobs import archive_jobs, run_next_archive_job
+
+                # UI requests and jobs from another server have no local
+                # scanner event. Poll the durable queue on the same cadence
+                # for every producer, independent of the deletion sweep.
+                run_next_archive_job()
                 if deletion_thread is None or not deletion_thread.is_alive():
                     from archivebox.storage.cleanup import pending_persona_deletions
-                    from archivebox.workers.archive_jobs import archive_jobs, pending_archive_jobs
 
                     # New requests need not wait for retention. Only revisit
                     # locked crawls or failed removals on the full sweep.
                     requested_after = None if retention_due else last_deletion_started
                     pending = archive_jobs()[Snapshot.DELETING_STATE]["scan"](requested_after)
-                    if (
-                        pending.exists()
-                        or scanner.pop("queued", False)
-                        or (retention_due and (pending_archive_jobs().exists() or pending_persona_deletions(include_storage=True).exists()))
-                    ):
+                    if pending.exists() or (retention_due and pending_persona_deletions(include_storage=True).exists()):
                         last_deletion_started = timezone.now()
                         deletion_thread = threading.Thread(
                             target=delete_in_background,
@@ -3412,18 +3406,7 @@ def run_pending_crawls(
                         schedule.dispatch_if_due(now)
 
             if maintenance_only and not draining_deletions.is_set():
-                # Filesystem migration is independent of lifecycle status; do not
-                # tick current-layout queued snapshots or start extraction here.
-                # Sealed rows can also have index/metadata ticks without a layout
-                # migration. Let the same maintenance path settle those ticks;
-                # filtering only stale versions leaves them due forever.
-                maintenance = (
-                    Snapshot.objects.filter(retry_at__lte=timezone.now())
-                    .filter(Q(status=Snapshot.StatusChoices.SEALED) | ~Q(fs_version=Snapshot._fs_current_version()))
-                    .order_by("retry_at", "created_at")
-                )
-                maintenance = maintenance.exclude(crawl_id__in=owned_crawl_ids())
-                filesystem_snapshot = maintenance.first()
+                filesystem_snapshot = Snapshot.pending_maintenance().first()
                 if filesystem_snapshot:
                     with crawl_lifecycle_lock(str(filesystem_snapshot.crawl_id), blocking=False) as claimed:
                         if claimed and Snapshot.claim_for_worker(filesystem_snapshot, lock_seconds=60):

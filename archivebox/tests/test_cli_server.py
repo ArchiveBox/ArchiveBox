@@ -339,7 +339,7 @@ def test_web_only_starts_just_http(archivebox_daemon_server):
     state = server.wait_for_workers(("worker_uvicorn",))
     assert state["worker_uvicorn"]["statename"] == "RUNNING", state
     assert state["worker_runner"] is None, state
-    assert state["worker_runner_maintenance"] is None, state
+    assert state["worker_maintenance"] is None, state
     assert state["worker_sonic"] is None, state
 
 
@@ -681,7 +681,7 @@ def test_port_compatibility_does_not_add_listeners_outside_docker_defaults(tmp_p
     assert [worker["name"] for worker in workers] == [
         "worker_runserver" if debug else "worker_uvicorn",
         "worker_runner",
-        "worker_runner_maintenance",
+        "worker_maintenance",
     ]
     assert "--maintenance-only" not in shlex.split(workers[1]["command"])
     assert shlex.split(workers[2]["command"])[-2:] == ["--daemon", "--maintenance-only"]
@@ -753,12 +753,12 @@ def test_server_daemon_starts_real_plugin_owned_sonic_worker(initialized_archive
         SEARCH_BACKEND_ENGINE="sonic",
         **sonic_env,
     )
-    state = server.wait_for_workers(("worker_uvicorn", "worker_sonic", "worker_runner", "worker_runner_maintenance"))
+    state = server.wait_for_workers(("worker_uvicorn", "worker_sonic", "worker_runner", "worker_maintenance"))
 
     assert state["worker_uvicorn"]["statename"] == "RUNNING", state
     assert state["worker_runner"]["statename"] == "RUNNING", state
-    assert state["worker_runner_maintenance"]["statename"] == "RUNNING", state
-    assert state["worker_runner_maintenance"]["pid"] != state["worker_runner"]["pid"]
+    assert state["worker_maintenance"]["statename"] == "RUNNING", state
+    assert state["worker_maintenance"]["pid"] != state["worker_runner"]["pid"]
     assert state["worker_sonic"]["statename"] == "RUNNING", state
     assert "sonic" in state["worker_sonic"]["name"]
 
@@ -800,24 +800,28 @@ def test_foreground_runner_starts_enabled_plugin_daemon_before_snapshot_hooks(in
     assert "spawned: 'worker_sonic' with pid" in supervisord_log
 
 
-def test_server_daemon_restarts_runner_killed_by_signal(archivebox_daemon_server):
+@pytest.mark.parametrize("worker", ["worker_runner", "worker_maintenance"])
+def test_server_daemon_restarts_runner_killed_by_signal(archivebox_daemon_server, worker):
     server = archivebox_daemon_server(
         SEARCH_BACKEND_ENGINE="sqlite",
     )
-    state = server.wait_for_workers(("worker_uvicorn", "worker_runner"))
-    old_runner_pid = state["worker_runner"]["pid"]
+    state = server.wait_for_workers(("worker_uvicorn", "worker_runner", "worker_maintenance"))
+    other = "worker_runner" if worker == "worker_maintenance" else "worker_maintenance"
+    other_pid = state[other]["pid"]
+    old_runner_pid = state[worker]["pid"]
     supervisord_log = server.data_dir / "logs" / "supervisord.log"
-    spawn_text = "spawned: 'worker_runner' with pid"
+    spawn_text = f"spawned: '{worker}' with pid"
     spawn_count = supervisord_log.read_text(encoding="utf-8", errors="replace").count(spawn_text)
 
     os.kill(old_runner_pid, signal.SIGTERM)
 
     wait_for_log_count(supervisord_log, spawn_text, spawn_count + 1, timeout=30)
     state = server.worker_state()
-    runner = state["worker_runner"]
+    runner = state[worker]
     assert runner["statename"] == "RUNNING", state
     assert runner["pid"] != old_runner_pid, state
 
+    assert state[other]["pid"] == other_pid, state
     assert state["worker_uvicorn"]["statename"] == "RUNNING", state
 
 

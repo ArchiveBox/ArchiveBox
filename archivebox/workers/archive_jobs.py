@@ -199,18 +199,18 @@ def archive_job_progress(*, live=False):
             if not sample.get("queued"):
                 row.update(queued=False, detail=sample.get("detail", ""))
 
-    # Read all active jobs through the same status index. The delivery
+    # Read all active jobs through the same queryset. The delivery
     # mechanism differs: local workers use the progress cache, workers with
     # a renewable claim include the same sample in their existing heartbeat.
     # Never select arbitrary stdout or a list of capture IDs on a live poll.
     leased = tuple(kind for kind, job in jobs.items() if job.get("leased") and "label" in job)
     pending, running = Process.StatusChoices.QUEUED, Process.StatusChoices.RUNNING
-    active = Process.objects.archive_jobs((*worker_types(), *leased), include_shared=True).filter(status__in=[pending, running])
-    claimed = Q(worker_type__in=leased, retry_at__gt=timezone.now())
-    active = active.filter(~Q(worker_type__in=leased) | claimed)
+    active = Process.objects.archive_jobs(
+        (*worker_types(), *leased), statuses=(pending, running), claimed_at=timezone.now(), include_shared=True,
+    )
     fields = ("pk", "worker_type", "status", "progress", "machine__hostname")
     if live:
-        active = active.filter(Q(status=running) | claimed)
+        active = active.exclude(status=pending, worker_type__in=worker_types())
     else:
         # One request per user or crawl can mean thousands of pending rows.
         # Only launched, resumed or batched jobs need an individual lookup.
@@ -219,7 +219,7 @@ def archive_job_progress(*, live=False):
             add(item["worker_type"], dict(done=0, total=item["total"], at=now, queued=True))
         active = active.exclude(untouched)
         fields += ("cmd",)
-    active = active.annotate(progress=Case(When(claimed, then="stdout")))
+    active = active.annotate(progress=Case(When(worker_type__in=leased, then="stdout")))
     for item in active.values(*fields):
         kind = item["worker_type"]
         if item["progress"] is not None:
@@ -314,9 +314,8 @@ def pending_account_deletion(user_id, using):
     # paused this account. Bind its cleanup jobs to the same request so
     # finalization never waits for unrelated users or offline cache copies.
     return (
-        Process.objects.archive_jobs([DELETE_WORKER_TYPE], all_machines=True)
+        Process.objects.archive_jobs([DELETE_WORKER_TYPE], statuses=("queued", "running"), all_machines=True)
         .using(using)
-        .filter(status__in=["queued", "running"])
         .filter(Q(cmd__2=str(user_id)) | Q(cmd__5=str(user_id)))
         .order_by("created_at", "pk")
         .values_list("pk", flat=True)
@@ -345,7 +344,7 @@ def enqueue_archive_job(worker_type: str, items: list[str]) -> Process:
 
 def pending_archive_jobs():
     return (
-        Process.objects.archive_jobs(worker_types(), include_shared=True).filter(status=Process.StatusChoices.QUEUED)
+        Process.objects.archive_jobs(worker_types(), statuses=("queued",), include_shared=True)
         .filter(retry_at__lte=timezone.now())
         .order_by(
             Case(
@@ -361,9 +360,13 @@ def pending_archive_jobs():
 
 
 def run_next_archive_job() -> None:
-    runner = Process.current()
-    running = set(Process.objects.archive_jobs(worker_types()).filter(status=Process.StatusChoices.RUNNING).values_list("worker_type", flat=True))
     jobs = pending_archive_jobs()
+    # The idle case needs just the indexed queue lookup. Consult running
+    # commands and register a parent only when there is work to launch.
+    if not jobs.exists():
+        return
+    runner = Process.current()
+    running = set(Process.objects.archive_jobs(worker_types(), statuses=("running",)).values_list("worker_type", flat=True))
     # Different operations share the queue, not the lifetime of one
     # subprocess. Their existing crawl locks and publication checks protect
     # individual captures. Don't launch another page of an active operation.

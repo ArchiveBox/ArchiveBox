@@ -66,7 +66,9 @@ def test_bandwidth_refills_from_another_site(crawl, algorithm, domain, scope, wi
         progress = admin_client.get(reverse("live_progress"), HTTP_HOST=ADMIN_TEST_HOST).json()
         active = next(c for c in progress["active_crawls"] if c["id"] == str(crawl.pk))
         delayed = next(row for row in active["active_snapshots"] if row[0] == str(second.pk))
-        assert delayed[3:] == ["queued", until]
+        from archivebox.core.routes_util import domain_favicon_url
+
+        assert delayed[3:] == ["queued", until, domain_favicon_url(second.url)]
     finally:
         asyncio.run(runner.bus.destroy(clear=False))
 

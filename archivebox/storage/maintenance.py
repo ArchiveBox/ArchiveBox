@@ -303,7 +303,7 @@ def pending_deletions(snapshot_ids=None):
     # An offline peer may still need to clear its local cache. Its job
     # must not block cleanup of the shared storage indefinitely.
     kind = "storage-delete" if "archive_remote" in settings.STORAGES else "storage-delete-local"
-    jobs = Process.objects.archive_jobs([kind], include_shared=True).filter(status__in=["queued", "running"])
+    jobs = Process.objects.archive_jobs([kind], statuses=("queued", "running"), include_shared=True)
     target = destination()
     pending = set()
     if snapshot_ids == set():

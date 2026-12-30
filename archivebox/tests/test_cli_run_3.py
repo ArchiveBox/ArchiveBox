@@ -640,6 +640,34 @@ class TestRunDueCrawlState:
         assert snapshot.retry_at is None
         assert result.status == ArchiveResult.StatusChoices.QUEUED
 
+    def test_maintenance_only_requeues_a_sealed_plugin_request_without_running_hooks(self):
+        from django.utils import timezone
+
+        from archivebox.base_models.models import get_or_create_system_user_pk
+        from archivebox.core.models import Snapshot
+        from archivebox.crawls.models import Crawl
+        from archivebox.workers.runner import run_pending_crawls
+
+        # A server upgraded with an explicit request on a sealed snapshot
+        # must return it to the capture worker. Merely extending retry_at
+        # strands it on the maintenance queue after every restart.
+        crawl = Crawl.objects.create(
+            urls="https://github.com/constantterm/gln",
+            created_by_id=get_or_create_system_user_pk(),
+            status=Crawl.StatusChoices.SEALED,
+            retry_at=None,
+        )
+        snapshot = Snapshot.objects.create(
+            url=crawl.urls, crawl=crawl, status=Snapshot.StatusChoices.SEALED,
+            config={"RETRY_PLUGINS": ["hashes"]}, retry_at=timezone.now(),
+        )
+        assert run_pending_crawls(daemon=False, maintenance_only=True) == 0
+        snapshot.refresh_from_db()
+        assert snapshot.status == Snapshot.StatusChoices.QUEUED
+        assert snapshot.retry_at <= timezone.now()
+        assert snapshot.config["RETRY_PLUGINS"] == ["hashes"]
+        assert not snapshot.archiveresult_set.exists()
+
     def test_snapshot_start_writes_short_future_lease(self):
         from django.utils import timezone
 
