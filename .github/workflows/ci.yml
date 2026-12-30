@@ -2,6 +2,9 @@ name: CI
 
 on:
   pull_request:
+    # A merge starts a new matrix on the target branch. Send the close event
+    # to this PR's concurrency group to retire any remaining jobs immediately.
+    types: [opened, synchronize, reopened, closed]
     branches: [dev, main, 'codex/feature-*']
   push:
     branches: [dev, main]
@@ -27,6 +30,9 @@ env:
 
 jobs:
   prepare:
+    # The close event only cancels prior work. Every downstream job depends
+    # on prepare, so a deleted PR branch never needs a runner or a checkout.
+    if: github.event.action != 'closed'
     concurrency:
       group: ci-prepare-${{ github.event_name == 'push' && github.ref || github.run_id }}
       cancel-in-progress: false

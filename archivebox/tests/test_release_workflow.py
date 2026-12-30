@@ -364,6 +364,9 @@ def test_dev_image_promotion_advances_between_pushes_but_never_moves_backwards(t
 def test_stacked_feature_prs_run_full_ci_without_publishing():
     ci = yaml.load(CI_WORKFLOW.read_text(), Loader=yaml.BaseLoader)
     assert ci["on"]["pull_request"]["branches"] == ["dev", "main", "codex/feature-*"]
+    assert ci["on"]["pull_request"]["types"] == ["opened", "synchronize", "reopened", "closed"]
+    assert ci["jobs"]["prepare"]["if"] == "github.event.action != 'closed'"
+    assert ci["concurrency"]["cancel-in-progress"] == "${{ github.event_name != 'workflow_dispatch' }}"
     assert ci["on"]["push"]["branches"] == ["dev", "main"]
     assert ci["jobs"]["dev-image"]["if"] == "github.event_name == 'push' && github.ref_name == 'dev'"
 
