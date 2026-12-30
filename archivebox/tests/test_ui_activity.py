@@ -1,6 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 
-from archivebox.tests.conftest import set_machine_config
+from archivebox.tests.conftest import live_api_request, set_machine_config
 from urllib.parse import urlsplit
 
 import pytest
@@ -55,17 +55,13 @@ def test_activity_expands_without_changing_desktop_preference(admin_user, live_s
         assert page.locator("#header").count() == 0
         # An empty poll follows a separate rendering path from a populated tree.
         expect(page.locator("#idle-message")).to_contain_text("No active crawls")
-        headers = {
-            "X-ArchiveBox-API-Key": page.evaluate("window.ARCHIVEBOX_API_KEY"),
-            "X-CSRFToken": page.locator("[name=csrfmiddlewaretoken]").first.input_value(),
-            "Referer": page.url,
-        }
-        created = page.request.post(
-            f"{origin}/api/v1/crawls/crawls",
-            headers=headers,
-            data={"urls": ["https://www.python.org/community/"]},
+        # Chromium resolves *.localhost internally. Playwright's request client
+        # uses system DNS, so use the live API on loopback with its real Host.
+        token = page.evaluate("window.ARCHIVEBOX_API_KEY")
+        created = live_api_request(
+            port, "POST", "/api/v1/crawls/crawls", api_token=token, json={"urls": ["https://www.python.org/community/"]}
         )
-        assert created.ok, created.text()
+        assert created.status_code == 200, created.text
         crawl_id = created.json()["id"]
         start = page.get_by_title("Start crawl now")
         expect(start).to_have_text("▶")
@@ -102,12 +98,10 @@ def test_activity_expands_without_changing_desktop_preference(admin_user, live_s
         # The paused card leaves two regular slots for queued jobs. Those
         # two still count toward the five newest above the separator.
         for module in "os sys pathlib time re json asyncio ssl socket csv math".split():
-            submitted = page.request.post(
-                f"{origin}/api/v1/crawls/crawls",
-                headers=headers,
-                data={"urls": [f"https://docs.python.org/3/library/{module}.html"]},
+            submitted = live_api_request(
+                port, "POST", "/api/v1/crawls/crawls", api_token=token, json={"urls": [f"https://docs.python.org/3/library/{module}.html"]}
             )
-            assert submitted.ok, submitted.text()
+            assert submitted.status_code == 200, submitted.text
         expect(page.locator("#crawl-tree > .progress-overflow-note")).to_have_text("Show 1 more queued crawl")
         expect(page.locator("#crawl-tree > .crawl-item.queued")).to_have_count(10)
         expect(page.locator("#crawl-tree > .progress-overflow-note ~ .crawl-item.queued")).to_have_count(5)
@@ -174,10 +168,10 @@ def test_parallel_crawls_start_compact_and_keep_selection(admin_user, live_serve
         expect(cards.locator(".snapshot-item")).to_have_count(0)
 
         # Leave all running cards in place so Play and Pause share a column.
-        headers = {"X-ArchiveBox-API-Key": page.evaluate("window.ARCHIVEBOX_API_KEY")}
+        token = page.evaluate("window.ARCHIVEBOX_API_KEY")
         for domain in ("www.sqlite.org", "go.dev", "www.postgresql.org", "developer.mozilla.org"):
-            submitted = page.request.post(f"{origin}/api/v1/crawls/crawls", headers=headers, data={"urls": [f"https://{domain}/"]})
-            assert submitted.ok, submitted.text()
+            submitted = live_api_request(port, "POST", "/api/v1/crawls/crawls", api_token=token, json={"urls": [f"https://{domain}/"]})
+            assert submitted.status_code == 200, submitted.text
         queued = page.locator(".crawl-item.queued")
         expect(queued).to_have_count(4)
         expect(queued.last.locator(".crawl-title-link")).to_have_text("Crawl Job: sqlite.org (from API)")
