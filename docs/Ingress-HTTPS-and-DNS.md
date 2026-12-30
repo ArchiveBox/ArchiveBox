@@ -133,4 +133,4 @@ For proxy sign-in, set [`REVERSE_PROXY_WHITELIST`](https://archivebox.io/docs/de
 | Preview links use HTTP or the wrong port | Compare `BASE_URL` with the address bar. Check `Host` and `X-Forwarded-Proto` at the proxy. |
 | Public index opens a login page | Check `PUBLIC_INDEX`. For an individual capture, check its [sharing settings](https://archivebox.io/docs/dev/Sharing-and-Permissions/). |
 
-[Production Setup](https://archivebox.io/docs/dev/Production-Setup/#domain-and-dns) · [Setting up Authentication](https://archivebox.io/docs/dev/Setting-up-Authentication/) · [Security Overview](https://archivebox.io/docs/dev/Security-Overview/) · [Sharing and Permissions](https://archivebox.io/docs/dev/Sharing-and-Permissions/)
+[Production Setup](Production-Setup#ingress-cloudflare-argo-tunnels) · [Setting up Authentication](https://archivebox.io/docs/dev/Setting-up-Authentication/) · [Security Overview](https://archivebox.io/docs/dev/Security-Overview/) · [Sharing and Permissions](https://archivebox.io/docs/dev/Sharing-and-Permissions/)
