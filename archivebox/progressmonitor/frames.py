@@ -28,17 +28,21 @@ async def serve_frames(crawl_id, previews, tmp_dir):
 
     import psycopg
     from psycopg import sql
-    from archivebox.plugins.discovery import get_plugin_name, get_snapshot_role_names
-    from archivebox.storage.workers import list_preview_files
+    from archivebox.plugins.discovery import get_plugin_default_output_path, get_plugin_name, get_screenshot_filenames, get_snapshot_role_names
 
     # The transport takes a filename only. Resolve it locally from the
     # registered providers and never open an arbitrary path from the request.
     icons = get_snapshot_role_names("list_icon")
     paths = {}
-    for plugin, filenames in list_preview_files().items():
-        if plugin == get_plugin_name(plugin):
-            for filename in filenames:
-                paths.setdefault(filename, (plugin, f"{plugin}/{filename}"))
+    # Active captures serve frames before the storage worker even sees a
+    # sealed snapshot. Use the same declared paths as the admin request.
+    for plugin in (*icons, *get_snapshot_role_names("primary_preview")):
+        if plugin != get_plugin_name(plugin):
+            continue
+        default = get_plugin_default_output_path(plugin)
+        filenames = get_screenshot_filenames(plugin) or ((default.removeprefix(f"{plugin}/"),) if default else ())
+        for filename in filenames:
+            paths.setdefault(filename, (plugin, f"{plugin}/{filename}"))
 
     params = connection.settings_dict
     cipher = _cipher()
