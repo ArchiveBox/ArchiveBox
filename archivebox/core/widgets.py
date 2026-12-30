@@ -67,9 +67,10 @@ class InlineTagEditorWidget(tag_widgets.InlineTagEditorWidget):
 class URLFiltersWidget(url_widgets.URLFiltersWidget):
     # Django merges this script with KeyValueWidget's media. The settings
     # template loads the shared catalog controls once for the whole form.
-    @property
-    def media(self):
-        return forms.Media(js=[forms.Script("django_url_rules/patterns.js", defer=True)])
+    class Media(url_widgets.URLFiltersWidget.Media):
+        extend = False
+        css = {}
+        js = [forms.Script("django_url_rules/patterns.js", defer=True)]
 
     allowlist_label = "Limit crawl to"
     toggles = (*url_widgets.URLFiltersWidget.toggles, "only_new")

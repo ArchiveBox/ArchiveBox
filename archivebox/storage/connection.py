@@ -6,6 +6,7 @@ import hashlib
 import json
 import logging
 from contextlib import suppress
+from typing import Any
 
 from cryptography.fernet import Fernet, InvalidToken
 from storages.backends.ftp import FTPStorage, FTPStorageException
@@ -340,7 +341,9 @@ def sftp_storage(**options):
         def _save(self, name, content):
             return super()._save(name, TransferStream(content, "upload"))
 
-        def _read(self, name):
+        # TransferStream forwards the backend handle's attributes dynamically.
+        # Only reads pass through the download limit.
+        def _read(self, name) -> Any:
             return TransferStream(super()._read(name), "download")
 
     return ArchiveSFTPStorage(**options)
