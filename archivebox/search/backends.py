@@ -214,6 +214,7 @@ def iter_external_snapshots(request, url=None, *, stop_event=None):
                     if selected:
                         # Only the selected plugin renders its own per-result actions.
                         # Keep this data out of shared caches and HTTP link fields.
+                        hit["metadata"] = item.get("metadata")
                         hit["plugin_data"] = item.get("plugin_data")
                         yield hit
                     else:

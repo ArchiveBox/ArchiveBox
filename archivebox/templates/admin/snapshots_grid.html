@@ -57,7 +57,9 @@
       </div>
       <div class="card-media">
         {% include "admin/core/snapshot/external.html#preview" with width="100%" height="100%" %}
-        <div class="card-tags" style="justify-content:flex-end">
+        <div class="card-tags" style="justify-content:space-between;gap:4px">
+          {% include "admin/core/snapshot/external.html#tags" %}
+          {% include "admin/core/snapshot/external.html#stats" %}
           <span class="card-date"><span class="snapshot-created-at">{% include "admin/core/snapshot/external.html#permission" with compact=True %}<span class="snapshot-created-at__date">{{ row.created_at|date:"Y-m-d" }}</span></span></span>
         </div>
       </div>

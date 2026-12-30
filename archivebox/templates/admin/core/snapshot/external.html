@@ -7,8 +7,22 @@
 {% partialdef permission %}
 {% if row.permissions %}<span class="{% if compact %}snapshot-row-permission{% else %}snapshot-permissions-icon{% endif %}" role="img" title="{{ row.permissions|capfirst }}" aria-label="{{ row.permissions|capfirst }}">{{ row.permissions|permission_icon }}</span>{% endif %}
 {% endpartialdef %}
+{% partialdef tags %}
+{% if row.metadata.tags %}
+{# The Library measures and expands tags within the read-only editor. Remote labels have no local filter target. #}
+<span class="tag-editor-inline readonly external-tags">
+  <span class="tag-pills-inline">{% for tag in row.metadata.tags %}<span class="tag-pill" style="{{ tag|tag_color_style }}" title="{{ tag }}"><span class="tag-link">{{ tag }}</span></span>{% endfor %}</span>
+</span>
+{% endif %}
+{% endpartialdef %}
+{% partialdef stats %}
+{% if row.metadata.output_size or row.metadata.stats %}
+<span class="external-stats" style="display:inline-flex;flex-direction:column;font-size:12px;line-height:1.4;white-space:pre-line">{% if row.metadata.output_size %}<b>{{ row.metadata.output_size|filesizeformat }}</b>{% endif %}{% if row.metadata.stats %}<small>{{ row.metadata.stats }}</small>{% endif %}</span>
+{% endif %}
+{% endpartialdef %}
 {% partialdef title %}
 <a href="{{ row.snapshot_url }}" rel="noreferrer"><b class="status-fetched">{{ row.title }}</b></a>
+{% if row.metadata.description %}<div class="external-description">{{ row.metadata.description }}</div>{% endif %}
 <div class="snapshot-title-url">
   <a class="snapshot-original-url" href="{{ row.snapshot_url }}" rel="noreferrer">
     {% if row.favicon_url and row.thumbnail_url or row.favicon_url and row.preview_url %}<img class="snapshot-url-favicon" src="{{ row.favicon_url }}" referrerpolicy="no-referrer" loading="lazy" alt="">{% endif %}
@@ -18,7 +32,9 @@
 {% endpartialdef %}
 {% partialdef preview %}
 <a href="{{ row.snapshot_url }}" rel="noreferrer" style="display:block;width:{{ width }};max-width:100%;height:{{ height }}" aria-label="{{ row.title }}">
-  {% if row.thumbnail_url %}<img class="screenshot-thumbnail" style="width:100%;height:100%;object-fit:cover;object-position:top;border-radius:4px" src="{{ row.thumbnail_url }}" referrerpolicy="no-referrer" loading="lazy" alt="">
+  {% if cl.external_provider and row.metadata.preview %}{% plugin_ui cl.external_provider "snapshot_result_preview" as result_preview %}{% endif %}
+  {% if result_preview %}{{ result_preview }}
+  {% elif row.thumbnail_url %}<img class="screenshot-thumbnail" style="width:100%;height:100%;object-fit:cover;object-position:top;border-radius:4px" src="{{ row.thumbnail_url }}" referrerpolicy="no-referrer" loading="lazy" alt="">
   {% elif row.preview_url %}<iframe inert sandbox src="{{ row.preview_url }}" title="{{ row.title }}" referrerpolicy="no-referrer" loading="lazy" style="pointer-events:none;width:100%;height:100%;border:0"></iframe>
   {% else %}{% include "core/snapshot_thumbnail.html" with thumbnail_admin=True host=row.host initial=row.host|first|upper hue=row.hue width=width height=height icon=row.favicon_url only %}{% endif %}
 </a>
