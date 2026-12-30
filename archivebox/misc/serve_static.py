@@ -1680,7 +1680,9 @@ def serve_static_with_byterange_support(
 
         if isinstance(error, UploadPending):
             return HttpResponse(status=503, headers={"Retry-After": "2", "Cache-Control": "no-store"})
-        if error.errno == errno.ELOOP:
+        # Some mounts reject a literal filename before we can try its URL
+        # spelling. A failed read of an already opened file is still an error.
+        if error.errno in (errno.ELOOP, errno.ENAMETOOLONG) or (error.errno == errno.EINVAL and error.filename and source is None):
             raise Http404("Archive output is unavailable") from error
         raise
     finally:

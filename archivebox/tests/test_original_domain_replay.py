@@ -442,3 +442,72 @@ def test_original_domain_raw_replay_keeps_existing_url_prefix_boundary(saved_sit
     # under the same stored HTTP(S) URL prefixes as ordinary domain replay.
     Snapshot.objects.filter(pk=snapshot.pk).update(url=snapshot.url.replace("https://", "ftp://", 1))
     assert client.get(path, HTTP_HOST=DOMAIN_HOST).status_code == 404
+
+
+@pytest.mark.timeout(240)
+def test_replay_finds_url_aliases_that_keep_escapes(client, saved_site, initialized_archive, httpserver, browser_runtime):
+    import shutil
+    from urllib.parse import unquote
+
+    from archivebox.core.routes_util import get_snapshot_host
+    from archivebox.tests.conftest import cli_env, run_archivebox_cmd
+
+    # Capture the fixture image through Chrome so the writer determines the
+    # on-disk names and relative symlinks, including the legacy literal names.
+    paths = {
+        "lib/a%7Cb.gif": "lib/a%7Cb.gif",
+        "lib/a%20b.gif": "lib/a%20b.gif",
+        "lib/%C3%A9.gif": "lib/%C3%A9.gif",
+        "Caf%C3%A9%28USDA%29.gif": "Caf%C3%A9%28USDA%29.gif",
+        "lib/%c3%a9%20%28%2a%29.gif": "lib/%c3%a9%20%28%2a%29.gif",
+        "callback%3A6761": "callback:6761",
+        "w%2Ax.gif": "w*x.gif",
+        "legacy:6761": "legacy:6761",
+        "legacy*x.gif": "legacy*x.gif",
+    }
+    body = gzip.decompress((Path(__file__).parent / "fixtures/original-domain-replay/assets/s.gif.gz").read_bytes())
+    for path in paths:
+        httpserver.expect_request("/" + unquote(path)).respond_with_data(body, content_type="image/gif")
+    httpserver.expect_request("/").respond_with_data("".join(f'<img src="/{path}">' for path in paths), content_type="text/html")
+    httpserver.expect_request("/favicon.ico").respond_with_data(status=204)
+    url = httpserver.url_for("/")
+    capture = run_archivebox_cmd(
+        ["add", "--plugins=chrome,responses", url],
+        cwd=initialized_archive,
+        env=cli_env(ABXPKG_LIB_DIR=str(browser_runtime["lib_dir"]), CHROME_BINARY=str(browser_runtime["chrome_binary"]), URL_ALLOWLIST=""),
+        timeout=200,
+    )
+    assert capture.returncode == 0, capture.stderr + capture.stdout
+
+    # Loopback captures are private. Preserve the complete alias tree in
+    # the oldest public fixture so replay must search past newer captures.
+    snapshot = saved_site[0][0]
+    root = snapshot.output_dir / "responses"
+    (source,) = initialized_archive.glob("archive/**/responses/all")
+    shutil.copytree(source.parent, root, symlinks=True)
+    (root / str(urlsplit(url).hostname)).rename(root / "news.ycombinator.com")
+    for newer, _output, _body in saved_site[1:]:
+        (newer.output_dir / "responses/news.ycombinator.com").mkdir(parents=True, exist_ok=True)
+    snapshot_host = get_snapshot_host(str(snapshot.id))
+    for saved, requested in paths.items():
+        # A newer writer can escape even the literal : and * in these URLs.
+        # Require an actual saved alias before comparing replay bytes.
+        aliases = {saved, saved.replace(":", "%3A").replace("*", "%2A")}
+        assert any((root / "news.ycombinator.com" / name).is_symlink() for name in aliases)
+        for host, prefix in ((DOMAIN_HOST, "/"), (snapshot_host, "/"), (snapshot_host, "/responses/news.ycombinator.com/")):
+            uri = f"{prefix}{requested}?raw=1"
+            # WSGI can omit the raw URI. Require reconstructed spellings
+            # except where optional escapes need the original request bytes.
+            extra = {"RAW_URI": uri} if "(" in unquote(requested) else {}
+            response = client.get(uri, HTTP_HOST=host, **extra)
+            assert response.status_code == 200, (host, uri)
+            assert b"".join(streaming_content(response)) == body
+
+
+def test_replay_treats_overlong_paths_as_missing(client, saved_site):
+    from archivebox.core.routes_util import get_snapshot_host
+
+    for host in (DOMAIN_HOST, get_snapshot_host(str(saved_site[0][0].id))):
+        # The second fits as requested and exceeds PATH_MAX only once escaped.
+        for path in ("x" * 256, "/".join(["%7C" * 85] * 20)):
+            assert client.get(f"/{path}?raw=1", HTTP_HOST=host).status_code == 404

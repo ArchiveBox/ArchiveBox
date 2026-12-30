@@ -1388,24 +1388,50 @@ def _visible_replay_snapshots_for_domain(
     ]
 
 
+def _url_alias_paths(request: HttpRequest, rel_path: str) -> list[str]:
+    """Try the existing filename first, then the URL spellings used by saved aliases."""
+    # Django decodes the path before routing. Re-quoting cannot reconstruct
+    # optional escapes such as %28 or the original case of the hex digits.
+    # Only use a raw suffix when it maps to exactly the authorized path.
+    paths = [rel_path]
+    raw = (getattr(request, "scope", {}).get("raw_path") or b"").decode("ascii", "replace")
+    if not raw:
+        raw = request.META.get("RAW_URI", "").partition("?")[0]
+    if "%" in raw:
+        parts = rel_path.split("/")
+        suffix = raw.split("/")[-len(parts) :]
+        if [unquote(part) for part in suffix] == parts:
+            paths.append("/".join(suffix))
+
+    # Some filesystems reject pipes, colons and asterisks. Preserve existing
+    # escapes in the original URL and quote literal percent signs in decoded
+    # names. Keep the older spelling for archives captured on POSIX.
+    paths.append(quote(rel_path, safe="/!$&'()+,;=@[]:*"))
+    for path in paths[1:]:
+        paths.append(path.replace(":", "%3A").replace("*", "%2A").replace("|", "%7C"))
+    return list(dict.fromkeys(paths))
+
+
 def _latest_replay_match(
+    request: HttpRequest,
     snapshots: list[Snapshot],
     domain: str,
     rel_path: str,
 ) -> tuple[Snapshot, Path, Path] | None:
     if not domain or not rel_path:
         return None
-    rel_to_root = Path(rel_path)
+    paths = [Path(path) for path in _url_alias_paths(request, rel_path)]
     for snapshot in snapshots:
         snapshot_root = Path(snapshot.output_dir)
         for replay_root in get_saved_page_roots(snapshot_root, snapshot.url):
-            target = replay_root / rel_to_root
-            try:
-                available = _resolve_contained_path(snapshot_root.resolve(), target).exists()
-            except (Http404, OSError, RuntimeError):
-                continue
-            if available:
-                return snapshot, replay_root, rel_to_root
+            for rel_to_root in paths:
+                target = replay_root / rel_to_root
+                try:
+                    available = _resolve_contained_path(snapshot_root.resolve(), target).exists()
+                except (Http404, OSError, RuntimeError):
+                    continue
+                if available:
+                    return snapshot, replay_root, rel_to_root
     return None
 
 
@@ -1439,9 +1465,10 @@ def _serve_replay_path(request, snapshot_root: Path, replay_root: Path, rel_path
     rel_path = rel_path or ""
     if rel_path.endswith("/"):
         rel_path = f"{rel_path}index.html"
-    if "." not in Path(rel_path).name:
-        candidates.append(f"{rel_path.rstrip('/')}/index.html")
-    candidates.append(rel_path)
+    for path in _url_alias_paths(request, rel_path):
+        if "." not in Path(path).name:
+            candidates.append(f"{path.rstrip('/')}/index.html")
+        candidates.append(path)
 
     for candidate in candidates:
         try:
@@ -1622,7 +1649,7 @@ def _build_snapshot_replay_response(request: HttpRequest, snapshot: Snapshot, pa
     # path. Retrying that identical candidate would repeat remote case folding.
     roots = dict.fromkeys(snapshot.storage_path_candidates())
     for snapshot_root in roots:
-        for candidate_path in (rel_path, *fallback_relpaths):
+        for candidate_path in dict.fromkeys(name for path in (rel_path, *fallback_relpaths) for name in _url_alias_paths(request, path)):
             try:
                 file_started = time.perf_counter()
                 response = serve_static_with_byterange_support(
@@ -1803,7 +1830,7 @@ def _serve_original_domain_replay(request: HttpRequest, domain: str, path: str =
 
         # A newer capture can have the saved response on disk without an
         # ArchiveResult. Check it before taking an older canonical document.
-        match = _latest_replay_match([snapshot], domain, rel_path)
+        match = _latest_replay_match(request, [snapshot], domain, rel_path)
         if match:
             break
 
@@ -1815,13 +1842,13 @@ def _serve_original_domain_replay(request: HttpRequest, domain: str, path: str =
         snapshots = exact
 
     if not match:
-        match = _latest_replay_match(snapshots, domain, rel_path)
+        match = _latest_replay_match(request, snapshots, domain, rel_path)
     if not match and "." not in Path(rel_path).name:
         index_path = f"{rel_path.rstrip('/')}/index.html"
-        match = _latest_replay_match(snapshots, domain, index_path)
+        match = _latest_replay_match(request, snapshots, domain, index_path)
     if not match and "." not in Path(rel_path).name:
         html_path = f"{rel_path}.html"
-        match = _latest_replay_match(snapshots, domain, html_path)
+        match = _latest_replay_match(request, snapshots, domain, html_path)
 
     root_match = (match[0], match[1]) if match else _latest_replay_root(snapshots, domain)
     replay_root = root_match[1] if root_match else None
