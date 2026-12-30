@@ -1388,14 +1388,20 @@ def test_snapshot_completed_event_bus_defers_finished_crawl_seal():
         retry_at=None,
     )
 
-    fields = dict(url=snapshot.url, snapshot_id=str(snapshot.id), output_dir=str(snapshot.output_dir))
+    output_dir = str(snapshot.output_dir)
 
     async def emit_completed():
         bus = create_bus(name=f"test_snapshot_completed_{crawl.pk}")
         try:
             SnapshotService(bus, crawl_id=str(crawl.id))
-            attempt = await run_event_now(bus.emit(SnapshotEvent(**fields)))
-            await run_event_now(bus.emit(SnapshotCompletedEvent(event_parent_id=attempt.event_id, **fields)))
+            attempt = await run_event_now(bus.emit(SnapshotEvent(url=snapshot.url, snapshot_id=str(snapshot.id), output_dir=output_dir)))
+            completed = SnapshotCompletedEvent(
+                url=snapshot.url,
+                snapshot_id=str(snapshot.id),
+                output_dir=output_dir,
+                event_parent_id=attempt.event_id,
+            )
+            await run_event_now(bus.emit(completed))
             await bus.wait_until_idle()
         finally:
             await bus.destroy()
@@ -1429,19 +1435,25 @@ def test_delayed_snapshot_completion_cannot_seal_new_run():
         retry_at=old_retry_at,
     )
 
-    fields = dict(url=snapshot.url, snapshot_id=str(snapshot.id), output_dir=str(snapshot.output_dir))
+    output_dir = str(snapshot.output_dir)
 
     async def emit_runs():
         bus = create_bus(name=f"test_delayed_snapshot_completion_{crawl.pk}")
         try:
             SnapshotService(bus, crawl_id=str(crawl.id))
-            old_event = await run_event_now(bus.emit(SnapshotEvent(**fields)))
+            old_event = await run_event_now(bus.emit(SnapshotEvent(url=snapshot.url, snapshot_id=str(snapshot.id), output_dir=output_dir)))
             assert await Snapshot.objects.filter(pk=snapshot.pk).aupdate(retry_at=new_retry_at) == 1
-            new_event = await run_event_now(bus.emit(SnapshotEvent(**fields)))
+            new_event = await run_event_now(bus.emit(SnapshotEvent(url=snapshot.url, snapshot_id=str(snapshot.id), output_dir=output_dir)))
             assert old_event.event_id != new_event.event_id
             # The delayed completion belongs to the first attempt even though
             # both attempts share a snapshot ID and output directory.
-            await run_event_now(bus.emit(SnapshotCompletedEvent(event_parent_id=old_event.event_id, **fields)))
+            completed = SnapshotCompletedEvent(
+                url=snapshot.url,
+                snapshot_id=str(snapshot.id),
+                output_dir=output_dir,
+                event_parent_id=old_event.event_id,
+            )
+            await run_event_now(bus.emit(completed))
             await bus.wait_until_idle()
         finally:
             await bus.destroy()
