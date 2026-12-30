@@ -37,6 +37,12 @@ def cgroup_paths() -> list[Path]:
     return paths
 
 
+def cpu_load_percent(load: float, capacity: float) -> float:
+    # One runnable task per available core is 100%. Keep fractional quotas
+    # and excess demand intact until the UI rounds the displayed percentage.
+    return 100 * load / capacity
+
+
 def get_live_system_stats(data_dir: Path) -> dict[str, Any]:
     """Cheap OS counters for the background progress sampler, never a request probe.
 
@@ -44,11 +50,16 @@ def get_live_system_stats(data_dir: Path) -> dict[str, Any]:
     I/O rates are deltas between samples; their first observation is unknown.
     Host counters are labelled as such; container RAM headroom is also reported.
     """
+    from archivebox.workers.resource_admission import resource_admission
+
     global _live_io_sample
     sampled_at = time.time()
     stats: dict[str, Any] = {"sampled_at": sampled_at, "io": None}
     try:
-        stats.update(cpu_count=psutil.cpu_count(), load_avg=list(psutil.getloadavg()))
+        # Busy time saturates at 100%. The one-minute load also includes work
+        # waiting to run. On Linux this load can include other containers.
+        stats.update(cpu_count=psutil.cpu_count(), cpu_capacity=resource_admission.cpu_capacity(), load_avg=list(psutil.getloadavg()))
+        stats["cpu_percent"] = cpu_load_percent(stats["load_avg"][0], stats["cpu_capacity"])
     except (OSError, AttributeError):
         pass
     try:
@@ -79,13 +90,10 @@ def get_live_system_stats(data_dir: Path) -> dict[str, Any]:
     except (OSError, psutil.Error):
         pass
     try:
-        # The sampler runs on short-lived threads. Use the same interval as
-        # I/O instead of psutil.cpu_percent's thread-local first reading.
         cpu = psutil.cpu_times()
         current = {
             "time": sampled_at,
             "cpu_time": sum(value for name, value in cpu._asdict().items() if name not in {"guest", "guest_nice"}),
-            "idle": cpu.idle + getattr(cpu, "iowait", 0),
             "wait": getattr(cpu, "iowait", None),
         }
     except (OSError, psutil.Error):
@@ -104,9 +112,6 @@ def get_live_system_stats(data_dir: Path) -> dict[str, Any]:
     previous, _live_io_sample = _live_io_sample, current
     if previous and current["time"] > previous["time"]:
         cpu_time = current["cpu_time"] - previous["cpu_time"]
-        idle = current["idle"] - previous["idle"]
-        if 0 <= idle <= cpu_time and cpu_time > 0:
-            stats["cpu_percent"] = round(100 * (cpu_time - idle) / cpu_time, 1)
         if "operations" in current and "operations" in previous:
             seconds = current["time"] - previous["time"]
             operations = current["operations"] - previous["operations"]

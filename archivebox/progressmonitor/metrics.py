@@ -17,8 +17,9 @@ from django.db.models import Count, Exists, OuterRef, Q, Subquery
 from django.utils import timezone
 
 from archivebox.config.constants import CONSTANTS
-from archivebox.machine.detect import LOW_DISK_THRESHOLD_GB, get_live_system_stats
+from archivebox.machine.detect import LOW_DISK_THRESHOLD_GB, cpu_load_percent, get_live_system_stats
 from archivebox.progressmonitor.collection import failed_load_count, refresh_context
+from archivebox.workers.resource_admission import resource_admission
 
 _refresh_lock = Lock()
 REFRESH_SECONDS = 60
@@ -53,7 +54,9 @@ def _hook_usage(hooks):
                 cpu[process] = times.user + times.system
         except (psutil.Error, OSError):
             continue
-    return ram, cpu
+    # The web UI may be on another machine. Read quotas on the runner in
+    # this same background sample so changing a container limit takes effect.
+    return ram, cpu, resource_admission.cpu_capacity()
 
 
 async def publish_crawl_usage(crawl_id, running_hooks, config):
@@ -68,9 +71,9 @@ async def publish_crawl_usage(crawl_id, running_hooks, config):
         while True:
             await asyncio.sleep(3 if previous else 1)
             hooks = tuple(running_hooks.values())
-            ram, cpu = await asyncio.to_thread(_hook_usage, hooks) if hooks else (0, {})
+            ram, cpu, capacity = await asyncio.to_thread(_hook_usage, hooks) if hooks else (0, {}, None)
             now = monotonic()
-            if cpu:
+            if cpu and capacity:
                 # The sampler starts before the crawl emits its first hook.
                 # New processes contribute all CPU time up to this sample.
                 used = sum(max(0, seconds - previous.get(process, 0)) for process, seconds in cpu.items())
@@ -78,7 +81,7 @@ async def publish_crawl_usage(crawl_id, running_hooks, config):
                     "sampled_at": time(),
                     "limits": limits,
                     "ram_bytes": ram,
-                    "cpu_percent": round(100 * used / (now - last), 1),
+                    "cpu_percent": cpu_load_percent(used / (now - last), capacity),
                 }
                 live_crawl_usage[crawl_id] = sample
                 if first_sample:

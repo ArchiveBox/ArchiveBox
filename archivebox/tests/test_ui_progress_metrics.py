@@ -199,7 +199,7 @@ def test_navigation_failures_count_pages_once(admin_user, snapshot):
 
 
 def test_live_system_stats_reads_real_counters_without_database(tmp_path):
-    from archivebox.machine.detect import get_host_stats, get_live_system_stats
+    from archivebox.machine.detect import cpu_load_percent, get_host_stats, get_live_system_stats
     from archivebox.workers.resource_admission import resource_admission
     import psutil
 
@@ -216,6 +216,11 @@ def test_live_system_stats_reads_real_counters_without_database(tmp_path):
         second = get_live_system_stats(tmp_path)
     assert len(queries) == 0
     assert node["cpu_capacity"] == resource_admission.cpu_capacity()
+    assert round(cpu_load_percent(26, 24)) == 108
+    assert cpu_load_percent(2, 2.5) == 80
+    for sample in (first, second):
+        assert sample["cpu_capacity"] == node["cpu_capacity"]
+        assert sample["cpu_percent"] == 100 * sample["load_avg"][0] / sample["cpu_capacity"]
     assert node["disk_tmp_free_gb"] <= psutil.disk_usage(str(tmp_path)).total / 1024**3 + 0.001
     assert node["disk_tmp_free_gb"] >= 0
     assert all(0 <= value <= 100 for value in node["pressure_percent"].values())
@@ -469,7 +474,7 @@ def test_browser_reuses_telemetry_between_real_samples(admin_user, crawl, live_s
                     assert payload["metrics"]["throughput"]["last_hour"] == 1
                     system = payload["metrics"]["system"]
                     io = system["io"]
-                    assert 0 <= system["cpu_percent"] <= 100
+                    assert system["cpu_percent"] == 100 * system["load_avg"][0] / system["cpu_capacity"]
                     for name, visible in {
                         "cpu": system["cpu_percent"] > 90,
                         "ram": system["memory_available_bytes"] < system["memory_total_bytes"] / 10

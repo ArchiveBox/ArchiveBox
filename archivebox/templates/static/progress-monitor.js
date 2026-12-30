@@ -1085,7 +1085,7 @@
         const showDisk = crawl.disk_bytes || (crawl.status === 'started' && monitor.dataset.progressScope !== 'snapshot' && !monitor.classList.contains('is-guest'));
         const resources = hasSettings ? [
             crawl.ram_bytes != null ? crawlBadge('', crawl.ram_display, '', 'Resident memory of active hooks and their child processes', '', 'RAM') : '',
-            crawl.cpu_percent != null ? crawlBadge(cpuIcon, `${Math.round(crawl.cpu_percent)}%`, '', 'CPU used by active hooks and their child processes · 100% per core') : '',
+            crawl.cpu_percent != null ? crawlBadge(cpuIcon, `${Math.round(crawl.cpu_percent)}%`, '', 'Share of available CPU used by this crawl') : '',
             showDisk ? crawlBadge(diskIcon, crawl.disk_display || '…', '', 'Total saved output of all URLs in this crawl') : '',
             crawl.active_time != null ? crawlBadge(clockIcon, crawlDuration(crawl.active_time), '', 'Time with at least one capture running') : '',
         ].join('') : '';
@@ -1358,7 +1358,8 @@
             }
             metricBadge(name, label, `${detail} ${sampled(system.sampled_at)}`, health, [system.sampled_at]);
         };
-        resource('cpu', pressure(system.cpu_percent), `CPU ${Math.round(system.cpu_percent)}%`, 'Host CPU utilization between samples.');
+        resource('cpu', pressure(system.cpu_percent), `CPU ${Math.round(system.cpu_percent)}%`,
+            `1-minute host load ${system.load_avg?.[0].toFixed(2)} / ${system.cpu_capacity} available cores.`);
         const host = usedPercent(system.memory_available_bytes, system.memory_total_bytes);
         const container = usedPercent(system.container_memory_available_bytes, system.container_memory_limit_bytes);
         const available = container > host ? system.container_memory_available_bytes : system.memory_available_bytes;
