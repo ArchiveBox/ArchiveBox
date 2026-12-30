@@ -122,6 +122,16 @@
     "plugin_revision": "87f27a95a65a453db2b63192c0d536d6ae5c87a1",
     "source_path": "abx_plugins/plugins/bandwidth/templates/index.html"
   },
+  "peers": {
+    "name": "Peers",
+    "url": "http://127.0.0.1:6157/admin/peers/",
+    "path": "/admin/peers/",
+    "ttfb_ms": 159,
+    "captured_at": "2026-12-30T10:35:13.981888+00:00",
+    "source_revision": "81d31c14ab370b00e6d11575e3be27f26a04a9f3",
+    "plugin_revision": "3a7ec5e65ee21426d097211d7626edc712dd11c5",
+    "source_path": "abx_plugins/plugins/peers/templates/index.html"
+  },
   "snapshot-view-header-collapsed": {
     "name": "Snapshot View (header collapsed)",
     "url": "http://web.archivebox.localhost:5859/web/20261125/docs.archivebox.io/06b068f95e4a711e800054a9dfe331e0",
