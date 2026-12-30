@@ -16,7 +16,7 @@ class ModelWithQueue(BaseModelWithQueue):
     warn_on_save_outside_runner: ClassVar[bool] = True
 
     class Meta(BaseModelWithQueue.Meta):
-        app_label = "workers"
+        app_label: ClassVar[str] = "workers"
         abstract = True
 
     def save(self, *args: Any, **kwargs: Any) -> None:

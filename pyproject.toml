@@ -50,7 +50,7 @@ dependencies = [
     "django-key-value-editor @ https://github.com/ArchiveBox/django-key-value-editor/archive/9d9ad7949055f5b46c212b8c571bf77f1e433cc1.tar.gz",
     "django-machine-process @ https://github.com/ArchiveBox/django-machine-process/archive/f2cb003bdd15def7e0239cf9fce2a843fb3319f2.tar.gz",
     "django-migration-live-progress @ https://github.com/ArchiveBox/django-migration-live-progress/archive/79efb41821b0f1490606f0b70f50793745828d54.tar.gz",
-    "django-model-workers @ https://github.com/ArchiveBox/django-model-workers/archive/db1bd0ef63656900956045f888dbee13dfde6859.tar.gz",
+    "django-model-workers @ https://github.com/ArchiveBox/django-model-workers/archive/c9a2827168ad15430458e24dd9f9c305f2fac46b.tar.gz",
     "django-permission-grid @ https://github.com/ArchiveBox/django-permission-grid/archive/7846656b45eadf1fbbd61b48488a96fb59c303fa.tar.gz",
     "django-queryset-pagination>=0.1.0",
     "django-record-picker>=0.1.0",

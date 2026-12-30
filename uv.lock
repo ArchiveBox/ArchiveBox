@@ -352,7 +352,7 @@ requires-dist = [
     { name = "django-key-value-editor", url = "https://github.com/ArchiveBox/django-key-value-editor/archive/9d9ad7949055f5b46c212b8c571bf77f1e433cc1.tar.gz" },
     { name = "django-machine-process", url = "https://github.com/ArchiveBox/django-machine-process/archive/f2cb003bdd15def7e0239cf9fce2a843fb3319f2.tar.gz" },
     { name = "django-migration-live-progress", url = "https://github.com/ArchiveBox/django-migration-live-progress/archive/79efb41821b0f1490606f0b70f50793745828d54.tar.gz" },
-    { name = "django-model-workers", url = "https://github.com/ArchiveBox/django-model-workers/archive/db1bd0ef63656900956045f888dbee13dfde6859.tar.gz" },
+    { name = "django-model-workers", url = "https://github.com/ArchiveBox/django-model-workers/archive/c9a2827168ad15430458e24dd9f9c305f2fac46b.tar.gz" },
     { name = "django-ninja", specifier = ">=1.7.3" },
     { name = "django-object-actions", specifier = ">=4.3.0" },
     { name = "django-permission-grid", url = "https://github.com/ArchiveBox/django-permission-grid/archive/7846656b45eadf1fbbd61b48488a96fb59c303fa.tar.gz" },
@@ -1395,13 +1395,13 @@ requires-dist = [
 [[package]]
 name = "django-model-workers"
 version = "0.1.0"
-source = { url = "https://github.com/ArchiveBox/django-model-workers/archive/db1bd0ef63656900956045f888dbee13dfde6859.tar.gz" }
+source = { url = "https://github.com/ArchiveBox/django-model-workers/archive/c9a2827168ad15430458e24dd9f9c305f2fac46b.tar.gz" }
 dependencies = [
     { name = "atomicwrites" },
     { name = "django" },
     { name = "psutil" },
 ]
-sdist = { hash = "sha256:b0e7283e71456c6845b2d8932f59241bcdbf4046e0f3b2bd4bd746bd7b765647" }
+sdist = { hash = "sha256:8bdaf405de0bdafbc19ff1c7737d6058be8298dc9beac4899086c66590024420" }
 
 [package.metadata]
 requires-dist = [
