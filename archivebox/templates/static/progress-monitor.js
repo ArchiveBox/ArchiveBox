@@ -1237,9 +1237,9 @@
         }
         const lines = [nodes.label];
         const rows = nodes.rows.map(row => {
-            const ram = row.ram == null ? '—' : `${Number(row.ram.toFixed(2))}%`;
+            const ram = row.ram == null ? '—' : `${Math.round(row.ram)}%`;
             const cpu = row.load == null ? '—' : `${row.load.toFixed(1)} / ${row.cores}`;
-            const disk = row.disk == null ? '—' : `${row.disk.toFixed(2)} GiB`;
+            const disk = row.disk == null ? '—' : `${row.disk.toFixed(1)} GiB`;
             const warnings = Object.values(row.warnings);
             const status = row.status || warnings.join(', ') || 'healthy';
             lines.push(`${row.hostname} · ${status} · ${row.urls} URLs/hr · RAM ${ram} · CPU ${cpu} · ${disk} free`);
