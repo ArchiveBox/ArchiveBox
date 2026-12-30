@@ -1,3 +1,6 @@
+# ci-runner: hosted
+# ci-workers: 1
+# save_output starts an all-plugin capture once per pytest process.
 """Admin screenshot previews load after paint, including below the fold."""
 
 import re

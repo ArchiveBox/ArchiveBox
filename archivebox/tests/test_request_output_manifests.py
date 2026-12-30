@@ -1,3 +1,6 @@
+# ci-runner: hosted
+# ci-workers: 1
+# save_output starts an all-plugin capture once per pytest process.
 """Replay and progress reuse manifests only within one real request."""
 
 from archivebox.tests import profile_stats

@@ -1,3 +1,6 @@
+# ci-runner: hosted
+# ci-workers: 1
+# save_output starts an all-plugin capture once per pytest process.
 """Public snapshot UI tests."""
 
 from archivebox.tests import profile_stats, require, user_manager
@@ -30,7 +33,7 @@ from archivebox.tests.test_orm_helpers import use_archivebox_db
 pytestmark = pytest.mark.django_db
 
 
-def _login_admin_over_full_server(port: int) -> tuple[requests.Session, str]:
+def _login_admin_over_full_server(port: int, username: str = "apitestadmin") -> tuple[requests.Session, str]:
     session = localhost_session()
     get_http_response(port, host=f"admin.archivebox.localhost:{port}", path="/admin/login/")
     login_page = session.get(
@@ -44,7 +47,7 @@ def _login_admin_over_full_server(port: int) -> tuple[requests.Session, str]:
         f"http://admin.archivebox.localhost:{port}/admin/login/",
         headers={"Referer": f"http://admin.archivebox.localhost:{port}/admin/login/"},
         data={
-            "username": "apitestadmin",
+            "username": username,
             "password": "testpass123",
             "csrfmiddlewaretoken": csrf_match.group(1),
             "next": "/add/",
@@ -518,7 +521,7 @@ class TestPublicIndex:
         url = "/public/?page=3&page=2&q=&search_mode=metadata&probe=first&probe=second"
         # Follow rendered links repeatedly, including an already duplicated URL.
         # Only page is replaced; repeated unrelated values and blanks survive.
-        for expected_page, direction in [(2, "next"), (3, "previous"), (2, "previous"), (1, "next")]:
+        for expected_page, direction in [(2, "Next"), (3, "Previous"), (2, "Previous"), (1, "Next")]:
             response = client.get(url, HTTP_HOST=WEB_TEST_HOST)
             assert response.status_code == 200
             assert response.context["page_obj"].number == expected_page
@@ -673,7 +676,10 @@ class TestPublicIndex:
                     url=f"https://1.1.1.1/{permissions}/{index}",
                     title=f"{permissions} {index}",
                     timestamp=str(1800000000 + index * 2 + offset),
-                    bookmarked_at=newest - timedelta(minutes=index),
+                    # Public pages share the admin creation order. Give the
+                    # bookmark dates the opposite order to catch a regression.
+                    created_at=newest - timedelta(minutes=index),
+                    bookmarked_at=newest - timedelta(minutes=1220 - index),
                     crawl=crawls[permissions],
                     config={"PERMISSIONS": permissions},
                     status="sealed",
@@ -705,7 +711,7 @@ class TestPublicIndex:
             with connection.cursor() as cursor:
                 cursor.execute("EXPLAIN QUERY PLAN " + snapshot_reads[0])
                 plan = " ".join(str(row[-1]) for row in cursor.fetchall())
-            assert "snapshot_public_order_idx" in plan, plan
+            assert "USING INDEX core_snapshot_created_at" in plan, plan
             assert "snapshot_public_page_idx" not in plan, plan
             assert "TEMP B-TREE FOR ORDER BY" not in plan, plan
 
@@ -1163,6 +1169,13 @@ class TestPublicIndex:
                 csrf_token,
                 recursive_test_site["root_url"],
             )
+            if revocation == "user_deleted":
+                # Ownership changes queue asynchronous filesystem moves. Delete
+                # a second authenticated viewer so the capture survives and a
+                # missing file cannot masquerade as a revoked replay grant.
+                with use_archivebox_db(tmp_path):
+                    viewer = user_manager().create_superuser(username="replay-viewer", password="testpass123")
+                session, _ = _login_admin_over_full_server(port, viewer.username)
             snap_url = f"http://{snapshot['host']}/index.html"
 
             authorized = session.get(snap_url, timeout=10, allow_redirects=True)
@@ -1179,15 +1192,12 @@ class TestPublicIndex:
                     from django.core.signing import b64_decode
                     from django.utils import timezone
 
-                    admin = user_manager().get(username="apitestadmin")
+                    admin = user_manager().get(username="replay-viewer" if revocation == "user_deleted" else "apitestadmin")
                     if revocation == "user_deleted":
                         from django.db import router
 
-                        from archivebox.crawls.models import Crawl
                         from archivebox.misc.db import sqlite_immediate_transaction_mode
 
-                        owner = user_manager().create_user(username="retained-snapshot-owner")
-                        Crawl.objects.filter(created_by=admin).update(created_by=owner)
                         with sqlite_immediate_transaction_mode(router.db_for_write(type(admin), instance=admin)):
                             admin.delete()
                     elif revocation == "user_inactive":

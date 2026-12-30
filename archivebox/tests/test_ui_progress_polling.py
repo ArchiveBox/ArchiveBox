@@ -1,3 +1,6 @@
+# ci-runner: hosted
+# ci-workers: 1
+# save_output starts an all-plugin capture once per pytest process.
 """Real browser polling against Django under slow and disconnected transport."""
 
 from archivebox.tests.conftest import set_machine_config

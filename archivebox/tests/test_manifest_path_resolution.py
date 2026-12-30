@@ -1,3 +1,6 @@
+# ci-runner: hosted
+# ci-workers: 1
+# save_output starts an all-plugin capture once per pytest process.
 """Stored output paths keep their legacy precedence without repeated path parsing."""
 
 from archivebox.tests import profile_stats

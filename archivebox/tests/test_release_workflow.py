@@ -558,7 +558,8 @@ def test_ci_routes_eligible_work_locally_without_changing_test_coverage(tmp_path
             # A second pytest worker would pay for a second browser and CLI run.
             for path in job["paths"]:
                 if path.endswith("/test_server_security_browser.py") or any(
-                    line.lstrip().startswith(("from ", "import ")) and "captured_page" in line.replace(",", " ").split()
+                    line.lstrip().startswith("from ")
+                    and ("captured_page" in line.replace(",", " ").split() or "test_snapshot_output_stacks import save_output" in line)
                     for line in (REPO_ROOT / path).read_text().splitlines()
                 ):
                     assert job["paths"] == [path]

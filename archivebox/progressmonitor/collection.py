@@ -24,7 +24,7 @@ from django.conf import settings
 from django.core.cache import cache, caches
 from django.db import DatabaseError, close_old_connections, connections
 from django_queryset_pagination.db import preview_query_budget, preview_timed_out
-from django.db.models import Count, Exists, F, Max, Min, OuterRef, Q, RowRange, Sum, Window
+from django.db.models import Count, Exists, F, Max, Min, OuterRef, Q, RowRange, Subquery, Sum, Window
 from django.db.models.functions import Coalesce, Greatest, Now, Substr
 from django.utils import timezone
 
@@ -392,12 +392,19 @@ def collection_summary(user, *, public=False, refresh=True):
                     # Count the indexed, non-null permissions column so this
                     # needs no Snapshot table reads or new covering-index migration.
                     with preview_query_budget(snapshots.db):
-                        totals = snapshots.filter(permissions__gte=PERMISSIONS_PUBLIC, permissions__lte=PERMISSIONS_PUBLIC).aggregate(
-                            snapshots=Count("permissions"),
+                        # Count pending deletions with a separate index probe
+                        # inside the same SQL statement. Two round trips could
+                        # observe different snapshots during a concurrent delete.
+                        deleting = (
+                            snapshots.filter(permissions=PERMISSIONS_PUBLIC, status=Snapshot.DELETING_STATE)
+                            .order_by()
+                            .values("status")
+                            .annotate(total=Count("*"))
+                            .values("total")
                         )
-                        # Count the much smaller deletion queue separately so
-                        # the main count can still use the permissions index.
-                        totals["snapshots"] -= snapshots.filter(permissions=PERMISSIONS_PUBLIC, status=Snapshot.DELETING_STATE).count()
+                        totals = snapshots.filter(permissions__gte=PERMISSIONS_PUBLIC, permissions__lte=PERMISSIONS_PUBLIC).aggregate(
+                            snapshots=Count("permissions") - Coalesce(Subquery(deleting), 0),
+                        )
                 else:
                     if user_id is not None:
                         from archivebox.core.permissions import scoped_records

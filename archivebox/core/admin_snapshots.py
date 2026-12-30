@@ -1839,7 +1839,9 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
         return format_html(
             '<a href="{}" title="Open snapshot details" aria-label="Open archived snapshot: {}">{}</a>',
             self.get_snapshot_view_url(obj),
-            obj.title or obj.url,
+            # Older rows store HTML entities. Decode just as title_str does
+            # before format_html escapes the accessible label for this page.
+            urldecode(htmldecode(obj.title)) if obj.title else obj.url,
             preview,
         )
 

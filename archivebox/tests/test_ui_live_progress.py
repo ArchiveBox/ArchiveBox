@@ -1,3 +1,4 @@
+# ci-runner: hosted
 # ci-workers: 1
 # Keep the concurrent-capture assertion on real admission without competing
 # pytest workers on the same runner. I/O pressure can correctly serialize it.

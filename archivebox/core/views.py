@@ -2096,8 +2096,10 @@ class PublicIndexView(ListView):
                 snapshots = snapshots.filter(Case(When(permissions=PERMISSIONS_PUBLIC, then=True), default=False))
             else:
                 snapshots = snapshots.filter(permissions=PERMISSIONS_PUBLIC)
+            # The default ordering already ends with -pk. Appending id again
+            # in the opposite direction defeats SQLite's ordered index walk.
             page_ids = list(
-                snapshots.order_by(*(self.ordering or ()), "id").values_list("id", flat=True)[start : start + page_size + 1],
+                snapshots.order_by(*(self.ordering or ())).values_list("id", flat=True)[start : start + page_size + 1],
             )
         else:
             # Folder/smart-folder predicates can prefer their own indexes or

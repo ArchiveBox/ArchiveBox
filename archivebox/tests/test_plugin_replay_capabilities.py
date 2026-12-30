@@ -1,3 +1,6 @@
+# ci-runner: hosted
+# ci-workers: 1
+# save_output starts an all-plugin capture once per pytest process.
 """The original URL and HTML export must select the same saved document."""
 
 from archivebox.tests import streaming_content

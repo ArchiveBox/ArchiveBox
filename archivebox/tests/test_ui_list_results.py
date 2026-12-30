@@ -1,3 +1,6 @@
+# ci-runner: hosted
+# ci-workers: 1
+# save_output starts an all-plugin capture once per pytest process.
 """Snapshot list pages render every result link from value rows, shipping only the manifests they link from.
 
 The fixture collection mirrors production shapes: wget/responses manifests with

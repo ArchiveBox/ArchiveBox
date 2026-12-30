@@ -1,3 +1,6 @@
+# ci-runner: hosted
+# ci-workers: 1
+# save_output starts an all-plugin capture once per pytest process.
 """Configured public aliases work without admitting unrelated public hosts."""
 
 from archivebox.tests.conftest import set_machine_config
