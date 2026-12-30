@@ -735,6 +735,14 @@ class MCPServer:
 
     def instructions(self) -> str:
         instructions = DISCOVERY
+        # Desktop clients share these instructions. The MCP api() tool excludes auth routes.
+        if not self.http:
+            instructions += (
+                " Direct REST: POST /api/v1/auth/browser_session with an unrestricted Bearer token"
+                " and set the returned cookie on admin_url's host in the in-app browser."
+                " For an API token, POST /api/v1/auth/get_api_token with JSON {} and X-CSRFToken"
+                " from the signed-in admin origin."
+            )
         if self.remote_only and not self.http:
             instructions += " For local file access, ask the user to choose Local data directory in settings."
         # Supply the saved addresses at startup without a tool approval. Group

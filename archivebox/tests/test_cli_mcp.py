@@ -337,6 +337,8 @@ def test_mcp_plugin_uses_selected_collection(client, initialized_archive):
     )
     init, inventory, created = map(json.loads, result.stdout.splitlines())
     assert init["result"]["serverInfo"]["name"] == "archivebox-mcp"
+    assert "POST /api/v1/auth/browser_session" in init["result"]["instructions"]
+    assert "POST /api/v1/auth/get_api_token" in init["result"]["instructions"]
     assert {tool["name"] for tool in inventory["result"]["tools"]} == set(PUBLIC_TOOLS) | {
         "help",
         "servers",
