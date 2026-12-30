@@ -574,7 +574,7 @@ def _newest_names(directory, remote, eligible):
 
 def scan_page(state: dict, budget: int, listings: dict | None = None) -> int:
     """Resume a newest-first walk. Charge even failed stats and empty listings."""
-    from django_queryset_pagination.db import preview_query_budget
+    from django_abx_search.pagination.db import preview_query_budget
     from archivebox.storage.backends import archive_storage, valid_name
     from archivebox.storage.connection import object_page
     from archivebox.storage.maintenance import pending_deletions

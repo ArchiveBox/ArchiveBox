@@ -1,4 +1,4 @@
-{% extends "django_admin_change_list/change_list_panel.html" %}
+{% extends "django_abx_search/change_list/change_list_panel.html" %}
 {% load i18n admin_list core_tags %}
 {% block changelist_classes %}{% if cl.model_admin.show_search_mode_selector %}{% with current_search_mode=cl.params.search_mode|default:cl.model_admin.get_default_search_mode %}{% if current_search_mode == 'contents' %} search-mode-contents{% elif current_search_mode|slice:':4' == 'deep' %} search-mode-deep{% endif %}{% endwith %}{% endif %}{% endblock %}
 {% block before_form %}

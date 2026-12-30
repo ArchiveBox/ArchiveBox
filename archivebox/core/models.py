@@ -31,7 +31,7 @@ from django.utils.functional import cached_property
 from django.utils.safestring import mark_safe
 from django.utils.text import slugify
 
-from django_queryset_pagination.models import PagedQuerySet
+from django_abx_search.pagination.models import PagedQuerySet
 from django_record_picker.models import TreeQuerySet
 from django_smart_folders.models import SmartFolderMixin
 from archivebox.base_models.models import (

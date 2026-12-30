@@ -608,11 +608,6 @@ document.addEventListener('DOMContentLoaded', () => {
   // Public folders share navigation and exports, but have no move endpoint.
   if (!sidebar.dataset.moveUrl) return;
 
-  function selectionChanged() {
-    const checked = form?.querySelector('input.action-select:checked');
-    document.querySelectorAll('.actions-folder').forEach(field => {field.hidden = !checked;});
-  }
-  document.addEventListener('change', selectionChanged);
   let dragging = false;
   let badge;
   const mobileDragViewport = matchMedia('(max-width: 767px)');
@@ -729,7 +724,6 @@ document.addEventListener('DOMContentLoaded', () => {
       }
       if (!objectMode) initializeSnapshotDragging();
     }
-    selectionChanged();
   };
   window.archiveboxInitLibraryRows();
 });

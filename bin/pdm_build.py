@@ -53,7 +53,9 @@ def _bundle_django_packages(context: Context) -> None:
             shutil.copytree(Path(tmp) / package, target)
             shutil.copyfile(next(Path(tmp).glob(f"{package}-*.dist-info/licenses/LICENSE")), target / "LICENSE")
             context.config.data["tool"]["pdm"]["build"]["includes"].append(f"{package}/")
-            dependencies.extend(dep for dep in dist.requires or [] if dep not in dependencies)
+            # A bundled package can require another one by URL. Both are
+            # already in the wheel, and PyPI rejects even transitive URLs here.
+            dependencies.extend(dep for dep in dist.requires or [] if dep not in dependencies and dep not in urls)
 
 
 def pdm_build_update_files(context: Context, files: dict[str, Path]) -> None:

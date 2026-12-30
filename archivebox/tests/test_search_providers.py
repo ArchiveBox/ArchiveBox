@@ -136,7 +136,7 @@ def test_url_operator_prefers_indexed_matches_and_keeps_embedded_urls(crawl, val
 
 def test_native_substrings_preserve_literal_unicode_and_punctuation(crawl):
     import re
-    from django_search_query_language import has_uppercase, substring
+    from django_abx_search.language import has_uppercase, substring
 
     names = ["a%_b", "aXXb", "Key", "Key", "key", "ſtudy", "İstanbul", "café", "CAFÉ"]
     for i, name in enumerate(names):
@@ -263,7 +263,7 @@ def test_json_substring_prefilters_preserve_escapes_and_value_boundaries(crawl):
     import re
     from django.db.models import Value
     from django.db.models.lookups import IRegex, Regex
-    from django_search_query_language import has_uppercase
+    from django_abx_search.language import has_uppercase
 
     for needle in ("quaternions", "quAternions", "quaternions.html", "html", "keyboard", "study"):
         lookup = Regex if has_uppercase(needle) else IRegex
@@ -510,7 +510,7 @@ def test_index_hits_do_not_wait_for_late_metadata_matches(crawl):
 def test_cost_bounds_preserve_sql_operator_boolean_proofs(crawl):
     import math
 
-    from django_queryset_pagination.paginators import sql_predicate_cost
+    from django_abx_search.pagination.paginators import sql_predicate_cost
     from archivebox.search.language import sql_bounds
 
     title = Snapshot.objects.create(crawl=crawl, url="https://research.example/title", title="orbit")
@@ -550,9 +550,9 @@ def test_json_expression_costs_compose_across_fields(crawl):
     from django.db.models import Exists, OuterRef, Q, TextField
     from django.db.models.expressions import RawSQL
 
-    from django_search_query_language import substring
-    from django_queryset_pagination.paginators import sql_predicate_cost
-    from archivebox.search.language import ConfigContains, OutputPathExists, sql_predicate_bounds
+    from django_abx_search.language import sql_predicate_bounds, substring
+    from django_abx_search.pagination.paginators import sql_predicate_cost
+    from archivebox.search.language import ConfigContains, OutputPathExists
 
     snapshot = Snapshot.objects.create(crawl=crawl, url="https://research.example/json", config={"nested": {"description": "orbit"}})
     ArchiveResult.objects.create(snapshot=snapshot, plugin="wget", output_files={"orbit.pdf": {"description": "rocket"}})
@@ -569,12 +569,12 @@ def test_json_expression_costs_compose_across_fields(crawl):
         predicate = Q(scalar) & related
         assert sql_predicate_cost(predicate)[0] == scalar.sql_cost[0] + expression.sql_cost[0]
         assert list(scope.filter(predicate)) == [snapshot]
-        lower, upper = sql_predicate_bounds(predicate, (0, float("inf"), float("inf")))
+        lower, upper = sql_predicate_bounds(predicate, (0, float("inf"), float("inf")), cost=sql_predicate_cost)
         assert lower is False and upper is True
     # A fixed JSON path does not enumerate the document and stays available
     # in the cheap proof even when combined with a recursive JSON predicate.
     direct = Q(config__nested__description="orbit")
-    lower, upper = sql_predicate_bounds(direct | Q(scalar), (0, float("inf"), float("inf")))
+    lower, upper = sql_predicate_bounds(direct | Q(scalar), (0, float("inf"), float("inf")), cost=sql_predicate_cost)
     assert list(scope.filter(lower)) == [snapshot]
     assert upper is True
 

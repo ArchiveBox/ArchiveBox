@@ -15,49 +15,30 @@ class CrawlService(BaseService):
     EMITS = []
 
     def __init__(self, bus, *, crawl_id: str):
+        from archivebox.crawls.models import Crawl
+
         self.crawl_id = crawl_id
+        self.active = Crawl.objects.filter(id=crawl_id).exclude(status__in=Crawl.INACTIVE_STATES)
         super().__init__(bus)
-        self.bus.on(CrawlSetupEvent, self.started)
-        self.bus.on(CrawlStartEvent, self.started)
-        self.bus.on(CrawlCleanupEvent, self.on_CrawlCleanupEvent__save_to_db)
+        self.bus.on(CrawlSetupEvent, self.mark_active)
+        self.bus.on(CrawlStartEvent, self.mark_active)
+        self.bus.on(CrawlCleanupEvent, self.mark_active)
         self.bus.on(CrawlCompletedEvent, self.on_CrawlCompletedEvent__save_to_db)
 
-    async def started(self, event: CrawlStartEvent | CrawlSetupEvent) -> None:
+    async def mark_active(self, event: CrawlSetupEvent | CrawlStartEvent | CrawlCleanupEvent) -> None:
         from archivebox.crawls.models import Crawl
 
         if claim_lost():
             return
-        await (
-            Crawl.objects.filter(id=self.crawl_id)
-            .exclude(
-                status__in=Crawl.INACTIVE_STATES,
-            )
-            .aupdate(
-                status=Crawl.StatusChoices.STARTED,
-                retry_at=timezone.now() + timedelta(seconds=ACTIVE_STATE_LEASE_SECONDS),
-                modified_at=timezone.now(),
-            )
-        )
-
-    async def on_CrawlCleanupEvent__save_to_db(self, event: CrawlCleanupEvent) -> None:
-        from archivebox.crawls.models import Crawl
-
-        if claim_lost():
-            return
-        # Cleanup is still inside the active crawl lifecycle. Snapshot hooks may
-        # have just written discovery output that the runner consumes before the
-        # completion phase, so only the CrawlCompleted projection can retire
-        # this execution. Runner shutdown must not substitute for that fact.
-        await (
-            Crawl.objects.filter(id=self.crawl_id)
-            .exclude(
-                status__in=Crawl.INACTIVE_STATES,
-            )
-            .aupdate(
-                status=Crawl.StatusChoices.STARTED,
-                retry_at=timezone.now(),
-                modified_at=timezone.now(),
-            )
+        # Cleanup releases the delay, but discovery can still add work. Only
+        # the completion event can settle the crawl after that work is visible.
+        retry_at = timezone.now()
+        if not isinstance(event, CrawlCleanupEvent):
+            retry_at += timedelta(seconds=ACTIVE_STATE_LEASE_SECONDS)
+        await self.active.aupdate(
+            status=Crawl.StatusChoices.STARTED,
+            retry_at=retry_at,
+            modified_at=timezone.now(),
         )
 
     async def on_CrawlCompletedEvent__save_to_db(self, event: CrawlCompletedEvent) -> None:
@@ -90,30 +71,10 @@ class CrawlService(BaseService):
         if crawl.is_paused or crawl.status == Crawl.StatusChoices.SEALED:
             return
         is_finished = not await crawl.snapshot_set.filter(status__in=Snapshot.OPEN_STATES).aexists()
-        if not is_finished:
-            await (
-                Crawl.objects.filter(id=self.crawl_id)
-                .exclude(
-                    status__in=Crawl.INACTIVE_STATES,
-                )
-                .aupdate(
-                    status=Crawl.StatusChoices.STARTED,
-                    retry_at=timezone.now(),
-                    modified_at=timezone.now(),
-                )
-            )
-            return
-
-        await (
-            Crawl.objects.filter(id=self.crawl_id)
-            .exclude(
-                status__in=Crawl.INACTIVE_STATES,
-            )
-            .aupdate(
-                status=Crawl.StatusChoices.SEALED,
-                retry_at=None,
-                modified_at=timezone.now(),
-            )
+        await self.active.aupdate(
+            status=Crawl.StatusChoices.SEALED if is_finished else Crawl.StatusChoices.STARTED,
+            retry_at=None if is_finished else timezone.now(),
+            modified_at=timezone.now(),
         )
 
     def release(self) -> None:

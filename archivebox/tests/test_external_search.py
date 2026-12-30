@@ -69,7 +69,8 @@ def search_external_snapshots(query, *, search_mode, user, config):
         response.raise_for_status()
         for item in response.json()["items"]:
             yield dict(external_server=f"archivebox.localhost:{port}", url=item["url"], title=item["title"],
-                       snapshot_url=item["replay_url"], created_at=item["created_at"], permissions=visibility)
+                       snapshot_url=item["replay_url"], created_at=item["created_at"], permissions=visibility,
+                       metadata={"tags": item["tags"], "stats": str(item["num_archiveresults"]) + " results"})
 """)
     local_port = free_tcp_port_factory()
     env = cli_env(
@@ -180,6 +181,12 @@ def search_external_snapshots(query, *, search_mode, user, config):
         expect(page.locator("thead .column-status_with_progress, thead .column-files")).to_have_count(0)
         expect(remote.locator(".field-tags_inline + .external-source + .field-size_with_stats")).to_have_count(5)
         expect(page.locator("input.action-select")).to_have_count(0)
+        # A broken tag layout can abort the stream after its first row.
+        expect(remote.locator(".external-tags .tag-pill")).to_have_text(["alpha", "beta"] * 5)
+        expect(remote.locator(".external-stats:visible")).to_have_text(["0 results"] * 5)
+        page.set_viewport_size({"width": 390, "height": 844})
+        expect(remote.locator(".external-stats:visible")).to_have_text(["0 results"] * 5)
+        page.set_viewport_size({"width": 1440, "height": 720})
         expect(field.locator(".filter-badge").first).to_have_text("server:archivebox.localhost")
         browser.close()
     with use_archivebox_db(initialized_archive):
@@ -187,7 +194,7 @@ def search_external_snapshots(query, *, search_mode, user, config):
 
 
 def test_external_operator():
-    from archivebox.search.backends import external_query
+    from django_abx_search.language import external_query
 
     providers = {"archive": "peer"}
     assert external_query('peer:"archive.org" "NASA science"', providers) == ("archive", {"archive.org"}, '"NASA science"')

@@ -13,17 +13,17 @@ from django.db.models.functions import Cast, Coalesce
 from django.db.models.lookups import Exact, IRegex, Regex
 
 from archivebox.core.models import ArchiveResult, Snapshot
-from django_rule_query import RuleQuery as ModelQuery, clean_field_value
-from django_search_query_language import leaves, parse, sql_bounds
+from django_rules_engine import RuleQuery as ModelQuery, clean_field_value
+from django_abx_search.language import leaves, parse, sql_bounds
+from django_abx_search.language.search import SQLSearch
 from django_smart_folders.models import NEGATIVE_LOOKUPS, OPERATORS
 from archivebox.core.smart_folders import RuleQuery
 from archivebox.machine.models import Process
 from archivebox.plugins.discovery import get_plugin_catalog
 from archivebox.search.language import PUBLIC_ADVANCED_FIELDS
-from django_queryset_pagination.prefetch import CandidateRowPredicate
+from django_abx_search.pagination.prefetch import CandidateRowPredicate
 
 REGEX_LOOKUPS = {"regex": "matches regular expression", "iregex": "matches regular expression ignoring case"}
-URL_COUNT_LOOKUPS = ("exact", "gt", "gte", "lt", "lte")
 
 
 @lru_cache(maxsize=1)
@@ -45,7 +45,7 @@ def search_lookups(admin, *, catalog):
         if admin or spec["name"] in PUBLIC_ADVANCED_FIELDS:
             fields[spec["name"]] = tuple(spec["operators"])
     choices = {}
-    fields["url_count"] = URL_COUNT_LOOKUPS
+    fields["url_count"] = SQLSearch.count_lookups
     if admin:
         for name in regex_fields():
             fields[name] = (*fields.get(name, ()), *REGEX_LOOKUPS)

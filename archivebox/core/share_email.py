@@ -20,8 +20,8 @@ from archivebox.core.list_results_util import load_snapshot_list_results, snapsh
 from archivebox.core.models import Snapshot, SnapshotQuerySet
 from archivebox.core.permissions import discoverable_snapshots_queryset, folder_descendants
 from archivebox.core.routes_util import build_snapshot_detail_url
-from django_queryset_pagination.db import preview_query_budget, preview_timed_out
-from django_queryset_pagination.paginators import queryset_page_count
+from django_abx_search.pagination.db import preview_query_budget, preview_timed_out
+from django_abx_search.pagination.paginators import queryset_page_count
 from archivebox.misc.serve_static import _open_archive_path
 
 

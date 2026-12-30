@@ -20,7 +20,7 @@ from django.utils import timezone
 from archivebox.config import CONSTANTS
 from archivebox.config.common import _environment_config, is_sensitive_config_key, rprint
 from archivebox.config.paths import get_native_machine_guid
-from django_queryset_pagination.models import PagedQuerySet
+from django_abx_search.pagination.models import PagedQuerySet
 from archivebox.base_models.models import ModelWithDeleteAfter, normalize_config_json_values
 from archivebox.workers.models import ModelWithQueue
 from .detect import get_host_guid, get_vm_info, get_host_network, get_host_stats

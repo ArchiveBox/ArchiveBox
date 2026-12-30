@@ -13,16 +13,17 @@ from collections import Counter, defaultdict
 from contextlib import ExitStack, closing
 from functools import cached_property
 from itertools import batched, chain, islice
+from operator import attrgetter
 from pathlib import Path
 from subprocess import SubprocessError
 
 from django.db import connections
 from django.core.exceptions import EmptyResultSet, ValidationError
-from django.db.models import Case, Count, Exists, OuterRef, Q, Value, When
+from django.db.models import Case, Exists, OuterRef, Q, Value, When
 
-from django_search_backends import normalize_search_backend_name, prefetch_pages
-from django_queryset_pagination.prefetch import PAGE_SIZE, CandidateRowPredicate, indexed_predicate
-from django_queryset_pagination.search import QuerySetSearch
+from django_abx_search.backends import normalize_search_backend_name, prefetch_pages
+from django_abx_search.pagination.prefetch import PAGE_SIZE
+from django_abx_search.language.search import SQLSearch
 
 from archivebox.config.common import get_config
 from archivebox.config.constants import CONSTANTS
@@ -30,8 +31,8 @@ from archivebox.core.tag_util import tag_assignments_matching
 from archivebox.plugins.discovery import get_plugin_app, get_plugin_catalog, get_search_backends
 from archivebox.plugins.host import plugin_command_env
 from archivebox.search.backends import get_backend, iter_backend_content_ids
-from django_search_query_language import Expr, Term, positive_terms, has_uppercase, leaves, literal_pattern, simplify, substring
-from django_queryset_pagination.paginators import sql_predicate_cost
+from django_abx_search.language import Term, positive_terms, has_uppercase, leaves, literal_pattern, simplify, substring
+from django_abx_search.pagination.paginators import sql_predicate_cost
 from archivebox.search.language import (
     OPERATORS,
     owner_predicate,
@@ -40,7 +41,7 @@ from archivebox.search.language import (
     recorded_path_contains,
     sql_bounds,
     sql_leaf,
-    sql_predicate_bounds,
+    grouped_predicates,
     tags_predicate,
     text_metadata,
     url_prefix_upper_bound,
@@ -85,7 +86,11 @@ def sql_snapshot_search(scope, query, *, public=False, ranked=False, settled=Fal
         return None
 
 
-class SnapshotSearch(QuerySetSearch):
+class SnapshotSearch(SQLSearch):
+    ranked_fields = ("meta", "url")
+    priority_orderings = {"meta": ("url", "pk")}
+    key = attrgetter("hex")
+
     def __init__(
         self,
         scope,
@@ -100,69 +105,38 @@ class SnapshotSearch(QuerySetSearch):
         allow_search_fallback=False,
         progress=None,
     ):
-        super().__init__(scope, stop_event=stop_event, streaming=streaming, progress=progress, reader_limit=sql_reader_limit)
-        self.tree = parse(query)
-        self.terms = tuple(dict.fromkeys(leaves(self.tree)))
-        self.operator_terms = {
-            t: plugin_operators()[t.field][0] for t in self.terms if t.field not in BUILTIN_TERMS and "__" not in t.field
-        }
+        tree = parse(query)
+        terms = tuple(dict.fromkeys(leaves(tree)))
+        self.operator_terms = {t: plugin_operators()[t.field][0] for t in terms if t.field not in BUILTIN_TERMS and "__" not in t.field}
         if self.operator_terms:
             if public:
                 raise ValueError("Plugin search operators are available only in administrative searches")
-            if any(t in self.operator_terms for t in positive_terms(self.tree, negated=True)):
+            if any(t in self.operator_terms for t in positive_terms(tree, negated=True)):
                 raise ValueError("Plugin search operators cannot be negated")
-        if rules is None and any(t.field == "folder" or "__" in t.field for t in self.terms):
+        if rules is None and any(t.field == "folder" or "__" in t.field for t in terms):
             from archivebox.core.smart_folders import RuleQuery
 
             rules = RuleQuery(scope=scope)
-        counts = {t for t in self.terms if t.field.startswith("url_count__")}
-        self.sql = {
-            t: q
-            for t in self.terms
-            if t not in counts and (q := sql_leaf(t, scope.db, rules=rules, stack=stack, public=public)) is not None
-        }
-        if counts:
-            from archivebox.search.advanced import URL_COUNT_LOOKUPS
-
-            # Count the entire visible SQL result, never a page or an incomplete
-            # full-text stream. OR between a row and its aggregate has no single
-            # input set. Keep alternatives together before AND url_count__gt:1.
-            def grouped(node):
-                if isinstance(node, Term):
-                    return False
-                if node.op == "and":
-                    return any(grouped(child) for child in node.args)
-                return bool(counts.intersection(leaves(node))) and (node.op != "not" or isinstance(node.args[0], Expr))
-
-            if grouped(self.tree):
-                raise ValueError("Combine url_count with other filters using AND.")
-            if len(self.sql) + len(counts) != len(self.terms):
-                raise ValueError("Use database search fields with url_count.")
-            predicate = sql_bounds(self.tree, self.sql, db=scope.db)[1]
-            rows = scope if predicate is True else scope.filter(predicate)
-            # A grouped subquery keeps later PK probes outside the count.
-            # A joined filter can match the same snapshot through multiple tags.
-            urls = rows.order_by().values("url").annotate(url_count=Count("pk", distinct=True))
-            for term in counts:
-                if term.field.removeprefix("url_count__") not in URL_COUNT_LOOKUPS or not term.value.isdecimal():
-                    raise ValueError("Compare url_count with a nonnegative integer.")
-                self.sql[term] = Q(url__in=urls.filter(**{term.field: int(term.value)}).values("url"))
-            if rules is not None:
-                rules.uses_url_count = True
+        super().__init__(
+            scope,
+            tree,
+            lambda term: sql_leaf(term, scope.db, rules=rules, stack=stack, public=public),
+            count_field="url",
+            group=grouped_predicates,
+            stop_event=stop_event,
+            streaming=streaming,
+            progress=progress,
+            reader_limit=sql_reader_limit,
+        )
+        if self.uses_count and rules is not None:
+            rules.uses_url_count = True
         self.evidence = {
             t: text_metadata(t, public=public) | recorded_path_contains(t.value) for t in self.terms if t.field in {"word", "literal"}
         }
         self.url_hints = {}
-        self.indexed_evidence = {}
         for term in self.terms:
-            predicate = self.sql.get(term)
-            if predicate and not predicate.negated and len(predicate.children) == 1:
-                proof = predicate.children[0]
-                if isinstance(proof, CandidateRowPredicate) and proof.candidates is not None:
-                    # Verify an indexed prefix before building the full posting set.
-                    # Scope and the point predicate still have to prove each hit.
-                    self.indexed_evidence[term] = Q(pk__in=proof.candidates[:PAGE_SIZE]) & proof.source_expressions[1]
-                    continue
+            if term in self.indexed_evidence:
+                continue
             if term.field == "tags":
                 # An exact spelling is sufficient evidence for its substring.
                 # Keep the complete predicate for other spellings and overlaps.
@@ -208,22 +182,11 @@ class SnapshotSearch(QuerySetSearch):
         self.link_cache = {}
         self.reverse = {}
         self.legacy_hits = {}
-        self.word_hits = defaultdict(set)
-        self.exhausted_words = set()
-        self.hinted_ids = {}
         self.scan_deadline = None
         self.allow_search_fallback = allow_search_fallback and streaming and not public
         self.backend_handshake = None
         self.backend_started = None
         self.fallback_candidates = SEARCH_FALLBACK_CANDIDATES
-        # Validate all supplied operators before eliminating dead branches.
-        # Contradictions and tautologies need no provider coverage or scans.
-        self.tree = simplify(self.tree, {})
-        self.terms = tuple(dict.fromkeys(leaves(self.tree)))
-        for predicates in (self.sql, self.evidence, self.indexed_evidence, self.url_hints):
-            for term in predicates.keys() - set(self.terms):
-                del predicates[term]
-        self.indexed_candidates = bool(self.indexed_evidence and getattr(self.tree, "op", None) == "and")
 
     @cached_property
     def env(self):
@@ -265,7 +228,7 @@ class SnapshotSearch(QuerySetSearch):
             return queryset
         # Forms, exports and REST pagination require a queryset; the SSE path
         # consumes stream() directly and publishes before expensive reads finish.
-        from archivebox.search.query import filter_search_ids
+        from django_abx_search.backends import filter_search_ids
 
         ids = list(self.stream())
         qs = filter_search_ids(self.scope, ids)
@@ -313,83 +276,6 @@ class SnapshotSearch(QuerySetSearch):
             domains = self.scope.model.objects.using(self.scope.db).filter(reversed_domain__icontains=value)
             hints |= Q(reversed_domain__in=domains.order_by().values("reversed_domain").distinct()) & substring("url", value)
         return hints
-
-    @cached_property
-    def indexed_bounds(self):
-        direct = {term: q for term, q in self.sql.items() if term not in self.indexed_evidence and indexed_predicate(self.scope.model, q)}
-        quick, narrow = sql_bounds(self.tree, direct, self.indexed_evidence)
-        if self.indexed_evidence and (quick is False or getattr(self.tree, "op", None) == "and"):
-            # A hit on any indexed operand can seed an AND. Requiring a
-            # prefix hit on every term loses early matches where a sibling
-            # only matches as a substring. Check the whole expression instead.
-            certain, _ = sql_bounds(self.tree, self.sql, self.evidence)
-            hints = [self.indexed_evidence[t] for t in positive_terms(self.tree) if t in self.indexed_evidence]
-            if hints and isinstance(certain, Q):
-                # A combined OR can discard all the individual indexes.
-                # Bound each seek before checking the remaining expression.
-                candidates = [
-                    Q(pk__in=self.witnesses(wave, indexed=True)[:PAGE_SIZE]) for wave in self.indexed_waves(Q(*hints, _connector=Q.OR))
-                ]
-                quick = Q(*candidates, _connector=Q.OR) & certain
-        return quick, narrow
-
-    @cached_property
-    def complete_sql_predicate(self):
-        complete = sql_bounds(self.tree, self.sql, db=self.scope.db)[1]
-        if sql_predicate_cost(complete)[0]:
-            _, possible = sql_bounds(self.tree, self.sql, db=self.scope.db, max_cost=(0, math.inf, math.inf))
-            if isinstance(complete, Q) and isinstance(possible, Q) and possible != complete:
-                # A cheap upper bound rejects impossible rows before any JSON
-                # work, including beneath NOT where no cheap positive exists.
-                # sql_bounds already sorts conjuncts by cost. Don't repeat
-                # required checks (including correlated subqueries) ahead of
-                # themselves. Keep OR and NOT groups intact as single checks.
-                if not complete.negated and complete.connector == Q.AND:
-                    checks = possible.children if not possible.negated and possible.connector == Q.AND else [possible]
-                    possible = Q(*(check for check in checks if check not in complete.children))
-                return possible & complete
-        return complete
-
-    @property
-    def sql_ordering(self):
-        # A URL range can start yielding immediately in index order. The
-        # primary key breaks ties between captures of the same URL.
-        return ("url", "pk") if isinstance(self.tree, Term) and self.tree.field == "meta" else ("pk",)
-
-    @cached_property
-    def sql_priorities(self):
-        # Both the streamed prefix and later SQL pages must agree on the
-        # first sufficient proof for each row, including Boolean queries.
-        quick = self.indexed_bounds[0]
-        priorities = []
-        if isinstance(quick, Q) and quick and quick != self.complete_sql_predicate:
-            priorities.extend((self.index_probe_scope, wave) for wave in self.indexed_waves(quick))
-        if isinstance(self.tree, Term) and self.tree.field == "meta":
-            scalar, _ = sql_bounds(self.tree, self.sql, max_cost=(0, math.inf, math.inf))
-            if isinstance(scalar, Q) and scalar and scalar != self.complete_sql_predicate:
-                priorities.append((self.scope, scalar))
-        return priorities
-
-    def sql_queryset(self, *, ranked=False, settled=False):
-        if isinstance(self.tree, bool):
-            return self.scope if self.tree else self.scope.none()
-        if len(self.sql) != len(self.terms):
-            return None
-        standalone_meta = isinstance(self.tree, Term) and self.tree.field == "meta"
-        if ranked and (
-            standalone_meta or (any(t.field in {"meta", "url"} for t in self.indexed_evidence) and isinstance(self.indexed_bounds[0], Q))
-        ):
-            # Let the stream paint the first ranked page. Subsequent pages
-            # use the same priority predicates in SQL, never the UUIDs of
-            # every matching row. Explicit sorts need no relevance expression.
-            if not settled:
-                return None
-            matches = self.scope.filter(self.complete_sql_predicate)
-            if self.sql_priorities:
-                waves = [When(q, then=Value(i)) for i, (_, q) in enumerate(self.sql_priorities)]
-                return matches.alias(search_rank=Case(*waves, default=Value(len(waves)))).order_by("search_rank", *self.sql_ordering)
-            return matches.order_by(*self.sql_ordering)
-        return self.scope.filter(self.complete_sql_predicate)
 
     def disk_budget_available(self):
         return self.streaming or all(self.usage[name] < maximum for name, maximum in DISK_LIMITS.items())
@@ -839,57 +725,7 @@ class SnapshotSearch(QuerySetSearch):
         with self.phase("planning"):
             matches = self.sql_queryset()
         if matches is not None:
-            if not qs.query.order_by:
-                # Every SQL operator uses the same proof/cost rules. Indexed
-                # sufficient proofs can publish first, and a cheap branch of
-                # a mixed operator need not wait for its JSON branch.
-                quick, _ = self.indexed_bounds
-                head = set()
-                if isinstance(quick, Q) and quick != self.complete_sql_predicate:
-                    cheap_quick, _ = sql_predicate_bounds(quick, (0, math.inf, math.inf))
-                    if isinstance(cheap_quick, Q):
-                        for pk in self.sql_rows(self.indexed_witnesses(cheap_quick)):
-                            head.add(pk)
-                            yield pk
-                if head:
-                    matches = matches.exclude(pk__in=head)
-                remaining = qs.exclude(pk__in=head) if head else qs
-                stream_operands = (
-                    self.streaming
-                    and not connections[qs.db].in_atomic_block
-                    and any(sql_predicate_cost(part)[0] for part in self.sql.values())
-                )
-                # A standalone meta search already ranks scalar hits before
-                # inherited or per-snapshot JSON hits. Keep that first page
-                # priority when the remaining JSON work uses parallel readers.
-                standalone_meta = isinstance(self.tree, Term) and self.tree.field == "meta"
-                if (not stream_operands or standalone_meta) and sql_predicate_cost(self.complete_sql_predicate)[0]:
-                    cheap, _ = sql_bounds(self.tree, self.sql, max_cost=(0, math.inf, math.inf))
-                    if isinstance(cheap, Q):
-                        rows = remaining.filter(cheap).order_by().values_list("pk", flat=True)
-                        for pk in self.sql_rows(rows.iterator(chunk_size=1)):
-                            if not self.active():
-                                return
-                            yield pk
-                        matches = matches.exclude(cheap)
-                        remaining = remaining.exclude(cheap)
-                if stream_operands:
-                    # Necessary cheap restrictions apply to every source.
-                    # Each remaining operator owns its reader; nested OR
-                    # and AND share the same bounded scheduling and proofs.
-                    _, possible = sql_bounds(self.tree, self.sql, db=qs.db, max_cost=(0, 0, math.inf))
-                    if isinstance(possible, Q):
-                        remaining = remaining.filter(possible)
-                    yield from self.stream_sql(self.sql_operands(), scope=remaining)
-                    return
-            # On a sparse predicate, fetching a batch delays its first match
-            # until SQLite finds the last one (or exhausts the collection).
-            if not self.active():
-                return
-            for pk in self.sql_rows(matches.values_list("pk", flat=True).iterator(chunk_size=1 if self.streaming else PAGE_SIZE)):
-                if not self.active():
-                    return
-                yield pk
+            yield from self.stream_queryset(matches)
             return
         self.deadline = time.monotonic() + MAX_SECONDS
         with self.phase("planning"):
@@ -1109,32 +945,6 @@ class SnapshotSearch(QuerySetSearch):
             if self.streaming and len(page) == PAGE_SIZE:
                 self.link_cache.clear()
 
-    def sql_operands(self):
-        def collect(node):
-            predicate = sql_bounds(node, self.sql, db=self.scope.db)[1]
-            # Keep cheap SQL groups together. Expensive groups expose their
-            # operands without distributing AND over OR or duplicating work.
-            fields = {term.field for term in leaves(node)}
-            if getattr(node, "op", None) in {"and", "or"} and len(fields) > 1 and sql_predicate_cost(predicate)[:2] > (0, 0):
-                # The same operator can share its relation scans and SQL
-                # short-circuiting across values. Splitting every value into a
-                # reader repeats those scans, especially for negated groups.
-                groups, children = defaultdict(list), []
-                for child in node.args:
-                    fields = {term.field for term in leaves(child)}
-                    if len(fields) == 1:
-                        groups[next(iter(fields))].append(child)
-                    else:
-                        children.append(collect(child))
-                for parts in groups.values():
-                    children.append(collect(parts[0] if len(parts) == 1 else Expr(node.op, tuple(parts))))
-                return Q(*children, _connector=Q.OR if node.op == "or" else Q.AND)
-            # One child keeps this entire SQL predicate in a single reader,
-            # including negated groups and terms sharing a relation scan.
-            return Q(predicate)
-
-        return collect(self.tree)
-
     def ranked_metadata(self, terms, certain, scope):
         # Rank within the current SQL window. A bounded first window and ready
         # index results precede the remaining catalog, rather than waiting for
@@ -1320,39 +1130,6 @@ class SnapshotSearch(QuerySetSearch):
         finally:
             if close := getattr(postings, "close", None):
                 close()
-
-    def confirm_postings(self, ids, word=None):
-        # A confirmed posting makes its word true in the whole expression.
-        # Simplifying first avoids touching tags, output JSON, or the disk to
-        # prove branches that can no longer affect this candidate's membership.
-        groups = defaultdict(list)
-        for pk in ids:
-            known = tuple(term for term, hits in self.word_hits.items() if term != word and pk in hits)
-            groups[known].append(pk)
-        plans = []
-        for known, group in groups.items():
-            expr = simplify(self.tree, dict.fromkeys((*known, word) if word is not None else known, True))
-            if isinstance(expr, bool):
-                certain, possible = expr, expr
-            else:
-                # Once only SQL operands remain, another index page cannot
-                # resolve them. Verify this bounded candidate set now instead
-                # of waiting for a broad posting list to finish. Otherwise keep
-                # expensive proofs deferred while independent index facts arrive.
-                cost = None if all(term in self.sql or term in self.exhausted_words for term in leaves(expr)) else (0, math.inf, math.inf)
-                certain, possible = sql_bounds(expr, self.sql, self.evidence, max_cost=cost)
-            if possible is not False:
-                cost = max(sql_predicate_cost(certain), sql_predicate_cost(possible))
-                plans.append((cost, group, certain, possible))
-        for _, group, certain, possible in sorted(plans, key=lambda plan: plan[0]):
-            matches = {}
-            for pk, hit in self.candidate_rows(group, certain, possible):
-                self.hinted_ids[pk] = None
-                if word is not None:
-                    self.word_hits[word].add(pk.hex)
-                if hit:
-                    matches[pk.hex] = pk
-            yield from (matches[pk] for pk in group if pk in matches)
 
     def page(self, page, flags, *, index_only=False, offset=None):
         pending, rows = {}, {}

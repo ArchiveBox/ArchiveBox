@@ -5,6 +5,7 @@ from importlib.resources import files
 from pathlib import Path
 
 import pytest
+from django_abxbus import run_event_now
 
 from archivebox.core.models import Snapshot
 from archivebox.crawls.models import Crawl
@@ -162,13 +163,14 @@ def test_run_snapshot_pauses_descendant_when_crawl_max_size_is_reached(tmp_path,
                 snapshot_id=str(root.id),
                 output_dir=str(crawl.output_dir),
                 event_timeout=30,
-                event_handler_timeout=30,
             ),
         )
-        await crawl_start.now()
-        await crawl_start.event_results_list()
-        await runner.bus.wait_until_idle()
-        return await runner.bus.filter(SnapshotEvent, child_of=crawl_start, past=True)
+        try:
+            await run_event_now(crawl_start)
+            await runner.bus.wait_until_idle()
+            return await runner.bus.filter(SnapshotEvent, child_of=crawl_start, past=True)
+        finally:
+            await runner.bus.destroy()
 
     snapshot_events = asyncio.run(run_child_from_crawl_start())
 
@@ -229,38 +231,23 @@ def test_seal_snapshot_pauses_queued_descendants_at_limit(limit, admin_client):
     assert crawl.limit_stop_reason() == limit
 
     root_output_dir = str(root.output_dir)
-    bus = create_bus(name=f"test_snapshot_limit_cancel_{str(crawl.id).replace('-', '_')}")
-    service = SnapshotService(bus, crawl_id=str(crawl.id))
-    bus.on(SnapshotCleanupEvent, service.on_SnapshotCleanupEvent)
-    try:
 
-        async def emit_event() -> None:
-            snapshot_event = bus.emit(
-                SnapshotEvent(
-                    url=root.url,
-                    snapshot_id=str(root.id),
-                    output_dir=root_output_dir,
-                ),
-            )
-            await snapshot_event.now()
-            # Final file/discovery projection belongs to cleanup, before the
-            # short terminal DB projection. Exercise both actual consumers.
-            cleanup = SnapshotCleanupEvent(url=root.url, snapshot_id=str(root.id), output_dir=root_output_dir)
-            cleanup.event_parent_id = snapshot_event.event_id
-            await bus.emit(cleanup).now()
-            await cleanup.event_results_list()
-            completed_event = SnapshotCompletedEvent(
-                url=root.url,
-                snapshot_id=str(root.id),
-                output_dir=root_output_dir,
-            )
-            completed_event.event_parent_id = snapshot_event.event_id
-            await bus.emit(completed_event).now()
+    async def emit_events() -> None:
+        bus = create_bus(name=f"test_snapshot_limit_cancel_{str(crawl.id).replace('-', '_')}")
+        try:
+            service = SnapshotService(bus, crawl_id=str(crawl.id))
+            bus.on(SnapshotCleanupEvent, service.on_SnapshotCleanupEvent)
+            attempt = await run_event_now(bus.emit(SnapshotEvent(url=root.url, snapshot_id=str(root.id), output_dir=root_output_dir)))
+            # Cleanup publishes files and discovered URLs before completion
+            # seals the same attempt and applies the crawl limits.
+            for event_type in (SnapshotCleanupEvent, SnapshotCompletedEvent):
+                event = event_type(url=root.url, snapshot_id=str(root.id), output_dir=root_output_dir, event_parent_id=attempt.event_id)
+                await run_event_now(bus.emit(event))
+            await bus.wait_until_idle()
+        finally:
+            await bus.destroy()
 
-        asyncio.run(emit_event())
-    finally:
-        asyncio.run(bus.wait_until_idle())
-        asyncio.run(bus.destroy())
+    asyncio.run(emit_events())
 
     root.refresh_from_db()
     child.refresh_from_db()

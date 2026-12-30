@@ -1,12 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import inspect
-import os
-import sys
-import time
-from contextlib import contextmanager
-from functools import wraps
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
@@ -18,56 +12,10 @@ from abx_dl.events import ArchiveResultEvent, ProcessCompletedEvent, ProcessEven
 from abx_dl.output_files import OutputManifest
 from django_abxbus import EventBatch, Projection, drain_write
 
-from .process_service import ProcessService, parse_event_datetime, save_hook_event
+from .process_service import ProcessService, hook_writes, parse_event_datetime
 
 if TYPE_CHECKING:
     from archivebox.core.models import Snapshot
-
-
-def _perf_trace(label):
-    def decorator(func):
-        if inspect.iscoroutinefunction(func):
-
-            @wraps(func)
-            async def async_wrapper(*args, **kwargs):
-                if os.environ.get("ARCHIVEBOX_PERF_TRACE") != "1":
-                    return await func(*args, **kwargs)
-                started_at = time.perf_counter()
-                try:
-                    return await func(*args, **kwargs)
-                finally:
-                    elapsed_ms = (time.perf_counter() - started_at) * 1000
-                    print(f"PERF_TRACE label={label} ms={elapsed_ms:.3f}", file=sys.stderr, flush=True)
-
-            return async_wrapper
-
-        @wraps(func)
-        def sync_wrapper(*args, **kwargs):
-            if os.environ.get("ARCHIVEBOX_PERF_TRACE") != "1":
-                return func(*args, **kwargs)
-            started_at = time.perf_counter()
-            try:
-                return func(*args, **kwargs)
-            finally:
-                elapsed_ms = (time.perf_counter() - started_at) * 1000
-                print(f"PERF_TRACE label={label} ms={elapsed_ms:.3f}", file=sys.stderr, flush=True)
-
-        return sync_wrapper
-
-    return decorator
-
-
-@contextmanager
-def _perf_span(label: str):
-    if os.environ.get("ARCHIVEBOX_PERF_TRACE") != "1":
-        yield
-        return
-    started_at = time.perf_counter()
-    try:
-        yield
-    finally:
-        elapsed_ms = (time.perf_counter() - started_at) * 1000
-        print(f"PERF_TRACE label={label} ms={elapsed_ms:.3f}", file=sys.stderr, flush=True)
 
 
 def _manifest_metadata(manifest: OutputManifest) -> tuple[dict[str, dict], int, str]:
@@ -125,7 +73,7 @@ def _with_hook_result(snapshots, plugin, hook_name):
     )
 
 
-@_perf_trace("archivebox.ArchiveResultService._save_archiveresult_event_sync")
+@hook_writes.trace("archivebox.ArchiveResultService._save_archiveresult_event_sync")
 def _save_archiveresult_event_to_db(
     event: ArchiveResultEvent,
     process_started: ProcessStartedEvent | ProcessCompletedEvent | None,
@@ -165,7 +113,7 @@ def _save_archiveresult_event_to_db(
     # needs the same hook identity and rule check as a spawned hook.
     if event.status != "cancelled":
         snapshots = _with_hook_result(snapshots, event.plugin, event.hook_name)
-    with _perf_span("archivebox.ArchiveResultService.on_ArchiveResultEvent.snapshot_lookup"):
+    with hook_writes.span("archivebox.ArchiveResultService.on_ArchiveResultEvent.snapshot_lookup"):
         snapshot = snapshots.first()
     if snapshot is None:
         return
@@ -194,11 +142,11 @@ def _save_archiveresult_event_to_db(
             )
         return
 
-    with _perf_span("archivebox.ArchiveResultService.on_ArchiveResultEvent.resolve_output_metadata"):
+    with hook_writes.span("archivebox.ArchiveResultService.on_ArchiveResultEvent.resolve_output_metadata"):
         output_files, output_size, output_mimetypes = _resolve_output_metadata(event.output_files)
 
     process_id = ProcessService.process_id(process_started)
-    with _perf_span("archivebox.ArchiveResultService.on_ArchiveResultEvent.prepare_defaults"):
+    with hook_writes.span("archivebox.ArchiveResultService.on_ArchiveResultEvent.prepare_defaults"):
         start_ts = parse_event_datetime(event.start_ts)
         end_ts = parse_event_datetime(event.end_ts) or timezone.now()
         defaults = {
@@ -222,7 +170,7 @@ def _save_archiveresult_event_to_db(
             # spawned attempt still preserves its existing link.
             defaults["process_id"] = None
 
-    with _perf_span("archivebox.ArchiveResultService.on_ArchiveResultEvent.result_get_or_create"):
+    with hook_writes.span("archivebox.ArchiveResultService.on_ArchiveResultEvent.result_get_or_create"):
         result = getattr(snapshot, "hook_result", None)
         # Preserve Chrome's single retry across process and runner restarts.
         # The same failure can arrive twice (stdout and exit reconciliation).
@@ -248,7 +196,7 @@ def _save_archiveresult_event_to_db(
             # An insert, including one lost to a peer, consumes this check.
             subscribed = None
 
-    with _perf_span("archivebox.ArchiveResultService.on_ArchiveResultEvent.diff_fields"):
+    with hook_writes.span("archivebox.ArchiveResultService.on_ArchiveResultEvent.diff_fields"):
         update_fields = []
         # This runner already loaded the Snapshot/Crawl for the event. Resolve
         # retention here without extra parent reads so new results do not wait
@@ -262,7 +210,7 @@ def _save_archiveresult_event_to_db(
                 setattr(result, field, value)
                 update_fields.append(field)
     if update_fields:
-        with _perf_span("archivebox.ArchiveResultService.on_ArchiveResultEvent.result_update"):
+        with hook_writes.span("archivebox.ArchiveResultService.on_ArchiveResultEvent.result_update"):
             result.save(update_fields=[*update_fields, "modified_at"], hook_subscribed=subscribed)
 
     if result.status in (ArchiveResult.StatusChoices.SUCCEEDED, ArchiveResult.StatusChoices.NORESULTS):
@@ -404,9 +352,9 @@ class ArchiveResultService(Projection):
         if event.hook_name.startswith("on_Snapshot"):
             snapshot = await self.find_ancestor(event, SnapshotEvent)
             if snapshot is not None:
-                await save_hook_event(mark_archiveresult_started, event, snapshot_id=snapshot.snapshot_id, process_id=process_id)
+                await hook_writes.save(mark_archiveresult_started, event, snapshot_id=snapshot.snapshot_id, process_id=process_id)
 
-    @_perf_trace("archivebox.ArchiveResultService.on_ArchiveResultEvent__save_to_db")
+    @hook_writes.trace("archivebox.ArchiveResultService.on_ArchiveResultEvent__save_to_db")
     async def on_ArchiveResultEvent__save_to_db(self, event: ArchiveResultEvent) -> None:
         # Only abx-dl's declarative URL filter reports directly to SnapshotEvent.
         # A real hook returning noresults still owns a Process and live outputs.
@@ -415,7 +363,7 @@ class ArchiveResultService(Projection):
             if isinstance(parent, SnapshotEvent) and parent.snapshot_id == event.snapshot_id:
                 self._filtered.add(event)
                 return
-        with _perf_span("archivebox.ArchiveResultService.on_ArchiveResultEvent.find_process_started"):
+        with hook_writes.span("archivebox.ArchiveResultService.on_ArchiveResultEvent.find_process_started"):
             # Preparation can fail before spawn. The completed event still
             # identifies its durable failed attempt, without inventing a PID.
             process_started = await self.find_ancestor(event, ProcessStartedEvent, ProcessCompletedEvent)
@@ -424,7 +372,7 @@ class ArchiveResultService(Projection):
         async with self.save_lock(key):
             # Finish the reported outcome under its lock or snapshot cleanup
             # will see STARTED and mark a completed capture as failed.
-            snapshot = await drain_write(save_hook_event(_save_archiveresult_event_to_db, event, process_started, self.retries))
+            snapshot = await drain_write(hook_writes.save(_save_archiveresult_event_to_db, event, process_started, self.retries))
             if snapshot is None:
                 return
             if preview := self.previews.get(event.snapshot_id):

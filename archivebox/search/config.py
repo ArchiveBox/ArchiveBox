@@ -2,7 +2,7 @@ __package__ = "archivebox.search"
 
 from typing import Any
 
-from django_search_backends import normalize_search_backend_name
+from django_abx_search.backends import normalize_search_backend_name
 
 from archivebox.config.common import ArchiveBoxBaseConfig, get_config
 from archivebox.search.backends import get_available_backends

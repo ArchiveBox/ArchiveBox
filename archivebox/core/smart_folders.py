@@ -2,7 +2,7 @@
 
 from functools import lru_cache
 
-import django_rule_query
+import django_rules_engine
 from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models import Q, OuterRef
@@ -116,7 +116,7 @@ class RuleQuery(FolderRuleQuery):
         negative = lookup in NEGATIVE_LOOKUPS
         lookup = NEGATIVE_LOOKUPS.get(lookup, lookup)
         field, _ = self.fields.get(name, (models.CharField(), False))
-        lookup, value = django_rule_query.clean_field_value(field, self.specs[name], lookup, value)
+        lookup, value = django_rules_engine.clean_field_value(field, self.specs[name], lookup, value)
         if name == "domain":
             result = self.model.objects.domain_rule_q(lookup, value)
         else:

@@ -4,7 +4,6 @@ import asyncio
 import json
 import logging
 import os
-import time
 from collections.abc import Awaitable, Callable
 from datetime import datetime
 from pathlib import Path
@@ -14,8 +13,8 @@ from uuid import UUID
 from django.utils import timezone
 
 from abxbus import BaseEvent
-from abx_dl.events import ProcessCompletedEvent, ProcessStartedEvent
-from django_abxbus import Projection, drain_write, measure_write
+from abx_dl.events import ArchiveResultEvent, ProcessCompletedEvent, ProcessStartedEvent
+from django_abxbus import Projection, WriteTrace, drain_write
 
 
 def parse_event_datetime(value: str | None):
@@ -30,28 +29,14 @@ def parse_event_datetime(value: str | None):
     return dt
 
 
-async def save_hook_event(callback, event, *args, **kwargs):
-    """Time the existing thread-sensitive handoff without logging hook inputs."""
-    queued = time.monotonic()
-    timestamp = parse_event_datetime(event.start_ts if isinstance(event, ProcessStartedEvent) else event.end_ts)
-    age = (timezone.now() - timestamp).total_seconds() if timestamp else 0
-    result, timing = await measure_write(callback, event, *args, **kwargs)
-    returned = time.monotonic()
-    if age + returned - queued >= 1 or os.environ.get("ARCHIVEBOX_PERF_TRACE") == "1":
-        logging.getLogger(__name__).info(
-            "PERF_TRACE label=%s hook=%s pid=%s before_ms=%.1f queue_ms=%.1f worker_ms=%.1f cpu_ms=%.1f queries=%d driver_ms=%.1f resume_ms=%.1f",
-            callback.__name__,
-            event.hook_name,
-            getattr(event, "pid", 0),
-            age * 1000,
-            timing.queue * 1000,
-            timing.worker * 1000,
-            timing.cpu * 1000,
-            timing.queries,
-            timing.driver * 1000,
-            timing.resume * 1000,
-        )
-    return result
+# Keep large inputs and secrets out of timing logs. Only emit the handler's
+# public name and process ID, even when detailed tracing is enabled.
+hook_writes = WriteTrace[ProcessStartedEvent | ProcessCompletedEvent | ArchiveResultEvent](
+    logging.getLogger(__name__),
+    enabled=lambda: os.environ.get("ARCHIVEBOX_PERF_TRACE") == "1",
+    timestamp=lambda event: parse_event_datetime(event.start_ts if isinstance(event, ProcessStartedEvent) else event.end_ts),
+    context=lambda event: f"hook={event.hook_name} pid={getattr(event, 'pid', 0)}",
+)
 
 
 def current_network_interface_with_machine():
@@ -177,7 +162,7 @@ class ProcessService(Projection):
     async def on_ProcessStartedEvent__save_to_db(self, event: ProcessStartedEvent) -> dict:
         if event.pid and event.subprocess.returncode is None:
             self.running_hooks[event.pid] = event.subprocess
-        process = await save_hook_event(self._save_started_process_to_db, event)
+        process = await hook_writes.save(self._save_started_process_to_db, event)
         if self.on_started:
             await self.on_started(event, str(process.id))
         return process.to_json()
@@ -266,7 +251,7 @@ class ProcessService(Projection):
         # executor between queries. Submit once, keeping ordinary autocommit
         # so no database lock spans config processing or another statement.
         # Cleanup must see the real exit even if the waiter timed out.
-        return await drain_write(save_hook_event(self._save_completed_process_to_db, event))
+        return await drain_write(hook_writes.save(self._save_completed_process_to_db, event))
 
     def _save_completed_process_to_db(self, event: ProcessCompletedEvent) -> dict | None:
         from django.db.models import Exists

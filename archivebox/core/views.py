@@ -99,7 +99,7 @@ from archivebox.core.routes_util import (
 )
 from archivebox.core.replay_timing import mark_replay_phase, measure_replay_io, measure_replay_phase
 from archivebox.crawls.models import Crawl
-from django_queryset_pagination.paginators import AcceleratedPaginator, queryset_page, queryset_page_count
+from django_abx_search.pagination.paginators import AcceleratedPaginator, queryset_page, queryset_page_count
 from archivebox.misc.serve_static import (
     FAVICON_CACHE_CONTROL,
     _resolve_archive_path,
@@ -144,8 +144,8 @@ from archivebox.search.config import (
     get_search_mode_options,
 )
 from archivebox.search.query import url_search_q
-from django_search_backends import ranked_page_ids
-from django_search_stream import search_row_cursor
+from django_abx_search.backends import ranked_page_ids
+from django_abx_search.stream import search_row_cursor
 from archivebox.search.views import (
     get_cached_public_search_state,
     normalize_search_result_id,
@@ -2415,7 +2415,7 @@ class PublicIndexView(ListView):
             cached_ids = cached_state.get("ids") or []
             if not cached_ids:
                 return qs.none()
-            from archivebox.search.query import filter_search_ids
+            from django_abx_search.backends import filter_search_ids
 
             filtered = filter_search_ids(qs, cached_ids)
             if folder_sort:

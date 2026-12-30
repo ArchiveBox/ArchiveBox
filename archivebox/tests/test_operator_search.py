@@ -11,7 +11,7 @@ from django.urls import reverse
 
 from archivebox.core.models import ArchiveResult, Snapshot
 from archivebox.search.interpreter import SnapshotSearch
-from django_search_query_language import Term
+from django_abx_search.language import Term
 from archivebox.search.language import parse
 from archivebox.tests.conftest import WEB_TEST_HOST, run_archivebox_cmd
 from archivebox.tests.test_orm_helpers import use_archivebox_db
@@ -127,7 +127,7 @@ def test_domain_prefix_matches_complete_labels_with_ports(crawl):
 def test_plugin_scoped_search(crawl):
     from django.core.exceptions import ValidationError
     from archivebox.core.smart_folders import RuleQuery
-    from django_queryset_pagination.paginators import sql_predicate_cost
+    from django_abx_search.pagination.paginators import sql_predicate_cost
 
     row = Snapshot.objects.create(crawl=crawl, url="https://feeds.npr.org/510282/podcast.xml")
     other = Snapshot.objects.create(crawl=crawl, url="https://feeds.npr.org/510019/podcast.xml")
@@ -532,7 +532,7 @@ def test_hostname_page_probes_only_the_selected_rows(crawl):
     from django.db import connection
     from django.test.utils import CaptureQueriesContext
 
-    from django_queryset_pagination.paginators import queryset_page
+    from django_abx_search.pagination.paginators import queryset_page
 
     fragments = "solar sun energy grid battery power electric inverter photovoltaic storage charge panel".split()
     hosts = ["unmatched.example"] + [f"{part}.example" for part in fragments]
