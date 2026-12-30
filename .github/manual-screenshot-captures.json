@@ -456,5 +456,125 @@
     "source_revision": "32f115ef65ac8e50d3ef9dd0bb8f4da664275451",
     "plugin_revision": "e0e1035683f747e7b625d62ead39187cbfe7a928",
     "source_path": "archivebox/templates/core/snapshot.html"
+  },
+  "ripgrep-search": {
+    "name": "ripgrep Search",
+    "url": "http://127.0.0.1:6185/admin/core/snapshot/?q=archive&search_mode=contents%3Aripgrep",
+    "path": "/admin/core/snapshot/?q=archive&search_mode=contents%3Aripgrep",
+    "ttfb_ms": 275,
+    "captured_at": "2026-12-30T12:15:19.711774+00:00",
+    "source_revision": "81d31c14ab370b00e6d11575e3be27f26a04a9f3",
+    "plugin_revision": "eb4aa521c0232ec5870a510306679eac851469a5",
+    "source_path": "abx_plugins/plugins/search_backend_ripgrep/search.py"
+  },
+  "ripgrep-search-configuration": {
+    "name": "ripgrep Search configuration",
+    "url": "http://127.0.0.1:6185/admin/machine/machine/01a2c6a064ba706684fb8d4c3f7c3a5e/change/",
+    "path": "/admin/machine/machine/01a2c6a064ba706684fb8d4c3f7c3a5e/change/",
+    "ttfb_ms": 439,
+    "captured_at": "2026-12-30T12:15:24.865666+00:00",
+    "source_revision": "81d31c14ab370b00e6d11575e3be27f26a04a9f3",
+    "plugin_revision": "eb4aa521c0232ec5870a510306679eac851469a5",
+    "source_path": "abx_plugins/plugins/search_backend_ripgrep/config.json"
+  },
+  "sonic-search": {
+    "name": "Sonic Search",
+    "url": "http://127.0.0.1:6184/admin/core/snapshot/?q=news&search_mode=contents%3Asonic",
+    "path": "/admin/core/snapshot/?q=news&search_mode=contents%3Asonic",
+    "ttfb_ms": 340,
+    "captured_at": "2026-12-30T12:14:14.782262+00:00",
+    "source_revision": "81d31c14ab370b00e6d11575e3be27f26a04a9f3",
+    "plugin_revision": "eb4aa521c0232ec5870a510306679eac851469a5",
+    "source_path": "abx_plugins/plugins/search_backend_sonic/search.py"
+  },
+  "sonic-search-configuration": {
+    "name": "Sonic Search configuration",
+    "url": "http://127.0.0.1:6184/admin/machine/machine/01a2c6a064ba706684fb8d4c3f7c3a5e/change/",
+    "path": "/admin/machine/machine/01a2c6a064ba706684fb8d4c3f7c3a5e/change/",
+    "ttfb_ms": 575,
+    "captured_at": "2026-12-30T12:14:22.254077+00:00",
+    "source_revision": "81d31c14ab370b00e6d11575e3be27f26a04a9f3",
+    "plugin_revision": "eb4aa521c0232ec5870a510306679eac851469a5",
+    "source_path": "abx_plugins/plugins/search_backend_sonic/config.json"
+  },
+  "sqlite-search": {
+    "name": "SQLite Search",
+    "url": "http://127.0.0.1:6183/admin/core/snapshot/?q=software&search_mode=contents%3Asqlite",
+    "path": "/admin/core/snapshot/?q=software&search_mode=contents%3Asqlite",
+    "ttfb_ms": 385,
+    "captured_at": "2026-12-30T12:13:42.749529+00:00",
+    "source_revision": "81d31c14ab370b00e6d11575e3be27f26a04a9f3",
+    "plugin_revision": "eb4aa521c0232ec5870a510306679eac851469a5",
+    "source_path": "abx_plugins/plugins/search_backend_sqlite/search.py"
+  },
+  "sqlite-search-configuration": {
+    "name": "SQLite Search configuration",
+    "url": "http://127.0.0.1:6183/admin/machine/machine/01a2c6a064ba706684fb8d4c3f7c3a5e/change/",
+    "path": "/admin/machine/machine/01a2c6a064ba706684fb8d4c3f7c3a5e/change/",
+    "ttfb_ms": 390,
+    "captured_at": "2026-12-30T12:13:47.654654+00:00",
+    "source_revision": "81d31c14ab370b00e6d11575e3be27f26a04a9f3",
+    "plugin_revision": "eb4aa521c0232ec5870a510306679eac851469a5",
+    "source_path": "abx_plugins/plugins/search_backend_sqlite/config.json"
+  },
+  "word2vec-search": {
+    "name": "Word2Vec Search",
+    "url": "http://127.0.0.1:6173/admin/core/snapshot/?q=similar%3A%22human+speech%22&search_mode=query",
+    "path": "/admin/core/snapshot/?q=similar%3A%22human+speech%22&search_mode=query",
+    "ttfb_ms": 250,
+    "captured_at": "2026-12-30T12:13:28.552699+00:00",
+    "source_revision": "81d31c14ab370b00e6d11575e3be27f26a04a9f3",
+    "plugin_revision": "eb4aa521c0232ec5870a510306679eac851469a5",
+    "source_path": "abx_plugins/plugins/search_backend_word2vec/search.py"
+  },
+  "word2vec-search-configuration": {
+    "name": "Word2Vec Search configuration",
+    "url": "http://127.0.0.1:6173/admin/machine/machine/01a2c6d2-e5ef-7130-afb2-7ce0e14e39c1/change/",
+    "path": "/admin/machine/machine/01a2c6d2-e5ef-7130-afb2-7ce0e14e39c1/change/",
+    "ttfb_ms": 169,
+    "captured_at": "2026-12-30T12:13:32.871728+00:00",
+    "source_revision": "81d31c14ab370b00e6d11575e3be27f26a04a9f3",
+    "plugin_revision": "eb4aa521c0232ec5870a510306679eac851469a5",
+    "source_path": "abx_plugins/plugins/search_backend_word2vec/config.json"
+  },
+  "base": {
+    "name": "Base",
+    "url": "http://127.0.0.1:6175/web/20261230/mossyskull.com/01a2c6cde24c7026a58b42fbdd91f708#?files=1&browse_mode=grid",
+    "path": "/web/20261230/mossyskull.com/01a2c6cde24c7026a58b42fbdd91f708#?files=1&browse_mode=grid",
+    "ttfb_ms": 217,
+    "captured_at": "2026-12-30T12:02:41.227277+00:00",
+    "source_revision": "81d31c14ab370b00e6d11575e3be27f26a04a9f3",
+    "plugin_revision": "eb4aa521c0232ec5870a510306679eac851469a5",
+    "source_path": "abx_plugins/plugins/base/templates/directory.html"
+  },
+  "base-configuration": {
+    "name": "Base configuration",
+    "url": "http://127.0.0.1:6161/admin/machine/machine/01a2c6a0-64ba-7066-84fb-8d4c3f7c3a5e/change/",
+    "path": "/admin/machine/machine/01a2c6a0-64ba-7066-84fb-8d4c3f7c3a5e/change/",
+    "ttfb_ms": 471,
+    "captured_at": "2026-12-30T12:07:10.263044+00:00",
+    "source_revision": "81d31c14ab370b00e6d11575e3be27f26a04a9f3",
+    "plugin_revision": "eb4aa521c0232ec5870a510306679eac851469a5",
+    "source_path": "abx_plugins/plugins/base/config.json"
+  },
+  "ssl": {
+    "name": "SSL",
+    "url": "http://127.0.0.1:6175/admin/environment/plugins/builtin.ssl/",
+    "path": "/admin/environment/plugins/builtin.ssl/",
+    "ttfb_ms": 351,
+    "captured_at": "2026-12-30T12:15:50.211283+00:00",
+    "source_revision": "81d31c14ab370b00e6d11575e3be27f26a04a9f3",
+    "plugin_revision": "eb4aa521c0232ec5870a510306679eac851469a5",
+    "source_path": "abx_plugins/plugins/ssl/config.json"
+  },
+  "tailscale": {
+    "name": "Tailscale",
+    "url": "http://127.0.0.1:6175/admin/environment/plugins/builtin.tailscale/",
+    "path": "/admin/environment/plugins/builtin.tailscale/",
+    "ttfb_ms": 153,
+    "captured_at": "2026-12-30T12:15:54.088869+00:00",
+    "source_revision": "81d31c14ab370b00e6d11575e3be27f26a04a9f3",
+    "plugin_revision": "eb4aa521c0232ec5870a510306679eac851469a5",
+    "source_path": "abx_plugins/plugins/tailscale/config.json"
   }
 }
