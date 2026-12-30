@@ -1384,7 +1384,7 @@ def _url_alias_paths(request: HttpRequest, rel_path: str) -> list[str]:
     # optional escapes such as %28 or the original case of the hex digits.
     # Only use a raw suffix when it maps to exactly the authorized path.
     paths = [rel_path]
-    raw = getattr(request, "scope", {}).get("raw_path", b"").decode("ascii", "replace")
+    raw = (getattr(request, "scope", {}).get("raw_path") or b"").decode("ascii", "replace")
     if not raw:
         raw = request.META.get("RAW_URI", "").partition("?")[0]
     if "%" in raw:
