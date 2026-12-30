@@ -2024,7 +2024,7 @@ print(local)
             process_probes = [
                 stats[0]
                 for (source, _line, function), stats in profile_stats(profile).items()
-                if source.endswith("machine/models.py") and function == "proc"
+                if source.endswith("django_machine_process/models.py") and function == "proc"
             ]
             assert process_probes == [1]
         finally:
