@@ -6,7 +6,8 @@ from datetime import datetime, timezone
 
 from django.core.exceptions import ValidationError
 from django.db import DatabaseError, transaction
-from django.db.models import Exists, F, Max, OuterRef
+from django.db.models import Exists, F, Max, OuterRef, Q
+from django.db.models.lookups import IsNull
 from django.utils import timezone as django_timezone
 from signal_webhooks.settings import webhook_settings
 
@@ -53,7 +54,15 @@ def matching_snapshots(rule, candidates, compiler=None):
             # successful result for each queued snapshot. The inner EXISTS
             # keeps all comparisons on one result of one previous snapshot.
             results = ArchiveResult.objects.filter(result_query(rule.query), snapshot_id=OuterRef("pk"))
-            previous = Snapshot.objects.filter(url=OuterRef("url")).exclude(pk=OuterRef("pk"))
+            # Different logins can see different content at the same URL.
+            # SQL NULL = NULL is unknown, so match two unset personas explicitly.
+            persona = OuterRef("crawl__persona_id")
+            previous = Snapshot.objects.filter(
+                Q(crawl__persona_id=persona) | Q(IsNull(persona, True), crawl__persona_id=None),
+                url=OuterRef("url"),
+                crawl__created_by_id=OuterRef("crawl__created_by_id"),
+                permissions=OuterRef("permissions"),
+            ).exclude(pk=OuterRef("pk"))
             return candidates.filter(Exists(previous.filter(Exists(results))))
         if rule.signal == "PERIODIC":
             candidates = candidates.exclude(crawl__status="paused").exclude(status=Snapshot.DELETING_STATE)

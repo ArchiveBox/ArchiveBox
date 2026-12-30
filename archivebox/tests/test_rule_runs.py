@@ -556,6 +556,7 @@ def test_before_capture_result_search(editor, captures):
     from datetime import timedelta
 
     from archivebox.api.webhook_events import emit_event
+    from archivebox.personas.models import Persona
 
     source, other = captures[:2]
     result = source.archiveresult_set.get(status="succeeded")
@@ -580,6 +581,16 @@ def test_before_capture_result_search(editor, captures):
     assert "PLUGINS" not in seed.config
     assert not post(editor, "preview/", {"id": hook["id"]}).json()["objects"]
     source.archiveresult_set.filter(pk=result.pk).update(end_ts=timezone.now() - timedelta(days=89))
+    # A first capture under another login or visibility must still run.
+    for context in (
+        {"persona": Persona.objects.create(name="personal")},
+        {"created_by": get_user_model().objects.get(username="librarian")},
+        {"config": {"PERMISSIONS": "public" if source.permissions != "public" else "private"}},
+    ):
+        separate = Snapshot.objects.create(url=source.url, crawl=Crawl.objects.create(urls=source.url, **context))
+        emit_event(separate, "BEFORE_CAPTURE")
+        separate.refresh_from_db()
+        assert "PLUGINS" not in separate.config
     preview = post(editor, "preview/", {"id": hook["id"]}).json()["objects"]
     assert [row["id"] for row in preview] == [str(seed.pk)]
     emit_event(seed, "BEFORE_CAPTURE")
