@@ -13,7 +13,7 @@ import sys
 import threading
 import time
 from collections.abc import Awaitable, Callable, Sequence
-from contextlib import asynccontextmanager, nullcontext
+from contextlib import nullcontext
 from datetime import datetime, timedelta
 from functools import partial
 from itertools import batched
@@ -24,6 +24,7 @@ from uuid import UUID
 
 from asgiref.sync import sync_to_async
 from django.core.exceptions import ValidationError
+from django_abxbus import db_context, is_external_task_cancelled, run_event_now, task_context
 from django.db.models import OuterRef, Q, Subquery
 from django.db.models.fields.json import KT, KeyTextTransform
 from django.utils import timezone
@@ -230,50 +231,6 @@ def _enable_requested_plugins(config: dict[str, Any], plugins: PluginCatalog) ->
     for plugin in plugins.values():
         if plugin.enabled_key not in env and plugin.enabled_key in plugin.config.properties:
             config[plugin.enabled_key] = True
-
-
-def _runner_task_context() -> contextvars.Context:
-    from abxbus.event_bus import EventBus
-
-    context = contextvars.copy_context()
-    context.run(EventBus.current_event_context.set, None)
-    context.run(EventBus.current_handler_id_context.set, None)
-    context.run(EventBus.current_eventbus_context.set, None)
-    return context
-
-
-@asynccontextmanager
-async def _runner_db_context(*, snapshot: bool = False):
-    from asgiref.sync import AsyncToSync, ThreadSensitiveContext
-    from django.db import connection, connections
-
-    # Keep SQLite snapshot writes serialized. Crawl setup and teardown
-    # need their own thread on either backend, unless a synchronous caller
-    # already owns the connection.
-    if (snapshot and connection.vendor != "postgresql") or getattr(AsyncToSync.executors, "current", None):
-        yield
-        return
-    async with ThreadSensitiveContext() as context:
-        try:
-            yield
-        finally:
-            # A nested context borrows its caller's thread. Close only the
-            # connections created on the thread we're about to release.
-            if context.token:
-                await sync_to_async(connections.close_all)()
-
-
-def _is_external_task_cancelled(error: asyncio.CancelledError) -> bool:
-    from abxbus.event_handler import EventHandlerAbortedError, EventHandlerCancelledError
-
-    return not isinstance(error, (EventHandlerAbortedError, EventHandlerCancelledError))
-
-
-async def _run_event_now(event, timeout: float | None = None):
-    await event.now(timeout=timeout)
-    await event.wait(timeout=timeout)
-    await event.event_results_list()
-    return event
 
 
 def snapshot_attempt_timeout(plugins: PluginCatalog, config: dict[str, Any]) -> float:
@@ -728,7 +685,7 @@ class CrawlRunner:
                 # The database watcher runs outside an event handler, where the
                 # parent has no current bus. Preserve its lineage on our own bus.
                 abort_event = self.bus.emit(CrawlAbortEvent(user_initiated=False, event_parent_id=parent_event.event_id))
-                await _run_event_now(abort_event, abort_event.event_timeout)
+                await run_event_now(abort_event, abort_event.event_timeout)
                 return
             # A long-running crawl occupies the outer scheduler. Its existing
             # cancellation watcher can still check the leases it owns.
@@ -802,7 +759,7 @@ class CrawlRunner:
                 # DNS checks for a seed list and persona preparation can take
                 # seconds. Sharing Django's default executor here strands other
                 # crawls' hook completions before they even reach the database.
-                async with _runner_db_context():
+                async with db_context():
                     snapshot_ids = await sync_to_async(self.load_run_state, thread_sensitive=True)(start_profile=start_profile)
                 register_plugin_eventbus(self.bus, normalize_runtime_config(self.base_config))
                 # Reuse the cost this process already learned even when a limit
@@ -862,7 +819,7 @@ class CrawlRunner:
                     archive_dir = CONSTANTS.ARCHIVE_DIR.resolve()
                     overlaps_archive = lib_dir.is_relative_to(archive_dir) or archive_dir.is_relative_to(lib_dir)
                     projection = partial(project_abxpkg_derived_cache_to_db, lib_dir)
-                    async with _runner_db_context():
+                    async with db_context():
                         if overlaps_archive or not after_lifecycle_locks(projection):
                             await sync_to_async(projection, thread_sensitive=True)()
                         await sync_to_async(self.finalize_run_state, thread_sensitive=True)()
@@ -931,9 +888,9 @@ class CrawlRunner:
             if self._observed_snapshot_cost is None:
                 self._warmup_snapshot_id = snapshot_id
         if isinstance(current_event, CrawlStartEvent):
-            task = asyncio.create_task(self.run_snapshot(snapshot_id, current_event), context=_runner_task_context())
+            task = asyncio.create_task(self.run_snapshot(snapshot_id, current_event), context=task_context())
         else:
-            task = asyncio.create_task(self.run_snapshot(snapshot_id), context=_runner_task_context())
+            task = asyncio.create_task(self.run_snapshot(snapshot_id), context=task_context())
         self._initial_snapshot_admitted = False
         self.snapshot_tasks[snapshot_id] = task
 
@@ -976,7 +933,7 @@ class CrawlRunner:
                     try:
                         task.result()
                     except asyncio.CancelledError as err:
-                        if _is_external_task_cancelled(err):
+                        if is_external_task_cancelled(err):
                             raise
                         stop_scheduling = True
                     except Exception as err:
@@ -1027,7 +984,7 @@ class CrawlRunner:
                 try:
                     task.result()
                 except asyncio.CancelledError as err:
-                    if _is_external_task_cancelled(err):
+                    if is_external_task_cancelled(err):
                         raise
                     stop_scheduling = True
                 except Exception as err:
@@ -1181,7 +1138,7 @@ class CrawlRunner:
                 try:
                     task.result()
                 except asyncio.CancelledError as err:
-                    if _is_external_task_cancelled(err):
+                    if is_external_task_cancelled(err):
                         raise
                 except Exception as err:
                     task_errors.append(err)
@@ -1858,7 +1815,7 @@ class CrawlRunner:
                 return
             binaries.install_plugins = selected
             install_timeout = compute_install_phase_timeout(selected, config)
-            await _run_event_now(
+            await run_event_now(
                 self.bus.emit(
                     InstallEvent(
                         url=snapshot["url"],
@@ -2014,7 +1971,7 @@ class CrawlRunner:
         usage = asyncio.create_task(publish_crawl_usage(str(self.crawl.pk), self.persisted_process_service.running_hooks, self.base_config))
         cancel_watcher = self._cancel_watcher = asyncio.create_task(self.watch_for_cancelled_crawl(crawl_event))
         try:
-            await _run_event_now(self.bus.emit(crawl_event), None)
+            await run_event_now(self.bus.emit(crawl_event), None)
         finally:
             cancel_watcher.cancel()
             usage.cancel()
@@ -2042,7 +1999,7 @@ class CrawlRunner:
 
         # Both explicit and projected batches reserve room via capacity().
         # A second semaphore frozen at startup strands later increases.
-        async with _runner_db_context(snapshot=True):
+        async with db_context(serialize_sqlite=True):
             parent_event = crawl_start_event or get_current_event()
             if not isinstance(parent_event, CrawlStartEvent):
                 raise RuntimeError("Snapshot events must be emitted from a CrawlStartEvent handler")
@@ -2975,9 +2932,7 @@ async def _run_install(plugin_names: list[str] | None = None) -> None:
                             event_handler_slow_timeout=slow_warning_timeout(install_timeout),
                         ),
                     )
-                    await install_event.now(timeout=install_timeout)
-                    await install_event.wait(timeout=install_timeout)
-                    await install_event.event_results_list()
+                    await run_event_now(install_event, install_timeout)
                 finally:
                     try:
                         await bus.wait_until_idle()

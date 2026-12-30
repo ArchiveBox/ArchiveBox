@@ -10,14 +10,13 @@ from functools import wraps
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
-from weakref import WeakValueDictionary
 
 from asgiref.sync import sync_to_async
 from django.utils import timezone
 
 from abx_dl.events import ArchiveResultEvent, ProcessCompletedEvent, ProcessEvent, ProcessStartedEvent, SnapshotCleanupEvent, SnapshotEvent
 from abx_dl.output_files import OutputManifest
-from abx_dl.services.base import BaseService
+from django_abxbus import EventBatch, Projection, drain_write
 
 from .process_service import parse_event_datetime, save_hook_event
 
@@ -402,7 +401,7 @@ def _save_filtered_results(events: list[ArchiveResultEvent]) -> None:
     ArchiveResult.objects.bulk_create(rows)
 
 
-class ArchiveResultService(BaseService):
+class ArchiveResultService(Projection):
     """Project abx-dl ArchiveResult facts into Django models."""
 
     LISTENS_TO = [ArchiveResultEvent, ProcessEvent, SnapshotCleanupEvent]
@@ -410,28 +409,11 @@ class ArchiveResultService(BaseService):
 
     def __init__(self, bus, *, retries=None):
         self.retries = retries
-        # A crawl can project hundreds of thousands of hook results. Completed
-        # keys must not retain one lock forever; holders and waiters keep their
-        # local strong reference until projection ends, preserving serialization.
         self.previews = {}
-        self._filtered: dict[str, list[ArchiveResultEvent]] = {}
-        self._save_locks: WeakValueDictionary[tuple[str, str, str], asyncio.Lock] = WeakValueDictionary()
         super().__init__(bus)
         self.bus.on(ArchiveResultEvent, self.on_ArchiveResultEvent__save_to_db)
-        self.bus.on(ProcessEvent, self.flush_filtered)
-        self.bus.on(SnapshotCleanupEvent, self.flush_filtered)
-
-    async def flush_filtered(self, event: ProcessEvent | SnapshotCleanupEvent) -> None:
         # Both boundaries are direct children of the owning SnapshotEvent.
-        # An unrelated tab or late background writer cannot drain its batch.
-        if not event.event_parent_id or not (events := self._filtered.pop(event.event_parent_id, None)):
-            return
-        write = asyncio.create_task(sync_to_async(_save_filtered_results)(events))
-        try:
-            await asyncio.shield(write)
-        except asyncio.CancelledError:
-            await write
-            raise
+        self._filtered = EventBatch(bus, _save_filtered_results, flush_on=(ProcessEvent, SnapshotCleanupEvent))
 
     @_perf_trace("archivebox.ArchiveResultService.on_ArchiveResultEvent__save_to_db")
     async def on_ArchiveResultEvent__save_to_db(self, event: ArchiveResultEvent) -> None:
@@ -440,40 +422,18 @@ class ArchiveResultService(BaseService):
         if event.status == "skipped" and event.start_ts and event.start_ts == event.end_ts and event.event_parent_id:
             parent = self.bus.event_history.get(event.event_parent_id)
             if isinstance(parent, SnapshotEvent) and parent.snapshot_id == event.snapshot_id:
-                self._filtered.setdefault(event.event_parent_id, []).append(event)
+                self._filtered.add(event)
                 return
         with _perf_span("archivebox.ArchiveResultService.on_ArchiveResultEvent.find_process_started"):
-            process_started = await self.bus.find(
-                ProcessStartedEvent,
-                past=True,
-                future=False,
-                where=lambda candidate: self.bus.event_is_child_of(event, candidate),
-            )
-            if process_started is None:
-                # Preparation can fail before spawn. The completed event still
-                # identifies its durable failed attempt, without inventing a PID.
-                process_started = await self.bus.find(
-                    ProcessCompletedEvent,
-                    past=True,
-                    future=False,
-                    where=lambda candidate: self.bus.event_is_child_of(event, candidate),
-                )
+            # Preparation can fail before spawn. The completed event still
+            # identifies its durable failed attempt, without inventing a PID.
+            process_started = await self.find_ancestor(event, ProcessStartedEvent, ProcessCompletedEvent)
 
         key = (str(event.snapshot_id), event.plugin, event.hook_name)
-        lock = self._save_locks.setdefault(key, asyncio.Lock())
-        async with lock:
-            # Cancelling sync_to_async can discard work still queued behind another
-            # Django write. Finish this hook's reported outcome under its lock
-            # before propagating cancellation, or snapshot cleanup will see
-            # STARTED and mark a completed capture as failed.
-            write = asyncio.create_task(
-                save_hook_event(_save_archiveresult_event_to_db, event, process_started, self.retries),
-            )
-            try:
-                snapshot = await asyncio.shield(write)
-            except asyncio.CancelledError:
-                await write
-                raise
+        async with self.save_lock(key):
+            # Finish the reported outcome under its lock or snapshot cleanup
+            # will see STARTED and mark a completed capture as failed.
+            snapshot = await drain_write(save_hook_event(_save_archiveresult_event_to_db, event, process_started, self.retries))
             if snapshot is None:
                 return
             if preview := self.previews.get(event.snapshot_id):
