@@ -1224,12 +1224,14 @@ def plugin_screenshot_plan() -> dict:
                     {"name": recipe["view"], "plugin": plugin, "feed": recipe["importer"], "settings": recipe.get("config_overrides", {})},
                 )
             if recipe.get("config"):
-                config_name = recipe["view"] + " configuration" if recipe.get("importer") else recipe["view"]
-                if recipe.get("importer"):
+                config_name = recipe["view"]
+                if recipe.get("importer") or page:
+                    config_name += " configuration"
                     required.append(config_name)
                 feed = next(iter(config.get("importers", {})), None)
-                server_only = bool(config.get("properties")) and all(
-                    field.get("x-scope") == "server" for field in config["properties"].values()
+                # Add hides these plugins. The Machine editor also exposes their shared settings.
+                machine_config = config.get("hidden") or (
+                    bool(config.get("properties")) and all(field.get("x-scope") == "server" for field in config["properties"].values())
                 )
                 config_views.append(
                     {
@@ -1239,7 +1241,7 @@ def plugin_screenshot_plan() -> dict:
                         "source": "archivebox/importers/templates/importers/configure.html"
                         if feed
                         else "archivebox/templates/plugins/plugin_config_grid.html",
-                        "mode": "" if feed else f"{'machine-config' if server_only else 'plugin-config'}:{plugin}",
+                        "mode": "" if feed else f"{'machine-config' if machine_config else 'plugin-config'}:{plugin}",
                     },
                 )
         elif enabled and (
