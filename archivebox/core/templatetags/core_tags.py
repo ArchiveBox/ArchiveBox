@@ -1557,8 +1557,6 @@ def _viewer_styles(context, plugin=None):
     scheme = ui_color_scheme(context)
     if scheme != "light":
         stylesheet += render_to_string("core/viewer_theme.html", {"scheme": scheme, "plugin": plugin, "request": context.get("request")})
-    if plugin == "ytdlp":
-        stylesheet += render_to_string("core/ytdlp.html", {"request": context.get("request")})
     return stylesheet
 
 
@@ -1759,11 +1757,6 @@ def render_plugin_full_document(
     if not source:
         return ""
     context = context or {}
-
-    if not previewer and plugin == "ytdlp":
-        # The installed player repeats this fallback in its heading and queue
-        # script. Clear only template literals, before any saved titles are read.
-        source = source.replace("In this archive", "")
 
     def record_urls():
         # Django resolves context callables only when a template reads them.
