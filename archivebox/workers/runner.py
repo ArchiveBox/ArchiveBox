@@ -1052,7 +1052,7 @@ class CrawlRunner(GroupRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict[s
             if self._profile_copy is not None:
                 await asyncio.shield(asyncio.wrap_future(self._profile_copy))
 
-        async def run_snapshots(event: CrawlStartEvent) -> None:
+        async def run_snapshots(_event: CrawlStartEvent) -> None:
             await self.run_batch(snapshot_ids, self.base_config, explicit=self.initial_snapshot_ids is not None, first=first)
 
         await run_crawl(
