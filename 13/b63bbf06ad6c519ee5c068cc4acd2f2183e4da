@@ -1,0 +1,14 @@
+AGENTS.md
+  h_923c208e183a7b 9,13-14,30-38
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "13b63bbf06ad6c519ee5c068cc4acd2f2183e4da",
+  "prompts": {},
+  "humans": {
+    "h_923c208e183a7b": {
+      "author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
