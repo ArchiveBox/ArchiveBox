@@ -1,6 +1,6 @@
 # Production Setup
 
-[Download docker-compose.cluster.yml](https://raw.githubusercontent.com/ArchiveBox/docker-archivebox/main/docker-compose.cluster.yml) to run ArchiveBox with public HTTPS and isolated snapshot replay through Cloudflare Tunnel.
+[Download docker-compose.cluster.yml](https://raw.githubusercontent.com/ArchiveBox/production-archivebox/main/docker-compose.cluster.yml) to run ArchiveBox with public HTTPS and isolated snapshot replay through Cloudflare Tunnel.
 
 ## docker-compose
 
@@ -15,7 +15,7 @@ Download the file on each host and set `COMPOSE_FILE` in its `.env` so Docker Co
 PostgreSQL cluster under **Start and verify** before starting ArchiveBox.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/ArchiveBox/docker-archivebox/main/docker-compose.cluster.yml -o docker-compose.cluster.yml
+curl -fsSL https://raw.githubusercontent.com/ArchiveBox/production-archivebox/main/docker-compose.cluster.yml -o docker-compose.cluster.yml
 echo "COMPOSE_FILE=docker-compose.cluster.yml" >> .env
 ```
 
@@ -300,7 +300,7 @@ when the owner's claim expires. Run `archivebox add` inside the server
 container to capture locally, or use `archivebox add --bg` to let any server
 claim the new crawl.
 
-For a web UI and REST API only, use the [`--web-only` Compose example](https://github.com/ArchiveBox/docker-archivebox/blob/main/docker-compose.cluster.yml#L290).
+For a web UI and REST API only, use the [`--web-only` Compose example](https://github.com/ArchiveBox/production-archivebox/blob/main/docker-compose.cluster.yml#L67).
 
 | Deployment | What to share |
 | --- | --- |
@@ -431,7 +431,7 @@ in the same Compose file. These related projects have their own deployments.
 | --- | --- |
 | [ArchiveBox Hub](https://github.com/ArchiveBox/archivebox-hub#initial-setup) | Share services such as TLSNotary, favicons, AI inference, and Sonic across multiple ArchiveBox servers. Deploy Hub once for the fleet. |
 | [ArchiveBox Proxy](https://github.com/ArchiveBox/archivebox-proxy#installation) | Capture pages as you browse, cache downloads, and replay archived responses. Use the [Proxy Compose file](https://github.com/ArchiveBox/archivebox-proxy/blob/main/docker-compose.yml) for a server with recording enabled, or run the [Proxy plugin on Hub](https://github.com/ArchiveBox/abx-plugins/tree/main/abx_plugins/plugins/proxy/hub). |
-| [Gatus](https://github.com/ArchiveBox/docker-archivebox/tree/main/status) | Monitor availability and response times for the web UI, admin, API, and other public services. |
+| [Gatus](https://github.com/ArchiveBox/production-archivebox/tree/main/status) | Monitor availability and response times for the web UI, admin, API, and other public services. |
 
 ## Domain and DNS
 
