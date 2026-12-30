@@ -479,6 +479,9 @@
       }
       #view-options:not([popover]) { display: contents; }
       #view-toggle { display: none; }
+      @media (max-width: 660px), (pointer: coarse) and (max-height: 500px) {
+        :root.fullscreen .toolbar { display: none; }
+      }
       @media (max-width: 660px) {
         .toolbar { padding-right: 6px; }
         #view-toggle {
@@ -1026,9 +1029,6 @@
           }
           return true;
         }
-        // Standalone browsers own their history. Embedded browsers are restored
-        // by the snapshot shell from the same URL.
-        if (parent === window) window.addEventListener("popstate", () => location.reload());
         const localFormats = JSON.parse(byId("local-previewers").textContent);
         function localPreviewers(file, text) {
           const type = file.type || mime(file.path);

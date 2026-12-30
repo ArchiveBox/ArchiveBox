@@ -58,7 +58,7 @@ def test_snapshot_file_navigation(snapshot, live_server, browser_runtime, surfac
         expect(files.locator(".toolbar #download-zip")).to_be_visible()
         frame = page.locator("#main-frame")
         expect(frame).to_have_attribute("data-size-mode", "content")
-        # Mobile has the same controls in a popover, even in fullscreen.
+        # Mobile keeps the controls in a popover outside fullscreen.
         menu = files.get_by_role("button", name="File view", exact=True)
 
         def open_views():
@@ -84,8 +84,17 @@ def test_snapshot_file_navigation(snapshot, live_server, browser_runtime, surfac
         expect(source).to_have_text("saved folder content")
         expect(files.locator("html:fullscreen")).to_be_visible()
         expect(active).to_have_attribute("data-layout", "fullscreen")
-        open_views()
-        files.get_by_role("button", name="Exit fullscreen").click()
+        if viewport[0] == 390:
+            expect(files.locator(".toolbar")).to_be_hidden()
+            assert require(preview.bounding_box())["y"] == 0
+            # This file was opened after entering fullscreen. Back follows
+            # the file selection to its directory first.
+            page.go_back()
+            expect(page).to_have_url(nested_url)
+            expect(files.locator(".toolbar")).to_be_visible()
+            files.get_by_role("link", name="note.txt", exact=True).click()
+        else:
+            files.get_by_role("button", name="Exit fullscreen").click()
         expect(page.locator(":fullscreen")).to_have_count(0)
         expect(active).to_have_attribute("data-layout", "split")
         expect(source).to_have_text("saved folder content")
@@ -110,6 +119,14 @@ def test_snapshot_file_navigation(snapshot, live_server, browser_runtime, surfac
         expect(active).to_have_attribute("data-layout", "fullscreen")
         expect(files.locator(".listing")).to_be_hidden()
         expect(page).to_have_url(split_url)
+        if viewport[0] == 390:
+            expect(files.locator(".toolbar")).to_be_hidden()
+            # Only the file iframe traverses history. page.go_back() waits
+            # for a main-frame navigation, which would unload the viewer.
+            page.evaluate("history.back()")
+            expect(page.locator(":fullscreen")).to_have_count(0)
+            expect(page).to_have_url(split_url)
+            expect(source).to_have_text("saved folder content")
         open_views()
         files.get_by_role("button", name="Full preview", exact=True).click()
         expect(page.locator(":fullscreen")).to_have_count(0)

@@ -265,14 +265,23 @@
           if (window.name === "preview" && window !== parent) {
             history.replaceState(history.state, "", url);
             parent.postMessage({type: "archivebox-directory-navigate", href: url.href, layout, replace}, "*");
+          } else if (replace) {
+            history.replaceState(history.state, "", url);
           } else {
-            history[replace ? "replaceState" : "pushState"](null, "", url);
+            // Opening a file from a fullscreen listing is a real navigation.
+            // Back should restore that listing and its toolbar in one step.
+            history[fullscreenEntry ? "replaceState" : "pushState"](null, "", url);
+            fullscreenEntry = false;
           }
         }
         const fullscreen = byId("fullscreen");
         const root = document.documentElement;
         const inSnapshot = parent !== window && window.name === "preview";
-        fullscreen.hidden = !document.fullscreenEnabled && !inSnapshot;
+        // An embedded landscape reader can be thousands of pixels tall
+        // until the snapshot expands it to the phone viewport. Use touch
+        // capability here so Back is ready before that resize arrives.
+        const touch = matchMedia("(pointer: coarse)");
+        fullscreen.hidden = !document.fullscreenEnabled && !inSnapshot && !mobile.matches && !touch.matches;
         // Fullscreen is transient. Keep the underlying layout in history so
         // Escape restores the same pane and playing media stays mounted.
         function updateLayoutButtons() {
@@ -284,7 +293,27 @@
             button.setAttribute("aria-pressed", String(button.dataset.layout === active));
           }
         }
+        // Phones have no toolbar in fullscreen. Give Back a same-document
+        // entry so it can restore the controls without unloading the file.
+        let fullscreenEntry = false;
+        window.addEventListener("popstate", () => {
+          if (fullscreenEntry) {
+            fullscreenEntry = false;
+            if (document.fullscreenElement === root) document.exitFullscreen().catch(report);
+            else setFullscreen(false);
+          } else if (parent === window && !history.state?.fullscreen) {
+            // The snapshot shell restores embedded directories itself.
+            location.reload();
+          }
+        });
         function setFullscreen(expanded) {
+          if (expanded && (mobile.matches || touch.matches)) {
+            history.pushState({fullscreen: true}, "");
+            fullscreenEntry = true;
+          } else if (!expanded && fullscreenEntry && history.state?.fullscreen) {
+            // Native Back or Escape can exit fullscreen before popstate.
+            history.back();
+          }
           root.classList.toggle("fullscreen", expanded);
           updateLayoutButtons();
           // iPhone browsers can lack element fullscreen. Only the snapshot
