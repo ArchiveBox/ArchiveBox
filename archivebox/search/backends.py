@@ -207,6 +207,9 @@ def iter_external_snapshots(request, url=None, *, stop_event=None):
                         **{field: http_url(item.get(field)) for field in ("thumbnail_url", "favicon_url", "preview_url")},
                     }
                     if selected:
+                        # Only the selected plugin renders its own per-result actions.
+                        # Keep this data out of shared caches and HTTP link fields.
+                        hit["plugin_data"] = item.get("plugin_data")
                         yield hit
                     else:
                         hits.append(hit)

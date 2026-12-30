@@ -7,13 +7,13 @@
 {% if results or cl.retained_rows or cl.external_rows %}
 {% if cl.external_provider and not cl.retained_rows %}
 <style>
-  .snapshot-library #changelist #result_list col.external-source { width: 162px }
-  .snapshot-library #changelist #result_list td.external-source { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12px; padding-left: 10px }
-  .snapshot-library #changelist #result_list td.external-source a + a { margin-left: 11px }
+  .snapshot-library #changelist #result_list th.external-source { width: 194px }
+  .snapshot-library #changelist #result_list td.external-source { grid-area: status; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12px; padding-left: 10px }
+  .snapshot-library #changelist #result_list td.external-source .external-name { margin-left: 11px }
   .snapshot-library #changelist #result_list [data-sort-source] { color: inherit; font: inherit; background: none; border: 0; box-shadow: none; padding: 6px 10px; text-transform: uppercase; font-weight: 600; cursor: pointer }
   @media (max-width: 850px) {
-    .snapshot-library #changelist #result_list col.external-source { width: 52px }
-    .snapshot-library #changelist #result_list td.external-source a + a { display: none }
+    .snapshot-library #changelist #result_list th.external-source { width: 70px }
+    .snapshot-library #changelist #result_list td.external-source .external-name { display: none }
   }
 </style>
 {% endif %}
@@ -25,7 +25,7 @@
 {% if not cl.retained_rows %}
 {% if not public and cl.opts.model_name == "snapshot" %}
 <colgroup>
-  <col class="{% if cl.external_provider %}external-source{% else %}snapshot-selection-col{% endif %}">
+  {% if not cl.external_provider %}<col class="snapshot-selection-col">{% endif %}
   <col class="snapshot-permissions-col">
   <col>
   <col>
@@ -42,12 +42,12 @@
 <thead>
 <tr>
 {% for header in result_headers %}
-{% if cl.external_provider and forloop.first %}
+{% with column=cl.list_display|index:forloop.counter0 %}
+{% if cl.external_provider and column == "status_with_progress" %}
 <th scope="col" class="external-source" aria-sort="none">
   <button type="button" data-sort-source>{{ cl.external_operator|default:"Server"|capfirst }} <span aria-hidden="true">↕</span></button>
 </th>
-{% endif %}
-{% if not cl.external_provider or not forloop.first or "action_checkbox" not in cl.list_display %}
+{% elif not cl.external_provider or column != "action_checkbox" and column != "files" %}
 <th scope="col"{{ header.class_attrib }}>
    {% if header.sortable and header.sort_priority > 0 %}
        <div class="sortoptions">
@@ -60,7 +60,7 @@
    <div class="text">{% if header.sortable %}<a role="button" href="{{ header.url_primary }}">{{ header.text|capfirst }}</a>{% else %}<span>{{ header.text|capfirst }}</span>{% endif %}</div>
    {% endif %}
    <div class="clear"></div>
-</th>{% endif %}{% endfor %}
+</th>{% endif %}{% endwith %}{% endfor %}
 </tr>
 </thead>
 {% endif %}
@@ -85,7 +85,7 @@
 {% endif %}
 {% for row in cl.external_rows %}
 <tr data-external-server="{{ row.external_server }}">
-  {% if cl.external_provider or "action_checkbox" in cl.list_display %}<td class="{% if cl.external_provider %}external-source{% else %}action-checkbox{% endif %}">{% include "admin/core/snapshot/external.html#cloud" %}{% if cl.external_provider %}<a href="{{ row.snapshot_url }}" rel="noreferrer">{{ row.external_server }}</a>{% endif %}</td>{% endif %}
+  {% if not cl.external_provider and "action_checkbox" in cl.list_display %}<td class="action-checkbox">{% include "admin/core/snapshot/external.html#cloud" %}</td>{% endif %}
   <td class="field-permissions_badge">{% include "admin/core/snapshot/external.html#permission" %}</td>
   <th class="field-created_at_display">
     {% if not cl.external_provider and "action_checkbox" not in cl.list_display %}{% include "admin/core/snapshot/external.html#cloud" %}{% endif %}
@@ -94,7 +94,17 @@
   </th>
   <td class="field-preview_icon">{% include "admin/core/snapshot/external.html#preview" with width="100px" height="38px" %}</td>
   <td class="field-title_str">{% include "admin/core/snapshot/external.html#title" %}</td>
+  {% if cl.external_provider %}
+  <td class="field-tags_inline"></td>
+  <td class="external-source">
+    {% include "admin/core/snapshot/external.html#cloud" %}
+    <a class="external-name" href="{{ row.snapshot_url }}" rel="noreferrer">{{ row.external_server }}</a>
+    {% if row.plugin_data %}{% plugin_ui cl.external_provider "snapshot_result_actions" %}{% endif %}
+  </td>
+  <td class="field-size_with_stats"></td>
+  {% else %}
   <td class="field-files" colspan="4"></td>
+  {% endif %}
 </tr>
 {% endfor %}
 </tbody>

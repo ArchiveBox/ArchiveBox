@@ -46,12 +46,13 @@
   {% endif %}
   {% for row in cl.external_rows %}
     <div class="card" data-external-server="{{ row.external_server }}">
-      <div class="card-info">
+      <div class="card-info"{% if row.plugin_data %} style="grid-template-columns:minmax(0,1fr) 20px auto"{% endif %}>
         <div class="card-title"><a href="{{ row.snapshot_url }}" rel="noreferrer">
           {% if row.favicon_url %}<img src="{{ row.favicon_url }}" referrerpolicy="no-referrer" class="link-favicon" alt="" loading="lazy">{% endif %}
           <span class="title-text">{{ row.title }}</span>
         </a></div>
         {% include "admin/core/snapshot/external.html#cloud" %}
+        {% if row.plugin_data %}{% plugin_ui cl.external_provider "snapshot_result_actions" %}{% endif %}
         <a class="card-url" href="{{ row.snapshot_url }}" rel="noreferrer"><code>{{ row.url|snapshot_url_text }}</code></a>
       </div>
       <div class="card-media">
