@@ -17,29 +17,12 @@ class CrawlService(BaseService):
     def __init__(self, bus, *, crawl_id: str):
         self.crawl_id = crawl_id
         super().__init__(bus)
-        self.bus.on(CrawlSetupEvent, self.on_CrawlSetupEvent__save_to_db)
-        self.bus.on(CrawlStartEvent, self.on_CrawlStartEvent__save_to_db)
+        self.bus.on(CrawlSetupEvent, self.started)
+        self.bus.on(CrawlStartEvent, self.started)
         self.bus.on(CrawlCleanupEvent, self.on_CrawlCleanupEvent__save_to_db)
         self.bus.on(CrawlCompletedEvent, self.on_CrawlCompletedEvent__save_to_db)
 
-    async def on_CrawlSetupEvent__save_to_db(self, event: CrawlSetupEvent) -> None:
-        from archivebox.crawls.models import Crawl
-
-        if claim_lost():
-            return
-        await (
-            Crawl.objects.filter(id=self.crawl_id)
-            .exclude(
-                status__in=Crawl.INACTIVE_STATES,
-            )
-            .aupdate(
-                status=Crawl.StatusChoices.STARTED,
-                retry_at=timezone.now() + timedelta(seconds=ACTIVE_STATE_LEASE_SECONDS),
-                modified_at=timezone.now(),
-            )
-        )
-
-    async def on_CrawlStartEvent__save_to_db(self, event: CrawlStartEvent) -> None:
+    async def started(self, event: CrawlStartEvent | CrawlSetupEvent) -> None:
         from archivebox.crawls.models import Crawl
 
         if claim_lost():
@@ -132,3 +115,63 @@ class CrawlService(BaseService):
                 modified_at=timezone.now(),
             )
         )
+
+    def release(self) -> None:
+        from archivebox.crawls.models import Crawl
+        from archivebox.core.models import Snapshot
+
+        crawl = Crawl.objects.get(id=self.crawl_id)
+        if crawl.status == Crawl.StatusChoices.SEALED:
+            return
+        if crawl.is_paused:
+            return
+        # An empty/deduplicated intake never started an execution lifecycle.
+        # Retire that queue row without preparing a browser. For actual captures,
+        # only the CrawlCompleted projector may seal, never this shutdown path.
+        if not crawl.snapshot_set.exists():
+            if crawl.status != Crawl.StatusChoices.SEALED:
+                if crawl.status == Crawl.StatusChoices.STARTED:
+                    crawl.seal()
+                else:
+                    crawl.update_and_requeue(
+                        status=Crawl.StatusChoices.SEALED,
+                        retry_at=None,
+                    )
+            return
+        # This attempt is over. Keep the next child's deadline, including
+        # server cooldowns, instead of leaving the parent's processing lease.
+        remaining = crawl.snapshot_set.filter(status__in=Snapshot.OPEN_STATES)
+        next_retry = remaining.order_by("retry_at").values_list("retry_at", flat=True).first()
+        crawl.safe_update(
+            {"status": Crawl.StatusChoices.QUEUED, "retry_at": next_retry or timezone.now()},
+            extra_filter={"status": crawl.status, "retry_at": crawl.retry_at},
+            refresh=False,
+        )
+
+    def prepare(self, crawl) -> str:
+        from archivebox.api.webhook_events import emit_event
+
+        if crawl.status == crawl.StatusChoices.QUEUED:
+            emit_event(crawl, "BEFORE_QUEUE")
+            crawl.refresh_from_db()
+        urls = crawl.get_urls_list()
+        return urls[0] if urls else ""
+
+    def prepare_output(self, crawl) -> str:
+        from pathlib import Path
+        from django.conf import settings
+
+        # Crawl.output_dir no longer probes for pre-0.9.4 hyphenated dirs (it
+        # is read by request handlers). Link one into place before writing.
+        crawl.migrate_legacy_output_dir()
+        # Crawl hooks also overwrite their own indexes. Only this machine's
+        # existing upload checkpoint authorizes replacing those paths.
+        if "archive_remote" in settings.STORAGES:
+            from archivebox.storage.backends import archive_storage
+            from archivebox.storage.workers import checkpoint_path, prepare_rerun
+
+            if checkpoint_path(archive_storage(), crawl).is_file():
+                prepare_rerun(crawl)
+        directory = str(crawl.output_dir)
+        Path(directory).mkdir(parents=True, exist_ok=True)
+        return directory

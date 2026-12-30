@@ -438,7 +438,7 @@ def update_snapshots(
     from django.utils import timezone
 
     from archivebox.misc.jsonl import read_stdin, write_record
-    from archivebox.core.models import Snapshot
+    from archivebox.core.models import Snapshot, apply_explicit_status
 
     is_tty = sys.stdout.isatty()
 
@@ -462,17 +462,7 @@ def update_snapshots(
                 if status not in Snapshot.StatusChoices.values:
                     rprint(f"[red]Invalid snapshot status: {status}[/red]", file=sys.stderr)
                     continue
-                if status == Snapshot.StatusChoices.SEALED:
-                    snapshot.cancel()
-                elif status == Snapshot.StatusChoices.PAUSED:
-                    snapshot.pause()
-                elif status == Snapshot.StatusChoices.QUEUED:
-                    if snapshot.status == Snapshot.StatusChoices.PAUSED:
-                        snapshot.resume()
-                    else:
-                        snapshot.update_and_requeue(status=Snapshot.StatusChoices.QUEUED, retry_at=timezone.now())
-                elif status == Snapshot.StatusChoices.STARTED:
-                    snapshot.update_and_requeue(status=Snapshot.StatusChoices.STARTED, retry_at=timezone.now())
+                apply_explicit_status(snapshot, status)
             if tag:
                 from archivebox.core.models import Tag
 

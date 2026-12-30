@@ -1,106 +1,42 @@
 """Infrequent, read-only telemetry. Polls return cached data without waiting."""
 
-import asyncio
 import json
 import logging
-from collections import Counter, defaultdict
 from datetime import timedelta
 from pathlib import Path
 from threading import Event, Lock, Thread
-from time import monotonic, time
+from time import time
 
-import psutil
 from atomicwrites import atomic_write
 from django.core.cache import cache, caches
 from django.db import close_old_connections, connections
 from django.db.models import Count, Exists, OuterRef, Q, Subquery
 from django.utils import timezone
 
+from django_live_progress.metrics import node_health
+from django_machine_process.detect import LOW_DISK_THRESHOLD_GB, get_live_system_stats
+from django_model_workers.live import ResourceSample, ResourceUsage
+
 from archivebox.config.constants import CONSTANTS
-from django_machine_process.detect import LOW_DISK_THRESHOLD_GB, cpu_load_percent, get_live_system_stats
+from archivebox.misc.db import uses_crawl_claims
 from archivebox.progressmonitor.collection import failed_load_count, refresh_context
 from archivebox.workers.resource_admission import resource_admission
 
 _refresh_lock = Lock()
 REFRESH_SECONDS = 60
-live_crawl_usage = {}
+live_crawl_usage: dict[str, ResourceSample] = {}
 crawl_usage_ready = Event()
-
-
-def _hook_usage(hooks):
-    # Walk the runner once per sample, not once per hook. Chrome renderers
-    # are descendants of its launch hook, while sibling crawls share only
-    # the Python parent. Never charge that parent to every crawl.
-    children = defaultdict(list)
-    runner = psutil.Process()
-    for process in runner.children(recursive=True):
-        try:
-            children[process.ppid()].append(process)
-        except (psutil.Error, OSError):
-            continue
-    roots = {hook.pid for hook in hooks if hook.returncode is None}
-    pending = [process for process in children[runner.pid] if process.pid in roots]
-    ram = 0
-    cpu = {}
-    while pending:
-        process = pending.pop()
-        pending.extend(children[process.pid])
-        try:
-            with process.oneshot():
-                times = process.cpu_times()
-                ram += process.memory_info().rss
-                # psutil identities include creation time, so PID reuse cannot
-                # turn an old hook's accumulated CPU time into a new reading.
-                cpu[process] = times.user + times.system
-        except (psutil.Error, OSError):
-            continue
-    # The web UI may be on another machine. Read quotas on the runner in
-    # this same background sample so changing a container limit takes effect.
-    return ram, cpu, resource_admission.cpu_capacity()
-
-
-async def publish_crawl_usage(crawl_id, running_hooks, config):
-    """Sample on the capturing node, independently of viewers and polling."""
-    key = f"live:crawl:{crawl_id}"
-    previous = {}
-    first_sample = True
-    last = monotonic()
-    try:
-        # The capturing node may override frozen limits via its own environment.
-        limits = {name: config[name] for name in ("CRAWL_MAX_URLS", "CRAWL_MAX_SIZE", "CRAWL_TIMEOUT", "SNAPSHOT_MAX_SIZE")}
-        while True:
-            await asyncio.sleep(3 if previous else 1)
-            hooks = tuple(running_hooks.values())
-            ram, cpu, capacity = await asyncio.to_thread(_hook_usage, hooks) if hooks else (0, {}, None)
-            now = monotonic()
-            if cpu and capacity:
-                # The sampler starts before the crawl emits its first hook.
-                # New processes contribute all CPU time up to this sample.
-                used = sum(max(0, seconds - previous.get(process, 0)) for process, seconds in cpu.items())
-                sample = {
-                    "sampled_at": time(),
-                    "limits": limits,
-                    "ram_bytes": ram,
-                    "cpu_percent": cpu_load_percent(used / (now - last), capacity),
-                }
-                live_crawl_usage[crawl_id] = sample
-                if first_sample:
-                    # Short crawls can finish before the runner's first 10s
-                    # heartbeat. Publish once at startup for remote viewers.
-                    from archivebox.misc.db import uses_crawl_claims
-
-                    if uses_crawl_claims():
-                        crawl_usage_ready.set()
-                    first_sample = False
-                # Share the same short-lived scratch space as live previews.
-                await asyncio.to_thread(caches["thumbnails"].set, key, sample, timeout=10)
-            else:
-                live_crawl_usage.pop(crawl_id, None)
-            previous, last = cpu, now
-    except Exception:
-        logging.getLogger(__name__).exception("Could not sample crawl resource usage")
-    finally:
-        live_crawl_usage.pop(crawl_id, None)
+publish_crawl_usage = ResourceUsage(
+    cpu_capacity=resource_admission.cpu_capacity,
+    cache="thumbnails",
+    prefix="live:crawl",
+    samples=live_crawl_usage,
+    limits=("CRAWL_MAX_URLS", "CRAWL_MAX_SIZE", "CRAWL_TIMEOUT", "SNAPSHOT_MAX_SIZE"),
+    ready=crawl_usage_ready,
+    shared=uses_crawl_claims,
+    logger=logging.getLogger(__name__),
+    error_message="Could not sample crawl resource usage",
+)
 
 
 def recent_nodes(now, successful, content):
@@ -125,51 +61,7 @@ def recent_nodes(now, successful, content):
         .values_list("node_id")
         .annotate(urls=Count("url", distinct=True)),
     )
-    warnings = Counter()
-    rows = []
-    for pk, hostname, stats in nodes:
-        stats = stats if isinstance(stats, dict) else {}
-        issues = {}
-        row = {"hostname": hostname, "urls": rates.get(pk, 0), "warnings": issues}
-        rows.append(row)
-        sampled = stats.get("sampled_at")
-        if not isinstance(sampled, (int, float)) or sampled < since.timestamp():
-            row["status"] = "stale stats" if sampled else "no stats"
-            warnings[row["status"]] += 1
-            continue
-
-        # Check each resource independently; one node can be short of both
-        # RAM and disk. Older peers may lack pressure or container quotas.
-        pressure = stats.get("pressure_percent")
-        ram = pressure.get("memory") if isinstance(pressure, dict) else None
-        if isinstance(ram, (int, float)):
-            row["ram"] = ram
-            if ram > 90:
-                issues["ram"] = "high memory pressure"
-        load = stats.get("cpu_load")
-        cores = stats.get("cpu_capacity") or stats.get("cpu_count")
-        if isinstance(load, (list, tuple)) and len(load) >= 3 and isinstance(load[2], (int, float)) and isinstance(cores, (int, float)):
-            row.update(load=load[2], cores=cores)
-            if machine_health_warning({"cpu_load": load, "cpu_count": cores})["mode"]:
-                issues["cpu"] = "high load"
-        # Data and scratch can be separate mounts. Report the bottleneck
-        # in free bytes and use that same drive's utilization for warnings.
-        disks = [(free, name) for name in ("data", "tmp") if isinstance(free := stats.get(f"disk_{name}_free_gb"), (int, float))]
-        if disks:
-            free, name = min(disks)
-            row["disk"] = free
-            used = stats.get(f"disk_{name}_used_pct")
-            if free < LOW_DISK_THRESHOLD_GB or (isinstance(used, (int, float)) and used > 90):
-                issues["disk"] = "low disk"
-        if not any(key in row for key in ("load", "ram", "disk")):
-            row["status"] = "no stats"
-            warnings["no stats"] += 1
-        warnings.update(issues.values())
-    healthy = sum(not row["warnings"] and not row.get("status") for row in rows)
-    prefix = f"{healthy}/" if warnings else ""
-    label = f"{prefix}{len(nodes)} nodes healthy" + "".join(f" | {count} {reason}" for reason, count in warnings.items())
-    # Missing readings belong in the summary but do not indicate resource pressure.
-    return {"count": len(nodes), "healthy": healthy, "label": label, "rows": rows, "warning": any(row["warnings"] for row in rows)}
+    return node_health(nodes, rates, since, health_warning=machine_health_warning, low_disk_gb=LOW_DISK_THRESHOLD_GB, unit="urls")
 
 
 def system_metrics_path():

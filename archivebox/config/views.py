@@ -1,6 +1,7 @@
 __package__ = "archivebox.config"
 
 from django_model_workers.views import WorkerViews
+from django_supervisord_takeover.workers import SupervisordWorkers
 from archivebox.workers import supervisord_util
 from typing import Any, cast
 from urllib.parse import quote, urlencode
@@ -188,16 +189,16 @@ _workers = WorkerViews(
     protect=superuser_required,
     logs=CONSTANTS.LOGS_DIR,
     parse_date=parse_date,
-    supervisor=supervisord_util.get_existing_supervisord_process,
-    worker=supervisord_util.get_worker,
-    config_file=lambda: supervisord_util.get_sock_file().parent / supervisord_util.CONFIG_FILE_NAME,
-    processes=lambda: Process.objects.filter(machine=Machine.current()),
+    source=SupervisordWorkers(
+        supervisor=supervisord_util.get_existing_supervisord_process,
+        config_file=lambda: supervisord_util.get_sock_file().parent / supervisord_util.CONFIG_FILE_NAME,
+        processes=lambda: Process.objects.filter(machine=Machine.current()),
+        command="supervisord --configuration=tmp/supervisord.conf",
+        logs=CONSTANTS.LOGS_DIR,
+        parse_date=parse_date,
+    ),
     process_url=lambda pk: f"/admin/machine/process/{pk}/change/",
     log_url=lambda key: f"/admin/environment/logs/{key}/",
-    command="supervisord --configuration=tmp/supervisord.conf",
-    manager="supervisord",
-    manager_log="logs/supervisord.log",
-    startup_marker="RPC interface 'supervisor' initialized",
 )
 worker_list_view = _workers.worker_list_view
 worker_detail_view = _workers.worker_detail_view

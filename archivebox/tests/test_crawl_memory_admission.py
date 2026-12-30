@@ -137,7 +137,7 @@ def test_memory_deferral_keeps_durable_work_and_recovers(explicit_snapshots, req
         await runner.run()
 
     asyncio.run(run_when_due())
-    assert not runner._resource_deferred
+    assert not runner.resource_deferred
     snapshot.refresh_from_db()
     assert snapshot.status == "sealed" and snapshot.downloaded_at is not None
     assert Snapshot.objects.filter(crawl=crawl).count() == 1
@@ -236,7 +236,7 @@ def test_sealed_plugin_request_survives_resource_deferral(cached_abxpkg_lib_dir)
     asyncio.run(runner.run())
     snapshot.refresh_from_db()
     crawl.refresh_from_db()
-    assert runner._resource_deferred
+    assert runner.resource_deferred
     assert snapshot.retry_at > before and crawl.retry_at > before
     assert snapshot.status == Snapshot.StatusChoices.QUEUED
     assert snapshot.downloaded_at is None
@@ -309,7 +309,7 @@ def test_runner_can_capture_with_a_previous_peak_larger_than_available_memory(ex
     runner.bus.on(SnapshotCompletedEvent, hold_capture_memory)
     asyncio.run(runner.run())
     snapshot.refresh_from_db()
-    assert not runner._resource_deferred
+    assert not runner.resource_deferred
     assert snapshot.status == "sealed"
     assert ArchiveResult.objects.filter(snapshot=snapshot, plugin="parse_txt_urls", status="succeeded").exists()
     assert len(buffers) == 1

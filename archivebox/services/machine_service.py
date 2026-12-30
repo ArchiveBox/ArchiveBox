@@ -70,3 +70,47 @@ class MachineService(BaseService):
             return
         machine.config = config
         await machine.asave(update_fields=["config", "modified_at"])
+
+    def prepare(self):
+        from archivebox.machine.models import Machine, NetworkInterface, Process
+
+        # Validate saved binary paths at the execution boundary, including
+        # config edited since this process first registered its Machine.
+        machine = Machine._sanitize_config(Machine.current())
+        current_iface = NetworkInterface.current(refresh=True)
+        current_process = Process.current()
+        if current_process.iface_id != current_iface.id or current_process.machine_id != current_iface.machine_id:
+            current_process.iface = current_iface
+            current_process.machine = current_iface.machine
+            current_process.save(update_fields=["iface", "machine", "modified_at"])
+        return machine, current_iface, current_process
+
+    def derived_config(self, machine, config, env):
+        from archivebox.config.common import RUNTIME_REPORTING_CONFIG_KEYS, _is_cookie_file_config_key
+
+        # The collection ID identifies this database across server addresses.
+        # It is not a machine setting for a hook to inherit or report back.
+        return {
+            key: value
+            for key, value in (machine.config or {}).items()
+            if key not in env
+            and key not in RUNTIME_REPORTING_CONFIG_KEYS | {"SECRET_KEY", "_SECRET_KEY_DB", "_COLLECTION_ID"}
+            and not _is_cookie_file_config_key(key)
+            and (not key.endswith("_BINARY") or value == config.get(key))
+        }
+
+    def start_services(self, current_process, config, selected_plugins):
+        import os
+        from archivebox.machine.models import Process
+
+        # Standalone `run` has no supervisor starting services alongside
+        # it. Wait for the selected plugins' services before firing hooks.
+        if current_process.process_type == Process.TypeChoices.ORCHESTRATOR and not os.environ.get("SUPERVISOR_PROCESS_NAME"):
+            from archivebox.plugins.services import ensure_plugin_services
+
+            ensure_plugin_services(
+                config,
+                context="runner",
+                plugin_names=selected_plugins,
+                reason="crawl",
+            )

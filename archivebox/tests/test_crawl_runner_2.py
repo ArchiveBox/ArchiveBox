@@ -225,7 +225,7 @@ def test_abort_before_first_snapshot_hook_preserves_capture_intent(
             assert error in completed[0].error
             assert error in completed_crawls[0].error
             assert error in crawl.notes
-            assert not runner._user_aborted
+            assert not runner.user_aborted
     else:
         assert snapshot.status in Snapshot.RUNNABLE_STATES, "Takeover must leave the capture resumable"
         assert snapshot.retry_at is not None

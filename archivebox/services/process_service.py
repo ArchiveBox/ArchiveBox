@@ -5,14 +5,16 @@ import json
 import logging
 import os
 import time
+from collections.abc import Awaitable, Callable
 from datetime import datetime
 from pathlib import Path
 from typing import ClassVar
+from uuid import UUID
 
 from django.utils import timezone
 
 from abxbus import BaseEvent
-from abx_dl.events import ProcessCompletedEvent, ProcessStartedEvent, SnapshotEvent
+from abx_dl.events import ProcessCompletedEvent, ProcessStartedEvent
 from django_abxbus import Projection, drain_write, measure_write
 
 
@@ -87,7 +89,8 @@ class ProcessService(Projection):
     ]
     EMITS: ClassVar[list[type[BaseEvent]]] = []
 
-    def __init__(self, bus):
+    def __init__(self, bus, *, on_started: Callable[[ProcessStartedEvent, str], Awaitable[None]] | None = None):
+        self.on_started = on_started
         self._iface = None
         self._crawl_config = None
         self._env_configs = {}
@@ -97,6 +100,18 @@ class ProcessService(Projection):
         super().__init__(bus)
         self.bus.on(ProcessStartedEvent, self.on_ProcessStartedEvent__save_to_db)
         self.bus.on(ProcessCompletedEvent, self.on_ProcessCompletedEvent__save_to_db)
+
+    @staticmethod
+    def process_id(event: ProcessStartedEvent | ProcessCompletedEvent | None) -> UUID | None:
+        # The handler result belongs to this exact attempt, including retries
+        # and failures before spawn. Ignore records returned by other consumers.
+        if event is not None:
+            for result in event.event_results.values():
+                if isinstance(getattr(result.handler.handler, "__self__", None), ProcessService) and isinstance(result.result, dict):
+                    # A string never compares equal to the UUID already stored
+                    # on a result, causing redundant writes on exit reports.
+                    return UUID(result.result["id"])
+        return None
 
     def record_crawl_config(self, machine, persona, crawl):
         from archivebox.machine.models import ConfigSet
@@ -163,17 +178,8 @@ class ProcessService(Projection):
         if event.pid and event.subprocess.returncode is None:
             self.running_hooks[event.pid] = event.subprocess
         process = await save_hook_event(self._save_started_process_to_db, event)
-        if event.hook_name.startswith("on_Snapshot"):
-            snapshot_event = await self.find_ancestor(event, SnapshotEvent)
-            if snapshot_event is not None:
-                from .archive_result_service import mark_archiveresult_started
-
-                await save_hook_event(
-                    mark_archiveresult_started,
-                    event,
-                    snapshot_id=snapshot_event.snapshot_id,
-                    process_id=str(process.id),
-                )
+        if self.on_started:
+            await self.on_started(event, str(process.id))
         return process.to_json()
 
     def _save_started_process_to_db(self, event: ProcessStartedEvent):
@@ -276,7 +282,11 @@ class ProcessService(Projection):
         started_at = parse_event_datetime(event.start_ts)
         if started_at is None:
             raise ValueError("ProcessCompletedEvent.start_ts is required")
-        if event.pid:
+        parent = self.bus.event_history.get(event.event_parent_id or "")
+        started_id = self.process_id(parent) if isinstance(parent, ProcessStartedEvent) else None
+        if started_id:
+            process_query = Process.objects.filter(pk=started_id)
+        elif event.pid:
             process_query = Process.objects.filter(machine=iface.machine, pid=event.pid, started_at=started_at)
         else:
             process_query = Process.objects.filter(

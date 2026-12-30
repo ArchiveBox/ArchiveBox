@@ -44,7 +44,6 @@ from archivebox.core.widgets import FolderPicker, TagEditorWidget
 from archivebox.crawls.models import Crawl, CrawlSchedule
 from django_queryset_pagination.paginators import AcceleratedPaginator, queryset_page_count
 from archivebox.progressmonitor.views import progress_endpoint
-from archivebox.workers.models import RETRY_AT_MAX
 from archivebox.plugins.forms import PLUGIN_GROUPS, PluginConfigFormMixin
 
 if TYPE_CHECKING:
@@ -917,7 +916,6 @@ class CrawlAdmin(PermissionsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
     @admin.action(description="Delete", permissions=["delete"])
     def delete_selected_batched(self, request, queryset):
         """Delete crawls in a single transaction to avoid SQLite concurrency issues."""
-        from django.db import transaction
 
         # A Crawl may have captures that have since changed hands. Django's
         # cascade collector checks their permissions on the normal delete form.
@@ -936,16 +934,7 @@ class CrawlAdmin(PermissionsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
 
     @admin.action(description="Pause", permissions=["change"])
     def pause_selected_crawls(self, request, queryset):
-        # Admin changelist actions must stay set-based. Calling crawl.pause()
-        # here fans out into per-crawl and per-snapshot writes and can
-        # hold SQLite behind the request for minutes on large archives. The
-        # Crawl row is the scheduler signal; the runner observes PAUSED and
-        # owns child-row lifecycle work.
-        paused = queryset.exclude(status__in=Crawl.INACTIVE_STATES).update(
-            status=Crawl.StatusChoices.PAUSED,
-            retry_at=RETRY_AT_MAX,
-            modified_at=timezone.now(),
-        )
+        paused = queryset.pause()
         if paused:
             messages.success(request, f"Paused {paused} crawl(s). The runner will stop scheduling new work on the next sweep.")
         else:
@@ -953,24 +942,7 @@ class CrawlAdmin(PermissionsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
 
     @admin.action(description="Resume", permissions=["change"])
     def resume_selected_crawls(self, request, queryset):
-        now = timezone.now()
-        # Requeue paused children before changing their parents' eligibility.
-        # Keep both writes atomic and the selected IDs in SQL: select-all may
-        # span more crawls than SQLite permits bound parameters. Scheduling
-        # preserves capture history; the runner restarts each interrupted
-        # snapshot's hooks, which may overwrite their previous output.
-        with transaction.atomic():
-            paused_crawls = queryset.filter(status=Crawl.StatusChoices.PAUSED).order_by().values("pk")
-            Snapshot.objects.filter(crawl_id__in=paused_crawls, status=Snapshot.StatusChoices.PAUSED).update(
-                status=Snapshot.StatusChoices.QUEUED,
-                retry_at=now,
-                modified_at=now,
-            )
-            resumed = queryset.filter(status__in=Crawl.INACTIVE_STATES).update(
-                status=Crawl.StatusChoices.QUEUED,
-                retry_at=now,
-                modified_at=now,
-            )
+        resumed = queryset.resume()
         if resumed:
             messages.success(request, f"Resumed {resumed} crawl(s). The runner will pick them up on the next sweep.")
         else:
@@ -978,30 +950,10 @@ class CrawlAdmin(PermissionsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
 
     @admin.action(description="Seal", permissions=["change"])
     def seal_selected_crawls(self, request, queryset):
-        now = timezone.now()
-        crawl_ids = list(queryset.exclude(status=Crawl.StatusChoices.SEALED).values_list("pk", flat=True))
-        if not crawl_ids:
+        sealed = queryset.seal()
+        if sealed is None:
             messages.warning(request, "No unsealed crawls were selected to seal.")
             return
-
-        Snapshot.objects.filter(
-            crawl_id__in=crawl_ids,
-            status__in=Snapshot.OPEN_STATES,
-        ).filter(
-            Q(retry_at__isnull=True) | Q(retry_at__gt=now),
-        ).update(
-            retry_at=now,
-            modified_at=now,
-        )
-        sealed = (
-            Crawl.objects.filter(pk__in=crawl_ids)
-            .exclude(status=Crawl.StatusChoices.SEALED)
-            .update(
-                status=Crawl.StatusChoices.SEALED,
-                retry_at=now,
-                modified_at=now,
-            )
-        )
         messages.success(request, f"Sealed {sealed} crawl(s). The runner will finish cleanup on the next sweep.")
 
     @admin.action(description="Permissions ▾", permissions=["change"])

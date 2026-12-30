@@ -5,7 +5,7 @@ import os
 import re
 import socket
 import time
-from datetime import datetime, timedelta
+from datetime import timedelta
 from functools import lru_cache
 from hashlib import sha256
 from itertools import chain
@@ -22,6 +22,8 @@ from django.db.models.functions import Cast, Substr
 from django.http import HttpResponse, JsonResponse
 from django.urls import reverse
 from django.utils import timezone
+from django_live_progress.views import cached_counts
+from django_model_workers.live import WorkerStatus, queue_status, runner_status
 
 from archivebox.core.permissions import can_view_snapshot, can_view_snapshots, scoped_records
 from archivebox.core.routes_util import (
@@ -162,44 +164,18 @@ def _process_label(cmd: list | None) -> tuple[str, str, str, str]:
 # cold sample too: get_or_set evaluates the expensive callback in every thread.
 # Fixed lock stripes bound memory even when many different snapshots are open.
 _poll_locks = tuple(Lock() for _ in range(64))
-# Trees can acquire a header lock while building. Separate the lock pools so
-# two simultaneous views of different snapshots cannot deadlock on a collision.
-_header_locks = tuple(Lock() for _ in range(64))
-_runner_lock = Lock()
 
 
-def _runner():
+def _runner(*, cached: bool = True):
     from archivebox.crawls.base_algorithm import live_runner_machines
     from archivebox.machine.models import Machine, Process
 
-    machine = Machine.current_readonly()
-    machine_id = machine.id if machine is not None else None
-    orchestrator_proc = (
-        Process.objects.filter(
-            machine_id=machine_id,
-            process_type=Process.TypeChoices.ORCHESTRATOR,
-            status=Process.StatusChoices.RUNNING,
-        )
-        .only("pid", "started_at", "machine_id", "env", "cmd", "status")
-        .order_by("-started_at")
-        .first()
-        if machine_id is not None
-        else None
+    return runner_status(
+        current_machine=Machine.current_readonly,
+        processes=Process.objects.filter(process_type=Process.TypeChoices.ORCHESTRATOR, status=Process.StatusChoices.RUNNING),
+        machines=live_runner_machines,
+        cache_key="progress-runners" if cached else None,
     )
-    # A stopped runner cannot reconcile its own stale row. Validate only
-    # this one candidate using the existing PID/start-time/namespace guard;
-    # leave historical process rows and remote namespace semantics intact.
-    pid = orchestrator_proc.pid if orchestrator_proc and orchestrator_proc.is_running else None
-    # A peer can drain the same queue, but its PID belongs to another namespace.
-    running = pid is not None or live_runner_machines().exclude(pk=machine_id).exists()
-    return machine_id, pid, running
-
-
-def _sampled_runner():
-    # One PID/namespace check per worker per 15s, even for ten different
-    # authorized scopes. The runner identity is machine-wide.
-    with _runner_lock:
-        return cache.get_or_set("progress-runners", _runner, timeout=15) or _runner()
 
 
 def _list_progress(request, *, public=False):
@@ -290,7 +266,7 @@ def _add_telemetry(payload, request, *, background=False):
         # have no job bars to refresh. Both compact and expanded monitors
         # send poll, including the immediate poll=0 after an admin action.
         if not background and "poll" in request.GET and not getattr(request, "migration_warning", None):
-            payload["archive_jobs"] = cache.get_or_set("archive-job-progress", lambda: job_queue.rows(live=True), timeout=1)
+            payload["archive_jobs"] = cached_counts("archive-job-progress", lambda: job_queue.rows(live=True), timeout=1)
         payload["server_hostname"] = os.environ.get("ARCHIVEBOX_MACHINE_ID", "").strip() or socket.gethostname()
     if not background and request.GET.get("rows"):
         payload["rows"] = _list_progress(request)
@@ -310,41 +286,41 @@ def _poll_summary(request, scope, snapshot, is_admin, header_key, background):
 
     # An offscreen tab can read the latest header, but must never cause a count,
     # hook/process inventory, or output lookup just to keep that header warm.
-    _, pid, running = _sampled_runner()
-    header = cache.get(header_key)
-    if header is None and not background:
-        with _header_locks[hash(header_key) % len(_header_locks)]:
-            header = cache.get(header_key)
-            if header is None:
-                snapshots = Snapshot.objects.all()
-                if not is_admin:
-                    snapshots = snapshots.filter(pk=snapshot.pk)
-                elif not request.user.is_superuser:
-                    snapshots = scoped_records(request.user, snapshots)
-                queued = snapshots.filter(status=Snapshot.StatusChoices.QUEUED).count()
-                # Multiple hooks can share a snapshot and STARTED can outlive
-                # a worker. Match the same directory IDs as the expanded tree
-                # across all nodes, reading only live paths and authorized IDs.
-                paths = (
-                    Process.objects.filter(
-                        status=Process.StatusChoices.RUNNING,
-                        process_type__in=(Process.TypeChoices.HOOK, Process.TypeChoices.BINARY),
-                    )
-                    .order_by()
-                    .values_list("pwd", flat=True)
-                )
-                ids = {
-                    part.replace("-", "")
-                    for path in paths
-                    if path
-                    for part in Path(path).parts
-                    if re.fullmatch("[0-9a-f]{32}", part.replace("-", ""))
-                }
-                header = {
-                    "snapshots_queued": queued,
-                    "snapshots_active": snapshots.filter(pk__in=ids, status=Snapshot.StatusChoices.STARTED).count(),
-                }
-                cache.set(header_key, header, timeout=15)
+    _, pid, running = _runner()
+
+    def active_ids():
+        # Match the same directory IDs as the expanded tree on all nodes.
+        paths = (
+            Process.objects.filter(
+                status=Process.StatusChoices.RUNNING,
+                process_type__in=(Process.TypeChoices.HOOK, Process.TypeChoices.BINARY),
+            )
+            .order_by()
+            .values_list("pwd", flat=True)
+        )
+        return {
+            part.replace("-", "")
+            for path in paths
+            if path
+            for part in Path(path).parts
+            if re.fullmatch("[0-9a-f]{32}", part.replace("-", ""))
+        }
+
+    def count_header():
+        snapshots = Snapshot.objects.all()
+        if not is_admin:
+            snapshots = snapshots.filter(pk=snapshot.pk)
+        elif not request.user.is_superuser:
+            snapshots = scoped_records(request.user, snapshots)
+        counts = queue_status(
+            snapshots,
+            queued=Snapshot.StatusChoices.QUEUED,
+            started=Snapshot.StatusChoices.STARTED,
+            active_ids=active_ids,
+        )
+        return {"snapshots_queued": counts.queued, "snapshots_active": counts.active}
+
+    header = cached_counts(header_key, count_header, background=background)
     payload = {"is_admin": is_admin, "scope": scope, "server_time": timezone.now().isoformat(), **(header or {})}
     payload.update(orchestrator_running=running, orchestrator_pid=pid)
     _add_telemetry(payload, request, background=background)
@@ -607,7 +583,7 @@ def live_progress_view(request, *, authorized_snapshot=None):
             rel = f"{path}?v={int(now.timestamp())}&after={started_at.timestamp()}&machine={machine}"
             return f"{api_base}{rel}" if api_base else rel
 
-        machine_id, orchestrator_pid, orchestrator_running = _sampled_runner() if detail_key else _runner()
+        machine_id, orchestrator_pid, orchestrator_running = _runner(cached=bool(detail_key))
 
         def count_header():
             # Global, crawl and snapshot panels all show the same header for
@@ -632,8 +608,7 @@ def live_progress_view(request, *, authorized_snapshot=None):
             return crawl_counts, recent, queued, result_counts
 
         if detail_key and header_key:
-            with _header_locks[hash(header_key) % len(_header_locks)]:
-                counts = cache.get_or_set(f"{header_key}:counts", count_header, timeout=5)
+            counts = cached_counts(f"{header_key}:counts", count_header, timeout=5)
         else:
             counts = count_header()
         assert counts is not None
@@ -969,17 +944,11 @@ def live_progress_view(request, *, authorized_snapshot=None):
             .filter(status=Process.StatusChoices.RUNNING)
             .values("machine__guid", "machine__hostname", *usage_fields, *process_value_fields)
         )
-        running_worker_ids: set[str] = set()
-        running_snapshot_ids: set[str] = set()
-        running_crawls: dict[str, str] = {}
+        workers = WorkerStatus()
         crawl_usage = {}
         setup_dirs = {}
         setup_runners = {}
-        # The current capture attempt began when its earliest live hook did
-        # (background hooks such as the chrome tab span the whole attempt).
-        # Snapshot timestamps cannot say this: created_at predates any queue
-        # wait and downloaded_at is only set once a capture completes.
-        attempt_started_at_by_snapshot: dict[str, datetime] = {}
+
         for proc in running_processes.iterator(chunk_size=64):
             if not proc["pwd"]:
                 continue
@@ -992,22 +961,21 @@ def live_progress_view(request, *, authorized_snapshot=None):
             )
             if not crawl_id:
                 continue
-            running_worker_ids.add(str(proc["id"]))
-            running_crawls[crawl_id] = proc["machine__hostname"]
+            workers.record(
+                worker_id=str(proc["id"]),
+                group_id=crawl_id,
+                hostname=proc["machine__hostname"],
+                task_id=snapshot_id,
+                started_at=proc["started_at"],
+            )
             if show_crawl_usage and crawl_id in detailed_crawl_ids and crawl_id not in crawl_usage:
-                sample = caches["thumbnails"].get(f"live:crawl:{crawl_id}") or (proc["machine__stats__crawl_usage"] or {}).get(crawl_id)
-                crawl_usage[crawl_id] = sample if sample and abs(now.timestamp() - sample["sampled_at"]) < 20 else {}
+                from archivebox.progressmonitor.metrics import publish_crawl_usage
+
+                crawl_usage[crawl_id] = publish_crawl_usage.read(crawl_id, now=now, remote=proc["machine__stats__crawl_usage"]) or {}
             if not snapshot_id and crawl_id in detailed_crawl_ids and proc["process_type"] == Process.TypeChoices.HOOK:
                 # The capture node's mount point can differ from the web node's.
                 setup_dirs[crawl_id] = Path(proc["pwd"]).parent
                 setup_runners[crawl_id] = (proc["machine_id"], proc["parent_id"])
-            if snapshot_id:
-                running_snapshot_ids.add(snapshot_id)
-                if proc["started_at"]:
-                    attempt_started_at_by_snapshot[snapshot_id] = min(
-                        proc["started_at"],
-                        attempt_started_at_by_snapshot.get(snapshot_id, proc["started_at"]),
-                    )
             # The worker inventory is global for the header, even when the
             # viewer is authorized to see only one snapshot in the tree.
             if not include_tree or crawl_id not in crawls_by_id or (scoped_snapshot and snapshot_id != str(scoped_snapshot.pk)):
@@ -1042,8 +1010,8 @@ def live_progress_view(request, *, authorized_snapshot=None):
         # reorder visible rows under the pointer.
         snapshots = []
         for rows, limit, total in started_windows:
-            if total > limit and running_snapshot_ids:
-                rows = rows.alias(live=Q(pk__in=running_snapshot_ids)).order_by("-live", "id")
+            if total > limit and workers.task_ids:
+                rows = rows.alias(live=Q(pk__in=workers.task_ids)).order_by("-live", "id")
                 # A tab can be outside the 20-card window on a busy node.
                 # Keep the selected snapshot inside the same bounded window.
                 if focus_snapshot in running_previews:
@@ -1062,7 +1030,7 @@ def live_progress_view(request, *, authorized_snapshot=None):
         displayed_snapshots_by_crawl: dict[str, list[dict]] = {str(crawl_id): [] for crawl_id in active_crawl_ids}
         # Within each group keep ID order across lease heartbeats. Put
         # active URLs above the fold even with many parked siblings.
-        snapshots.sort(key=lambda row: row["id"] not in running_snapshot_ids)
+        snapshots.sort(key=lambda row: row["id"] not in workers.task_ids)
         for snapshot in snapshots:
             crawl_snapshots = displayed_snapshots_by_crawl.setdefault(str(snapshot["crawl_id"]), [])
             crawl_snapshots.append(snapshot)
@@ -1235,11 +1203,11 @@ def live_progress_view(request, *, authorized_snapshot=None):
         # scratch cache, never the archive or any of its output files.
         live_previews = caches["thumbnails"].get_many([f"live:{key}" for key in detailed_snapshot_ids]) if detailed_snapshot_ids else {}
         badge_icons = {}
-        total_workers = len(running_worker_ids)
+        total_workers = len(workers.worker_ids)
         # The header's "active" means captures in progress. STARTED rows also
         # include captures interrupted by a restart that wait for their crawl's
         # next turn; counting those showed e.g. 5 active while 2 were running.
-        snapshots_active = len(running_snapshot_ids)
+        snapshots_active = len(workers.task_ids)
         # Breadth-first captures can keep their lease while waiting for a
         # browser slot. Count distinct URLs with live work across all nodes,
         # including rows outside the expanded crawl's display window.
@@ -1252,7 +1220,7 @@ def live_progress_view(request, *, authorized_snapshot=None):
         for row in queued_crawls:
             if row["id"] in limited:
                 row["rate_limited_until"] = limited[row["id"]]
-        active_by_crawl = Counter(worker_snapshot_crawls[key] for key in running_snapshot_ids)
+        active_by_crawl = Counter(worker_snapshot_crawls[key] for key in workers.task_ids)
 
         def render_crawl(crawl):
             crawl_id = str(crawl["id"])
@@ -1293,7 +1261,7 @@ def live_progress_view(request, *, authorized_snapshot=None):
                 "completed_snapshots": completed_snapshots,
                 "started_snapshots": started_snapshots,
                 "active_snapshots_count": active_by_crawl[crawl_id],
-                "hostname": running_crawls.get(crawl_id) if is_admin else None,
+                "hostname": workers.group_hosts.get(crawl_id) if is_admin else None,
                 "pending_snapshots": pending_snapshots,
                 "worker_pid": crawl_process_pids.get(crawl_id),
             }
@@ -1341,7 +1309,7 @@ def live_progress_view(request, *, authorized_snapshot=None):
                 ]
                 if snapshot["status"] == Snapshot.StatusChoices.QUEUED:
                     snapshot_results = []
-                attempt_started_at = attempt_started_at_by_snapshot.get(str(snapshot["id"]))
+                attempt_started_at = workers.started_at.get(str(snapshot["id"]))
                 if attempt_started_at is not None:
                     # Every capture reruns all hooks from scratch. An unfinished
                     # row older than every live hook was left by an interrupted
@@ -1539,15 +1507,13 @@ def live_progress_view(request, *, authorized_snapshot=None):
                 pending_plugins = total_plugins - len(all_plugins) + sum(1 for item in all_plugins if item.get("status") == "queued")
 
                 snapshot_progress = int(sum(plugin_progress_values) / total_plugins) if total_plugins else 0
-                worker_state = "running" if str(snapshot["id"]) in running_snapshot_ids else "waiting"
-                if (
-                    snapshot["status"] == Snapshot.StatusChoices.STARTED
-                    and str(snapshot["id"]) not in running_snapshot_ids
-                    and not (snapshot["retry_at"] and snapshot["retry_at"] > now)
-                ):
-                    # No live hook and no runner renewing its lease: the
-                    # capture was interrupted and waits to be started over.
-                    worker_state = "interrupted"
+                worker_state = workers.task_state(
+                    str(snapshot["id"]),
+                    started=snapshot["status"] == Snapshot.StatusChoices.STARTED,
+                    retry_at=snapshot["retry_at"],
+                    now=now,
+                )
+                if worker_state == "interrupted":
                     attempt_started_at = None
 
                 history = retry_history.get(snapshot["id"])
@@ -1683,15 +1649,13 @@ def live_progress_view(request, *, authorized_snapshot=None):
             # The serving node need not run the crawl. A peer may be between
             # hooks, still renewing its claim. A missing local PID is never
             # evidence that the runner crashed.
-            crawl_worker_state = "running" if crawl_id in running_crawls else "waiting"
-            if is_paused:
-                crawl_worker_state = "paused"
+            crawl_worker_state = workers.group_state(crawl_id, paused=is_paused)
             needs_runner = (
                 request.user.is_superuser
                 and crawl["status"] == Crawl.StatusChoices.STARTED
                 and crawl_worker_state == "waiting"
                 and not orchestrator_running
-                and not running_worker_ids
+                and not workers.worker_ids
                 and not retry_at_future
                 and bool(started_snapshots or pending_snapshots)
                 and not any(row.get("retry_at") and row["retry_at"] > now for row in displayed_snapshots_by_crawl[crawl_id])

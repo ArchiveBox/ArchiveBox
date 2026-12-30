@@ -1692,7 +1692,8 @@ def test_web_add_signed_in_external_click_without_public_add(admin_user):
 
 def test_crawl_affinity(client, admin_user, initialized_persona, add_staff):
     from archivebox.crawls.base_algorithm import preferred_crawl_id
-    from archivebox.workers.runner import _first_due_id, _due_snapshots, run_due_crawl, run_due_snapshot
+    from archivebox.workers.runner import run_due_crawl, run_due_snapshot
+    from archivebox.crawls.base_algorithm import queue_policy
     from archivebox.machine.models import NetworkInterface
 
     client.force_login(admin_user)
@@ -1717,7 +1718,7 @@ def test_crawl_affinity(client, admin_user, initialized_persona, add_staff):
     assert client.post(reverse("add"), data=data, HTTP_HOST=ADMIN_HOST).status_code == 302
     pinned = Crawl.objects.get()
     assert pinned.config["CRAWL_AFFINITY"] == other
-    assert _first_due_id(Crawl.objects.all()) is None
+    assert queue_policy().select(Crawl.objects.all()) is None
     assert not run_due_crawl(pinned, lock_seconds=10)
     child = Snapshot.from_json({"url": pinned.urls}, overrides={"crawl": pinned})
     assert child and child.retry_at
@@ -1732,17 +1733,17 @@ def test_crawl_affinity(client, admin_user, initialized_persona, add_staff):
     assert client.post(reverse("add"), data=data, HTTP_HOST=ADMIN_HOST).status_code == 302
     local = Crawl.objects.get(urls=data["url"])
     assert local.config["CRAWL_AFFINITY"] == data["crawl_affinity"]
-    assert _first_due_id(Crawl.objects.all()) == local.pk
-    assert preferred_crawl_id(_due_snapshots(), spare=True) == local.pk
-    assert _first_due_id(pinned.snapshot_set.all()) is None
+    assert queue_policy().select(Crawl.objects.all()) == local.pk
+    assert preferred_crawl_id(queue_policy().active(), spare=True) == local.pk
+    assert queue_policy().select(pinned.snapshot_set.all()) is None
     # Change the saved expression after submission. A previous match must not survive a new claim.
     local.config["CRAWL_AFFINITY"] = f'~iface__machine__os_family:"{machine.os_family}"'
     local.save(update_fields=["config"])
-    assert _first_due_id(Crawl.objects.all()) is None
+    assert queue_policy().select(Crawl.objects.all()) is None
     local.config["CRAWL_AFFINITY"] = f'iface__ip_public__exact:"{iface.ip_public}" AND num_uses_failed__gte:0'
     local.save(update_fields=["config"])
     queued = Snapshot.from_json({"url": local.urls}, overrides={"crawl": local})
-    assert queued and _first_due_id(_due_snapshots()) == queued.pk
+    assert queued and queue_policy().select(queue_policy().active()) == queued.pk
 
     data["crawl_affinity"] = "hostname:"
     invalid = client.post(reverse("add"), data=data, HTTP_HOST=ADMIN_HOST)

@@ -35,7 +35,7 @@ from ninja.errors import HttpError
 from ninja.security import django_auth_is_staff
 from pydantic import field_serializer, model_serializer, model_validator
 
-from archivebox.core.models import Folder, Snapshot, SnapshotQuerySet, ArchiveResult, Tag
+from archivebox.core.models import Folder, Snapshot, SnapshotQuerySet, ArchiveResult, Tag, apply_explicit_status
 from archivebox.core.permissions import discoverable_snapshots_queryset, is_admin_user, personal_snapshots, public_snapshots_queryset
 from archivebox.api.auth import API_AUTH_METHODS, authenticated_user_from_request, snapshot_token_auth
 from archivebox.config.common import get_request_config
@@ -1268,18 +1268,17 @@ def patch_snapshot(request: HttpRequest, snapshot_id: str, data: SnapshotUpdateS
 
     if action:
         if action == "pause":
-            snapshot.pause()
-            setattr(request, "with_archiveresults", False)
-            return snapshot
-        if action in ("resume", "unpause"):
+            apply_explicit_status(snapshot, Snapshot.StatusChoices.PAUSED)
+        elif action in ("resume", "unpause"):
+            # Resume only wakes paused work. An explicit queued status can
+            # also request another attempt at a previously completed URL.
             snapshot.resume()
-            setattr(request, "with_archiveresults", False)
-            return snapshot
-        if action == "cancel":
-            snapshot.cancel()
-            setattr(request, "with_archiveresults", False)
-            return snapshot
-        raise HttpError(400, f"Invalid action: {action}")
+        elif action == "cancel":
+            apply_explicit_status(snapshot, Snapshot.StatusChoices.SEALED)
+        else:
+            raise HttpError(400, f"Invalid action: {action}")
+        setattr(request, "with_archiveresults", False)
+        return snapshot
 
     if tags is not None and not payload:
         # A runner can hold the crawl lock for the entire capture. Tags are
@@ -1320,7 +1319,7 @@ def patch_snapshot(request: HttpRequest, snapshot_id: str, data: SnapshotUpdateS
         if payload.get("status") == Snapshot.StatusChoices.SEALED:
             # Cancellation needs the persisted status and lease: assigning the
             # requested values first skips sealing or loses its ownership CAS.
-            snapshot.cancel()
+            apply_explicit_status(snapshot, payload["status"])
         else:
             if "status" in payload:
                 snapshot.status = payload["status"]

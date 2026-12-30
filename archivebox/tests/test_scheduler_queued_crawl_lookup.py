@@ -11,7 +11,7 @@ from django.utils import timezone
 from archivebox.base_models.models import get_or_create_system_user_pk
 from archivebox.core.models import Snapshot
 from archivebox.crawls.models import Crawl
-from archivebox.workers.runner import _higher_priority_crawl_waiting, _next_queued_crawl_snapshot_id
+from archivebox.crawls.base_algorithm import queue_policy
 
 
 @pytest.mark.django_db
@@ -27,7 +27,7 @@ def test_shared_runner_order_tracks_live_machines():
     new = Crawl.objects.create(urls="https://www.rust-lang.org/", status="queued", retry_at=now)
     pending = Snapshot.objects.filter(status="queued", retry_at__lte=now)
     assert preferred_crawl_id(pending) is None  # normal newest-first admission
-    assert _next_queued_crawl_snapshot_id(pending) is None
+    assert queue_policy().next_task(pending) is None
 
     # The current host sorts after both peers. Expired heartbeats should
     # restore its normal priority without changing any machine settings.
@@ -45,7 +45,7 @@ def test_shared_runner_order_tracks_live_machines():
         )
         if index == 1:
             assert preferred_crawl_id(pending) == oldest.pk
-            assert _next_queued_crawl_snapshot_id(pending, preferred=oldest.pk) == first.pk
+            assert queue_policy().next_task(pending, preferred=oldest.pk) == first.pk
     # Exercise random selection deterministically by excluding each contender.
     Crawl.objects.filter(pk=new.pk).update(retry_at=now + timedelta(days=1))
     assert preferred_crawl_id(pending) == oldest.pk
@@ -65,10 +65,10 @@ def test_unparsed_submission_precedes_older_queued_snapshots():
     # a Snapshot, but parsing the new submission must not wait behind it.
     submitted = Crawl.objects.create(urls="https://www.djangoproject.com/", status="queued", retry_at=now)
     pending = Snapshot.objects.filter(status="queued", retry_at__lte=now)
-    assert _next_queued_crawl_snapshot_id(pending) is None
-    assert _next_queued_crawl_snapshot_id(pending.filter(crawl=previous), scoped=True) == retry.pk
-    assert _higher_priority_crawl_waiting(str(previous.id), [])
-    assert not _higher_priority_crawl_waiting(str(submitted.id), [])
+    assert queue_policy().next_task(pending) is None
+    assert queue_policy().next_task(pending.filter(crawl=previous), scoped=True) == retry.pk
+    assert queue_policy().higher_priority(str(previous.id), [])
+    assert not queue_policy().higher_priority(str(submitted.id), [])
 
 
 @pytest.mark.django_db
@@ -100,8 +100,8 @@ def test_empty_queued_crawl_priority_check_does_not_page_started_backlog():
     )
     started = time.perf_counter()
     with CaptureQueriesContext(connection) as queries:
-        assert _next_queued_crawl_snapshot_id(active_snapshots) is None
-        assert not _higher_priority_crawl_waiting(str(crawl.id), [])
+        assert queue_policy().next_task(active_snapshots) is None
+        assert not queue_policy().higher_priority(str(crawl.id), [])
     print(f"queued-crawl negative lookup: {len(queries)} queries, {time.perf_counter() - started:.4f}s")
     # With no queued parents, the answer only needs indexed Crawl reads.
     # Walking the thousands of due Snapshot rows is unnecessary scheduler work.
@@ -117,15 +117,15 @@ def test_empty_queued_crawl_priority_check_does_not_page_started_backlog():
     )
     first = Snapshot.objects.create(crawl=submitted, url="https://example.com/new/first", retry_at=now - timedelta(seconds=2))
     second = Snapshot.objects.create(crawl=submitted, url="https://example.com/new/second", retry_at=now - timedelta(seconds=1))
-    assert _next_queued_crawl_snapshot_id(active_snapshots) == first.id
-    assert _higher_priority_crawl_waiting(str(crawl.id), [])
-    assert not _higher_priority_crawl_waiting(str(submitted.id), [])
-    assert not _higher_priority_crawl_waiting(str(crawl.id), [str(first.id), str(second.id)])
+    assert queue_policy().next_task(active_snapshots) == first.id
+    assert queue_policy().higher_priority(str(crawl.id), [])
+    assert not queue_policy().higher_priority(str(submitted.id), [])
+    assert not queue_policy().higher_priority(str(crawl.id), [str(first.id), str(second.id)])
     for status in (Crawl.StatusChoices.PAUSED, Crawl.StatusChoices.SEALED):
         submitted.status = status
         submitted.save(update_fields=["status"])
-        assert _next_queued_crawl_snapshot_id(active_snapshots) is None
-        assert not _higher_priority_crawl_waiting(str(crawl.id), [])
+        assert queue_policy().next_task(active_snapshots) is None
+        assert not queue_policy().higher_priority(str(crawl.id), [])
 
 
 @pytest.mark.django_db

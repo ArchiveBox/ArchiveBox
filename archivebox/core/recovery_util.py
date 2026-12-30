@@ -24,8 +24,8 @@ def recover_orchestrator_state(*, include_plugins: bool = False, crawl_id: str |
     from archivebox.core.models import ArchiveResult, Snapshot
     from archivebox.machine.models import Process
     from archivebox.crawls.locks import owned_crawl_ids, recover_expired_crawl_processes
-    from django.db.models import Exists, OuterRef, Q, Subquery, Value
-    from django.db.models.functions import Coalesce
+    from django.db.models import Exists, OuterRef, Q, Subquery
+    from django_model_workers.queues import recover_groups, recover_tasks
 
     now = timezone.now()
     recovery_console = Console(stderr=True, highlight=False, soft_wrap=True)
@@ -99,9 +99,6 @@ def recover_orchestrator_state(*, include_plugins: bool = False, crawl_id: str |
     due_child_snapshots = active_child_snapshots.exclude(status=Snapshot.StatusChoices.PAUSED).filter(
         Q(retry_at__isnull=True) | Q(retry_at__lte=now),
     )
-    next_future_child_retry = Subquery(
-        active_child_snapshots.filter(retry_at__gt=now).order_by("retry_at").values("retry_at")[:1],
-    )
 
     # Broken lock repair: QUEUED rows with retry_at=NULL are invisible to the
     # queue. Set only the scheduling field so the runner owns the next tick.
@@ -171,57 +168,25 @@ def recover_orchestrator_state(*, include_plugins: bool = False, crawl_id: str |
     # Process history cannot identify whole-capture attempts: the same hook can
     # be retried interactively, and deployments can change timeout settings.
     # Keep recovery to scheduling; only the live capture lifecycle seals work.
-    # Materialize first: no read cursor may stay open across these writes.
-    restartable = list(
-        interrupted_snapshots.filter(has_running_process=False, crawl__status__in=Crawl.RUNNABLE_STATES),
+    cleaned["snapshots_started_without_running_results"] = recover_tasks(
+        crawls,
+        snapshots,
+        interrupted_snapshots.filter(has_running_process=False),
+        relation="crawl_id",
+        eligible=Q(crawl__status__in=Crawl.RUNNABLE_STATES),
+        now=now,
     )
-    restarted_crawls = set()
-    for snapshot in restartable:
-        if snapshots.filter(pk=snapshot.pk, status=Snapshot.StatusChoices.STARTED, retry_at=snapshot.retry_at).update(
-            status=Snapshot.StatusChoices.QUEUED,
-            retry_at=now,
-            modified_at=now,
-        ):
-            cleaned["snapshots_started_without_running_results"] += 1
-            restarted_crawls.add(snapshot.crawl_id)
-
-    # A departing runner may already have requeued the parent with the
-    # interrupted child's lease. Local takeover needs both rows due together.
-    crawls.filter(pk__in=restarted_crawls, status=Crawl.StatusChoices.QUEUED, retry_at__gt=now).update(retry_at=now, modified_at=now)
-
-    # Paused/cancelled crawls own their children's next transition; only make
-    # an orphaned lease due so the runner's pause/seal pass can apply it.
-    cleaned["snapshots_started_without_running_results"] += Snapshot.objects.filter(
-        id__in=interrupted_snapshots.filter(has_running_process=False)
-        .exclude(crawl__status__in=Crawl.RUNNABLE_STATES)
-        .filter(Q(retry_at__isnull=True) | Q(retry_at__gt=now))
-        .values("id"),
-    ).update(retry_at=now, modified_at=now)
-
-    # A dead runner can leave a past, future or missing deadline. Requeue
-    # every unowned STARTED parent, letting the runner seal completed work.
     if Crawl.objects.filter(status=Crawl.StatusChoices.STARTED, **crawl_filter).exists():
-        started_crawls = crawls.filter(status=Crawl.StatusChoices.STARTED, **crawl_filter)
-        requeue = {"status": Crawl.StatusChoices.QUEUED, "modified_at": now}
-        due_started_crawls = started_crawls.annotate(has_due_child=Exists(due_child_snapshots)).filter(has_due_child=True)
-        # Mirror the next child's schedule just as CrawlRunner does on release.
-        # Stamping old backlog with the recovery time would move it ahead of
-        # newer submissions that have no snapshot rows yet.
-        next_due = Subquery(due_child_snapshots.order_by("retry_at").values("retry_at")[:1])
-        cleaned["crawls_started_with_due_snapshots"] = due_started_crawls.update(retry_at=Coalesce(next_due, Value(now)), **requeue)
-        future_started_crawls = started_crawls.annotate(
-            has_active_child=Exists(active_child_snapshots),
-            has_due_child=Exists(due_child_snapshots),
-            next_child_retry=next_future_child_retry,
-        ).filter(has_active_child=True, has_due_child=False)
-        cleaned["crawls_started_waiting_on_future_snapshots"] = future_started_crawls.update(
-            retry_at=Coalesce("next_child_retry", Value(now)),
-            **requeue,
+        (
+            cleaned["crawls_started_with_due_snapshots"],
+            cleaned["crawls_started_waiting_on_future_snapshots"],
+            cleaned["crawls_started_without_active_snapshots"],
+        ) = recover_groups(
+            crawls.filter(status=Crawl.StatusChoices.STARTED, **crawl_filter),
+            active_child_snapshots,
+            due_child_snapshots,
+            now=now,
         )
-        finished_started_crawls = started_crawls.annotate(has_active_child=Exists(active_child_snapshots)).filter(
-            has_active_child=False,
-        )
-        cleaned["crawls_started_without_active_snapshots"] = finished_started_crawls.update(retry_at=now, **requeue)
 
     repair_messages = {
         "processes_stale_running": (

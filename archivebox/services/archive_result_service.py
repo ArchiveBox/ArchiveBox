@@ -18,7 +18,7 @@ from abx_dl.events import ArchiveResultEvent, ProcessCompletedEvent, ProcessEven
 from abx_dl.output_files import OutputManifest
 from django_abxbus import EventBatch, Projection, drain_write
 
-from .process_service import parse_event_datetime, save_hook_event
+from .process_service import ProcessService, parse_event_datetime, save_hook_event
 
 if TYPE_CHECKING:
     from archivebox.core.models import Snapshot
@@ -136,11 +136,10 @@ def _save_archiveresult_event_to_db(
     Avoid a separate thread-sensitive handoff per query. Return the loaded
     snapshot for subsequent output reads outside the shared DB executor.
     """
-    from django.db.models import F, Subquery
+    from django.db.models import F
 
     from archivebox.config.common import resolve_delete_after_config_value
     from archivebox.core.models import ArchiveResult, Snapshot
-    from archivebox.machine.models import Process
 
     # Each hook needs the current retention policy and discovery depth. Reading
     # the entire crawl here sends the full seed list and config across the
@@ -162,20 +161,6 @@ def _save_archiveresult_event_to_db(
         )
         .annotate(crawl_delete_after=F("crawl__config__DELETE_AFTER"))
     )
-    if process_started is not None and event.status != "cancelled":
-        started_at = parse_event_datetime(process_started.start_ts)
-        if started_at is None:
-            raise ValueError("ProcessStartedEvent.start_ts is required")
-        process_query = Process.objects.filter(
-            pwd=process_started.output_dir,
-            cmd=[process_started.hook_path, *process_started.hook_args],
-            started_at=started_at,
-        )
-        if process_started.pid:
-            process_query = process_query.filter(pid=process_started.pid)
-        # This independent scalar lookup shares the Snapshot round trip. Keep
-        # the attempt identity and leave an existing link alone on a miss.
-        snapshots = snapshots.annotate(hook_process_id=Subquery(process_query.order_by("-modified_at").values("id")[:1]))
     # URL filtering can report a result without launching a process. It
     # needs the same hook identity and rule check as a spawned hook.
     if event.status != "cancelled":
@@ -212,7 +197,7 @@ def _save_archiveresult_event_to_db(
     with _perf_span("archivebox.ArchiveResultService.on_ArchiveResultEvent.resolve_output_metadata"):
         output_files, output_size, output_mimetypes = _resolve_output_metadata(event.output_files)
 
-    process_id = getattr(snapshot, "hook_process_id", None)
+    process_id = ProcessService.process_id(process_started)
     with _perf_span("archivebox.ArchiveResultService.on_ArchiveResultEvent.prepare_defaults"):
         start_ts = parse_event_datetime(event.start_ts)
         end_ts = parse_event_datetime(event.end_ts) or timezone.now()
@@ -407,13 +392,19 @@ class ArchiveResultService(Projection):
     LISTENS_TO = [ArchiveResultEvent, ProcessEvent, SnapshotCleanupEvent]
     EMITS = []
 
-    def __init__(self, bus, *, retries=None):
+    def __init__(self, bus, *, retries=None, previews=None):
         self.retries = retries
-        self.previews = {}
+        self.previews = previews if previews is not None else {}
         super().__init__(bus)
         self.bus.on(ArchiveResultEvent, self.on_ArchiveResultEvent__save_to_db)
         # Both boundaries are direct children of the owning SnapshotEvent.
         self._filtered = EventBatch(bus, _save_filtered_results, flush_on=(ProcessEvent, SnapshotCleanupEvent))
+
+    async def started(self, event: ProcessStartedEvent, process_id: str) -> None:
+        if event.hook_name.startswith("on_Snapshot"):
+            snapshot = await self.find_ancestor(event, SnapshotEvent)
+            if snapshot is not None:
+                await save_hook_event(mark_archiveresult_started, event, snapshot_id=snapshot.snapshot_id, process_id=process_id)
 
     @_perf_trace("archivebox.ArchiveResultService.on_ArchiveResultEvent__save_to_db")
     async def on_ArchiveResultEvent__save_to_db(self, event: ArchiveResultEvent) -> None:
