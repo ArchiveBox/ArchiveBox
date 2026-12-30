@@ -143,15 +143,17 @@ def test_domain_rate_limits_editor(admin_client):
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("enabled", [True, False])
-def test_domain_rate_limits_without_default(admin_client, crawl, enabled):
+def test_domain_rate_limits_without_default(admin_client, cached_abxpkg_lib_dir, enabled):
     import json
     from django.urls import reverse
     from django.utils import timezone
-    from archivebox.core.models import Snapshot
+    from archivebox.crawls.models import Crawl
     from archivebox.machine.forms import MachineAdminForm
     from archivebox.machine.models import Machine
+    from archivebox.personas.models import Persona
     from archivebox.tests.conftest import ADMIN_TEST_HOST
-    from archivebox.workers.runner import CrawlRunner
+    from archivebox.tests.test_ui_add_view import ADD_FORM_DEFAULTS
+    from archivebox.workers.runner import run_crawl
 
     url = "/admin/bandwidth/?tab=limits"
     data = {
@@ -182,23 +184,29 @@ def test_domain_rate_limits_without_default(admin_client, crawl, enabled):
         assert admin_client.post(settings, form, HTTP_HOST=ADMIN_TEST_HOST).status_code == 302
         assert admin_client.get(url, HTTP_HOST=ADMIN_TEST_HOST).status_code == 404
 
-    first, second, other = (
-        Snapshot.objects.create(crawl=crawl, url=link, retry_at=timezone.now(), status="queued")
-        for link in ("https://sqlite.org/", "https://sqlite.org/docs.html", "https://archivebox.io/")
+    Persona.get_or_create_default()
+    urls = ["https://sqlite.org/robots.txt", "https://sqlite.org/docs.html", "https://archivebox.io/robots.txt"]
+    response = admin_client.post(
+        reverse("add"),
+        {**ADD_FORM_DEFAULTS, "url": "\n".join(urls), "main_plugins": ["wget"]},
+        HTTP_HOST=ADMIN_TEST_HOST,
     )
-    runner = CrawlRunner(crawl, config_overrides={"CRAWL_ALGORITHM": "urls-one-by-one"})
-    try:
-        runner.load_run_state()
-        assert runner.base_config["BANDWIDTH_ENABLED"] is enabled
-        assert runner.base_config["DOMAIN_RATE_LIMITS"] == expected
-        ready = runner.pending_snapshot_ids([], 3)
-        assert ready == ([first.pk, other.pk] if enabled else [first.pk, second.pk, other.pk])
-        # The runner only defers blocked rows once the ready work is exhausted.
-        assert runner.pending_snapshot_ids(ready, 1) == []
-        second.refresh_from_db()
-        assert (second.retry_at > timezone.now()) is enabled
-    finally:
-        asyncio.run(runner.bus.destroy(clear=False))
+    assert response.status_code == 302, response.context["form"].errors
+    crawl = Crawl.objects.get(urls="\n".join(urls))
+    assert crawl.status == "queued"
+    run_crawl(str(crawl.pk), show_progress=False)
+    crawl.refresh_from_db()
+    first, second, other = (crawl.snapshot_set.get(url=link) for link in urls)
+    for snapshot in [first, other] if enabled else [first, second, other]:
+        assert snapshot.status == "sealed"
+        assert snapshot.archiveresult_set.filter(plugin="wget", status="succeeded").exists()
+        assert any(f.is_file() and f.stat().st_size for f in (snapshot.output_dir / "wget").rglob("*"))
+    if enabled:
+        assert second.status == "queued" and second.retry_at > timezone.now()
+        assert not second.archiveresult_set.exists()
+        assert crawl.status == "queued" and crawl.retry_at == second.retry_at
+    else:
+        assert crawl.status == "sealed"
 
 
 @pytest.mark.django_db(transaction=True)
