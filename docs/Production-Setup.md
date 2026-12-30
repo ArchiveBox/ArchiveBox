@@ -1,111 +1,46 @@
 # Production Setup
 
-[Production profiles](https://github.com/ArchiveBox/production-archivebox#archivebox-docker-deployments) · [.env.example](https://github.com/ArchiveBox/production-archivebox/blob/main/.env.example) · [ArchiveBox](https://github.com/ArchiveBox/production-archivebox/blob/main/docker-compose.cluster.yml) · [Hub](https://github.com/ArchiveBox/production-archivebox/blob/main/docker-compose.hub.yml) · [PostgreSQL](https://github.com/ArchiveBox/production-archivebox/blob/main/docker-compose.postgres.yml) · [etcd](https://github.com/ArchiveBox/production-archivebox/blob/main/docker-compose.etcd.yml)
+ArchiveBox saves web pages so you can search and replay them after the originals change or disappear. Start with one server, SQLite and local disk. Add services as you need them.
 
-## docker-compose
+| I want to… | Start here |
+| --- | --- |
+| Run my first archive | [![](images/production/docker.png) Docker Compose](#docker-compose) · [![](images/production/ubuntu.png) Ubuntu Server](#ubuntu-server) · [![](images/production/truenas.png) TrueNAS](#truenas) |
+| Reach it privately | [![](images/production/tailscale.png) Tailscale](#cluster-networking-tailscale) |
+| Publish it on my domain | [![](images/production/cloudflare.png) Cloudflare Argo Tunnels](#ingress-cloudflare-argo-tunnels) |
+| Choose who can sign in | [🔑 Local accounts, SSO and LDAP](#auth-self-hosted) |
+| Store snapshots | [![](images/production/openzfs.png) Local disk](#local-storage-zfs) · [![](images/production/backblaze.png) Backblaze B2](#cloud-storage-backblaze-b2) |
+| Recover from a database outage | [![](images/production/postgres.png) PostgreSQL · ![](images/production/patroni.png) Patroni · ![](images/production/etcd.png) etcd](#database-postgresql--patroni--etcd) |
+| Find text or reuse downloads | [🔍 Sonic](#search-sonic) · [⚡ archivebox-proxy](#cache-archivebox-proxy) |
+| Share services across archives | [📦 ArchiveBox Hub](#archivebox-hub) |
+| Check uptime or get alerts | [![](images/production/gatus.png) Gatus](#monitoring-gatus) · [💬 Chat Bot](#notifications-chat-bot) |
 
-```bash
-# Personal install
-mkdir -p ~/archivebox
-cd ~/archivebox
-```
+## Docker Compose
 
-```bash
-# Root, shared server or Docker host
-mkdir -p /opt/archivebox
-cd /opt/archivebox
-```
+A single container can serve the library, capture pages and index their text. When you add hosts, Compose profiles let you choose which jobs each one handles.
 
-```bash
-# New install, from the chosen directory
-git clone https://github.com/ArchiveBox/production-archivebox .
-mkdir -p data etc/cloudflared
-install -m 600 .env.example .env
-```
+- [Start one server](https://github.com/ArchiveBox/production-archivebox#quickstart) · [Docker guide](Docker)
+- [Choose profiles for 1–4 hosts](https://github.com/ArchiveBox/production-archivebox#archivebox-docker-deployments) · [Set up the checkout](https://github.com/ArchiveBox/production-archivebox#initial-setup) · [Edit .env](https://github.com/ArchiveBox/production-archivebox/blob/main/.env.example)
 
-Edit [`.env`](https://github.com/ArchiveBox/production-archivebox/blob/main/.env.example) on each host. Choose one `COMPOSE_PROFILES` line, replace the sample hostnames and addresses, and fill in credentials for the selected services.
+![](screenshots/production/cluster.jpg)
 
-[Cloudflare Tunnel](#domain-and-dns) · [Shared storage](#storage-setup) · [Chat Bot](#notifications-and-private-access)
+## OS: Ubuntu Server or TrueNAS
 
-## Start and verify
+### Ubuntu Server
 
-For a **new PostgreSQL cluster** only, use the member names and Tailscale addresses from `.env`. Keep TCP 2379, 2380, 8008 and 15432 private.
+Choose Ubuntu for a fresh machine or a cloud VM. You can run the same Compose files on both.
 
-```bash
-# Issue one certificate per member on a trusted machine. Keep ca.key offline.
-umask 077
-openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout ca.key -out ca.crt -days 3650 -subj /CN=ArchiveBox
-for member in lime=100.100.230.102 lemon=100.103.77.18 cabbage=100.66.141.33; do
-    name=${member%=*}
-    ip=${member#*=}
-    mkdir -p "$name/tls"
-    cp ca.crt "$name/tls/"
-    openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout "$name/tls/node.key" -out "$name/node.csr" -subj "/CN=$name"
-    openssl x509 -req -in "$name/node.csr" -CA ca.crt -CAkey ca.key -CAcreateserial -days 3650 -extfile <(echo "subjectAltName=IP:$ip,IP:127.0.0.1") -out "$name/tls/node.crt"
-done
-```
+- [Install Ubuntu Server](https://ubuntu.com/server/docs/installation/) · [Install Docker Engine and Compose](https://docs.docker.com/engine/install/ubuntu/)
 
-```bash
-# Copy each member's tls/ directory to that host before starting etcd.
-sudo install -d -m 700 -o 1000 -g 1000 ./postgres
-sudo chown -R 1000:1000 ./tls
-docker compose up -d etcd
+### TrueNAS
 
-# Start all voters first so Patroni can elect a leader.
-# Start PostgreSQL on the preferred leader, then on the replicas.
-docker compose up -d --wait postgres
-docker compose exec postgres patronictl -c /etc/patroni.yml list
-```
+Choose TrueNAS when your archive belongs on an existing storage pool. A Custom App lets you keep the collection on a dataset across container upgrades.
 
-```bash
-# Once on the leader. Enter ARCHIVEBOX_DATABASE_PASSWORD at the prompt.
-docker compose exec postgres createuser --pwprompt archivebox
-docker compose exec postgres createdb --owner=archivebox archivebox
-```
+- [TrueNAS Custom Apps](https://www.truenas.com/docs/scale/scaletutorials/apps/installcustomapp/) · [ZFS settings](#local-storage-zfs)
 
-**All installations**
+<details>
+<summary>TrueNAS Custom App override</summary>
 
-```bash
-docker compose config --services
-docker compose up -d --build --wait
-docker compose ps
-```
-
-Open `https://admin.example.org/admin/` to create the first admin.
-
-## Domain and DNS
-
-```bash
-# Once per collection. Download https://dash.cloudflare.com/argotunnel to etc/cloudflared/cert.pem.
-export TUNNEL_ORIGIN_CERT="$PWD/etc/cloudflared/cert.pem"
-cloudflared tunnel create --credentials-file ./etc/cloudflared/tunnel.json archivebox
-# A wildcard covers admin, web, api and the separate snap-* replay hosts.
-cloudflared tunnel route dns archivebox '*.example.org'
-```
-
-```bash
-# On each primary and standby, install the same tunnel.json for cloudflared.
-sudo install -o 65532 -g 65532 -m 600 /path/to/tunnel.json ./etc/cloudflared/tunnel.json
-```
-
-```dotenv
-BASE_URL=https://example.org
-ARCHIVEBOX_ADMIN_HOST=admin.example.org
-ALLOWED_HOSTS=web.example.org,api.example.org
-CSRF_TRUSTED_ORIGINS=https://example.org,https://.example.org
-TUNNEL_ID=<UUID>
-TUNNEL_PUBLIC_URL=https://admin.example.org
-```
-
-## Storage setup
-
-[Local storage](Setting-up-Storage) · [S3 and Backblaze B2 settings](https://github.com/ArchiveBox/production-archivebox/blob/main/.env.example) · [Existing rclone mounts](Setting-up-Storage#existing-rclone-mounts)
-
-<a name="zfs"></a>
-
-[ZFS setup](Setting-up-Storage#zfs)
-
-**TrueNAS Custom Apps** · Save the override outside the checkout. Set `CITATIONS_DIR` to the directory containing the two graph plugins or remove those two mounts.
+Save the override beside the checkout. Set `CITATIONS_DIR` to the parent of the two graph plugins or remove their mounts.
 
 ```bash
 cat > ../docker-compose.truenas.yml <<'YAML'
@@ -161,41 +96,112 @@ services:
 YAML
 ```
 
+</details>
+
+---
+
+## Cluster Networking: Tailscale
+
+Tailscale gives your devices private addresses that work across home and cloud networks. Use them to reach your archive remotely and to keep database traffic off public ports.
+
+- [Connect ArchiveBox](Tailscale) · [Install Tailscale on Linux](https://tailscale.com/kb/1031/install-linux) · [Control access](https://tailscale.com/kb/1018/acls)
+
+![](screenshots/tailscale/electron-servers.png)
+
+## Ingress: Cloudflare Argo Tunnels
+
+A tunnel lets visitors reach your domain without opening inbound ports on your router. Wildcard DNS gives saved pages separate hostnames so their scripts run apart from the admin site.
+
+- [HTTPS and wildcard DNS](Ingress-HTTPS-and-DNS) · [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/) · [Get cert.pem](https://dash.cloudflare.com/argotunnel)
+- [Share one tunnel across hosts](https://github.com/ArchiveBox/production-archivebox#archivebox-docker-deployments) · [Connector configuration](https://github.com/ArchiveBox/production-archivebox/blob/main/docker-compose.cluster.yml)
+- Turn off Cloudflare content rewrites, script injection and image optimization to preserve the archived bytes during replay.
+
+## Auth: Self-Hosted
+
+Own your login system so you can still open your archive if an outside account disappears. Start with local accounts. For a team, use your existing identity provider or directory.
+
+- [Local accounts](Setting-up-Authentication) · [Sharing and permissions](Sharing-and-Permissions) · [django-allauth providers](https://docs.allauth.org/en/latest/socialaccount/providers/)
+- Single sign-on (SSO) · [OpenID Connect](Setting-up-Authentication#oidc-setup-with-keycloak) · [SAML](Setting-up-Authentication#saml-setup-with-keycloak) · [LDAP](Setting-up-Authentication#ldap-authentication)
+
+![](screenshots/production/setup-allauth.jpg)
+
+<a name="zfs"></a>
+
+## Local Storage: ZFS
+
+A single page can produce hundreds of small files. ZFS compresses them as you write and lets you take a snapshot of the whole collection before an upgrade.
+
+[Storage setup](https://github.com/ArchiveBox/ArchiveBox/wiki/Setting-up-Storage#zfs) · [ArchiveBox ZFS fork](https://github.com/ArchiveBox/zfs) · [Write benchmarks](https://github.com/ArchiveBox/zfs/tree/benchmarks) · [OpenZFS tuning](https://openzfs.github.io/openzfs-docs/Performance%20and%20Tuning/Module%20Parameters.html)
+
+| Setting | Why we use it |
+| --- | --- |
+| `compression=zstd-3` | Shrink HTML and text while keeping compression work modest. |
+| `atime=off` | Skip timestamp writes when replaying pages. |
+| `xattr=sa` · `dnodesize=auto` | Store attributes with metadata to save reads. |
+| `zfs_arc_max=4294967296` | Leave RAM for Chrome with a 4 GiB cache on a 16 GiB host. |
+
 ```bash
 # TrueNAS 27, per NVMe device
 sudo zpool set scheduler=on POOL VDEV
 
-# Optional for SQLite on compressed ZFS. A larger dbuf cache leaves less ARC for other data.
-cat /sys/module/zfs/parameters/dbuf_cache_shift
+# Give repeated SQLite reads more space in the ZFS buffer cache.
 echo 3 | sudo tee /sys/module/zfs/parameters/dbuf_cache_shift
 ```
 
-## Cloudflare
+## Cloud Storage: Backblaze B2
 
-### Zone settings that must stay off
+The database holds the catalog. The screenshots, PDFs and page files need storage too. A shared B2 bucket lets multiple servers replay the same captures through the S3 API.
 
-Disable these features to keep Cloudflare from modifying archived pages during replay.
+- [Connect storage](Setting-up-Storage) · [Backblaze B2 S3 API](https://www.backblaze.com/docs/cloud-storage-s3-compatible-api) · [Storage settings](https://github.com/ArchiveBox/production-archivebox/blob/main/.env.example)
 
-| Zone setting | Value |
-| --- | --- |
-| Email Address Obfuscation, Server-side Excludes | Off |
-| Automatic HTTPS Rewrites, Replace insecure JavaScript libraries | Off |
-| Speed Brain, Rocket Loader, Mirage, Polish, Auto Minify | Off |
-| Web Analytics automatic setup | Off |
+![](screenshots/production/setup-storage.jpg)
 
-## Notifications and private access
+## Database: PostgreSQL + Patroni + etcd
 
-```bash
-# Set the console password at http://127.0.0.1:5798/ before exposing the bot.
-docker compose --profile chatbot up -d
-```
+SQLite keeps a single server simple. When several servers save pages at once, they need a shared catalog and a way to agree on which database accepts writes.
 
-[Connect chat providers](https://github.com/ArchiveBox/archivebox-chat-bot#connect-your-chat-apps) · [Cloudflare Access for notifications](Change-Detection#cloudflare-choose-the-shortest-connection)
+- **[PostgreSQL](https://github.com/postgres/postgres)** accepts writes over the network and streams changes to replicas. We use [Timescale’s PostgreSQL 17 image](https://github.com/timescale/timescaledb-docker-ha) with Patroni included.
+- **[Patroni](https://github.com/patroni/patroni)** promotes an eligible replica automatically so recovery can start before an operator intervenes.
+- **[etcd](https://github.com/etcd-io/etcd)** stores Patroni’s leader lock. [Two of three voters](https://etcd.io/docs/v3.6/faq/) can still agree after losing one host. Two voters would need both hosts online.
 
-```bash
-# Public webhooks only. Set CHATBOT_TUNNEL_HOSTNAME in .env.
-# cloudflared needs to write its connector credentials in this directory.
-sudo chown 65532:65532 etc/cloudflared etc/cloudflared/cert.pem
-sudo chmod 600 etc/cloudflared/cert.pem
-docker compose --profile chatbot-public up -d
-```
+![](images/production/postgresql.png)
+
+- [PostgreSQL clients](https://www.postgresql.org/docs/current/libpq-connect.html) try the configured hosts directly. `target_session_attrs=read-write` selects the writable one.
+- [Optional switchover](https://github.com/ArchiveBox/production-archivebox/blob/main/postgresql-standby.sh) returns writes to a preferred replica after five minutes of stable replication and a check for zero lag.
+- [Cluster setup](https://github.com/ArchiveBox/production-archivebox#archivebox-docker-deployments) · [PostgreSQL and Patroni](https://github.com/ArchiveBox/production-archivebox/blob/main/docker-compose.postgres.yml) · [etcd](https://github.com/ArchiveBox/production-archivebox/blob/main/docker-compose.etcd.yml)
+
+## Search: Sonic
+
+When you remember a phrase but forget the URL, Sonic finds it in the saved page text. The built-in index saves you from scanning every file on each search.
+
+- [Search backends](Setting-up-Search) · [Query operators](ArchiveBox-Query-Language) · [Sonic](https://github.com/valeriansaliou/sonic)
+
+![](screenshots/reference/search-suggestions.png)
+
+## Cache: archivebox-proxy
+
+Use [archivebox-proxy](https://github.com/ArchiveBox/archivebox-proxy) to reuse responses when crawls hit the same site repeatedly. You can also send browsing traffic through it to feed pages into ArchiveBox.
+
+[![](https://github.com/ArchiveBox/archivebox-proxy/releases/download/v0.1.0/overview.png)](https://github.com/ArchiveBox/archivebox-proxy)
+
+## ArchiveBox Hub
+
+Several archives can share a proxy, a status dashboard or a TLSNotary verifier. Run those services once on a Hub and keep each collection on its own server.
+
+- [Hub setup](https://github.com/ArchiveBox/production-archivebox#archivebox-hub) · [Choose plugins](https://github.com/ArchiveBox/production-archivebox#services) · [Hub Compose](https://github.com/ArchiveBox/production-archivebox/blob/main/docker-compose.hub.yml)
+
+[![](https://raw.githubusercontent.com/ArchiveBox/production-archivebox/main/hub/assets/overview.svg)](https://github.com/ArchiveBox/production-archivebox#archivebox-hub)
+
+## Monitoring: Gatus
+
+A running container can still be unreachable from the internet. Gatus checks public endpoints so you can spot interruptions and see how long they lasted.
+
+- [Live status](https://status.archivebox.io/) · [Deployments](https://status.archivebox.io/deployment.html) · [Hub checks](https://github.com/ArchiveBox/production-archivebox#-gatus) · [Gatus](https://github.com/TwiN/gatus)
+
+![](screenshots/production/gatus.jpg)
+
+## Notifications: Chat Bot
+
+Send page changes to the chat your team already uses so nobody has to keep checking the archive.
+
+- [Change detection](Change-Detection) · [Connect chat apps](https://github.com/ArchiveBox/archivebox-chat-bot#connect-your-chat-apps) · [Private access](Change-Detection#cloudflare-choose-the-shortest-connection)
