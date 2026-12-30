@@ -332,7 +332,7 @@ requires-dist = [
     { name = "daphne", specifier = ">=4.2.1" },
     { name = "dateparser", specifier = ">=1.2.0" },
     { name = "django", specifier = ">=6.1.4" },
-    { name = "django-abxbus", url = "https://github.com/ArchiveBox/django-abxbus/archive/947257d9081e985df7bab24608fe3d5e6c5c2257.tar.gz" },
+    { name = "django-abxbus", url = "https://github.com/ArchiveBox/django-abxbus/archive/cc74a0b9593aad965781099fac32e70bcc092b0c.tar.gz" },
     { name = "django-admin-change-form", url = "https://github.com/ArchiveBox/django-admin-change-form/archive/f8cbf7d9d24f3a400583bf177d206a391dc066d4.tar.gz" },
     { name = "django-admin-change-list", url = "https://github.com/ArchiveBox/django-admin-change-list/archive/0d41e4514134bebcc88e549e2d127605fe9bdee8.tar.gz" },
     { name = "django-admin-data-views", specifier = ">=0.4.1" },
@@ -1168,12 +1168,12 @@ wheels = [
 [[package]]
 name = "django-abxbus"
 version = "0.1.0"
-source = { url = "https://github.com/ArchiveBox/django-abxbus/archive/947257d9081e985df7bab24608fe3d5e6c5c2257.tar.gz" }
+source = { url = "https://github.com/ArchiveBox/django-abxbus/archive/cc74a0b9593aad965781099fac32e70bcc092b0c.tar.gz" }
 dependencies = [
     { name = "abxbus" },
     { name = "django" },
 ]
-sdist = { hash = "sha256:aa3a79da76f2e4e08dc5ff38c674e4e297779dbf45780be515f30b1f8d51e73c" }
+sdist = { hash = "sha256:31f56244efeb40a0dd467fc6b74239ed2fdf28c2882c37877d8a644ae406a578" }
 
 [package.metadata]
 requires-dist = [
