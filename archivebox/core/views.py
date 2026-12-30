@@ -2672,7 +2672,6 @@ class AddView(UserPassesTestMixin, FormView):
 
     def preview_input(self, request, *args, **kwargs):
         from itertools import islice
-        from abx_plugins.plugins.parse_jsonl_urls.bookmarks import bookmark_input_format, iter_json_records, json_object_to_entry
 
         if workbook := request.FILES.get("workbook"):
             return self.preview_workbook(request, workbook)
@@ -2709,25 +2708,35 @@ class AddView(UserPassesTestMixin, FormView):
                     parts.append(chunk)
             text = "".join(parts)
 
-        input_format = bookmark_input_format(text)
-        entries = (
-            (entry for record in iter_json_records(text) if isinstance(record, dict) and (entry := json_object_to_entry(record)))
-            if input_format
-            else ()
-        )
-        return JsonResponse({"format": input_format, "urls": [entry["url"] for entry in islice(entries, 101)]})
+        # Keep format detection and record decoding with the same importer.
+        for module in plugin_modules("bookmarks").values():
+            detect = getattr(module, "bookmark_input_format", None)
+            if detect and (input_format := detect(text)):
+                entries = (
+                    entry
+                    for record in module.iter_json_records(text)
+                    if isinstance(record, dict) and (entry := module.json_object_to_entry(record))
+                )
+                return JsonResponse({"format": input_format, "urls": [entry["url"] for entry in islice(entries, 101)]})
+        return JsonResponse({"format": None, "urls": []})
 
     def preview_workbook(self, request, workbook):
         from tempfile import NamedTemporaryFile
         from xml.etree.ElementTree import ParseError
         from zipfile import BadZipFile
 
-        from abx_plugins.plugins.parse_txt_urls.document_sources import iter_document_content
         from archivebox.misc.util import find_all_urls
 
         if not can_add_crawl(request):
             return HttpResponseForbidden()
         if Path(workbook.name).suffix.lower() != ".xlsx" or workbook.size > settings.DATA_UPLOAD_MAX_MEMORY_SIZE:
+            return JsonResponse({}, status=400)
+
+        for module in plugin_modules("document_sources").values():
+            if ".xlsx" in getattr(module, "OFFICE_EXTENSIONS", ()):
+                iter_document_content = module.iter_document_content
+                break
+        else:
             return JsonResponse({}, status=400)
 
         urls = {}
