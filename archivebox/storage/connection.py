@@ -15,10 +15,10 @@ from storages.backends.ftp import FTPStorage, FTPStorageException
 BACKENDS = {
     "local": ("Local filesystem", ""),
     "s3": ("S3-compatible storage", "archivebox.storage.s3.ArchiveS3Storage"),
-    "azure": ("Azure Blob Storage", "storages.backends.azure_storage.AzureStorage"),
+    "azure": ("Azure Blob Storage", "archivebox.storage.connection.azure_storage"),
     "gcloud": ("Google Cloud Storage", "archivebox.storage.connection.google_storage"),
-    "dropbox": ("Dropbox", "storages.backends.dropbox.DropboxStorage"),
-    "sftp": ("SFTP", "storages.backends.sftpstorage.SFTPStorage"),
+    "dropbox": ("Dropbox", "archivebox.storage.connection.dropbox_storage"),
+    "sftp": ("SFTP", "archivebox.storage.connection.sftp_storage"),
     "ftp": ("FTP or FTPS", "archivebox.storage.connection.ArchiveFTPStorage"),
 }
 TOKEN = "_ARCHIVE_STORAGE_TOKEN"
@@ -305,7 +305,45 @@ def google_storage(credentials, **options):
     from google.oauth2.service_account import Credentials
     from storages.backends.gcloud import GoogleCloudStorage
 
-    return GoogleCloudStorage(credentials=Credentials.from_service_account_info(credentials), **options)
+    from .transfers import StorageAdapter
+
+    storage = GoogleCloudStorage(credentials=Credentials.from_service_account_info(credentials), **options)
+    StorageAdapter(storage.client._http)
+    return storage
+
+
+def azure_storage(**options):
+    from azure.core.pipeline.transport import RequestsTransport
+    from requests import Session
+    from storages.backends.azure_storage import AzureStorage
+    from .transfers import StorageAdapter
+
+    session = Session()
+    StorageAdapter(session)
+    return AzureStorage(client_options={"transport": RequestsTransport(session=session)}, **options)
+
+
+def dropbox_storage(**options):
+    from storages.backends.dropbox import DropboxStorage
+    from .transfers import StorageAdapter
+
+    storage = DropboxStorage(**options)
+    StorageAdapter(storage.client._session)
+    return storage
+
+
+def sftp_storage(**options):
+    from storages.backends.sftpstorage import SFTPStorage
+    from .transfers import TransferStream
+
+    class ArchiveSFTPStorage(SFTPStorage):
+        def _save(self, name, content):
+            return super()._save(name, TransferStream(content, "upload"))
+
+        def _read(self, name):
+            return TransferStream(super()._read(name), "download")
+
+    return ArchiveSFTPStorage(**options)
 
 
 class ArchiveFTPStorage(FTPStorage):
@@ -370,7 +408,11 @@ class ArchiveFTPStorage(FTPStorage):
         try:
             previous = self._connection
             super()._start_connection()
-            if previous is not None and previous is self._connection:
+            if self._connection is not previous:
+                from .transfers import FTPConnection
+
+                self._connection = FTPConnection(self._connection)
+            elif previous is not None:
                 # django-storages leaves the session inside a snapshot after a
                 # failed RETR or MKD. The next key is relative to the root.
                 previous.cwd(self._config["path"])

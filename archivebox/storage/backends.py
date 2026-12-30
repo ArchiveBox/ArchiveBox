@@ -117,7 +117,9 @@ class ArchiveStorage(FileSystemStorage):
         config = settings.STORAGES.get("archive_remote")
         if not config:
             return None
-        if config["BACKEND"] in ("archivebox.storage.connection.ArchiveFTPStorage", "storages.backends.sftpstorage.SFTPStorage"):
+        from .connection import BACKENDS
+
+        if config["BACKEND"] in (BACKENDS["ftp"][1], BACKENDS["sftp"][1]):
             # FTP changes the working directory per operation. SFTP likewise
             # holds one stateful channel. Never share these across transfers.
             if getattr(_clients, "config", None) is not config:

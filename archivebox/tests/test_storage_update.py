@@ -447,7 +447,9 @@ from django.core.files.storage import storages
 from archivebox.config.common import filter_crawl_env
 from archivebox.machine.models import Machine
 from archivebox.storage.connection import TOKEN
+from archivebox.storage.transfers import storage_domain
 remote = storages['archive_remote']
+assert storage_domain() == 's3.us-west-004.backblazeb2.com'
 assert remote.bucket_name == 'captures' and remote.location == 'collection'
 assert remote.region_name == 'us-west-004' and remote.if_none_match is False
 assert remote.secret_key == os.environ['ARCHIVEBOX_STORAGE_SECRET_KEY']

@@ -142,7 +142,12 @@ class ArchiveS3Storage(S3Storage):
         # The standalone connection check has no collection or Django apps.
         # It only writes a disposable probe under a unique prefix.
         if settings.DATABASES:
+            from .transfers import after_download, before_upload
+
             session.events.register("before-call.s3", self._check_write)
+            session.events.register("before-send.s3.PutObject", before_upload)
+            session.events.register("before-send.s3.UploadPart", before_upload)
+            session.events.register("after-call.s3.GetObject", after_download)
         if not self.if_none_match:
             return session
 

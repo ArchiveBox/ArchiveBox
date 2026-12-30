@@ -1065,6 +1065,12 @@ class ArchiveBoxHost:
         rows = Process.objects.filter(pk__in=ids[:128]).order_by().annotate(tail=Right("stderr", 65536))
         return {str(pk): tail for pk, status, tail in rows.values_list("pk", "status", "tail") if status == Process.StatusChoices.EXITED}
 
+    def storage_domain(self, request):
+        from archivebox.storage.transfers import storage_domain
+
+        require_superuser(request)
+        return storage_domain()
+
     def group_domains(self, request, hosts):
         """Group a bounded set of hostnames using the collection's offline PSL."""
         from archivebox.core.domain_grouping import domain_suffixes
