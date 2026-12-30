@@ -131,6 +131,7 @@ def iter_external_snapshots(request, url=None, *, stop_event=None):
     from django.utils.dateparse import parse_datetime
 
     from archivebox.core.permissions import normalize_permissions
+    from archivebox.core.routes_util import domain_favicon_url
     from archivebox.plugins.discovery import get_plugin_apps, get_plugin_catalog
     from archivebox.search.views import get_admin_search_cache_key
     from django_search_stream import SEARCH_RESULT_CACHE_TTL
@@ -206,6 +207,10 @@ def iter_external_snapshots(request, url=None, *, stop_event=None):
                         "created_at": parse_datetime(item["created_at"]) if item.get("created_at") else None,
                         **{field: http_url(item.get(field)) for field in ("thumbnail_url", "favicon_url", "preview_url")},
                     }
+                    # Use the local icon cache for results without media. Never
+                    # contact the original site just because a peer listed it.
+                    if not (hit["thumbnail_url"] or hit["preview_url"] or hit["favicon_url"]):
+                        hit["favicon_url"] = domain_favicon_url(original)
                     if selected:
                         # Only the selected plugin renders its own per-result actions.
                         # Keep this data out of shared caches and HTTP link fields.

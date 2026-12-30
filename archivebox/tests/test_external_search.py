@@ -105,6 +105,11 @@ def search_external_snapshots(query, *, search_mode, user, config):
         fragments = [json.loads(line.split(" ", 1)[1]) for line in response.text().splitlines() if line.startswith(("first ", "rows "))]
         assert str(snapshot.pk) in fragments[0]["html"] and "data-external-server" not in fragments[0]["html"]
         assert fragments[-1]["done"] and "data-external-server" in fragments[-1]["html"]
+        # The local result uses the same domain. Check only the remote previews.
+        previews = fragments[-1]["html"].split("<tr data-external-server=")[1:]
+        assert len(previews) == 3
+        for row_html in previews:
+            assert "/favicons/docs.python.org" in row_html.partition("field-title_str")[0]
         rows = page.locator("#result_list tbody tr")
         expect(rows).to_have_count(4)
         expect(rows.first).to_have_attribute("data-snapshot-id", str(snapshot.pk))
