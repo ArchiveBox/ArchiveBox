@@ -51,6 +51,7 @@
  - 🔐 [[Setting up Authentication]] <br/><small>(Web Admin SSO/LDAP/etc)</small>
  - 🔎 [Adding a Search Backend](Setting-up-Search) <br/><small>(rg/sonic/FTS5/etc)</small>
  - 👾 [ArchiveBox Development Guide](https://github.com/ArchiveBox/ArchiveBox#archivebox-development)
+ - 🚀 [[Production Setup]]
 
 ### Maintenance
 
@@ -58,7 +59,6 @@
  - 🌎 [[Chromium Install]]
  - [[Merging Collections]]
  - [[Troubleshooting]]
- - [[Production Setup]]
 
 # More Info
 
