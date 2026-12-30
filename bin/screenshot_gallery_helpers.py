@@ -1194,26 +1194,30 @@ def plugin_screenshot_plan() -> dict:
                 enabled_plugins.append(plugin)
             enabled = True
         if page := recipe.get("app_page"):
-            app_pages.append({**page, "name": recipe["view"], "plugin": plugin})
-            mode = ""
-            if selector := page.get("wait_for_selector"):
-                mode = f"wait-selector:{selector}"
-            elif page.get("wait_for_text"):
-                mode = f"wait-text:{page['wait_for_text']}"
-            config_views.append(
-                {
-                    "name": recipe["view"],
-                    "plugin": plugin,
-                    "path": page["path"],
-                    "source": f"https://github.com/ArchiveBox/abx-plugins/blob/main/abx_plugins/plugins/{plugin}/{page['source']}",
-                    "mode": mode,
-                },
-            )
+            # Tabs share the page template but each needs its own URL and readiness check.
+            for view in [{"name": recipe["view"], **page}, *page.get("outputs", [])]:
+                app_pages.append({**view, "plugin": plugin})
+                mode = ""
+                if selector := view.get("wait_for_selector"):
+                    mode = f"wait-selector:{selector}"
+                elif view.get("wait_for_text"):
+                    mode = f"wait-text:{view['wait_for_text']}"
+                config_views.append(
+                    {
+                        "name": view["name"],
+                        "plugin": plugin,
+                        "path": view["path"],
+                        "source": f"https://github.com/ArchiveBox/abx-plugins/blob/main/abx_plugins/plugins/{plugin}/{page['source']}",
+                        "mode": mode,
+                    },
+                )
         if example := recipe.get("settings_example"):
             required.append(example["view"])
             importer_views.append({"plugin": plugin, "settings_example": example})
         if recipe.get("view"):
             required.append(recipe["view"])
+            if page:
+                required.extend(output["name"] for output in page.get("outputs", []))
             if recipe.get("importer"):
                 required.extend(importer_view_names(recipe["view"])[1:])
                 importer_views.append(
@@ -1743,7 +1747,10 @@ def refresh_gallery(html_path: Path) -> None:
                 f'<figcaption>{profile.title()} ({width}x{height})</figcaption><a href="{url}">'
                 f'<img src="{url}" width="{width}" height="{height}" loading="lazy" alt="{title} — {profile}"></a></figure>',
             )
-        source = html.escape(f"https://github.com/ArchiveBox/ArchiveBox/blob/{capture['source_revision']}/{capture['source_path']}")
+        if capture["source_path"].startswith("abx_plugins/"):
+            source = html.escape(f"https://github.com/ArchiveBox/abx-plugins/blob/{capture['plugin_revision']}/{capture['source_path']}")
+        else:
+            source = html.escape(f"https://github.com/ArchiveBox/ArchiveBox/blob/{capture['source_revision']}/{capture['source_path']}")
         section = (
             f'<article id="{view}"><h2>{title}</h2><p>'
             f'<a href="{html.escape(capture["url"])}"><code>{html.escape(capture["path"])}</code></a> · '
