@@ -869,7 +869,11 @@ def _upload_capture(capture, storage, since, candidates, stack, automatic, retry
                     shared = destination
             if key in completed and key not in seen and "/" in key and "/" in alias:
                 links.setdefault(key, []).append((root / alias, root / alias.split("/", 1)[0], target))
-            if (previous[:5] == signature and (previous[5] or (not shared and key not in completed))) or failure:
+            # A conflict on any regular file must not strand every symlink
+            # in this capture. Each has its own producer and checkpoint.
+            # Report the failure after draining siblings and withhold a
+            # new index.jsonl until the entire publication succeeds.
+            if previous[:5] == signature and (previous[5] or (not shared and key not in completed)):
                 continue
             if claim is None:
                 claim = stack.enter_context(upload_claim(capture, all_machines=not automatic))

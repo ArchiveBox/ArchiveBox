@@ -1250,8 +1250,15 @@ def test_reconcile_heals_previous_upload_after_target_eviction(snapshot, setting
     hidden.parent.mkdir()
     hidden.write_bytes(original)
     (root / ".empty").touch()
-    reconcile(storage, {})
     remote = bucket / root.relative_to(CONSTANTS.ARCHIVE_DIR)
+    # A previous capture can own a different copy of an unrelated file.
+    # A conflict must preserve those bytes without stranding all symlinks.
+    (root / "notes.txt").write_text(snapshot.url)
+    (remote / "notes.txt").write_text(snapshot.url + "\n")
+    before = (remote / "notes.txt").read_bytes()
+    assert before != (root / "notes.txt").read_bytes()
+    reconcile(storage, {})
+    assert (remote / "notes.txt").read_bytes() == before
     assert (remote / ".empty").read_bytes() == b""
     assert (remote / hidden.relative_to(root)).read_bytes() == original
     assert (remote / alias.relative_to(root)).read_bytes() == original
