@@ -1,7 +1,9 @@
 __package__ = "archivebox.search"
 
+import asyncio
 import hashlib
 import json
+from collections.abc import AsyncIterator
 from copy import copy
 from functools import partial
 from urllib.parse import urlsplit
@@ -14,7 +16,7 @@ from django.db.models.functions import Cast
 from django.http import HttpResponse, HttpResponseBadRequest, HttpResponseForbidden, QueryDict, StreamingHttpResponse
 
 from django_search_backends import iter_filtered_search_result_ids
-from django_search_stream import SearchCount, SearchPreview, render_search_fragment, search_stream_response
+from django_search_stream import SearchCount, SearchPreview, render_search_fragment, search_stream_response, search_worker
 from django_search_stream import search_state as get_search_state
 
 from archivebox.search.progress import SearchProgress
@@ -328,7 +330,8 @@ def snapshot_search_stream_response(
     allow_search_fallback=False,
 ):
     """Stream Snapshot search progress and cache matching IDs for a list view."""
-    if not query:
+    external = bool(not public and list_request and QueryDict(urlsplit(list_request[1]).query).get("external"))
+    if not query and not external:
         return StreamingHttpResponse((), content_type="text/plain")
 
     progress = SearchProgress() if report_work == "2" else None
@@ -336,7 +339,10 @@ def snapshot_search_stream_response(
     page_query = None
     ranked_query = None
     page_token = None
-    if search_mode == "query":
+    # SQL pagination belongs to the local list. Providers serialize each
+    # match in discovery order and remote fragments contain no local IDs.
+    local_page = not external
+    if local_page and search_mode == "query":
         from archivebox.search.interpreter import SnapshotSearch
 
         try:
@@ -358,7 +364,7 @@ def snapshot_search_stream_response(
         )
         if page_query is None:
             ranked_query = search.sql_queryset(ranked=True, settled=True)
-    elif search_mode == "meta":
+    elif local_page and search_mode == "meta":
         ranked_query = metadata_queryset(
             base_queryset,
             query,
@@ -387,8 +393,11 @@ def snapshot_search_stream_response(
     preview_only = bool(ordered_page and list_request and list_request[0].headers.get("X-ArchiveBox-Search-First-Row") == "1")
     requested_sort = bool(list_request and "o" in QueryDict(urlsplit(list_request[1]).query))
     page_size = config.SNAPSHOTS_PER_PAGE
+    # A bookmarked remote-only page must know the remote count before
+    # Django validates its number, even when local search state expired.
+    numbered = bool(list_request and "p" in QueryDict(urlsplit(list_request[1]).query))
 
-    def render_fragment(phase, cursor, ids=(), *, done=False, indexed_match=None):
+    def render_fragment(phase, cursor, ids=(), *, done=False, indexed_match=None, external=()):
         # Use the normal list renderer for these same authorized results.
         # A second HTTP request would compete with this stream's own slot.
         from django.urls import reverse
@@ -398,6 +407,9 @@ def snapshot_search_stream_response(
         allowed = (reverse("public-index"),) if public else (reverse("admin:core_snapshot_changelist"), reverse("admin:grid"))
         fragment = copy(request)
         fragment._archivebox_search_preview = indexed_match
+        fragment._archivebox_external = external
+        if isinstance(cursor, int):
+            fragment._archivebox_external_offset = cursor
         if done and ordered_page and ranked_query is not None:
             # A subsequent navigation must rerun SQL with its own permissions and ordering.
             fragment._archivebox_sql_page = ids
@@ -487,6 +499,45 @@ def snapshot_search_stream_response(
             if close := getattr(iterator, "close", None):
                 close()
 
+    if external and list_request:
+
+        def produce(stop_event, emit):
+            from archivebox.search.backends import iter_external_snapshots
+
+            for row in iter_external_snapshots(*list_request, stop_event=stop_event):
+                if stop_event.is_set():
+                    break
+                emit(row)
+
+        async def records():
+            count = 0
+            with search_worker(produce, using=None, progress=progress, thread_name=thread_name) as next_batch:
+                yield "0" + " " * 4096 + "\n"
+                while True:
+                    batch = await asyncio.to_thread(next_batch, 1 if not count else 8)
+                    done = bool(batch and batch[-1] is None)
+                    if done:
+                        batch.pop()
+                    for item in batch:
+                        if isinstance(item, BaseException):
+                            raise item
+                    if done or batch:
+                        fragment = await asyncio.to_thread(render_fragment, "rows", count, external=batch)
+                        if not fragment:
+                            yield "error Could not load snapshot results\n"
+                            return
+                        count += len(batch)
+                        yield "rows " + json.dumps({"count": count, "done": done, **fragment}) + "\n"
+                    if done:
+                        return
+
+        response = StreamingHttpResponse(records(), content_type="text/plain")
+        response["Cache-Control"] = "private, no-store"
+        response["X-ArchiveBox-Search-Generation"] = generation
+        response["X-Accel-Buffering"] = "no"
+        setattr(response, "_archivebox_defer_stream_end", True)
+        return response
+
     response = search_stream_response(
         matches,
         cache_key=cache_key,
@@ -506,6 +557,27 @@ def snapshot_search_stream_response(
         on_close=progress.print_first_result_trace if progress else None,
     )
     setattr(response, "_archivebox_defer_stream_end", True)
+    if stream_fragments and not public and list_request and not numbered:
+        from archivebox.search.backends import external_snapshots
+
+        local_rows = response.streaming_content
+        assert isinstance(local_rows, AsyncIterator)
+
+        async def combined():
+            count = 0
+            async for line in local_rows:
+                yield line
+                if line[:1].isdigit():
+                    count = int(line)
+                if line.startswith(b"error "):
+                    return
+            extra = await asyncio.to_thread(external_snapshots, *list_request)
+            if extra:
+                fragment = await asyncio.to_thread(render_fragment, "rows", "start", external=extra)
+                if fragment:
+                    yield "rows " + json.dumps({"count": count, "done": True, **fragment}) + "\n"
+
+        response.streaming_content = combined()
     return response
 
 

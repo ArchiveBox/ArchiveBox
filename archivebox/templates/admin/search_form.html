@@ -26,7 +26,7 @@
 {% block search_count %}{% if cl.display_result_count == None %}{{ block.super }}{% endif %}{% endblock %}
 {% block search_filters %}
 {% for key, values in cl.filter_params.items %}
-    {% if key != search_var and key != "search_mode" and key != "p" and key != "page" %}{% for value in values %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}{% endif %}
+    {% if key != search_var and key != "search_mode" and key != "external" and key != "p" and key != "page" %}{% for value in values %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}{% endif %}
 {% endfor %}
 {% endblock %}
 

@@ -27,7 +27,9 @@
 {% endblock %}
 {% block results %}
 {% partialdef changelist_results %}
-{% if action_form and actions_on_top and cl.show_admin_actions %}
+{% if cl.external_provider %}
+  <div class="actions actions-top"><div class="actions-left">{% include "admin/action_summary.html" with action_form=None %}</div></div>
+{% elif action_form and actions_on_top and cl.show_admin_actions %}
   {% admin_actions %}
 {% elif not action_form and cl.opts.model_name == "snapshot" and not embedded_changelist %}
   {# Django omits the action form for view-only staff. The mobile filter menu still needs the count. #}
@@ -36,13 +38,18 @@
 {% if cl.opts.model_name == "snapshot" and not embedded_changelist and not cl.defer_viewer %}<span id="snapshot-library-toolbar-ready" class="snapshot-library-toolbar-ready" hidden></span>{% endif %}
 {% if public_search_stream_pending and not cl.result_count %}
   <div class="results search-empty-state"><p>Searching matching snapshots...</p></div>
-{% elif cl.opts.model_name == "snapshot" and not embedded_changelist and not cl.result_count and not cl.show_search_index_hint and not cl.snapshot_view_plugin %}
+{% elif cl.opts.model_name == "snapshot" and not embedded_changelist and not cl.result_count and not cl.external_rows and not cl.show_search_index_hint and not cl.snapshot_view_plugin %}
   <div class="results library-empty">
+    {% if cl.external_provider %}
+      <h2>{% if search_fragment %}No matching snapshots{% else %}Searching…{% endif %}</h2>
+    {% else %}
       <h2>{% if cl.query %}No results{% else %}No snapshots here yet{% endif %}</h2>
       {% if cl.query or cl.has_active_filters %}
       <p>Adjust your search or <a href="{{ request.path }}">clear filters</a>.</p>
       <a href="{{ request.path }}">Browse all snapshots →</a>
       {% endif %}
+    {% endif %}
+    {% if not public %}{% plugin_ui "snapshot_search_actions" %}{% endif %}
   </div>
 {% elif public %}
   {% include "snapshot_list/list/index.html" with page=cl %}
@@ -50,6 +57,7 @@
   {% snapshot_list cl %}
 {% else %}
   {% result_list cl %}
+  {% if cl.show_search_index_hint and not cl.result_count %}{% plugin_ui "snapshot_search_actions" %}{% endif %}
 {% endif %}
 {% if action_form and actions_on_bottom and cl.show_admin_actions %}{% admin_actions %}{% endif %}
 <div class="changelist-footer">

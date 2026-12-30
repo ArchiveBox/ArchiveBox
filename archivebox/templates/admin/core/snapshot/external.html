@@ -1,0 +1,25 @@
+{% load core_tags %}
+{% partialdef cloud %}
+<a href="{{ row.snapshot_url }}" rel="noreferrer" title="{{ row.external_server }}" aria-label="Open on {{ row.external_server }}" style="display:inline-flex;vertical-align:middle;color:light-dark(#517da7,#91bce6)">
+  <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" fill-opacity=".11" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 19a5 5 0 0 1-.9-9.92A7 7 0 0 1 19 10.5 4.3 4.3 0 0 1 18 19Z"/></svg>
+</a>
+{% endpartialdef %}
+{% partialdef permission %}
+{% if row.permissions %}<span class="{% if compact %}snapshot-row-permission{% else %}snapshot-permissions-icon{% endif %}" role="img" title="{{ row.permissions|capfirst }}" aria-label="{{ row.permissions|capfirst }}">{{ row.permissions|permission_icon }}</span>{% endif %}
+{% endpartialdef %}
+{% partialdef title %}
+<a href="{{ row.snapshot_url }}" rel="noreferrer"><b class="status-fetched">{{ row.title }}</b></a>
+<div class="snapshot-title-url">
+  <a class="snapshot-original-url" href="{{ row.snapshot_url }}" rel="noreferrer">
+    {% if row.favicon_url %}<img class="snapshot-url-favicon" src="{{ row.favicon_url }}" referrerpolicy="no-referrer" loading="lazy" alt="">{% endif %}
+    <code>{{ row.url|snapshot_url_text }}</code>
+  </a>
+</div>
+{% endpartialdef %}
+{% partialdef preview %}
+<a href="{{ row.snapshot_url }}" rel="noreferrer" style="display:block;width:{{ width }};max-width:100%;height:{{ height }}" aria-label="{{ row.title }}">
+  {% if row.thumbnail_url %}<img class="screenshot-thumbnail" style="width:100%;height:100%;object-fit:cover;object-position:top;border-radius:4px" src="{{ row.thumbnail_url }}" referrerpolicy="no-referrer" loading="lazy" alt="">
+  {% elif row.preview_url %}<iframe inert sandbox src="{{ row.preview_url }}" title="{{ row.title }}" referrerpolicy="no-referrer" loading="lazy" style="pointer-events:none;width:100%;height:100%;border:0"></iframe>
+  {% else %}{% include "core/snapshot_thumbnail.html" with thumbnail_admin=True host=row.host initial=row.host|first|upper hue=row.hue width=width height=height only %}{% endif %}
+</a>
+{% endpartialdef %}

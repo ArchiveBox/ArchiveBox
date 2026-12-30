@@ -46,7 +46,7 @@ function startSearch(eventOrForm, automatic) {
     if (form?.id !== 'changelist-search') return;
     if (submitted) stopSearchTimer();
     const query = form.elements.q.value.trim();
-    if (!query) return;
+    if (!query && (automatic || submitted || !new URL(location.href).searchParams.has('external'))) return;
 
     if (submitted) eventOrForm.preventDefault();
     const listUrl = new URL(location.href);
@@ -56,6 +56,17 @@ function startSearch(eventOrForm, automatic) {
         // A new search replaces the results, including the target of any
         // in-page link. Keep the fragment on an initial page load.
         listUrl.hash = '';
+        listUrl.searchParams.delete('external');
+        if (typeof externalProviders !== 'undefined') {
+            const tokens = query.toLowerCase().match(/(?:[^\s"]|"(?:[^"\\]|\\.)*")+/g) || [];
+            for (const [name, operator] of Object.entries(externalProviders)) {
+                if (!operator || !tokens.some(token => token.startsWith(operator + ':'))) continue;
+                // Never send a partially typed query to an external service.
+                if (automatic) return stopSearchTimer();
+                listUrl.searchParams.set('external', name);
+                break;
+            }
+        }
         listUrl.searchParams.delete('p');
         listUrl.searchParams.delete('page');
     }

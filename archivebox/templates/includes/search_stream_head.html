@@ -4,7 +4,7 @@
 (() => {
     function start(list, signal, automatic = false) {
         const url = new URL('{{ endpoint|escapejs }}', location.href);
-        url.searchParams.set('q', list.searchParams.get('q'));
+        url.searchParams.set('q', list.searchParams.get('q') || '');
         url.searchParams.set('search_mode', list.searchParams.get('search_mode'));
         url.searchParams.set('search_url', list.pathname + list.search);
         return fetch(url, {signal, priority: automatic ? 'low' : 'auto', headers: {
@@ -17,9 +17,9 @@
     // Start asynchronously as soon as the page arrives. Its first row can
     // travel while styles load, without delaying the document response.
     let pending;
-    {% if not complete and request.GET.q %}
+    {% if not complete and request.GET.q or cl.external_provider %}
     const list = new URL(location.href);
-    list.searchParams.set('q', list.searchParams.get('q').trim());
+    list.searchParams.set('q', (list.searchParams.get('q') || '').trim());
     list.searchParams.set('search_mode', '{{ mode|escapejs }}');
     const controller = new AbortController();
     pending = {url: list.href, controller, response: start(list, controller.signal)};

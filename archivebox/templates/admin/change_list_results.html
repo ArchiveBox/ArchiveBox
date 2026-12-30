@@ -4,7 +4,19 @@
 {% for item in result_hidden_fields %}{{ item }}{% endfor %}
 </div>
 {% endif %}
-{% if results or cl.retained_rows %}
+{% if results or cl.retained_rows or cl.external_rows %}
+{% if cl.external_provider and not cl.retained_rows %}
+<style>
+  .snapshot-library #changelist #result_list col.external-source { width: 162px }
+  .snapshot-library #changelist #result_list td.external-source { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12px; padding-left: 10px }
+  .snapshot-library #changelist #result_list td.external-source a + a { margin-left: 11px }
+  .snapshot-library #changelist #result_list [data-sort-source] { color: inherit; font: inherit; background: none; border: 0; box-shadow: none; padding: 6px 10px; text-transform: uppercase; font-weight: 600; cursor: pointer }
+  @media (max-width: 850px) {
+    .snapshot-library #changelist #result_list col.external-source { width: 52px }
+    .snapshot-library #changelist #result_list td.external-source a + a { display: none }
+  }
+</style>
+{% endif %}
 <div class="results">
 <table id="result_list"{% if public %} aria-label="Archived snapshots"{% endif %}>
 {% if public %}
@@ -13,7 +25,7 @@
 {% if not cl.retained_rows %}
 {% if not public and cl.opts.model_name == "snapshot" %}
 <colgroup>
-  <col class="snapshot-selection-col">
+  <col class="{% if cl.external_provider %}external-source{% else %}snapshot-selection-col{% endif %}">
   <col class="snapshot-permissions-col">
   <col>
   <col>
@@ -30,6 +42,12 @@
 <thead>
 <tr>
 {% for header in result_headers %}
+{% if cl.external_provider and forloop.first %}
+<th scope="col" class="external-source" aria-sort="none">
+  <button type="button" data-sort-source>{{ cl.external_operator|default:"Server"|capfirst }} <span aria-hidden="true">↕</span></button>
+</th>
+{% endif %}
+{% if not cl.external_provider or not forloop.first or "action_checkbox" not in cl.list_display %}
 <th scope="col"{{ header.class_attrib }}>
    {% if header.sortable and header.sort_priority > 0 %}
        <div class="sortoptions">
@@ -38,9 +56,11 @@
          <a href="{{ header.url_toggle }}" class="toggle {{ header.ascending|yesno:'ascending,descending' }}" title="{% translate "Toggle sorting" %}"></a>
        </div>
    {% endif %}
+   {% if not cl.external_rows or cl.result_list or not forloop.first or "action_checkbox" not in cl.list_display %}
    <div class="text">{% if header.sortable %}<a role="button" href="{{ header.url_primary }}">{{ header.text|capfirst }}</a>{% else %}<span>{{ header.text|capfirst }}</span>{% endif %}</div>
+   {% endif %}
    <div class="clear"></div>
-</th>{% endfor %}
+</th>{% endif %}{% endfor %}
 </tr>
 </thead>
 {% endif %}
@@ -63,6 +83,20 @@
 {{ snapshot_row_boundary }}
 <script>window.archiveboxLibraryLayout?.finishSnapshotRows();</script>
 {% endif %}
+{% for row in cl.external_rows %}
+<tr data-external-server="{{ row.external_server }}">
+  {% if cl.external_provider or "action_checkbox" in cl.list_display %}<td class="{% if cl.external_provider %}external-source{% else %}action-checkbox{% endif %}">{% include "admin/core/snapshot/external.html#cloud" %}{% if cl.external_provider %}<a href="{{ row.snapshot_url }}" rel="noreferrer">{{ row.external_server }}</a>{% endif %}</td>{% endif %}
+  <td class="field-permissions_badge">{% include "admin/core/snapshot/external.html#permission" %}</td>
+  <th class="field-created_at_display">
+    {% if not cl.external_provider and "action_checkbox" not in cl.list_display %}{% include "admin/core/snapshot/external.html#cloud" %}{% endif %}
+    {% include "admin/core/snapshot/external.html#permission" with compact=True %}
+    <a href="{{ row.snapshot_url }}" rel="noreferrer"><span class="snapshot-created-at"><span class="snapshot-created-at__date">{{ row.created_at|date:"Y-m-d" }}</span><span class="snapshot-created-at__time">{{ row.created_at|time:"g:i A" }}</span></span></a>
+  </th>
+  <td class="field-preview_icon">{% include "admin/core/snapshot/external.html#preview" with width="100px" height="38px" %}</td>
+  <td class="field-title_str">{% include "admin/core/snapshot/external.html#title" %}</td>
+  <td class="field-files" colspan="4"></td>
+</tr>
+{% endfor %}
 </tbody>
 </table>
 </div>

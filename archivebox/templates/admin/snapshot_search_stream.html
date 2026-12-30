@@ -5,6 +5,9 @@
   (function() {
     if (window.archiveboxSnapshotSearchStreamReady) return;
     window.archiveboxSnapshotSearchStreamReady = true;
+    const externalProviders = {
+      {% for name, operator in cl.external_providers.items %}'{{ name|escapejs }}': '{{ operator|escapejs }}',{% endfor %}
+    };
     {% include "includes/search_stream.js" %}
 
     {% if cl.snapshot_view_plugin %}
@@ -289,6 +292,7 @@
             if (renderedRows?.isConnected && nextRows && renderedRows.tagName === nextRows.tagName) {
               const across = currentMain.querySelector('input.select-across')?.value === '1';
               const added = syncSearchRows(renderedRows, nextRows, retained, 'snapshotId');
+              if (added.length) sortExternalRows(renderedRows);
               const boxes = renderedRows.querySelectorAll('input.action-select');
               actionCheckboxes.splice(0, actionCheckboxes.length, ...boxes);
               for (const row of added) {
@@ -419,11 +423,30 @@
         });
     }
 
+    // The provider streams transient rows. Reorder only this table, keeping
+    // the stream open and preserving arrival order within each source.
+    function sortExternalRows(body) {
+      const order = body?.closest('table')?.querySelector('th.external-source')?.ariaSort;
+      if (!order || order === 'none') return;
+      const direction = order === 'ascending' ? 1 : -1;
+      const rows = Array.from(body.rows);
+      rows.sort((a, b) => direction * a.dataset.externalServer.localeCompare(b.dataset.externalServer));
+      body.append(...rows);
+    }
+    document.addEventListener('click', event => {
+      const button = event.target.closest('[data-sort-source]');
+      if (!button) return;
+      const header = button.closest('th');
+      const asc = header.ariaSort !== 'ascending';
+      header.ariaSort = asc ? 'ascending' : 'descending';
+      button.querySelector('span').textContent = asc ? '↑' : '↓';
+      sortExternalRows(header.closest('table').tBodies[0]);
+    });
     watchSearchInput(streamSnapshotSearch);
     document.addEventListener("submit", streamSnapshotSearch);
-    {% if request.GET.q and not cl.search_stream_complete %}
+    {% if request.GET.q and not cl.search_stream_complete or cl.external_provider %}
     var initialForm = document.getElementById("changelist-search");
-    if (initialForm && initialForm.tagName === "FORM" && String(new FormData(initialForm).get("q") || "").trim()) {
+    if (initialForm && initialForm.tagName === "FORM" && (new URL(location.href).searchParams.has("external") || String(new FormData(initialForm).get("q") || "").trim())) {
       streamSnapshotSearch(initialForm);
     }
     {% endif %}

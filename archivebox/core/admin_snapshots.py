@@ -310,6 +310,9 @@ class SnapshotResultHealthListFilter(admin.SimpleListFilter):
 
 
 class SnapshotChangeList(SearchResultsChangeList):
+    external_count = 0
+    external_rows = ()
+
     def get_filters_params(self, params=None):
         lookup_params = super().get_filters_params(params)
         lookup_params.pop("viewer", None)
@@ -472,11 +475,13 @@ class SnapshotChangeList(SearchResultsChangeList):
             return [compact_uuid(row[0]) for row in cursor.fetchall()]
 
     def set_page_links(self, *, has_next):
+        total = self.display_result_count + self.external_count
+        has_next = has_next or (self.external_count and self.page_num * self.list_per_page < total)
         self.next_page_url = self.get_query_string({"p": self.page_num + 1}, remove=["all"]) if has_next else None
         self.previous_page_url = self.get_query_string({"p": self.page_num - 1}, remove=["all"]) if self.page_num > 1 else None
         if not (self.result_count_exact or self.result_count_cached):
             return
-        display_paginator = AcceleratedPaginator(range(self.display_result_count), self.list_per_page)
+        display_paginator = AcceleratedPaginator(range(total), self.list_per_page)
         self.display_num_pages = display_paginator.num_pages
         self.display_page_links = display_paginator.page_links(
             self.page_num,
@@ -526,6 +531,28 @@ class SnapshotChangeList(SearchResultsChangeList):
     def load_snapshot_results(self, request):
         from django.db import connections
         from archivebox.progressmonitor.collection import snapshot_list_count
+
+        if not self.embedded_changelist and not self.snapshot_view_plugin and request.method == "GET":
+            self.external_providers = getattr(request, "_archivebox_providers", {})
+            self.external_provider = request.GET.get("external")
+            self.external_operator = self.external_providers.get(self.external_provider)
+            if self.external_provider:
+                # Only in-process stream fragments can supply external rows.
+                self.page_num = 1
+                super().get_results(request)
+                self.show_search_index_hint = False
+                self.external_rows = getattr(request, "_archivebox_external", ())
+                # Only this stream can retain an earlier batch. Unlike local
+                # ranked rows, plugin results arrive in append-only order.
+                self.retained_rows = getattr(request, "_archivebox_external_offset", 0)
+                self.display_result_count = self.retained_rows + len(self.external_rows)
+                if self.retained_rows:
+                    self.row_cursor = str(self.display_result_count)
+                    self.next_page_url = None
+                self.result_count_exact = True
+                self.result_count_cached = self.pagination_pending = False
+                self.snapshot_page_key = self.snapshot_cached_rows = None
+                return
 
         # An expired/in-flight search cannot validate a later page yet. Keep
         # its URL intact while showing provisional rows until the stream settles.
@@ -623,10 +650,6 @@ class SnapshotChangeList(SearchResultsChangeList):
         elif self.show_all:
             start = 0
             self.page_num = 1
-        if not page_ids and start:
-            from django.contrib.admin.options import IncorrectLookupParameters
-
-            raise IncorrectLookupParameters
         observed = start + len(page_ids)
         self.result_count_exact = not self.preview_has_more and len(page_ids) <= size
         count = observed
@@ -635,9 +658,30 @@ class SnapshotChangeList(SearchResultsChangeList):
             # only the footer needs a fresh count of live membership.
             count = len(search_ranks)
             self.result_count_exact = False
-        # Other queries retain the lookahead lower bound for next/previous links.
-        self.queryset.query._count_hint = count
+        # Read the same provider cache on pagination and direct SQL searches,
+        # which can bypass the stream. Provisional fragments stay local.
+        if self.query and not (pending or preview or self.snapshot_view_plugin or self.embedded_changelist) and request.method == "GET":
+            from archivebox.search.backends import external_snapshots
+
+            external = getattr(request, "_archivebox_external", None)
+            if external is None:
+                external = external_snapshots(request)
+            if external:
+                if not self.result_count_exact or not page_ids:
+                    count = self.queryset.order_by().values("pk").count()
+                    self.result_count_exact = True
+                self.external_count = len(external)
+                self.external_rows = external[max(0, start - count) : max(0, start + size - count)]
+        if not page_ids and start and not self.external_rows:
+            from django.contrib.admin.options import IncorrectLookupParameters
+
+            raise IncorrectLookupParameters
+        # Django validates page numbers before we hydrate the local slice.
+        # Only pagination includes external hits. Selection counts stay local.
+        self.queryset.query._count_hint = count + self.external_count
         super().get_results(request)
+        if self.external_count:
+            self.queryset.query._count_hint = self.result_count = count
         # Keep wide snapshot columns and related rows out of the full sort and
         # OFFSET scan, as on the public index. Preserve the selected order while
         # loading only displayed rows, not the lookahead or discarded probes.
@@ -1034,6 +1078,25 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
         self.request = request
         saved_list_per_page = self.list_per_page
         embedded_changelist = request.GET.get("_embedded") == "crawl"
+        if request.method == "GET" and not embedded_changelist and request.user.is_staff:
+            from archivebox.search.backends import external_search_providers
+
+            providers = request._archivebox_providers = external_search_providers(request)
+            provider = request.GET.get("external")
+            # Resolve bookmarked filters before Django starts its local search.
+            # Quoted phrases may mention an operator as ordinary text.
+            if provider and provider not in providers:
+                query = request.GET.copy()
+                query.pop("external")
+                return redirect(f"{request.path}?{query.urlencode()}")
+            if not provider and providers and (text := request.GET.get("q")):
+                tokens = re.findall(r'(?:[^\s"]|"(?:[^"\\]|\\.)*")+', text.lower())
+                for name, operator in providers.items():
+                    if operator and any(token.startswith(operator + ":") for token in tokens):
+                        query = request.GET.copy()
+                        query["external"] = name
+                        query.pop("p", None)
+                        return redirect(f"{request.path}?{query.urlencode()}")
         if not embedded_changelist and request.method == "GET" and "q" not in request.GET:
             view = get_snapshot_list_views().get(request.GET.get("viewer", ""), {})
             if (default_query := view.get("query")) and not (
@@ -1087,6 +1150,7 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
             and not embedded_changelist
             and (
                 request.GET.get("q")
+                or request.GET.get("external")
                 or (request.GET.get("folder") and request.headers.get("X-ArchiveBox-Search-Fragment") == "rows" and request.GET.get("p"))
             )
             and request.headers.get("X-ArchiveBox-Search-Rows"),

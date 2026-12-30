@@ -80,6 +80,7 @@ class SearchResultsChangeList(ChangeList):
     def get_filters_params(self, params=None):
         """Remove UI-only search params before admin filter processing."""
         lookup_params = super().get_filters_params(params)
+        lookup_params.pop("external", None)
         lookup_params.pop("search_mode", None)
         lookup_params.pop("_embedded", None)
         lookup_params.pop("per_page", None)
@@ -107,6 +108,9 @@ class SearchResultsAdminMixin(admin.ModelAdmin):
     def get_search_results(self, request, queryset, search_term: str):
         """Apply admin search semantics to a changelist queryset."""
 
+        if request.GET.get("external") and queryset.model._meta.label_lower == "core.snapshot":
+            # Remote hits are display-only and cannot be selected for local actions.
+            return queryset.none(), False
         search_term = search_term.strip()
         if not search_term:
             return super().get_search_results(request, queryset, search_term)
@@ -118,7 +122,7 @@ class SearchResultsAdminMixin(admin.ModelAdmin):
             action = request.method == "POST" and "action" in request.POST
             # Django builds the changelist and then asks for its queryset again
             # for the action. Pin one membership for both calls on this request.
-            state = getattr(request, "_archivebox_action_search", None)
+            state: dict[str, Any] | None = getattr(request, "_archivebox_action_search", None)
             if state is None:
                 state = get_cached_admin_search_state(request)
             # SQL streams cache only a preview. An action can evaluate the full
