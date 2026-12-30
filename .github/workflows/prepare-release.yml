@@ -22,8 +22,11 @@ jobs:
   prepare:
     name: Prepare the version before starting expensive jobs
     permissions:
+      id-token: write
       contents: write
-    runs-on: ubuntu-26.04
+    # Version preparation only runs Git and Python. Queuing it behind
+    # the previous x86 matrix also stalls admission to Lime and Lemon.
+    runs-on: ubuntu-26.04-arm
     outputs:
       run_jobs: ${{ github.event_name != 'push' || steps.channel.outputs.stable == 'true' || steps.version.outputs.action == 'ready' || steps.version.outputs.action == 'reserved' }}
       # A continuous stream of pushes can outrun version reservation. Allow
@@ -83,6 +86,18 @@ jobs:
           else
             echo 'stable=false' >> "$GITHUB_OUTPUT"
           fi
+
+      - name: Set up archivebox-proxy
+        if: >-
+          github.repository == 'ArchiveBox/ArchiveBox' && github.event_name == 'push' &&
+          (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main')
+        uses: ArchiveBox/monorepo/.github/actions/setup-archivebox-proxy@81b4ac2adaca365b104adb905fd609abf5a6c139
+        with:
+          proxy: ${{ vars.ARCHIVEBOX_PROXY_TAILNET_URL }}
+          ca: ${{ vars.ARCHIVEBOX_PROXY_CA }}
+          tailscale-tags: ${{ vars.ARCHIVEBOX_PROXY_TAILSCALE_TAGS }}
+          tailscale-client-id: ${{ vars[github.ref_name == 'dev' && 'ARCHIVEBOX_PROXY_TAILSCALE_CLIENT_ID_DEV' || 'ARCHIVEBOX_PROXY_TAILSCALE_CLIENT_ID'] }}
+          tailscale-audience: ${{ vars[github.ref_name == 'dev' && 'ARCHIVEBOX_PROXY_TAILSCALE_AUDIENCE_DEV' || 'ARCHIVEBOX_PROXY_TAILSCALE_AUDIENCE'] }}
 
       - id: version
         if: >-

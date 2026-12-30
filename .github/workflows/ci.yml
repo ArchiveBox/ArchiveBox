@@ -32,6 +32,7 @@ jobs:
       cancel-in-progress: false
     permissions:
       contents: write
+      id-token: write
     uses: ./.github/workflows/prepare-release.yml
     secrets: inherit
 
