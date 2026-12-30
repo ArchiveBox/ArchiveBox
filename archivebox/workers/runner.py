@@ -1675,7 +1675,7 @@ def _scheduled_crawls():
         .annotate(
             _last_run_created_at=Subquery(
                 Crawl.objects.filter(schedule_id=OuterRef("pk")).order_by("-created_at").values("created_at")[:1],
-            )
+            ),
         )
         .select_related("template", "template__created_by")
         .defer("template__urls", "template__config", "template__notes")
@@ -1864,7 +1864,7 @@ def run_pending_crawls(
     else:
         groups = _crawl_queues(crawl_id, interactive_interrupts, daemon, runtime_config, foreground_runner_command)
         queues.append(
-            partial(groups.run_due, crawl_id, busy=deletion.active.is_set, maintain=maintain and not skip_sealed_snapshot_maintenance)
+            partial(groups.run_due, crawl_id, busy=deletion.active.is_set, maintain=maintain and not skip_sealed_snapshot_maintenance),
         )
         if crawl_id is None:
             queues.append(_binaries)

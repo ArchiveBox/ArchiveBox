@@ -123,7 +123,7 @@ def test_admin_queues_transfer_for_daemon(tmp_path, client, django_user_model, r
         # The worker discovers the snapshots under the crawl lock. Before
         # that, only the request itself has been counted.
         assert archive_jobs()[job.worker_type]["unit"] == "snapshots"
-        transfer, = [row for row in job_queue.rows() if row["label"] == "Transferring ownership"]
+        (transfer,) = (row for row in job_queue.rows() if row["label"] == "Transferring ownership")
         assert (transfer["queued"], transfer["total"], transfer["unit"]) == (True, 1, "crawls")
         assert not job_queue.rows(live=True)
         assert original_file.read_bytes() == page
