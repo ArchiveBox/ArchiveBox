@@ -126,8 +126,8 @@
     "name": "Peers",
     "url": "http://127.0.0.1:6161/admin/peers/",
     "path": "/admin/peers/",
-    "ttfb_ms": 90,
-    "captured_at": "2026-12-30T11:19:13.017288+00:00",
+    "ttfb_ms": 188,
+    "captured_at": "2026-12-30T11:41:09.160724+00:00",
     "source_revision": "81d31c14ab370b00e6d11575e3be27f26a04a9f3",
     "plugin_revision": "52cd783ec97a49cbb9a30845b75835b6ccf048ae",
     "source_path": "abx_plugins/plugins/peers/templates/index.html"
