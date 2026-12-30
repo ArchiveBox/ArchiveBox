@@ -1,7 +1,8 @@
 {% extends "domains/base.html" %}{% load static core_tags %}
 {% block bodyclass %}{{ block.super }} change-list filters-collapsed site-domain-index{% endblock %}
 {% block extrastyle %}<link rel="stylesheet" href="{% static 'add.css' %}">{{ block.super }}<link rel="stylesheet" href="{% static 'admin/css/changelists.css' %}"><link rel="stylesheet" href="{% static 'django_folder_sidebar/folders.css' %}"><link rel="stylesheet" href="{% static 'library/folders.css' %}">{% endblock %}
-{% block extrahead %}{{ block.super }}{{ form.media }}{% include 'config/url_rules_assets.html' %}<script src="{% url 'admin:jsi18n' %}"></script><script src="{% static 'admin/js/actions.js' %}" defer></script><script src="{% static 'django_folder_sidebar/folders.js' %}" defer></script><script src="{% static 'library/layout.js' %}" defer></script><script src="{% static 'library/folders.js' %}" defer></script>{% endblock %}
+{% block extrahead %}{{ block.super }}{{ form.media }}{% include 'config/url_rules_assets.html' %}<script src="{% url 'admin:jsi18n' %}"></script><script src="{% static 'admin/js/actions.js' %}" defer></script><script src="{% static 'django_folder_sidebar/folders.js' %}" defer></script>{# Domain persona badges use the same overflow controls as snapshot tags. The layout reads their API as soon as it loads. #}
+<script src="{% static 'django_tag_editor/tag-layout.js' %}" defer></script><script src="{% static 'library/layout.js' %}" defer></script><script src="{% static 'library/folders.js' %}" defer></script>{% endblock %}
 {% block clone_content %}
 <h1 class="visually-hidden">Domains</h1>
 <form method="post" class="siteclone-card" id="siteclone-form">

@@ -231,7 +231,7 @@ def test_sidebar_modes_in_browser(live_server, admin_user, browser_runtime, tmp_
             )
     Snapshot.objects.create(crawl=persona_crawls[2], url="https://www.archivebox.io/", config={"PERMISSIONS": "public"})
     empty = Tag.objects.create(name="unused-tag")
-    secret = Snapshot.objects.create(crawl=crawl, url="https://private.invalid/", config={"PERMISSIONS": "private"})
+    secret = Snapshot.objects.create(crawl=crawl, url="https://www.rfc-editor.org/rfc/rfc9001.html", config={"PERMISSIONS": "private"})
     secret.tags.add(Tag.objects.create(name="private-only"))
     origin = live_server.url.replace("localhost", "admin.archivebox.localhost")
     evidence = tmp_path
@@ -388,7 +388,7 @@ def test_sidebar_modes_in_browser(live_server, admin_user, browser_runtime, tmp_
             public_sidebar = public.locator(".folder-sidebar")
             expect(public_sidebar).to_be_visible()
             expect(public_sidebar.get_by_text("private-only", exact=True)).to_have_count(0)
-            expect(public_sidebar.get_by_text("private.invalid", exact=True)).to_have_count(0)
+            expect(public_sidebar.get_by_text("rfc-editor.org", exact=True)).to_have_count(0)
             expect(public_sidebar.locator(".folder-new,.folder-edit,.library-delete,.library-add,[data-sidebar-tag-merge]")).to_have_count(
                 0,
             )
@@ -434,9 +434,13 @@ def test_sidebar_modes_in_browser(live_server, admin_user, browser_runtime, tmp_
         expect(archivebox_row.get_by_role("link", name="Reference Library")).to_be_hidden()
         more_personas = archivebox_row.get_by_role("button", name="Show all 3 personas")
         expect(more_personas).to_have_text("+1")
+        # Check the private domain really is indexed so its absence on the public sidebar is meaningful.
+        expect(page.get_by_role("link", name="rfc-editor.org", exact=True)).to_be_visible()
+        expect(page.locator("#progress")).to_have_count(0)
         page.screenshot(path=str(evidence / "admin-domains.png"))
         more_personas.click()
         expect(archivebox_row.get_by_role("link", name="Reference Library")).to_be_visible()
+        page.screenshot(path=str(evidence / "admin-domain-personas.png"))
         archivebox_row.get_by_role("button", name="Show fewer personas").click()
         expect(archivebox_row.get_by_role("link", name="Reference Library")).to_be_hidden()
         django_row.get_by_role("button", name="Expand djangoproject.com", exact=True).click()

@@ -67,7 +67,15 @@ def test_native_add_header_and_tip_dismissal(admin_user, live_server, browser_ru
                 assert page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth")
                 badge = heading.bounding_box()
                 assert badge is not None
-                assert badge["width"] < require(page.locator(".library-empty p").bounding_box())["width"]
+                # An unfiltered, empty library has no search help paragraph.
+                # Measure the same usable line width directly, excluding the panel padding.
+                panel = page.locator(".library-empty")
+                expect(heading).to_have_text("No snapshots here yet")
+                assert badge["width"] < panel.evaluate(
+                    "el => el.clientWidth - parseFloat(getComputedStyle(el).paddingLeft) - parseFloat(getComputedStyle(el).paddingRight)",
+                )
+                expect(page.locator("#progress")).to_have_count(0)
+                page.screenshot(path=str(tmp_path / "native-empty-library.png"))
                 assert badge["x"] + badge["width"] / 2 == pytest.approx(require(page.viewport_size)["width"] / 2, abs=1)
         browser.close()
 
