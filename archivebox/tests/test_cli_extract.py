@@ -231,7 +231,7 @@ def test_extract_runs_custom_plugin_discovered_from_data_dir(initialized_archive
     manifest_path.write_text(json.dumps(manifest))
     input_path = initialized_archive / "custom-plugin-input.txt"
     input_path.write_text("https://example.com\nhttps://example.org\n", encoding="utf-8")
-    env = cli_env(PLUGINS=f"{custom_plugin_name},hashes", HASHES_ENABLED="True", **{enabled_key: "True"})
+    env = cli_env({enabled_key: "True"}, PLUGINS=f"{custom_plugin_name},hashes", HASHES_ENABLED="True")
 
     create_result = run_archivebox_cmd(
         ["snapshot", "create", "https://archivebox.example/custom-plugin-input"],
