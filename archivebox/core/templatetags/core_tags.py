@@ -1062,7 +1062,7 @@ def system_warnings_banner(context):
 
 
 def machine_health_warning(stats):
-    from archivebox.machine.detect import LOW_DISK_THRESHOLD_GB
+    from django_machine_process.detect import LOW_DISK_THRESHOLD_GB
 
     free_gb = stats.get("disk_data_free_gb")
     if isinstance(free_gb, (int, float)) and free_gb < LOW_DISK_THRESHOLD_GB:

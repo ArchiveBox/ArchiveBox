@@ -27,7 +27,7 @@ def test_process_completed_persists_with_uncached_network_interface(tmp_path, re
         created_by_id=get_or_create_system_user_pk(),
     )
 
-    machine_models._CURRENT_INTERFACE = None
+    machine_models.NetworkInterface._current = None
     # Use the foreground boundary: one-shot admission can defer under real
     # host pressure before any hook (and therefore its Process row) exists.
     run_crawl(str(crawl.id), selected_plugins=["headers"], show_progress=False)

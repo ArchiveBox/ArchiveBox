@@ -12,7 +12,7 @@ from django_compact_uuid import CompactUUIDField, uuid7
 from pathlib import Path
 
 from django.db import models
-from django.db.models import F
+from django_machine_process.models import ModelWithHealthStats as ModelWithHealthStats
 from django.db import transaction
 from django.db.models.signals import pre_delete
 from django.utils import timezone
@@ -118,35 +118,6 @@ class ModelWithNotes(models.Model):
 
     class Meta(TypedModelMeta):
         abstract = True
-
-
-class ModelWithHealthStats(models.Model):
-    """Mixin for models with health tracking fields."""
-
-    num_uses_failed = models.PositiveIntegerField(default=0)
-    num_uses_succeeded = models.PositiveIntegerField(default=0)
-
-    class Meta(TypedModelMeta):
-        abstract = True
-
-    @property
-    def admin_change_url(self) -> str:
-        return f"/admin/{self._meta.app_label}/{self._meta.model_name}/{self.pk}/change/"
-
-    @property
-    def health(self) -> int:
-        total = max(self.num_uses_failed + self.num_uses_succeeded, 1)
-        return round((self.num_uses_succeeded / total) * 100)
-
-    def increment_health_stats(self, success: bool):
-        """Atomically increment success or failure counter using F() expression."""
-        field = "num_uses_succeeded" if success else "num_uses_failed"
-        type(self).objects.filter(pk=self.pk).update(
-            **{
-                field: F(field) + 1,
-                "modified_at": timezone.now(),
-            },
-        )
 
 
 class ModelWithConfig(models.Model):

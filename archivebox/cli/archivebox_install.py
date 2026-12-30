@@ -57,11 +57,12 @@ def _install_raw_binary_names(binary_names: list[str], binproviders: str) -> Non
     """Install user-requested standalone binaries through the Binary lifecycle."""
     from django.utils import timezone
 
-    from archivebox.machine.models import Binary, Machine, _canonical_binary_name
+    from archivebox.machine.models import Binary, Machine
+    from django_machine_process.models import canonical_binary_name
 
     machine = Machine.current()
     for requested_name in binary_names:
-        binary_name = _canonical_binary_name(requested_name)
+        binary_name = canonical_binary_name(requested_name)
         if not binary_name:
             raise click.UsageError(f"Invalid binary name: {requested_name}")
         binary = Binary.objects.filter(machine=machine, name=binary_name).order_by("-modified_at").first()

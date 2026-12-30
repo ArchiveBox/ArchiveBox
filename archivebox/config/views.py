@@ -128,7 +128,7 @@ def get_db_binaries_by_name() -> dict[str, Binary]:
     into the real binary and the admin link key stays slash-free regardless
     of legacy DB state.
     """
-    from archivebox.machine.models import _canonical_binary_name
+    from django_machine_process.models import canonical_binary_name
 
     grouped: dict[str, Binary] = {}
     binary_name_aliases = {
@@ -151,7 +151,7 @@ def get_db_binaries_by_name() -> dict[str, Binary]:
     ) & Exists(links)
     binaries = Binary.objects.exclude(inferred)
     for binary in binaries.iterator(chunk_size=500):
-        canonical_name = _canonical_binary_name(binary.name)
+        canonical_name = canonical_binary_name(binary.name)
         canonical_name = binary_name_aliases.get(canonical_name, canonical_name)
         if not canonical_name:
             continue

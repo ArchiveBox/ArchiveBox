@@ -1162,7 +1162,7 @@ print(local)
         machine = Machine.current()
         old_modified_at = timezone.now() - timedelta(days=8)
         Machine.objects.filter(pk=machine.pk).update(modified_at=old_modified_at)
-        machine_models._CURRENT_MACHINE = None
+        machine_models.Machine._current = None
         client.force_login(admin_user)
 
         with CaptureQueriesContext(connection) as queries:
@@ -1975,9 +1975,10 @@ print(local)
         import cProfile
 
         import archivebox.machine.models as machine_models
-        from archivebox.machine.models import Machine, Process, psutil
+        import psutil
+        from archivebox.machine.models import Machine, Process
 
-        machine_models._CURRENT_MACHINE = None
+        machine_models.Machine._current = None
         cmd = ["archivebox", "manage", "shell"]
         popen = run_archivebox_cmd(
             ["manage", "shell"],
@@ -2070,7 +2071,7 @@ print(local)
         import archivebox.machine.models as machine_models
         from archivebox.machine.models import Process
 
-        machine_models._CURRENT_MACHINE = None
+        machine_models.Machine._current = None
         process = real_unscoped_hook_process
         process.status = Process.StatusChoices.RUNNING
         process.pid = os.getpid()
@@ -2090,7 +2091,7 @@ print(local)
         import archivebox.machine.models as machine_models
         from archivebox.machine.models import Process
 
-        machine_models._CURRENT_MACHINE = None
+        machine_models.Machine._current = None
         proc = real_unscoped_hook_process
         proc.status = Process.StatusChoices.RUNNING
         proc.pid = 999999
@@ -2118,7 +2119,7 @@ print(local)
         import archivebox.machine.models as machine_models
         from archivebox.machine.models import Process
 
-        machine_models._CURRENT_MACHINE = None
+        machine_models.Machine._current = None
         pid = os.getpid()
         process = real_crawl_setup_process
         process.status = Process.StatusChoices.RUNNING
@@ -2150,7 +2151,7 @@ print(local)
         import archivebox.machine.models as machine_models
         from archivebox.machine.models import Process
 
-        machine_models._CURRENT_MACHINE = None
+        machine_models.Machine._current = None
         pid = os.getpid()
         process = snapshot_hook_without_result
         process.status = Process.StatusChoices.RUNNING
@@ -2186,7 +2187,7 @@ print(local)
         from archivebox.core.models import Snapshot
         from archivebox.machine.models import Process
 
-        machine_models._CURRENT_MACHINE = None
+        machine_models.Machine._current = None
         process = snapshot_hook_without_result
         process.status = Process.StatusChoices.RUNNING
         process.pid = os.getpid()
@@ -2221,7 +2222,7 @@ print(local)
         from django.test.utils import CaptureQueriesContext
 
         process = snapshot_hook_without_result
-        machine_models._CURRENT_MACHINE = process.machine
+        machine_models.Machine._current = process.machine
         old_started_at = timezone.now() - timedelta(hours=1)
         process.status = Process.StatusChoices.RUNNING
         process.pid = os.getpid()
@@ -2318,7 +2319,7 @@ print(local)
         import archivebox.machine.models as machine_models
         from archivebox.machine.models import Process
 
-        machine_models._CURRENT_MACHINE = None
+        machine_models.Machine._current = None
         _, result = real_snapshot_hook_projection
         process = real_second_snapshot_hook_process
         process.status = Process.StatusChoices.RUNNING
@@ -2357,7 +2358,7 @@ print(local)
 
         # The live UI sizes each hook badge by its duration: finished hooks
         # need their real run span, running ones their start to grow from.
-        machine_models._CURRENT_MACHINE = None
+        machine_models.Machine._current = None
         _, result = real_snapshot_hook_projection
         result.refresh_from_db()
         assert result.start_ts is not None and result.end_ts is not None
@@ -2424,7 +2425,7 @@ print(local)
         from archivebox.core.models import ArchiveResult
         from archivebox.machine.models import Process
 
-        machine_models._CURRENT_MACHINE = None
+        machine_models.Machine._current = None
         port = urlsplit(live_server.url).port
         set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}")
         started_at = timezone.now() - timedelta(seconds=10)
@@ -2562,7 +2563,7 @@ print(local)
         import archivebox.machine.models as machine_models
         from archivebox.machine.models import Process
 
-        machine_models._CURRENT_MACHINE = None
+        machine_models.Machine._current = None
         process = real_second_snapshot_hook_process
         assert process.status == Process.StatusChoices.EXITED
         assert process.exit_code == 0
@@ -2618,7 +2619,7 @@ print(local)
         # "59h+": the timer counted from Snapshot.created_at because
         # downloaded_at is only set when a capture completes.
         process, _result = real_snapshot_hook_projection
-        machine_models._CURRENT_MACHINE = process.machine
+        machine_models.Machine._current = process.machine
         now = timezone.now()
         type(snapshot).objects.filter(pk=snapshot.pk).update(created_at=now - timedelta(hours=59), retry_at=now - timedelta(hours=1))
         assert process.status == Process.StatusChoices.EXITED
@@ -3076,7 +3077,7 @@ class TestLiveProgressDisplayWindow:
         from archivebox.tests.test_ui_admin_links import _create_machine
 
         process = snapshot_hook_without_result
-        machine_models._CURRENT_MACHINE = process.machine
+        machine_models.Machine._current = process.machine
         process.status = Process.StatusChoices.RUNNING
         process.pid = os.getpid()
         process.ended_at = None

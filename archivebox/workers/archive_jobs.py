@@ -14,7 +14,8 @@ from django.db.models import Case, Count, IntegerField, Q, Value, When
 from django.utils import timezone
 
 from archivebox.config import CONSTANTS
-from archivebox.machine.models import PROCESS_PID_NAMESPACE_KEY, Process, get_current_pid_namespace
+from archivebox.machine.models import PROCESS_PID_NAMESPACE_KEY, Process
+from django_machine_process.models import get_current_pid_namespace
 from archivebox.workers.models import ACTIVE_STATE_LEASE_SECONDS
 
 

@@ -3,6 +3,7 @@
 
 {% block admin_form_assets %}
   {{ block.super }}
+  <link rel="stylesheet" href="{% static 'django_machine_process/change_form.css' %}">
   <link rel="stylesheet" href="{% static 'admin/change_form.css' %}">
   {% if opts.model_name == 'snapshot' %}<script src="{% static 'admin-snapshot-previews.js' %}" defer></script>{% endif %}
 {% endblock %}

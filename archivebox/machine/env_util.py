@@ -2,54 +2,13 @@ __package__ = "archivebox.machine"
 
 import json
 import logging
-import re
-import shlex
-from typing import Any
 
+from functools import partial
+from django_machine_process import env_util
+from archivebox.config.common import is_sensitive_config_key
 
-SHELL_ENV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-
-
-def stringify_env_value(value: Any) -> str:
-    if value is None:
-        return ""
-    if isinstance(value, str):
-        return value
-    if isinstance(value, bool):
-        return "True" if value else "False"
-    return json.dumps(value, separators=(",", ":"))
-
-
-def is_redacted_env_key(key: str) -> bool:
-    from archivebox.config.common import is_sensitive_config_key
-
-    # Old rows can still contain passwords and plugin credentials inline.
-    # Preserve the broader KEY exclusion used by shell exports as well.
-    return "KEY" in str(key or "").upper() or is_sensitive_config_key(key)
-
-
-def redact_env(env: dict[str, Any] | None) -> dict[str, Any]:
-    if not isinstance(env, dict):
-        return {}
-    return {str(key): value for key, value in env.items() if key is not None and not is_redacted_env_key(str(key))}
-
-
-def env_to_dotenv_text(env: dict[str, Any] | None) -> str:
-    redacted_env = redact_env(env)
-    return "\n".join(
-        f"{key}={shlex.quote(stringify_env_value(value))}"
-        for key, value in sorted(redacted_env.items())
-        if value is not None and SHELL_ENV_KEY_RE.fullmatch(str(key))
-    )
-
-
-def env_to_shell_exports(env: dict[str, Any] | None) -> str:
-    redacted_env = redact_env(env)
-    return " ".join(
-        f"{key}={shlex.quote(stringify_env_value(value))}"
-        for key, value in sorted(redacted_env.items())
-        if value is not None and SHELL_ENV_KEY_RE.fullmatch(str(key))
-    )
+env_to_shell_exports = partial(env_util.env_to_shell_exports, sensitive=is_sensitive_config_key)
+env_to_dotenv_text = partial(env_util.env_to_dotenv_text, sensitive=is_sensitive_config_key)
 
 
 def migrate_process_env(*, batch_size=500, wait_for_turn=None) -> int:

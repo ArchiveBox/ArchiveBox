@@ -487,7 +487,8 @@ class TestRunDaemonMode:
         from django.utils import timezone
 
         from archivebox.core.takeover_util import RUNNER_ACTIVE_WORKER_TYPE
-        from archivebox.machine.models import Machine, PROCESS_PID_NAMESPACE_KEY, Process, get_current_pid_namespace
+        from archivebox.machine.models import Machine, PROCESS_PID_NAMESPACE_KEY, Process
+        from django_machine_process.models import get_current_pid_namespace
         from archivebox.tests.test_orm_helpers import use_archivebox_db
 
         env = cli_env(PLUGINS="__archivebox_test_no_plugins__")

@@ -172,6 +172,7 @@ dependencies = [
     { name = "django-extensions" },
     { name = "django-folder-sidebar" },
     { name = "django-key-value-editor" },
+    { name = "django-machine-process" },
     { name = "django-migration-live-progress" },
     { name = "django-ninja" },
     { name = "django-object-actions" },
@@ -346,6 +347,7 @@ requires-dist = [
     { name = "django-extensions", specifier = ">=3.2.3" },
     { name = "django-folder-sidebar", url = "https://github.com/ArchiveBox/django-folder-sidebar/archive/4fe8e7cc1086b5c5d55b84c7cea5883cc0a1be07.tar.gz" },
     { name = "django-key-value-editor", url = "https://github.com/ArchiveBox/django-key-value-editor/archive/9d9ad7949055f5b46c212b8c571bf77f1e433cc1.tar.gz" },
+    { name = "django-machine-process", url = "https://github.com/ArchiveBox/django-machine-process/archive/f2cb003bdd15def7e0239cf9fce2a843fb3319f2.tar.gz" },
     { name = "django-migration-live-progress", url = "https://github.com/ArchiveBox/django-migration-live-progress/archive/79efb41821b0f1490606f0b70f50793745828d54.tar.gz" },
     { name = "django-ninja", specifier = ">=1.7.3" },
     { name = "django-object-actions", specifier = ">=4.3.0" },
@@ -1327,6 +1329,32 @@ sdist = { hash = "sha256:0b508d87a88f20fd7af6a3ebdb334b2f69dfb1f12549cce91b71c4e
 
 [package.metadata]
 requires-dist = [{ name = "django", specifier = ">=5.2" }]
+
+[[package]]
+name = "django-machine-process"
+version = "0.1.0"
+source = { url = "https://github.com/ArchiveBox/django-machine-process/archive/f2cb003bdd15def7e0239cf9fce2a843fb3319f2.tar.gz" }
+dependencies = [
+    { name = "abxpkg" },
+    { name = "django" },
+    { name = "django-object-actions" },
+    { name = "django-queryset-pagination" },
+    { name = "psutil" },
+    { name = "py-machineid" },
+    { name = "rich" },
+]
+sdist = { hash = "sha256:735d0450b1cfc035f802500eb6d87083e9e8b3fd25302e3ce04db039262dbae9" }
+
+[package.metadata]
+requires-dist = [
+    { name = "abxpkg", specifier = ">=1.13.251" },
+    { name = "django", specifier = ">=6.0" },
+    { name = "django-object-actions", specifier = ">=4" },
+    { name = "django-queryset-pagination", specifier = ">=0.1.0" },
+    { name = "psutil", specifier = ">=6" },
+    { name = "py-machineid", specifier = ">=0.7" },
+    { name = "rich", specifier = ">=13" },
+]
 
 [[package]]
 name = "django-migration-live-progress"

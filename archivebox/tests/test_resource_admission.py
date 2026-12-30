@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from archivebox.machine.detect import cgroup_paths
+from django_machine_process.detect import cgroup_paths
 from archivebox.workers import resource_admission as resources
 from archivebox.workers.resource_admission import ResourceAdmission, disk_backed_swap_free_bytes
 
@@ -617,7 +617,7 @@ import sys
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "archivebox.core.settings")
 import django
 django.setup()
-from archivebox.machine.detect import cgroup_paths
+from django_machine_process.detect import cgroup_paths
 from archivebox.workers.resource_admission import ResourceAdmission
 admission = ResourceAdmission()
 print(json.dumps(admission.process_tree_memory()), flush=True)

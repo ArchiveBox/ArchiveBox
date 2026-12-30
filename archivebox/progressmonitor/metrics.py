@@ -17,7 +17,7 @@ from django.db.models import Count, Exists, OuterRef, Q, Subquery
 from django.utils import timezone
 
 from archivebox.config.constants import CONSTANTS
-from archivebox.machine.detect import LOW_DISK_THRESHOLD_GB, cpu_load_percent, get_live_system_stats
+from django_machine_process.detect import LOW_DISK_THRESHOLD_GB, cpu_load_percent, get_live_system_stats
 from archivebox.progressmonitor.collection import failed_load_count, refresh_context
 from archivebox.workers.resource_admission import resource_admission
 
@@ -259,7 +259,7 @@ def progress_metrics(user, *, crawl_id=None, snapshot_id=None, system_only=False
                 # sampler. Polls still use each worker's in-memory cache.
                 system = caches["progress"].get("progress-system-metrics") if owner_id is None else None
                 if owner_id is None and (system is None or time() - system["sampled_at"] >= REFRESH_SECONDS):
-                    system = get_live_system_stats(CONSTANTS.DATA_DIR, previous=system)
+                    system = get_live_system_stats(CONSTANTS.DATA_DIR, subdir="archive", previous=system)
                     caches["progress"].set("progress-system-metrics", system, timeout=3600)
                     # Publish once per sample; readers never start another sampler.
                     # Failure of this optional handoff must not hide UI metrics.

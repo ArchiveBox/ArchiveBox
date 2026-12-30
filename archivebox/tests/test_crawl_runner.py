@@ -773,7 +773,7 @@ def test_load_run_state_uses_real_lib_dir_for_machine_binary_config(tmp_path, he
         "CHROME_USER_DATA_DIR": "/tmp/stale-profile",
     }
     machine.save(update_fields=["config"])
-    machine_models._CURRENT_MACHINE = machine
+    machine_models.Machine._current = machine
 
     crawl = Crawl.objects.create(
         urls="https://example.com",
