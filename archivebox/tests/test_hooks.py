@@ -150,16 +150,17 @@ class TestJSONLParsing:
         assert records[-1]["status"] == "succeeded"
 
     def test_parse_jsonl_with_log_output(self, tmp_path):
-        """JSONL should be extracted from a shipped hook's mixed stdout."""
+        """Parser progress belongs on stderr so each stdout line is a record."""
         from archivebox.machine.models import Process
 
         process = self.run_parser_hook(tmp_path)
-        assert "parsing 1 files for urls..." in process.stdout
-        assert "2 URLs parsed" in process.stdout
+        assert "parsing 1 files for urls..." in process.stderr
         records = Process.parse_records_from_text(process.stdout)
 
+        assert records == [json.loads(line) for line in process.stdout.splitlines()]
         assert len(records) == 3
         assert records[-1]["status"] == "succeeded"
+        assert records[-1]["output_str"] == "2 URLs parsed"
 
     def test_ignore_invalid_json(self, tmp_path):
         """Malformed non-record lines must not hide real hook records."""
