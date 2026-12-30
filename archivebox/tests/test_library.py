@@ -415,11 +415,29 @@ def test_native_rss_rejects_writes_and_invalid_filters(admin_client):
     assert admin_client.get(endpoint, {"not_a_snapshot_field": "x"}, HTTP_HOST=ADMIN_TEST_HOST).status_code == 400
 
 
-def test_feed_key_does_not_inherit_browser_privileges(admin_client, django_user_model):
+def test_feed_key_does_not_inherit_browser_privileges(admin_client, admin_user, django_user_model):
+    from xml.etree import ElementTree
+
     from archivebox.api.models import APIToken
+    from archivebox.core.models import Snapshot
+    from archivebox.crawls.models import Crawl
 
     user = django_user_model.objects.create_user("no-feed-permission")
     token = APIToken.objects.create(created_by=user)
+    # A public index admits signed-out readers. The admin session must never
+    # expand the feed returned with a non-staff key beyond that public set.
+    set_machine_config(PUBLIC_INDEX=True)
+    crawl = Crawl.objects.create(urls="https://archivebox.io/", created_by=admin_user)
+    for url, permission in (("https://archivebox.io/", "public"), ("https://docs.archivebox.io/", "private")):
+        Snapshot.objects.create(url=url, title=url, crawl=crawl, config={"PERMISSIONS": permission})
+    public = admin_client.get("/admin/core/snapshot/export.rss", {"api_key": token.token}, HTTP_HOST=ADMIN_TEST_HOST)
+    assert public.status_code == 200
+    assert [item.findtext("title") for item in ElementTree.fromstring(response_body(public)).findall("./channel/item")] == [
+        "https://archivebox.io/"
+    ]
+
+    # Private collections must deny that same key even with the admin cookie.
+    set_machine_config(PUBLIC_INDEX=False)
     assert admin_client.get("/admin/core/snapshot/export.rss", {"api_key": token.token}, HTTP_HOST=ADMIN_TEST_HOST).status_code == 401
     user.is_staff = True
     user.save(update_fields=["is_staff"])

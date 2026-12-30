@@ -447,7 +447,7 @@ def test_snapshot_page_links_navigate_real_rows(live_server, browser_runtime, ad
         browser.close()
 
 
-def test_snapshot_pagination_fits_the_table(live_server, browser_runtime, admin_user, crawl, paginated_snapshots):
+def test_snapshot_pagination_fits_the_table(live_server, browser_runtime, admin_user, crawl, paginated_snapshots, tmp_path):
     from playwright.sync_api import expect, sync_playwright
 
     from archivebox.core.models import Snapshot
@@ -483,15 +483,12 @@ def test_snapshot_pagination_fits_the_table(live_server, browser_runtime, admin_
         expect(pager.get_by_role("link", name="Page 4", exact=True)).to_be_visible()
         expect(pager.get_by_role("link", name="Page 27", exact=True)).to_be_visible()
         expect(pager.locator("[aria-current=page]")).to_have_text("12")
-        assert pager.get_by_role("link", name="Next", exact=True).evaluate(
-            """link => {
-                const style = getComputedStyle(link);
-                const toolbar = getComputedStyle(document.querySelector('#changelist-toolbar-filter-toggle'));
-                return style.backgroundColor === toolbar.backgroundColor &&
-                    style.borderTopColor === toolbar.borderTopColor &&
-                    style.borderTopWidth === toolbar.borderTopWidth;
-            }""",
-        )
+        pager.screenshot(path=str(tmp_path / "pagination.png"))
+        # Compare computed properties separately so a regression identifies the mismatched color or border.
+        style = "el => { const s = getComputedStyle(el); return [s.backgroundColor, s.borderTopColor, s.borderTopWidth]; }"
+        assert pager.get_by_role("link", name="Next", exact=True).evaluate(style) == page.locator(
+            "#changelist-toolbar-filter-toggle"
+        ).evaluate(style)
         alignment = pager.evaluate(
             """nav => {
                 const previous = nav.querySelector('a[rel=prev]').getBoundingClientRect();
