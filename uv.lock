@@ -345,7 +345,7 @@ requires-dist = [
     { name = "django-extensions", specifier = ">=3.2.3" },
     { name = "django-folder-sidebar", url = "https://github.com/ArchiveBox/django-folder-sidebar/archive/4fe8e7cc1086b5c5d55b84c7cea5883cc0a1be07.tar.gz" },
     { name = "django-key-value-editor", url = "https://github.com/ArchiveBox/django-key-value-editor/archive/9d9ad7949055f5b46c212b8c571bf77f1e433cc1.tar.gz" },
-    { name = "django-machine-process", url = "https://github.com/ArchiveBox/django-machine-process/archive/45fa5452b45b7cf21667a9d93ec166787795b42c.tar.gz" },
+    { name = "django-machine-process", url = "https://github.com/ArchiveBox/django-machine-process/archive/f2cb003bdd15def7e0239cf9fce2a843fb3319f2.tar.gz" },
     { name = "django-migration-live-progress", url = "https://github.com/ArchiveBox/django-migration-live-progress/archive/79efb41821b0f1490606f0b70f50793745828d54.tar.gz" },
     { name = "django-ninja", specifier = ">=1.7.3" },
     { name = "django-object-actions", specifier = ">=4.3.0" },
@@ -1331,7 +1331,7 @@ requires-dist = [{ name = "django", specifier = ">=5.2" }]
 [[package]]
 name = "django-machine-process"
 version = "0.1.0"
-source = { url = "https://github.com/ArchiveBox/django-machine-process/archive/45fa5452b45b7cf21667a9d93ec166787795b42c.tar.gz" }
+source = { url = "https://github.com/ArchiveBox/django-machine-process/archive/f2cb003bdd15def7e0239cf9fce2a843fb3319f2.tar.gz" }
 dependencies = [
     { name = "abxpkg" },
     { name = "django" },
@@ -1341,7 +1341,7 @@ dependencies = [
     { name = "py-machineid" },
     { name = "rich" },
 ]
-sdist = { hash = "sha256:c34ad27d363c71d10b4006b7075f9bc602ef14d4f95ef411e923a092a96cb1b4" }
+sdist = { hash = "sha256:735d0450b1cfc035f802500eb6d87083e9e8b3fd25302e3ce04db039262dbae9" }
 
 [package.metadata]
 requires-dist = [

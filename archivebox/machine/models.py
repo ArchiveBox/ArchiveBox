@@ -485,7 +485,7 @@ class Process(machine_models.Process, ModelWithDeleteAfter):
 
     objects = ProcessManager()  # pyright: ignore[reportIncompatibleVariableOverride]
 
-    class Meta(ModelWithDeleteAfter.Meta):
+    class Meta(machine_models.Process.Meta, ModelWithDeleteAfter.Meta):
         app_label = "machine"
         verbose_name = "Process"
         verbose_name_plural = "Processes"
