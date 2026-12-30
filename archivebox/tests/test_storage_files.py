@@ -2299,12 +2299,8 @@ def test_storage_pages_past_pending_plugin_retries(crawl):
     # using the last row read even when the worker can publish none of them.
     expected = [ordered[1].pk, ordered[0].pk]
     assert list(Snapshot.settled().order_by("-pk").values_list("pk", flat=True)) == expected
-    progress = {}
     with CaptureQueriesContext(connection) as queries:
-        assert [row.pk for row in sealed_captures(None, set(), progress=progress) if isinstance(row, Snapshot)] == expected
-    # Exclude pending retries across page boundaries. Discovery knows
-    # the eligible total but cannot advance worker completion.
-    assert progress == {"total": len(expected)}
+        assert [row.pk for row in sealed_captures(None, set()) if isinstance(row, Snapshot)] == expected
     # Applying the JSON lookup in WHERE causes a full scan and sort per
     # page on PostgreSQL even with an index on the pagination key.
     for query in queries:
@@ -2355,6 +2351,25 @@ def test_scanner_queues_only_and_worker_rechecks_seal(snapshot, settings, tmp_pa
     job.refresh_from_db()
     assert (job.status, job.exit_code) == ("exited", 0)
     assert remote.read_bytes() == output.read_bytes()
+    assert not archive_job_progress()
+
+    # A full pass still inspects the published capture. A checkpoint hit
+    # must contribute neither a completed capture nor a pending upload.
+    counts = {"done": 0, "total": 0}
+    verified = {}
+    since = reconcile(storages["archive"], verified, progress=counts)
+    assert counts == {"done": 0, "total": 0}
+    # A seal notification can find late symlinks on an already checked
+    # snapshot. Two new entries are one capture, even without a new body.
+    for name in ("first", "second"):
+        output.with_name(name).symlink_to(output.name)
+    retry = {(type(snapshot), snapshot.pk)}
+    reconcile(storages["archive"], verified, since=since, retry=retry, progress=counts)
+    assert (counts["done"], counts["total"]) == (1, 1)
+    for name in ("first", "second"):
+        assert remote.with_name(name).read_bytes() == output.read_bytes()
+    reconcile(storages["archive"], verified, progress=counts)
+    assert (counts["done"], counts["total"]) == (1, 1)
     assert not archive_job_progress()
 
 

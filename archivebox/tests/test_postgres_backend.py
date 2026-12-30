@@ -1772,11 +1772,21 @@ def test_storage_progress_across_workers(request, tmp_path, engine, resume):
         + """
 import os
 from django.utils import timezone
-from archivebox.storage.workers import reconcile, scan_captures
+from archivebox.storage.workers import reconcile, scan_captures, upload_capture
 from archivebox.workers.archive_jobs import UPLOAD_WORKER_TYPE
 from archivebox.storage.backends import archive_storage
 storage = archive_storage()
 crawl = Crawl.objects.create(urls="https://www.postgresql.org/docs/current/")
+# A local, already published snapshot appears in the same scan as the two
+# uploads. A restarted worker can also encounter it first in a recovered job.
+# Neither discovery nor a successful checkpoint hit is upload work.
+unchanged = Snapshot.objects.create(crawl=crawl, url="https://www.postgresql.org/support/", status="started", downloaded_at=timezone.now())
+unchanged.output_dir.mkdir(parents=True)
+unchanged.write_index_jsonl()
+assert unchanged.seal()
+assert upload_capture(unchanged, storage)
+if RESUME:
+    list(scan_captures([unchanged], worker_type=UPLOAD_WORKER_TYPE))
 for index, url in enumerate((crawl.urls, "https://www.postgresql.org/about/")):
     snapshot = Snapshot.objects.create(crawl=crawl, url=url, status="started", downloaded_at=timezone.now())
     path = snapshot.output_dir / "title/title.txt"
@@ -1789,9 +1799,7 @@ for index, url in enumerate((crawl.urls, "https://www.postgresql.org/about/")):
         remote.parent.mkdir(parents=True)
         os.mkfifo(remote)
         print("UPLOADING " + str(remote), flush=True)
-    # Two separately queued pages can outlive the process that discovered
-    # them. The replacement must see the full pending count before its
-    # first new scan, even if the second transfer stalls.
+    # Only these two captures require work, even across separate pages.
     if RESUME:
         list(scan_captures([snapshot], worker_type=UPLOAD_WORKER_TYPE))
 reconcile(storage, {})
@@ -1823,6 +1831,7 @@ with override_settings(ARCHIVE_STORAGE_UPLOAD=False):
     row, = rows
     assert row["unit"] == "captures", row
     assert row["label"] == "Uploading captures" and row["done"] == 1 and row["total"] == 2 and not row["queued"], row
+    assert row["indeterminate"], row
     # Monitoring may read a peer's counter. A worker must opt in
     # explicitly to see any other machine's queue.
     assert not Process.objects.archive_jobs(["storage-upload"]).filter(status="queued").exists()

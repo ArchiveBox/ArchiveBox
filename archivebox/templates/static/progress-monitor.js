@@ -1414,7 +1414,7 @@
         // Keep the same elements across polls so the activity indicators
         // don't restart and an empty queue removes only its own row.
         while (jobs.childElementCount > active.length) jobs.lastElementChild.remove();
-        active.forEach(({label, done, total, unit, queued, detail, start, rate}, index) => {
+        active.forEach(({label, done, total, unit, queued, detail, start, rate, indeterminate}, index) => {
             if (!jobs.children[index]) jobs.append(jobTemplate.content.cloneNode(true));
             const row = jobs.children[index];
             const heading = row.querySelector('b');
@@ -1423,18 +1423,19 @@
             row.querySelector('[data-status]').textContent = queued ? 'Queued' : '';
             const bar = row.querySelector('progress');
             bar.setAttribute('aria-label', label);
-            // Before the worker measures a batch we only know how many
-            // requests are waiting. Don't present that as a measured 0%.
+            // Workers can discover more work as they go. The counts so far
+            // are real, but only a known final total supports a percent or ETA.
             const waiting = queued && !done;
-            if (waiting) bar.removeAttribute('value');
+            const measured = !waiting && !indeterminate;
+            if (!measured) bar.removeAttribute('value');
             else bar.value = done / total;
-            row.querySelector('strong').textContent = waiting ? '' : Math.floor(100 * done / total) + '%';
+            row.querySelector('strong').textContent = measured ? Math.floor(100 * done / total) + '%' : '';
             const count = (waiting ? '' : done.toLocaleString() + '/') + total.toLocaleString();
             const stats = [count + ' ' + (total === 1 ? unit.replace(/s$/, '') : unit)];
             const elapsed = start ? Math.max(0, now - start) : 0;
             if (elapsed >= 1) stats.push(formatDuration(elapsed));
             if (!rate && done && elapsed > 0) rate = done / elapsed;
-            if (!queued && rate > 0) stats.push('ETA ~' + formatDuration(Math.max(1, (total - done) / rate)));
+            if (measured && !queued && rate > 0) stats.push('ETA ~' + formatDuration(Math.max(1, (total - done) / rate)));
             row.querySelector('.abx-count').textContent = stats.join(' · ');
             row.querySelector('.abx-name').textContent = detail || '';
         });

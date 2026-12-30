@@ -454,13 +454,19 @@ def _upload_capture(capture, storage, since, candidates, stack, automatic, retry
     from archivebox.config.constants import CONSTANTS
 
     def report_work():
-        # Checkpoint hits, cached files and rejected ownership never
-        # reach this point. Publish only while the worker is doing I/O.
+        # A directory, queued ID or successful checkpoint check proves nothing
+        # about pending work. Only the worker knows that a migration, a batch
+        # of files or a symlink needs I/O. All three can occur in one capture.
         if progress and isinstance(capture, Snapshot):
             from archivebox.workers.archive_jobs import archive_progress
 
             job, counts = progress
             if not job.stdout:
+                # Only completed captures and this one in flight are known.
+                # Do not accumulate failed attempts on retry, or extrapolate
+                # a percent or ETA from the work discovered so far.
+                counts["total"] = counts["done"] + 1
+                counts["indeterminate"] = True
                 archive_progress(job, counts, detail=Snapshot.extract_domain_from_url(capture.url))
 
     legacy = []
@@ -1002,7 +1008,7 @@ def upload(kind, pk):
     upload_capture(capture, storage)
 
 
-def local_capture_pages(rows, progress=None):
+def local_capture_pages(rows):
     from uuid import UUID
     from archivebox.config.constants import CONSTANTS
     from archivebox.core.models import Snapshot
@@ -1058,10 +1064,6 @@ def local_capture_pages(rows, progress=None):
             seen.update(dict.fromkeys(paths))
             yield rows.filter(pk__in=paths)
     if snapshots:
-        # Discovery already has the local working set. Give every page
-        # the same total without another walk, SQL count or job history.
-        if progress is not None:
-            progress["total"] = len(seen)
         # Keep only IDs between queries. Recheck eligibility when loading the
         # page because another worker may have requeued a capture meanwhile.
         for batch in batched(sorted(interrupted, key=interrupted.__getitem__), 256):
@@ -1073,13 +1075,10 @@ def local_capture_pages(rows, progress=None):
         # so its bytes are counted only once toward cache eviction.
         timestamps = (p.name for p in _directories(CONSTANTS.ARCHIVE_DIR) if p.name.replace(".", "", 1).isdigit())
         for batch in batched(timestamps, 256):
-            page = [row for row in rows.filter(timestamp__in=batch) if row.pk not in seen]
-            if progress is not None:
-                progress["total"] += len(page)
-            yield page
+            yield [row for row in rows.filter(timestamp__in=batch) if row.pk not in seen]
 
 
-def sealed_captures(since, retry, *, models=None, progress=None):
+def sealed_captures(since, retry, *, models=None):
     from django.db.models import Q
     from archivebox.core.models import Snapshot, SnapshotQuerySet
     from archivebox.crawls.models import Crawl
@@ -1100,7 +1099,7 @@ def sealed_captures(since, retry, *, models=None, progress=None):
             rows = rows.select_related("created_by").only("id", "created_at", "urls", "created_by__username")
         rows = rows.order_by("-pk")
         if since is None:
-            for page in local_capture_pages(rows, progress):
+            for page in local_capture_pages(rows):
                 yield from (capture for capture in page if not capture.has_retry_plugins)
             continue
         remaining = rows
@@ -1118,8 +1117,6 @@ def sealed_captures(since, retry, *, models=None, progress=None):
                     continue
                 paths = snapshot_roots(capture) if model is Snapshot else (capture.output_dir,)
                 if any(path.is_dir() and not path.is_symlink() for path in paths):
-                    if progress is not None and model is Snapshot:
-                        progress["total"] += 1
                     yield capture
                 else:
                     retry.discard((model, capture.pk))
@@ -1297,7 +1294,7 @@ def scan_captures(captures, *, worker_type):
         yield job, {row.pk for row in page if hasattr(row, "resume_from")}
 
 
-def queued_captures(jobs, *, worker_type, progress=None):
+def queued_captures(jobs, *, worker_type):
     from uuid import UUID
     from django.db.models.functions import Now
     from archivebox.core.models import Snapshot
@@ -1314,11 +1311,6 @@ def queued_captures(jobs, *, worker_type, progress=None):
     # The worker pulls one page at a time, keeping the queue bounded even
     # when discovery is much faster than a multi-gigabyte transfer.
     resumed = list(pending[:50])
-    # After a restart, these jobs run before discovery yields its first
-    # page. Count their existing inputs once until the scanner supplies
-    # the full total. A resumed job inside a pass shares that pass's count.
-    if progress is not None and not progress["total"]:
-        progress["total"] = sum(item.startswith(f"{Snapshot._meta.label_lower}:") for job in resumed for item in job.cmd[1:])
     for job, interrupted in chain(((job, None) for job in resumed), jobs):
         with storage_claim(job) as lost:
             if lost is None:
@@ -1389,10 +1381,10 @@ def reconcile(storage, verified, *, since=None, retry=None, max_bytes=0, min_age
 
     worker = archive_jobs()[UPLOAD_WORKER_TYPE]
     jobs = chain.from_iterable(
-        scan_captures(worker["scan"](since, retry, models=(model,), progress=progress), worker_type=UPLOAD_WORKER_TYPE)
+        scan_captures(worker["scan"](since, retry, models=(model,)), worker_type=UPLOAD_WORKER_TYPE)
         for model in (Snapshot, Crawl)
     )
-    for job, capture, resuming in queued_captures(jobs, worker_type=UPLOAD_WORKER_TYPE, progress=progress):
+    for job, capture, resuming in queued_captures(jobs, worker_type=UPLOAD_WORKER_TYPE):
         # Each incremental pass drains an entire batch of newer seals. Don't
         # let that queue jump ahead of every interrupted upload after restart.
         # Imports and cache checks still yield between captures.
@@ -1417,9 +1409,9 @@ def reconcile(storage, verified, *, since=None, retry=None, max_bytes=0, min_age
                 retry_since=since if identity in retry else None,
                 progress=(job, progress),
             ):
-                # Rechecking a recovered path during discovery must not
-                # count it a second time. Reuse the worker's own watermark.
-                if isinstance(capture, Snapshot) and key not in verified:
+                # A successful walk can be entirely unchanged. Only finish a
+                # capture for which this worker actually published progress.
+                if job.stdout:
                     progress["done"] += 1
                 verified[key] = before
             else:
