@@ -76,8 +76,9 @@ def keycloak():
         subprocess.run(["docker", "rm", "--force", name], check=True, capture_output=True)
 
 
-@pytest.mark.parametrize("protocol", ["oidc", "saml"])
-@pytest.mark.parametrize(
+# CI gives each protocol its own Docker host. Share the policy cases and
+# login assertions so both protocols exercise the same security boundaries.
+LOGIN_MODES = pytest.mark.parametrize(
     "mode,security_mode",
     [
         *(
@@ -93,7 +94,15 @@ def keycloak():
         *((policy, "safe-subdomains-fullreplay") for policy in ("approval", "closed", "collision", "connect")),
     ],
 )
+
+
+@pytest.mark.parametrize("protocol", ["oidc"])
+@LOGIN_MODES
 def test_real_provider_login(keycloak, initialized_archive, browser_runtime, protocol, mode, security_mode):
+    check_real_provider_login(keycloak, initialized_archive, browser_runtime, protocol, mode, security_mode)
+
+
+def check_real_provider_login(keycloak, initialized_archive, browser_runtime, protocol, mode, security_mode):
     base, admin_password = keycloak
     response = requests.post(
         f"{base}/realms/master/protocol/openid-connect/token",

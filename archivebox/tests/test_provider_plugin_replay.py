@@ -28,23 +28,9 @@ from .conftest import cli_env, get_free_port, run_archivebox_cmd, start_archiveb
 DOCUMENT_PROVIDERS = {"microsoft365", "notion", "figma", "tldraw", "excalidraw", "drawio", "miro", "canva", "protondocs", "iwork"}
 
 
-@pytest.mark.parametrize(
-    "plugin",
-    [
-        "nextcloud",
-        "drawio",
-        "protondocs",
-        "protondrive",
-        "box",
-        "tldraw",
-        "excalidraw",
-        "notion",
-        "onedrive",
-        "microsoft365",
-        "iclouddrive",
-        "wetransfer",
-    ],
-)
+# CI schedules files independently. Balance measured capture times across
+# the three files so each hosted runner still needs only one browser at once.
+@pytest.mark.parametrize("plugin", ["nextcloud", "protondocs", "onedrive", "iclouddrive"])
 def test_public_provider_capture_and_replay(plugin, initialized_archive, browser_runtime):
     capture_and_replay(plugin, initialized_archive, browser_runtime)
 
