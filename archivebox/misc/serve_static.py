@@ -815,11 +815,14 @@ def _render_text_preview_document(
     controls = ""
     options = get_file_previewers(title, read_prefix=lambda limit: text[:limit].encode("utf-8")[:limit])
     if get_document_previewers().keys() & options.keys():
+        # Template tags also render saved text without an HTTP request. Only
+        # the file endpoint has per-request routing and toolbar parameters.
+        config = getattr(request, "archivebox_config", None)
         controls = loader.render_to_string(
             "static/preview_mode.html",
             {
                 "standalone": True,
-                "isolated_snapshot": getattr(request, "archivebox_config", None) and request.archivebox_config.USES_SUBDOMAIN_ROUTING,
+                "isolated_snapshot": config and config.USES_SUBDOMAIN_ROUTING,
                 "fetch_source": fetch_source,
                 "previewers": [name for name, provider in options.items() if not provider],
                 "markdown": suffix in {".md", ".markdown"},
@@ -844,7 +847,7 @@ def _render_text_preview_document(
             if heading and title_match and html.unescape(heading[2]).strip() == html.unescape(title_match[1]).strip():
                 rendered = rendered[: heading.start(1)] + rendered[heading.end(1) :]
             rendered = rendered.replace("<body>", "<body>" + document_header, 1)
-        if request.GET.get("titlebar") == "0":
+        if request is not None and request.GET.get("titlebar") == "0":
             return rendered
         body = f'<iframe class="document-preview" sandbox="" title="{escaped_title}" srcdoc="{html.escape(rendered)}"></iframe>'
     return f"""<!doctype html>

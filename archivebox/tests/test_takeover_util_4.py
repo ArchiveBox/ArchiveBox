@@ -274,18 +274,20 @@ def test_live_update_yields_to_server_then_reclaims_real_sqlite_indexing(tmp_pat
             assert {row[0] for row in db.execute("SELECT snapshot_id FROM search_index")} == {pk.hex for pk in snapshot_ids}
         # A peer may have filled some gaps during takeover. Check the actual
         # local store after shutdown without running another reconciliation.
-        from abx_plugins.plugins.search_backend_sonic.daemon import is_port_listening, load_sonic_config
-        from abx_plugins.plugins.search_backend_sonic.update import missing_ids
+        from abx_plugins.plugins.search_backend_sonic.daemon import is_port_listening, is_sonic_backend_enabled, load_sonic_config
+        from abx_plugins.plugins.search_backend_sonic.update import scan
         import time
 
         config = load_sonic_config(env)
+        # A disabled backend can return an empty scan without checking any IDs.
+        assert is_sonic_backend_enabled(config)
         with subprocess.Popen([env["SONIC_BINARY"], "-c", "config.cfg"], cwd=tmp_path / "sonic") as sonic:
             try:
                 deadline = time.monotonic() + 10
                 while not is_port_listening(config.SEARCH_BACKEND_SONIC_HOST_NAME, config.SEARCH_BACKEND_SONIC_PORT):
                     assert sonic.poll() is None and time.monotonic() < deadline
                     time.sleep(0.05)
-                assert missing_ids(config, [pk.hex for pk in snapshot_ids], None)[0] == []
+                assert scan(env, [pk.hex for pk in snapshot_ids]) == []
             finally:
                 sonic.terminate()
         assert_no_processes_for_data_dir(tmp_path, timeout=12)
