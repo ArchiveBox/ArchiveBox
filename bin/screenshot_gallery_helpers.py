@@ -1324,6 +1324,25 @@ def recipe_output_succeeded(snapshot_id, owner, output_plugin):
     ).exists()
 
 
+def prepare_snapshot_view(path):
+    """Resolve a gallery timegate URL to a sealed capture before checking the final route."""
+    from archivebox.core.models import Snapshot
+    from archivebox.core.routes_util import build_snapshot_detail_path
+
+    # The source query identifies the capture. The fragment selects the saved
+    # output and must reach the viewer unchanged, including its own query.
+    source, separator, fragment = path.removeprefix("/archive/").partition("#")
+    snapshots = Snapshot.objects.filter(url=source, status=Snapshot.StatusChoices.SEALED)
+    if not snapshots.exists():
+        subprocess.run(
+            [sys.executable, "-m", "archivebox", "add", "--no-only-new", "--tag=screenshot-library", source],
+            stdout=sys.stderr,
+            check=True,
+        )
+    snapshot = snapshots.latest("bookmarked_at")
+    return build_snapshot_detail_path(snapshot.archive_path_from_db) + separator + fragment
+
+
 def file_browser_preview(snapshot_id, plugin):
     """Show real saved files for plugins without a selectable output card."""
     from urllib.parse import quote
