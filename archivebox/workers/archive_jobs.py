@@ -169,6 +169,8 @@ def _job_size(job, command, queued):
 job_queue = JobQueue(
     registry=archive_jobs,
     process=Process,
+    queued_status=Process.StatusChoices.QUEUED,
+    running_status=Process.StatusChoices.RUNNING,
     query=Process.objects.archive_jobs,
     count=_job_size,
     resuming=Q(cmd__4="--resume"),

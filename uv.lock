@@ -173,6 +173,7 @@ dependencies = [
     { name = "django-extensions" },
     { name = "django-folder-sidebar" },
     { name = "django-key-value-editor" },
+    { name = "django-live-progress" },
     { name = "django-machine-process" },
     { name = "django-migration-live-progress" },
     { name = "django-model-workers" },
@@ -193,6 +194,7 @@ dependencies = [
     { name = "django-storages", extra = ["s3"] },
     { name = "django-streaming-zip" },
     { name = "django-stubs" },
+    { name = "django-supervisord-takeover" },
     { name = "django-tag-editor" },
     { name = "django-template-streaming" },
     { name = "django-url-rules" },
@@ -350,9 +352,10 @@ requires-dist = [
     { name = "django-extensions", specifier = ">=3.2.3" },
     { name = "django-folder-sidebar", url = "https://github.com/ArchiveBox/django-folder-sidebar/archive/4fe8e7cc1086b5c5d55b84c7cea5883cc0a1be07.tar.gz" },
     { name = "django-key-value-editor", url = "https://github.com/ArchiveBox/django-key-value-editor/archive/b833afd48ed41b3c23f071d4c8c272f000f5b70c.tar.gz" },
+    { name = "django-live-progress", url = "https://github.com/ArchiveBox/django-live-progress/archive/2520691ab70dada86807ca78cf37b7737038c743.tar.gz" },
     { name = "django-machine-process", url = "https://github.com/ArchiveBox/django-machine-process/archive/f2cb003bdd15def7e0239cf9fce2a843fb3319f2.tar.gz" },
     { name = "django-migration-live-progress", url = "https://github.com/ArchiveBox/django-migration-live-progress/archive/79efb41821b0f1490606f0b70f50793745828d54.tar.gz" },
-    { name = "django-model-workers", url = "https://github.com/ArchiveBox/django-model-workers/archive/95110732eede68205d18a9f6ea2720b2179420f7.tar.gz" },
+    { name = "django-model-workers", url = "https://github.com/ArchiveBox/django-model-workers/archive/0f1926c2c73f20f50ec12616d6dae2d9a540da6d.tar.gz" },
     { name = "django-ninja", specifier = ">=1.7.3" },
     { name = "django-object-actions", specifier = ">=4.3.0" },
     { name = "django-permission-grid", url = "https://github.com/ArchiveBox/django-permission-grid/archive/7846656b45eadf1fbbd61b48488a96fb59c303fa.tar.gz" },
@@ -371,6 +374,7 @@ requires-dist = [
     { name = "django-storages", extras = ["s3"], specifier = ">=1.14.6" },
     { name = "django-streaming-zip", url = "https://github.com/ArchiveBox/django-streaming-zip/archive/f3ff770966ae818646717deacb8d799a8f25cafc.tar.gz" },
     { name = "django-stubs", specifier = ">=6.1.3" },
+    { name = "django-supervisord-takeover", url = "https://github.com/ArchiveBox/django-supervisord-takeover/archive/8fae262cc1267a1a3437035a6dec8f51f0009d6f.tar.gz" },
     { name = "django-tag-editor", url = "https://github.com/ArchiveBox/django-tag-editor/archive/659ecf9bb438a334b5c2cfda3df9627cdc8821e2.tar.gz" },
     { name = "django-template-streaming", url = "https://github.com/ArchiveBox/django-template-streaming/archive/a61650b3937f97703941ddaadbbebd62f311232e.tar.gz" },
     { name = "django-url-rules", url = "https://github.com/ArchiveBox/django-url-rules/archive/67c3761eb6a6694cb539cff76e7bca1c9a3db745.tar.gz" },
@@ -1351,6 +1355,24 @@ sdist = { hash = "sha256:ceac1d29956cb1c9a7563d086fb71ea285d72c4410992f515372614
 requires-dist = [{ name = "django", specifier = ">=5.2" }]
 
 [[package]]
+name = "django-live-progress"
+version = "0.1.0"
+source = { url = "https://github.com/ArchiveBox/django-live-progress/archive/2520691ab70dada86807ca78cf37b7737038c743.tar.gz" }
+dependencies = [
+    { name = "cryptography" },
+    { name = "django" },
+    { name = "psutil" },
+]
+sdist = { hash = "sha256:26baa7d3f5e08fe4d83c81dbef4738093f6037cd42e010e61fb4901e312a3792" }
+
+[package.metadata]
+requires-dist = [
+    { name = "cryptography", specifier = ">=44" },
+    { name = "django", specifier = ">=6.0" },
+    { name = "psutil", specifier = ">=6" },
+]
+
+[[package]]
 name = "django-machine-process"
 version = "0.1.0"
 source = { url = "https://github.com/ArchiveBox/django-machine-process/archive/f2cb003bdd15def7e0239cf9fce2a843fb3319f2.tar.gz" }
@@ -1395,22 +1417,23 @@ requires-dist = [
 [[package]]
 name = "django-model-workers"
 version = "0.1.0"
-source = { url = "https://github.com/ArchiveBox/django-model-workers/archive/95110732eede68205d18a9f6ea2720b2179420f7.tar.gz" }
+source = { url = "https://github.com/ArchiveBox/django-model-workers/archive/0f1926c2c73f20f50ec12616d6dae2d9a540da6d.tar.gz" }
 dependencies = [
     { name = "atomicwrites" },
     { name = "django" },
     { name = "psutil" },
 ]
-sdist = { hash = "sha256:f03aff60dc35575c695fa4382afb81e49e10fb35ee2970b91f3cee04a554e201" }
+sdist = { hash = "sha256:749f2411b4eac2cb1d05c4461d633c67dc899ed8b2accb3c96de184cd6dfd42a" }
 
 [package.metadata]
 requires-dist = [
     { name = "atomicwrites", specifier = ">=1.4.1" },
     { name = "django", specifier = ">=5.2" },
     { name = "django-admin-data-views", marker = "extra == 'admin'", specifier = ">=0.4.1" },
+    { name = "django-live-progress", marker = "extra == 'live'", specifier = ">=0.1.0" },
     { name = "psutil", specifier = ">=6" },
 ]
-provides-extras = ["admin"]
+provides-extras = ["admin", "live"]
 
 [[package]]
 name = "django-ninja"
@@ -1682,6 +1705,24 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/fc/e7/d76c6260f4e6cd44c63779c297db9c54367995e70cc72d2ff9e3a21f09b2/django_stubs_ext-6.1.3.tar.gz", hash = "sha256:b6eda763b19f469a7baefc434b0a2bfea5cf5760be7c1cadc5d63a6f10f13091", size = 8245, upload-time = "2026-12-05T18:37:58.509Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/60/9f/991968d23b80413fc75b602a60afb90c068c0a9f4a701d913d59ad3ccb15/django_stubs_ext-6.1.3-py3-none-any.whl", hash = "sha256:ff528a9b42d8b44e84b6bc4c6256995d852ca66defc41ca76d91af0af37596dc", size = 11140, upload-time = "2026-12-05T18:37:57.476Z" },
+]
+
+[[package]]
+name = "django-supervisord-takeover"
+version = "0.1.0"
+source = { url = "https://github.com/ArchiveBox/django-supervisord-takeover/archive/8fae262cc1267a1a3437035a6dec8f51f0009d6f.tar.gz" }
+dependencies = [
+    { name = "django" },
+    { name = "psutil" },
+    { name = "supervisor" },
+]
+sdist = { hash = "sha256:9bec2a4b1a002b7bc562fcad549f2f8e37ecb65902faaad8b3300c4560ebdc60" }
+
+[package.metadata]
+requires-dist = [
+    { name = "django", specifier = ">=5.2" },
+    { name = "psutil", specifier = ">=6" },
+    { name = "supervisor", specifier = ">=4.2.5,<5" },
 ]
 
 [[package]]

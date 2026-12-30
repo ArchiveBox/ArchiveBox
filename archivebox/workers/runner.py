@@ -46,7 +46,7 @@ if TYPE_CHECKING:
     from abxbus.event_bus import EventBus
     from abx_dl.cli import LiveBusUI
     from abx_dl.events import CrawlAbortEvent, CrawlStartEvent
-    from archivebox.crawls.base_algorithm import BaseAlgorithm
+    from archivebox.crawls.base_algorithm import BaseAlgorithm, StartProfile
     from archivebox.machine.models import NetworkInterface, Process
 
 from django_model_workers.groups import AdmissionOptions, GroupRunner
@@ -192,9 +192,6 @@ def _run_spare_crawl(pk):
         task=partial(run_due_snapshot, lock_seconds=60, schedule_all_crawls=True, wait_for_resources=False),
         group=partial(run_due_crawl, lock_seconds=10, schedule_all_crawls=True, wait_for_resources=False),
     )
-
-
-type StartProfile = Callable[[Callable[[ExitStack], None], ExitStack], None]
 
 
 class CrawlOptions(TypedDict, total=False):
@@ -461,7 +458,7 @@ class CrawlRunner(GroupRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict[s
         register_plugin_eventbus(self.bus, normalize_runtime_config(self.base_config))
         return snapshot_ids
 
-    def progress(self):
+    def progress(self) -> LiveBusUI | None:
         self._live_ui = self._create_live_ui()
         return self._live_ui
 
@@ -469,7 +466,7 @@ class CrawlRunner(GroupRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict[s
         if snapshot_ids:
             await self.run_crawl(snapshot_ids[0], snapshot_ids)
 
-    async def flush(self):
+    async def flush(self) -> None:
         await self.bus.wait_until_idle(timeout=1.0 if self.skip_wait_until_idle else 30.0)
         await self.binary_process_service.flush_missing_finalizers()
 

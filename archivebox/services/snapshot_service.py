@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
+from typing import TYPE_CHECKING, Any
 from datetime import datetime
 from pathlib import Path
 
@@ -9,6 +10,7 @@ from asgiref.sync import sync_to_async
 from django.utils import timezone
 from abx_dl.events import (
     ArchiveResultEvent,
+    CrawlStartEvent,
     ProcessCompletedEvent,
     SnapshotCleanupEvent,
     SnapshotCompletedEvent,
@@ -16,6 +18,10 @@ from abx_dl.events import (
 )
 from abx_dl.services.snapshot_service import SnapshotServices
 from abx_dl.services.base import BaseService
+
+if TYPE_CHECKING:
+    from abx_dl.catalog import PluginCatalog
+    from abx_dl.services.snapshot_service import SnapshotService as DownloadSnapshotService
 
 
 def _load_discovery_context(snapshot_id: str):
@@ -250,17 +256,17 @@ class SnapshotService(BaseService):
 
     async def run(
         self,
-        parent,
-        payload,
+        parent: CrawlStartEvent,
+        payload: dict[str, Any],
         *,
-        config,
-        derived,
-        configure,
-        catalog,
-        factory,
-        timeout,
-        publish_config,
-        abort_requested,
+        config: dict[str, Any],
+        derived: dict[str, Any],
+        configure: Callable[[dict[str, Any]], dict[str, Any]],
+        catalog: PluginCatalog,
+        factory: Callable[..., DownloadSnapshotService],
+        timeout: float,
+        publish_config: bool,
+        abort_requested: Callable[[], Awaitable[bool]],
     ) -> bool:
         from abx_dl.config import GlobalConfig, RuntimeConfig
         from abx_dl.models import Snapshot
@@ -275,7 +281,7 @@ class SnapshotService(BaseService):
         async def abort():
             return key in self.stopping or await abort_requested()
 
-        async def prepare(service):
+        async def prepare(service: DownloadSnapshotService) -> None:
             if key in self.stopping:
                 return
             # Re-read permissions after the lease is claimed. An external

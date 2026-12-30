@@ -1,11 +1,23 @@
 """The scheduling decisions CrawlRunner delegates to each crawl algorithm."""
 
+from __future__ import annotations
+
 from abc import ABC, abstractmethod
 from functools import cache
 from django_model_workers.queues import QueuePolicy, live_machines
 from asyncio import Event, Task
 from collections.abc import Awaitable, Callable, Iterable, Sequence
+from contextlib import ExitStack
+from typing import TYPE_CHECKING
 from uuid import UUID
+
+if TYPE_CHECKING:
+    from abx_dl.models import Hook, Plugin
+    from abx_dl.services.crawl_service import CrawlService
+    from abx_dl.services.snapshot_service import SnapshotService
+
+
+type StartProfile = Callable[[Callable[[ExitStack], None], ExitStack], None]
 
 
 class BaseAlgorithm(ABC):
@@ -14,10 +26,10 @@ class BaseAlgorithm(ABC):
     waiting_for_host = 0
     initial: int
     parallel: bool
-    start_profile: Callable | None
+    start_profile: StartProfile | None
     setup: Task | None
     refill: Event | None
-    snapshot_service: Callable
+    snapshot_service: Callable[..., SnapshotService]
 
     @abstractmethod
     def __init__(self, plugins, depth: int, window: int, config, start_profile=None): ...
@@ -48,7 +60,13 @@ class BaseAlgorithm(ABC):
     ) -> Iterable[K]: ...
 
     @abstractmethod
-    async def crawl_service(self, install_plugins, setup_hooks, install, finish_setup) -> Callable: ...
+    async def crawl_service(
+        self,
+        install_plugins: list[Plugin],
+        setup_hooks: list[tuple[Plugin, Hook]],
+        install: Callable[[list[Plugin]], Awaitable[None]],
+        finish_setup: Callable[[list[Plugin]], Awaitable[None]],
+    ) -> Callable[..., CrawlService]: ...
 
 
 @cache
