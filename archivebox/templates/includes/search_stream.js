@@ -57,16 +57,10 @@ function startSearch(eventOrForm, automatic) {
         // in-page link. Keep the fragment on an initial page load.
         listUrl.hash = '';
         listUrl.searchParams.delete('external');
-        if (typeof externalProviders !== 'undefined') {
-            const tokens = query.toLowerCase().match(/(?:[^\s"]|"(?:[^"\\]|\\.)*")+/g) || [];
-            for (const [name, operator] of Object.entries(externalProviders)) {
-                if (!operator || !tokens.some(token => token.startsWith(operator + ':'))) continue;
-                // Never send a partially typed query to an external service.
-                if (automatic) return stopSearchTimer();
-                listUrl.searchParams.set('external', name);
-                break;
-            }
-        }
+        // Only an explicit submission may contact an external service.
+        // The server's search parser resolves the operator and its value.
+        if (automatic && typeof externalProviders !== 'undefined' &&
+            Object.values(externalProviders).some(key => key && query.toLowerCase().includes(key + ':'))) return stopSearchTimer();
         listUrl.searchParams.delete('p');
         listUrl.searchParams.delete('page');
     }

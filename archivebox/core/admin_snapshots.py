@@ -536,6 +536,7 @@ class SnapshotChangeList(SearchResultsChangeList):
             self.external_providers = getattr(request, "_archivebox_providers", {})
             self.external_provider = request.GET.get("external")
             self.external_operator = self.external_providers.get(self.external_provider)
+            self.external_query = getattr(request, "_archivebox_external_query", self.query)
             if self.external_provider:
                 # Only in-process stream fragments can supply external rows.
                 self.page_num = 1
@@ -1079,7 +1080,7 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
         saved_list_per_page = self.list_per_page
         embedded_changelist = request.GET.get("_embedded") == "crawl"
         if request.method == "GET" and not embedded_changelist and request.user.is_staff:
-            from archivebox.search.backends import external_search_providers
+            from archivebox.search.backends import external_query, external_search_providers
 
             providers = request._archivebox_providers = external_search_providers(request)
             provider = request.GET.get("external")
@@ -1089,14 +1090,16 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
                 query = request.GET.copy()
                 query.pop("external")
                 return redirect(f"{request.path}?{query.urlencode()}")
-            if not provider and providers and (text := request.GET.get("q")):
-                tokens = re.findall(r'(?:[^\s"]|"(?:[^"\\]|\\.)*")+', text.lower())
-                for name, operator in providers.items():
-                    if operator and any(token.startswith(operator + ":") for token in tokens):
-                        query = request.GET.copy()
-                        query["external"] = name
-                        query.pop("p", None)
-                        return redirect(f"{request.path}?{query.urlencode()}")
+            try:
+                selected, _, request._archivebox_external_query = external_query(request.GET.get("q", ""), providers)
+            except ValueError:
+                # The search stream owns inline syntax errors.
+                selected = None
+            if selected and not provider:
+                query = request.GET.copy()
+                query["external"] = selected
+                query.pop("p", None)
+                return redirect(f"{request.path}?{query.urlencode()}")
         if not embedded_changelist and request.method == "GET" and "q" not in request.GET:
             view = get_snapshot_list_views().get(request.GET.get("viewer", ""), {})
             if (default_query := view.get("query")) and not (

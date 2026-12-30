@@ -34,11 +34,24 @@ def test_external_search(live_server, api_token, crawl, initialized_archive, fre
     plugin = initialized_archive / "custom_plugins" / "search_backend_archivebox"
     plugin.mkdir(parents=True)
     (plugin / "config.json").write_text(
-        '{"name":"search_backend_archivebox","properties":{"SEARCH_BACKEND_ARCHIVEBOX_ENABLED":{"type":"boolean","default":true}}}',
+        json.dumps(
+            {
+                "name": "search_backend_archivebox",
+                "search_operators": {"server": {"icon": "globe", "description": "Search a connected server"}},
+                "properties": {"SEARCH_BACKEND_ARCHIVEBOX_ENABLED": {"type": "boolean", "default": True}},
+            }
+        ),
     )
     (plugin / "app.py").write_text("""
 import os
 import requests
+
+def search_suggestions(operator, prefix):
+    return ["archivebox.localhost"]
+
+def stream_external_snapshots(query, *, sources, stop_event, **options):
+    if sources == {"archivebox.localhost"}:
+        yield from search_external_snapshots(query, **options)
 
 def search_external_snapshots(query, *, search_mode, user, config):
     if not user.is_superuser:
@@ -149,6 +162,31 @@ def search_external_snapshots(query, *, search_mode, user, config):
         expect(page.locator(".cards [data-external-server]")).to_have_count(1)
         expect(page.locator("input.action-select")).to_have_count(0)
         expect(page.locator("[data-pagination-count]")).to_have_text("0")
+        # Exercise typing and selecting the operator. A pasted complete
+        # query alone cannot catch a missing declaration in the editor.
+        page.goto(f"{origin}/admin/core/snapshot/")
+        field.fill("serv")
+        page.get_by_role("option", name="server: Search a connected server").click()
+        page.get_by_role("option", name="archivebox.localhost", exact=True).click()
+        field.press_sequentially("meta:python.org")
+        field.press("Enter")
+        expect(remote).to_have_count(5)
+        expect(page.locator("input.action-select")).to_have_count(0)
+        expect(field.locator(".filter-badge").first).to_have_text("server:archivebox.localhost")
         browser.close()
     with use_archivebox_db(initialized_archive):
         assert list(Snapshot.objects.values_list("pk", flat=True)) == [snapshot.pk]
+
+
+def test_external_operator():
+    from archivebox.search.backends import external_query
+
+    providers = {"archive": "peer"}
+    assert external_query('peer:"archive.org" "NASA science"', providers) == ("archive", {"archive.org"}, '"NASA science"')
+    for text in ("nasa.gov peer:arquivo.pt peer:ARCHIVE.ORG", "(peer:arquivo.pt OR peer:archive.org) AND nasa.gov"):
+        assert external_query(text, providers) == ("archive", {"archive.org", "arquivo.pt"}, "nasa.gov")
+    for text in ('"peer:archive.org"', "https://archive.org/peer:archive.org", "nasa.gov"):
+        assert external_query(text, providers) == (None, set(), text)
+    for text in ("~peer:archive.org", "peer:archive.org OR nasa.gov", "peer:", 'peer:"archive.org'):
+        with pytest.raises(ValueError):
+            external_query(text, providers)

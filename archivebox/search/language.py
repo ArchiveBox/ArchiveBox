@@ -67,7 +67,7 @@ OPERATORS = {
 
 @lru_cache(maxsize=1)
 def plugin_operators():
-    from archivebox.plugins.discovery import get_plugin_catalog
+    from archivebox.plugins.discovery import get_plugin_app, get_plugin_catalog
 
     catalog = get_plugin_catalog()
     registered, duplicates = {}, set()
@@ -75,7 +75,11 @@ def plugin_operators():
         operators = plugin.manifest.get("search_operators")
         if operators is None:
             continue
-        if not isinstance(operators, dict) or not catalog.command(plugin.name, "search_scope"):
+        # A streaming provider supplies its own rows. Only local operators
+        # need a command that filters the candidate snapshot IDs.
+        if not isinstance(operators, dict) or not (
+            catalog.command(plugin.name, "search_scope") or hasattr(get_plugin_app(plugin.name), "stream_external_snapshots")
+        ):
             logger.warning("Ignoring invalid search operator declarations for %s", plugin.name)
             continue
         for key, display in operators.items():

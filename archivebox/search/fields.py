@@ -78,6 +78,16 @@ def suggestions(request):
             qs = qs.filter(substring(field, prefix))
         return list(qs.exclude(**{field: ""}).order_by(field).values_list(field, flat=True).distinct()[:12])
 
+    if not public and is_admin_user(request) and can_view_snapshots(request):
+        from archivebox.plugins.discovery import get_plugin_app
+        from archivebox.search.language import plugin_operators
+
+        if definition := plugin_operators().get(key):
+            plugin = definition[0]
+            suggest = getattr(get_plugin_app(plugin.name), "search_suggestions", None)
+            if suggest and get_request_config(request, resolve_plugins=True).get(plugin.enabled_key, True):
+                return JsonResponse({"values": suggest(key, prefix)})
+
     if key == "tags":
         values = choices(Tag.objects.filter(Exists(scope.filter(tags=OuterRef("pk")))), "name")
     elif key == "folder":

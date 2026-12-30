@@ -57,14 +57,63 @@ def get_backend(config: ArchiveBoxBaseConfig | dict[str, Any] | None = None, **c
 
 def external_search_providers(request):
     from archivebox.plugins.discovery import get_plugin_apps, get_plugin_catalog
+    from archivebox.search.language import plugin_operators
 
+    operators = {plugin.name: key for key, (plugin, _, _) in plugin_operators().items()}
     # Share the enabled provider list between direct links and the live search
     # form. A disabled plugin must no longer claim its operator.
     return {
-        name: getattr(app, "external_search_operator", "")
+        name: operators.get(name, "")
         for name, app in get_plugin_apps().items()
         if hasattr(app, "stream_external_snapshots") and request.archivebox_config.get(get_plugin_catalog()[name].enabled_key, True)
     }
+
+
+def external_query(query, providers):
+    """Extract provider restrictions from a normal search expression."""
+    import json
+    from django_search_query_language import Expr, Term, leaves
+    from archivebox.search.language import parse
+
+    fields = {key: name for name, key in providers.items() if key}
+    if not any(key + ":" in query.lower() for key in fields):
+        return None, set(), query
+
+    # A remote service may accept fields unknown to the local Snapshot model.
+    # The existing parser's unrestricted field mode keeps these operands intact.
+    tree = parse(query, django=True)
+    terms = tree.args if isinstance(tree, Expr) and tree.op == "and" else (tree,)
+    sources, remaining = set(), []
+    provider = None
+
+    def render(node):
+        if isinstance(node, Term):
+            if node.field == "word":
+                return node.value
+            if node.field == "literal":
+                return json.dumps(node.value, ensure_ascii=False)
+            value = json.dumps(node.value, ensure_ascii=False) if any(c in node.value for c in ' ()~"\\\t\n') else node.value
+            return f"{node.field}:{value}"
+        if node.op == "not":
+            return "~" + render(node.args[0])
+        return "(" + (" " + node.op.upper() + " ").join(map(render, node.args)) + ")"
+
+    for term in terms:
+        if not any(t.field.lower() in fields for t in leaves(term)):
+            remaining.append(term)
+            continue
+        # A selector may narrow a whole query or combine alternative sources.
+        # Never broaden an ambiguous OR or negative selector into a broadcast.
+        group = term.args if isinstance(term, Expr) and term.op == "or" else (term,)
+        for item in group:
+            if not isinstance(item, Term) or item.field.lower() not in fields:
+                raise ValueError("Choose the search source outside the expression")
+            name = fields[item.field.lower()]
+            if provider and name != provider:
+                raise ValueError("Choose one search provider")
+            provider = name
+            sources.add(item.value.lower())
+    return provider, sources, " ".join(map(render, remaining)) if provider else query
 
 
 def external_snapshots(request, url=None):
@@ -133,9 +182,14 @@ def iter_external_snapshots(request, url=None, *, stop_event=None):
             if hits is None:
                 hits = []
                 options = {"stop_event": stop_event} if selected else {}
-                for item in search(
-                    params.get("q", ""), search_mode=params.get("search_mode") or "query", user=request.user, config=config, **options
-                ):
+                query = params.get("q", "")
+                if selected:
+                    provider, sources, query = external_query(query, external_search_providers(request))
+                    if provider:
+                        if provider != selected:
+                            return
+                        options["sources"] = sources
+                for item in search(query, search_mode=params.get("search_mode") or "query", user=request.user, config=config, **options):
                     if not (target := http_url(item.get("snapshot_url"))) or not item.get("external_server"):
                         continue
                     original = http_url(item.get("url")) or target

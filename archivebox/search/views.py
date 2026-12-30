@@ -647,6 +647,18 @@ def snapshot_search_stream_view(request, *, model_admin=None):
     search_url = request.GET.get("search_url") or request.get_full_path()
     if not stream_target_matches(request, search_url, query, search_mode):
         return HttpResponseBadRequest("Search expression and result URL disagree.", content_type="text/plain")
+    if not public and request.user.is_staff and ":" in query:
+        from archivebox.search.backends import external_query, external_search_providers
+
+        try:
+            provider, _, _ = external_query(query, external_search_providers(request))
+        except ValueError as error:
+            return HttpResponseBadRequest(str(error), content_type="text/plain")
+        if provider:
+            url = urlsplit(search_url)
+            params = QueryDict(url.query, mutable=True)
+            params["external"] = provider
+            search_url = url._replace(query=params.urlencode()).geturl()
     ordered = wants_streamed_page(request, search_url)
     base_queryset = snapshot_view_scope(request, search_url, model_admin=model_admin, ordered=ordered)
     cache_key = get_public_search_cache_key if public else get_admin_search_cache_key
