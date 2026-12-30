@@ -31,7 +31,7 @@ cloudflared tunnel route dns archivebox '*.example.org'
 
 On each public server, install the same `<UUID>.json` credentials file and
 set the following values in `.env`, replacing `<UUID>` with the tunnel ID.
-Only the `tunnel` profile starts a public connector.
+Select `archivebox-argo` to publish ArchiveBox through the tunnel.
 
 ```bash
 sudo install -o 65532 -g 65532 -m 600 '<UUID>.json' ./etc/cloudflared/tunnel.json
@@ -39,7 +39,7 @@ sudo install -o 65532 -g 65532 -m 600 '<UUID>.json' ./etc/cloudflared/tunnel.jso
 
 ```properties
 BASE_URL=https://example.org
-COMPOSE_PROFILES=tunnel
+COMPOSE_PROFILES=archivebox-argo
 TUNNEL_ID=<UUID>
 ```
 
@@ -103,8 +103,8 @@ services:
         volumes:
             - /var/run/docker.sock:/var/run/docker.sock
 
-    argo:
-        profiles: [tunnel]
+    archivebox-argo:
+        profiles: [archivebox-argo]
         image: cloudflare/cloudflared
         depends_on:
             archivebox:
@@ -129,7 +129,7 @@ services:
         volumes:
             - ./archivebox-chat-bot:/data
 
-    argo-chatbot:
+    archivebox-chat-bot-argo:
         profiles: [chatbot-public]
         image: cloudflare/cloudflared
         depends_on:
@@ -241,7 +241,7 @@ configs:
               keyfile: /tls/node.key
               cacert: /tls/ca.crt
             tags:
-              failover_priority: ${FAILOVER_PRIORITY:-1}
+              failover_priority: ${POSTGRESQL_PRIORITY:-1}
             bootstrap:
               initdb:
                 - data-checksums
@@ -285,7 +285,7 @@ configs:
 ```bash
 docker compose up -d
 docker compose ps
-docker compose logs --tail=50 argo
+docker compose logs --tail=50 archivebox-argo
 ```
 
 Open `https://admin.example.org/admin/` to complete setup and create your admin.
@@ -307,12 +307,12 @@ For a web UI and REST API only, use the [`--web-only` Compose example](https://g
 | Two or more containers on one Docker host with SQLite | Mount the same local Docker volume at `/data` in every container. This shares `index.sqlite3`, `ArchiveBox.conf`, and captures. Keep SQLite on a local filesystem with working file locks. Never put it on NFS, SMB, or an object storage mount. |
 | Multiple hosts with PostgreSQL and Backblaze B2 or S3 | Give each server its own local `/data`. Set `ARCHIVEBOX_DATABASE_ENGINE=postgresql` and point `ARCHIVEBOX_DATABASE_HOST`, `ARCHIVEBOX_DATABASE_PORT`, `ARCHIVEBOX_DATABASE_NAME`, `ARCHIVEBOX_DATABASE_USER`, and `ARCHIVEBOX_DATABASE_PASSWORD` at the same database. Use the same [storage settings](#storage-setup) on every host. |
 
-For **automatic PostgreSQL failover on three Linux hosts**, use the
+For **automatic PostgreSQL leader election on three Linux hosts**, use the
 `postgres` profile above. [Patroni](https://patroni.github.io/latest/replication_modes.html)
 manages PostgreSQL 17 streaming replication. Each host has an etcd vote.
 Two hosts can elect a new writer in about a minute. Replication is
 asynchronous, so a sudden failure can lose writes still in transit.
-A higher `FAILOVER_PRIORITY` favors a caught-up replica in an election.
+A higher `POSTGRESQL_PRIORITY` favors a caught-up replica in an election.
 A returning primary rejoins as a replica.
 
 Use private addresses reachable from all three hosts and their containers.
@@ -346,10 +346,10 @@ random application password and secret key on all three. Set
 `BASE_URL` everywhere. For an existing deployment, preserve its secret key.
 
 ```properties
-COMPOSE_PROFILES=postgres,watchtower,tunnel
+COMPOSE_PROFILES=postgres,watchtower,archivebox-argo
 ARCHIVEBOX_MACHINE_ID=node1
 NODE_IP=10.0.0.1
-FAILOVER_PRIORITY=100
+POSTGRESQL_PRIORITY=100
 ETCD_INITIAL_CLUSTER=node1=https://10.0.0.1:2380,node2=https://10.0.0.2:2380,node3=https://10.0.0.3:2380
 ETCD_HOSTS=10.0.0.1:2379,10.0.0.2:2379,10.0.0.3:2379
 ARCHIVEBOX_DATABASE_ENGINE=postgresql
