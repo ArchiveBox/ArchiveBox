@@ -70,7 +70,7 @@ def search_external_snapshots(query, *, search_mode, user, config):
         for item in response.json()["items"]:
             yield dict(external_server=f"archivebox.localhost:{port}", url=item["url"], title=item["title"],
                        snapshot_url=item["replay_url"], created_at=item["created_at"], permissions=visibility,
-                       metadata={"tags": item["tags"], "stats": str(item["num_archiveresults"]) + " results"})
+                       metadata={"source_type": "ArchiveBox", "tags": item["tags"], "stats": str(item["num_archiveresults"]) + " results"})
 """)
     local_port = free_tcp_port_factory()
     env = cli_env(
@@ -118,6 +118,9 @@ def search_external_snapshots(query, *, search_mode, user, config):
         expect(page.locator("[data-pagination-count]")).to_have_text("1")
         remote = page.locator("tr[data-external-server]")
         expect(remote).to_have_count(3)
+        assert page.evaluate("""() => [...CSS.highlights.get('snapshot-search')].filter(
+            range => range.toString() === 'python.org' && range.startContainer.parentElement.closest('.snapshot-original-url')
+        ).length""") == 4
         expect(remote.locator(".action-checkbox a svg")).to_have_count(3)
         expect(remote.first.locator(".action-checkbox a")).to_have_attribute("title", f"archivebox.localhost:{port}")
         expect(remote.locator(".field-title_str").filter(has_text="↗")).to_have_count(0)
@@ -166,6 +169,7 @@ def search_external_snapshots(query, *, search_mode, user, config):
         field.fill("meta:asyncio")
         field.press("Enter")
         expect(page.locator(".cards [data-external-server]")).to_have_count(1)
+        assert page.evaluate("() => [...CSS.highlights.get('snapshot-search')].map(range => range.toString())") == ["asyncio", "asyncio"]
         expect(page.locator("input.action-select")).to_have_count(0)
         expect(page.locator("[data-pagination-count]")).to_have_text("0")
         # Exercise typing and selecting the operator. A pasted complete
@@ -183,11 +187,20 @@ def search_external_snapshots(query, *, search_mode, user, config):
         expect(page.locator("input.action-select")).to_have_count(0)
         # A broken tag layout can abort the stream after its first row.
         expect(remote.locator(".external-tags .tag-pill")).to_have_text(["alpha", "beta"] * 5)
+        expect(remote.locator(".external-type:visible + .external-name:visible")).to_have_text([f"archivebox.localhost:{port}"] * 5)
         expect(remote.locator(".external-stats:visible")).to_have_text(["0 results"] * 5)
         page.set_viewport_size({"width": 390, "height": 844})
+        expect(remote.locator(".external-type:visible")).to_have_count(0)
+        expect(remote.locator(".external-source a[aria-label]:visible")).to_have_count(5)
+        assert remote.first.locator(".field-title_str > a").bounding_box()["width"] > 280
         expect(remote.locator(".external-stats:visible")).to_have_text(["0 results"] * 5)
         page.set_viewport_size({"width": 1440, "height": 720})
         expect(field.locator(".filter-badge").first).to_have_text("server:archivebox.localhost")
+        field.fill('server:archivebox.localhost "Python documentation"')
+        with page.expect_event("requestfinished", predicate=lambda req: "/search-stream/" in req.url):
+            field.press("Enter")
+        expect(page.locator("#changelist-search")).not_to_have_attribute("aria-busy", "true")
+        assert page.evaluate("() => [...CSS.highlights.get('snapshot-search')].map(range => range.toString())") == ["Python documentation"] * 5
         browser.close()
     with use_archivebox_db(initialized_archive):
         assert list(Snapshot.objects.values_list("pk", flat=True)) == [snapshot.pk]

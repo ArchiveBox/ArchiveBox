@@ -42,8 +42,14 @@
       {% if public %}readOnly: true, countSelector: '.public-snapshot-count',{% endif %}
       {% if cl.snapshot_view_plugin %}infiniteScroll: true,{% endif %}
       // Deferred admin scripts register these handlers after this block runs.
-      initRows: rows => window.archiveboxInitLibraryRows?.(rows),
-      initActions: () => window.archiveboxInitAdminChangelist?.(),
+      initRows(rows) {
+        window.archiveboxInitLibraryRows?.(rows);
+        window.archiveboxLibraryLayout?.highlightRows(rows);
+      },
+      initActions() {
+        window.archiveboxInitAdminChangelist?.();
+        window.archiveboxLibraryLayout?.highlightRows();
+      },
       refreshLinks: (doc, params) => window.archiveboxRefreshLibraryExportLinks?.(doc, params),
       loadPagination: () => window.archiveboxLoadPagination?.(),
       sortRows: sortExternalRows,

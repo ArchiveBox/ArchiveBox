@@ -9,7 +9,9 @@
 <style>
   .snapshot-library #changelist #result_list th.external-source { width: 194px }
   .snapshot-library #changelist #result_list td.external-source { grid-area: status; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12px; padding-left: 10px }
-  .snapshot-library #changelist #result_list td.external-source .external-name { margin-left: 11px }
+  .snapshot-library #result_list .external-identity { display: inline-flex; vertical-align: middle; flex-direction: column; margin-inline: 11px 8px; max-width: 240px; line-height: 1.4 }
+  .snapshot-library #result_list .external-type { color: light-dark(#64748b,var(--muted)); font-size: 11px }
+  .snapshot-library #result_list .external-name { overflow: hidden; text-overflow: ellipsis }
   .snapshot-library #changelist #result_list [data-sort-source] { color: inherit; font: inherit; background: none; border: 0; box-shadow: none; padding: 6px 10px; text-transform: uppercase; font-weight: 600; cursor: pointer }
   .snapshot-library #result_list [data-external-server] td.field-preview_icon > a { margin-block: auto }
   .snapshot-library #result_list [data-external-server] td.field-size_with_stats { width: 114px; max-width: 114px; min-width: 114px }
@@ -23,10 +25,33 @@
     .snapshot-library #result_list .external-description { display: none }
     .snapshot-library #result_list [data-external-server] .field-tags_inline { justify-content: space-between; min-width: 0; gap: 4px }
     .snapshot-library #result_list [data-external-server] .field-tags_inline .external-stats { display: flex !important; text-align: right; margin-left: auto; flex-shrink: 0 }
+    /* The peer needs more room than the preview. Give the preview a separate
+       track so the title above a long collection name can still use that space. */
+    .snapshot-library #changelist #result_list tbody tr[data-external-server] {
+      grid-template-columns: minmax(0, 1fr) max-content max-content 68px;
+      grid-template-areas: "title title title preview" "url url url preview" "tags date status status";
+    }
+    .snapshot-library #result_list td.external-source { align-self: center; justify-self: end }
+    .snapshot-library #result_list .external-identity { max-width: min(32vw, 210px); margin-right: 0; text-align: left }
+    .snapshot-library #result_list .external-tags { min-width: 0; overflow: hidden }
   }
-  @media (max-width: 850px) {
-    .snapshot-library #changelist #result_list th.external-source { width: 70px }
-    .snapshot-library #changelist #result_list td.external-source .external-name { display: none }
+  @container snapshot-results (max-width: 640px) {
+    /* Keep the two metadata lines independent. A long tag must never
+       collide with transfer counts or move the thumbnail. */
+    .snapshot-library #changelist #result_list tbody tr[data-external-server] {
+      grid-template-columns: minmax(0, 1fr) max-content 68px;
+      grid-template-areas: "title title preview" "url url preview" "tags tags tags" "stats date status";
+      row-gap: 4px;
+    }
+    .snapshot-library #result_list [data-external-server] td.field-tags_inline { display: contents !important }
+    .snapshot-library #result_list .external-tags { grid-area: tags }
+    .snapshot-library #result_list [data-external-server] .field-tags_inline .external-stats {
+      grid-area: stats; flex-flow: row wrap !important; align-items: baseline; align-self: center;
+      margin: 0; gap: 0 8px; text-align: left;
+    }
+    .snapshot-library #result_list .external-stats small { white-space: normal }
+    .snapshot-library #result_list .external-identity { display: none }
+    .snapshot-library #changelist #result_list td.external-source { padding-right: 6px !important; overflow: visible }
   }
 </style>
 {% endif %}
@@ -116,7 +141,10 @@
   </td>
   <td class="external-source">
     {% include "admin/core/snapshot/external.html#cloud" %}
-    <a class="external-name" href="{{ row.snapshot_url }}" rel="noreferrer">{{ row.external_server }}</a>
+    <span class="external-identity">
+      {% if row.metadata.source_type %}<span class="external-type">{{ row.metadata.source_type }}</span>{% endif %}
+      <a class="external-name" href="{{ row.snapshot_url }}" rel="noreferrer" title="{{ row.external_server }}">{{ row.external_server }}</a>
+    </span>
     {% if row.plugin_data %}{% plugin_ui cl.external_provider "snapshot_result_actions" %}{% endif %}
   </td>
   <td class="field-size_with_stats">{% include "admin/core/snapshot/external.html#stats" %}</td>

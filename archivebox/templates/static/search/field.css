@@ -1,5 +1,9 @@
 .django-search-query-input .host-filter { color: light-dark(#305e60,#b6dddd); background: light-dark(#e1f1ef,#284345); }
 
+/* A streamed search replaces the results panel, so this rule lives with
+   the shared search field styles outside the replaceable fragment. */
+::highlight(snapshot-search) { background-color: light-dark(#ffea8caa, #d6a52673); }
+
 @media (max-width: 600px), (pointer: coarse) {
   .public-snapshot-toolbar input[type=submit] { display: none; }
 }

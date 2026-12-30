@@ -17,7 +17,7 @@
 {% endpartialdef %}
 {% partialdef stats %}
 {% if row.metadata.output_size or row.metadata.stats %}
-<span class="external-stats" style="display:inline-flex;flex-direction:column;font-size:12px;line-height:1.4;white-space:pre-line">{% if row.metadata.output_size %}<b>{{ row.metadata.output_size|filesizeformat }}</b>{% endif %}{% if row.metadata.stats %}<small>{{ row.metadata.stats }}</small>{% endif %}</span>
+<span class="external-stats" style="display:inline-flex;flex-direction:column;font-size:12px;line-height:1.4">{% if row.metadata.output_size %}<b>{{ row.metadata.output_size|filesizeformat }}</b>{% endif %}{% for line in row.metadata.stats.splitlines %}<small>{{ line }}</small>{% endfor %}</span>
 {% endif %}
 {% endpartialdef %}
 {% partialdef title %}
