@@ -8,7 +8,6 @@
     const idleMessage = document.getElementById('idle-message');
     const screencastPanel = document.getElementById('screencast-panel');
     // Reuse the toolbar artwork without copying its interactive controls into each crawl.
-    const ramIcon = monitor.querySelector('#metric-ram svg').innerHTML;
     const cpuIcon = monitor.querySelector('#metric-cpu svg').innerHTML;
     const clockIcon = monitor.querySelector('#metric-io-delay svg').innerHTML;
     const diskIcon = monitor.querySelector('#metric-disk svg').innerHTML;
@@ -1085,10 +1084,10 @@
         // move them or hide them behind the settings button on phones.
         const showDisk = crawl.disk_bytes || (crawl.status === 'started' && monitor.dataset.progressScope !== 'snapshot' && !monitor.classList.contains('is-guest'));
         const resources = hasSettings ? [
-            crawl.ram_bytes != null ? crawlBadge(ramIcon, crawl.ram_display, '', 'Resident memory of active hooks and their child processes', '', 'RAM') : '',
-            crawl.cpu_percent != null ? crawlBadge(cpuIcon, `${crawl.cpu_percent}%`, '', 'CPU used by active hooks and their child processes · 100% per core', '', 'CPU') : '',
-            showDisk ? crawlBadge(diskIcon, crawl.disk_display || '…', '', 'Total saved output of all URLs in this crawl', '', 'Disk') : '',
-            crawl.active_time != null ? crawlBadge(clockIcon, crawlDuration(crawl.active_time), '', 'Time with at least one capture running', '', 'Time') : '',
+            crawl.ram_bytes != null ? crawlBadge('', crawl.ram_display, '', 'Resident memory of active hooks and their child processes', '', 'RAM') : '',
+            crawl.cpu_percent != null ? crawlBadge(cpuIcon, `${Math.round(crawl.cpu_percent)}%`, '', 'CPU used by active hooks and their child processes · 100% per core') : '',
+            showDisk ? crawlBadge(diskIcon, crawl.disk_display || '…', '', 'Total saved output of all URLs in this crawl') : '',
+            crawl.active_time != null ? crawlBadge(clockIcon, crawlDuration(crawl.active_time), '', 'Time with at least one capture running') : '',
         ].join('') : '';
         const urls = crawlBadge('', currentUrlCount, adminFieldUrl('max_urls'), 'URLs in crawl · Edit max URLs', '', 'URLs');
         const urlLimit = limitBadge('', 'max_urls', 'Edit max URLs', currentUrlCount, crawl.max_urls, crawl.max_urls);
@@ -1359,7 +1358,7 @@
             }
             metricBadge(name, label, `${detail} ${sampled(system.sampled_at)}`, health, [system.sampled_at]);
         };
-        resource('cpu', pressure(system.cpu_percent), `CPU ${system.cpu_percent}%`, 'Host CPU utilization between samples.');
+        resource('cpu', pressure(system.cpu_percent), `CPU ${Math.round(system.cpu_percent)}%`, 'Host CPU utilization between samples.');
         const host = usedPercent(system.memory_available_bytes, system.memory_total_bytes);
         const container = usedPercent(system.container_memory_available_bytes, system.container_memory_limit_bytes);
         const available = container > host ? system.container_memory_available_bytes : system.memory_available_bytes;

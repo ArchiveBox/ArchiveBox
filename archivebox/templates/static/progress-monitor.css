@@ -809,10 +809,9 @@
 }
 
 @container (max-width: 600px) {
-    /* Keep the four values together on phones. The icons and accessible
-       names still identify each measurement when the labels would wrap. */
-    #progress-monitor .crawl-resources b { display: none; }
-    #progress-monitor .crawl-usage .crawl-badge { padding-inline: 2px; }
+    /* Leave room for three-digit CPU percentages without shrinking the icons. */
+    #progress-monitor .crawl-badges { gap: 3px; }
+    #progress-monitor .crawl-badges .crawl-badge { padding-inline: 2px; gap: 2px; }
     /* Reserve the middle of the row for live tabs, even with two counts. */
     #progress-monitor .crawl-info { gap: 3px; }
     #progress-monitor .crawl-info .crawl-title-link { flex: none; }
