@@ -2585,7 +2585,8 @@ def snapshot_result_list(context, cl):
 
     label_sets = []
     for obj in cl.result_list:
-        tags = cl.model_admin._get_prefetched_tags(obj)
+        # Measuring the deferred rows must not fetch tags once per snapshot.
+        tags = obj.__dict__.get("_prefetched_objects_cache", {}).get("tags")
         if tags is None:
             return buffered()
         label_sets.append(frozenset(tag.name for tag in tags))
