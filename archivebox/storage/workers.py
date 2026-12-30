@@ -22,7 +22,7 @@ SMALL_UPLOAD_BYTES = 256 * 1024
 logger = logging.getLogger(__name__)
 
 
-def storage_worker(*, previews=False, catalog=False):
+def storage_worker(*, catalog=False):
     from archivebox.workers.supervisord_util import _shell_join, archivebox_worker_environment
 
     command = [sys.executable, "-m", "archivebox.storage.workers"]
@@ -30,9 +30,6 @@ def storage_worker(*, previews=False, catalog=False):
     if catalog:
         name += "_catalog"
         command.append("--catalog")
-    if previews:
-        name += "_previews"
-        command.append("--previews")
     return {
         "name": name,
         "command": _shell_join(command),
@@ -63,26 +60,23 @@ def list_preview_files():
     return files
 
 
-def local_outputs(root, base, *, since=0, previews=False, known=None, directories=None, aliases=None):
+def local_outputs(root, base, *, since=0, known=None, directories=None, aliases=None):
     """Walk the capture itself. The upload pass MUST mirror its names.
 
     A hook's output_files describes its results for the UI. It intentionally
     omits logs, dotfiles and symlinks that a saved document can still use.
     Never filter a full upload by that manifest, preview priority, visibility,
     or whether a link opens locally. The original path is part of the capture.
-    Only the separate metadata and early preview passes may select a subset.
+    Ordering is only a scheduling hint. Never use it to exclude any files.
     """
     from archivebox.plugins.output_groups import output_plugin_order, plugin_card_is_hidden
     from archivebox.storage.backends import valid_name
 
     from abx_dl.output_files import OUTPUT_FILE_METADATA_SUFFIXES
 
-    # The shelf and tray may fetch the same document from different nodes.
-    # Publish small card inputs alongside list covers, without walking the
-    # page's response tree or making large documents hold up the next seal.
-    preview_files = list_preview_files()
-    priority: dict[str, tuple] = {name: (0,) for name in preview_files}
-    remaining = UPLOAD_BATCH_SIZE - sum(map(len, preview_files.values()))
+    # Upload the files needed by the list and cards before large response
+    # trees. One walk, claim and checkpoint cover the entire capture.
+    priority: dict[str, tuple] = {name: (0,) for name in list_preview_files()}
     if not root.resolve(strict=True).is_relative_to(base.resolve()):
         raise ValueError(f"Invalid capture directory: {root}")
     # Validate the shared prefix once. Building a Path and recomputing its
@@ -93,9 +87,6 @@ def local_outputs(root, base, *, since=0, previews=False, known=None, directorie
     pending = [(root, relative.as_posix() + "/" if relative.parts else "")]
     while pending:
         directory, prefix = pending.pop()
-        plugin = os.path.basename(directory)
-        if previews and directory != root and plugin not in preview_files and remaining <= 0:
-            continue
         signature = None
         if directories is not None:
             # Several hooks can share a directory. A new child changes the
@@ -120,12 +111,10 @@ def local_outputs(root, base, *, since=0, previews=False, known=None, directorie
             if not valid_name(entry.name):
                 continue
             if entry.is_dir(follow_symlinks=False):
-                if directory == root and entry.name not in preview_files:
+                if directory == root and entry.name not in priority:
                     order = output_plugin_order(entry.name)
                     if order.group in {"article_text", "metadata"} and not plugin_card_is_hidden(entry.name):
                         priority[entry.name] = (1, *order.sort_key(0))
-                if previews and (directory != root or entry.name not in priority):
-                    continue
                 dirs.append((entry.path, prefix + entry.name + "/"))
             elif aliases is not None and entry.is_symlink():
                 # lstat/readlink also work after cache eviction. Following the
@@ -134,16 +123,10 @@ def local_outputs(root, base, *, since=0, previews=False, known=None, directorie
                 relative = entry.path[len(os.fspath(root)) + 1 :]
                 aliases[relative] = (os.readlink(entry.path), fingerprint(os.lstat(entry.path)))
             elif entry.is_file(follow_symlinks=False) and (aliases is not None or not entry.name.startswith(".archivebox-")):
-                if previews and (directory == root or (plugin in preview_files and entry.name not in preview_files[plugin])):
-                    continue
                 if known is not None and (entry.name.endswith(OUTPUT_FILE_METADATA_SUFFIXES) or entry.name == ".DS_Store"):
                     continue
                 info = os.lstat(entry.path)
                 if stat.S_ISREG(info.st_mode) and info.st_ctime_ns >= since:
-                    if previews and plugin not in preview_files:
-                        if remaining <= 0 or info.st_size > SMALL_UPLOAD_BYTES:
-                            continue
-                        remaining -= 1
                     yield prefix + entry.name, info
         if directory == root:
             # The list view requests these immediately after sealing. Send
@@ -519,13 +502,13 @@ def local_upload_results(snapshot, prefix, *, other_processes=None):
     return {pk for pk, machine, _ in writers if machine == local}
 
 
-def upload_capture(capture, storage, since=0, *, candidates=None, previews=False, automatic=False, retry_since=None, progress=None) -> bool:
+def upload_capture(capture, storage, since=0, *, candidates=None, automatic=False, retry_since=None, progress=None) -> bool:
     """Return whether the worker can advance this directory's incremental scan."""
     with ExitStack() as stack:
-        return _upload_capture(capture, storage, since, candidates, stack, previews, automatic or previews, retry_since, progress)
+        return _upload_capture(capture, storage, since, candidates, stack, automatic, retry_since, progress)
 
 
-def _upload_capture(capture, storage, since, candidates, stack, previews, automatic, retry_since, progress):
+def _upload_capture(capture, storage, since, candidates, stack, automatic, retry_since, progress):
     from abx_dl.output_files import guess_mimetype
     from archivebox.core.models import ArchiveResult, Snapshot
     from archivebox.crawls.models import Crawl
@@ -537,15 +520,14 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
     from archivebox.config.constants import CONSTANTS
 
     def report_work():
-        # Checkpoint hits, cached previews and rejected ownership never
+        # Checkpoint hits, cached files and rejected ownership never
         # reach this point. Publish only while the worker is doing I/O.
         if progress and isinstance(capture, Snapshot):
             from archivebox.workers.archive_jobs import archive_progress
 
             job, counts = progress
             if not job.stdout:
-                counts.setdefault("start", time.time())
-                archive_progress(job, detail=Snapshot.extract_domain_from_url(capture.url), **counts)
+                archive_progress(job, counts, detail=Snapshot.extract_domain_from_url(capture.url))
 
     legacy = []
     upgrading = False
@@ -553,14 +535,11 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
         from .inventory import migrate_local, snapshot_roots
 
         root, *legacy = snapshot_roots(capture)
-        # Cached previews on a cold peer don't establish a layout. Leave
-        # them for the catalog pass; they are not failed local publications.
+        # A machine with no local output has nothing to upload.
         if not root.is_dir() and not any(path.is_dir() and not path.is_symlink() for path in legacy):
             return False
         upgrading = capture.fs_migration_needed or any(path.is_dir() and not path.is_symlink() for path in legacy)
         if upgrading or not (root / CONSTANTS.JSONL_INDEX_FILENAME).is_file() and (root / CONSTANTS.JSON_INDEX_FILENAME).is_file():
-            if previews:
-                return False
             with upload_claim(capture):
                 report_work()
                 root = migrate_local(capture, automatic=automatic)
@@ -579,11 +558,11 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
     rerunning = isinstance(capture, Snapshot) and marker.exists()
     if rerunning:
         since = 0
-    aliases = None if previews else {}
-    paths = local_outputs(root, Path(storage.location), since=since, previews=previews, aliases=aliases)
+    aliases = {}
+    paths = local_outputs(root, Path(storage.location), since=since, aliases=aliases)
     first = next(paths, None)
     if first is None and not aliases:
-        if not since and not previews:
+        if not since:
             checkpoint.unlink(missing_ok=True)
         # An incremental walk with no changes still has a valid prior scan.
         return bool(since)
@@ -594,7 +573,7 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
     # Claiming it on every scan competes with the producer and wakes readers
     # for an upload that never happened. A local rerun can publish on a peer.
     # This check can only decline work. Recheck under the claim before any PUT.
-    completed = {} if previews else read_checkpoint(checkpoint)
+    completed = read_checkpoint(checkpoint)
     if not completed and isinstance(capture, Snapshot) and not rerunning:
         if local_upload_results(capture, prefix) == set():
             return False
@@ -604,13 +583,6 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
     request = {}
     started = None
     claim = None
-    if previews:
-        # The main worker may have won the race since the notification.
-        # Recheck under the same Process claim. Only a first publication
-        # can start here, never resume, prune or replace an earlier upload.
-        claim = stack.enter_context(upload_claim(capture, local=automatic))
-        if checkpoint.exists() or marker.exists():
-            return False
     # Only an unfiltered walk can establish that a previously uploaded file
     # disappeared. Do not prune on incremental, interrupted or failed walks.
     missing = set(completed) if not since else set()
@@ -872,7 +844,7 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
                         known=known,
                         owners=owners,
                         processes=processes,
-                        upload_hashes=None if previews else upload_hashes,
+                        upload_hashes=upload_hashes,
                     )
                     new = (
                         not completed
@@ -884,12 +856,12 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
                         and not root.is_symlink()
                     )
                 remote = storage.remote
-                # A cold restored preview can be the only file on a peer.
+                # A cached screenshot can be the only file on a peer.
                 # Only a first publication of a known local tree needs to
                 # check for pre-existing legacy keys. Never PUT via an alias.
                 if permitted is None and (
                     upgrading
-                    or (not new and not completed and not previews and (root / CONSTANTS.JSONL_INDEX_FILENAME).is_file())
+                    or (not new and not completed and (root / CONSTANTS.JSONL_INDEX_FILENAME).is_file())
                     or (not new and isinstance(remote, ArchiveS3Storage) and remote.snapshot_root(prefix[:-1]) != prefix[:-1])
                 ):
                     # A migration may have moved the local directory while a
@@ -910,15 +882,6 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
                         # The move already verified this prefix under our
                         # upload claim. Reuse that LIST for every upload page.
                         existing = remote.existing_outputs(prefix, listed=listed)
-            if previews:
-                # Metadata directories can also contain browser scratch files.
-                # Only result-owned inputs and the original list covers qualify.
-                covers = list_preview_files()
-                batch = tuple(
-                    item for item in batch if (relative := item[0].removeprefix(prefix)) in owners or relative.partition("/")[0] in covers
-                )
-                if not batch:
-                    continue
             if permitted is not None or other_processes:
                 batch = tuple(item for item in batch if written_here(item[2].removeprefix(prefix)))
                 if not batch:
@@ -946,7 +909,7 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
             replacement = replacement_for(name, signature, signature[2])
             # Publish a new manifest last. Otherwise a catalog scan could
             # register a partial upload after a crash, or a follower could
-            # index previews alone while the body is still queued.
+            # index a partial capture while the body is still queued.
             if name == index and known is not None and (name not in known or replacement):
                 manifest = name, signature, replacement, source_name
                 continue
@@ -1409,40 +1372,37 @@ def trim_snapshot(storage, pk, checkpoint, excess, cutoff, *, native_paths=None,
     return freed
 
 
-def scan_uploads(captures, *, previews=False):
+def scan_uploads(captures):
     """Discovery only. Persist one local job per page, never one per file."""
     from archivebox.machine.models import Process
-    from archivebox.workers.archive_jobs import enqueue_storage_upload
+    from archivebox.workers.archive_jobs import UPLOAD_WORKER_TYPE, enqueue_archive_job
 
     for page in batched(captures, 256):
         # Standalone storage workers need the same registered parent as
         # the runner. Empty incremental scans must not write Process rows.
         Process.current()
-        job = enqueue_storage_upload(page, previews=previews)
+        # The worker rechecks ownership and derives paths from these IDs.
+        job = enqueue_archive_job(UPLOAD_WORKER_TYPE, [f"{capture._meta.label_lower}:{capture.pk}" for capture in page])
         # The query annotation is a scheduling hint only. A recovered job
         # was itself interrupted, so prioritize its whole page on restart.
         yield job, {row.pk for row in page if hasattr(row, "resume_from")}
 
 
-def queued_uploads(jobs, *, previews=False, progress=None):
+def queued_uploads(jobs, *, progress=None):
     from uuid import UUID
     from django.db.models.functions import Now
     from archivebox.core.models import Snapshot
     from archivebox.crawls.models import Crawl
     from archivebox.machine.models import Process
     from archivebox.storage.cleanup import destination, storage_claim
-    from archivebox.workers.archive_jobs import (
-        UPLOAD_WORKER_TYPE,
-        PREVIEW_WORKER_TYPE,
-    )
+    from archivebox.workers.archive_jobs import UPLOAD_WORKER_TYPE
 
     # Resume a worker interrupted after enqueue, including a page claimed
     # before a restart. Never take a page from another machine or bucket.
-    kind = PREVIEW_WORKER_TYPE if previews else UPLOAD_WORKER_TYPE
     target = destination()
     pending = Process.objects.filter(
         machine_id=Process.current().machine_id,
-        worker_type=kind,
+        worker_type=UPLOAD_WORKER_TYPE,
         status="queued",
         retry_at__lte=Now(),
         cmd__0=target,
@@ -1519,7 +1479,7 @@ def reconcile(storage, verified, *, since=None, retry=None, max_bytes=0, min_age
     for job, capture, resuming in queued_uploads(jobs, progress=progress):
         # Each incremental pass drains an entire batch of newer seals. Don't
         # let that queue jump ahead of every interrupted upload after restart.
-        # Imports and cache checks still yield, and previews run independently.
+        # Imports and cache checks still yield between captures.
         if since is None and not resuming and time.monotonic() >= next_poll:
             started = incremental(started)
             next_poll = time.monotonic() + 2
@@ -1613,7 +1573,7 @@ def follow_personas(*, profiles=False):
         time.sleep(60 if profiles else 5)
 
 
-def run(*, previews=False, catalog=False):
+def run(*, catalog=False):
     from threading import Thread
     from archivebox.core.models import Snapshot
     from archivebox.misc.db import collection_read_only, listen_for_snapshot_seals
@@ -1630,35 +1590,6 @@ def run(*, previews=False, catalog=False):
         time.sleep(2)
     register_storage_worker()
     storage = archive_storage()
-    if previews:
-        if not settings.ARCHIVE_STORAGE_UPLOAD:
-            return
-        # One Process can hold one upload claim. A separate listener can
-        # publish a newly sealed preview while an earlier snapshot is still
-        # transferring. The ordinary scan remains authoritative after a
-        # restart, missed notification, or conflict.
-        with listen_for_snapshot_seals() as wait:
-            while True:
-                ids = wait(2)
-                close_old_connections()
-                # A peer's seal is delivered here too. Don't create a
-                # preview job for an absent or already published tree.
-                captures = (
-                    row
-                    for row in with_snapshot_paths(settled(Snapshot).filter(pk__in=ids))
-                    if row.output_dir.is_dir() and not checkpoint_path(storage, row).exists()
-                )
-                counts = {"done": 0, "total": len(ids)}
-                for job, capture, _ in queued_uploads(scan_uploads(captures, previews=True), previews=True):
-                    try:
-                        if upload_capture(capture, storage, previews=True, progress=(job, counts)):
-                            counts["done"] += 1
-                    except UploadBusy:
-                        continue
-                    except Exception:
-                        job.exit_code = 1
-                        logger.exception("Preview upload failed for Snapshot %s", capture.pk)
-
     # Remote-only captures never reach the local upload walk. Check their
     # catalog separately so a slow LIST cannot delay new seals or deletions.
     if catalog:
@@ -1726,7 +1657,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("kind", nargs="?", choices=("snapshot", "crawl"))
     parser.add_argument("pk", nargs="?")
-    parser.add_argument("--previews", action="store_true")
     parser.add_argument("--catalog", action="store_true")
     args = parser.parse_args()
     setup_django(check_db=True)
@@ -1735,4 +1665,4 @@ if __name__ == "__main__":
     elif args.kind or args.pk:
         parser.error("Provide both capture type and ID")
     else:
-        run(previews=args.previews, catalog=args.catalog)
+        run(catalog=args.catalog)

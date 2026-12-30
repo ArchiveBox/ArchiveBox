@@ -2490,8 +2490,7 @@ def test_restart_publishes_interrupted_snapshots_before_rechecking_completed_one
             timestamp=str(1923400000 + i),
         )
         root = snap.output_dir
-        # A static image can seal without a screenshot or favicon. The preview
-        # worker won't have registered a single File when the server restarts.
+        # A restart can precede even the first upload of a sealed capture.
         image = root / ("staticfile/image.png" if i == 0 else "screenshot/screenshot.png")
         image.parent.mkdir(parents=True)
         image.write_bytes((Path(__file__).parent / "fixtures/redirected-image/image.png").read_bytes())
@@ -2511,20 +2510,30 @@ def test_restart_publishes_interrupted_snapshots_before_rechecking_completed_one
             for pending in newer:
                 pending.output_dir.mkdir(parents=True)
     static, interrupted, later, untouched, complete = pages
-    upload_capture(static, storage, previews=True)
     assert not File.objects.filter(snapshot=static).exists()
-    assert upload_capture(later, storage, previews=True)
-    assert upload_capture(interrupted, storage, previews=True)
+    # A real destination conflict interrupts publication after the
+    # screenshot but before the manifest. Clearing the conflict lets the
+    # ordinary restart path finish both captures from their checkpoints.
+    for partial in (later, interrupted):
+        local = partial.output_dir / "title/title.txt"
+        local.parent.mkdir()
+        local.write_text(partial.url)
+        remote = tmp_path / "bucket" / local.relative_to(CONSTANTS.ARCHIVE_DIR)
+        remote.parent.mkdir(parents=True)
+        remote.write_text(complete.url)
+        with pytest.raises(FileExistsError):
+            upload_capture(partial, storage)
+        remote.unlink()
     assert upload_capture(complete, storage)
     # An earlier admission can finish last, just before the server restarts.
-    # The preview alone cannot stand in for the final root manifest.
+    # An uploaded screenshot cannot stand in for the final root manifest.
     assert File.objects.filter(snapshot=interrupted, path__endswith="/screenshot.png").exists()
     assert not File.objects.filter(snapshot=interrupted, path__endswith="/index.jsonl").exists()
     order = [s.pk for s in sealed_captures(None, set()) if isinstance(s, Snapshot)]
     assert order.index(interrupted.pk) < order.index(complete.pk)
 
     # Repeated restarts must not strand the oldest interrupted upload behind
-    # newer seals, even if the preview worker had nothing to publish.
+    # newer seals, even when no files have been published yet.
     assert order.index(static.pk) < order.index(interrupted.pk)
     assert order.index(interrupted.pk) < order.index(later.pk) < order.index(untouched.pk)
     from archivebox.storage.workers import queued_uploads, scan_uploads

@@ -148,9 +148,12 @@ def prepare_crawl_owner_transfer(
     destination: Path,
     *,
     operation_id: UUID,
+    process_id,
+    counts,
+    remote,
     snapshot=None,
     replacement_crawl=None,
-) -> dict[Path, Path]:
+):
     """Copy the authorized set for one Crawl into an isolated empty directory.
 
     The caller must hold the Crawl lifecycle lock and protect the source from
@@ -159,6 +162,7 @@ def prepare_crawl_owner_transfer(
     from archivebox.config import CONSTANTS
     from archivebox.core.models import Snapshot
     from archivebox.uuid_compat import compact_uuid
+    from archivebox.workers.archive_jobs import archive_progress
 
     destination = destination.resolve(strict=True)
     archive_dir = CONSTANTS.ARCHIVE_DIR.resolve()
@@ -202,12 +206,21 @@ def prepare_crawl_owner_transfer(
     if any(os.path.lexists(path) for path in paths.values()):
         raise ValidationError("A destination Crawl or Snapshot already exists.")
 
-    prepared = {}
+    # Count the directories we actually stage, using the same path checks
+    # the copy already needs. A remote directory needs a separate move even
+    # when the source is absent locally. Never walk the files just to count
+    # them or report a change of ownership before the atomic publish.
+    local = {}
     for source, after in paths.items():
         if source.resolve() != source or after.resolve() != after:
             raise ValidationError("Crawl and Snapshot paths must not contain symlinks.")
-        if not source.exists():
-            continue
+        if source.exists():
+            local[source] = after
+
+    counts["total"] = len(local) + (len(paths) if remote else 0)
+    prepared = {}
+    for source, after in local.items():
+        archive_progress(process_id, counts, detail=new_owner.get_username())
         work = destination / str(len(prepared))
         work.mkdir()
         fd = os.open(source, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -236,7 +249,8 @@ def prepare_crawl_owner_transfer(
         with os.fdopen(os.open(log, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600), "ab") as log_file:
             log_file.write(json.dumps(event).encode("utf-8") + b"\n")
         prepared[work] = after
-    return prepared
+        counts["done"] += 1
+    return prepared, paths, snapshots
 
 
 def _crawl_revision(crawl, snapshot_id=None) -> list:
@@ -283,6 +297,7 @@ def transfer_inactive_crawl_owner(
     from archivebox.crawls.locks import crawl_lifecycle_lock
     from archivebox.crawls.models import Crawl
     from archivebox.machine.models import Process
+    from archivebox.workers.archive_jobs import archive_progress
 
     if connection.in_atomic_block:
         raise ValidationError("Run the ownership transfer outside a database transaction.")
@@ -313,11 +328,6 @@ def transfer_inactive_crawl_owner(
                 modified_at=timezone.now(),
                 config={"PERMISSIONS": snapshot.permissions or "private"},
             )
-        # A revoked request or waiting for the crawl lock moves no files.
-        if process_id:
-            from archivebox.workers.archive_jobs import archive_progress
-
-            archive_progress(process_id, 0, 1, detail=new_owner.get_username(), start=time())
         # Legacy timestamp directories have no owner component. Reuse the
         # verified layout migration before calculating either owner's paths.
         storage = archive_storage()
@@ -335,23 +345,21 @@ def transfer_inactive_crawl_owner(
                 snapshot.refresh_from_db()
         revision = _crawl_revision(crawl, snapshot_id)
         before_name, before_id = crawl.created_by.username, crawl.created_by_id
-        before_account = CONSTANTS.USERS_DIR / before_name
-        after_account = CONSTANTS.USERS_DIR / new_owner.get_username()
+        counts = dict(done=0, total=0)
         CONSTANTS.ARCHIVE_DIR.mkdir(parents=True, exist_ok=True)
         with TemporaryDirectory(prefix=".crawl-transfer-", dir=CONSTANTS.ARCHIVE_DIR) as temporary:
-            copies = prepare_crawl_owner_transfer(
+            copies, moves, snapshots = prepare_crawl_owner_transfer(
                 crawl,
                 new_owner,
                 Path(temporary),
                 operation_id=uuid4(),
+                process_id=process_id,
+                counts=counts,
+                remote=storage.remote,
                 snapshot=snapshot,
                 replacement_crawl=replacement,
             )
-            snapshots = [snapshot] if snapshot else list(crawl.snapshot_set.all())
             roots = {item.output_dir: item.pk for item in snapshots}
-            moves = {old: after_account / old.relative_to(before_account) for old in roots}
-            if not snapshot:
-                moves[crawl.output_dir] = after_account / crawl.output_dir.relative_to(before_account)
             # Retries and setup hooks can leave processes without a result.
             # Only rewrite paths inside this transfer, even when a ConfigSet
             # was shared by many snapshots on different machines.
@@ -387,6 +395,7 @@ def transfer_inactive_crawl_owner(
                                 raise OSError(f"Upload in progress for {key}")
 
                         check()
+                        archive_progress(process_id, counts, detail=new_owner.get_username())
                         objects = move_snapshot(remote, [dest, prefix], check=check, require_index=False, staged=staged)
                         index_key = dest + CONSTANTS.JSONL_INDEX_FILENAME
                         if index_key in objects:
@@ -397,6 +406,7 @@ def transfer_inactive_crawl_owner(
                             if _rewrite_index(index, crawl_id, owner_id, new_owner.get_username(), moves, replacement):
                                 with index.open("rb") as src:
                                     replace_output(remote, index_key, src, objects, time(), hashlib.sha256(index.read_bytes()).digest())
+                        counts["done"] += 1
                 for copy, target in copies.items():
                     if target.resolve() != target or os.path.lexists(target):
                         raise ValidationError("A destination Crawl or Snapshot already exists.")

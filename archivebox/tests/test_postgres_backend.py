@@ -1491,7 +1491,7 @@ assert Process.objects.get(process_type="hook", env__icontains="False").pk == ho
     run_archivebox_cmd(["manage", "shell", "-c", verify], cwd=tmp_path, env=env, check=True)
 
 
-def test_storage_previews_publish_during_another_upload(pg_server, tmp_path):
+def test_storage_worker_publishes_the_whole_capture_on_seal(pg_server, tmp_path):
     env = pg_cli_env(pg_server, unique_dbname())
     run_archivebox_cmd(["init", "--quick"], cwd=tmp_path, env=env, check=True, timeout=300)
     common = f"""
@@ -1505,7 +1505,7 @@ backend = dict(BACKEND="django.core.files.storage.FileSystemStorage", OPTIONS=di
 override_settings(ARCHIVE_STORAGE_UPLOAD=True, STORAGES=dict(settings.STORAGES, archive_remote=backend)).enable()
 """
     worker = run_archivebox_cmd(
-        ["manage", "shell", "-c", common + "\nfrom archivebox.storage.workers import run; run(previews=True)"],
+        ["manage", "shell", "-c", common + "\nfrom archivebox.storage.workers import run; run()"],
         cwd=tmp_path,
         env=env,
         wait=False,
@@ -1526,10 +1526,10 @@ def storage_commands():
     assert components.count("storage") == 1
     return [worker["command"] for worker, _ in workers if "archivebox.storage.workers" in worker["command"]]
 commands = storage_commands()
-assert len(commands) == 3 and sum("--previews" in cmd for cmd in commands) == 1
+assert len(commands) == 2
 assert sum("--catalog" in cmd for cmd in commands) == 1
 with override_settings(ARCHIVE_STORAGE_UPLOAD=False):
-    assert storage_commands() == [cmd for cmd in commands if "--previews" not in cmd]
+    assert storage_commands() == commands
 storage = archive_storage()
 # Wait for the actual listener rather than racing its process startup.
 deadline = time.monotonic() + 15
@@ -1567,15 +1567,12 @@ second.write_index_jsonl()
 with upload_claim(first):
     assert second.seal()
     deadline = time.monotonic() + 10
-    while not all((dest / name).is_file() for name in previews) or active_upload(f"core.snapshot:{second.pk}"):
-        assert time.monotonic() < deadline, "Previews queued behind bulk upload"
+    while not (dest / "index.jsonl").is_file() or active_upload(f"core.snapshot:{second.pk}"):
+        assert time.monotonic() < deadline, "Sealed capture was not published"
         time.sleep(0.05)
     assert active_upload(f"core.snapshot:{first.pk}")
-    assert all((dest / name).read_bytes() == paths[name] for name in previews)
-    assert not any((dest / name).exists() for name in other)
-    assert set(read_checkpoint(checkpoint_path(storage, second))) == set(previews)
-upload_capture(second, storage)
-assert all((dest / name).read_bytes() == paths[name] for name in paths)
+    assert all((dest / name).read_bytes() == paths[name] for name in paths)
+    assert (dest / "index.jsonl").read_bytes() == (root / "index.jsonl").read_bytes()
 assert set(paths) <= set(read_checkpoint(checkpoint_path(storage, second)))
 """
         )
@@ -1795,8 +1792,8 @@ with override_settings(ARCHIVE_STORAGE_UPLOAD=False):
         assert time.monotonic() < deadline, rows
         time.sleep(0.2)
     row, = rows
-    assert row["unit"] == "snapshot paths", row
-    assert row["label"] == "Verifying storage" and row["done"] == 1 and row["total"] == 2 and not row["queued"], row
+    assert row["unit"] == "captures", row
+    assert row["label"] == "Uploading captures" and row["done"] == 1 and row["total"] == 2 and not row["queued"], row
     worker = Process.objects.get(worker_type="storage-upload", status="queued")
     assert row["detail"] == worker.machine.hostname + " · www.postgresql.org", row
     assert not list(queued_uploads([]))
@@ -2136,9 +2133,8 @@ Process.current()
 # A cached preview on the wrong node must not block the producer's
 # first publication or notify waiting readers of a nonexistent upload.
 with CaptureQueriesContext(connection) as queries:
-    upload_capture(snapshot, storage, previews=True)
-    assert not remote.exists(), "abandoned preview was published"
     upload_capture(snapshot, storage, automatic=True)
+    assert not remote.exists(), "abandoned screenshot was published"
 assert not remote.exists(), "abandoned index was published"
 updates = sum(q["sql"].startswith('UPDATE "machine_process"') and "STORAGE_UPLOAD" in q["sql"] for q in queries)
 assert updates == 0, f"peer wrote upload state {updates} times"
@@ -2161,7 +2157,7 @@ assert not remote.exists(), "manual upload published an abandoned capture"
     winner = (
         capture
         + """
-upload_capture(snapshot, storage, previews=True)
+upload_capture(snapshot, storage, automatic=True)
 assert (remote / "screenshot/screenshot.png").read_bytes() == b"second attempt"
 reconcile(storage, {})
 assert (remote / "index.jsonl").read_bytes() == index.read_bytes()

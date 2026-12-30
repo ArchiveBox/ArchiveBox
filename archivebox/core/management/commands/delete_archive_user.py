@@ -236,7 +236,7 @@ def delete_archive_user(
     with suppress(OSError, DatabaseError):
         if not resume or not caches["progress"].get(f"archive-job:{process.pk}"):
             total = snapshots.count() + crawls.count() + personas.count() + 1
-            archive_progress(process.pk, 0, total, detail=user.get_username(), start=timezone.now().timestamp())
+            archive_progress(process.pk, dict(done=0, total=total), detail=user.get_username())
     if snapshots.exists():
         # The runner drains new snapshot requests before the next account
         # job. Yield until then, backing off only if work is still blocked.

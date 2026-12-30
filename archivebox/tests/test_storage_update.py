@@ -126,7 +126,7 @@ def test_article_and_metadata_cards_are_readable_before_bulk_upload(snapshot, bu
     from django.utils import timezone
 
     from archivebox.core.models import ArchiveResult
-    from archivebox.storage.workers import SMALL_UPLOAD_BYTES, upload_capture
+    from archivebox.storage.workers import SMALL_UPLOAD_BYTES, local_outputs, upload_capture
 
     settings.ARCHIVE_STORAGE_UPLOAD = True
     storage = archive_storage()
@@ -157,13 +157,16 @@ def test_article_and_metadata_cards_are_readable_before_bulk_upload(snapshot, bu
     snapshot.save(update_fields=["downloaded_at"])
     snapshot.write_index_jsonl()
     assert snapshot.seal()
-    assert upload_capture(snapshot, storage, previews=True)
+    # The same walk that schedules the UI files must still include every
+    # remaining file, including large and unlisted siblings.
+    (root / "responses").mkdir()
+    (root / "responses/body").write_bytes(large.read_bytes())
+    order = [name for name, _ in local_outputs(root, root)]
+    assert all(order.index(name) < order.index("responses/body") for name in inputs)
+    assert upload_capture(snapshot, storage)
     for path, data in inputs.items():
         assert (destination / path).read_bytes() == data
-    assert not (destination / "chrome/extra.txt").exists()
-    assert not (destination / "chrome/frame_loads.json").exists()
-    assert not (destination / "index.jsonl").exists()
-    assert upload_capture(snapshot, storage)
+    assert (destination / "responses/body").read_bytes() == large.read_bytes()
     assert (destination / "index.jsonl").is_file()
     assert (destination / "chrome/extra.txt").read_text() == snapshot.url
     assert (destination / "chrome/frame_loads.json").stat().st_size == SMALL_UPLOAD_BYTES + 2
@@ -195,20 +198,14 @@ def test_index_inputs_wait_for_bulk_publication(snapshot, bucket, settings, tmp_
     scratch = tmp_path / "inputs"
     scratch.mkdir()
 
-    assert upload_capture(snapshot, storage, previews=True)
-    assert (destination / "screenshot/screenshot.png").read_bytes() == image.read_bytes()
-    assert not (destination / index).exists()
-    assert not manifest.exists()
-    with pytest.raises(UploadPending):
-        snapshot_inputs(snapshot, scratch, lambda name: True)
-
     # A conflicting sibling leaves an incomplete capture. Neither a catalog
     # scan nor a follower should mistake it for a published snapshot.
     blocked = destination / "title/title.txt"
-    blocked.parent.mkdir()
+    blocked.parent.mkdir(parents=True)
     blocked.write_text("different")
     with pytest.raises(FileExistsError):
         upload_capture(snapshot, storage)
+    assert (destination / "screenshot/screenshot.png").read_bytes() == image.read_bytes()
     assert not (destination / index).exists()
     assert not File.objects.filter(snapshot=snapshot, path=blocked.relative_to(bucket).as_posix()).exists()
     assert not manifest.exists()

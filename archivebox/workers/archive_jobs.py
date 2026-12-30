@@ -26,7 +26,6 @@ RESCAN_WORKER_TYPE = "snapshot-rescan"
 RESCAN_COMMAND = ("manage", "rescan_snapshots")
 MIGRATE_WORKER_TYPE = "snapshot-migration"
 UPLOAD_WORKER_TYPE = "storage-upload"
-PREVIEW_WORKER_TYPE = "storage-preview"
 
 
 @cache
@@ -38,8 +37,7 @@ def archive_jobs():
     jobs = {
         # These use the existing dedicated storage workers so a slow transfer
         # never occupies the runner that processes ownership changes.
-        UPLOAD_WORKER_TYPE: dict(label="Verifying storage", unit="snapshot paths", command=None),
-        PREVIEW_WORKER_TYPE: dict(label="Uploading previews", unit="snapshots", command=None),
+        UPLOAD_WORKER_TYPE: dict(label="Uploading captures", unit="captures", command=None, leased=True),
         Snapshot.DELETING_STATE: dict(
             label="Deleting snapshots",
             unit="snapshots",
@@ -48,7 +46,7 @@ def archive_jobs():
             pending=lambda: Snapshot.objects.filter(status=Snapshot.DELETING_STATE).count(),
         ),
         DELETE_WORKER_TYPE: dict(label="Deleting user accounts", unit="records", queued_unit="users", command=DELETE_COMMAND),
-        TRANSFER_WORKER_TYPE: dict(label="Transferring ownership", unit="crawls", command=TRANSFER_COMMAND),
+        TRANSFER_WORKER_TYPE: dict(label="Transferring ownership", unit="directories", queued_unit="crawls", command=TRANSFER_COMMAND),
         MIGRATE_WORKER_TYPE: dict(
             label="Upgrading storage",
             unit="snapshots",
@@ -88,8 +86,16 @@ def _archive_processes(*statuses, kinds=None):
     return Process.objects.filter(Case(When(accepted, then=True), default=False), status__in=statuses).order_by()
 
 
-def archive_progress(key, done, total, *, detail="", queued=False, **stats):
-    sample = dict(done=done, total=total, at=time.time(), detail=detail, queued=queued, **stats)
+def archive_progress(key, counts, *, detail="", queued=False):
+    """Report at the point of work, after eligibility checks and lock acquisition."""
+    if key is None:
+        return
+    now = time.time()
+    # A scanner can find work long before a worker is able to do it. Keep
+    # elapsed time with the actual counts, across pages and lease renewals.
+    if not queued:
+        counts.setdefault("start", now)
+    sample = dict(counts, at=now, detail=detail, queued=queued)
     if isinstance(key, Process):
         # The storage worker owns this batch until the claim ends. Publish
         # just its latest sample on renewal, without a write per capture.
@@ -108,9 +114,7 @@ def advance_archive_progress(key, count, *, queued=False):
         if sample:
             # The account row itself remains until the final cascade.
             sample["done"] = min(sample["total"] - 1, sample["done"] + count)
-            sample["queued"] = queued
-            sample.pop("at")
-            archive_progress(key, **sample)
+            archive_progress(key, sample, detail=sample["detail"], queued=queued)
 
 
 def clear_archive_progress(key):
@@ -146,57 +150,45 @@ def archive_job_progress(*, live=False):
             if not sample.get("queued"):
                 row.update(queued=False, detail=sample.get("detail", ""))
 
-    # The existing status indexes bound these reads to live jobs. Loading
-    # commands for an entire account deletion queue would defeat batching.
-    statuses = (Process.StatusChoices.QUEUED, Process.StatusChoices.RUNNING)
-    scanned = worker_types(scanned=True)
-    storage = (UPLOAD_WORKER_TYPE, PREVIEW_WORKER_TYPE)
-    active = _archive_processes(*statuses, kinds=(*scanned, *storage))
-    # A load balancer may switch servers on every poll. Read the same
-    # claimed batches on all of them, including the uploading node itself.
-    # Only upload jobs have bounded JSON output. Never fetch rescan logs.
-    # Filter by destination inside SQL. The live monitor only needs
-    # counters, never hundreds of paths from each command.
-    active = active.annotate(progress=Case(When(worker_type__in=storage, cmd__0=target, retry_at__gt=timezone.now(), then="stdout")))
+    # Read all active jobs through the same status index. The delivery
+    # mechanism differs: local workers use the progress cache, workers with
+    # a renewable claim include the same sample in their existing heartbeat.
+    # Never select arbitrary stdout or a list of capture IDs on a live poll.
+    leased = tuple(kind for kind, job in jobs.items() if job.get("leased"))
+    pending, running = Process.StatusChoices.QUEUED, Process.StatusChoices.RUNNING
+    active = _archive_processes(pending, running, kinds=(*worker_types(), *leased))
+    claimed = Q(worker_type__in=leased, cmd__0=target, retry_at__gt=timezone.now())
+    active = active.filter(~Q(worker_type__in=leased) | claimed)
     fields = ("pk", "worker_type", "status", "progress", "machine__hostname")
-    if not live:
+    if live:
+        active = active.filter(Q(status=running) | claimed)
+    else:
+        # One request per user or crawl can mean thousands of pending rows.
+        # Only launched, resumed or batched jobs need an individual lookup.
+        untouched = Q(status=pending) & ~Q(worker_type__in=(*worker_types(scanned=True), *leased)) & ~Q(cmd__4="--resume")
+        for item in active.filter(untouched).values("worker_type").annotate(total=Count("pk")):
+            add(item["worker_type"], dict(done=0, total=item["total"], at=now, queued=True))
+        active = active.exclude(untouched)
         fields += ("cmd",)
+    active = active.annotate(progress=Case(When(claimed, then="stdout")))
     for item in active.values(*fields):
         kind = item["worker_type"]
-        queued = item["status"] == Process.StatusChoices.QUEUED
-        if kind in storage:
-            # Remote workers send the same sample on their existing lease
-            # renewal. An expired lease cannot keep an idle bar visible.
-            sample = json.loads(item["progress"]) if item["progress"] else None
-            if sample:
-                # An unchanged counter may represent one very large file.
-                # The current lease confirms that this sample is still live.
-                sample["at"] = now
-                sample["detail"] = " · ".join(filter(None, (item["machine__hostname"], sample.get("detail"))))
+        if item["progress"] is not None:
+            # A valid lease can cover one large file for much longer than
+            # the cache TTL. No sample means no I/O has started yet.
+            if not item["progress"]:
+                continue
+            sample = json.loads(item["progress"])
+            sample["at"] = now
+            sample["detail"] = " · ".join(filter(None, (item["machine__hostname"], sample.get("detail"))))
         else:
             sample = cache.get(f"archive-job:{item['pk']}")
-        if not sample:
-            if live or kind in storage:
-                continue
-            # A launched command also contains the executable prefix and
-            # trailing process ID. Count only validated positional inputs.
+        if not live and not sample:
+            queued = item["status"] == pending
             args = item["cmd"][2:] if queued else item["cmd"][5:-2]
-            sample = dict(done=0, total=sum(not arg.startswith("--") for arg in args), at=now, queued=queued)
+            total = sum(not arg.startswith("--") for arg in args) if jobs[kind]["command"] == RESCAN_COMMAND else 1
+            sample = dict(done=0, total=total, at=now, queued=queued)
         add(kind, sample)
-
-    requests = _archive_processes(*statuses, kinds=set(worker_types()) - set(scanned))
-    if live:
-        requests = requests.filter(status=Process.StatusChoices.RUNNING)
-    # A worker can yield to another queue and resume on the same Process.
-    # Only started requests can have a sample. Keep untouched bulk requests
-    # grouped in SQL instead of fetching every command or opening a cache
-    # file for every account in the queue.
-    started = Q(status=Process.StatusChoices.RUNNING) | Q(cmd__4="--resume")
-    requests = requests.annotate(sample_id=Case(When(started, then="pk")))
-    for item in requests.values("worker_type", "status", "sample_id").annotate(total=Count("pk")):
-        kind = item["worker_type"]
-        sample = cache.get(f"archive-job:{item['sample_id']}") if item["sample_id"] else None
-        add(kind, sample or dict(done=0, total=item["total"], at=now, queued=item["status"] == Process.StatusChoices.QUEUED))
 
     # Existing lifecycle queues can report a measured batch without
     # inserting a second Process for every snapshot. Prefer a worker's
@@ -219,10 +211,10 @@ def enqueue_crawl_owner_transfer(crawl, owner_id: int, *, snapshot_id=None) -> P
     """Queue both a complete crawl and an individual snapshot through the same worker."""
     if crawl.created_by_id == owner_id:
         raise ValidationError("Select a different owner for a completed Crawl.")
-    cmd = [*TRANSFER_COMMAND, str(crawl.pk), str(crawl.created_by_id), str(owner_id)]
+    cmd = [str(crawl.pk), str(crawl.created_by_id), str(owner_id)]
     if snapshot_id:
         cmd.append(f"--snapshot-id={snapshot_id}")
-    return _enqueue_request(TRANSFER_WORKER_TYPE, cmd)
+    return enqueue_archive_job(TRANSFER_WORKER_TYPE, cmd)
 
 
 def queue_owner_changes(rows, field, value):
@@ -265,7 +257,7 @@ def enqueue_archive_user_delete(user_id: int, requested_by: int | None = None, *
     if (requested_by is None) == (deleted_at is None):
         raise ValidationError("Invalid account deletion request.")
     source = f"--deleted-at={deleted_at.isoformat()}" if deleted_at else str(requested_by)
-    return _enqueue_request(DELETE_WORKER_TYPE, [*DELETE_COMMAND, str(user_id), source])
+    return enqueue_archive_job(DELETE_WORKER_TYPE, [str(user_id), source])
 
 
 def pending_account_deletion(user_id, using):
@@ -294,25 +286,23 @@ def rescan_command() -> list[str]:
     return command
 
 
-def enqueue_snapshot_rescan(paths: list[str], *, worker_type=RESCAN_WORKER_TYPE) -> Process:
-    # A page is one maintenance job, regardless of the number of files.
-    return _enqueue_request(worker_type, [*rescan_command(), *paths])
-
-
-def enqueue_storage_upload(captures, *, previews=False) -> Process:
+def enqueue_archive_job(worker_type: str, items: list[str]) -> Process:
+    """Scanners supply work, never an executable or a storage destination."""
+    from django.db.models.functions import Now
     from archivebox.storage.cleanup import destination
 
-    # The worker must derive paths and capture ownership from live rows.
-    # Queue only typed IDs and the same destination hash used for deletions.
-    return _enqueue_request(
-        PREVIEW_WORKER_TYPE if previews else UPLOAD_WORKER_TYPE,
-        [destination(), *(f"{capture._meta.label_lower}:{capture.pk}" for capture in captures)],
-    )
-
-
-def _enqueue_request(worker_type: str, cmd: list[str]) -> Process:
-    from django.db.models.functions import Now
-
+    job = archive_jobs()[worker_type]
+    if not items:
+        raise ValueError("An archive job needs work")
+    # Keep the destination bound to discovery. A delayed worker must never
+    # silently switch buckets after configuration changes.
+    command = job["command"]
+    if job.get("leased"):
+        command = [destination()]
+    elif command == RESCAN_COMMAND:
+        command = rescan_command()
+    if not command:
+        raise ValueError(f"Invalid archive job: {worker_type}")
     parent = Process.current_readonly()
     if parent is None:
         raise ValidationError("The current ArchiveBox process is not registered.")
@@ -321,7 +311,7 @@ def _enqueue_request(worker_type: str, cmd: list[str]) -> Process:
         parent_id=parent.pk,
         process_type=Process.TypeChoices.WORKER,
         worker_type=worker_type,
-        cmd=cmd,
+        cmd=[*command, *items],
         # The worker can claim this page immediately. SQLite's Now() has
         # millisecond precision. A Python default can look like a future
         # deadline to the very next statement on that same connection.
@@ -350,12 +340,10 @@ def run_next_archive_job() -> None:
     runner = Process.current()
     running = set(_archive_processes(Process.StatusChoices.RUNNING).values_list("worker_type", flat=True))
     jobs = pending_archive_jobs()
-    if running:
-        # A slow scan must never hold up account deletion or ownership
-        # transfer. Both check crawl ownership at the point of mutation.
-        jobs = jobs.exclude(worker_type__in=worker_types(scanned=True))
-        if running.difference(worker_types(scanned=True)):
-            jobs = jobs.filter(worker_type=DELETE_WORKER_TYPE).exclude(worker_type__in=running)
+    # Different operations share the queue, not the lifetime of one
+    # subprocess. Their existing crawl locks and publication checks protect
+    # individual captures. Don't launch another page of an active operation.
+    jobs = jobs.exclude(worker_type__in=running)
     job = jobs.first()
     if job is None:
         return
@@ -370,7 +358,7 @@ def run_next_archive_job() -> None:
             # not be interpreted as a successful transfer by the generic reaper.
             "exit_code": 1,
         },
-        extra_filter={"status": Process.StatusChoices.QUEUED},
+        extra_filter={"status": Process.StatusChoices.QUEUED, "retry_at__lte": timezone.now()},
     ):
         return
 

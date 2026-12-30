@@ -598,7 +598,7 @@ def scan_page(state: dict, budget: int, listings: dict | None = None) -> int:
     from archivebox.storage.connection import object_page
     from archivebox.storage.maintenance import pending_deletions
     from archivebox.storage.models import File
-    from archivebox.workers.archive_jobs import MIGRATE_WORKER_TYPE, RESCAN_WORKER_TYPE, enqueue_snapshot_rescan
+    from archivebox.workers.archive_jobs import MIGRATE_WORKER_TYPE, RESCAN_WORKER_TYPE, enqueue_archive_job
 
     # Persist a cursor, never a second inventory. Never trust a checkpoint
     # path as input to a filesystem operation.
@@ -1003,7 +1003,7 @@ def scan_page(state: dict, budget: int, listings: dict | None = None) -> int:
     batches = {MIGRATE_WORKER_TYPE: legacy, RESCAN_WORKER_TYPE: paths}
     if any(batches.values()):
         with transaction.atomic():
-            state["jobs"] = {kind: str(enqueue_snapshot_rescan(items, worker_type=kind).pk) for kind, items in batches.items() if items}
+            state["jobs"] = {kind: str(enqueue_archive_job(kind, items).pk) for kind, items in batches.items() if items}
     return used
 
 
@@ -1087,24 +1087,12 @@ def reconcile_rescan(directories: list[Path], process_id=None) -> None:
     cache = caches["progress"]
     errors = 0
     parents = {}
-    # Start the shared timer only after rechecking eligibility. A busy
-    # scanner can spend a long time ruling out directories without a
-    # single import, migration or file transfer.
-    started = None
+    counts = dict(done=0, total=len(directories))
 
     def report():
-        nonlocal started
-        if process_id:
-            started = started or time.time()
-            archive_progress(
-                process_id,
-                done,
-                len(directories),
-                detail=path.parent.name if path.parent != CONSTANTS.ARCHIVE_DIR else "",
-                start=started,
-            )
+        archive_progress(process_id, counts, detail=path.parent.name if path.parent != CONSTANTS.ARCHIVE_DIR else "")
 
-    for done, path in enumerate(directories):
+    for path in directories:
         try:
             require_writable()
             # Ownership transfers, deletions and cloud placeholders can all
@@ -1123,6 +1111,7 @@ def reconcile_rescan(directories: list[Path], process_id=None) -> None:
                     errors += drain_old_archive_dirs(directories=[path])["errors"]
                 else:
                     _reconcile_remote_legacy(path, storage)
+                counts["done"] += 1
                 continue
             pk = uuid.UUID(path.name)
             snapshot = Snapshot.objects.select_related("crawl__created_by").filter(pk=pk).first()
@@ -1170,6 +1159,7 @@ def reconcile_rescan(directories: list[Path], process_id=None) -> None:
                         if not File.objects.filter(snapshot_id=pk, path=index.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()).exists():
                             register_local_snapshot(snapshot)
                         _rescan_outputs(path)
+            counts["done"] += 1
             if outcome != "Skipped":
                 logger.info("%s snapshot %s", outcome, path.name)
                 # A parent may be on a later page. Keep only unresolved links
@@ -1219,7 +1209,7 @@ def scan_plugins(config, scanner, history=None):
     from archivebox.machine.models import Process
     from archivebox.plugins.host import plugin_command_env
     from archivebox.plugins.updates import scan_jobs
-    from archivebox.workers.archive_jobs import enqueue_snapshot_rescan
+    from archivebox.workers.archive_jobs import enqueue_archive_job
 
     if "jobs" not in scanner:
         scanner["jobs"] = scan_jobs(config)
@@ -1275,7 +1265,7 @@ def scan_plugins(config, scanner, history=None):
                 missing = set(job["scan"](scanner["env"], ids))
                 if paths := [pk for pk in ids if pk in missing]:
                     with transaction.atomic():
-                        queued = enqueue_snapshot_rescan(paths, worker_type=job.get("worker_type", task[0]))
+                        queued = enqueue_archive_job(job.get("worker_type", task[0]), paths)
                     scanner.setdefault("pending", []).append(queued.pk)
                     scanner["queued"] = True
             seen.update(ready.intersection(recent))
@@ -1303,12 +1293,12 @@ def reconcile_plugin(task, ids, process_id=None):
     missing = set(job["scan"](env, ids))
     errors = 0
     # A peer may have finished some or all of this page since discovery.
-    started = time.time()
-    for done, pk in enumerate(pk for pk in ids if pk in missing):
-        if process_id:
-            archive_progress(process_id, done, len(missing), start=started)
+    counts = dict(done=0, total=len(missing))
+    for pk in (pk for pk in ids if pk in missing):
+        archive_progress(process_id, counts)
         try:
             process_snapshot(eligible, pk, job, task[0], env)
+            counts["done"] += 1
         except UploadPending:
             # Peer publication is independent of the DB seal. Retry on
             # the next pass without blocking the rest of the page.

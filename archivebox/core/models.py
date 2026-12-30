@@ -1845,9 +1845,8 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
 
         # Count once, only after finding work. Throttle progress on large
         # deletions independently of how fast the backing storage responds.
-        total = done = 0
+        counts = dict(done=0, total=0)
         report_at = 0.0
-        started = None
         for snapshot in pending:
             try:
                 # A peer may already be stopping writers or deleting the
@@ -1857,29 +1856,26 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
                         if monotonic() >= report_at:
                             # Waiting for another writer is not deletion work.
                             # Count the queue once, regardless of page size.
-                            if not total:
-                                total = cls.objects.filter(status=cls.DELETING_STATE).count()
-                                started = timezone.now().timestamp()
+                            if not counts["total"]:
+                                counts["total"] = cls.objects.filter(status=cls.DELETING_STATE).count()
                             report_accounts()
                             archive_progress(
                                 cls.DELETING_STATE,
-                                done,
-                                total,
+                                counts,
                                 detail=cls.extract_domain_from_url(snapshot.url),
-                                start=started,
                             )
                             report_at = monotonic() + 1
                         owner = snapshot.owner or snapshot.crawl.created_by
                         snapshot.delete()
-                        done += 1
+                        counts["done"] += 1
                         if not owner.is_active:
                             accounts[owner.pk] += 1
             except (OSError, ValueError):
                 logging.getLogger(__name__).exception("Snapshot %s file deletion failed; keeping its database row", snapshot.pk)
-        if total:
+        if counts["total"]:
             report_accounts()
-            if done < total:
-                archive_progress(cls.DELETING_STATE, done, total, queued=True)
+            if counts["done"] < counts["total"]:
+                archive_progress(cls.DELETING_STATE, counts, queued=True)
             else:
                 clear_archive_progress(cls.DELETING_STATE)
 

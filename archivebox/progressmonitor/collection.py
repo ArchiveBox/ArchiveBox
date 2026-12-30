@@ -461,11 +461,8 @@ def collection_summary(user, *, public=False, refresh=True):
                             if sample.get("rate"):
                                 archive_progress(
                                     MIGRATE_WORKER_TYPE,
-                                    done,
-                                    totals["snapshots"],
+                                    dict(done=done, total=totals["snapshots"], start=sample["started"], rate=sample["rate"]),
                                     detail=f"v{oldest} → v{target}",
-                                    start=sample["started"],
-                                    rate=sample["rate"],
                                 )
                             elif previous and previous.get("rate"):
                                 clear_archive_progress(MIGRATE_WORKER_TYPE)
