@@ -18,6 +18,7 @@ def test_readwise_importer_preserves_metadata_and_password(initialized_archive, 
     script = """
 import asyncio, json, os, re
 from html import unescape
+from lxml.html import fromstring
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "archivebox.core.settings")
 import django
 django.setup()
@@ -79,9 +80,11 @@ for page_url in (f"/admin/importers/runs/{run.pk}/", f"/admin/crawls/crawl/{run.
     response = client.get(page_url)
     assert response.status_code == 200, response.content
     html = response.content.decode()
-    assert 'id="result_list"' in html
-    assert 'class="snapshot-changelist-widget' in html
-    assert 'data-export-format="wacz"' in html
+    # The reusable changelist adds its own CSS class. Check the snapshot
+    # widget by class membership and require both controls inside that widget.
+    widget, = fromstring(html).find_class("snapshot-changelist-widget")
+    assert widget.xpath('.//*[@id="result_list"]')
+    assert widget.xpath('.//*[@data-export-format="wacz"]')
     for snapshot in Snapshot.objects.filter(crawl=run.crawl):
         assert f'value="{snapshot.pk}"' in html
     assert f'value="{other.pk}"' not in html
