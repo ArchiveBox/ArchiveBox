@@ -1838,7 +1838,16 @@
         });
         metricBadges.forEach((badge, index) => badge.classList.toggle('overflows-strip', overflow[index]));
     }
-    const badgeObserver = new ResizeObserver(fitMetricBadges);
+    const badgeObserver = new ResizeObserver(entries => {
+        // Keep the last form controls above the mobile dock when alerts wrap.
+        // The border box already includes the device's safe area.
+        const dock = entries.find(entry => entry.target === monitor);
+        if (dock && isCollapsed && monitor.parentElement?.id === 'container') {
+            monitor.parentElement.style.setProperty('--progress-dock-height', `${dock.borderBoxSize[0].blockSize}px`);
+        }
+        fitMetricBadges();
+    });
+    badgeObserver.observe(monitor, {box: 'border-box'});
     badgeObserver.observe(metricStrip);
     metricBadges.forEach(badge => badgeObserver.observe(badge));
 

@@ -177,15 +177,27 @@ def test_compact_progress_header_reveals_overflow_on_expand(admin_user, snapshot
             compact = badges.evaluate_all("els => els.map(el => el.id)")
             boxes = badges.evaluate_all("els => els.map(el => el.getBoundingClientRect().toJSON())")
             assert compact[:2] == ["metric-status", "metric-storage"]
-            assert max(b["top"] for b in boxes) - min(b["top"] for b in boxes) <= 1
-            assert boxes[-1]["right"] <= require(toggle.bounding_box())["x"]
+            # Real host pressure can introduce an alert during the test. Only
+            # that case may wrap, and every alert must remain fully visible.
+            alerts = header.locator(":is(.warning, .error):not([hidden])")
+            has_alerts = alerts.count() > 0
+            if has_alerts:
+                for alert in alerts.all():
+                    expect(alert).to_be_visible()
+                    expect(alert).to_be_in_viewport(ratio=1)
+            else:
+                assert max(b["top"] for b in boxes) - min(b["top"] for b in boxes) <= 1
+            assert max(b["right"] for b in boxes) <= require(toggle.bounding_box())["x"]
 
             header.tap(position={"x": 2, "y": 2})
             expect(toggle).to_have_attribute("aria-expanded", "true")
             expanded = badges.evaluate_all("els => els.map(el => el.id)")
             assert compact == expanded[: len(compact)]
             if width == 320:
-                assert len(compact) < len(expanded)
+                if has_alerts:
+                    assert compact == expanded
+                else:
+                    assert len(compact) < len(expanded)
                 nodes = header.locator("#metric-nodes")
                 expect(nodes).to_be_visible()
                 expect(nodes).to_have_text("3")
@@ -327,11 +339,26 @@ def test_progress_poll_serializes_slow_requests_and_recovers_after_disconnect(ad
         assert web.locator(".metric-hostname").evaluate("el => getComputedStyle(el).textOverflow") == "ellipsis"
         page.locator("#progress-monitor .header-bar").screenshot(path=str(tmp_path / "latency.png"))
         assert "warning" in require(web.get_attribute("class")).split()
+        # A warning can be wider than the space left beside the queue.
+        # Collapsing the tree must still leave the whole warning readable.
+        page.set_viewport_size({"width": 320, "height": 700})
+        toggle = page.locator("#progress-collapse")
+        for expanded in ("true", "false"):
+            if toggle.get_attribute("aria-expanded") != expanded:
+                toggle.click()
+            expect(toggle).to_have_attribute("aria-expanded", expanded)
+            expect(web).to_be_visible()
+            expect(web).to_be_in_viewport(ratio=1)
         assert durations and min(durations) > 1, durations
         assert not overlaps, f"Started new progress requests while {overlaps} requests were pending"
 
-        cdp.send("Network.emulateNetworkConditions", {"offline": True, "latency": 0, "downloadThroughput": -1, "uploadThroughput": -1})
+        # The collapsed poll interval is five seconds. Wait for the browser to
+        # report the failed poll before checking how the UI handled it.
+        with page.expect_event("requestfailed", predicate=lambda request: urlsplit(request.url).path == "/progress.json"):
+            cdp.send("Network.emulateNetworkConditions", {"offline": True, "latency": 0, "downloadThroughput": -1, "uploadThroughput": -1})
         expect(web).to_have_text("Web unavailable")
+        expect(web).to_be_visible()
+        expect(web).to_be_in_viewport(ratio=1)
         assert "error" in require(web.get_attribute("class")).split()
         cdp.send("Network.emulateNetworkConditions", {"offline": False, "latency": 0, "downloadThroughput": -1, "uploadThroughput": -1})
         with page.expect_response(lambda response: urlsplit(response.url).path == "/progress.json") as recovered_info:
