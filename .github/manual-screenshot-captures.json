@@ -124,12 +124,12 @@
   },
   "peers": {
     "name": "Peers",
-    "url": "http://127.0.0.1:6157/admin/peers/",
+    "url": "http://127.0.0.1:6161/admin/peers/",
     "path": "/admin/peers/",
-    "ttfb_ms": 159,
-    "captured_at": "2026-12-30T10:35:13.981888+00:00",
+    "ttfb_ms": 90,
+    "captured_at": "2026-12-30T11:19:13.017288+00:00",
     "source_revision": "81d31c14ab370b00e6d11575e3be27f26a04a9f3",
-    "plugin_revision": "3a7ec5e65ee21426d097211d7626edc712dd11c5",
+    "plugin_revision": "52cd783ec97a49cbb9a30845b75835b6ccf048ae",
     "source_path": "abx_plugins/plugins/peers/templates/index.html"
   },
   "snapshot-view-header-collapsed": {
