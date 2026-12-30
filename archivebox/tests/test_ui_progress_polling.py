@@ -211,7 +211,21 @@ def test_compact_progress_header_reveals_overflow_on_expand(admin_user, snapshot
                 assert compact == expanded
             header.locator("#metric-status").tap()
             expect(toggle).to_have_attribute("aria-expanded", "true")
+            tooltip = page.get_by_role("tooltip")
+            expect(tooltip).to_contain_text("Snapshots:")
+            storage.locator("#metric-nodes").tap()
+            expect(tooltip.locator("table")).to_be_visible()
+            storage.locator("#metric-size").tap()
+            expect(tooltip).to_contain_text("Estimated collection size")
+            expect(toggle).to_have_attribute("aria-expanded", "true")
+            expect(tooltip).to_be_in_viewport(ratio=1)
             header.tap(position={"x": 2, "y": 2})
+            expect(tooltip).to_be_hidden()
+            expect(toggle).to_have_attribute("aria-expanded", "false")
+            # Mouse and touch can alternate without changing viewport size.
+            header.locator("#metric-status svg").click()
+            expect(toggle).to_have_attribute("aria-expanded", "true")
+            storage.locator("#metric-size").click()
             expect(toggle).to_have_attribute("aria-expanded", "false")
 
         toggle.focus()

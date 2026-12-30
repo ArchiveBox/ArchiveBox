@@ -9,6 +9,10 @@ import subprocess
 import pytest
 from asgiref.sync import async_to_sync, sync_to_async
 
+from abx_dl.events import CrawlCleanupEvent, CrawlCompletedEvent, CrawlSetupEvent, CrawlStartEvent
+from abx_dl.orchestrator import create_bus
+from django_abxbus import run_event_now
+
 from archivebox.tests.conftest import install_real_binary, resolve_abxpkg_binary_env
 
 pytestmark = pytest.mark.django_db
@@ -443,7 +447,6 @@ def test_ensure_background_runner_does_not_spawn_runner_without_supervisord():
 
 def test_runner_task_context_clears_inherited_abxbus_handler_context(tmp_path):
     from abx_dl.events import CrawlEvent, MachineEvent
-    from abx_dl.orchestrator import create_bus
     from abxbus.event_bus import in_handler_context
     from archivebox.workers import runner as runner_module
 
@@ -515,48 +518,50 @@ def test_snapshot_started_state_keeps_retry_at_lease():
     assert snapshot.retry_at > before
 
 
+def _emit_crawl_event(crawl, event_type, snapshot=None):
+    from archivebox.services.crawl_service import CrawlService
+
+    # Resolving the output path can load related models before dispatch.
+    event = event_type(url=crawl.urls, snapshot_id=str(snapshot.pk) if snapshot else "", output_dir=str(crawl.output_dir))
+
+    async def dispatch():
+        bus = create_bus(name=f"test_crawl_{crawl.pk}")
+        try:
+            service = CrawlService(bus, crawl_id=str(crawl.pk))
+            assert service is not None
+            emitted = await run_event_now(bus.emit(event))
+            # An unregistered handler could otherwise pass a sealed-crawl test.
+            assert len(emitted.event_results) == 1
+            assert await emitted.event_result() is None
+            await bus.wait_until_idle()
+        finally:
+            await bus.destroy()
+
+    asyncio.run(dispatch())
+
+
 @pytest.mark.django_db(transaction=True)
-def test_crawl_start_event_keeps_retry_at_lease():
-    from abx_dl.events import CrawlStartEvent
-    from abx_dl.orchestrator import create_bus
+@pytest.mark.parametrize("event_type", [CrawlSetupEvent, CrawlStartEvent])
+def test_crawl_start_event_keeps_retry_at_lease(event_type):
     from archivebox.base_models.models import get_or_create_system_user_pk
     from archivebox.crawls.models import Crawl
     from archivebox.core.models import Snapshot
-    from archivebox.services.crawl_service import CrawlService
     from django.utils import timezone
 
     before = timezone.now()
     crawl = Crawl.objects.create(
-        urls="https://example.com",
+        urls="https://ladybird.org/posts/windows-alpha/",
         created_by_id=get_or_create_system_user_pk(),
         status=Crawl.StatusChoices.QUEUED,
         retry_at=before,
     )
     snapshot = Snapshot.objects.create(
-        url="https://example.com",
+        url=crawl.urls,
         crawl=crawl,
         status=Snapshot.StatusChoices.QUEUED,
         retry_at=before,
     )
-    crawl_output_dir = str(crawl.output_dir)
-    bus = create_bus(name="test_crawl_start_event_keeps_retry_at_lease")
-    CrawlService(bus, crawl_id=str(crawl.id))
-
-    async def run_event():
-        try:
-            await bus.emit(
-                CrawlStartEvent(
-                    url=snapshot.url,
-                    snapshot_id=str(snapshot.id),
-                    output_dir=crawl_output_dir,
-                ),
-            ).now()
-            await bus.wait_until_idle()
-        finally:
-            await bus.destroy(clear=False)
-
-    asyncio.run(run_event())
-
+    _emit_crawl_event(crawl, event_type, snapshot)
     crawl.refresh_from_db()
     assert crawl.status == Crawl.StatusChoices.STARTED
     assert crawl.retry_at is not None
@@ -565,48 +570,25 @@ def test_crawl_start_event_keeps_retry_at_lease():
 
 @pytest.mark.django_db(transaction=True)
 def test_crawl_start_event_does_not_reschedule_sealed_parent_until_explicit_requeue():
-    from abx_dl.events import CrawlStartEvent
-    from abx_dl.orchestrator import create_bus
     from archivebox.base_models.models import get_or_create_system_user_pk
     from archivebox.crawls.models import Crawl
     from archivebox.core.models import Snapshot
-    from archivebox.services.crawl_service import CrawlService
     from django.utils import timezone
 
     before = timezone.now()
     crawl = Crawl.objects.create(
-        urls="https://example.com",
+        urls="https://ladybird.org/posts/windows-alpha/",
         created_by_id=get_or_create_system_user_pk(),
         status=Crawl.StatusChoices.SEALED,
         retry_at=before,
     )
     snapshot = Snapshot.objects.create(
-        url="https://example.com",
+        url=crawl.urls,
         crawl=crawl,
         status=Snapshot.StatusChoices.SEALED,
         retry_at=before,
     )
-    crawl_output_dir = str(crawl.output_dir)
-
-    async def emit_start(name: str) -> None:
-        bus = create_bus(name=name)
-        try:
-            CrawlService(bus, crawl_id=str(crawl.id))
-            emitted = bus.emit(
-                CrawlStartEvent(
-                    url=snapshot.url,
-                    snapshot_id=str(snapshot.id),
-                    output_dir=crawl_output_dir,
-                ),
-            )
-            await emitted.now()
-            await emitted.event_results_list()
-            await bus.wait_until_idle()
-        finally:
-            await bus.destroy(clear=False)
-
-    asyncio.run(emit_start("test_crawl_start_event_sealed_parent_noop"))
-
+    _emit_crawl_event(crawl, CrawlStartEvent, snapshot)
     crawl.refresh_from_db()
     snapshot.refresh_from_db()
     # CrawlStartEvent on a sealed parent is a no-op — neither the parent nor
@@ -631,8 +613,7 @@ def test_crawl_start_event_does_not_reschedule_sealed_parent_until_explicit_requ
     crawl.refresh_from_db()
     assert crawl.status == Crawl.StatusChoices.QUEUED
 
-    asyncio.run(emit_start("test_crawl_start_event_after_explicit_requeue"))
-
+    _emit_crawl_event(crawl, CrawlStartEvent, snapshot)
     crawl.refresh_from_db()
     assert crawl.status == Crawl.StatusChoices.STARTED
     assert crawl.retry_at is not None
@@ -666,7 +647,6 @@ def test_snapshot_queue_selection_is_retry_at_only_for_sealed_maintenance():
 @pytest.mark.django_db(transaction=True)
 def test_machine_service_persists_only_derived_config_events(tmp_path, hermetic_lib_dir):
     from abx_dl.events import MachineEvent
-    from abx_dl.orchestrator import create_bus
     from archivebox.machine.models import Machine
     from archivebox.services.machine_service import MachineService
 
@@ -692,8 +672,7 @@ def test_machine_service_persists_only_derived_config_events(tmp_path, hermetic_
                     config_type="user",
                 ),
             )
-            await user_event.now()
-            await user_event.event_results_list()
+            await run_event_now(user_event)
             derived_event = bus.emit(
                 MachineEvent(
                     config={
@@ -706,8 +685,7 @@ def test_machine_service_persists_only_derived_config_events(tmp_path, hermetic_
                     config_type="derived",
                 ),
             )
-            await derived_event.now()
-            await derived_event.event_results_list()
+            await run_event_now(derived_event)
             unset_event = bus.emit(
                 MachineEvent(
                     method="unset",
@@ -715,8 +693,7 @@ def test_machine_service_persists_only_derived_config_events(tmp_path, hermetic_
                     config_type="derived",
                 ),
             )
-            await unset_event.now()
-            await unset_event.event_results_list()
+            await run_event_now(unset_event)
             await bus.wait_until_idle()
         finally:
             await bus.destroy()
@@ -806,7 +783,7 @@ def test_load_run_state_uses_real_lib_dir_for_machine_binary_config(tmp_path, he
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("snapshot_id_format", ["queued", "compact", "dashed", "uuid"])
 def test_crawl_runner_without_capture_hooks_emits_lifecycle_and_seals_crawl(tmp_path, snapshot_id_format):
-    from abx_dl.events import CrawlCleanupEvent, CrawlCompletedEvent, CrawlEvent, CrawlSetupEvent, CrawlStartEvent, MachineEvent
+    from abx_dl.events import CrawlEvent, MachineEvent
     from abx_dl.events import SnapshotCompletedEvent, SnapshotEvent
     from archivebox.base_models.models import get_or_create_system_user_pk
     from archivebox.crawls.models import Crawl
@@ -1197,7 +1174,6 @@ def test_wait_for_snapshot_tasks_returns_after_completed_tasks_are_pruned():
 @pytest.mark.django_db(transaction=True)
 def test_abx_process_service_background_process_finishes_after_process_exit(tmp_path, recursive_test_site, hermetic_lib_dir):
     from abx_dl.events import ProcessCompletedEvent, ProcessEvent
-    from abx_dl.orchestrator import create_bus
     from abx_dl.services.process_service import ProcessService
     from archivebox.machine.models import Process
 
@@ -1298,44 +1274,21 @@ def test_crawl_completed_event_requeues_active_snapshots():
     from archivebox.base_models.models import get_or_create_system_user_pk
     from archivebox.crawls.models import Crawl
     from archivebox.core.models import Snapshot
-    from archivebox.services.crawl_service import CrawlService
-    from abx_dl.events import CrawlCompletedEvent
-    from abx_dl.orchestrator import create_bus
 
     crawl = Crawl.objects.create(
-        urls="https://example.com",
+        urls="https://ladybird.org/posts/windows-alpha/",
         created_by_id=get_or_create_system_user_pk(),
         status=Crawl.StatusChoices.STARTED,
         retry_at=None,
     )
     Snapshot.objects.create(
-        url="https://example.com",
+        url=crawl.urls,
         crawl=crawl,
         status=Snapshot.StatusChoices.STARTED,
         retry_at=None,
     )
 
-    crawl_output_dir = str(crawl.output_dir)
-    bus = create_bus(name=f"test_crawl_completed_active_snapshots_{str(crawl.id).replace('-', '_')}")
-    service = CrawlService(bus, crawl_id=str(crawl.id))
-    assert service is not None
-
-    async def emit_completed() -> None:
-        try:
-            event = CrawlCompletedEvent(
-                url="https://example.com",
-                snapshot_id="",
-                output_dir=crawl_output_dir,
-            )
-            emitted = bus.emit(event)
-            await emitted.wait()
-            await emitted.event_results_list()
-            await bus.wait_until_idle()
-        finally:
-            await bus.destroy()
-
-    asyncio.run(emit_completed())
-
+    _emit_crawl_event(crawl, CrawlCompletedEvent)
     crawl.refresh_from_db()
     assert crawl.status == Crawl.StatusChoices.STARTED
     assert crawl.retry_at is not None
@@ -1347,39 +1300,16 @@ def test_crawl_start_event_does_not_resurrect_cancelled_crawl():
 
     from archivebox.base_models.models import get_or_create_system_user_pk
     from archivebox.crawls.models import Crawl
-    from archivebox.services.crawl_service import CrawlService
-    from abx_dl.events import CrawlStartEvent
-    from abx_dl.orchestrator import create_bus
 
     now = timezone.now()
     crawl = Crawl.objects.create(
-        urls="https://example.com",
+        urls="https://ladybird.org/posts/windows-alpha/",
         created_by_id=get_or_create_system_user_pk(),
         status=Crawl.StatusChoices.SEALED,
         retry_at=now,
     )
 
-    crawl_output_dir = str(crawl.output_dir)
-    bus = create_bus(name=f"test_crawl_start_cancelled_{str(crawl.id).replace('-', '_')}")
-    service = CrawlService(bus, crawl_id=str(crawl.id))
-    assert service is not None
-
-    async def emit_start() -> None:
-        try:
-            event = CrawlStartEvent(
-                url="https://example.com",
-                snapshot_id="",
-                output_dir=crawl_output_dir,
-            )
-            emitted = bus.emit(event)
-            await emitted.wait()
-            await emitted.event_results_list()
-            await bus.wait_until_idle()
-        finally:
-            await bus.destroy()
-
-    asyncio.run(emit_start())
-
+    _emit_crawl_event(crawl, CrawlStartEvent)
     crawl.refresh_from_db()
     assert crawl.status == Crawl.StatusChoices.SEALED
     assert crawl.retry_at == now
@@ -1390,44 +1320,21 @@ def test_crawl_cleanup_event_requeues_unfinished_crawl():
     from archivebox.base_models.models import get_or_create_system_user_pk
     from archivebox.crawls.models import Crawl
     from archivebox.core.models import Snapshot
-    from archivebox.services.crawl_service import CrawlService
-    from abx_dl.events import CrawlCleanupEvent
-    from abx_dl.orchestrator import create_bus
 
     crawl = Crawl.objects.create(
-        urls="https://example.com",
+        urls="https://ladybird.org/posts/windows-alpha/",
         created_by_id=get_or_create_system_user_pk(),
         status=Crawl.StatusChoices.STARTED,
         retry_at=None,
     )
     snapshot = Snapshot.objects.create(
-        url="https://example.com",
+        url=crawl.urls,
         crawl=crawl,
         status=Snapshot.StatusChoices.QUEUED,
         retry_at=None,
     )
 
-    crawl_output_dir = str(crawl.output_dir)
-    bus = create_bus(name=f"test_crawl_cleanup_requeues_unfinished_{str(crawl.id).replace('-', '_')}")
-    service = CrawlService(bus, crawl_id=str(crawl.id))
-    assert service is not None
-
-    async def emit_cleanup() -> None:
-        try:
-            event = CrawlCleanupEvent(
-                url="https://example.com",
-                snapshot_id=str(snapshot.id),
-                output_dir=crawl_output_dir,
-            )
-            emitted = bus.emit(event)
-            await emitted.wait()
-            await emitted.event_results_list()
-            await bus.wait_until_idle()
-        finally:
-            await bus.destroy()
-
-    asyncio.run(emit_cleanup())
-
+    _emit_crawl_event(crawl, CrawlCleanupEvent, snapshot)
     crawl.refresh_from_db()
     assert crawl.status == Crawl.StatusChoices.STARTED
     assert crawl.retry_at is not None
@@ -1438,45 +1345,22 @@ def test_crawl_completed_event_seals_finished_crawl():
     from archivebox.base_models.models import get_or_create_system_user_pk
     from archivebox.crawls.models import Crawl
     from archivebox.core.models import Snapshot
-    from archivebox.services.crawl_service import CrawlService
-    from abx_dl.events import CrawlCompletedEvent
-    from abx_dl.orchestrator import create_bus
     from django.utils import timezone
 
     crawl = Crawl.objects.create(
-        urls="https://example.com",
+        urls="https://ladybird.org/posts/windows-alpha/",
         created_by_id=get_or_create_system_user_pk(),
         status=Crawl.StatusChoices.STARTED,
         retry_at=timezone.now(),
     )
     snapshot = Snapshot.objects.create(
-        url="https://example.com",
+        url=crawl.urls,
         crawl=crawl,
         status=Snapshot.StatusChoices.SEALED,
         retry_at=None,
     )
 
-    crawl_output_dir = str(crawl.output_dir)
-    bus = create_bus(name=f"test_crawl_completed_finished_crawl_{str(crawl.id).replace('-', '_')}")
-    service = CrawlService(bus, crawl_id=str(crawl.id))
-    assert service is not None
-
-    async def emit_cleanup() -> None:
-        try:
-            event = CrawlCompletedEvent(
-                url="https://example.com",
-                snapshot_id=str(snapshot.id),
-                output_dir=crawl_output_dir,
-            )
-            emitted = bus.emit(event)
-            await emitted.wait()
-            await emitted.event_results_list()
-            await bus.wait_until_idle()
-        finally:
-            await bus.destroy()
-
-    asyncio.run(emit_cleanup())
-
+    _emit_crawl_event(crawl, CrawlCompletedEvent, snapshot)
     crawl.refresh_from_db()
     assert crawl.status == Crawl.StatusChoices.SEALED
     assert crawl.retry_at is None
@@ -1489,49 +1373,40 @@ def test_snapshot_completed_event_bus_defers_finished_crawl_seal():
     from archivebox.core.models import Snapshot
     from archivebox.services.snapshot_service import SnapshotService
     from abx_dl.events import SnapshotCompletedEvent, SnapshotEvent
-    from abx_dl.orchestrator import create_bus
     from django.utils import timezone
 
     crawl = Crawl.objects.create(
-        urls="https://example.com",
+        urls="https://chuck.is/usb-c/",
         created_by_id=get_or_create_system_user_pk(),
         status=Crawl.StatusChoices.STARTED,
         retry_at=timezone.now(),
     )
     snapshot = Snapshot.objects.create(
-        url="https://example.com",
+        url=crawl.urls,
         crawl=crawl,
         status=Snapshot.StatusChoices.STARTED,
         retry_at=None,
     )
 
-    snapshot_output_dir = str(snapshot.output_dir)
-    bus = create_bus(name=f"test_snapshot_completed_bus_finished_crawl_{str(crawl.id).replace('-', '_')}")
-    SnapshotService(bus, crawl_id=str(crawl.id))
-    try:
+    output_dir = str(snapshot.output_dir)
 
-        async def emit_completed() -> None:
-            snapshot_event = bus.emit(
-                SnapshotEvent(
-                    url="https://example.com",
-                    snapshot_id=str(snapshot.id),
-                    output_dir=snapshot_output_dir,
-                ),
-            )
-            await snapshot_event.now()
-            completed_event = SnapshotCompletedEvent(
-                url="https://example.com",
+    async def emit_completed():
+        bus = create_bus(name=f"test_snapshot_completed_{crawl.pk}")
+        try:
+            SnapshotService(bus, crawl_id=str(crawl.id))
+            attempt = await run_event_now(bus.emit(SnapshotEvent(url=snapshot.url, snapshot_id=str(snapshot.id), output_dir=output_dir)))
+            completed = SnapshotCompletedEvent(
+                url=snapshot.url,
                 snapshot_id=str(snapshot.id),
-                output_dir=snapshot_output_dir,
+                output_dir=output_dir,
+                event_parent_id=attempt.event_id,
             )
-            completed_event.event_parent_id = snapshot_event.event_id
-            await bus.emit(completed_event).now()
+            await run_event_now(bus.emit(completed))
+            await bus.wait_until_idle()
+        finally:
+            await bus.destroy()
 
-        asyncio.run(emit_completed())
-    finally:
-        asyncio.run(bus.wait_until_idle())
-        asyncio.run(bus.destroy())
-
+    asyncio.run(emit_completed())
     snapshot.refresh_from_db()
     crawl.refresh_from_db()
     assert snapshot.status == Snapshot.StatusChoices.SEALED
@@ -1548,48 +1423,42 @@ def test_delayed_snapshot_completion_cannot_seal_new_run():
     from archivebox.core.models import Snapshot
     from archivebox.services.snapshot_service import SnapshotService
     from abx_dl.events import SnapshotCompletedEvent, SnapshotEvent
-    from abx_dl.orchestrator import create_bus
-    from asgiref.sync import sync_to_async
     from django.utils import timezone
 
-    crawl = Crawl.objects.create(urls="https://example.com", created_by_id=get_or_create_system_user_pk())
+    crawl = Crawl.objects.create(urls="https://chuck.is/usb-c/", created_by_id=get_or_create_system_user_pk())
     old_retry_at = timezone.now() + timedelta(minutes=5)
     new_retry_at = old_retry_at + timedelta(minutes=5)
     snapshot = Snapshot.objects.create(
-        url="https://example.com",
+        url=crawl.urls,
         crawl=crawl,
         status=Snapshot.StatusChoices.STARTED,
         retry_at=old_retry_at,
     )
 
-    snapshot_output_dir = str(snapshot.output_dir)
-    bus = create_bus(name=f"test_delayed_snapshot_completion_{str(crawl.id).replace('-', '_')}")
-    SnapshotService(bus, crawl_id=str(crawl.id))
-    try:
+    output_dir = str(snapshot.output_dir)
 
-        async def emit_runs() -> None:
-            old_event = bus.emit(
-                SnapshotEvent(url=snapshot.url, snapshot_id=str(snapshot.id), output_dir=snapshot_output_dir),
-            )
-            await old_event.now()
-            await sync_to_async(Snapshot.objects.filter(pk=snapshot.pk).update, thread_sensitive=True)(retry_at=new_retry_at)
-            new_event = bus.emit(
-                SnapshotEvent(url=snapshot.url, snapshot_id=str(snapshot.id), output_dir=snapshot_output_dir),
-            )
-            await new_event.now()
-            completed_event = SnapshotCompletedEvent(
+    async def emit_runs():
+        bus = create_bus(name=f"test_delayed_snapshot_completion_{crawl.pk}")
+        try:
+            SnapshotService(bus, crawl_id=str(crawl.id))
+            old_event = await run_event_now(bus.emit(SnapshotEvent(url=snapshot.url, snapshot_id=str(snapshot.id), output_dir=output_dir)))
+            assert await Snapshot.objects.filter(pk=snapshot.pk).aupdate(retry_at=new_retry_at) == 1
+            new_event = await run_event_now(bus.emit(SnapshotEvent(url=snapshot.url, snapshot_id=str(snapshot.id), output_dir=output_dir)))
+            assert old_event.event_id != new_event.event_id
+            # The delayed completion belongs to the first attempt even though
+            # both attempts share a snapshot ID and output directory.
+            completed = SnapshotCompletedEvent(
                 url=snapshot.url,
                 snapshot_id=str(snapshot.id),
-                output_dir=snapshot_output_dir,
+                output_dir=output_dir,
+                event_parent_id=old_event.event_id,
             )
-            completed_event.event_parent_id = old_event.event_id
-            await bus.emit(completed_event).now()
+            await run_event_now(bus.emit(completed))
+            await bus.wait_until_idle()
+        finally:
+            await bus.destroy()
 
-        asyncio.run(emit_runs())
-    finally:
-        asyncio.run(bus.wait_until_idle())
-        asyncio.run(bus.destroy())
-
+    asyncio.run(emit_runs())
     snapshot.refresh_from_db()
     assert snapshot.status == Snapshot.StatusChoices.STARTED
     assert snapshot.retry_at == new_retry_at
