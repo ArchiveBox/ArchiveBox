@@ -231,7 +231,8 @@ def _record_supervisord_process(proc: subprocess.Popen) -> None:
 
         from django.utils import timezone
 
-        from archivebox.machine.models import PROCESS_PID_NAMESPACE_KEY, Machine, Process, get_current_pid_namespace
+        from archivebox.machine.models import PROCESS_PID_NAMESPACE_KEY, Machine, Process
+        from django_machine_process.models import get_current_pid_namespace
 
         try:
             started_at = datetime.fromtimestamp(psutil.Process(proc.pid).create_time(), tz=timezone.get_current_timezone())

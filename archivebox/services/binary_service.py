@@ -42,10 +42,11 @@ class ArchiveBoxBinaryService(BaseService):
         self.bus.on(BinaryEvent, self.on_BinaryEvent__finalize_process)
 
     async def on_BinaryRequestEvent__project_process(self, request: BinaryRequestEvent) -> None:
-        from archivebox.machine.models import Machine, Process, _canonical_binary_name
+        from archivebox.machine.models import Machine, Process
+        from django_machine_process.models import canonical_binary_name
 
         machine = await sync_to_async(Machine.current, thread_sensitive=True)()
-        binary_name = _canonical_binary_name(request.name)
+        binary_name = canonical_binary_name(request.name)
         if not binary_name:
             return
         binary = await self._get_or_create_binary(machine, binary_name, request)
@@ -75,7 +76,8 @@ class ArchiveBoxBinaryService(BaseService):
         self.process_ids_by_request_id[request.event_id] = str(process.id)
 
     async def on_BinaryEvent__finalize_process(self, event: BinaryEvent) -> None:
-        from archivebox.machine.models import Binary, Machine, Process, _canonical_binary_name
+        from archivebox.machine.models import Binary, Machine, Process
+        from django_machine_process.models import canonical_binary_name
 
         request = await self.bus.find(
             BinaryRequestEvent,
@@ -84,7 +86,7 @@ class ArchiveBoxBinaryService(BaseService):
             where=lambda candidate: self.bus.event_is_child_of(event, candidate),
         )
         request = request if isinstance(request, BinaryRequestEvent) else None
-        binary_name = _canonical_binary_name(event.name)
+        binary_name = canonical_binary_name(event.name)
         if self.crawl and request is not None:
             # One read per crawl, solely for DB projection. The resolver still
             # owns cache invalidation, overrides, versions and executable paths.
@@ -217,7 +219,8 @@ class ArchiveBoxBinaryService(BaseService):
         return data
 
     async def _finalize_missing_process(self, request: BinaryRequestEvent, *, error: str = "") -> None:
-        from archivebox.machine.models import Process, _canonical_binary_name
+        from archivebox.machine.models import Process
+        from django_machine_process.models import canonical_binary_name
 
         if self.crawl and request.event_id not in self.process_ids_by_request_id:
             await self.on_BinaryRequestEvent__project_process(request)
@@ -232,7 +235,7 @@ class ArchiveBoxBinaryService(BaseService):
             # installing a replacement by basename. Record the failure even
             # when the request handler completed without an exception.
             failure = BinaryInstallError(
-                _canonical_binary_name(request.name),
+                canonical_binary_name(request.name),
                 _binproviders_to_str(request.binproviders),
                 {"request": f"Binary request did not resolve: {request.name}"},
             )
@@ -308,7 +311,8 @@ def project_abxpkg_derived_cache_to_db(lib_dir: Path | str | None) -> None:
     if not derived_env_paths:
         return
 
-    from archivebox.machine.models import Binary, Machine, Process, _canonical_binary_name
+    from archivebox.machine.models import Binary, Machine, Process
+    from django_machine_process.models import canonical_binary_name
 
     machine = Machine.current()
     projections: dict[tuple[str, str, str, str], tuple[str, str]] = {}
@@ -316,7 +320,7 @@ def project_abxpkg_derived_cache_to_db(lib_dir: Path | str | None) -> None:
         for record in load_derived_cache(derived_env_path).values():
             if not isinstance(record, Mapping):
                 continue
-            binary_name = _canonical_binary_name(str(record.get("bin_name") or ""))
+            binary_name = canonical_binary_name(str(record.get("bin_name") or ""))
             abspath = str(record.get("abspath") or "").strip()
             if not binary_name or not abspath:
                 continue

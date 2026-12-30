@@ -26,16 +26,13 @@ from django.db import IntegrityError
 from django.db import transaction
 from django.utils import timezone
 
+from django_machine_process.models import MACHINE_RECHECK_INTERVAL, PID_REUSE_WINDOW, PROCESS_TIMEOUT_GRACE, get_current_pid_namespace
 from archivebox.machine.models import (
     Machine,
     NetworkInterface,
     Binary,
     Process,
-    MACHINE_RECHECK_INTERVAL,
-    PID_REUSE_WINDOW,
-    PROCESS_TIMEOUT_GRACE,
     PROCESS_PID_NAMESPACE_KEY,
-    get_current_pid_namespace,
 )
 from archivebox.tests.conftest import install_real_binary, resolve_abxpkg_binary_env
 
@@ -82,9 +79,9 @@ def _reaped_process_identity(binary_abspath: str) -> tuple[int, datetime]:
 def _reset_machine_model_caches():
     import archivebox.machine.models as models
 
-    models._CURRENT_MACHINE = None
-    models._CURRENT_INTERFACE = None
-    models._CURRENT_PROCESS = None
+    models.Machine._current = None
+    models.NetworkInterface._current = None
+    models.Process._current = None
 
 
 @pytest.fixture(autouse=True)
@@ -210,7 +207,7 @@ class TestMachineModel:
 
         registered = Machine.current()
         if not registered_in_this_process:
-            models._CURRENT_MACHINE = None
+            models.Machine._current = None
 
         first = Machine.current_readonly()
         assert first is not None and first.pk == registered.pk
@@ -250,7 +247,7 @@ class TestMachineModel:
         assert first.status_code == 200
         # Registration happens at startup. Requests read committed settings
         # without replacing the process's cached Machine instance.
-        assert models._CURRENT_MACHINE is machine
+        assert models.Machine._current is machine
         footer = "Machine config committed outside the web process"
         assert first.context["FOOTER_INFO"] != footer
 
@@ -347,7 +344,7 @@ class TestMachineModel:
         machine1_guid = machine1.guid
 
         machine1.delete()
-        models._CURRENT_MACHINE = machine1
+        models.Machine._current = machine1
 
         machine2 = Machine.current()
 
@@ -434,7 +431,7 @@ class TestMachineModel:
             "WGET_BINARY": "/tmp/archivebox-test-missing-wget",
         }
         machine.save(update_fields=["config"])
-        models._CURRENT_MACHINE = None
+        models.Machine._current = None
 
         refreshed = Machine.current()
 
@@ -474,7 +471,7 @@ class TestMachineModel:
             "CHROME_ISOLATION": "snapshot",
         }
         machine.save(update_fields=["config"])
-        models._CURRENT_MACHINE = machine
+        models.Machine._current = machine
 
         config = get_config()
 
@@ -1352,7 +1349,7 @@ def test_process_cleanup_releases_reads_before_process_checks(cleanup, tmp_path)
 
 
 def test_binary_config_sanitizer_preserves_existing_external_paths(tmp_path):
-    from archivebox.machine.models import _sanitize_machine_config
+    from django_machine_process.models import sanitize_machine_config
 
     active_lib = tmp_path / "active-lib"
     old_lib = tmp_path / "old-lib"
@@ -1376,8 +1373,8 @@ def test_binary_config_sanitizer_preserves_existing_external_paths(tmp_path):
         "EMPTY_BINARY": " ",
         "TIMEOUT": 42,
     }
-    result = _sanitize_machine_config(config, lib_dir=active_lib)
+    result = sanitize_machine_config(config, lib_dir=active_lib)
     assert result == {key: value for key, value in config.items() if key not in {"MISSING_BINARY", "BROKEN_BINARY", "EMPTY_BINARY"}}
     # A real uninstall/move still clears a now-missing managed symlink.
     managed.unlink()
-    assert "OLD_BINARY" not in _sanitize_machine_config(config, lib_dir=active_lib)
+    assert "OLD_BINARY" not in sanitize_machine_config(config, lib_dir=active_lib)

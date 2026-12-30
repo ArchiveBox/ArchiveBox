@@ -13,7 +13,7 @@ from typing import NamedTuple
 
 import psutil
 
-from archivebox.machine.detect import DATA_DIR, LOW_DISK_THRESHOLD_GB, cgroup_paths, read_pressure
+from django_machine_process.detect import cpu_capacity, DATA_DIR, LOW_DISK_THRESHOLD_GB, cgroup_paths, read_pressure
 
 
 RESOURCE_RECHECK_SECONDS = 2.0
@@ -166,16 +166,7 @@ class ResourceAdmission:
         self._concurrency = 1
         self._last_growth = float("-inf")
 
-    def cpu_capacity(self) -> float:
-        cpus = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else (os.cpu_count() or 1)
-        for path in cgroup_paths():
-            try:
-                quota, period = (path / "cpu.max").read_text().split()
-                if quota != "max":
-                    cpus = min(cpus, int(quota) / int(period))
-            except (OSError, ValueError, ZeroDivisionError):
-                continue
-        return float(cpus)
+    cpu_capacity = staticmethod(cpu_capacity)
 
     def snapshot_limit(self, configured: int) -> int:
         cpus = max(1, math.ceil(self.cpu_capacity()))

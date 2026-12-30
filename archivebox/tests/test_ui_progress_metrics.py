@@ -203,7 +203,8 @@ def test_navigation_failures_count_pages_once(admin_user, snapshot):
 
 
 def test_live_system_stats_reads_real_counters_without_database(tmp_path):
-    from archivebox.machine.detect import cgroup_paths, cpu_load_percent, get_host_stats, get_live_system_stats
+    from archivebox.machine.detect import get_host_stats
+    from django_machine_process.detect import cgroup_paths, cpu_load_percent, get_live_system_stats
     from archivebox.workers.resource_admission import resource_admission
     import psutil
 

@@ -596,9 +596,9 @@ def isolate_test_runtime(tmp_path, wayback_server, settings):
     def reset_machine_model_caches() -> None:
         import archivebox.machine.models as machine_models
 
-        machine_models._CURRENT_MACHINE = None
-        machine_models._CURRENT_INTERFACE = None
-        machine_models._CURRENT_PROCESS = None
+        machine_models.Machine._current = None
+        machine_models.NetworkInterface._current = None
+        machine_models.Process._current = None
 
     reset_machine_model_caches()
     _RUNTIME_GUARD_ACTIVE = True
@@ -645,8 +645,8 @@ def hermetic_lib_dir(tmp_path):
     lib_dir.mkdir(parents=True, exist_ok=True)
     original_lib_dir = os.environ.get("ABXPKG_LIB_DIR")
     os.environ["ABXPKG_LIB_DIR"] = str(lib_dir)
-    machine_models._CURRENT_MACHINE = None
-    machine_models._CURRENT_PROCESS = None
+    machine_models.Machine._current = None
+    machine_models.Process._current = None
     try:
         yield lib_dir
     finally:
@@ -654,8 +654,8 @@ def hermetic_lib_dir(tmp_path):
             os.environ.pop("ABXPKG_LIB_DIR", None)
         else:
             os.environ["ABXPKG_LIB_DIR"] = original_lib_dir
-        machine_models._CURRENT_MACHINE = None
-        machine_models._CURRENT_PROCESS = None
+        machine_models.Machine._current = None
+        machine_models.Process._current = None
 
 
 @pytest.fixture

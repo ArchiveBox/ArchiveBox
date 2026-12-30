@@ -788,7 +788,7 @@ def _config_source_inputs(
     machine: Any,
     merged_config: Mapping[str, Any] | archivebox.config.common.ArchiveBoxBaseConfig,
 ) -> tuple[tuple[str, Mapping[str, Any]], ...]:
-    from archivebox.machine.models import _sanitize_machine_config
+    from django_machine_process.models import sanitize_machine_config
 
     from .configset import BaseConfigSet
     from .constants import CONSTANTS
@@ -796,7 +796,7 @@ def _config_source_inputs(
     if machine is None:
         persisted = ("File", _normalize_legacy_archivedotorg_config(BaseConfigSet.load_from_file(CONSTANTS.CONFIG_FILE)))
     else:
-        machine_config = _sanitize_machine_config(machine.config, lib_dir=merged_config.get("ABXPKG_LIB_DIR"))
+        machine_config = sanitize_machine_config(machine.config, lib_dir=merged_config.get("ABXPKG_LIB_DIR"))
         persisted = ("Machine", normalize_runtime_config(machine_config, exclude_runtime_derived=True, json_safe=False))
     return (("Environment", _normalize_legacy_archivedotorg_config({key.upper(): value for key, value in os.environ.items()})), persisted)
 
@@ -1001,9 +1001,9 @@ def get_config(
     if include_machine and machine is not None:
         persisted = machine.config or {}
         if resolve_plugins:
-            from archivebox.machine.models import _sanitize_machine_config
+            from django_machine_process.models import sanitize_machine_config
 
-            persisted = _sanitize_machine_config(persisted)
+            persisted = sanitize_machine_config(persisted)
     elif include_file:
         persisted = BaseConfigSet.load_from_file(CONSTANTS.CONFIG_FILE)
 

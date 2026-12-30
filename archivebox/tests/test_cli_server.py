@@ -1194,7 +1194,8 @@ def test_live_server_signal_exit_and_resume_uses_existing_supervisor_state(initi
             assert worker_log.count("worker_memory_stopped") == 2, worker_log
             supervisor_log = (initialized_archive / "logs" / "supervisord.log").read_text()
             assert "killing 'worker_uvicorn' with SIGKILL" not in supervisor_log, supervisor_log
-            from archivebox.machine.models import PROCESS_PID_NAMESPACE_KEY, get_current_pid_namespace
+            from archivebox.machine.models import PROCESS_PID_NAMESPACE_KEY
+            from django_machine_process.models import get_current_pid_namespace
 
             # Read the completed command before another CLI can reap local
             # stale rows; a new Compose container cannot validate this PID.
