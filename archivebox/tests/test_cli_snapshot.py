@@ -216,7 +216,7 @@ class TestSnapshotCreate:
     def test_create_keeps_urls_bookmarked_at_the_same_time(self, initialized_archive):
         """Bookmark exports often give several URLs the same date."""
         bookmarked_at = "2024-05-01T00:00:00+00:00"
-        urls = [create_test_url() for _ in range(3)]
+        urls = [f"https://docs.python.org/3/library/{page}.html" for page in ("json", "csv", "re")]
         crawl = run_archivebox_cmd(["crawl", "create", *urls], cwd=initialized_archive, check=True)
         crawl_id = parse_jsonl_output(crawl.stdout)[0]["id"]
         # The last record arrives in a later command, after the date is taken.
