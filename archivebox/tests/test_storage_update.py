@@ -41,6 +41,29 @@ def test_upload_rechecks_same_size_edit_with_restored_mtime(snapshot, bucket):
 
 
 @pytest.mark.django_db(transaction=True)
+def test_upload_resumes_completed_replacement_without_rewriting(snapshot, bucket):
+    from archivebox.storage.workers import fingerprint, upload_file
+
+    path = snapshot.output_dir / "title/title.txt"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(snapshot.url)
+    name = path.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
+    storage = archive_storage()
+    saved = upload_file(storage, name, fingerprint(path.stat()), None)
+    remote = bucket / name
+    # The remote write can finish after the client disconnects, before
+    # it checkpoints the file. A second PUT can time out in exactly the
+    # same place forever. An open fd detects an otherwise invisible rename.
+    with remote.open("rb") as original:
+        assert upload_file(storage, name, fingerprint(path.stat()), None, replacement=True) == saved
+        assert os.path.samestat(os.fstat(original.fileno()), remote.stat())
+        path.write_text(snapshot.url.upper())
+        assert upload_file(storage, name, fingerprint(path.stat()), None, replacement=True) != saved
+        assert remote.read_bytes() == path.read_bytes()
+        assert original.read().decode() == snapshot.url
+
+
+@pytest.mark.django_db(transaction=True)
 def test_index_only_reads_remote_files_without_restoring_or_rewriting(snapshot, bucket, initialized_archive):
     import json
     import sqlite3

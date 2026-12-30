@@ -222,6 +222,7 @@ def replace_output(remote, name, source, existing, started, digest):
 
 def upload_file(storage, name, expected, existing, replacement=None, source_name=None, saved_hash=None):
     from django.core.files import File
+    from django.core.files.storage import FileSystemStorage
     from archivebox.storage.s3 import ArchiveS3Storage
 
     remote = storage.remote
@@ -253,7 +254,24 @@ def upload_file(storage, name, expected, existing, replacement=None, source_name
             digest = hashlib.file_digest(source, "sha256").hexdigest()
             source.seek(0)
         if exists and replacement:
-            replace_output(remote, name, source, existing, None, digest)
+            # A multipart completion can outlive the client. Replacing its
+            # already correct output on every pass repeats the same timeout
+            # forever and keeps index.jsonl unpublished. Compare only direct
+            # files of matching size, never follow a stored symlink to decide
+            # a replacement. Different bytes still require the original ETag.
+            listed = existing.get(name) if existing and isinstance(remote, ArchiveS3Storage) else None
+            if isinstance(remote, FileSystemStorage):
+                info = Path(remote.path(name)).lstat()
+                same_size = stat.S_ISREG(info.st_mode) and info.st_size == expected[2]
+            else:
+                same_size = listed and listed["Key"] == remote._normalize_name(name) and listed.get("Size") == expected[2]
+            if same_size:
+                try:
+                    compare_remote(remote, name, digest)
+                except FileExistsError:
+                    same_size = False
+            if not same_size:
+                replace_output(remote, name, source, existing, None, digest)
         elif exists and existing is not None and hasattr(remote, "verify_existing"):
             remote.verify_existing(name, bytes.fromhex(digest), existing.get(name))
         elif exists:
@@ -1558,9 +1576,15 @@ if __name__ == "__main__":
     parser.add_argument("--catalog", action="store_true")
     args = parser.parse_args()
     setup_django(check_db=True)
+    # The registry imports upload_capture from archivebox.storage.workers.
+    # Running the loop from __main__ would give it a *different* UploadBusy
+    # class and thread pools. A normal outstanding claim after a restart
+    # would then look like a failed upload on every pass.
+    from archivebox.storage import workers
+
     if args.kind and args.pk:
-        upload(args.kind, args.pk)
+        workers.upload(args.kind, args.pk)
     elif args.kind or args.pk:
         parser.error("Provide both capture type and ID")
     else:
-        run(catalog=args.catalog)
+        workers.run(catalog=args.catalog)
