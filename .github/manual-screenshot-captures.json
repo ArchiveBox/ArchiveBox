@@ -112,6 +112,16 @@
     "plugin_revision": "74b52e2f35cc197a6d18ce53c283cab6e5bcb102",
     "source_path": "archivebox/plugins/host.py"
   },
+  "domain-rate-limits": {
+    "name": "Domain Rate Limits",
+    "url": "http://admin.archivebox.localhost:5799/admin/bandwidth/?tab=limits",
+    "path": "/admin/bandwidth/?tab=limits",
+    "ttfb_ms": 37,
+    "captured_at": "2026-12-30T10:30:32.883622+00:00",
+    "source_revision": "d9b671d99e85dea16181bd96e7be3cfabfe2eebc",
+    "plugin_revision": "87f27a95a65a453db2b63192c0d536d6ae5c87a1",
+    "source_path": "abx_plugins/plugins/bandwidth/templates/index.html"
+  },
   "snapshot-view-header-collapsed": {
     "name": "Snapshot View (header collapsed)",
     "url": "http://web.archivebox.localhost:5859/web/20261125/docs.archivebox.io/06b068f95e4a711e800054a9dfe331e0",
