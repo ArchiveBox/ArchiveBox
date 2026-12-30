@@ -1,40 +1,44 @@
 # Production Setup
 
-[Download docker-compose.cluster.yml](https://raw.githubusercontent.com/ArchiveBox/production-archivebox/main/docker-compose.cluster.yml) to run ArchiveBox with public HTTPS and isolated snapshot replay through Cloudflare Tunnel.
+Use [production-archivebox](https://github.com/ArchiveBox/production-archivebox) to run ArchiveBox with public HTTPS and isolated snapshot replay through Cloudflare Tunnel.
 
 ## docker-compose
 
-Create a deployment directory on your Linux Docker host.
+Use `~/archivebox` for a personal installation, with `~/archivebox/data` and `~/archivebox/etc/cloudflared`. For root, shared servers and Docker deployments, use `/opt/archivebox`, `/opt/archivebox/data` and `/opt/archivebox/etc/cloudflared`.
 
 ```bash
-mkdir -p ~/archivebox-cloudflare/etc/cloudflared
-cd ~/archivebox-cloudflare
+git clone https://github.com/ArchiveBox/production-archivebox ~/archivebox
+cd ~/archivebox
 ```
 
-Download the file on each host and set `COMPOSE_FILE` in its `.env` so Docker Compose uses it by default. For a new three-server installation, prepare the
-PostgreSQL cluster under **Start and verify** before starting ArchiveBox.
+For a shared or root installation, run these two commands instead.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/ArchiveBox/production-archivebox/main/docker-compose.cluster.yml -o docker-compose.cluster.yml
-echo "COMPOSE_FILE=docker-compose.cluster.yml" >> .env
+git clone https://github.com/ArchiveBox/production-archivebox /opt/archivebox
+cd /opt/archivebox
+```
+
+Run the remaining commands from the checkout on each host. Compose mounts `./data` at `/data` in the ArchiveBox container. For a new three-server installation, prepare the PostgreSQL cluster under **Start and verify** before starting ArchiveBox.
+
+```bash
+mkdir -p data etc/cloudflared
+echo "COMPOSE_FILE=docker-compose.cluster.yml:docker-compose.postgres.yml:docker-compose.etcd.yml" >> .env
 ```
 
 [Create a locally managed Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/do-more-with-tunnels/local-management/create-local-tunnel/)
 once from a machine with `cloudflared`. Replace `example.org` with a dedicated
-domain. Keep the account certificate on the machine that manages DNS.
+domain. Save [cert.pem](https://dash.cloudflare.com/argotunnel) as `./etc/cloudflared/cert.pem` on the machine that manages DNS.
 
 ```bash
-cloudflared tunnel login
-cloudflared tunnel create archivebox
+export TUNNEL_ORIGIN_CERT="$PWD/etc/cloudflared/cert.pem"
+cloudflared tunnel create --credentials-file ./etc/cloudflared/tunnel.json archivebox
 cloudflared tunnel route dns archivebox '*.example.org'
 ```
 
-On each public server, install the same `<UUID>.json` credentials file and
-set the following values in `.env`, replacing `<UUID>` with the tunnel ID.
-Select `archivebox-argo` to publish ArchiveBox through the tunnel.
+Copy the tunnel credential to each public server and set these values in `.env`, replacing `<UUID>` with the tunnel ID. Select `archivebox-argo` to publish ArchiveBox through the tunnel.
 
 ```bash
-sudo install -o 65532 -g 65532 -m 600 '<UUID>.json' ./etc/cloudflared/tunnel.json
+sudo install -o 65532 -g 65532 -m 600 /path/to/tunnel.json ./etc/cloudflared/tunnel.json
 ```
 
 ```properties
@@ -62,6 +66,7 @@ services:
             com.centurylinklabs.watchtower.scope: "${COMPOSE_PROJECT_NAME}"
         volumes:
             - ./data:/data
+            - ./pg_service.conf:/etc/pg_service.conf:ro
         environment:
             BASE_URL: ${BASE_URL:-https://example.org}
             SERVER_SECURITY_MODE: safe-subdomains-fullreplay
@@ -76,6 +81,8 @@ services:
             ARCHIVEBOX_DATABASE_USER:
             ARCHIVEBOX_DATABASE_PASSWORD:
             # libpq tries the next host when this one is a standby.
+            PGSERVICE: archivebox
+            PGSERVICEFILE: /etc/pg_service.conf
             PGTARGETSESSIONATTRS: read-write
             PGSSLMODE:
             # Optional S3-compatible storage (including Backblaze B2). Leave
@@ -481,6 +488,60 @@ For existing mounts, see the [rclone cache settings](https://github.com/ArchiveB
 <a name="zfs"></a>
 
 See [Setting Up Storage](https://github.com/ArchiveBox/ArchiveBox/wiki/Setting-up-Storage#zfs) for ZFS pool creation, dataset compression and Linux ARC settings. The [OpenZFS fork](https://github.com/pirate/zfs) includes [write benchmarks](https://github.com/pirate/zfs/tree/benchmarks).
+
+On TrueNAS, install ArchiveBox, etcd and PostgreSQL as separate Custom Apps. Keep the checkout and `.env` on a writable dataset. Save this override as `docker-compose.truenas.yml` outside the checkout. Configure each app through TrueNAS so updates can regenerate the files in `ix-apps`. The example uses Lime and Lemon's networking, Watchtower settings and two custom plugins under `CITATIONS_DIR`.
+
+```yaml
+# Keep this file beside the checkout on a writable pool. Use the same .env
+# for each Custom App's include.env_file and the parent Compose project.
+# In include.path use absolute paths. Set COMPOSE_PROJECT_NAME=ix-archivebox
+# and HUB_ROOT to the checkout so Hub can mount the same paths on the host.
+# archivebox: docker-compose.cluster.yml, docker-compose.hub.yml, this file,
+# then docker-compose.nvidia.yml or docker-compose.mesa.yml for GPU hosts.
+# Lime adds docker-compose.chatbot.yml, Lemon docker-compose.sonic-shared-with-lan.yml.
+# archivebox-etcd: docker-compose.etcd.yml
+# archivebox-postgres: docker-compose.postgres.yml
+x-dns: &dns
+  dns: [1.1.1.1, 1.0.0.1]
+services:
+  # The build bridge cannot reach the LAN resolver. The UI owns ports 80 and 443.
+  hub:
+    build: {network: host}
+  nginx:
+    ports: !reset []
+  archivebox:
+    <<: *dns
+    pull_policy: missing
+    # Bare keys resolve against the app directory instead of the included .env.
+    environment:
+      BASE_URL: ${BASE_URL:?}
+      PUID: ${PUID:?}
+      ALLOWED_HOSTS: ${ALLOWED_HOSTS:?}
+      CSRF_TRUSTED_ORIGINS: ${CSRF_TRUSTED_ORIGINS:?}
+      ARCHIVEBOX_MACHINE_ID: ${ARCHIVEBOX_MACHINE_ID:?}
+      ARCHIVEBOX_DATABASE_ENGINE: ${ARCHIVEBOX_DATABASE_ENGINE:?}
+      ARCHIVEBOX_DATABASE_HOST: ${ARCHIVEBOX_DATABASE_HOST:?}
+      ARCHIVEBOX_DATABASE_PORT: ${ARCHIVEBOX_DATABASE_PORT:?}
+      ARCHIVEBOX_DATABASE_USER: ${ARCHIVEBOX_DATABASE_USER:?}
+      ARCHIVEBOX_DATABASE_NAME: ${ARCHIVEBOX_DATABASE_NAME:?}
+      ARCHIVEBOX_DATABASE_PASSWORD: ${ARCHIVEBOX_DATABASE_PASSWORD:?}
+    volumes:
+      - ${CITATIONS_DIR:?}/networkgraph:/data/custom_plugins/networkgraph:ro
+      - ${CITATIONS_DIR:?}/citationgraph:/data/custom_plugins/citationgraph:ro
+    labels:
+      com.centurylinklabs.watchtower.lifecycle.post-update: >-
+        timeout 90 sh -c 'until curl -fsS --max-time 3 -H "Host: ${ARCHIVEBOX_ADMIN_HOST}"
+        http://127.0.0.1:5797/health/ | grep -q OK; do sleep 1; done'
+  archivebox-argo:
+    <<: *dns
+    labels:
+      com.centurylinklabs.watchtower.scope: "${COMPOSE_PROJECT_NAME}"
+      com.centurylinklabs.watchtower.depends-on: "${COMPOSE_PROJECT_NAME}-archivebox-1"
+      com.centurylinklabs.watchtower.no-pull: "true"
+  watchtower:
+    <<: *dns
+    command: --enable-lifecycle-hooks --scope ${COMPOSE_PROJECT_NAME} --cleanup --interval 90 --stop-timeout 90s
+```
 
 On TrueNAS 27, let ZFS merge adjacent writes on each NVMe device with
 `sudo zpool set scheduler=on POOL VDEV`.
