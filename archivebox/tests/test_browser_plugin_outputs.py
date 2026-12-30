@@ -1,3 +1,6 @@
+# ci-runner: hosted
+# ci-workers: 1
+# captured_page runs every plugin and caches the browser capture per process.
 """Browser preparation only exposes cards when it saves content."""
 
 import shutil

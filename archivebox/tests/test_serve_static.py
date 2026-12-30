@@ -1,3 +1,6 @@
+# ci-runner: hosted
+# ci-workers: 1
+# captured_page runs every plugin and caches the browser capture per process.
 from archivebox.tests import streaming_content
 from inspect import unwrap
 from typing import cast

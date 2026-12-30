@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# ci-runner: hosted
 # ci-workers: 1
 # A single all-plugin replay already runs multiple browsers and extractors.
 # Keep the WACZ captures off the other full capture's CPU and disk budget.

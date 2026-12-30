@@ -1,3 +1,6 @@
+# ci-runner: hosted
+# ci-workers: 1
+# captured_page runs every plugin and caches the browser capture per process.
 """Generated text and image previews size the selected frame from real content."""
 
 from archivebox.tests import require

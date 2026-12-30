@@ -322,7 +322,7 @@
     "archivebox/tests/test_serve_static.py": 19,
     "archivebox/tests/test_serve_static_hash_cache.py": 9,
     "archivebox/tests/test_server_automatic_url.py": 22,
-    "archivebox/tests/test_server_security_browser.py": 121,
+    "archivebox/tests/test_server_security_browser.py": 215,
     "archivebox/tests/test_server_streaming_memory.py": 114,
     "archivebox/tests/test_settings_presentation.py": 71,
     "archivebox/tests/test_settings_review_regressions.py": 85,

@@ -1,3 +1,6 @@
+# ci-runner: hosted
+# ci-workers: 1
+# captured_page runs every plugin and caches the browser capture per process.
 """Snapshot grouping uses real stored outputs, including portable exports."""
 
 from archivebox.tests import profile_stats, require

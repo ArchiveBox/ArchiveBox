@@ -1,3 +1,6 @@
+# ci-runner: hosted
+# ci-workers: 1
+# captured_page runs every plugin and caches the browser capture per process.
 """Article previewers use the snapshot page's scroller without changing saved bytes."""
 
 from archivebox.tests import require

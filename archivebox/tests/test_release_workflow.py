@@ -551,6 +551,16 @@ def test_ci_routes_eligible_work_locally_without_changing_test_coverage(tmp_path
         assert job_shape(matrix) == job_shape(offline)
         for job in matrix:
             assert job["local"] == (not job["environment"] and hosted.isdisjoint(job["paths"]))
+            # These tests start every capture plugin, even for small HTML files.
+            # A second pytest worker would pay for a second browser and CLI run.
+            for path in job["paths"]:
+                if path.endswith("/test_server_security_browser.py") or any(
+                    line.lstrip().startswith(("from ", "import ")) and "captured_page" in line.replace(",", " ").split()
+                    for line in (REPO_ROOT / path).read_text().splitlines()
+                ):
+                    assert job["paths"] == [path]
+                    assert not job["local"]
+                    assert job["max_workers"] == 1
         capped = discover(online, "16")
         assert job_shape(capped) == job_shape(matrix)
         assert [job["name"] for job in capped if job["local"]] == [job["name"] for job in matrix if job["local"]][-16:]
