@@ -318,6 +318,17 @@
             @container snapshot-header (max-width: 1100px) {
                 .header-nav { grid-template-columns: 32px minmax(0, 1fr) auto; gap: 4px 6px; }
                 .header-archivebox { width: 32px; height: 32px; font-size: 0; gap: 0; }
+            }
+            /* Tighten only the inline tags so short labels still fit beside
+               a long URL and title when the actions share their row. */
+            @container snapshot-header (720px <= width < 900px) {
+                .header-url-content:has(.header-tags) { padding-inline: 4px; gap: 3px; }
+                .header-page-metadata:has(.header-tags), .header-tags > summary { gap: 2px; }
+                .header-top .header-tags > summary > .tag-pill { padding-inline: 2px; }
+            }
+            /* Tablets can keep the actions beside the URL once the logo
+               is compact. Only narrower headers need a separate row. */
+            @container snapshot-header (width < 720px) {
                 .header-top .header-url { display: contents; }
                 .header-url-location { grid-column: 2 / -1; grid-row: 1; height: 28px; border: 1px solid #ffffff30; border-radius: 5px; background: #00000012; }
                 .header-url-actions { grid-column: 1 / 3; grid-row: 2; align-items: center; min-width: 0; }
@@ -372,7 +383,7 @@
                 box-sizing: border-box; padding-left: 52px !important; min-height: 48px;
                 display: flex; align-items: center;
             }
-            @container snapshot-header (max-width: 1100px) {
+            @container snapshot-header (width < 720px) {
                 html.archivebox-ios-app .header-top .header-url-location { grid-column: 2 / -1; }
                 html.archivebox-ios-app .header-top .header-url-actions { grid-column: 1 / 3; }
                 html.archivebox-ios-app .header-top .header-capture-row { grid-column: 3; }
@@ -517,18 +528,15 @@
                 transform-origin: 0 0;
             }
             #main-frame {
-                border-top: 1px solid light-dark(#ddd, var(--line));
                 width: 100%;
                 height: 100%;
                 margin: 0px;
                 border: 0px;
-                border-top: 3px solid #aa1e55;
             }
             #main-frame-wrapper {
                 position: relative;
                 width: 100%;
                 height: auto;
-                border-top: 3px solid #aa1e55;
                 overflow: visible;
                 order: 2;
                 flex: 1 0 auto;

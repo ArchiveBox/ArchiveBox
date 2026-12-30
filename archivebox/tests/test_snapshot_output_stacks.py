@@ -865,6 +865,11 @@ def test_snapshot_header_url_uses_space_left_by_short_metadata(snapshot, live_se
         for width in (1062, 1280, 1920):
             page.set_viewport_size({"width": width, "height": 900})
             page.evaluate("() => document.fonts.ready.then(() => new Promise(requestAnimationFrame))")
+            actions = require(page.locator(".header-url-actions").bounding_box())
+            captures = require(page.locator(".header-capture-row").bounding_box())
+            assert abs(actions["y"] - require(page.locator(".header-url-location").bounding_box())["y"]) <= 1
+            assert abs(actions["y"] - captures["y"]) <= 1
+            assert actions["x"] + actions["width"] <= captures["x"]
             url = page.locator(".header-url-text")
             title = page.locator(".header-title-text")
             tag = page.locator(".header-tags > summary")
@@ -1525,6 +1530,8 @@ def test_responsive_header_and_expanded_stack_scroll_with_page(
             (1000, 768),
             (999, 768),
             (768, 1024),
+            (720, 900),
+            (719, 900),
             (601, 900),
             (600, 900),
             (599, 900),
@@ -1549,7 +1556,7 @@ def test_responsive_header_and_expanded_stack_scroll_with_page(
                 )
             logo = page.locator(".header-archivebox img").bounding_box()
             url = page.locator(
-                ".header-url" if width > 1100 else ".header-url-location" if width > 600 else ".header-url-text",
+                ".header-url" if width >= 720 else ".header-url-location" if width > 600 else ".header-url-text",
             ).bounding_box()
             assert logo is not None
             assert logo["x"] >= 0 and logo["width"] >= 30
@@ -1571,8 +1578,11 @@ def test_responsive_header_and_expanded_stack_scroll_with_page(
                 assert "." not in actions.locator(".mobile-size").inner_text()
             if width > 480:
                 assert url["height"] == 28
-            if width > 1100:
+            if width >= 720:
                 assert require(page.locator(".header-top").bounding_box())["height"] == 44
+            assert page.locator("#main-frame-wrapper, #main-frame").evaluate_all(
+                "elements => elements.every(el => getComputedStyle(el).borderTopWidth === '0px')",
+            )
             assert page.locator(".header-url .header-title-text").count() == 1
             status_box = actions.locator(".header-status").bounding_box()
             permission_box = actions.locator(".header-permission").bounding_box()
@@ -1588,19 +1598,16 @@ def test_responsive_header_and_expanded_stack_scroll_with_page(
             assert status_box["x"] >= download_box["x"]
             assert status_box["x"] + status_box["width"] <= download_box["x"] + download_box["width"]
             assert actions.locator(".header-status").evaluate("e => e.tagName") == "SPAN"
-            action_box = actions.bounding_box()
-            if width > 1100:
-                assert action_box is not None
+            action_box = require(actions.bounding_box())
+            captures_box = require(page.locator(".header-capture-row").bounding_box())
+            assert abs(captures_box["y"] - action_box["y"]) <= 1
+            assert action_box["x"] + action_box["width"] <= captures_box["x"]
+            if width >= 720:
+                assert abs(action_box["y"] - url["y"]) <= 1
                 assert action_box["x"] >= url["x"]
                 assert action_box["x"] + action_box["width"] <= url["x"] + url["width"]
             else:
-                assert action_box is not None
                 assert action_box["y"] >= url["y"] + url["height"]
-                captures_box = page.locator(".header-capture-row").bounding_box()
-                assert captures_box is not None
-                assert abs(captures_box["y"] - action_box["y"]) <= 1
-                assert action_box["x"] + action_box["width"] <= captures_box["x"]
-            assert action_box is not None
             assert action_box["x"] >= 0
             expected_toggle_width = 32 if width <= 600 else 20
             assert action_box["x"] + action_box["width"] <= width - expected_toggle_width
