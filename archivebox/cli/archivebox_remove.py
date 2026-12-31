@@ -70,9 +70,9 @@ def remove(
         # Freeze the target set up-front so a concurrent daemon writing new
         # snapshots can't extend the deletion under us, and so the cursor isn't
         # held open across the per-row deletes below.
-        snapshots = cli_action_queryset(snapshots, "delete")
-        snapshot_pks = list(snapshots.values_list("pk", flat=True))
-        snapshots = cli_queryset(Snapshot, "delete").filter(pk__in=snapshot_pks)
+        selected = cli_action_queryset(snapshots, "delete")
+        snapshot_pks = list(selected.values_list("pk", flat=True))
+        targets = cli_queryset(Snapshot, "delete").filter(pk__in=snapshot_pks)
     finally:
         timer.end()
 
@@ -82,8 +82,8 @@ def remove(
         raise SystemExit(1)
 
     if snapshot_pks and not yes:
-        log_list_finished(snapshots)
-        log_removal_started(snapshots, yes=False)
+        log_list_finished(targets)
+        log_removal_started(targets, yes=False)
 
     from archivebox.search.query import flush_search_index
 
@@ -92,7 +92,7 @@ def remove(
 
     # Search-index flush touches a separate backend, not the
     # main index.sqlite3 writer lock, so it's safe to do once up front.
-    flush_search_index(snapshots=snapshots)
+    flush_search_index(snapshots=targets)
 
     # Delete one snapshot at a time. Each ``.delete()`` is its own short
     # Django-atomic block, so the writer lock is released between rows and

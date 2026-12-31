@@ -1053,24 +1053,30 @@ def run_due_snapshot(
                     return False
             else:
                 snapshot.refresh_from_db()
-        options: CrawlOptions = dict(
-            process_discovered_snapshots_inline=True, interactive_interrupts=interactive_interrupts, wait_for_resources=wait_for_resources
+        options = CrawlOptions(
+            process_discovered_snapshots_inline=True,
+            interactive_interrupts=interactive_interrupts,
+            wait_for_resources=wait_for_resources,
         )
         if grouped:
             # A future parent retry can coexist with due children after a restart.
             if not uses_crawl_claims() and not snapshot.crawl.claim_processing_lock(lock_seconds=lock_seconds):
                 return False
-            options["on_admission"] = partial(_runner_console_line, crawl=snapshot.crawl)
-            options["schedule_all_crawls"] = schedule_all_crawls
+            options.update(
+                on_admission=partial(_runner_console_line, crawl=snapshot.crawl),
+                schedule_all_crawls=schedule_all_crawls,
+            )
         else:
             if snapshot.status == Snapshot.StatusChoices.QUEUED:
                 snapshot.start_processing()
                 snapshot.refresh_from_db()
             if snapshot.status != Snapshot.StatusChoices.STARTED:
                 return True
-            options["on_admission"] = partial(_runner_console_line, crawl_id=snapshot.crawl_id, snapshot=snapshot)
-            options["claimed_snapshot"] = (str(snapshot.id), snapshot.status, snapshot.retry_at)
-            options["snapshot_ids"] = [str(snapshot.id)]
+            options.update(
+                on_admission=partial(_runner_console_line, crawl_id=snapshot.crawl_id, snapshot=snapshot),
+                claimed_snapshot=(str(snapshot.id), snapshot.status, snapshot.retry_at),
+                snapshot_ids=[str(snapshot.id)],
+            )
         run_crawl(str(snapshot.crawl_id), **options)
         return True
 

@@ -63,9 +63,9 @@ def require_cli_superuser():
 
 def require_cli_add(model):
     user = get_cli_user()
-    if cli_user_is_restricted() and not (
-        user.is_active and user.is_staff and user.has_perm(f"{model._meta.app_label}.add_{model._meta.model_name}")
-    ):
+    if user is None or (user.is_active and user.is_superuser):
+        return
+    if not (user.is_active and user.is_staff and user.has_perm(f"{model._meta.app_label}.add_{model._meta.model_name}")):
         raise click.ClickException(f"Permission denied to create {model._meta.verbose_name}.")
 
 
@@ -106,7 +106,7 @@ def _add_user_option(command):
             expose_value=False,
             callback=_select_cli_user,
             help="Apply this user's permissions and ownership.",
-        )
+        ),
     )
     if isinstance(command, click.Group):
         for child in command.commands.values():
@@ -133,7 +133,7 @@ def cli_queryset(model, action="view", *, user=None):
     # An authenticated MCP/API principal retains its existing admin scope.
     direct = action == "view" and ctx is not None and ctx.meta.get("archivebox.user") is user
     if not (direct and model._meta.model_name in {"snapshot", "crawl"}) and not user.has_perm(
-        f"{model._meta.app_label}.{action}_{model._meta.model_name}"
+        f"{model._meta.app_label}.{action}_{model._meta.model_name}",
     ):
         return rows.none()
     return scoped_records(user, rows, action, direct=direct)
