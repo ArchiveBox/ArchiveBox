@@ -375,7 +375,6 @@
     "archivebox/tests/test_snapshot_url_length.py": 16,
     "archivebox/tests/test_snapshot_viewport_preview.py": 55,
     "archivebox/tests/test_sqlite_backend.py": 16,
-    "archivebox/tests/test_startup_cgroup_memory.py": 7,
     "archivebox/tests/test_static_asset_build.py": 9,
     "archivebox/tests/test_static_asset_cache.py": 19,
     "archivebox/tests/test_static_stream_lifecycle.py": 13,

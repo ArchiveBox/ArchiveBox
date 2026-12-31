@@ -286,7 +286,8 @@ def run_runner(
     from django_supervisord_takeover.shutdown_util import foreground_parent_watchdog, foreground_shutdown_signals
     from archivebox.machine.models import Machine, Process
     from archivebox.core.takeover_util import runner_gate, foreground_runner
-    from archivebox.core.recovery_util import is_postgres_disconnect, recover_orchestrator_state
+    from archivebox.core.recovery_util import recover_orchestrator_state
+    from django_supervisord_takeover.supervisord_util import is_postgres_disconnect
     from archivebox.workers.runner import run_pending_crawls
     from archivebox.crawls.locks import renew_queued_crawls
 

@@ -14,8 +14,6 @@ from pathlib import Path
 from typing import Any
 from xmlrpc.client import Error as XmlRpcError
 
-import psutil
-
 from archivebox.config import CONSTANTS
 from archivebox.config.paths import get_or_create_working_tmp_dir
 
@@ -65,54 +63,13 @@ def supervisord(data_dir: Path | None = None) -> Supervisord:
     return managers.setdefault(data_dir, manager)
 
 
-def _read_cgroup_limit(path: Path) -> int | None:
-    try:
-        raw_value = path.read_text().strip()
-        return None if raw_value == "max" else int(raw_value)
-    except (OSError, ValueError):
-        return None
+def _require_available_memory(operation: str, idle_message: str, available_bytes: int | None, required_bytes: int) -> None:
+    if available_bytes is None:
+        from archivebox.workers.resource_admission import resource_admission
 
-
-def _cgroup_available_memory_bytes(cgroup_root: Path) -> int | None:
-    memory_max = _read_cgroup_limit(cgroup_root / "memory.max")
-    memory_current = _read_cgroup_limit(cgroup_root / "memory.current")
-    if memory_max is None or memory_current is None:
-        return None
-
-    try:
-        stat = dict(line.split() for line in (cgroup_root / "memory.stat").read_text().splitlines())
-        # Match resource admission: dirty/writeback pages cannot make room
-        # immediately, but clean file cache is reclaimable under pressure.
-        cache = max(
-            0,
-            int(stat.get("active_file", 0))
-            + int(stat.get("inactive_file", 0))
-            - int(stat.get("file_dirty", 0))
-            - int(stat.get("file_writeback", 0)),
-        )
-    except (OSError, ValueError):
-        cache = 0
-    memory_current = max(memory_current - cache, 0)
-    cgroup_available = max(memory_max - memory_current, 0)
-    swap_max = _read_cgroup_limit(cgroup_root / "memory.swap.max")
-    swap_current = _read_cgroup_limit(cgroup_root / "memory.swap.current")
-    if swap_max is not None and swap_current is not None:
-        cgroup_available += max(swap_max - swap_current, 0)
-    return cgroup_available
-
-
-def effective_available_memory_bytes() -> int:
-    available = psutil.virtual_memory().available
-    try:
-        available += psutil.swap_memory().free
-    except OSError:
-        # macOS can expose RAM but deny the swap sysctl. Count only measured capacity.
-        pass
-    cgroup_available = _cgroup_available_memory_bytes(Path("/sys/fs/cgroup"))
-    return available if cgroup_available is None else min(available, cgroup_available)
-
-
-def _require_available_memory(operation: str, idle_message: str, available_bytes: int, required_bytes: int) -> None:
+        # Use the worker's cgroup and disk-backed swap accounting. Startup
+        # has its own threshold, so do not also reserve memory for tasks.
+        available_bytes = resource_admission.memory_headroom()
     if available_bytes >= required_bytes:
         return
 
@@ -131,7 +88,6 @@ def _require_available_memory(operation: str, idle_message: str, available_bytes
 
 
 def require_server_worker_memory(available_bytes: int | None = None) -> None:
-    available_bytes = effective_available_memory_bytes() if available_bytes is None else available_bytes
     _require_available_memory(
         "start ArchiveBox",
         "    No server, runner, or plugin workers were started.",
@@ -141,7 +97,6 @@ def require_server_worker_memory(available_bytes: int | None = None) -> None:
 
 
 def require_dependency_install_memory(available_bytes: int | None = None) -> None:
-    available_bytes = effective_available_memory_bytes() if available_bytes is None else available_bytes
     _require_available_memory(
         "install ArchiveBox dependencies",
         "    No plugin dependency installers were started.",
