@@ -20,7 +20,7 @@ from django.utils import timezone
 from archivebox.config.common import rprint as print
 from archivebox.core.permissions import PERMISSIONS_VALUES, normalize_permissions
 
-from django_queryset_pagination.models import PagedQuerySet
+from django_abx_search.pagination.models import PagedQuerySet
 from django_url_rules.filters import normalize_domain, split_filter_patterns, url_passes_compiled_filters
 from archivebox.config.url_presets import normalize_preset_host, url_presets
 from archivebox.base_models.models import (
@@ -179,6 +179,55 @@ class CrawlSchedule(ModelWithUUID, ModelWithNotes):
 
 
 class CrawlQuerySet(PagedQuerySet):
+    def pause(self) -> int:
+        # Admin changelist actions must stay set-based. Calling crawl.pause()
+        # here fans out into per-crawl and per-snapshot writes and can
+        # hold SQLite behind the request for minutes on large archives. The
+        # Crawl row is the scheduler signal; the runner observes PAUSED and
+        # owns child-row lifecycle work.
+        return self.exclude(status__in=Crawl.INACTIVE_STATES).update(
+            status=Crawl.StatusChoices.PAUSED,
+            retry_at=RETRY_AT_MAX,
+            modified_at=timezone.now(),
+        )
+
+    def resume(self) -> int:
+        from archivebox.core.models import Snapshot
+
+        now = timezone.now()
+        # Requeue paused children before changing their parents' eligibility.
+        # Keep both writes atomic and the selected IDs in SQL: select-all may
+        # span more crawls than SQLite permits bound parameters. Scheduling
+        # preserves capture history; the runner restarts each interrupted
+        # snapshot's hooks, which may overwrite their previous output.
+        with transaction.atomic():
+            paused_crawls = self.filter(status=Crawl.StatusChoices.PAUSED).order_by().values("pk")
+            Snapshot.objects.filter(crawl_id__in=paused_crawls).resume_paused(when=now, modified_at=now)
+            return self.filter(status__in=Crawl.INACTIVE_STATES).update(
+                status=Crawl.StatusChoices.QUEUED,
+                retry_at=now,
+                modified_at=now,
+            )
+
+    def seal(self) -> int | None:
+        from archivebox.core.models import Snapshot
+
+        now = timezone.now()
+        crawl_ids = list(self.exclude(status=Crawl.StatusChoices.SEALED).values_list("pk", flat=True))
+        if not crawl_ids:
+            return None
+
+        Snapshot.objects.filter(crawl_id__in=crawl_ids).schedule_for_sealing(when=now)
+        return (
+            Crawl.objects.filter(pk__in=crawl_ids)
+            .exclude(status=Crawl.StatusChoices.SEALED)
+            .update(
+                status=Crawl.StatusChoices.SEALED,
+                retry_at=now,
+                modified_at=now,
+            )
+        )
+
     def update(self, **kwargs):
         from archivebox.api.webhook_events import track_lifecycle_update
         from archivebox.api.webhook_membership import track_membership
@@ -346,11 +395,7 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
             if resumed and self.pk:
                 from archivebox.core.models import Snapshot
 
-                self.snapshot_set.filter(status=Snapshot.StatusChoices.PAUSED).update(
-                    status=Snapshot.StatusChoices.QUEUED,
-                    retry_at=resume_at,
-                    modified_at=timezone.now(),
-                )
+                Snapshot.objects.filter(crawl_id=self.pk).resume_paused(when=resume_at, modified_at=timezone.now())
         return resumed
 
     def capture_processes(self):
@@ -413,8 +458,10 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
     setattr(delete, "alters_data", True)
 
     def cancel(self) -> None:
+        from archivebox.core.models import Snapshot
+
         now = timezone.now()
-        self.schedule_child_snapshots_for_sealing()
+        Snapshot.objects.filter(crawl_id=self.pk).schedule_for_sealing(when=now)
         # User-initiated cancellation may come from an admin/API request while
         # the runner owns the crawl lease. This is intentionally a plain
         # conditional UPDATE instead of CAS: cancellation is an idempotent user
@@ -427,40 +474,6 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
         )
         self.status = self.StatusChoices.SEALED
         self.retry_at = now
-
-    def schedule_child_snapshots_for_sealing(self) -> int:
-        from archivebox.core.models import Snapshot
-
-        now = timezone.now()
-        # Cancellation seals the Crawl first, then lets the runner seal each
-        # child Snapshot through its own lifecycle. Active children that
-        # are already due need no write; the runner will claim them as-is.
-        active_children = self.snapshot_set.filter(
-            status__in=Snapshot.OPEN_STATES,
-        )
-        return active_children.filter(
-            Q(retry_at__isnull=True) | Q(retry_at__gt=now),
-        ).update(
-            retry_at=now,
-            modified_at=now,
-        )
-
-    def schedule_child_snapshots_for_pause(self) -> int:
-        from archivebox.core.models import Snapshot
-
-        now = timezone.now()
-        # Parent pause is a scheduler command. Wake child rows only; each
-        # Snapshot runner claim performs the real pause transition, keeping
-        # request/admin transactions tiny.
-        active_children = self.snapshot_set.filter(
-            status__in=Snapshot.RUNNABLE_STATES,
-        )
-        return active_children.filter(
-            Q(retry_at__isnull=True) | Q(retry_at__gt=now),
-        ).update(
-            retry_at=now,
-            modified_at=now,
-        )
 
     @classmethod
     def missing_delete_at_candidates(cls):
@@ -547,25 +560,9 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
     def update_child_snapshot_permissions(self, old_permissions: str | None, new_permissions: str | None) -> int:
         from archivebox.core.models import Snapshot
 
-        normalized_new_permissions = normalize_permissions(new_permissions)
-        now = timezone.now()
-        batch = []
-        updated = 0
-        queryset = self.snapshot_set.filter(Q(permissions=old_permissions) | Q(permissions__isnull=True)).only("id", "config", "url")
-        for snapshot in cast(PagedQuerySet, queryset.order_by("pk")).paged_iterator(chunk_size=500):
-            config = dict(snapshot.config or {})
-            config["PERMISSIONS"] = normalized_new_permissions
-            snapshot.config = config
-            snapshot.modified_at = now
-            batch.append(snapshot)
-            if len(batch) >= 500:
-                Snapshot.objects.bulk_update(batch, ["config", "modified_at"], batch_size=500)
-                updated += len(batch)
-                batch.clear()
-        if batch:
-            Snapshot.objects.bulk_update(batch, ["config", "modified_at"], batch_size=500)
-            updated += len(batch)
-        return updated
+        # Only children that inherited the old setting should follow the crawl.
+        children = Snapshot.objects.filter(crawl_id=self.pk).filter(Q(permissions=old_permissions) | Q(permissions__isnull=True))
+        return children.update_snapshot_permissions(normalize_permissions(new_permissions))
 
     def crawl_taken_over(self):
         from django.contrib.contenttypes.models import ContentType
@@ -1663,6 +1660,8 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
 
     def seal(self) -> bool:
         """Finalize a runner-owned Crawl without dispatching hooks directly."""
+        from archivebox.core.models import Snapshot
+
         now = timezone.now()
         updated = self.safe_update(
             {
@@ -1679,7 +1678,7 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
         self.status = self.StatusChoices.SEALED
         self.retry_at = None
         self.modified_at = now
-        self.schedule_child_snapshots_for_sealing()
+        Snapshot.objects.filter(crawl_id=self.pk).schedule_for_sealing(when=timezone.now())
         self.cleanup_runtime()
         return True
 

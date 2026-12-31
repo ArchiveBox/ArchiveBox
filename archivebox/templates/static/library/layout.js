@@ -10,6 +10,56 @@
   }, true);
   const {initializeTags, bindCompactTags} = window.djangoTagLayout('.column-title_str');
 
+  // Paint ranges without modifying links or the tag editor's text nodes. A
+  // single URL can span several elements (scheme, host, path and query).
+  let highlightedQuery, pattern;
+  function highlightRows(added) {
+    if (!CSS.highlights) return;
+    const query = new URLSearchParams(location.search).get('q') || '';
+    if (query !== highlightedQuery) {
+      highlightedQuery = query;
+      added = null;
+      const terms = new Set();
+      // Highlight literal operands only. Keep quoted phrases together and
+      // leave operator names, negations and source restrictions out.
+      for (const [raw] of query.matchAll(/(?:[^\s()"\\]|\\.|"(?:[^"\\]|\\.)*")+/gu)) {
+        if (/^(?:AND|OR|NOT)$|^~/.test(raw)) continue;
+        const value = raw.replace(/^(?:url|domain|site|tags?|title|word|literal|meta|deep|search|contents):/i, '');
+        if (value === raw && /^[\w.]+:(?!\/\/)/.test(raw)) continue;
+        const parts = /^tags?:/i.test(raw) ? value.match(/"(?:[^"\\]|\\.)*"|[^,"]+/gu) : [value];
+        for (const part of parts || []) {
+          const term = part.replace(/^"|"$/g, '').replace(/\\(.)/gu, '$1');
+          if (term) terms.add(term.replace(/[.*+?^$\\{}()|[\]]/g, '\\$&'));
+        }
+      }
+      pattern = terms.size ? new RegExp([...terms].sort((a, b) => b.length - a.length).join('|'), 'giu') : null;
+    }
+    if (!added) CSS.highlights.delete('snapshot-search');
+    if (!pattern) return;
+    const marks = CSS.highlights.get('snapshot-search') || new Highlight();
+    const rows = added || document.querySelectorAll('#result_list tbody tr, .cards > .card');
+    for (const row of rows) {
+      for (const field of row.querySelectorAll('.field-title_str > a b, .snapshot-original-url code, .external-description, .tag-link, .card-title .title-text, .card-url code')) {
+        const walker = document.createTreeWalker(field, NodeFilter.SHOW_TEXT);
+        let offset = 0, node = walker.nextNode();
+        for (const match of field.textContent.matchAll(pattern)) {
+          const range = new Range();
+          for (const at of [match.index, match.index + match[0].length]) {
+            while (node && offset + node.length < at) {
+              offset += node.length;
+              node = walker.nextNode();
+            }
+            if (at === match.index) range.setStart(node, at - offset);
+            else range.setEnd(node, at - offset);
+          }
+          marks.add(range);
+        }
+      }
+    }
+    CSS.highlights.set('snapshot-search', marks);
+  }
+  document.addEventListener('DOMContentLoaded', () => highlightRows(), {once: true});
+
   let finishInitialRows;
   function startSnapshotRows(boundary) {
     const form = boundary.closest('form');
@@ -121,7 +171,7 @@
     refresh();
   }, {once: true});
   window.archiveboxLibraryLayout = {
-    liveRows, updateRows,
+    liveRows, updateRows, highlightRows,
     get leaving() { return departure && !departure.aborted; },
     initializeTags,
     startSnapshotRows,

@@ -17,6 +17,7 @@ from uuid import UUID
 
 import rich_click as click
 from click.exceptions import Exit
+from django.core.exceptions import ValidationError
 
 from archivebox.misc.util import enforce_types, docstring
 from archivebox.misc.progress import current_progress, migration_progress, track
@@ -39,13 +40,16 @@ def _get_snapshot_crawl(snapshot: Snapshot) -> Crawl | None:
 def _build_filtered_snapshots_queryset(
     **kwargs,
 ):
+    from archivebox.cli import cli_action_queryset
     from archivebox.cli.archivebox_snapshot import build_snapshot_queryset
 
     limit = kwargs.pop("limit", None)
     reverse = kwargs.pop("reverse", False)
     from archivebox.core.models import SnapshotQuerySet
 
-    snapshots = cast(SnapshotQuerySet, build_snapshot_queryset(action="change", **kwargs))
+    snapshots = cast(SnapshotQuerySet, build_snapshot_queryset(**kwargs))
+    if getattr(snapshots, "search_partial", False):
+        raise click.ClickException("Search incomplete. Refusing to update a partial selection.")
     # Keyset paging reads the explicit ordering to choose range predicates.
     # QuerySet.reverse() only flips SQL generation, skipping later pages.
     order = [kwargs.get("sort") or "-created_at", "-id"]
@@ -61,7 +65,7 @@ def _build_filtered_snapshots_queryset(
         snapshot_ids = list(snapshots.values_list("id", flat=True)[:limit])
         snapshots = snapshots.filter(id__in=snapshot_ids)
 
-    return snapshots
+    return cli_action_queryset(snapshots, user=kwargs.get("user"))
 
 
 def run_scheduled_maintenance(*, batch_size: int = 500):
@@ -121,7 +125,6 @@ def update(
     """
 
     from rich import print
-    from archivebox.config import CONSTANTS
     from archivebox.config.django import setup_django
 
     jobs = tuple(flag for flag, key in job_flags.items() if options.pop(key, False))
@@ -139,17 +142,20 @@ def update(
     # lazy Snapshot.save() filesystem migration path.
     print("[*] Checking the database schema...")
     check_migrations(auto_apply=True)
+    from archivebox.cli import get_cli_user
+
+    if user is None:
+        user = get_cli_user()
 
     from archivebox.machine.models import Machine, Process
     from archivebox.storage.maintenance import update_storage
-    from archivebox.core.shutdown_util import foreground_parent_watchdog, foreground_shutdown_signals, raise_if_shutdown_requested
-    from archivebox.core.takeover_util import (
-        command_owns_foreground_runner,
-        current_command,
-        standby_until_foreground_runner_needed,
-        runtime_stack_starting,
+    from django_supervisord_takeover.shutdown_util import (
+        foreground_parent_watchdog,
+        foreground_shutdown_signals,
+        raise_if_shutdown_requested,
     )
-    from archivebox.workers.supervisord_util import run_runner_worker, stop_own_supervisord_process
+    from archivebox.core.takeover_util import foreground_runner, runtime_stack_starting
+    from archivebox.workers.supervisord_util import run_runner_worker, supervisord
 
     def selected_snapshots():
         return _build_filtered_snapshots_queryset(
@@ -182,11 +188,11 @@ def update(
                 raise click.ClickException("Configure remote storage in /admin/storage/setup/ before running --storage migrate.")
 
     if rescan or migrate_only or storage == "migrate":
-        from archivebox.core.takeover_util import runtime_stack_owner, live_runner_processes
+        from archivebox.core.takeover_util import runtime_stack, runner_gate
         from archivebox.crawls.base_algorithm import live_runner_machines
 
-        owner = runtime_stack_owner(data_dir=CONSTANTS.DATA_DIR)
-        runners = live_runner_processes(data_dir=CONSTANTS.DATA_DIR)
+        owner = runtime_stack().owner()
+        runners = runner_gate().live_runner_processes()
         if owner is not None or runners or live_runner_machines().exclude(pk=Machine.current().pk).exists():
             from archivebox.core.models import Snapshot
 
@@ -208,22 +214,21 @@ def update(
         update_storage(selected_snapshots(), storage, batch_size=batch_size)
         return
 
-    command = current_command(Process.TypeChoices.UPDATE, data_dir=CONSTANTS.DATA_DIR)
+    command = foreground_runner().current_command(Process.TypeChoices.UPDATE)
 
     def still_owns_foreground_runner() -> bool:
         from django.db import connections
 
         try:
-            return command_owns_foreground_runner(command, data_dir=CONSTANTS.DATA_DIR)
+            return foreground_runner().owns(command)
         finally:
             connections.close_all()
 
     def wait_for_turn(*, services: bool = False) -> None:
         raise_if_shutdown_requested()
-        standby_until_foreground_runner_needed(
+        foreground_runner().standby(
             command,
-            data_dir=CONSTANTS.DATA_DIR,
-            ready=(lambda: not runtime_stack_starting(data_dir=CONSTANTS.DATA_DIR)) if services else None,
+            ready=(lambda: not runtime_stack_starting()) if services else None,
         )
         raise_if_shutdown_requested()
 
@@ -237,12 +242,15 @@ def update(
             )
             if exit_code == 0:
                 return
-            if not command_owns_foreground_runner(command, data_dir=CONSTANTS.DATA_DIR):
+            if not foreground_runner().owns(command):
                 continue
             raise SystemExit(exit_code)
 
     is_filtered_update = any(
         (
+            # A scoped scan must not discover unrelated directories or migrate
+            # collection-wide process environments, even without URL filters.
+            user is not None and not user.is_superuser and (migrate_only or rescan),
             filter_patterns,
             status,
             url__icontains,
@@ -373,6 +381,8 @@ def update(
         exit_code = 130
         exact_resume = err.__dict__.get("archivebox_resume")
         resume_cmd = ["archivebox", "update"]
+        if user is not None:
+            resume_cmd.append(f"--user={user.username}")
         if rescan:
             resume_cmd.append("--rescan")
         if reverse:
@@ -430,7 +440,7 @@ def update(
     finally:
         command.mark_exited(exit_code=exit_code)
         if stop_daemon_stack:
-            stop_own_supervisord_process()
+            supervisord().stop_own_supervisord_process()
 
 
 def drain_old_archive_dirs(
@@ -460,6 +470,14 @@ def drain_old_archive_dirs(
     crawl_url_lines: dict[str, list[str]] = {}
     crawl_url_sets: dict[str, set[str]] = {}
     dirty_crawl_ids: set[str] = set()
+
+    def flush_crawl_urls() -> None:
+        for crawl_id in tuple(dirty_crawl_ids):
+            Crawl.objects.filter(pk=crawl_id).update(
+                urls="\n".join(crawl_url_lines[crawl_id]),
+                modified_at=timezone.now(),
+            )
+        dirty_crawl_ids.clear()
 
     archive_dir = CONSTANTS.ARCHIVE_DIR
     if not archive_dir.exists():
@@ -654,19 +672,9 @@ def drain_old_archive_dirs(
             print(f"    [{stats['processed']}] Skipped (error: {e}): {entry_path.name}")
 
         if stats["processed"] % batch_size == 0:
-            for crawl_id in tuple(dirty_crawl_ids):
-                Crawl.objects.filter(pk=crawl_id).update(
-                    urls="\n".join(crawl_url_lines[crawl_id]),
-                    modified_at=timezone.now(),
-                )
-            dirty_crawl_ids.clear()
+            flush_crawl_urls()
 
-    for crawl_id in tuple(dirty_crawl_ids):
-        Crawl.objects.filter(pk=crawl_id).update(
-            urls="\n".join(crawl_url_lines[crawl_id]),
-            modified_at=timezone.now(),
-        )
-    dirty_crawl_ids.clear()
+    flush_crawl_urls()
     return stats
 
 
@@ -716,7 +724,7 @@ def process_all_db_snapshots(
             for offset, snapshot in enumerate(batch):
                 progress.done = stats["processed"] + offset
                 if migrate:
-                    from archivebox.workers.runner import run_snapshot_maintenance
+                    from archivebox.services.snapshot_service import run_snapshot_maintenance
 
                     if wait_for_turn:
                         wait_for_turn()
@@ -808,7 +816,7 @@ def process_filtered_snapshots(
             update_values = {}
             updated = 0
             if not queue_for_archiving and snapshot.fs_migration_needed:
-                from archivebox.workers.runner import run_snapshot_maintenance
+                from archivebox.services.snapshot_service import run_snapshot_maintenance
 
                 stats["migrated" if run_snapshot_maintenance(str(snapshot.id)) else "deferred"] += 1
             if queue_for_archiving:
@@ -883,13 +891,13 @@ def print_stats(stats: dict):
 @snapshot_filter_options(default_filter_type="exact")
 @docstring(update.__doc__)
 def main(**kwargs):
-    from archivebox.core.shutdown_util import foreground_parent_watchdog, foreground_shutdown_signals
+    from django_supervisord_takeover.shutdown_util import foreground_parent_watchdog, foreground_shutdown_signals
 
     try:
         with foreground_shutdown_signals(), foreground_parent_watchdog():
             update(**kwargs)
-    except ValueError as err:
-        raise click.BadParameter(str(err), param_hint="--status") from err
+    except (ValueError, ValidationError) as err:
+        raise click.UsageError(str(err)) from err
     except KeyboardInterrupt:
         raise SystemExit(130) from None
 

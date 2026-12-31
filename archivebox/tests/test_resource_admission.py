@@ -9,24 +9,25 @@ from pathlib import Path
 import pytest
 
 from django_machine_process.detect import cgroup_paths
-from archivebox.workers import resource_admission as resources
-from archivebox.workers.resource_admission import ResourceAdmission, disk_backed_swap_free_bytes
+from django_model_workers import resource_admission as resources
+from archivebox.workers.resource_admission import ResourceAdmission
+from django_model_workers.resource_admission import disk_backed_swap_free_bytes
 
 
 def test_idle_capture_can_progress_during_replay_io_without_admitting_parallel_work():
     # A busy replay process shares io.pressure with the idle capture worker.
-    assert resources.snapshot_pressure("io stalls", active=0, io_full_percent=54.72) is None
-    assert resources.snapshot_pressure("io stalls", active=1, io_full_percent=54.72) == "io stalls"
-    assert resources.snapshot_pressure("io stalls", active=0, io_full_percent=90) == "io stalls"
+    assert resources.task_pressure("io stalls", active=0, io_full_percent=54.72) is None
+    assert resources.task_pressure("io stalls", active=1, io_full_percent=54.72) == "io stalls"
+    assert resources.task_pressure("io stalls", active=0, io_full_percent=90) == "io stalls"
     for reason in ("memory stalls, io stalls", "cpu quota throttling", "memory headroom 0 bytes", "disk space"):
-        assert resources.snapshot_pressure(reason, active=0, io_full_percent=54.72) == reason
+        assert resources.task_pressure(reason, active=0, io_full_percent=54.72) == reason
 
 
 def test_cpu_waiting_allows_one_capture_but_does_not_override_resource_limits():
-    assert resources.snapshot_pressure("cpu stalls", active=0, io_full_percent=0) is None
-    assert resources.snapshot_pressure("cpu stalls", active=1, io_full_percent=0) == "cpu stalls"
+    assert resources.task_pressure("cpu stalls", active=0, io_full_percent=0) is None
+    assert resources.task_pressure("cpu stalls", active=1, io_full_percent=0) == "cpu stalls"
     for reason in ("cpu quota throttling", "memory stalls, cpu stalls", "cpu stalls, io stalls"):
-        assert resources.snapshot_pressure(reason, active=0, io_full_percent=0) == reason
+        assert resources.task_pressure(reason, active=0, io_full_percent=0) == reason
 
 
 def test_cpu_and_io_admission_uses_visible_cgroup_pressure():
@@ -50,8 +51,8 @@ def test_cpu_and_io_admission_uses_visible_cgroup_pressure():
 def test_cpu_admission_respects_process_affinity():
     admission = ResourceAdmission()
     available = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count()
-    assert available is not None and 1 <= require(admission.snapshot_limit(100000)) <= available
-    assert admission.snapshot_limit(1) == 1
+    assert available is not None and 1 <= require(admission.task_limit(100000)) <= available
+    assert admission.task_limit(1) == 1
 
 
 def test_http_admission_requires_sustained_pressure_and_slow_requests():
@@ -113,7 +114,7 @@ def test_http_admission_prefers_valid_leaf_cpu_stalls_over_busy_host(monkeypatch
     (tmp_path / "cpu.max").write_text("max 100000")
     (tmp_path / "cpu.stat").write_text("usage_usec 1000\nnr_throttled 0\n")
     (tmp_path / "cpu.pressure").write_text("some avg10=99 total=100000000\n")
-    monkeypatch.setattr(resources, "cgroup_paths", lambda: [leaf, tmp_path])
+    monkeypatch.setattr(admission, "cgroup_paths", lambda: [leaf, tmp_path])
     original_read_text = Path.read_text
 
     def deterministic_read(path, *args, **kwargs):
@@ -289,7 +290,7 @@ def test_snapshot_admission_stages_first_capture_then_uses_measured_headroom():
     # Headroom from memory_headroom() also includes disk-backed free swap.
     assert admission.slots_for_headroom(3, active=0, observed_cost=500_000_000, available=2_000_000_000) == 3
     assert admission.slots_for_headroom(3, active=0, observed_cost=0, available=1_100_000_000) == 1
-    assert admission.additional_snapshot_slots(3, active=1, observed_cost=None) == 0
+    assert admission.additional_task_slots(3, active=1, observed_cost=None) == 0
 
 
 def test_memory_observation_tracks_a_real_child_process():
@@ -516,7 +517,7 @@ def test_cpu_and_io_pressure_counters_recover_independently():
 
 def test_auto_admission_grows_gradually_and_backs_off_without_canceling_work():
     admission = ResourceAdmission()
-    assert admission.snapshot_limit(0) == admission.snapshot_limit(100000)
+    assert admission.task_limit(0) == admission.task_limit(100000)
     assert admission.concurrency_limit(4, pressure=False, now=0) == 2
     assert admission.concurrency_limit(4, pressure=False, now=5) == 2
     assert admission.concurrency_limit(4, pressure=False, now=10) == 3
@@ -547,14 +548,14 @@ def test_memory_limited_refills_do_not_accumulate_parallel_starts():
     # Reserve the entire host for the running capture. A refill must not
     # learn that parallel work fits when no second capture can start.
     cost = psutil.virtual_memory().total + psutil.swap_memory().total
-    assert admission.additional_snapshot_slots(3, active=1, observed_cost=cost) == 0
+    assert admission.additional_task_slots(3, active=1, observed_cost=cost) == 0
     assert admission._concurrency == 1
 
     # A limit learned before the capture grew must also come back down.
     admission = ResourceAdmission()
     assert admission.concurrency_limit(3, pressure=False, now=0) == 2
     assert admission.concurrency_limit(3, pressure=False, now=10) == 3
-    assert admission.additional_snapshot_slots(3, active=1, observed_cost=cost) == 0
+    assert admission.additional_task_slots(3, active=1, observed_cost=cost) == 0
     assert admission._concurrency == 1
 
 
@@ -685,7 +686,7 @@ def test_an_idle_capture_can_remeasure_when_the_previous_peak_no_longer_fits(mon
 
     monkeypatch.setattr(admission, "memory_headroom", lambda **kwargs: ample)
     monkeypatch.setattr(admission, "resource_pressure", lambda: "I/O stalls")
-    assert admission.additional_snapshot_slots(3, active=0, observed_cost=peak) == 0
+    assert admission.additional_task_slots(3, active=0, observed_cost=peak) == 0
 
 
 def test_memory_headroom_records_signed_gaps_without_extra_reads(monkeypatch, tmp_path):
@@ -711,7 +712,7 @@ def test_memory_headroom_records_signed_gaps_without_extra_reads(monkeypatch, tm
         return readings[path]
 
     monkeypatch.setattr(Path, "read_text", read)
-    monkeypatch.setattr(resources, "cgroup_paths", lambda: [leaf, parent])
+    monkeypatch.setattr(admission, "cgroup_paths", lambda: [leaf, parent])
     kwargs: dict[str, Any] = {"minimum_free": 4 * mib, "include_swap": False, "respect_high": True, "reserve_fraction": 0.1}
     for host_available, expected, gaps in (
         (25, 0, {"host_memory_headroom_bytes": 15 * mib, "cgroup_memory_headroom_bytes": -6 * mib}),
@@ -747,8 +748,8 @@ def test_snapshot_admission_preserves_the_real_hook_memory_reserve():
     # work. No allocation or synthetic memory readings are needed to prove it.
     assert admission.memory_headroom(minimum_free=reserve) == 0
     assert admission.memory_headroom(minimum_free=reserve, required_memory=1024**3) == 0
-    assert admission.additional_snapshot_slots(2, active=0, observed_cost=None, minimum_free=reserve) == 0
-    assert admission.additional_snapshot_slots(2, active=1, observed_cost=1, minimum_free=reserve) == 0
+    assert admission.additional_task_slots(2, active=0, observed_cost=None, minimum_free=reserve) == 0
+    assert admission.additional_task_slots(2, active=1, observed_cost=1, minimum_free=reserve) == 0
     assert "memory headroom" in require(admission.resource_pressure(required_memory=0, minimum_free=reserve))
 
 
@@ -773,7 +774,7 @@ def test_parallel_capture_leaves_the_same_memory_reserve_as_http(monkeypatch):
     observed = 1_233_017_514
     active_memory = 1_496_676_352
     assert admission.slots_for_headroom(3, 2, observed, 2_325_680_128, active_memory=active_memory) == 1
-    assert admission.additional_snapshot_slots(3, 2, observed, active_memory=active_memory) == 0
+    assert admission.additional_task_slots(3, 2, observed, active_memory=active_memory) == 0
     assert samples[-1] == {
         "minimum_free": minimum_web_free,
         "required_memory": 3 * observed - active_memory,
@@ -785,9 +786,9 @@ def test_parallel_capture_leaves_the_same_memory_reserve_as_http(monkeypatch):
 
     # There is still an idle first slot, and another capture can run when
     # the measured cost fits without using the web reserve.
-    assert admission.additional_snapshot_slots(3, 0, observed) == 1
+    assert admission.additional_task_slots(3, 0, observed) == 1
     protected = 2_325_680_128
-    assert admission.additional_snapshot_slots(3, 2, observed, active_memory=active_memory) == 1
+    assert admission.additional_task_slots(3, 2, observed, active_memory=active_memory) == 1
 
 
 def test_partial_io_stalls_block_parallel_starts_without_restarting_recovery():

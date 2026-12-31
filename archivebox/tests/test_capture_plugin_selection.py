@@ -8,7 +8,6 @@ from archivebox.crawls.models import Crawl, CrawlSchedule
 from archivebox.machine.models import Machine
 from archivebox.personas.models import Persona
 from archivebox.plugins.discovery import get_enabled_plugins
-from archivebox.plugins.selection import parse_plugin_selection
 from archivebox.services.process_service import normalize_process_env
 from archivebox.tests.conftest import api_client_request
 from archivebox.tests.test_ui_add_view import ADD_FORM_DEFAULTS, ADMIN_HOST
@@ -89,10 +88,5 @@ def test_empty_capture_selection_inherits_configured_defaults(
 
 
 def test_plugin_selector_normalizes_at_the_configuration_boundary():
-    assert parse_plugin_selection("") is None
-    assert parse_plugin_selection(" [] ") is None
-    assert parse_plugin_selection([]) is None
-    assert parse_plugin_selection(' ["Title", " title ", "wget"] ') == ["title", "wget"]
-    assert parse_plugin_selection(" title , WGET, title ") == ["title", "wget"]
     env = normalize_process_env({"PLUGINS": "[]", "ARCHIVEWEBPAGE_ENABLED": "True", "RESPONSES_ENABLED": "False"})
     assert env == {"ARCHIVEWEBPAGE_ENABLED": "True", "RESPONSES_ENABLED": "False"}

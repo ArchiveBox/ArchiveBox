@@ -31,7 +31,7 @@ from django.utils.functional import cached_property
 from django.utils.safestring import mark_safe
 from django.utils.text import slugify
 
-from django_queryset_pagination.models import PagedQuerySet
+from django_abx_search.pagination.models import PagedQuerySet
 from django_record_picker.models import TreeQuerySet
 from django_smart_folders.models import SmartFolderMixin
 from archivebox.base_models.models import (
@@ -551,6 +551,43 @@ class SnapshotQuerySet(PagedQuerySet):
     """Custom QuerySet for Snapshot model with export methods that persist through .filter() etc."""
 
     search_partial: bool
+
+    def update_snapshot_permissions(self, permissions: str) -> int:
+        now = timezone.now()
+        updated = 0
+        batch = []
+        snapshots = self.select_related(None).only("id", "config", "url").prefetch_related(None)
+        # Finish each SELECT before resolving destinations for the batch.
+        for snapshot in snapshots.order_by("pk").paged_iterator(chunk_size=500):
+            config = dict(snapshot.config or {})
+            config["PERMISSIONS"] = permissions
+            snapshot.config = config
+            snapshot.modified_at = now
+            batch.append(snapshot)
+            if len(batch) >= 500:
+                Snapshot.objects.bulk_update(batch, ["config", "modified_at"], batch_size=500)
+                updated += len(batch)
+                batch.clear()
+        if batch:
+            Snapshot.objects.bulk_update(batch, ["config", "modified_at"], batch_size=500)
+            updated += len(batch)
+        return updated
+
+    def resume_paused(self, *, when: datetime, modified_at: datetime) -> int:
+        # A scheduled resume can be in the future. Record the edit time separately.
+        return self.filter(status=Snapshot.StatusChoices.PAUSED).update(
+            status=Snapshot.StatusChoices.QUEUED,
+            retry_at=when,
+            modified_at=modified_at,
+        )
+
+    def schedule_for_sealing(self, *, when: datetime) -> int:
+        # Wake only children that aren't already due. The runner must claim
+        # each one before deciding whether to preserve it for a later resume.
+        return self.filter(
+            Q(retry_at__isnull=True) | Q(retry_at__gt=when),
+            status__in=Snapshot.OPEN_STATES,
+        ).update(retry_at=when, modified_at=when)
 
     def with_snapshot_paths(self):
         # Checkpoint names include the full output path, including the crawl
@@ -1184,6 +1221,21 @@ class SnapshotQuerySet(PagedQuerySet):
                 ),
             )
             partial = getattr(queryset, "search_partial", False)
+        elif filter_type == "tag" and len(filter_patterns) > 1:
+            # A join consumes one limit slot per matching tag. Select snapshot IDs
+            # from the through table so the outer query keeps one row per snapshot.
+            matching = SnapshotTag.objects.using(self.db).filter(tag__name__in=filter_patterns)
+            queryset = queryset.filter(pk__in=matching.values("snapshot_id"))
+            sort = kwargs.get("sort") or ""
+            field = sort.removeprefix("-")
+            if field == "tags" or field.startswith("tags__"):
+                # Order by the first matching tag in the requested direction.
+                # Ordering the outer query by tags would reintroduce the join.
+                key = field.replace("tags", "tag", 1)
+                descending = sort.startswith("-")
+                first = matching.filter(snapshot_id=models.OuterRef("pk")).order_by(f"-{key}" if descending else key)
+                queryset = queryset.alias(matching_tag=models.Subquery(first.values(key)[:1]))
+                kwargs["sort"] = "-matching_tag" if descending else "matching_tag"
         elif filter_patterns:
             queryset = queryset.filter_by_patterns(list(filter_patterns), filter_type)
 
@@ -1375,6 +1427,19 @@ class SnapshotManager(models.Manager.from_queryset(SnapshotQuerySet)):  # ty: ig
         return self.get_queryset().delete()
 
 
+def apply_explicit_status(row: "Crawl | Snapshot", status: str | None, *, when: datetime | None = None) -> None:
+    # Use the persisted state before assigning the requested status. A live
+    # owner may still need to stop writers, or a paused parent to wake children.
+    if status == row.StatusChoices.SEALED:
+        row.cancel()
+    elif status == row.StatusChoices.PAUSED:
+        row.pause()
+    elif status == row.StatusChoices.QUEUED and row.is_paused:
+        row.resume(when=when)
+    elif status in row.RUNNABLE_STATES:
+        row.update_and_requeue(status=status, retry_at=when or timezone.now())
+
+
 class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWithNotes, ModelWithHealthStats, ModelWithQueue):
     emoji: str = "📄"
     BROWSER_EXTENSION_UPLOAD_HOOK_NAME = "on_Snapshot__archivebox_browser_extension_upload"
@@ -1382,6 +1447,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
     owner_id: int | None
 
     if TYPE_CHECKING:
+
         @classmethod
         def settled(cls, *, include_retries=False) -> SnapshotQuerySet: ...
 
@@ -1556,9 +1622,16 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         # Publication is tied to the capture attempt, even if the title
         # was edited afterwards. Moving a directory also requires the exact
         # revision and original username that produced the paths.
-        eligible = type(self).settled().filter(
-            pk=self.pk, crawl_id=self.crawl_id, crawl__created_by_id=self.crawl.created_by_id,
-            fs_version=self.fs_version, downloaded_at=self.downloaded_at,
+        eligible = (
+            type(self)
+            .settled()
+            .filter(
+                pk=self.pk,
+                crawl_id=self.crawl_id,
+                crawl__created_by_id=self.crawl.created_by_id,
+                fs_version=self.fs_version,
+                downloaded_at=self.downloaded_at,
+            )
         )
         if unchanged:
             return eligible.filter(modified_at=self.modified_at, crawl__created_by__username=self.created_by.username)
@@ -1712,9 +1785,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         # Keyset iteration advances past failed rows, attempting each only once.
         pending = queryset.paged_iterator(chunk_size=batch_size) if drain else list(queryset[:batch_size])
         from archivebox.workers.archive_jobs import (
-            advance_archive_progress,
-            archive_progress,
-            clear_archive_progress,
+            job_queue,
             pending_account_deletion,
         )
         from collections import Counter
@@ -1731,7 +1802,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             for user_id, count in accounts.items():
                 with suppress(DatabaseError):
                     if job := pending_account_deletion(user_id, queryset.db):
-                        advance_archive_progress(job, count)
+                        job_queue.advance(job, count)
             accounts.clear()
 
         # Count once, only after finding work. Throttle progress on large
@@ -1750,7 +1821,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
                             if not counts["total"]:
                                 counts["total"] = cls.pending_deletions().count()
                             report_accounts()
-                            archive_progress(
+                            job_queue.report(
                                 cls.DELETING_STATE,
                                 counts,
                                 detail=cls.extract_domain_from_url(snapshot.url),
@@ -1766,9 +1837,9 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         if counts["total"]:
             report_accounts()
             if counts["done"] < counts["total"]:
-                archive_progress(cls.DELETING_STATE, counts, queued=True)
+                job_queue.report(cls.DELETING_STATE, counts, queued=True)
             else:
-                clear_archive_progress(cls.DELETING_STATE)
+                job_queue.clear(cls.DELETING_STATE)
 
     @classmethod
     def crawl_count_subquery(cls, *, status: str | None = None, outer_ref: str = "pk") -> QuerySet:
@@ -1903,9 +1974,6 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             crawl.update_and_requeue(status=crawl_status, retry_at=retry_at)
         return True
 
-    def pause(self, *, save: bool = True) -> bool:
-        return super().pause(save=save)
-
     def resume(self, *, when: datetime | None = None, save: bool = True) -> bool:
         """Compatibility action: queue a fresh capture, rerunning all selected hooks.
 
@@ -1973,40 +2041,27 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         return True
 
     def reconcile_parent_lifecycle(self, *, lock_seconds: int = 60) -> bool | None:
-        """
-        Follow parent Crawl pause/seal state before any Snapshot work runs.
+        """Apply a parent pause or cancellation before running a claimed child."""
+        parents = Crawl.objects.values_list("status", flat=True)
+        parent_status = parents.filter(pk=self.crawl_id).first()
+        if parent_status not in Crawl.INACTIVE_STATES or self.status == self.StatusChoices.SEALED:
+            return None
+        if parent_status == Crawl.StatusChoices.PAUSED and self.is_paused:
+            return None
 
-        Crawl.pause()/cancel() only wake child rows. The runner claims each due
-        Snapshot and lets this method perform the actual child transition, so
-        cancellation stays fast and Snapshot cleanup still runs from the normal
-        lifecycle owner.
-        """
-        parent_status = Crawl.objects.filter(id=self.crawl_id).values_list("status", flat=True).first()
-        if parent_status == Crawl.StatusChoices.SEALED and self.status != self.StatusChoices.SEALED:
-            if not self.claim_processing_lock(lock_seconds=lock_seconds):
-                return False
-            self.refresh_from_db()
-            parent_status = Crawl.objects.filter(id=self.crawl_id).values_list("status", flat=True).first()
-            if parent_status == Crawl.StatusChoices.SEALED and self.status != self.StatusChoices.SEALED:
-                # We just claimed the child for cleanup. Its future retry_at
-                # belongs to us, so there is no active runner to signal.
-                if not self.pause_if_unattempted():
-                    self._finalize_cancel()
+        if not self.claim_processing_lock(lock_seconds=lock_seconds, refresh=True):
+            return False
+        # The parent may have resumed or changed commands while we claimed
+        # the child. Only apply the command that prompted this claim.
+        if parents.filter(pk=self.crawl_id).first() != parent_status or self.status == self.StatusChoices.SEALED:
             return True
-
-        if parent_status == Crawl.StatusChoices.PAUSED and self.status not in (self.StatusChoices.PAUSED, self.StatusChoices.SEALED):
-            if not self.claim_processing_lock(lock_seconds=lock_seconds):
-                return False
-            self.refresh_from_db()
-            parent_status = Crawl.objects.filter(id=self.crawl_id).values_list("status", flat=True).first()
-            if parent_status == Crawl.StatusChoices.PAUSED and self.status not in (
-                self.StatusChoices.PAUSED,
-                self.StatusChoices.SEALED,
-            ):
-                self.pause()
-            return True
-
-        return None
+        if parent_status == Crawl.StatusChoices.SEALED:
+            # The new lease belongs to us, so there is no writer to signal.
+            if not self.pause_if_unattempted():
+                self._finalize_cancel()
+        elif not self.is_paused:
+            self.pause()
+        return True
 
     def finalize_completed_upload_results(self) -> int:
         now = timezone.now()
@@ -2076,9 +2131,13 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             status__in=(*self.OPEN_STATES, self.StatusChoices.SEALED),
         )
         updates = {}
-        if "RETRY_PLUGINS" in self.config:
+        if "RETRY_PLUGINS" in (self.config or {}):
             owned = owned.filter(config=self.config)
             updates["config"] = {key: value for key, value in self.config.items() if key != "RETRY_PLUGINS"}
+        else:
+            # A first retry can keep both the status and deadline. Guard
+            # against that new request without rejecting unrelated edits.
+            owned = owned.exclude(config__has_key="RETRY_PLUGINS")
         updated = owned.update(status=self.StatusChoices.SEALED, retry_at=None, modified_at=Greatest("modified_at", now), **updates)
         self.refresh_from_db()
         if updated == 1:
@@ -2093,6 +2152,19 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
 
             emit_event(self, "CAPTURE_COMPLETED")
         return updated == 1
+
+    def seal_running(self) -> None:
+        """Revoke a running attempt after the rule verified its outputs are idle."""
+        with transaction.atomic():
+            if self.status != Snapshot.StatusChoices.STARTED or not self.seal():
+                raise ValueError("Snapshot is no longer running.")
+            # A revoked lease can no longer publish a terminal result. Leave
+            # finished outputs intact and close only unfinished attempts.
+            self.archiveresult_set.filter(status=ArchiveResult.StatusChoices.STARTED).update(
+                status=ArchiveResult.StatusChoices.FAILED,
+                end_ts=self.modified_at,
+                modified_at=self.modified_at,
+            )
 
     def advance_lifecycle(self) -> bool:
         """Advance one explicit lifecycle step after the runner claims this row."""
@@ -2287,7 +2359,11 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             if not self.bookmarked_at:
                 self.bookmarked_at = self.created_at or timezone.now()
             if not self.timestamp:
-                self.timestamp = str(self.bookmarked_at.timestamp())
+                # The timestamp must be unique, but bookmark exports often give
+                # several URLs the same bookmarked_at. Use the current time, as
+                # crawls and the API do, instead of searching for a free value
+                # next to a date that hundreds of bookmarks can share.
+                self.timestamp = str(timezone.now().timestamp())
 
             if self._state.adding or update_fields is None or "title" in update_fields:
                 self.title = self._normalize_title_candidate(self.title, snapshot_url=self.url or "") or None
@@ -2858,51 +2934,21 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             except (json.JSONDecodeError, OSError):
                 pass
 
-        if not data:
-            timestamp = cls._select_best_timestamp(
-                index_timestamp=None,
-                folder_name=snapshot_dir.name,
-            )
-            if not timestamp:
-                return None
-            try:
-                return cls.objects.select_related("crawl__created_by").get(timestamp=timestamp)
-            except cls.DoesNotExist:
-                return None
-            except cls.MultipleObjectsReturned:
-                return cls.objects.select_related("crawl__created_by").filter(timestamp=timestamp).first()
-
+        data = data or {}
         url = data.get("url")
-        if not url:
-            timestamp = cls._select_best_timestamp(
-                index_timestamp=data.get("timestamp"),
-                folder_name=snapshot_dir.name,
-            )
-            if not timestamp:
-                return None
-            try:
-                return cls.objects.select_related("crawl__created_by").get(timestamp=timestamp)
-            except cls.DoesNotExist:
-                return None
-            except cls.MultipleObjectsReturned:
-                return cls.objects.select_related("crawl__created_by").filter(timestamp=timestamp).first()
-
-        # Get timestamp - prefer index file, fallback to folder name
-        timestamp = cls._select_best_timestamp(
-            index_timestamp=data.get("timestamp"),
-            folder_name=snapshot_dir.name,
-        )
-        folder_timestamp = cls._select_best_timestamp(
-            index_timestamp=None,
-            folder_name=snapshot_dir.name,
-        )
-
+        timestamp = cls._select_best_timestamp(index_timestamp=data.get("timestamp"), folder_name=snapshot_dir.name)
         if not timestamp:
             return None
 
+        # Legacy directories can be identified by their timestamp alone
+        # when no usable URL survives in either index.
+        snapshots = cls.objects.select_related("crawl__created_by")
+        if not url:
+            return snapshots.filter(timestamp=timestamp).first()
+
         # Look up existing (try exact match first, then fuzzy match for truncated timestamps)
         try:
-            snapshot = cls.objects.select_related("crawl__created_by").get(url=url, timestamp=timestamp)
+            snapshot = snapshots.get(url=url, timestamp=timestamp)
             if data.get("id") and uuid.UUID(str(data["id"])) != snapshot.pk:
                 raise ValueError("existing snapshot has a different UUID for this URL and timestamp")
             return snapshot
@@ -2912,19 +2958,13 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             # Do not fuzzy-match when the legacy folder name itself is a valid
             # timestamp; distinct dirs like 1508259732 and 1508259732.0 must
             # remain distinct snapshots.
+            folder_timestamp = cls._select_best_timestamp(index_timestamp=None, folder_name=snapshot_dir.name)
             if not folder_timestamp or timestamp != folder_timestamp:
-                candidates = cls.objects.select_related("crawl__created_by").filter(url=url, timestamp__startswith=timestamp)
-                if candidates.count() == 1:
-                    snapshot = candidates.first()
-                    if snapshot is None:
-                        return None
-                    return snapshot
-                elif candidates.count() > 1:
-                    return candidates.first()
+                return snapshots.filter(url=url, timestamp__startswith=timestamp).first()
             return None
         except cls.MultipleObjectsReturned:
             # Should not happen with unique constraint
-            return cls.objects.select_related("crawl__created_by").filter(url=url, timestamp=timestamp).first()
+            return snapshots.filter(url=url, timestamp=timestamp).first()
 
     @classmethod
     def create_from_directory(cls, snapshot_dir: Path, *, crawl=None, preserve_identity: bool = False, remote=None) -> Optional["Snapshot"]:
@@ -4054,151 +4094,6 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         except (OSError, TypeError, ValueError):
             return {}
 
-    def cache_candidates(self, *, shared: bool = False, config: dict | None = None) -> list[dict[str, str | bool]]:
-        """Return scoped snapshot paths for hooks using a time-bounded database lookup."""
-        from contextlib import ExitStack
-        from time import monotonic
-        from django.db import connections
-
-        from archivebox.config.common import parse_delete_after
-        from archivebox.misc.archive_ownership import same_archive_owner
-
-        result = []
-        deadline = monotonic() + 0.1
-        try:
-            parsed = urlsplit(self.url)
-            if parsed.scheme not in {"http", "https"} or not parsed.hostname or len(self.url) > 8192:
-                return []
-            schedule_id = (
-                self.crawl.schedule_id if self.depth == 0 and not parse_delete_after(self.get_delete_after_config_value()) else None
-            )
-            alias = self._state.db or "default"
-            db = connections[alias]
-            scoped = (
-                Snapshot.objects.using(alias)
-                .filter(
-                    status="sealed",
-                    crawl__created_by_id=self.crawl.created_by_id,
-                    crawl__persona_id=self.crawl.persona_id,
-                    permissions=self.permissions,
-                )
-                .exclude(pk=self.pk)
-                .select_related("crawl__created_by")
-                .only(
-                    "url",
-                    "timestamp",
-                    "bookmarked_at",
-                    "created_at",
-                    "fs_version",
-                    "crawl__created_by__username",
-                    "depth",
-                    "delete_at",
-                    "crawl__schedule_id",
-                    "retry_at",
-                    "crawl__delete_at",
-                )
-                .order_by("-created_at", "-pk")
-            )
-            seen = set()
-            size = 0
-            current_path = self.get_storage_path_for_version(self.fs_version) if shared else None
-            with ExitStack() as stack, db.cursor() as cursor:
-                if db.vendor == "sqlite":
-                    raw = db.connection
-                    busy = cursor.execute("PRAGMA busy_timeout").fetchone()[0]
-                    cursor.execute("PRAGMA busy_timeout=0")
-                    stack.callback(raw.execute, f"PRAGMA busy_timeout={int(busy)}")
-                    stack.enter_context(transaction.atomic(using=alias))
-                    raw.set_progress_handler(lambda: int(monotonic() >= deadline), 500)
-                    stack.callback(raw.set_progress_handler, None, 0)
-                elif db.vendor == "postgresql":
-                    stack.enter_context(transaction.atomic(using=alias))
-                else:
-                    return []
-
-                def collect(rows, limit):
-                    nonlocal size
-                    remaining = int((deadline - monotonic()) * 1000)
-                    if remaining < 1:
-                        raise TimeoutError
-                    if db.vendor == "postgresql":
-                        cursor.execute(f"SET LOCAL statement_timeout = '{remaining}ms'")
-                    for row in rows[:limit]:
-                        if row.pk in seen or len(row.url) > 8192:
-                            continue
-                        path = row.get_storage_path_for_version(row.fs_version).relative_to(CONSTANTS.DATA_DIR)
-                        if ".." in path.parts:
-                            continue
-                        hint: dict[str, str | bool] = {"url": row.url, "snapdir": str(path), "created_at": row.created_at.isoformat()}
-                        # A link outlives the cache entry. Never point it at a
-                        # snapshot due for retry or automatic deletion.
-                        if (
-                            current_path is not None
-                            and not row.delete_at
-                            and not row.crawl.delete_at
-                            and not row.retry_at
-                            and same_archive_owner(
-                                CONSTANTS.USERS_DIR,
-                                current_path,
-                                CONSTANTS.DATA_DIR / path,
-                            )
-                        ):
-                            hint["shared"] = True
-                        if (
-                            schedule_id
-                            and row.crawl.schedule_id == schedule_id
-                            and row.depth == 0
-                            and row.url == self.url
-                            and not row.delete_at
-                            and not row.crawl.delete_at
-                        ):
-                            hint["same_schedule"] = True
-                        size += len(json.dumps(hint))
-                        if size > 32000:
-                            raise OverflowError
-                        seen.add(row.pk)
-                        result.append(hint)
-
-                collect(scoped.filter(url=self.url), 20)
-                if len(result) == 20 and config:
-                    # Repeated visits can push the original file out of the
-                    # recent window. Cache paths only nominate IDs. Regenerate
-                    # every path after a fresh DB check of the live access scope.
-                    from abx_plugins.plugins.base.download_cache import cached_snapshot_dirs
-                    from archivebox.plugins.discovery import plugin_modules
-
-                    # Only the downloader knows which URL and options identify
-                    # its output. Host policy here is limited to access checks.
-                    ids = set()
-                    for name in cached_snapshot_dirs(config, self.url, plugin_modules("download_cache")):
-                        if isinstance(name, str) and re.fullmatch(r"[0-9a-f]{32}", Path(name).name):
-                            ids.add(uuid.UUID(hex=Path(name).name))
-                    if ids:
-                        collect(scoped.filter(pk__in=ids, url=self.url), len(ids))
-                root = f"{parsed.scheme}://{parsed.netloc}"
-                path = parsed.path.rstrip("/")
-                if not (parsed.query or parsed.fragment):
-                    path = path.rpartition("/")[0]
-                parents = []
-                while len(parents) < 16:
-                    parents.append(root + path)
-                    if not path:
-                        break
-                    path = path.rpartition("/")[0]
-                for parent in parents:
-                    collect(scoped.filter(url__in=(parent, parent + "/")).exclude(url=self.url), 1)
-                for parent in parents:
-                    prefix = parent + "/"
-                    descendants = scoped.filter(url__startswith=prefix).exclude(url__in=(self.url, prefix))
-                    if db.vendor == "sqlite":
-                        # Binary range uses the normal URL index even with case-insensitive LIKE.
-                        descendants = descendants.filter(url__gte=prefix, url__lt=parent + "0")
-                    collect(descendants, 1)
-        except Exception:
-            # A timeout, unavailable database or unusable historical row only drops hints.
-            pass
-        return result
-
     def storage_path_candidates(self) -> tuple[Path, ...]:
         """Return the existing layout choices in precedence order, without touching storage."""
         current = self.get_storage_path_for_version(self.fs_version)
@@ -4419,13 +4314,13 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         self.remove_tag_ids(existing_tag_ids - tag_ids)
         self.add_tag_ids(tag_ids - existing_tag_ids)
 
-    def finalize_output_metadata(self, *, shared_file=None, cancelled=False):
+    def finalize_output_metadata(self, *, cancelled=False):
         """Settle late and shared outputs once after all snapshot writers exit."""
         from archivebox.storage.inventory import finalize_output_files
 
         root = Path(self.output_dir)
         if root.is_dir():
-            return finalize_output_files(self, root, shared_file=shared_file, cancelled=cancelled)
+            return finalize_output_files(self, root, cancelled=cancelled)
 
     SERIALIZED_FIELDS: ClassVar[dict[str, str]] = {
         "id": "id",
@@ -4529,17 +4424,6 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         if explicit_status is not None and explicit_status not in Snapshot.StatusChoices.values:
             raise ValueError(f"Invalid snapshot status: {explicit_status}")
 
-        def apply_explicit_status(snapshot):
-            if explicit_status == Snapshot.StatusChoices.SEALED:
-                snapshot.cancel()
-            elif explicit_status == Snapshot.StatusChoices.PAUSED:
-                snapshot.pause()
-            elif explicit_status in Snapshot.RUNNABLE_STATES:
-                if explicit_status == Snapshot.StatusChoices.QUEUED and snapshot.is_paused:
-                    snapshot.resume()
-                else:
-                    snapshot.update_and_requeue(status=explicit_status, retry_at=timezone.now())
-
         # If 'id' is provided, lookup and patch that specific snapshot
         snapshot_id = record.get("id")
         if snapshot_id:
@@ -4569,7 +4453,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
                 if update_fields:
                     snapshot.save(update_fields=update_fields + ["modified_at"])
 
-                apply_explicit_status(snapshot)
+                apply_explicit_status(snapshot, explicit_status)
                 return snapshot
             except Snapshot.DoesNotExist:
                 # ID not found, fall through to create-by-URL logic
@@ -4719,7 +4603,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             snapshot.save(update_fields=update_fields + ["modified_at"])
 
         if not created:
-            apply_explicit_status(snapshot)
+            apply_explicit_status(snapshot, explicit_status)
         snapshot.ensure_crawl_symlink()
 
         return snapshot
@@ -6203,12 +6087,12 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
         plugin_dir = snapshot_dir / self.plugin
         if (full_scan or not output_files) and plugin_dir.is_dir():
             from archivebox.core.collection_dedupe import permitted_shared_file
-            from abx_dl.services.process_service import ProcessService
 
-            options: dict[str, Any] = {}
-            if hasattr(ProcessService, "shared_file"):
-                options["shared_file"] = lambda path: permitted_shared_file(snapshot_dir, path, path.resolve())
-            output_files = OutputManifest.scan(plugin_dir, containment_root=snapshot_dir, **options).as_mapping()
+            output_files = OutputManifest.scan(
+                plugin_dir,
+                containment_root=snapshot_dir,
+                shared_file=lambda path: permitted_shared_file(snapshot_dir, path, path.resolve()),
+            ).as_mapping()
 
         if not output_files:
             return False

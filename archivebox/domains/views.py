@@ -7,7 +7,6 @@ from time import monotonic
 from urllib.parse import urlencode, urlsplit
 
 from django.contrib import messages
-from django.contrib.admin.helpers import ActionForm
 from django.core.cache import cache
 from django.core.paginator import Paginator
 from django.core import signing
@@ -24,10 +23,11 @@ from archivebox.config.common import get_request_config
 from archivebox.machine.models import Machine
 from .scope import crawl_site_scope, normalize_site_scope
 from archivebox.core.admin_site import archivebox_admin
+from archivebox.core.admin_snapshots import SnapshotActionMenu
 from archivebox.core.list_results_util import favicon_results, snapshot_favicon_data
 from archivebox.core.models import Snapshot
 from archivebox.core.domain_grouping import domain_key_from_url, domain_row_data, domains_with_nested_suffixes
-from django_queryset_pagination.paginators import queryset_page_count
+from django_abx_search.pagination.paginators import queryset_page_count
 from archivebox.progressmonitor.collection import _refresh_lock, refresh_context
 from archivebox.core.permissions import PERMISSIONS_PUBLIC, get_snapshot_permissions
 from archivebox.core.routes_util import build_original_url, build_snapshot_detail_url, build_snapshot_export_urls, is_snapshot_subdomain
@@ -332,7 +332,7 @@ def index(request):
                 "descending": ordering.startswith("-"),
             },
         )
-    action_form = ActionForm(initial={"select_across": False})
+    action_form = SnapshotActionMenu(initial={"select_across": False})
     cast(ChoiceField, action_form.fields["action"]).choices = [
         ("", "---------"),
         ("resnapshot_snapshot", "Re-Snapshot"),
@@ -368,7 +368,10 @@ def index(request):
                 "result_list": domains,
                 "result_count": domain_total if domain_total is not None else len(domains),
                 "display_result_count": domain_total if domain_total is not None else len(domains),
-                "result_count_exact": domain_total is not None,
+                # The first page without a next cursor gives an exact count
+                # of matching domains without a second scan of the collection.
+                "result_count_exact": domain_total is not None
+                or (fragment and not parent and not request.GET.get("cursor") and not next_url),
                 "full_result_count": domain_total,
                 "search_fields": ["domain"],
                 "search_placeholder": "Search domains...",

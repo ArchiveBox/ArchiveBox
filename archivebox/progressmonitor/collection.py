@@ -27,7 +27,7 @@ from django.db.models import Count, Exists, F, Max, Min, OuterRef, Q, RowRange, 
 from django.db.models.functions import Coalesce, Greatest, Now, Substr
 from django.utils import timezone
 from django_live_progress.cache import refresh_in_background
-from django_queryset_pagination.db import preview_query_budget, preview_timed_out
+from django_abx_search.pagination.db import preview_query_budget, preview_timed_out
 
 # This is only a process-local gate for background work, not a DB/file lock.
 # Every request tries it without waiting; a busy refresh means returning the
@@ -412,7 +412,7 @@ def collection_summary(user, *, public=False, refresh=True):
                         target = Snapshot._fs_current_version()
                         layouts = snapshots.order_by("fs_version").values_list("fs_version", flat=True)
                         oldest = layouts.first()
-                        from archivebox.workers.archive_jobs import MIGRATE_WORKER_TYPE, archive_progress, clear_archive_progress
+                        from archivebox.workers.archive_jobs import MIGRATE_WORKER_TYPE, job_queue
 
                         if oldest and oldest < target:
                             remaining = snapshots.filter(fs_version__lt=target).count()
@@ -441,18 +441,18 @@ def collection_summary(user, *, public=False, refresh=True):
                             # must use the same sample, even on a cold page load.
                             totals["migration"] = sample
                             if sample.get("rate"):
-                                archive_progress(
+                                job_queue.report(
                                     MIGRATE_WORKER_TYPE,
                                     dict(done=done, total=totals["snapshots"], start=sample["started"], rate=sample["rate"]),
                                     detail=f"v{oldest} → v{target}",
                                 )
                             elif previous and previous.get("rate"):
-                                clear_archive_progress(MIGRATE_WORKER_TYPE)
+                                job_queue.clear(MIGRATE_WORKER_TYPE)
                         elif not oldest or oldest == target == layouts.last():
                             # Only a fresh collection sample can confirm completion.
                             totals["migration"] = None
                             if (summary or {}).get("migration"):
-                                clear_archive_progress(MIGRATE_WORKER_TYPE)
+                                job_queue.clear(MIGRATE_WORKER_TYPE)
                 totals["bytes"] = totals.get("bytes") or 0
                 totals["sampled_at"] = time()
                 # Retain old totals longer than the 60s refresh interval so a
@@ -491,7 +491,7 @@ def snapshot_list_count(queryset, *, refresh=True):
     if summary is None or time() - summary["sampled_at"] >= 60:
 
         def refresh_counts():
-            from django_queryset_pagination.paginators import queryset_page_count
+            from django_abx_search.pagination.paginators import queryset_page_count
 
             count = queryset_page_count(queryset)
             if count is not None:

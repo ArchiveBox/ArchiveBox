@@ -1,6 +1,5 @@
 from typing import cast
 from django.contrib.auth.models import User
-import os
 from pathlib import Path
 import json
 import signal
@@ -36,6 +35,25 @@ class Command(BaseCommand):
         parser.add_argument("--previous", default="")
 
     def handle(self, *args, **options):
+        if not options["process_id"]:
+            return self.export(None, options)
+
+        # The launcher already recorded this PID and start time. A supplied
+        # job ID alone must never let another command finish a queued export.
+        process = Process.current()
+        if process.worker_type != "site-export" or str(process.pk) != options["process_id"] or options["destination"] not in process.cmd:
+            raise CommandError("Process does not belong to this export.")
+
+        # Selection and permission checks can fail before the writer starts.
+        # Advance the queue even when nobody is polling this child's status.
+        from archivebox.services.process_service import ProcessService
+
+        try:
+            ProcessService.run(process, lambda: self.export(process, options))
+        finally:
+            launch_next_export()
+
+    def export(self, process, options):
         from django.conf import settings
         from archivebox.config.common import normalize_runtime_config
         from archivebox.core.exports import get_export_queryset, normalize_export_query
@@ -64,9 +82,6 @@ class Command(BaseCommand):
         destination = Path(options["destination"])
         if not destination.is_absolute():
             raise CommandError("Export destination must be an absolute path.")
-        process = Process.objects.get(pk=options["process_id"], worker_type="site-export") if options["process_id"] else None
-        if process and (str(destination) not in process.cmd or str(process.pk) not in process.cmd):
-            raise CommandError("Process does not belong to this export.")
         before = parse_datetime(options["before"]) if options["before"] else timezone.now()
         if before is None:
             raise CommandError("Invalid selection cutoff.")
@@ -74,8 +89,6 @@ class Command(BaseCommand):
         def progress(state):
             self.stdout.write(json.dumps(state))
             self.stdout.flush()
-
-        code = 1
 
         def stop_export(signum, frame):
             # Let the writer remove only this unfinished part before releasing
@@ -99,6 +112,7 @@ class Command(BaseCommand):
                 attributes.update({"user.id": str(user.pk), "user.name": user.get_username()})
                 if getattr(user, "email", None):
                     attributes["user.email"] = cast(User, user).email
+
             with export_lock(), plugin_operation("site_export", normalize_runtime_config(settings.CONFIG), attributes=attributes):
                 # Bound the background worker itself, including blocked file I/O.
                 # Start after queue admission so waiting does not spend its budget.
@@ -130,18 +144,10 @@ class Command(BaseCommand):
                     progress=progress,
                     **({"previous": previous} if writer is export_snapshot_part else {}),
                 )
-            code = 0
+
         except Exception as error:
             raise CommandError(str(error)) from error
         finally:
             signal.alarm(0)
             signal.signal(signal.SIGALRM, old_alarm_handler)
             signal.signal(signal.SIGTERM, old_handler)
-            if process:
-                Process.objects.filter(pk=process.pk).update(
-                    pid=os.getpid(),
-                    status=Process.StatusChoices.EXITED,
-                    exit_code=code,
-                    ended_at=timezone.now(),
-                )
-                launch_next_export()

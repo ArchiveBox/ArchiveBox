@@ -37,7 +37,7 @@ def test_documentation_matches_installed_gallery_metadata():
             assert links["screenshot_page_url"] == f"https://archivebox.io/screenshots/#{slug}"
     assert get_plugin_documentation("mobilesize")["screenshot_url"].endswith("/snapshot-view-mobilesize-desktop.png")
     assert get_plugin_documentation("screenshot")["screenshot_url"].endswith("/snapshot-view-screenshot-desktop.png")
-    assert get_plugin_documentation("ssl")["screenshot_url"] == ""
+    assert get_plugin_documentation("ssl")["screenshot_url"] == "https://archivebox.io/screenshots/ssl-desktop.png"
     # Older plugin packages shipped Video Grid before its gallery recipe.
     expected_video = "https://archivebox.io/screenshots/video-grid-desktop.png" if catalog["vidgrid"].manifest else ""
     assert get_plugin_documentation("vidgrid")["screenshot_url"] == expected_video

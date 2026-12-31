@@ -20,7 +20,7 @@ from django.utils import timezone
 from archivebox.config import CONSTANTS
 from archivebox.config.common import _environment_config, is_sensitive_config_key, rprint
 from archivebox.config.paths import get_native_machine_guid
-from django_queryset_pagination.models import PagedQuerySet
+from django_abx_search.pagination.models import PagedQuerySet
 from archivebox.base_models.models import ModelWithDeleteAfter, normalize_config_json_values
 from archivebox.workers.models import ModelWithQueue
 from .detect import get_host_guid, get_vm_info, get_host_network, get_host_stats
@@ -44,7 +44,6 @@ PROCESS_ENV_KEYS = frozenset(
         "ARCHIVEBOX_RULE_ID",
         "SNAP_DIR",
         "EXTRA_CONTEXT",
-        "CACHE_CANDIDATES",
     },
 )
 
@@ -304,7 +303,7 @@ class Binary(machine_models.Binary, ModelWithQueue):
         """
         Execute binary installation through the ArchiveBox binary runner.
         """
-        from archivebox.workers.runner import run_binary
+        from archivebox.services.binary_service import run_binary
 
         run_binary(str(self.id))
 
@@ -752,6 +751,10 @@ class Process(machine_models.Process, ModelWithDeleteAfter):
         elif "archivebox search" in argv_str or "archivebox list" in argv_str:
             return cls.TypeChoices.SEARCH
         elif "archivebox run" in argv_str:
+            # The runner gate can see this row before mark_running() sets worker_type.
+            # A maintenance daemon must never compete with the runner for ownership.
+            if "--maintenance-only" in argv and ("--daemon" in argv or "-d" in argv):
+                return cls.TypeChoices.WORKER
             return cls.TypeChoices.ORCHESTRATOR
         elif "archivebox" in argv_str:
             return cls.TypeChoices.CLI
@@ -785,6 +788,29 @@ class Process(machine_models.Process, ModelWithDeleteAfter):
         if hook_name:
             return base_dir / ".hooks" / hook_name
         return base_dir
+
+    @property
+    def rule_worker(self):
+        if self.worker_type == "rules":
+            return self
+        if self.worker_type == "rule" and self.parent and self.parent.worker_type == "rules":
+            return self.parent
+        return None
+
+    def poll(self) -> int | None:
+        # Native actions run inside the worker. Scripts have independent PIDs.
+        if self.process_type != self.TypeChoices.WORKER or self.status != self.StatusChoices.RUNNING or not (worker := self.rule_worker):
+            return super().poll()
+        if worker.is_running:
+            return None
+
+        # The rule worker commits its checkpoint in stdout and publishes
+        # its own exit. Generic polling would replace that checkpoint with
+        # the log file and assume success if the worker died mid-batch.
+        self.refresh_from_db()
+        if self.status == self.StatusChoices.RUNNING:
+            self.mark_exited(exit_code=1)
+        return self.exit_code
 
     def read_logs(self):
         # The complete logs remain on disk. Site exports can append one
@@ -836,11 +862,21 @@ class Process(machine_models.Process, ModelWithDeleteAfter):
 
         # Close each bounded read before inspecting processes or writing their state.
         for proc in cast(PagedQuerySet, running_children.order_by("pk")).paged_iterator(chunk_size=100):
+            # A rule can outlive the command that started it. Only the
+            # worker's own PID tells us whether it still owns the checkpoint.
+            if proc.process_type == cls.TypeChoices.WORKER and proc.rule_worker:
+                cleaned += int(proc.poll() is not None)
+                continue
+
             if not proc.is_running:
                 proc.mark_exited(
                     exit_code=proc.exit_code if proc.exit_code is not None else proc.unowned_exit_code(),
                 )
                 cleaned += 1
+                continue
+
+            # A live script still belongs to its worker after a server restart.
+            if proc.process_type == cls.TypeChoices.HOOK and (worker := proc.rule_worker) and worker.is_running:
                 continue
 
             # Transfers and account deletions own their exit status. Marking a

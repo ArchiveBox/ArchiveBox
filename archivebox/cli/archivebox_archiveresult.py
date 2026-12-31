@@ -34,7 +34,7 @@ import sys
 
 import rich_click as click
 
-from archivebox.cli import cli_queryset
+from archivebox.cli import cli_action_queryset, cli_action_record, cli_queryset, require_cli_add
 from rich import print as rprint
 
 from archivebox.cli.cli_util import apply_filters
@@ -75,14 +75,19 @@ def create_archiveresults(
     from archivebox.config.common import get_config
     from archivebox.plugins.hooks import discover_hooks
     from archivebox.misc.jsonl import read_stdin, write_record, TYPE_SNAPSHOT, TYPE_ARCHIVERESULT
-    from archivebox.core.models import Snapshot
+    from archivebox.core.models import ArchiveResult, Snapshot
+
+    require_cli_add(ArchiveResult)
 
     is_tty = sys.stdout.isatty()
 
     # If snapshot_id provided directly, use that
     if snapshot_id:
         try:
-            snapshots = [cli_queryset(Snapshot, "change").get(id=snapshot_id)]
+            snapshot = cli_action_record(Snapshot, id=snapshot_id)
+            if snapshot is None:
+                return 0
+            snapshots = [snapshot]
             pass_through_records = []
         except Snapshot.DoesNotExist:
             rprint(f"[red]Snapshot not found: {snapshot_id}[/red]", file=sys.stderr)
@@ -135,7 +140,7 @@ def create_archiveresults(
             rprint("[yellow]No valid Snapshot IDs in input[/yellow]", file=sys.stderr)
             return 1
 
-        snapshots = list(cli_queryset(Snapshot, "change").filter(id__in=snapshot_ids))
+        snapshots = list(cli_action_queryset(cli_queryset(Snapshot).filter(id__in=snapshot_ids)))
 
     if not snapshots:
         rprint("[yellow]No matching snapshots found[/yellow]", file=sys.stderr)
@@ -250,7 +255,9 @@ def update_archiveresults(
             continue
 
         try:
-            result = cli_queryset(ArchiveResult, "change").get(id=result_id)
+            result = cli_action_record(ArchiveResult, id=result_id)
+            if result is None:
+                continue
 
             # Apply updates from CLI flags
             if status:
@@ -299,7 +306,7 @@ def delete_archiveresults(yes: bool = False, dry_run: bool = False) -> int:
         rprint("[yellow]No valid archive result IDs in input[/yellow]", file=sys.stderr)
         return 1
 
-    results = cli_queryset(ArchiveResult, "delete").filter(id__in=result_ids)
+    results = cli_action_queryset(cli_queryset(ArchiveResult).filter(id__in=result_ids), "delete")
     count = results.count()
 
     if count == 0:
@@ -319,7 +326,8 @@ def delete_archiveresults(yes: bool = False, dry_run: bool = False) -> int:
         return 1
 
     # Perform deletion
-    deleted_count, _ = results.delete()
+    _, deleted = results.delete()
+    deleted_count = deleted.get(ArchiveResult._meta.label, 0)
     rprint(f"[green]Deleted {deleted_count} archive results[/green]", file=sys.stderr)
     return 0
 

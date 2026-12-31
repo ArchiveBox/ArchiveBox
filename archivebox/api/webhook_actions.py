@@ -20,7 +20,7 @@ from signal_webhooks.utils import truncate
 
 from archivebox.config.common import ArchiveBoxConfig, config_field_metadata, get_config
 from archivebox.plugins.discovery import get_enabled_plugins, get_plugin_catalog
-from archivebox.plugins.selection import format_plugin_selection, parse_plugin_selection
+from django_abx_plugins.selection import format_plugin_selection, parse_plugin_selection
 
 logger = logging.getLogger(__name__)
 
@@ -217,18 +217,7 @@ def _apply_model_action(action, instance, hook, payload):
 
     kind = action["type"]
     if kind == "seal_snapshot":
-        from django.db import transaction
-
-        with transaction.atomic():
-            if instance.status != Snapshot.StatusChoices.STARTED or not instance.seal():
-                raise ValueError("Snapshot is no longer running.")
-            # A revoked lease can no longer publish a terminal result. Leave
-            # finished outputs intact and close only unfinished attempts.
-            instance.archiveresult_set.filter(status=ArchiveResult.StatusChoices.STARTED).update(
-                status=ArchiveResult.StatusChoices.FAILED,
-                end_ts=instance.modified_at,
-                modified_at=instance.modified_at,
-            )
+        instance.seal_running()
         return {"status": instance.status}
     if kind == "new_crawl":
         from archivebox.api.snapshot_rules import new_crawl
@@ -287,7 +276,7 @@ def rendered_request(action, payload) -> dict[str, Any]:
 
 def _request(action, hook, payload):
     from archivebox.core.routes_util import get_api_base_url
-    from archivebox.crawls.locks import lifecycle_locks_held
+    from django_model_workers.claims import lifecycle_locks_held
 
     request = rendered_request(action, payload)
     endpoint = request["endpoint"]

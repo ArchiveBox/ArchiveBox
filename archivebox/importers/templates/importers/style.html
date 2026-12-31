@@ -15,7 +15,7 @@
 #content .importers .actions a.button{height:auto;margin:0;text-decoration:none}
 /* Keep this form row out of the admin's stretched grid and card-button spacing. */
 #content .importers .form-card .actions{align-items:center}
-#content .importers .form-card .actions>button[type=submit]{margin-top:0}
+#content .importers .form-card .actions>:is(button[type=submit],a.button){margin-top:0;padding-block:8px}
 .importers .failure-screens{display:flex;flex-wrap:wrap;gap:12px;margin:12px 0}.importers .failure-screens figure{margin:0;max-width:640px}.importers .failure-screens figcaption{font-size:12px;margin-bottom:6px}.importers .failure-screens img{display:block;width:100%;max-height:400px;object-fit:contain;object-position:left top;border:1px solid light-dark(#dce3eb, var(--line));border-radius:6px}.importers td .failure-screens figure{width:240px}
 .importer-heading .muted{margin:0 0 16px;font-size:13px}
 .importer-properties{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,.9fr) minmax(0,1fr) minmax(0,.7fr) minmax(0,1.6fr);gap:16px 24px;margin:16px 0 0;padding:14px 0;border-block:1px solid light-dark(#dce3eb, var(--line))}

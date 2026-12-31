@@ -1,6 +1,7 @@
 """Apply one saved Rule to existing records, using the editor's event inputs."""
 
 import json
+import os
 import signal
 import sys
 from contextlib import contextmanager
@@ -23,10 +24,10 @@ from archivebox.api.webhook_events import can_run, event_payload, executing_webh
 from archivebox.api.webhooks import deliver_webhooks
 from archivebox.config import CONSTANTS
 from archivebox.core.models import ArchiveResult, Snapshot
-from archivebox.machine.models import Machine, Process
+from archivebox.machine.models import Process
 from archivebox.search.interpreter import MAX_SECONDS
 from archivebox.misc.db import sqlite_immediate_transaction_mode
-from django_queryset_pagination.db import preview_query_budget, preview_timed_out
+from django_abx_search.pagination.db import preview_query_budget, preview_timed_out
 
 BATCH_SIZE = 1024
 
@@ -149,6 +150,8 @@ def progress(job):
 
 
 def launch(rule, *, previous=None):
+    from archivebox.services.process_service import ProcessService
+
     model = cast(type[Model], model_from_reference(rule.ref))
     if not can_run(model, rule.signal):
         raise ValidationError("This event requires a live change.")
@@ -176,9 +179,10 @@ def launch(rule, *, previous=None):
         last = model._default_manager.order_by("-pk").values_list("pk", flat=True).first()
         state["until"] = str(last) if last is not None else None
 
+    parent = Process.current()
     job = Process(
-        machine=Machine.current(),
-        parent=Process.current_readonly(),
+        machine_id=parent.machine_id,
+        parent=parent,
         process_type=Process.TypeChoices.WORKER,
         worker_type="rules",
         stdout=json.dumps(state),
@@ -196,10 +200,9 @@ def launch(rule, *, previous=None):
             raise ValidationError("This run already resumed.")
         job.save()
     try:
-        job.launch(background=True, cwd=str(CONSTANTS.DATA_DIR))
+        ProcessService.launch(job)
     except OSError as error:
         runs().filter(pk=job.pk).update(stdout=json.dumps({**state, "status": "failed", "error": str(error)}))
-        job.mark_exited(exit_code=1)
         raise ValidationError(str(error)) from error
     return job
 
@@ -248,10 +251,25 @@ def match_timeout():
 
 
 def run(process_id):
-    """Keyset pagination keeps the scan bounded as actions change membership."""
+    from archivebox.services.process_service import ProcessService
+
+    # A saved command can outlive a paused worker. Only the registered
+    # interpreter may advance that attempt or publish its exit status.
     job = runs().get(pk=process_id)
-    state = json.loads(job.stdout)
+    # Bind the validated worker so in-process actions can record their
+    # parent with current_readonly() even after the launcher exits.
+    if job.pid != os.getpid() or job.status != Process.StatusChoices.RUNNING or Process.current().pk != job.pk:
+        raise ValidationError("Process does not belong to this rule run.")
     token = executing_webhook.set(True)
+    try:
+        ProcessService.run(job, lambda: run_rule(job))
+    finally:
+        executing_webhook.reset(token)
+
+
+def run_rule(job):
+    """Keyset pagination keeps the scan bounded as actions change membership."""
+    state = json.loads(job.stdout)
 
     def checkpoint(status=None):
         # A simultaneous control request changes only status, never the counts.
@@ -341,6 +359,3 @@ def run(process_id):
         state["error"] = str(error)[:512]
         checkpoint("failed")
         raise
-    finally:
-        job.mark_exited(exit_code=int(state["status"] == "failed"))
-        executing_webhook.reset(token)

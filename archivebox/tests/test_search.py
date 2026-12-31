@@ -721,7 +721,7 @@ class TestPublicIndexSearch:
 
         # The public form stays attached while the shared browser code updates
         # counts and reconciles individual rows from the response.
-        script = "django_search_stream/search_stream.js"
+        script = "django_abx_search/search_stream.js"
         assert static(script).encode() in response.content
         assert b"readOnly: true, countSelector: '.public-snapshot-count'" in response.content
         location = find(script)

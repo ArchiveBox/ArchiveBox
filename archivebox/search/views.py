@@ -13,18 +13,23 @@ from django.db.models import Case, CharField, Q, Value, When
 from django.db.models.functions import Cast
 from django.http import HttpResponse, HttpResponseBadRequest, HttpResponseForbidden, QueryDict, StreamingHttpResponse
 
-from django_search_backends import iter_filtered_search_result_ids
-from django_search_stream import SearchCount, SearchPreview, external_search_stream_response, render_search_fragment, search_stream_response
-from django_search_stream import search_state as get_search_state
+from django_abx_search.backends import MAX_SEARCH_RANK_IDS, iter_filtered_search_result_ids
+from django_abx_search.stream import (
+    SearchCount,
+    SearchPreview,
+    external_search_stream_response,
+    render_search_fragment,
+    search_stream_response,
+)
+from django_abx_search.stream import search_state as get_search_state
 
 from archivebox.search.progress import SearchProgress
 from archivebox.search.config import get_search_mode, get_search_mode_base
 from archivebox.misc.util import equivalent_urls
-from django_queryset_pagination.paginators import sql_predicate_cost
-from django_queryset_pagination.prefetch import iter_ranked_ids
+from django_abx_search.pagination.paginators import sql_predicate_cost
+from django_abx_search.pagination.prefetch import iter_ranked_ids
 from archivebox.search.language import owner_predicate, url_prefix_upper_bound
 from archivebox.search.query import (
-    MAX_SEARCH_RANK_IDS,
     IncompleteSearch,
     crawl_config_values_search_wave,
     iter_query_search_ids,
@@ -307,7 +312,10 @@ def iter_search_result_ids(query, base_queryset, *, search_mode, config, stop_ev
                     yield snapshot_id
         else:
             yield from iter_filtered_search_result_ids(
-                provider, base_queryset, normalize=normalize_search_result_id, batch_size=MAX_SEARCH_RANK_IDS
+                provider,
+                base_queryset,
+                normalize=normalize_search_result_id,
+                batch_size=MAX_SEARCH_RANK_IDS,
             )
     finally:
         provider.close()
@@ -429,7 +437,7 @@ def snapshot_search_stream_response(
             # a footer only if that slice includes a lookahead.
             return
         if page_query is not None:
-            from django_queryset_pagination.paginators import iter_queryset_page
+            from django_abx_search.pagination.paginators import iter_queryset_page
 
             if stream_fragments and search and search.indexed_evidence:
                 # The index can prove a match before we know its final
@@ -514,9 +522,9 @@ def snapshot_search_stream_response(
 
     extra_results = None
     if stream_fragments and not public and list_request and not numbered:
-        from archivebox.search.backends import external_snapshots
+        from archivebox.search.backends import iter_external_snapshots
 
-        extra_results = partial(external_snapshots, *list_request)
+        extra_results = partial(list, iter_external_snapshots(*list_request))
 
     response = search_stream_response(
         matches,
@@ -608,7 +616,8 @@ def snapshot_search_stream_view(request, *, model_admin=None):
     if not stream_target_matches(request, search_url, query, search_mode):
         return HttpResponseBadRequest("Search expression and result URL disagree.", content_type="text/plain")
     if not public and request.user.is_staff and ":" in query:
-        from archivebox.search.backends import external_query, external_search_providers
+        from archivebox.search.backends import external_search_providers
+        from django_abx_search.language import external_query
 
         try:
             provider, _, _ = external_query(query, external_search_providers(request))

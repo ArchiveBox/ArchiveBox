@@ -1,6 +1,5 @@
 """Infrequent, read-only telemetry. Polls return cached data without waiting."""
 
-import asyncio
 import json
 import logging
 from datetime import timedelta
@@ -12,47 +11,32 @@ from atomicwrites import atomic_write
 from django.core.cache import cache, caches
 from django.db.models import Count, Exists, OuterRef, Q, Subquery
 from django.utils import timezone
+
 from django_live_progress.cache import refresh_in_background
-from django_live_progress.metrics import node_health, sample_usage
+from django_live_progress.metrics import node_health
 from django_machine_process.detect import LOW_DISK_THRESHOLD_GB, get_live_system_stats
+from django_model_workers.live import ResourceSample, ResourceUsage
 
 from archivebox.config.constants import CONSTANTS
+from archivebox.misc.db import uses_crawl_claims
 from archivebox.progressmonitor.collection import failed_load_count, refresh_context
 from archivebox.workers.resource_admission import resource_admission
 
 _refresh_lock = Lock()
 REFRESH_SECONDS = 60
-live_crawl_usage = {}
+live_crawl_usage: dict[str, ResourceSample] = {}
 crawl_usage_ready = Event()
-
-
-async def publish_crawl_usage(crawl_id, running_hooks, config):
-    """Sample on the capturing node, independently of viewers and polling."""
-    key = f"live:crawl:{crawl_id}"
-    first_sample = True
-    try:
-        # The capturing node may override frozen limits via its own environment.
-        limits = {name: config[name] for name in ("CRAWL_MAX_URLS", "CRAWL_MAX_SIZE", "CRAWL_TIMEOUT", "SNAPSHOT_MAX_SIZE")}
-        async for sample in sample_usage(running_hooks, resource_admission.cpu_capacity):
-            if sample is not None:
-                sample["limits"] = limits
-                live_crawl_usage[crawl_id] = sample
-                if first_sample:
-                    # Short crawls can finish before the runner's first 10s
-                    # heartbeat. Publish once at startup for remote viewers.
-                    from archivebox.misc.db import uses_crawl_claims
-
-                    if uses_crawl_claims():
-                        crawl_usage_ready.set()
-                    first_sample = False
-                # Share the same short-lived scratch space as live previews.
-                await asyncio.to_thread(caches["thumbnails"].set, key, sample, timeout=10)
-            else:
-                live_crawl_usage.pop(crawl_id, None)
-    except Exception:
-        logging.getLogger(__name__).exception("Could not sample crawl resource usage")
-    finally:
-        live_crawl_usage.pop(crawl_id, None)
+publish_crawl_usage = ResourceUsage(
+    cpu_capacity=resource_admission.cpu_capacity,
+    cache="thumbnails",
+    prefix="live:crawl",
+    samples=live_crawl_usage,
+    limits=("CRAWL_MAX_URLS", "CRAWL_MAX_SIZE", "CRAWL_TIMEOUT", "SNAPSHOT_MAX_SIZE"),
+    ready=crawl_usage_ready,
+    shared=uses_crawl_claims,
+    logger=logging.getLogger(__name__),
+    error_message="Could not sample crawl resource usage",
+)
 
 
 def recent_nodes(now, successful, content):

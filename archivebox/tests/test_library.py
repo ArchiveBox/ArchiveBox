@@ -433,7 +433,7 @@ def test_feed_key_does_not_inherit_browser_privileges(admin_client, admin_user, 
     public = admin_client.get("/admin/core/snapshot/export.rss", {"api_key": token.token}, HTTP_HOST=ADMIN_TEST_HOST)
     assert public.status_code == 200
     assert [item.findtext("title") for item in ElementTree.fromstring(response_body(public)).findall("./channel/item")] == [
-        "https://archivebox.io/"
+        "https://archivebox.io/",
     ]
 
     # Private collections must deny that same key even with the admin cookie.
@@ -674,6 +674,10 @@ def test_browser_drag_single_and_checked_snapshots(live_server, admin_user, brow
         )
         expect(page.locator(".messagelist")).to_contain_text("Moved 2 snapshot(s) to Research")
         child_row = page.locator(f'.folder-row[data-folder-id="{child.pk}"]')
+        # The first progress response can reveal a strip taller than a
+        # sidebar row. Let it settle before placing the pointer on the row
+        # so the hover actions stay under the pointer until the click.
+        expect(page.locator("#metric-status[aria-label]")).to_have_count(1)
         child_row.hover()
         child_row.get_by_role("button", name="Actions for Papers", exact=True).click()
         expect(child_row.get_by_role("menuitem", name="Edit Rules", exact=True)).to_have_count(0)

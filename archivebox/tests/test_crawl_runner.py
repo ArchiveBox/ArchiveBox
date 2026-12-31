@@ -9,6 +9,10 @@ import subprocess
 import pytest
 from asgiref.sync import async_to_sync, sync_to_async
 
+from abx_dl.events import CrawlCleanupEvent, CrawlCompletedEvent, CrawlSetupEvent, CrawlStartEvent
+from abx_dl.orchestrator import create_bus
+from django_abxbus import run_event_now
+
 from archivebox.tests.conftest import install_real_binary, resolve_abxpkg_binary_env
 
 pytestmark = pytest.mark.django_db
@@ -24,7 +28,7 @@ def test_runner_relearns_capture_cost_while_slots_refill(crawl, replacement_mb, 
     runner = CrawlRunner(crawl)
     algorithm = AlgorithmURLsAllAtOnce({}, depth=0, window=2, config=get_config(crawl=crawl))
     runner.algorithm = algorithm
-    previous = resource_admission.observed_snapshot_cost
+    previous = resource_admission.observed_task_cost
     children = {}
 
     async def start(name, size):
@@ -41,10 +45,10 @@ def test_runner_relearns_capture_cost_while_slots_refill(crawl, replacement_mb, 
         async def wait_for_child():
             await child.wait()
 
-        runner.snapshot_tasks[name] = asyncio.create_task(wait_for_child())
+        runner.tasks[name] = asyncio.create_task(wait_for_child())
         assert child.stdout is not None
         assert (await asyncio.wait_for(child.stdout.readline(), 10)).strip() == str(size).encode()
-        growth = await runner._observe_snapshot_memory()
+        growth = await runner._observe_task_memory()
         assert growth
         return growth
 
@@ -52,20 +56,20 @@ def test_runner_relearns_capture_cost_while_slots_refill(crawl, replacement_mb, 
         child = children[name]
         assert child.stdin is not None
         child.stdin.close()
-        await asyncio.wait_for(runner.snapshot_tasks.pop(name), 10)
+        await asyncio.wait_for(runner.tasks.pop(name), 10)
         assert child.returncode == 0
         del children[name]
         algorithm.finishing.discard(name)
-        runner._finish_warmup_snapshot(name)
+        runner._finish_warmup_task(name)
 
     async def measure():
         try:
             runner._memory_baseline = resource_admission.process_tree_memory()
             assert runner._memory_baseline
-            resource_admission.observed_snapshot_cost = None
+            resource_admission.observed_task_cost = None
             peak = await start("heavy", 96 * 1024 * 1024)
             await finish("heavy")
-            assert runner._observed_snapshot_cost == peak
+            assert runner._observed_task_cost == peak
             # With continuous work a replacement is already running when
             # the capture responsible for the previous peak exits.
             growth = await start("lighter", 32 * 1024 * 1024)
@@ -73,22 +77,22 @@ def test_runner_relearns_capture_cost_while_slots_refill(crawl, replacement_mb, 
             # Its replacement must not inherit the entire process tree's cost.
             algorithm.finishing.add("lighter")
             combined = await start("replacement", replacement_mb * 1024 * 1024)
-            assert algorithm.capacity(len(runner.snapshot_tasks), 2) == (1, 1)
+            assert algorithm.capacity(len(runner.tasks), 2) == (1, 1)
             assert runner._memory_peak_cost == max(growth, combined // 2)
-            assert runner._observed_snapshot_cost == peak
+            assert runner._observed_task_cost == peak
             # A download can outlive every capture in the adjacent slot.
             # The measured peak must still update in either completion order.
             remaining = "replacement" if first_done == "lighter" else "lighter"
             await finish(first_done)
-            assert not runner.snapshot_tasks[remaining].done()
-            assert growth <= require(runner._observed_snapshot_cost) < peak
-            assert resource_admission.observed_snapshot_cost == runner._observed_snapshot_cost
+            assert not runner.tasks[remaining].done()
+            assert growth <= require(runner._observed_task_cost) < peak
+            assert resource_admission.observed_task_cost == runner._observed_task_cost
             # Finishing the last sibling without any additional growth gives
             # no new measurement. The idle process tree is already resident.
-            learned = runner._observed_snapshot_cost
+            learned = runner._observed_task_cost
             await finish(remaining)
-            assert runner._observed_snapshot_cost == learned
-            assert resource_admission.observed_snapshot_cost == learned
+            assert runner._observed_task_cost == learned
+            assert resource_admission.observed_task_cost == learned
 
             # A later refill can sample the tail of a capture whose earlier
             # peak was already counted. Do not lower the cost again while
@@ -97,23 +101,23 @@ def test_runner_relearns_capture_cost_while_slots_refill(crawl, replacement_mb, 
             await start("large", 128 * 1024 * 1024)
             await start("overlap", 8 * 1024 * 1024)
             await finish("large")
-            learned = require(runner._observed_snapshot_cost)
+            learned = require(runner._observed_task_cost)
             assert learned > 96 * 1024 * 1024
-            assert await runner._observe_snapshot_memory()
+            assert await runner._observe_task_memory()
             await start("next", 8 * 1024 * 1024)
             await finish("overlap")
-            assert runner._observed_snapshot_cost == learned
-            assert resource_admission.observed_snapshot_cost == learned
+            assert runner._observed_task_cost == learned
+            assert resource_admission.observed_task_cost == learned
             await start("last", 8 * 1024 * 1024)
             await finish("next")
-            assert 0 < require(runner._observed_snapshot_cost) < learned
+            assert 0 < require(runner._observed_task_cost) < learned
             await finish("last")
         finally:
             for child in children.values():
                 if child.returncode is None:
                     child.kill()
                 await child.wait()
-            resource_admission.observed_snapshot_cost = previous
+            resource_admission.observed_task_cost = previous
             await runner.bus.destroy(clear=False)
 
     asyncio.run(measure())
@@ -135,7 +139,7 @@ def test_runner_measures_active_growth_without_crediting_idle_memory(crawl):
     try:
         assert child.stdout is not None
         assert child.stdout.readline().strip() == str(64 * 1024 * 1024)
-        active_memory = async_to_sync(runner._observe_snapshot_memory)()
+        active_memory = async_to_sync(runner._observe_task_memory)()
         assert active_memory is not None
         assert active_memory > 32 * 1024 * 1024
         assert runner._memory_peak_cost == active_memory
@@ -143,11 +147,11 @@ def test_runner_measures_active_growth_without_crediting_idle_memory(crawl):
         # Reproduce a heavy capture followed by a lighter one. The runner
         # must keep the full new peak, but an old spike should not block two
         # captures for many batches after that memory was returned.
-        previous = resource_admission.observed_snapshot_cost
+        previous = resource_admission.observed_task_cost
         try:
-            resource_admission.observed_snapshot_cost = None
-            runner._finish_warmup_snapshot("heavy")
-            assert resource_admission.observed_snapshot_cost == active_memory
+            resource_admission.observed_task_cost = None
+            runner._finish_warmup_task("heavy")
+            assert resource_admission.observed_task_cost == active_memory
             require(child.stdin).close()
             assert child.wait(timeout=10) == 0
             runner._memory_peak_cost = 0
@@ -160,10 +164,10 @@ def test_runner_measures_active_growth_without_crediting_idle_memory(crawl):
             try:
                 assert smaller.stdout is not None
                 assert smaller.stdout.readline().strip() == str(16 * 1024 * 1024)
-                growth = async_to_sync(runner._observe_snapshot_memory)()
+                growth = async_to_sync(runner._observe_task_memory)()
                 assert growth is not None and 0 < growth < active_memory
-                runner._finish_warmup_snapshot("lighter")
-                learned = resource_admission.observed_snapshot_cost
+                runner._finish_warmup_task("lighter")
+                learned = resource_admission.observed_task_cost
                 assert learned is not None and growth <= learned < active_memory
                 assert resource_admission.slots_for_headroom(2, 0, learned, active_memory + growth) == 2
             finally:
@@ -171,11 +175,11 @@ def test_runner_measures_active_growth_without_crediting_idle_memory(crawl):
                 smaller.stdin.close()
                 assert smaller.wait(timeout=10) == 0
         finally:
-            resource_admission.observed_snapshot_cost = previous
+            resource_admission.observed_task_cost = previous
         # Starting overlapping captures invalidates the isolated baseline. Do
         # not credit the whole runner/browser footprint as active allocation.
         runner._memory_baseline = None
-        assert async_to_sync(runner._observe_snapshot_memory)() is None
+        assert async_to_sync(runner._observe_task_memory)() is None
     finally:
         assert child.stdin is not None
         child.stdin.close()
@@ -204,13 +208,13 @@ def test_snapshot_preflight_keeps_database_on_orm_thread_and_preparation_closes_
         # async_to_sync runs Django's thread-sensitive work on this thread.
         # Resolving the output path must not reconnect from asyncio's file pool.
         connection_created.connect(opened)
-        payload = async_to_sync(runner.load_snapshot_payload)(str(snapshot.id), prepare=False)
-        assert payload["output_dir"] == str(snapshot.output_dir)
+        payload = async_to_sync(runner.snapshot_service.load_snapshot_payload)(str(snapshot.id), prepare=False)
+        assert payload.output_dir == str(snapshot.output_dir)
         assert not workers
-        # The actual preparation checks permissions and cache candidates.
+        # The actual preparation checks permissions.
         # Its connection must not leak into the next job on the pool.
-        prepared = async_to_sync(asyncio.to_thread)(payload["_prepare"])
-        assert payload["output_dir"] == prepared["output_dir"]
+        prepared = async_to_sync(asyncio.to_thread)(payload.prepare)
+        assert payload.output_dir == prepared.output_dir
         assert workers and all(db.connection is None for db in workers)
     finally:
         connection_created.disconnect(opened)
@@ -233,11 +237,11 @@ def test_snapshot_payload_keeps_unbounded_content_out_of_hook_environment():
     runner = CrawlRunner(crawl)
     try:
         runner.load_run_state()
-        payload = async_to_sync(runner.load_snapshot_payload)(str(snapshot.id))
-        context = json.loads(payload["config"]["EXTRA_CONTEXT"])
+        payload = async_to_sync(runner.snapshot_service.load_snapshot_payload)(str(snapshot.id))
+        context = json.loads(payload.config["EXTRA_CONTEXT"])
         assert context == {"snapshot_id": str(snapshot.id)}
-        assert payload["title"] == title
-        assert payload["depth"] == 4
+        assert payload.snapshot.title == title
+        assert payload.snapshot.depth == 4
         snapshot.refresh_from_db()
         assert snapshot.title == title
         assert set(snapshot.tags.values_list("name", flat=True)) == {"tag with spaces", "tag;not-a-command"}
@@ -332,10 +336,10 @@ def test_snapshot_payload_uses_crawl_chrome_dirs_by_default():
     runner.load_run_state()
     crawl_downloads_sentinel = persona.runtime_downloads_dir_for_crawl(crawl) / "keep.txt"
     crawl_downloads_sentinel.write_text("keep")
-    payload = async_to_sync(runner.load_snapshot_payload)(str(snapshot.id))
-    other_payload = async_to_sync(runner.load_snapshot_payload)(str(other_snapshot.id))
-    config = payload["config"]
-    other_config = other_payload["config"]
+    payload = async_to_sync(runner.snapshot_service.load_snapshot_payload)(str(snapshot.id))
+    other_payload = async_to_sync(runner.snapshot_service.load_snapshot_payload)(str(other_snapshot.id))
+    config = payload.config
+    other_config = other_payload.config
 
     personas_dir = Path(config["PERSONAS_DIR"])
     other_personas_dir = Path(other_config["PERSONAS_DIR"])
@@ -377,10 +381,10 @@ def test_snapshot_payload_uses_snapshot_chrome_dirs_when_snapshot_isolated():
 
     runner = CrawlRunner(crawl)
     runner.load_run_state()
-    payload = async_to_sync(runner.load_snapshot_payload)(str(snapshot.id))
-    other_payload = async_to_sync(runner.load_snapshot_payload)(str(other_snapshot.id))
-    config = payload["config"]
-    other_config = other_payload["config"]
+    payload = async_to_sync(runner.snapshot_service.load_snapshot_payload)(str(snapshot.id))
+    other_payload = async_to_sync(runner.snapshot_service.load_snapshot_payload)(str(other_snapshot.id))
+    config = payload.config
+    other_config = other_payload.config
 
     personas_dir = Path(config["PERSONAS_DIR"])
     other_personas_dir = Path(other_config["PERSONAS_DIR"])
@@ -409,11 +413,11 @@ def test_ensure_background_runner_does_not_start_duplicate_orchestrator():
     import psutil
     from archivebox.machine.models import Machine, Process
     from archivebox.workers.runner import ensure_background_runner
-    from archivebox.workers.supervisord_util import get_existing_supervisord_process, stop_existing_supervisord_process
+    from archivebox.workers.supervisord_util import supervisord
     from django.utils import timezone
 
-    stop_existing_supervisord_process()
-    assert get_existing_supervisord_process(quiet=True) is None
+    supervisord().stop_existing_supervisord_process()
+    assert supervisord().get_existing_supervisord_process(quiet=True) is None
     os_proc = psutil.Process(os.getpid())
     process = Process.objects.create(
         machine=Machine.current(),
@@ -432,18 +436,17 @@ def test_ensure_background_runner_does_not_start_duplicate_orchestrator():
 @pytest.mark.django_db(transaction=True)
 def test_ensure_background_runner_does_not_spawn_runner_without_supervisord():
     from archivebox.workers.runner import ensure_background_runner
-    from archivebox.workers.supervisord_util import get_existing_supervisord_process, stop_existing_supervisord_process
+    from archivebox.workers.supervisord_util import supervisord
 
-    stop_existing_supervisord_process()
-    assert get_existing_supervisord_process(quiet=True) is None
+    supervisord().stop_existing_supervisord_process()
+    assert supervisord().get_existing_supervisord_process(quiet=True) is None
 
     assert ensure_background_runner() is False
-    assert get_existing_supervisord_process(quiet=True) is None
+    assert supervisord().get_existing_supervisord_process(quiet=True) is None
 
 
 def test_runner_task_context_clears_inherited_abxbus_handler_context(tmp_path):
     from abx_dl.events import CrawlEvent, MachineEvent
-    from abx_dl.orchestrator import create_bus
     from abxbus.event_bus import in_handler_context
     from archivebox.workers import runner as runner_module
 
@@ -515,48 +518,50 @@ def test_snapshot_started_state_keeps_retry_at_lease():
     assert snapshot.retry_at > before
 
 
+def _emit_crawl_event(crawl, event_type, snapshot=None):
+    from archivebox.services.crawl_service import CrawlService
+
+    # Resolving the output path can load related models before dispatch.
+    event = event_type(url=crawl.urls, snapshot_id=str(snapshot.pk) if snapshot else "", output_dir=str(crawl.output_dir))
+
+    async def dispatch():
+        bus = create_bus(name=f"test_crawl_{crawl.pk}")
+        try:
+            service = CrawlService(bus, crawl_id=str(crawl.pk))
+            assert service is not None
+            emitted = await run_event_now(bus.emit(event))
+            # An unregistered handler could otherwise pass a sealed-crawl test.
+            assert len(emitted.event_results) == 1
+            assert await emitted.event_result() is None
+            await bus.wait_until_idle()
+        finally:
+            await bus.destroy()
+
+    asyncio.run(dispatch())
+
+
 @pytest.mark.django_db(transaction=True)
-def test_crawl_start_event_keeps_retry_at_lease():
-    from abx_dl.events import CrawlStartEvent
-    from abx_dl.orchestrator import create_bus
+@pytest.mark.parametrize("event_type", [CrawlSetupEvent, CrawlStartEvent])
+def test_crawl_start_event_keeps_retry_at_lease(event_type):
     from archivebox.base_models.models import get_or_create_system_user_pk
     from archivebox.crawls.models import Crawl
     from archivebox.core.models import Snapshot
-    from archivebox.services.crawl_service import CrawlService
     from django.utils import timezone
 
     before = timezone.now()
     crawl = Crawl.objects.create(
-        urls="https://example.com",
+        urls="https://ladybird.org/posts/windows-alpha/",
         created_by_id=get_or_create_system_user_pk(),
         status=Crawl.StatusChoices.QUEUED,
         retry_at=before,
     )
     snapshot = Snapshot.objects.create(
-        url="https://example.com",
+        url=crawl.urls,
         crawl=crawl,
         status=Snapshot.StatusChoices.QUEUED,
         retry_at=before,
     )
-    crawl_output_dir = str(crawl.output_dir)
-    bus = create_bus(name="test_crawl_start_event_keeps_retry_at_lease")
-    CrawlService(bus, crawl_id=str(crawl.id))
-
-    async def run_event():
-        try:
-            await bus.emit(
-                CrawlStartEvent(
-                    url=snapshot.url,
-                    snapshot_id=str(snapshot.id),
-                    output_dir=crawl_output_dir,
-                ),
-            ).now()
-            await bus.wait_until_idle()
-        finally:
-            await bus.destroy(clear=False)
-
-    asyncio.run(run_event())
-
+    _emit_crawl_event(crawl, event_type, snapshot)
     crawl.refresh_from_db()
     assert crawl.status == Crawl.StatusChoices.STARTED
     assert crawl.retry_at is not None
@@ -565,48 +570,25 @@ def test_crawl_start_event_keeps_retry_at_lease():
 
 @pytest.mark.django_db(transaction=True)
 def test_crawl_start_event_does_not_reschedule_sealed_parent_until_explicit_requeue():
-    from abx_dl.events import CrawlStartEvent
-    from abx_dl.orchestrator import create_bus
     from archivebox.base_models.models import get_or_create_system_user_pk
     from archivebox.crawls.models import Crawl
     from archivebox.core.models import Snapshot
-    from archivebox.services.crawl_service import CrawlService
     from django.utils import timezone
 
     before = timezone.now()
     crawl = Crawl.objects.create(
-        urls="https://example.com",
+        urls="https://ladybird.org/posts/windows-alpha/",
         created_by_id=get_or_create_system_user_pk(),
         status=Crawl.StatusChoices.SEALED,
         retry_at=before,
     )
     snapshot = Snapshot.objects.create(
-        url="https://example.com",
+        url=crawl.urls,
         crawl=crawl,
         status=Snapshot.StatusChoices.SEALED,
         retry_at=before,
     )
-    crawl_output_dir = str(crawl.output_dir)
-
-    async def emit_start(name: str) -> None:
-        bus = create_bus(name=name)
-        try:
-            CrawlService(bus, crawl_id=str(crawl.id))
-            emitted = bus.emit(
-                CrawlStartEvent(
-                    url=snapshot.url,
-                    snapshot_id=str(snapshot.id),
-                    output_dir=crawl_output_dir,
-                ),
-            )
-            await emitted.now()
-            await emitted.event_results_list()
-            await bus.wait_until_idle()
-        finally:
-            await bus.destroy(clear=False)
-
-    asyncio.run(emit_start("test_crawl_start_event_sealed_parent_noop"))
-
+    _emit_crawl_event(crawl, CrawlStartEvent, snapshot)
     crawl.refresh_from_db()
     snapshot.refresh_from_db()
     # CrawlStartEvent on a sealed parent is a no-op — neither the parent nor
@@ -631,8 +613,7 @@ def test_crawl_start_event_does_not_reschedule_sealed_parent_until_explicit_requ
     crawl.refresh_from_db()
     assert crawl.status == Crawl.StatusChoices.QUEUED
 
-    asyncio.run(emit_start("test_crawl_start_event_after_explicit_requeue"))
-
+    _emit_crawl_event(crawl, CrawlStartEvent, snapshot)
     crawl.refresh_from_db()
     assert crawl.status == Crawl.StatusChoices.STARTED
     assert crawl.retry_at is not None
@@ -666,7 +647,6 @@ def test_snapshot_queue_selection_is_retry_at_only_for_sealed_maintenance():
 @pytest.mark.django_db(transaction=True)
 def test_machine_service_persists_only_derived_config_events(tmp_path, hermetic_lib_dir):
     from abx_dl.events import MachineEvent
-    from abx_dl.orchestrator import create_bus
     from archivebox.machine.models import Machine
     from archivebox.services.machine_service import MachineService
 
@@ -692,8 +672,7 @@ def test_machine_service_persists_only_derived_config_events(tmp_path, hermetic_
                     config_type="user",
                 ),
             )
-            await user_event.now()
-            await user_event.event_results_list()
+            await run_event_now(user_event)
             derived_event = bus.emit(
                 MachineEvent(
                     config={
@@ -706,8 +685,7 @@ def test_machine_service_persists_only_derived_config_events(tmp_path, hermetic_
                     config_type="derived",
                 ),
             )
-            await derived_event.now()
-            await derived_event.event_results_list()
+            await run_event_now(derived_event)
             unset_event = bus.emit(
                 MachineEvent(
                     method="unset",
@@ -715,8 +693,7 @@ def test_machine_service_persists_only_derived_config_events(tmp_path, hermetic_
                     config_type="derived",
                 ),
             )
-            await unset_event.now()
-            await unset_event.event_results_list()
+            await run_event_now(unset_event)
             await bus.wait_until_idle()
         finally:
             await bus.destroy()
@@ -806,7 +783,7 @@ def test_load_run_state_uses_real_lib_dir_for_machine_binary_config(tmp_path, he
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("snapshot_id_format", ["queued", "compact", "dashed", "uuid"])
 def test_crawl_runner_without_capture_hooks_emits_lifecycle_and_seals_crawl(tmp_path, snapshot_id_format):
-    from abx_dl.events import CrawlCleanupEvent, CrawlCompletedEvent, CrawlEvent, CrawlSetupEvent, CrawlStartEvent, MachineEvent
+    from abx_dl.events import CrawlEvent, MachineEvent
     from abx_dl.events import SnapshotCompletedEvent, SnapshotEvent
     from archivebox.base_models.models import get_or_create_system_user_pk
     from archivebox.crawls.models import Crawl
@@ -1166,9 +1143,9 @@ def test_wait_for_snapshot_tasks_surfaces_already_failed_task():
 
         task = asyncio.create_task(fail())
         await asyncio.sleep(0)
-        crawl_runner.snapshot_tasks["snap-1"] = task
+        crawl_runner.tasks["snap-1"] = task
         with pytest.raises(RuntimeError, match="snapshot failed"):
-            await crawl_runner.wait_for_snapshot_tasks()
+            await crawl_runner.wait_for_tasks()
 
     asyncio.run(run_test())
 
@@ -1187,9 +1164,9 @@ def test_wait_for_snapshot_tasks_returns_after_completed_tasks_are_pruned():
     async def run_test():
         task = asyncio.create_task(asyncio.sleep(0))
         await task
-        crawl_runner.snapshot_tasks["snap-1"] = task
-        await asyncio.wait_for(crawl_runner.wait_for_snapshot_tasks(), timeout=0.5)
-        assert crawl_runner.snapshot_tasks == {}
+        crawl_runner.tasks["snap-1"] = task
+        await asyncio.wait_for(crawl_runner.wait_for_tasks(), timeout=0.5)
+        assert crawl_runner.tasks == {}
 
     asyncio.run(run_test())
 
@@ -1197,7 +1174,6 @@ def test_wait_for_snapshot_tasks_returns_after_completed_tasks_are_pruned():
 @pytest.mark.django_db(transaction=True)
 def test_abx_process_service_background_process_finishes_after_process_exit(tmp_path, recursive_test_site, hermetic_lib_dir):
     from abx_dl.events import ProcessCompletedEvent, ProcessEvent
-    from abx_dl.orchestrator import create_bus
     from abx_dl.services.process_service import ProcessService
     from archivebox.machine.models import Process
 
@@ -1298,44 +1274,21 @@ def test_crawl_completed_event_requeues_active_snapshots():
     from archivebox.base_models.models import get_or_create_system_user_pk
     from archivebox.crawls.models import Crawl
     from archivebox.core.models import Snapshot
-    from archivebox.services.crawl_service import CrawlService
-    from abx_dl.events import CrawlCompletedEvent
-    from abx_dl.orchestrator import create_bus
 
     crawl = Crawl.objects.create(
-        urls="https://example.com",
+        urls="https://ladybird.org/posts/windows-alpha/",
         created_by_id=get_or_create_system_user_pk(),
         status=Crawl.StatusChoices.STARTED,
         retry_at=None,
     )
     Snapshot.objects.create(
-        url="https://example.com",
+        url=crawl.urls,
         crawl=crawl,
         status=Snapshot.StatusChoices.STARTED,
         retry_at=None,
     )
 
-    crawl_output_dir = str(crawl.output_dir)
-    bus = create_bus(name=f"test_crawl_completed_active_snapshots_{str(crawl.id).replace('-', '_')}")
-    service = CrawlService(bus, crawl_id=str(crawl.id))
-    assert service is not None
-
-    async def emit_completed() -> None:
-        try:
-            event = CrawlCompletedEvent(
-                url="https://example.com",
-                snapshot_id="",
-                output_dir=crawl_output_dir,
-            )
-            emitted = bus.emit(event)
-            await emitted.wait()
-            await emitted.event_results_list()
-            await bus.wait_until_idle()
-        finally:
-            await bus.destroy()
-
-    asyncio.run(emit_completed())
-
+    _emit_crawl_event(crawl, CrawlCompletedEvent)
     crawl.refresh_from_db()
     assert crawl.status == Crawl.StatusChoices.STARTED
     assert crawl.retry_at is not None
@@ -1347,39 +1300,16 @@ def test_crawl_start_event_does_not_resurrect_cancelled_crawl():
 
     from archivebox.base_models.models import get_or_create_system_user_pk
     from archivebox.crawls.models import Crawl
-    from archivebox.services.crawl_service import CrawlService
-    from abx_dl.events import CrawlStartEvent
-    from abx_dl.orchestrator import create_bus
 
     now = timezone.now()
     crawl = Crawl.objects.create(
-        urls="https://example.com",
+        urls="https://ladybird.org/posts/windows-alpha/",
         created_by_id=get_or_create_system_user_pk(),
         status=Crawl.StatusChoices.SEALED,
         retry_at=now,
     )
 
-    crawl_output_dir = str(crawl.output_dir)
-    bus = create_bus(name=f"test_crawl_start_cancelled_{str(crawl.id).replace('-', '_')}")
-    service = CrawlService(bus, crawl_id=str(crawl.id))
-    assert service is not None
-
-    async def emit_start() -> None:
-        try:
-            event = CrawlStartEvent(
-                url="https://example.com",
-                snapshot_id="",
-                output_dir=crawl_output_dir,
-            )
-            emitted = bus.emit(event)
-            await emitted.wait()
-            await emitted.event_results_list()
-            await bus.wait_until_idle()
-        finally:
-            await bus.destroy()
-
-    asyncio.run(emit_start())
-
+    _emit_crawl_event(crawl, CrawlStartEvent)
     crawl.refresh_from_db()
     assert crawl.status == Crawl.StatusChoices.SEALED
     assert crawl.retry_at == now
@@ -1390,44 +1320,21 @@ def test_crawl_cleanup_event_requeues_unfinished_crawl():
     from archivebox.base_models.models import get_or_create_system_user_pk
     from archivebox.crawls.models import Crawl
     from archivebox.core.models import Snapshot
-    from archivebox.services.crawl_service import CrawlService
-    from abx_dl.events import CrawlCleanupEvent
-    from abx_dl.orchestrator import create_bus
 
     crawl = Crawl.objects.create(
-        urls="https://example.com",
+        urls="https://ladybird.org/posts/windows-alpha/",
         created_by_id=get_or_create_system_user_pk(),
         status=Crawl.StatusChoices.STARTED,
         retry_at=None,
     )
     snapshot = Snapshot.objects.create(
-        url="https://example.com",
+        url=crawl.urls,
         crawl=crawl,
         status=Snapshot.StatusChoices.QUEUED,
         retry_at=None,
     )
 
-    crawl_output_dir = str(crawl.output_dir)
-    bus = create_bus(name=f"test_crawl_cleanup_requeues_unfinished_{str(crawl.id).replace('-', '_')}")
-    service = CrawlService(bus, crawl_id=str(crawl.id))
-    assert service is not None
-
-    async def emit_cleanup() -> None:
-        try:
-            event = CrawlCleanupEvent(
-                url="https://example.com",
-                snapshot_id=str(snapshot.id),
-                output_dir=crawl_output_dir,
-            )
-            emitted = bus.emit(event)
-            await emitted.wait()
-            await emitted.event_results_list()
-            await bus.wait_until_idle()
-        finally:
-            await bus.destroy()
-
-    asyncio.run(emit_cleanup())
-
+    _emit_crawl_event(crawl, CrawlCleanupEvent, snapshot)
     crawl.refresh_from_db()
     assert crawl.status == Crawl.StatusChoices.STARTED
     assert crawl.retry_at is not None
@@ -1438,45 +1345,22 @@ def test_crawl_completed_event_seals_finished_crawl():
     from archivebox.base_models.models import get_or_create_system_user_pk
     from archivebox.crawls.models import Crawl
     from archivebox.core.models import Snapshot
-    from archivebox.services.crawl_service import CrawlService
-    from abx_dl.events import CrawlCompletedEvent
-    from abx_dl.orchestrator import create_bus
     from django.utils import timezone
 
     crawl = Crawl.objects.create(
-        urls="https://example.com",
+        urls="https://ladybird.org/posts/windows-alpha/",
         created_by_id=get_or_create_system_user_pk(),
         status=Crawl.StatusChoices.STARTED,
         retry_at=timezone.now(),
     )
     snapshot = Snapshot.objects.create(
-        url="https://example.com",
+        url=crawl.urls,
         crawl=crawl,
         status=Snapshot.StatusChoices.SEALED,
         retry_at=None,
     )
 
-    crawl_output_dir = str(crawl.output_dir)
-    bus = create_bus(name=f"test_crawl_completed_finished_crawl_{str(crawl.id).replace('-', '_')}")
-    service = CrawlService(bus, crawl_id=str(crawl.id))
-    assert service is not None
-
-    async def emit_cleanup() -> None:
-        try:
-            event = CrawlCompletedEvent(
-                url="https://example.com",
-                snapshot_id=str(snapshot.id),
-                output_dir=crawl_output_dir,
-            )
-            emitted = bus.emit(event)
-            await emitted.wait()
-            await emitted.event_results_list()
-            await bus.wait_until_idle()
-        finally:
-            await bus.destroy()
-
-    asyncio.run(emit_cleanup())
-
+    _emit_crawl_event(crawl, CrawlCompletedEvent, snapshot)
     crawl.refresh_from_db()
     assert crawl.status == Crawl.StatusChoices.SEALED
     assert crawl.retry_at is None
@@ -1488,50 +1372,42 @@ def test_snapshot_completed_event_bus_defers_finished_crawl_seal():
     from archivebox.crawls.models import Crawl
     from archivebox.core.models import Snapshot
     from archivebox.services.snapshot_service import SnapshotService
+    from archivebox.plugins.discovery import get_plugin_catalog
     from abx_dl.events import SnapshotCompletedEvent, SnapshotEvent
-    from abx_dl.orchestrator import create_bus
     from django.utils import timezone
 
     crawl = Crawl.objects.create(
-        urls="https://example.com",
+        urls="https://chuck.is/usb-c/",
         created_by_id=get_or_create_system_user_pk(),
         status=Crawl.StatusChoices.STARTED,
         retry_at=timezone.now(),
     )
     snapshot = Snapshot.objects.create(
-        url="https://example.com",
+        url=crawl.urls,
         crawl=crawl,
         status=Snapshot.StatusChoices.STARTED,
         retry_at=None,
     )
 
-    snapshot_output_dir = str(snapshot.output_dir)
-    bus = create_bus(name=f"test_snapshot_completed_bus_finished_crawl_{str(crawl.id).replace('-', '_')}")
-    SnapshotService(bus, crawl_id=str(crawl.id))
-    try:
+    output_dir = str(snapshot.output_dir)
 
-        async def emit_completed() -> None:
-            snapshot_event = bus.emit(
-                SnapshotEvent(
-                    url="https://example.com",
-                    snapshot_id=str(snapshot.id),
-                    output_dir=snapshot_output_dir,
-                ),
-            )
-            await snapshot_event.now()
-            completed_event = SnapshotCompletedEvent(
-                url="https://example.com",
+    async def emit_completed():
+        bus = create_bus(name=f"test_snapshot_completed_{crawl.pk}")
+        try:
+            SnapshotService(bus, crawl_id=str(crawl.id), catalog=get_plugin_catalog())
+            attempt = await run_event_now(bus.emit(SnapshotEvent(url=snapshot.url, snapshot_id=str(snapshot.id), output_dir=output_dir)))
+            completed = SnapshotCompletedEvent(
+                url=snapshot.url,
                 snapshot_id=str(snapshot.id),
-                output_dir=snapshot_output_dir,
+                output_dir=output_dir,
+                event_parent_id=attempt.event_id,
             )
-            completed_event.event_parent_id = snapshot_event.event_id
-            await bus.emit(completed_event).now()
+            await run_event_now(bus.emit(completed))
+            await bus.wait_until_idle()
+        finally:
+            await bus.destroy()
 
-        asyncio.run(emit_completed())
-    finally:
-        asyncio.run(bus.wait_until_idle())
-        asyncio.run(bus.destroy())
-
+    asyncio.run(emit_completed())
     snapshot.refresh_from_db()
     crawl.refresh_from_db()
     assert snapshot.status == Snapshot.StatusChoices.SEALED
@@ -1547,49 +1423,44 @@ def test_delayed_snapshot_completion_cannot_seal_new_run():
     from archivebox.crawls.models import Crawl
     from archivebox.core.models import Snapshot
     from archivebox.services.snapshot_service import SnapshotService
+    from archivebox.plugins.discovery import get_plugin_catalog
     from abx_dl.events import SnapshotCompletedEvent, SnapshotEvent
-    from abx_dl.orchestrator import create_bus
-    from asgiref.sync import sync_to_async
     from django.utils import timezone
 
-    crawl = Crawl.objects.create(urls="https://example.com", created_by_id=get_or_create_system_user_pk())
+    crawl = Crawl.objects.create(urls="https://chuck.is/usb-c/", created_by_id=get_or_create_system_user_pk())
     old_retry_at = timezone.now() + timedelta(minutes=5)
     new_retry_at = old_retry_at + timedelta(minutes=5)
     snapshot = Snapshot.objects.create(
-        url="https://example.com",
+        url=crawl.urls,
         crawl=crawl,
         status=Snapshot.StatusChoices.STARTED,
         retry_at=old_retry_at,
     )
 
-    snapshot_output_dir = str(snapshot.output_dir)
-    bus = create_bus(name=f"test_delayed_snapshot_completion_{str(crawl.id).replace('-', '_')}")
-    SnapshotService(bus, crawl_id=str(crawl.id))
-    try:
+    output_dir = str(snapshot.output_dir)
 
-        async def emit_runs() -> None:
-            old_event = bus.emit(
-                SnapshotEvent(url=snapshot.url, snapshot_id=str(snapshot.id), output_dir=snapshot_output_dir),
-            )
-            await old_event.now()
-            await sync_to_async(Snapshot.objects.filter(pk=snapshot.pk).update, thread_sensitive=True)(retry_at=new_retry_at)
-            new_event = bus.emit(
-                SnapshotEvent(url=snapshot.url, snapshot_id=str(snapshot.id), output_dir=snapshot_output_dir),
-            )
-            await new_event.now()
-            completed_event = SnapshotCompletedEvent(
+    async def emit_runs():
+        bus = create_bus(name=f"test_delayed_snapshot_completion_{crawl.pk}")
+        try:
+            SnapshotService(bus, crawl_id=str(crawl.id), catalog=get_plugin_catalog())
+            old_event = await run_event_now(bus.emit(SnapshotEvent(url=snapshot.url, snapshot_id=str(snapshot.id), output_dir=output_dir)))
+            assert await Snapshot.objects.filter(pk=snapshot.pk).aupdate(retry_at=new_retry_at) == 1
+            new_event = await run_event_now(bus.emit(SnapshotEvent(url=snapshot.url, snapshot_id=str(snapshot.id), output_dir=output_dir)))
+            assert old_event.event_id != new_event.event_id
+            # The delayed completion belongs to the first attempt even though
+            # both attempts share a snapshot ID and output directory.
+            completed = SnapshotCompletedEvent(
                 url=snapshot.url,
                 snapshot_id=str(snapshot.id),
-                output_dir=snapshot_output_dir,
+                output_dir=output_dir,
+                event_parent_id=old_event.event_id,
             )
-            completed_event.event_parent_id = old_event.event_id
-            await bus.emit(completed_event).now()
+            await run_event_now(bus.emit(completed))
+            await bus.wait_until_idle()
+        finally:
+            await bus.destroy()
 
-        asyncio.run(emit_runs())
-    finally:
-        asyncio.run(bus.wait_until_idle())
-        asyncio.run(bus.destroy())
-
+    asyncio.run(emit_runs())
     snapshot.refresh_from_db()
     assert snapshot.status == Snapshot.StatusChoices.STARTED
     assert snapshot.retry_at == new_retry_at
@@ -1604,7 +1475,7 @@ def test_deferred_snapshot_releases_owned_lease(crawl):
 
     from archivebox.core.models import Snapshot
     from archivebox.workers.runner import run_due_snapshot
-    from archivebox.workers.resource_admission import RESOURCE_RECHECK_SECONDS
+    from django_model_workers.resource_admission import RESOURCE_RECHECK_SECONDS
 
     reserve = psutil.virtual_memory().total + psutil.swap_memory().total + 1
     crawl.status = crawl.StatusChoices.STARTED
@@ -1637,13 +1508,13 @@ def test_deferred_snapshot_releases_owned_lease(crawl):
 
 @pytest.mark.parametrize("change", ["lease", "paused", "excluded", "no_claim"])
 def test_resource_deferral_preserves_unowned_snapshot_lease(crawl, change):
+    from archivebox.workers.runner import CrawlRunner
     from datetime import timedelta
 
     import psutil
     from django.utils import timezone
 
     from archivebox.core.models import Snapshot
-    from archivebox.workers.runner import defer_crawl_for_resources
 
     crawl.status = crawl.StatusChoices.STARTED
     crawl.save()
@@ -1659,11 +1530,9 @@ def test_resource_deferral_preserves_unowned_snapshot_lease(crawl, change):
     # A due sibling keeps genuine admission relevant even when this row pauses.
     Snapshot.objects.create(crawl=crawl, url="https://example.com/due", status=Snapshot.StatusChoices.QUEUED, retry_at=timezone.now())
     reserve = psutil.virtual_memory().total + psutil.swap_memory().total + 1
-    assert defer_crawl_for_resources(
-        crawl,
-        config_overrides={"MEMORY_MIN_FREE": reserve},
-        claimed_snapshot=None if change == "no_claim" else claim,
-        excluded_snapshot_ids=[snapshot.pk] if change == "excluded" else (),
+    assert CrawlRunner(crawl, config_overrides={"MEMORY_MIN_FREE": reserve}).defer(
+        claimed=None if change == "no_claim" else claim,
+        excluded=[snapshot.pk] if change == "excluded" else (),
     )
     snapshot.refresh_from_db()
     assert (snapshot.status, snapshot.retry_at) == expected

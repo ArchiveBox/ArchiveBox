@@ -124,12 +124,12 @@ def test_index_only_reads_remote_files_without_restoring_or_rewriting(snapshot, 
     Process.current()
     scanner = {}
     assert scan_plugins(get_config(), scanner, history={}) == 1
-    from archivebox.workers.archive_jobs import archive_job_progress, archive_jobs
+    from archivebox.workers.archive_jobs import job_queue, archive_jobs
 
     job = Process.objects.get(worker_type="search_backend_sqlite")
     registered = archive_jobs()[job.worker_type]
     assert callable(registered["scan"]) and callable(registered["run"])
-    row = next(row for row in archive_job_progress() if row["label"] == "Updating SQLite FTS5 index")
+    row = next(row for row in job_queue.rows() if row["label"] == "Updating SQLite FTS5 index")
     assert (row["queued"], row["done"], row["total"]) == (True, 0, 1)
     assert job.cmd[-1:] == [snapshot.pk.hex]
     assert scan_plugins(get_config(), scanner, history={}) == 0
@@ -1234,7 +1234,7 @@ def test_extension_refreshes_stale_persona_copies(snapshot, bucket, settings, cl
         crawl.save(update_fields=["persona"])
         runner = CrawlRunner(crawl)
         runner.load_run_state()
-        admit = async_to_sync(runner.load_snapshot_payload)
+        admit = async_to_sync(runner.snapshot_service.load_snapshot_payload)
         jar = "example.com\tFALSE\t/\tTRUE\t0\tcolor\tblue\n"
         update = {"SOURCE": "archivebox-browser-extension", "cookies": [{"domain": "example.com", "name": "color", "value": "blue"}]}
         sync(cookies_txt=jar, auth_json=dict(update, origins=[{"origin": "https://example.com"}]))
@@ -1750,7 +1750,7 @@ def test_layout_migration_preserves_published_manifest(snapshot, bucket, setting
 
     from archivebox.storage.inventory import snapshot_roots
     from archivebox.storage.workers import upload_capture
-    from archivebox.workers.runner import run_snapshot_maintenance
+    from archivebox.services.snapshot_service import run_snapshot_maintenance
 
     settings.ARCHIVE_STORAGE_UPLOAD = True
     snapshot.fs_version = "0.9.0"
@@ -2546,6 +2546,7 @@ def test_owner_changes_move_saved_files_after_commit(snapshot, bucket, django_us
     assert records[0]["created_by_username"] == owner.username
     assert records[0]["crawl_id"] == str(snapshot.crawl_id)
     assert next(r for r in records if r["type"] == "Crawl")["created_by"] == owner.username
+
 
 @pytest.mark.django_db(transaction=True)
 def test_repeated_owner_transfer_keeps_remote_history(snapshot, bucket, django_user_model):

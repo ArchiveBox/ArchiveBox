@@ -602,8 +602,9 @@ class TestRecoverOrchestratorState:
         assert snapshot.retry_at < future
 
     def test_recover_orchestrator_state_preserves_future_started_snapshot_with_live_result_process(self, initialized_archive):
-        from datetime import timedelta
+        from datetime import datetime, timedelta
 
+        import psutil
         from django.utils import timezone
 
         from archivebox.base_models.models import get_or_create_system_user_pk
@@ -639,17 +640,20 @@ class TestRecoverOrchestratorState:
                 status=Snapshot.StatusChoices.STARTED,
                 retry_at=future,
             )
+            # Machine discovery can take longer than the PID reuse tolerance.
+            # Recovery checks the OS birth time, not the time this row was saved.
+            os_proc = psutil.Process(worker.pid)
             process = Process.objects.create(
                 machine=Machine.current(),
                 iface=NetworkInterface.current(refresh=True),
                 process_type=Process.TypeChoices.HOOK,
                 worker_type="archiveresult",
                 pwd=str(snapshot.output_dir / "title"),
-                cmd=[],
+                cmd=os_proc.cmdline(),
                 status=Process.StatusChoices.RUNNING,
                 retry_at=None,
                 pid=worker.pid,
-                started_at=timezone.now(),
+                started_at=datetime.fromtimestamp(os_proc.create_time(), tz=timezone.get_current_timezone()),
                 timeout=120,
             )
             ArchiveResult.objects.create(
@@ -660,7 +664,10 @@ class TestRecoverOrchestratorState:
                 process=process,
             )
 
+            assert process.is_running
             recovered = recover_orchestrator_state()
+            process.refresh_from_db()
+            assert process.status == Process.StatusChoices.RUNNING
 
             snapshot.refresh_from_db()
             assert recovered["snapshots_started_without_running_results"] == 0
@@ -668,7 +675,7 @@ class TestRecoverOrchestratorState:
             assert snapshot.retry_at == future
         finally:
             worker.stdin.close()
-            worker.wait(timeout=20)
+            assert worker.wait(timeout=20) == 0
             assert not pid_is_alive(worker.pid)
 
     def test_recover_orchestrator_state_does_not_resume_paused_rows_with_max_retry_at(self):

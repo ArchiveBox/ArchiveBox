@@ -16,3 +16,11 @@
         margin-left: 4px;
     }
 }
+@container (max-width: 480px) {
+    #progress-monitor .queued-compact .snapshot-header:has(.snapshot-retry) { gap: 4px; }
+    /* Keep the favicon clickable when the previous error and the status
+       share a narrow row. Let the URL yield space before clipping the error. */
+    #progress-monitor .queued-compact .snapshot-header:has(.snapshot-retry) .snapshot-header-link { min-width: 16px; padding-inline: 0; }
+    #progress-monitor .queued-compact .snapshot-header:has(.snapshot-retry) :is(.url-prefix, .snapshot-queued-icon) { display: none; }
+    #progress-monitor .queued-compact .snapshot-retry { flex-shrink: 1; max-width: none; font: 11px/18px system-ui, sans-serif; }
+}

@@ -5,7 +5,7 @@ from django.contrib.auth import get_user_model
 from django.test import RequestFactory
 
 from archivebox.config import views as config_views
-from archivebox.plugins import views as plugin_views
+from django_abx_plugins import views as plugin_views
 from archivebox.plugins.discovery import get_plugin_catalog
 from archivebox.core import views as core_views
 from archivebox.config import CONSTANTS
@@ -362,7 +362,7 @@ def test_machine_editor_reconciles_file_edits_after_startup(admin_client, machin
     from django.urls import reverse
 
     from archivebox.config.common import get_request_config
-    from archivebox.config.configset import read_ini_config
+    from django_abxconfig.configset import read_ini_config
 
     machine.config = {**machine.config, "TIMEOUT": 81}
     machine.save(update_fields=["config", "modified_at"])

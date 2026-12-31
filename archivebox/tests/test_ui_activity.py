@@ -59,7 +59,11 @@ def test_activity_expands_without_changing_desktop_preference(admin_user, live_s
         # uses system DNS, so use the live API on loopback with its real Host.
         token = page.evaluate("window.ARCHIVEBOX_API_KEY")
         created = live_api_request(
-            port, "POST", "/api/v1/crawls/crawls", api_token=token, json={"urls": ["https://www.python.org/community/"]}
+            port,
+            "POST",
+            "/api/v1/crawls/crawls",
+            api_token=token,
+            json={"urls": ["https://www.python.org/community/"]},
         )
         assert created.status_code == 200, created.text
         crawl_id = created.json()["id"]
@@ -99,7 +103,11 @@ def test_activity_expands_without_changing_desktop_preference(admin_user, live_s
         # two still count toward the five newest above the separator.
         for module in "os sys pathlib time re json asyncio ssl socket csv math".split():
             submitted = live_api_request(
-                port, "POST", "/api/v1/crawls/crawls", api_token=token, json={"urls": [f"https://docs.python.org/3/library/{module}.html"]}
+                port,
+                "POST",
+                "/api/v1/crawls/crawls",
+                api_token=token,
+                json={"urls": [f"https://docs.python.org/3/library/{module}.html"]},
             )
             assert submitted.status_code == 200, submitted.text
         expect(page.locator("#crawl-tree > .progress-overflow-note")).to_have_text("Show 1 more queued crawl")

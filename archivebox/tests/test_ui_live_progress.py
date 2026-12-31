@@ -759,7 +759,9 @@ print(local)
                 with page.expect_response(lambda response: urlsplit(response.url).path == "/progress.json"):
                     settings.click()
                 expect(persona).to_be_visible()
-                expect(header.locator('.crawl-badges > [title="Edit persona config"] + [aria-label="URLs"] + [href$="#id_tags_editor"]')).to_have_count(1)
+                expect(
+                    header.locator('.crawl-badges > [title="Edit persona config"] + [aria-label="URLs"] + [href$="#id_tags_editor"]'),
+                ).to_have_count(1)
                 expect(header.locator('[title^="Average "]')).to_have_count(0)
                 expect(persona).to_have_attribute("href", f"/admin/personas/persona/{crawl.persona_id}/change/")
                 settings.press("Enter")
@@ -2839,6 +2841,12 @@ class TestLiveProgressDisplayWindow:
                     expect(eta).to_be_visible()
                     expect(row.locator(".status-badge.queued")).to_be_visible()
                     assert previous.evaluate("el => el.scrollWidth <= el.clientWidth")
+                    # The retry label can fit in its own box and still overlap
+                    # the favicon when the URL runs out of space.
+                    assert previous.evaluate(
+                        """el => el.parentElement.querySelector('.snapshot-favicon').getBoundingClientRect().right
+                            <= el.getBoundingClientRect().left""",
+                    )
                     assert require(row.bounding_box())["height"] <= require(other.bounding_box())["height"]
                     if width == 320:
                         expect(card.locator(".crawl-stats time")).to_be_hidden()
@@ -3104,6 +3112,8 @@ class TestLiveProgressDisplayWindow:
         cache.clear()
         collapsed = client.get(reverse("live_progress"), {"poll": 1, "tree": 0}, HTTP_HOST=ADMIN_TEST_HOST).json()
         assert collapsed["snapshots_active"] == 1
+        assert collapsed["crawls_active"] == 4
+        assert collapsed["crawls_queued"] == 1
         assert "active_crawls" not in collapsed
         full_response = client.get(reverse("live_progress"), HTTP_HOST=ADMIN_TEST_HOST)
         assert full_response.status_code == 200, full_response.content

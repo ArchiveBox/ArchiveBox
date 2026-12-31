@@ -1,18 +1,13 @@
-{% extends "django_admin_change_list/actions.html" %}
-{% block actions %}
-  {# Snapshot controls must not change layout when another action is registered. #}
-  {% if cl.opts.model_name == "snapshot" or snapshot_action_choices %}
-    {% with force_action_buttons=True %}{{ block.super }}{% endwith %}
-  {% else %}{{ block.super }}{% endif %}
-{% endblock %}
+{% extends "django_abx_search/change_list/actions.html" %}
 {% block action_field %}
 {% if field.name == "tags" %}
   {% if cl.opts.model_name != "tag" %}
     {% include "admin/action_tags.html" with tags_field=field action_choices=action_form.action.field.choices %}
   {% endif %}
-{% elif field.name == "folder_destination" %}
-  {% if cl.opts.model_name != "snapshot" and enhanced_actions >= 11 and not snapshot_action_choices %}<span class="actions-folder" hidden><label>{{ field.label }} {{ field }}</label></span>{% endif %}
-{% else %}{{ block.super }}{% endif %}
+{% elif field.name != "folder_destination" %}
+  {# The move menu already posts the destination with the selected rows. #}
+  {{ block.super }}
+{% endif %}
 {% endblock %}
 {% block action_buttons %}
 {% if cl.opts.model_name == 'snapshot' %}

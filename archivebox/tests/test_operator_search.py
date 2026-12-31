@@ -11,7 +11,7 @@ from django.urls import reverse
 
 from archivebox.core.models import ArchiveResult, Snapshot
 from archivebox.search.interpreter import SnapshotSearch
-from django_search_query_language import Term
+from django_abx_search.language import Term
 from archivebox.search.language import parse
 from archivebox.tests.conftest import WEB_TEST_HOST, run_archivebox_cmd
 from archivebox.tests.test_orm_helpers import use_archivebox_db
@@ -127,7 +127,7 @@ def test_domain_prefix_matches_complete_labels_with_ports(crawl):
 def test_plugin_scoped_search(crawl):
     from django.core.exceptions import ValidationError
     from archivebox.core.smart_folders import RuleQuery
-    from django_queryset_pagination.paginators import sql_predicate_cost
+    from django_abx_search.pagination.paginators import sql_predicate_cost
 
     row = Snapshot.objects.create(crawl=crawl, url="https://feeds.npr.org/510282/podcast.xml")
     other = Snapshot.objects.create(crawl=crawl, url="https://feeds.npr.org/510019/podcast.xml")
@@ -155,6 +155,7 @@ def test_plugin_scoped_search(crawl):
         "archiveresult__ytdlp__succeeded__output_size__gt:60MB",
         "archiveresult__ytdlp__on_snapshot__31_ytdlp.finite.bg__output_size__gte:70MB",
         "archiveresult__ytdlp__output_str__icontains:music",
+        "archiveresult__ytdlp__output_str__icontains:^NPR",
         'archiveresult__ytdlp__output_str__iregex:"^npr music$"',
         "archiveresult__ytdlp__output_files__has_key:music.mp3",
         "archiveresult__ytdlp__output_json__status__regex:^200$",
@@ -166,6 +167,7 @@ def test_plugin_scoped_search(crawl):
         assert list(scope.filter(RuleQuery().compile({"query": query}))) == [row], query
         with pytest.raises(ValueError):
             SnapshotSearch(scope, query, public=True)
+    assert set(SnapshotSearch(scope, "plugins:^ytdlp$,dlp$ AND ~plugins:^dlp").stream()) == {row.pk, other.pk}
     assert not SnapshotSearch(scope, "archiveresult__wget__output_str__icontains:music").queryset().exists()
     with pytest.raises(ValidationError):
         SnapshotSearch(scope, "archiveresult__wget__unknown__gt:1")
@@ -232,6 +234,45 @@ def test_domain_substrings_match_authorities_in_display_order(crawl):
     assert not scope.filter(domain="ycombinator.com").exists()
 
 
+def test_anchored_search_in_queryset_and_stream(crawl):
+    docs = Snapshot.objects.create(
+        crawl=crawl,
+        url="https://docs.djangoproject.com/en/5.2/",
+        title="Django documentation",
+    )
+    release = Snapshot.objects.create(
+        crawl=crawl,
+        url="https://www.djangoproject.com/download/",
+        title="Learn Today: How to make $100 fast!",
+    )
+    docs.save_tags(["web,notes", "django-release", "python-docs"])
+    release.save_tags(["web,notes archive", "django-releases", "learn-python-docs"])
+    scope = Snapshot.objects.filter(pk__in=[docs.pk, release.pk])
+    for query, expected in (
+        ('url:^"https://docs.djangoproject.com/en/5.2/"$', {docs.pk}),
+        ('url:^"https://docs.djangoproject.com"$', set()),
+        ("url:^docs.djangoproject.com", set()),
+        ("url:download/$", {release.pk}),
+        ('title:"How to make $"', {release.pk}),
+        ('title:^"Django"$', set()),
+        ("title:^Django", {docs.pk}),
+        ("title:^DJANGO", set()),
+        ("title:DOCUMENTATION$", set()),
+        ("title__icontains:^DJANGO", set()),
+        ("tags:^Python", set()),
+        ("title__icontains:documentation$", {docs.pk}),
+        ('title__icontains=^"Django documentation"$', {docs.pk}),
+        ('tags:^"web,notes"$,release$,^python-"doc"', {docs.pk}),
+        ('tags:^"web,notes"$ OR tags:^learn-', {docs.pk, release.pk}),
+        ('~(tags:^"web,notes"$ OR tags:release$)', {release.pk}),
+        ("tags__name__icontains:^python-", {docs.pk}),
+        ("domain:^docs. OR domain:django$", {docs.pk}),
+        ("meta:^Django$", set()),
+    ):
+        assert set(SnapshotSearch(scope, query).queryset().values_list("pk", flat=True)) == expected, query
+        assert set(SnapshotSearch(scope, query, streaming=True).stream()) == expected, query
+
+
 def test_tag_stream_prefers_exact_csv_matches_and_retains_substring_matches(crawl):
     exact = Snapshot.objects.create(crawl=crawl, url="https://lobste.rs/s/exact")
     overlap = Snapshot.objects.create(crawl=crawl, url="https://lobste.rs/s/overlap")
@@ -267,9 +308,9 @@ def test_filetype_matches_literal_substrings_of_the_final_extension(crawl):
     )
     ArchiveResult.objects.create(snapshot=other, plugin="wget", output_files={"paper.pdf/index": {}, "report.pdf.html": {}})
     scope = Snapshot.objects.filter(pk__in=[report.pk, other.pk])
-    for query in ("filetype:df", "filetype:zip,DF", 'filetype:"++"'):
+    for query in ("filetype:^PD", "filetype:DF$", "filetype:^PDF$", "filetype:df", "filetype:zip,DF", 'filetype:"++"'):
         assert list(SnapshotSearch(scope, query).stream()) == [report.pk], query
-    for query in ("filetype:Df", 'filetype:"%"', 'filetype:"."'):
+    for query in ("filetype:^DF", "filetype:PD$", "filetype:^PD$", "filetype:Df", 'filetype:"%"', 'filetype:"."'):
         assert not SnapshotSearch(scope, query).queryset().exists(), query
     from django.db import connection
 
@@ -522,6 +563,8 @@ def test_folder_search_uses_tree_membership_and_public_picker(client, crawl):
     for value in [child.name, "Papers / Some folder name", parent.name, smart.name, str(child.pk)]:
         plan = SnapshotSearch(Snapshot.objects.all(), f'folder:"{value}"')
         assert list(require(plan.sql_queryset()).values_list("pk", flat=True)) == [row.pk]
+    assert list(SnapshotSearch(Snapshot.objects.all(), 'folder:^"Some folder name"$').stream()) == [row.pk]
+    assert not SnapshotSearch(Snapshot.objects.all(), 'folder:^"Some folder"$').queryset().exists()
     choices = client.get(reverse("search-suggestions"), {"operator": "folder"}, HTTP_HOST=WEB_TEST_HOST).json()["values"]
     assert "Papers / Some folder name" in choices and smart.name in choices and hidden.name not in choices
     with pytest.raises(ValidationError, match="cycle"):
@@ -532,7 +575,7 @@ def test_hostname_page_probes_only_the_selected_rows(crawl):
     from django.db import connection
     from django.test.utils import CaptureQueriesContext
 
-    from django_queryset_pagination.paginators import queryset_page
+    from django_abx_search.pagination.paginators import queryset_page
 
     fragments = "solar sun energy grid battery power electric inverter photovoltaic storage charge panel".split()
     hosts = ["unmatched.example"] + [f"{part}.example" for part in fragments]

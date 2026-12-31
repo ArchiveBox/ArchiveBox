@@ -2,20 +2,18 @@ __package__ = "archivebox.plugins"
 
 import re
 from mimetypes import guess_file_type
-from contextlib import ExitStack, contextmanager
 from html import escape
 from html.parser import HTMLParser
 from collections.abc import Iterable
 from functools import lru_cache
 from fnmatch import fnmatchcase
-from importlib import import_module
 from pathlib import Path, PurePosixPath
-from types import ModuleType
 from typing import Any, Protocol, TypedDict, cast
 
 from abx_plugins import get_plugins_dir
 from abx_dl.catalog import PluginCatalog, PluginConfigResolver
 from django.utils.safestring import mark_safe
+from django_abx_plugins.discovery import Plugins
 
 from archivebox.config.constants import CONSTANTS
 
@@ -36,11 +34,6 @@ OPENCODE_PROVIDER_SETTINGS_PLUGIN = "opencode_providers"
 
 BUILTIN_PLUGINS_DIR = Path(get_plugins_dir()).resolve()
 USER_PLUGINS_DIR = CONSTANTS.USER_PLUGINS_DIR
-
-
-def iter_plugin_dirs() -> list[Path]:
-    """Return the exact plugin directories exposed by the shared catalog."""
-    return [plugin.path for plugin in get_plugin_catalog().values()]
 
 
 def _validate_presentation_metadata(name: str, manifest: dict[str, Any]) -> None:
@@ -174,31 +167,10 @@ def get_plugins() -> list[str]:
     return sorted(get_plugin_catalog())
 
 
-def get_plugin_name(plugin: str) -> str:
-    """
-    Get the base plugin name without numeric prefix.
-
-    Examples:
-        '10_title' -> 'title'
-        '26_readability' -> 'readability'
-        '50_parse_html_urls' -> 'parse_html_urls'
-    """
-    parts = plugin.split("_", 1)
-    if len(parts) == 2 and parts[0].isdigit():
-        plugin = parts[1]
-    return get_archive_result_aliases().get(plugin, plugin)
-
-
-@lru_cache(maxsize=1)
-def get_archive_result_aliases() -> dict[str, str]:
-    return {alias: plugin.name for plugin in get_plugin_catalog().values() for alias in plugin.manifest.get("archive_result_aliases", [])}
-
-
 def get_archive_result_names(plugin_name: str) -> tuple[str, ...]:
     """Return the canonical ArchiveResult name and its declared historic aliases."""
     canonical = get_plugin_name(plugin_name)
-    aliases = get_archive_result_aliases()
-    return tuple(dict.fromkeys((canonical, plugin_name, *(alias for alias, target in aliases.items() if target == canonical))))
+    return tuple(dict.fromkeys((canonical, plugin_name, *(alias for alias, target in plugins.aliases.items() if target == canonical))))
 
 
 def plugin_card_is_interactive(plugin_name: str) -> bool:
@@ -531,56 +503,11 @@ def read_static_assets(config, provider: str, paths: tuple[str, ...]) -> dict[st
     return assets
 
 
-@lru_cache(maxsize=4096)
-def plugin_module_path(name: str, module: str) -> Path | None:
-    """Find an optional host module without importing Django during config resolution."""
-    plugin = get_plugin_catalog().get(name)
-    if plugin is None:
-        return None
-    path = plugin.path.joinpath(*module.split("."))
-    for source in (path.with_suffix(".py"), path / "__init__.py"):
-        if source.is_file():
-            return source
-    return None
-
-
-@lru_cache(maxsize=4096)
-def plugin_module(name: str, module: str) -> ModuleType | None:
-    path = plugin_module_path(name, module)
-    if path is None:
-        return None
-    imported = import_module(f"abx_plugins.plugins.{name}.{module}")
-    if not imported.__file__ or Path(imported.__file__).resolve() != path.resolve():
-        raise ImportError(f"Plugin import does not match {path}")
-    return imported
-
-
-@lru_cache(maxsize=None)
-def plugin_modules(module: str) -> dict[str, ModuleType]:
-    return {name: item for name in get_plugin_catalog() if (item := plugin_module(name, module)) is not None}
-
-
-def get_plugin_app(plugin_name: str) -> ModuleType | None:
-    return plugin_module(get_plugin_name(plugin_name), "app")
-
-
-def get_plugin_apps() -> dict[str, ModuleType]:
-    return plugin_modules("app")
-
-
 @lru_cache(maxsize=1)
 def get_rule_plugins():
     # Index the original fixture IDs once. The editor also uses this mapping
     # after a rename, when the current name no longer identifies the plugin.
     return {pk: name for name, app in get_plugin_apps().items() for pk in getattr(app, "RULE_IDS", ())}
-
-
-def register_plugin_eventbus(bus, config) -> None:
-    """Offer each application plugin the bus; plugins own registration policy."""
-    for app in get_plugin_apps().values():
-        register = getattr(app, "register_eventbus", None)
-        if register is not None:
-            register(bus, config)
 
 
 def current_process_attributes():
@@ -596,38 +523,6 @@ def current_process_attributes():
         "process.type": process.process_type,
         "worker.type": process.worker_type,
     }
-
-
-@contextmanager
-def plugin_operation(name, config, *, attributes=None):
-    """Let application plugins observe bounded work outside an event bus."""
-    # ExitStack preserves plugin cleanup on return, cancellation and failure;
-    # the host never imports an optional monitoring SDK itself.
-    with ExitStack() as stack:
-        for app in get_plugin_apps().values():
-            enter = getattr(app, "enter_operation", None)
-            if enter is not None:
-                stack.enter_context(enter(name, config, attributes=attributes or {}))
-        yield
-
-
-def get_subprocess_env(config):
-    """Let enabled application plugins pass context to a child process."""
-    env = {}
-    for app in get_plugin_apps().values():
-        prepare = getattr(app, "get_subprocess_env", None)
-        if prepare is not None:
-            env.update(prepare(config))
-    return env
-
-
-def wrap_plugin_asgi(application, config):
-    """Compose optional application plugins around the complete ASGI lifetime."""
-    for app in reversed(tuple(get_plugin_apps().values())):
-        wrap = getattr(app, "wrap_asgi", None)
-        if wrap is not None:
-            application = wrap(application, config)
-    return application
 
 
 def get_snapshot_file_inventory(snapshot_dir: Path, *, verify: bool = False) -> dict[str, dict[str, Any]] | None:
@@ -1046,7 +941,7 @@ def get_snapshot_file_views():
     views = {}
     builtin = Path(__file__).parents[1] / "templates/snapshot_files"
     folders = [path.parent for path in sorted(builtin.glob("*/filetypes.txt"))]
-    folders.extend(folder for _, folder in template_directories("snapshot_files", "filetypes.txt"))
+    folders.extend(folder for _, folder in plugins.template_directories("snapshot_files", "filetypes.txt"))
     for folder in folders:
         title = folder / "title.txt"
         layout = folder / "layout.txt"
@@ -1061,139 +956,26 @@ def get_snapshot_file_views():
     return views
 
 
-def template_directories(section, filename):
-    """A directory identifies a view independently of its distribution package."""
-    seen = {}
-    for name, plugin in get_plugin_catalog().items():
-        root = plugin.path / "templates" / section
-        for path in sorted(root.glob(f"*/{filename}")):
-            folder = path.parent
-            if not path.is_file() or not path.resolve().is_relative_to(plugin.path.resolve()):
-                raise ValueError(f"Invalid plugin template {path}")
-            if not re.fullmatch("[a-z0-9_-]+", folder.name):
-                raise ValueError(f"Invalid {section} name: {folder.name}")
-            if folder.name in seen:
-                raise ValueError(f"Duplicate {section} entry: {seen[folder.name]} and {folder}")
-            seen[folder.name] = folder
-            yield name, folder
-
-
-@lru_cache(maxsize=2048)
-def get_plugin_template(plugin: str, template_name: str, fallback: bool = True) -> str | None:
-    """
-    Get a plugin template by plugin name and template type.
-
-    Args:
-        plugin: Plugin name (e.g., 'screenshot', '15_singlefile')
-        template_name: A template slot such as 'icon', 'card', or 'full'.
-        fallback: If True, return default template if plugin template not found
-    """
-    base_name = get_plugin_name(plugin)
-
-    catalog = get_plugin_catalog()
-    if base_name in catalog:
-        template_path = catalog.template_path(base_name, template_name)
-        if template_path is not None:
-            return template_path.read_text()
-
-    if fallback:
-        return DEFAULT_TEMPLATES.get(template_name, "")
-
-    return None
-
-
-@lru_cache(maxsize=512)
-def get_plugin_icon(plugin: str) -> str:
-    """
-    Get the icon for a plugin from its icon.html template.
-    """
-    icon_template = get_plugin_template(plugin, "icon", fallback=False)
-    if icon_template:
-        return mark_safe(icon_template.strip())
-
-    return mark_safe("📁")
-
-
-# A list page repeats each plugin's icon on every row (~40 icons per snapshot),
-# and inline SVG was about half of every row's HTML. Single-SVG icons are drawn
-# once per page as <symbol>s (get_plugin_icon_sprite) and each row <use>s them.
-# The <span> wrapper (classes, tooltip) and outer <svg> box stay per icon, and
-# the symbol carries the drawing attributes, so the rendered icon is unchanged.
-_ICON_SVG_RE = re.compile(r"(?:<!--.*?-->\s*)*(<span [^<>]*>)<svg ([^<>]*)>((?:(?!<svg\b|</svg>).)*)</svg></span>", re.S)
-_ICON_SVG_ATTR_RE = re.compile(r'\s*([a-zA-Z][\w:-]*)="([^"<>]*)"')
-_ICON_BOX_ATTRS = ("width", "height", "aria-hidden", "focusable")
-_ICON_SYMBOL_ATTRS = frozenset(("viewBox", "preserveAspectRatio", "fill", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin"))
-_ICON_NAMESPACES = {"xmlns": "http://www.w3.org/2000/svg", "xmlns:xlink": "http://www.w3.org/1999/xlink"}
-
-
-@lru_cache(maxsize=512)
-def get_plugin_icon_asset(plugin: str, *, wrapped: bool = True) -> tuple[str, bytes] | None:
-    """Return a content-addressed standalone SVG for a plugin's list icon."""
-    from hashlib import sha256
-
-    if not re.fullmatch(r"[a-z0-9_]+", plugin) or plugin not in get_plugin_catalog():
-        return None
-    icon = str(get_plugin_icon(plugin))
-    # List rows splice the drawing into its original wrapper. Standalone
-    # images can also use icons supplied as just an SVG or with whitespace.
-    match = _ICON_SVG_RE.fullmatch(icon) if wrapped else re.search(r"(<svg)\s+([^<>]*)>(.*)</svg\s*>", icon, re.S)
-    if match is None:
-        return None
-    _, attributes, drawing = match.groups()
-    if not re.search(r'\bxmlns="', attributes):
-        attributes = f'xmlns="{_ICON_NAMESPACES["xmlns"]}" {attributes}'
-    if "xlink:" in drawing and "xmlns:xlink=" not in attributes:
-        attributes = f'xmlns:xlink="{_ICON_NAMESPACES["xmlns:xlink"]}" {attributes}'
-    svg = f"<svg {attributes}>{drawing}</svg>".encode()
-    return sha256(svg).hexdigest()[:20], svg
-
-
-@lru_cache(maxsize=512)
-def _plugin_icon_sprite_parts(plugin: str) -> tuple[str, str] | None:
-    """(symbol, inline markup using it) for a single-SVG icon; None keeps the icon inline."""
-    if not re.fullmatch(r"[a-z0-9_]+", plugin):
-        return None
-    match = _ICON_SVG_RE.fullmatch(str(get_plugin_icon(plugin)))
-    if match is None:
-        return None
-    span, svg_attrs, drawing = match.groups()
-    attrs = _ICON_SVG_ATTR_RE.findall(svg_attrs)
-    # Anything besides the known box/drawing attributes (class, style, ids...)
-    # might style the outer element differently; keep such icons inline.
-    if "".join(f' {name}="{value}"' for name, value in attrs).strip() != svg_attrs.strip():
-        return None
-    # Namespace declarations describe the standalone SVG, not its appearance.
-    # HTML's enclosing <svg> already supplies these namespaces for its symbols.
-    if any(name not in _ICON_BOX_ATTRS and name not in _ICON_SYMBOL_ATTRS and _ICON_NAMESPACES.get(name) != value for name, value in attrs):
-        return None
-    # Branded gradients already namespace their IDs by plugin. They can live
-    # in a shared symbol unchanged; arbitrary IDs could collide with other icons.
-    drawing_ids = re.findall(r'\bid="([^"]+)"', drawing)
-    if len(drawing_ids) != len(set(drawing_ids)) or any(not name.startswith(f"abx-{plugin}-") for name in drawing_ids):
-        return None
-    references = re.findall(r"url\(#([^\s)]+)\)", drawing)
-    if drawing.count("url(") != len(references):
-        return None
-    references.extend(re.findall(r'\bhref="#([^"]+)"', drawing))
-    if any(reference not in drawing_ids for reference in references):
-        return None
-    symbol_attrs = "".join(f' {name}="{value}"' for name, value in attrs if name in _ICON_SYMBOL_ATTRS)
-    box_attrs = "".join(f' {name}="{value}"' for name, value in attrs if name in _ICON_BOX_ATTRS)
-    symbol = f'<symbol id="abx-icon-{plugin}"{symbol_attrs}>{drawing}</symbol>'
-    return symbol, f'{span}<svg{box_attrs}><use href="#abx-icon-{plugin}"></use></svg></span>'
-
-
-def get_plugin_list_icon(plugin: str) -> str:
-    """Icon markup for list rows; pages that use it must include get_plugin_icon_sprite()."""
-    parts = _plugin_icon_sprite_parts(plugin)
-    return mark_safe(parts[1]) if parts else get_plugin_icon(plugin)
-
-
-def get_plugin_icon_sprite(plugins: Iterable[str] | None = None) -> str:
-    """Hidden <svg> holding the requested plugin drawings (all plugins by default)."""
-    names = get_plugin_catalog() if plugins is None else plugins
-    symbols = "".join(parts[0] for name in sorted(set(names)) if (parts := _plugin_icon_sprite_parts(name)))
-    if not symbols:
-        return ""
-    # Not display:none: some browsers then skip painting the referenced symbols.
-    return mark_safe(f'<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">{symbols}</svg>')
+# Use the catalog's validated paths and schemas for Django too. Rediscovery
+# would lose the collection's overrides and could load a different module.
+plugins = Plugins(
+    "abx_plugins.plugins",
+    {name: plugin.path for name, plugin in get_plugin_catalog().items()},
+    discover_plugin_configs(),
+    aliases={alias: plugin.name for plugin in get_plugin_catalog().values() for alias in plugin.manifest.get("archive_result_aliases", [])},
+    templates=DEFAULT_TEMPLATES,
+)
+get_plugin_name = plugins.get_plugin_name
+plugin_module = plugins.plugin_module
+plugin_modules = plugins.plugin_modules
+get_plugin_app = plugins.get_plugin_app
+get_plugin_apps = plugins.get_plugin_apps
+register_plugin_eventbus = plugins.register_plugin_eventbus
+plugin_operation = plugins.plugin_operation
+get_subprocess_env = plugins.get_subprocess_env
+wrap_plugin_asgi = plugins.wrap_plugin_asgi
+get_plugin_template = plugins.get_plugin_template
+get_plugin_icon = plugins.get_plugin_icon
+get_plugin_icon_asset = plugins.get_plugin_icon_asset
+get_plugin_list_icon = plugins.get_plugin_list_icon
+get_plugin_icon_sprite = plugins.get_plugin_icon_sprite

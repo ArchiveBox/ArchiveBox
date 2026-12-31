@@ -9,7 +9,7 @@ from django.conf import settings
 from django.urls import reverse
 from playwright.sync_api import expect, sync_playwright
 
-from archivebox.config.configset import read_ini_config
+from django_abxconfig.configset import read_ini_config
 from archivebox.machine.models import Machine
 from archivebox.personas.models import Persona
 
@@ -74,7 +74,8 @@ def test_machine_admin_uses_shared_settings_and_preserves_custom_config(live_ser
         # The native list of config keys should cost nothing to parse until a
         # key is edited, then include the same installed plugin options.
         expect(page.locator("#id_config_keys")).to_have_count(0)
-        expect(custom.locator(".kv-help code")).to_have_text("CUSTOM_SETTING")
+        expect(custom.locator(".kv-key")).to_be_editable()
+        expect(custom.locator(".kv-key")).to_have_value("CUSTOM_SETTING")
         page.locator("#id_config_container [data-add-config-row]").click()
         expect(page.locator('#id_config_keys option[value="WGET_TIMEOUT"]')).to_have_count(1)
         custom.locator(".kv-value").fill('{"keep": [42, "edited"]}')

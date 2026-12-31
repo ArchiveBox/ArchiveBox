@@ -55,7 +55,7 @@ def test_persona_copy_does_not_block_another_hooks_result(cached_abxpkg_lib_dir)
 
     async def run():
         started = time.monotonic()
-        preparing = asyncio.create_task(runner.load_snapshot_payload(str(preparing_snapshot.id)))
+        preparing = asyncio.create_task(runner.snapshot_service.load_snapshot_payload(str(preparing_snapshot.id)))
         try:
             process, result = await asyncio.to_thread(
                 _run_shipped_snapshot_hook,
@@ -80,7 +80,7 @@ def test_persona_copy_does_not_block_another_hooks_result(cached_abxpkg_lib_dir)
 
     try:
         payload = asyncio.run(run())
-        copied = Path(payload["config"]["PERSONAS_DIR"]) / persona.name / "chrome_profile" / data_dir.relative_to(profile)
+        copied = Path(payload.config["PERSONAS_DIR"]) / persona.name / "chrome_profile" / data_dir.relative_to(profile)
         assert len(list(copied.glob("*.ldb"))) == 30000
         assert (copied / "029999.ldb").read_bytes() == content
         result = snapshot.archiveresult_set.get(plugin="hashes", hook_name=hook.name)

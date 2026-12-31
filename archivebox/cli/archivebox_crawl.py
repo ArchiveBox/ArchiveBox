@@ -38,7 +38,7 @@ from collections.abc import Iterable
 
 import rich_click as click
 
-from archivebox.cli import cli_queryset, get_cli_user_pk
+from archivebox.cli import cli_action_queryset, cli_action_record, cli_queryset, get_cli_user_pk, require_cli_add
 from rich import print as rprint
 
 from archivebox.cli.cli_util import apply_filters
@@ -71,6 +71,11 @@ def create_crawl(
     from archivebox.misc.util import validate_url
     from archivebox.crawls.models import Crawl
 
+    from archivebox.core.models import Folder
+
+    require_cli_add(Crawl)
+    if folder_id is not None and not cli_queryset(Folder, "change").filter(pk=folder_id).exists():
+        raise click.ClickException("Folder not found.")
     created_by_id = created_by_id or get_cli_user_pk()
     is_tty = sys.stdout.isatty()
 
@@ -242,6 +247,7 @@ def update_crawls(
 
     from archivebox.misc.jsonl import read_stdin, write_record
     from archivebox.crawls.models import Crawl
+    from archivebox.core.models import apply_explicit_status
 
     is_tty = sys.stdout.isatty()
 
@@ -257,23 +263,15 @@ def update_crawls(
             continue
 
         try:
-            crawl = cli_queryset(Crawl, "change").get(id=crawl_id)
+            crawl = cli_action_record(Crawl, id=crawl_id)
+            if crawl is None:
+                continue
 
             if status:
                 if status not in Crawl.StatusChoices.values:
                     rprint(f"[red]Invalid crawl status: {status}[/red]", file=sys.stderr)
                     continue
-                if status == Crawl.StatusChoices.SEALED:
-                    crawl.cancel()
-                elif status == Crawl.StatusChoices.PAUSED:
-                    crawl.pause()
-                elif status == Crawl.StatusChoices.QUEUED:
-                    if crawl.status == Crawl.StatusChoices.PAUSED:
-                        crawl.resume()
-                    else:
-                        crawl.update_and_requeue(status=Crawl.StatusChoices.QUEUED, retry_at=timezone.now())
-                elif status == Crawl.StatusChoices.STARTED:
-                    crawl.update_and_requeue(status=Crawl.StatusChoices.STARTED, retry_at=timezone.now())
+                apply_explicit_status(crawl, status)
             if max_depth is not None:
                 crawl.safe_update({"max_depth": max_depth, "modified_at": timezone.now()}, refresh=False)
                 crawl.max_depth = max_depth
@@ -322,7 +320,7 @@ def delete_crawls(yes: bool = False, dry_run: bool = False) -> int:
         rprint("[yellow]No valid crawl IDs in input[/yellow]", file=sys.stderr)
         return 1
 
-    crawls = cli_queryset(Crawl, "delete").filter(id__in=crawl_ids)
+    crawls = cli_action_queryset(cli_queryset(Crawl).filter(id__in=crawl_ids), "delete")
     count = crawls.count()
 
     if count == 0:
@@ -400,10 +398,9 @@ def update_cmd(status: str | None, max_depth: int | None):
 
 
 @main.command("delete")
-@click.option("--user", default="system", help="Username to record in deletion markers.")
 @click.option("--yes", "-y", is_flag=True, help="Confirm deletion")
 @click.option("--dry-run", is_flag=True, help="Show what would be deleted")
-def delete_cmd(yes: bool, dry_run: bool, user: str):
+def delete_cmd(yes: bool, dry_run: bool):
     """Delete Crawls from stdin JSONL."""
     sys.exit(delete_crawls(yes=yes, dry_run=dry_run))
 
@@ -446,9 +443,9 @@ def transfer_owner_cmd(crawl_id, expected_owner_id, new_owner_id, process_id, sn
         Process.objects.filter(pk=process.pk).update(stderr=str(error))
         raise click.ClickException(str(error)) from error
     finally:
-        from archivebox.workers.archive_jobs import clear_archive_progress
+        from archivebox.workers.archive_jobs import job_queue
 
-        clear_archive_progress(process.pk)
+        job_queue.clear(process.pk)
         process.refresh_from_db()
         process.mark_exited(exit_code=code)
 

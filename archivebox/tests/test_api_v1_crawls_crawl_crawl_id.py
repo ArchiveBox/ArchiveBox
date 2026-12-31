@@ -49,8 +49,9 @@ def other_user(db):
 
 def stop_runner_worker(cwd: Path) -> None:
     script = """
-from archivebox.workers.supervisord_util import get_existing_supervisord_process, stop_worker
-supervisor = get_existing_supervisord_process()
+from archivebox.workers.supervisord_util import supervisord
+from django_supervisord_takeover.supervisord_util import stop_worker
+supervisor = supervisord().get_existing_supervisord_process()
 assert supervisor is not None
 stop_worker(supervisor, "worker_runner")
 print("stopped")
@@ -155,7 +156,7 @@ def test_create_crawl_preserves_explicit_parser(client, api_headers):
 
 
 def test_start_queued_crawl_prioritizes_pending_work(client, api_admin_user, api_headers):
-    from archivebox.workers.runner import _next_queued_crawl_snapshot_id
+    from archivebox.crawls.base_algorithm import queue_policy
 
     later = timezone.now() + timedelta(hours=1)
     crawl = Crawl.objects.create(urls="https://www.python.org/", created_by=api_admin_user, retry_at=later)
@@ -175,13 +176,13 @@ def test_start_queued_crawl_prioritizes_pending_work(client, api_admin_user, api
     assert crawl.status == "queued" and crawl.retry_at == pending.retry_at <= timezone.now()
     assert done.status == "sealed" and done.retry_at is None
     due = Snapshot.objects.filter(status="queued", retry_at__lte=timezone.now())
-    assert _next_queued_crawl_snapshot_id(due) == pending.pk
+    assert queue_policy().next_task(due) == pending.pk
 
     fresh = Crawl.objects.create(urls="https://www.djangoproject.com/", created_by=api_admin_user, retry_at=later)
     assert start(fresh).status_code == 200
     fresh.refresh_from_db()
     assert pending.retry_at < fresh.retry_at <= timezone.now()
-    assert _next_queued_crawl_snapshot_id(due) is None  # runner takes the unparsed parent first
+    assert queue_policy().next_task(due) is None  # runner takes the unparsed parent first
     assert fresh.pause()
     assert start(fresh).status_code == 409
     fresh.refresh_from_db()

@@ -1,6 +1,6 @@
 from django import template
 from django.urls import reverse
-from django_search_query_input.templatetags.search_field import search_field as render_search_field
+from django_abx_search.templatetags.search_field import search_field as render_search_field
 from archivebox.search.language import ALIASES, LIST_FIELDS, OPERATORS, plugin_operators
 from archivebox.search.advanced import search_lookups
 from archivebox.search.fields import snapshot_plugin_choices

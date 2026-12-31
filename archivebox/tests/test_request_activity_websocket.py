@@ -4,7 +4,7 @@ import asyncio
 
 import pytest
 
-from archivebox.workers.request_activity import request_activity
+from archivebox.workers.request_activity import request_stats
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -44,8 +44,8 @@ def test_integrated_websocket_lifetime(initialized_archive, route, cancel):
         try:
             await asyncio.wait_for(entered.wait(), 5)
             family = "opencode" if route.startswith("/admin/agent/") else "other"
-            assert request_activity()[family + ".pending"] == 1
-            assert sum(request_activity().values()) == 1
+            assert request_stats.counts()[family + ".pending"] == 1
+            assert sum(request_stats.counts().values()) == 1
         finally:
             if cancel:
                 task.cancel()
@@ -54,7 +54,7 @@ def test_integrated_websocket_lifetime(initialized_archive, route, cancel):
             else:
                 release.set()
                 await asyncio.wait_for(task, 5)
-        assert sum(request_activity().values()) == 0
+        assert sum(request_stats.counts().values()) == 0
         assert messages == ([] if cancel else [{"type": "websocket.close", "code": 1008}])
 
     asyncio.run(run())

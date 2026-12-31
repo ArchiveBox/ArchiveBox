@@ -341,7 +341,7 @@ class AddLinkForm(PluginConfigFormMixin, forms.Form):
         label="Custom config overrides",
         widget=KeyValueWidget(
             can_remove=True,
-            excluded_keys=host_config_keys() | {"CRAWL_AFFINITY", "URL_ALLOWLIST", "URL_DENYLIST", "ONLY_NEW", "PERMISSIONS"}
+            excluded_keys=host_config_keys() | {"CRAWL_AFFINITY", "URL_ALLOWLIST", "URL_DENYLIST", "ONLY_NEW", "PERMISSIONS"},
         ),
         initial=dict,
         required=False,
@@ -438,7 +438,7 @@ class AddLinkForm(PluginConfigFormMixin, forms.Form):
             self.plugin_groups = []
         from archivebox.config.common import config_field_metadata
 
-        self.concurrency_config_field = self._build_plugin_config_field(
+        self.concurrency_config_field = self.build_config_field(
             "archivebox",
             "CRAWL_MAX_CONCURRENT_SNAPSHOTS",
             config_field_metadata(include_execution=True)["CRAWL_MAX_CONCURRENT_SNAPSHOTS"]["schema"],
@@ -482,7 +482,7 @@ class AddLinkForm(PluginConfigFormMixin, forms.Form):
         # Store combined list for easy access
         cleaned_data["plugins"] = all_selected_plugins
 
-        plugin_config_overrides = self.clean_plugin_config_overrides(get_config(persona=cleaned_data.get("persona")))
+        plugin_config_overrides = self.clean_config_overrides(get_config(persona=cleaned_data.get("persona")))
         custom_config = cleaned_data.get("config") or {}
         if not isinstance(custom_config, dict):
             custom_config = {}

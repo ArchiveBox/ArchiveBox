@@ -553,7 +553,7 @@ def test_continuous_rescan_discards_evicted_directories(initialized_archive):
 def test_continuous_rescan_mixed_archive_directories(initialized_archive):
     from archivebox.core.rescan import scan_page, rescan_paths, reconcile_rescan
     from archivebox.machine.models import Process
-    from archivebox.workers.archive_jobs import MIGRATE_WORKER_TYPE, RESCAN_WORKER_TYPE, archive_job_progress
+    from archivebox.workers.archive_jobs import MIGRATE_WORKER_TYPE, RESCAN_WORKER_TYPE, job_queue
 
     archive = initialized_archive / "archive"
     legacy = archive / "1710000000"
@@ -612,7 +612,7 @@ def test_continuous_rescan_mixed_archive_directories(initialized_archive):
         assert wrong in found and duplicate in found
         # Both batches use the same command. Their Process types must still
         # produce independent rows, even when discovery spans several pages.
-        queues = {row["label"]: row for row in archive_job_progress()}
+        queues = {row["label"]: row for row in job_queue.rows()}
         for label, total in (("Upgrading storage", 1), ("Reading changes from disk", len(found))):
             assert queues[label]["queued"]
             assert (queues[label]["done"], queues[label]["total"]) == (0, total)

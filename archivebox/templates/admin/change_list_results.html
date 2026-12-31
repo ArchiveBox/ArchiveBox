@@ -9,11 +9,35 @@
 <style>
   .snapshot-library #changelist #result_list th.external-source { width: 194px }
   .snapshot-library #changelist #result_list td.external-source { grid-area: status; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12px; padding-left: 10px }
-  .snapshot-library #changelist #result_list td.external-source .external-name { margin-left: 11px }
+  .snapshot-library #result_list .external-identity { display: inline-flex; vertical-align: middle; flex-direction: column; margin-inline: 11px 8px; max-width: 240px; line-height: 1.4 }
+  .snapshot-library #result_list .external-type { color: light-dark(#64748b,var(--muted)); font-size: 11px }
+  .snapshot-library #result_list .external-name { overflow: hidden; text-overflow: ellipsis }
   .snapshot-library #changelist #result_list [data-sort-source] { color: inherit; font: inherit; background: none; border: 0; box-shadow: none; padding: 6px 10px; text-transform: uppercase; font-weight: 600; cursor: pointer }
-  @media (max-width: 850px) {
-    .snapshot-library #changelist #result_list th.external-source { width: 70px }
-    .snapshot-library #changelist #result_list td.external-source .external-name { display: none }
+  .snapshot-library #result_list [data-external-server] td.field-preview_icon > a { margin-block: auto }
+  .snapshot-library #result_list [data-external-server] td.field-size_with_stats { width: 114px; max-width: 114px; min-width: 114px }
+  .snapshot-library #result_list .external-stats { font-variant-numeric: tabular-nums; color: light-dark(#475569,var(--muted)) }
+  .snapshot-library #result_list .external-stats small { color: inherit; white-space: pre-line; font-size: 11.5px; line-height: 1.4; overflow-wrap: anywhere }
+  .snapshot-library #result_list .external-description { width: 0; min-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; line-height: 1.55; color: light-dark(#526274,var(--muted)) }
+  /* The library switches to compact rows when its container narrows,
+     including when the sidebar opens on a tablet. Keep counts beside tags. */
+  .snapshot-library #result_list .field-tags_inline .external-stats { display: none !important }
+  @container snapshot-results (max-width: 900px) or style(--compact-snapshot-rows: 1) {
+    .snapshot-library #result_list .external-description { display: none }
+    /* Keep the normal three compact rows and right-align the date below
+       the preview. Only the bottom line needs room for peer actions. */
+    .snapshot-library #changelist #result_list tbody tr[data-external-server] {
+      grid-template-columns: minmax(0, 1fr) max-content auto 68px;
+      grid-template-areas: "title title title preview" "url url url preview" "tags status date date";
+    }
+    .snapshot-library #changelist #result_list [data-external-server] .field-created_at_display { justify-self: end }
+    .snapshot-library #result_list .external-identity { display: none }
+    .snapshot-library #changelist #result_list td.external-source { align-self: center; padding-right: 6px !important; overflow: visible }
+    .snapshot-library #changelist #result_list [data-external-server] td.field-tags_inline { min-width: 0; gap: 2px 8px; flex-wrap: wrap }
+    .snapshot-library #changelist #result_list td.field-tags_inline .external-tags { width: max-content; min-width: 0; max-width: 100% }
+    .snapshot-library #result_list [data-external-server] .field-tags_inline .external-stats {
+      display: flex !important; flex-flow: row wrap !important; align-items: baseline; gap: 0 8px;
+    }
+    .snapshot-library #result_list .external-stats small { white-space: nowrap }
   }
 </style>
 {% endif %}
@@ -47,6 +71,8 @@
 <th scope="col" class="external-source" aria-sort="none">
   <button type="button" data-sort-source>{{ cl.external_operator|default:"Server"|capfirst }} <span aria-hidden="true">↕</span></button>
 </th>
+{% elif cl.external_provider and column == "size_with_stats" %}
+<th scope="col" class="column-size_with_stats"><div class="text"><span>Details</span></div></th>
 {% elif not cl.external_provider or column != "action_checkbox" and column != "files" %}
 <th scope="col"{{ header.class_attrib }}>
    {% if header.sortable and header.sort_priority > 0 %}
@@ -95,13 +121,19 @@
   <td class="field-preview_icon">{% include "admin/core/snapshot/external.html#preview" with width="100px" height="38px" %}</td>
   <td class="field-title_str">{% include "admin/core/snapshot/external.html#title" %}</td>
   {% if cl.external_provider %}
-  <td class="field-tags_inline"></td>
+  <td class="field-tags_inline">
+    {% include "admin/core/snapshot/external.html#tags" %}
+    {% include "admin/core/snapshot/external.html#stats" %}
+  </td>
   <td class="external-source">
     {% include "admin/core/snapshot/external.html#cloud" %}
-    <a class="external-name" href="{{ row.snapshot_url }}" rel="noreferrer">{{ row.external_server }}</a>
+    <span class="external-identity">
+      {% if row.metadata.source_type %}<span class="external-type">{{ row.metadata.source_type }}</span>{% endif %}
+      <a class="external-name" href="{{ row.snapshot_url }}" rel="noreferrer" title="{{ row.external_server }}">{{ row.external_server }}</a>
+    </span>
     {% if row.plugin_data %}{% plugin_ui cl.external_provider "snapshot_result_actions" %}{% endif %}
   </td>
-  <td class="field-size_with_stats"></td>
+  <td class="field-size_with_stats">{% include "admin/core/snapshot/external.html#stats" %}</td>
   {% else %}
   <td class="field-files" colspan="4"></td>
   {% endif %}

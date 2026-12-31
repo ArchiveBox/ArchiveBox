@@ -59,7 +59,7 @@ def test_add_preserves_failed_dependency_and_captures_healthy_plugin(initialized
         # abxpkg must load the explicit path, never install a replacement
         # using its basename. The install and hook failures are distinct.
         assert failed_hook.process.env["YTDLP_BINARY"] == str(missing_binary)
-        assert f"abxpkg: {missing_binary}: binary could not be loaded" in failed_hook.process.stderr
+        assert f"Unable to load binary {missing_binary} via providers env." in failed_hook.process.stderr
         assert Binary.objects.get(name=missing_binary.name).binproviders == "env"
         wget = ArchiveResult.objects.get(snapshot=snapshot, plugin="wget")
         assert wget.status == ArchiveResult.StatusChoices.SUCCEEDED

@@ -320,6 +320,7 @@ def test_list_help_lists_filter_options(initialized_archive):
     )
 
     assert result.returncode == 0
+    assert "--user" in result.stdout
     assert "--reindex" in result.stdout
     assert "--url__icontains" in result.stdout
     assert "--crawl-id" in result.stdout
@@ -349,6 +350,142 @@ def test_list_allows_sort_with_limit(initialized_archive):
     rows = parse_jsonl_output(result.stdout)
     assert result.returncode == 0, result.stderr
     assert len(rows) == 2
+
+
+def test_filter_by_several_tags_selects_each_snapshot_once(initialized_archive):
+    """A snapshot with more than one of the requested tags must not be repeated or use up --limit."""
+    env = cli_env(disable_extractors=True)
+    tags_by_url = {
+        "https://docs.python.org/3/library/json.html": "python,docs",
+        "https://docs.python.org/3/library/csv.html": "python",
+        "https://www.sqlite.org/lang.html": "docs",
+        "https://news.ycombinator.com/": "news",
+    }
+    for url, tags in tags_by_url.items():
+        run_archivebox_cmd(["snapshot", "create", f"--tag={tags}", url], cwd=initialized_archive, env=env, check=True)
+
+    by_tag = ["--filter-type=tag", "python", "docs"]
+    matching = [url for url in sorted(tags_by_url) if url != "https://news.ycombinator.com/"]
+    for limit in ([], ["--limit=3"]):
+        result = run_archivebox_cmd(["list", "--sort=url", "--csv=url", *limit, *by_tag], cwd=initialized_archive, env=env, check=True)
+        assert result.stdout.splitlines() == matching
+        assert "Listed 3 snapshots" in result.stderr
+
+    for sort in ("tags__name", "-tags__name"):
+        result = run_archivebox_cmd(
+            ["list", f"--sort={sort}", "--csv=url", "--limit=3", *by_tag],
+            cwd=initialized_archive,
+            env=env,
+            check=True,
+        )
+        assert sorted(result.stdout.splitlines()) == matching
+
+    result = run_archivebox_cmd(["remove", *by_tag], input="n\n", cwd=initialized_archive, env=env)
+    assert result.returncode == 0, result.stderr
+    assert "Found 3 matching URLs to remove" in result.stdout + result.stderr
+
+
+def test_sorting_by_tag_ignores_unrequested_tags(initialized_archive):
+    """Tags that were not asked for must not repeat a snapshot and use up --limit."""
+    env = cli_env(disable_extractors=True)
+    sqlite_url, ruby_url = "https://www.sqlite.org/json1.html", "https://docs.ruby-lang.org/en/master/"
+    for url, tags in ((sqlite_url, "docs,ai,api"), (ruby_url, "ruby")):
+        run_archivebox_cmd(["snapshot", "create", f"--tag={tags}", url], cwd=initialized_archive, env=env, check=True)
+
+    args = ["list", "--filter-type=tag", "docs", "ruby", "--sort=tags__name", "--limit=2", "--csv=url"]
+    result = run_archivebox_cmd(args, cwd=initialized_archive, env=env, check=True)
+    assert result.stdout.splitlines() == [sqlite_url, ruby_url]
+
+
+def test_snapshot_query_filters_across_commands(initialized_archive):
+    env = cli_env(disable_extractors=True)
+    urls = [
+        "https://docs.python.org/3/library/json.html",
+        "https://docs.python.org/3/library/csv.html",
+        "https://docs.python.org/3/library/re.html",
+        "https://www.sqlite.org/lang.html",
+    ]
+    run_archivebox_cmd(["snapshot", "create", "--tag=docs", *urls], cwd=initialized_archive, env=env, check=True)
+    query = '(site:docs.python.org OR site:sqlite.org) AND tag:"docs" AND ~(url:csv OR url:re.html)'
+    filters = ["--filter-type=query", query, "--sort=url"]
+    for command in (["list"], ["search"], ["snapshot", "list"]):
+        result = run_archivebox_cmd([*command, *filters, "--csv=url"], cwd=initialized_archive, env=env, check=True)
+        assert result.stdout.splitlines() == [urls[0], urls[3]]
+
+    result = run_archivebox_cmd(["update", "--migrate-only", *filters], cwd=initialized_archive, env=env, check=True)
+    assert "Checked 2 snapshots." in result.stdout
+    run_archivebox_cmd(
+        ["remove", "--yes", "-f", "query", query, "--url__icontains=python.org"], cwd=initialized_archive, env=env, check=True
+    )
+    with use_archivebox_db(initialized_archive):
+        assert set(Snapshot.objects.values_list("url", flat=True)) == set(urls[1:])
+
+
+def test_cli_user_selects_visible_snapshots_before_writes(initialized_archive):
+    from archivebox.tests.conftest import grant
+
+    env = cli_env(disable_extractors=True)
+
+    def run(*args, **kwargs):
+        return run_archivebox_cmd(list(args), cwd=initialized_archive, env=env, **kwargs)
+
+    urls = [
+        "https://docs.python.org/3/library/csv.html",
+        "https://docs.python.org/3/library/json.html",
+        "https://docs.python.org/3/library/sqlite3.html",
+        "https://www.sqlite.org/lang.html",
+        "https://docs.python.org/3/library/re.html",
+    ]
+    run("snapshot", "create", "--tag=docs", *urls, check=True)
+    with use_archivebox_db(initialized_archive):
+        reader = user_manager().create_user(username="reader", is_staff=True)
+        grant(reader, "core.view_snapshot", "core.change_snapshot", "core.delete_snapshot", "core.add_tag")
+        Snapshot.objects.update(config={"PERMISSIONS": "private"})
+        Snapshot.objects.get(url=urls[0]).shared_with.add(reader)
+        Snapshot.objects.get(url=urls[1]).editors.add(reader)
+        Snapshot.objects.filter(url=urls[2]).update(config={"PERMISSIONS": "unlisted"})
+        Snapshot.objects.filter(url=urls[3]).update(config={"PERMISSIONS": "public"})
+
+    for options in ([], ["--user=system"]):
+        assert run("list", *options, "--csv=url", "--sort=url", check=True).stdout.splitlines() == sorted(urls)
+    filters = ["--user=reader", "--sort=url", "-f", "query", "tag:docs AND (site:python.org OR site:sqlite.org)"]
+    for command in (["list"], ["search"], ["snapshot", "list"]):
+        assert run(*command, *filters, "--csv=url", check=True).stdout.splitlines() == urls[:4]
+    records = run("list", *filters, "--format=jsonl", check=True).stdout
+    assert [row["url"] for row in parse_jsonl_output(records)] == urls[:4]
+    limited = run("update", "--migrate-only", *filters, "--limit=1", check=True)
+    assert "Checked 0 snapshots." in limited.stdout
+    assert "skipped 1 row due to inadequate permissions" in limited.stderr
+    updated = run("snapshot", "update", "--user=reader", "--tag=python", input=records, check=True)
+    assert [row["url"] for row in parse_jsonl_output(updated.stdout)] == [urls[1]]
+    assert updated.stderr.count("inadequate permissions") == 1
+    assert "skipped 3 rows" in updated.stderr
+    with use_archivebox_db(initialized_archive):
+        assert Snapshot.objects.get(tags__name="python").url == urls[1]
+
+    for username in ("", "missing"):
+        invalid = run("remove", "--yes", f"--user={username}", "-f", "query", "tag:docs")
+        assert invalid.returncode == 2
+        assert "--user" in invalid.stderr
+    removed = run("remove", "--yes", *filters, check=True)
+    assert removed.stderr.count("inadequate permissions") == 1
+    assert "skipped 3 rows" in removed.stderr
+    with use_archivebox_db(initialized_archive):
+        assert set(Snapshot.objects.values_list("url", flat=True)) == set(urls) - {urls[1]}
+
+
+def test_snapshot_query_rejects_empty_or_invalid_filters(initialized_archive):
+    env = cli_env(disable_extractors=True)
+    url = "https://www.sqlite.org/lang.html"
+    run_archivebox_cmd(["snapshot", "create", url], cwd=initialized_archive, env=env, check=True)
+    for command in (["remove", "--yes"], ["update", "--migrate-only"]):
+        for patterns in ([], ["  "], ["(site:sqlite.org"]):
+            result = run_archivebox_cmd([*command, "-f", "query", *patterns], cwd=initialized_archive, env=env)
+            assert result.returncode == 2, result.stderr
+            assert "Traceback" not in result.stderr
+            assert ("closing parenthesis" if patterns == ["(site:sqlite.org"] else "nonempty query") in result.stderr
+    with use_archivebox_db(initialized_archive):
+        assert Snapshot.objects.get().url == url
 
 
 def test_snapshot_list_search_meta(initialized_archive):
@@ -537,6 +674,7 @@ def test_search_command_help_lists_supported_filters(initialized_archive):
     result = run_archivebox_cmd(["search", "--help"], cwd=initialized_archive, default_cli_env=True, disable_extractors=True)
 
     assert result.returncode == 0
+    assert "--user" in result.stdout
     assert "--reindex" in result.stdout
     assert "--url__icontains" in result.stdout
     assert "--crawl-id" in result.stdout

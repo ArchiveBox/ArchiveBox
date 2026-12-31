@@ -87,8 +87,13 @@ def test_server_owns_native_header_and_progress(platform, admin_user, snapshot, 
     port = urlsplit(live_server.url).port
     set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}")
     snapshot.permissions = "public"
-    snapshot.status = snapshot.StatusChoices.STARTED
-    snapshot.save(update_fields=["permissions", "status"])
+    snapshot.save(update_fields=["permissions"])
+    # Started rows without a live worker are interrupted and leave the
+    # monitor empty. Queue work through the same path as a user retry.
+    assert snapshot.queue_for_extraction()
+    # Requeuing refreshes the row. Resolve its owner before Playwright
+    # starts an event loop in this thread.
+    replay_url = f"http://web.archivebox.localhost:{port}{snapshot.get_absolute_url()}/index.html"
     admin = f"http://admin.archivebox.localhost:{port}"
     user_agent = {
         "ios": "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) ArchiveBoxNative/iOS",
@@ -143,7 +148,7 @@ def test_server_owns_native_header_and_progress(platform, admin_user, snapshot, 
                 assert require(back.bounding_box())["height"] >= 44
         page.locator("#header").screenshot(path=str(tmp_path / f"domains-{platform}.png"))
 
-        page.goto(f"http://web.archivebox.localhost:{port}{snapshot.get_absolute_url()}/index.html", wait_until="domcontentloaded")
+        page.goto(replay_url, wait_until="domcontentloaded")
         if platform == "ios":
             back = page.get_by_role("link", name="Back", exact=True)
             expect(back).to_have_attribute("href", "archivebox://back")

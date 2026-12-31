@@ -122,7 +122,7 @@ def test_persona_test_capture_uses_add_form_and_native_crawl_results(admin_clien
     snapshot_ids = runner.load_run_state()
     snapshot = crawl.snapshot_set.get(pk=snapshot_ids[0])
     assert snapshot.url == recursive_test_site["root_url"]
-    config = async_to_sync(runner.load_snapshot_payload)(str(snapshot.pk))["config"]
+    config = async_to_sync(runner.snapshot_service.load_snapshot_payload)(str(snapshot.pk)).config
     assert config["ACTIVE_PERSONA"] == persona.name
     assert config["WGET_TIMEOUT"] == 75
     assert config["PERMISSIONS"] == "private"

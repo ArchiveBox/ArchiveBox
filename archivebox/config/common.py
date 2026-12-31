@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import quote, urlparse
 
 import archivebox
-from archivebox.plugins.selection import AllCapturePluginsDisabledError, format_plugin_selection, parse_plugin_selection
+from django_abx_plugins.selection import format_plugin_selection, parse_plugin_selection
 
 if TYPE_CHECKING:
     from .configset import COMPUTED_CONFIG_KEYS as COMPUTED_CONFIG_KEYS
@@ -27,7 +27,7 @@ if TYPE_CHECKING:
     from .schema import ArchiveBoxBaseConfig as ArchiveBoxBaseConfig
     from .schema import ArchiveBoxConfig as ArchiveBoxConfig
     from .schema import ArchivingConfig as ArchivingConfig
-    from .schema import BaseConfigSet as BaseConfigSet
+    from django_abxconfig.configset import BaseConfigSet as BaseConfigSet
     from .schema import DatabaseConfig as DatabaseConfig
     from .schema import GeneralConfig as GeneralConfig
     from .schema import LDAPConfig as LDAPConfig
@@ -44,6 +44,10 @@ ConfigOverrides = Mapping[str, object]
 ConfigPayload = dict[str, object]
 PluginSchemaDocuments = dict[str, dict[str, Any]]
 LIVE_CONFIG_BASE_URL = "/admin/environment/config/"
+
+
+class AllCapturePluginsDisabledError(ValueError):
+    """Explicit overrides disabled every selected capture plugin."""
 
 
 def _is_cookie_file_config_key(key: str) -> bool:
@@ -178,14 +182,20 @@ def machine_only_config_keys() -> frozenset[str]:
     """Machine owns service settings, not shared capture dependencies."""
     from .schema import PLUGIN_CONFIG_SCHEMAS, SYSTEM_PLUGIN_NAMES
 
-    owned = _plugin_config_properties({name: schema for name, schema in PLUGIN_CONFIG_SCHEMAS.items() if name in SYSTEM_PLUGIN_NAMES})
-    shared = _plugin_config_properties({name: schema for name, schema in PLUGIN_CONFIG_SCHEMAS.items() if name not in SYSTEM_PLUGIN_NAMES})
+    owned = {}
+    shared = set()
+    for name, schema in PLUGIN_CONFIG_SCHEMAS.items():
+        properties = schema.get("properties") or {}
+        if name in SYSTEM_PLUGIN_NAMES:
+            owned.update(properties)
+        else:
+            shared.update(properties)
     return (
         _MACHINE_ONLY_CORE_KEYS
         | _MACHINE_ONLY_PLUGIN_RUNTIME_KEYS
         | frozenset(
             input_name
-            for key in owned.keys() - shared.keys() - plugin_execution_maps().keys()
+            for key in owned.keys() - shared - plugin_execution_maps().keys()
             for input_name in (key, *(owned[key].get("x-aliases") or ()))
         )
     )
@@ -254,13 +264,16 @@ def redact_sensitive_config(config: Mapping[str, Any] | None) -> dict[str, Any]:
     return redacted
 
 
+_LEGACY_CONFIG_ALIASES = {"SAVE_ARCHIVE_DOT_ORG": "ARCHIVEDOTORG_ENABLED"}
+
+
 def _normalize_legacy_archivedotorg_config(config: Mapping[str, Any]) -> Mapping[str, Any]:
-    """Resolve the historical Wayback spelling within one config source."""
-    if "SAVE_ARCHIVE_DOT_ORG" not in config:
+    if _LEGACY_CONFIG_ALIASES.keys().isdisjoint(config):
         return config
     normalized = dict(config)
-    value = normalized.pop("SAVE_ARCHIVE_DOT_ORG")
-    normalized.setdefault("ARCHIVEDOTORG_ENABLED", value)
+    for alias, name in _LEGACY_CONFIG_ALIASES.items():
+        if alias in normalized:
+            normalized.setdefault(name, normalized.pop(alias))
     return normalized
 
 
@@ -274,7 +287,7 @@ def normalize_runtime_config(
     json_safe: bool = True,
 ) -> dict[str, Any]:
     """Return config filtered for runtime/frozen usage, optionally JSON-safe."""
-    from .configset import BaseConfigSet
+    from django_abxconfig.configset import BaseConfigSet
     from .schema import ArchiveBoxConfig
 
     if config is None:
@@ -313,14 +326,15 @@ def build_crawl_config_snapshot(
 ) -> dict[str, Any]:
     """Build the frozen crawl config stored on Crawl.config at creation time."""
     from archivebox.misc.db import uses_crawl_claims
-    from .schema import PLUGIN_CONFIG_SCHEMAS, SYSTEM_PLUGIN_NAMES, ArchiveBoxBaseConfig, _BOOL_ADAPTER
+    from archivebox.plugins.discovery import plugins
+    from .schema import SYSTEM_PLUGIN_NAMES, ArchiveBoxBaseConfig, _BOOL_ADAPTER
 
     crawl_overrides = normalize_runtime_config(overrides, exclude_keys=host_config_keys())
     if parse_plugin_selection(crawl_overrides.get("PLUGINS")) is None:
         # An empty selection must not shadow a nonempty Machine or Persona default.
         crawl_overrides.pop("PLUGINS", None)
     explicit_overrides = set(crawl_overrides)
-    plugin_owned_keys = set(_plugin_config_properties(PLUGIN_CONFIG_SCHEMAS)) - set(ArchiveBoxBaseConfig.model_fields)
+    plugin_owned_keys = set(plugins.properties) - set(ArchiveBoxBaseConfig.model_fields)
     # A different node may execute this crawl. Keep the saved preferences
     # intact so removing a Compose override restores them on the next run.
     # Visibility is persisted at creation. A crawl without a persona must
@@ -334,7 +348,7 @@ def build_crawl_config_snapshot(
     # The worker derives enable flags from PLUGINS. Fold explicit capture overrides
     # into that selection before dropping execution-only fields, so each scheduled
     # dispatch starts from today's defaults without freezing binaries or credentials.
-    explicit_flags = _explicit_plugin_enabled_keys(crawl_overrides)
+    explicit_flags = plugins.explicit_enabled_keys(crawl_overrides)
     flags = {key: name for name, key in _plugin_enabled_config_keys().items() if key in explicit_flags and name not in SYSTEM_PLUGIN_NAMES}
     if flags:
         from archivebox.plugins.discovery import get_enabled_plugins, get_plugin_catalog
@@ -343,7 +357,7 @@ def build_crawl_config_snapshot(
         if names is None:
             names = [name for name in get_enabled_plugins(config=effective) if name not in SYSTEM_PLUGIN_NAMES]
         disabled = set()
-        inputs = dict(_plugin_enabled_input_names())
+        inputs = dict(plugins.enabled_input_names)
         for key, name in flags.items():
             source = key if key in crawl_overrides else next(k for k in crawl_overrides if k in inputs[key])
             if not _BOOL_ADAPTER.validate_python(crawl_overrides[source]):
@@ -433,75 +447,23 @@ def _plugin_user_config(config: Mapping[str, object]) -> dict[str, str]:
     return {key: _plugin_user_config_value(value) for key, value in config.items()}
 
 
-@cache
-def _plugin_config_input_names() -> frozenset[str]:
-    from .schema import PLUGIN_CONFIG_SCHEMAS
-
-    names: set[str] = set()
-    for schema in PLUGIN_CONFIG_SCHEMAS.values():
-        for key, prop in (schema.get("properties") or {}).items():
-            names.add(key)
-            names.update(str(alias) for alias in prop.get("x-aliases", []))
-            if fallback := prop.get("x-fallback"):
-                names.add(str(fallback))
-    return frozenset(names)
-
-
 def _plugin_input_config(config: Mapping[str, object]) -> dict[str, object]:
     """Return explicit inputs read by plugin fields, aliases, and fallbacks."""
-    input_names = _plugin_config_input_names()
-    return {str(key): value for key, value in _normalize_legacy_archivedotorg_config(config).items() if str(key) in input_names}
+    from archivebox.plugins.discovery import plugins
 
-
-def _explicit_plugin_enabled_keys(config: Mapping[str, object]) -> set[str]:
-    """Return canonical ``*_ENABLED`` keys explicitly provided by the user.
-
-    ``PLUGINS`` is a selector, not an override for concrete plugin enable flags.
-    If a user passes ``PLUGINS=wget`` and ``SAVE_WGET=False`` together, the
-    alias-resolved ``WGET_ENABLED=False`` must survive the model validator that
-    expands ``PLUGINS`` into concrete booleans.
-    """
-    provided = {str(key) for key in _normalize_legacy_archivedotorg_config(config)}
-    return {key for key, input_names in _plugin_enabled_input_names() if provided & input_names}
-
-
-@lru_cache(maxsize=1)
-def _plugin_enabled_input_names() -> tuple[tuple[str, frozenset[str]], ...]:
-    """Each plugin ``*_ENABLED`` key with the input names (key and aliases) that set it.
-
-    Derived only from the plugin schemas loaded at import; get_config() checks
-    several inputs against it per call, so re-walking every schema was waste.
-    """
-    from .schema import PLUGIN_CONFIG_SCHEMAS
-
-    enabled_inputs: list[tuple[str, frozenset[str]]] = []
-    for key, prop in _plugin_config_properties(PLUGIN_CONFIG_SCHEMAS).items():
-        if not key.endswith("_ENABLED") or not isinstance(prop, Mapping):
-            continue
-        aliases = prop.get("x-aliases")
-        input_names = {key, *(str(alias) for alias in aliases if str(alias).strip())} if isinstance(aliases, list) else {key}
-        enabled_inputs.append((key, frozenset(input_names)))
-    return tuple(enabled_inputs)
-
-
-def _plugin_config_properties(plugin_schemas: PluginSchemaDocuments) -> dict[str, dict[str, Any]]:
-    properties: dict[str, dict[str, Any]] = {}
-    for schema in plugin_schemas.values():
-        schema_properties = schema.get("properties") or {}
-        if isinstance(schema_properties, dict):
-            properties.update(schema_properties)
-    return properties
+    return {str(key): value for key, value in _normalize_legacy_archivedotorg_config(config).items() if str(key) in plugins.input_names}
 
 
 @lru_cache(maxsize=1)
 def _archivebox_config_input_names() -> set[str]:
-    from .schema import PLUGIN_CONFIG_SCHEMAS, ArchiveBoxConfig
+    from archivebox.plugins.discovery import plugins
+    from .schema import ArchiveBoxConfig
 
     names = set(ArchiveBoxConfig.model_fields)
     for field in ArchiveBoxConfig.model_fields.values():
         if isinstance(field.alias, str):
             names.add(field.alias)
-    for prop in _plugin_config_properties(PLUGIN_CONFIG_SCHEMAS).values():
+    for prop in plugins.properties.values():
         aliases = prop.get("x-aliases") if isinstance(prop, Mapping) else None
         if isinstance(aliases, list):
             names.update(str(alias) for alias in aliases if str(alias).strip())
@@ -518,10 +480,14 @@ def filter_crawl_env(env: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def __getattr__(name: str):
-    if name in {"RUNTIME_REPORTING_CONFIG_KEYS", "COMPUTED_CONFIG_KEYS", "IniConfigSettingsSource", "decode_config_inputs"}:
+    if name in {"RUNTIME_REPORTING_CONFIG_KEYS", "COMPUTED_CONFIG_KEYS"}:
         from . import configset
 
         return getattr(configset, name)
+    if name == "BaseConfigSet":
+        from django_abxconfig.configset import BaseConfigSet
+
+        return BaseConfigSet
     if name == "CONSTANTS":
         from .constants import CONSTANTS
 
@@ -531,7 +497,6 @@ def __getattr__(name: str):
         "ArchiveBoxBaseConfig",
         "ArchiveBoxConfig",
         "ArchivingConfig",
-        "BaseConfigSet",
         "DatabaseConfig",
         "GeneralConfig",
         "LDAPConfig",
@@ -566,50 +531,21 @@ def __getattr__(name: str):
     return model
 
 
-_ENV_SOURCE_VALUES: tuple[Mapping[str, str | None], dict[str, Any]] | None = None
 _PLUGIN_CONFIG_VALUES: tuple[ConfigPayload, dict[str, str], dict[str, str], dict[str, dict[str, Any]]] | None = None
 
 
 def _environment_config() -> dict[str, Any]:
     """Decode explicit Pydantic settings without applying defaults."""
-    from pydantic_settings import BaseSettings, EnvSettingsSource
-
-    from .configset import _read_env_values, decode_config_inputs
     from .schema import ArchiveBoxConfig
 
-    global _ENV_SOURCE_VALUES
-    # Pydantic's source readers inspect only model_fields and model_config;
-    # they don't construct BaseSettings or call its source-loading machinery.
-    source_model = cast(type[BaseSettings], ArchiveBoxConfig)
-    env_source = EnvSettingsSource(source_model)
-    env_values = _ENV_SOURCE_VALUES
-    if env_values is None or env_values[0] != env_source.env_vars:
-        from .schema import PLUGIN_CONFIG_SCHEMAS
-
-        values = _read_env_values(env_source)
-        # Legacy plugin names are still real environment settings. Canonicalize
-        # them even for bootstrap and requests that skip plugin resolution.
-        raw = _normalize_legacy_archivedotorg_config({key.upper(): value for key, value in os.environ.items()})
-        for key, prop in _plugin_config_properties(PLUGIN_CONFIG_SCHEMAS).items():
-            if key not in values:
-                for alias in (key, *prop.get("x-aliases", ())):
-                    if alias in raw:
-                        values[key] = raw[alias]
-                        break
-        for key, field in ArchiveBoxConfig.model_fields.items():
-            if field.alias and field.alias in values:
-                values[key] = values.pop(field.alias)
-        # Plugin aliases bypass EnvSettingsSource's JSON decoding. Use the
-        # same typed input boundary as saved lists and maps before validation.
-        env_values = _ENV_SOURCE_VALUES = (env_source.env_vars, decode_config_inputs(ArchiveBoxConfig, values))
-    return copy.deepcopy(env_values[1])
+    return ArchiveBoxConfig.environment_config()
 
 
 def load_source_config(*, include_file: bool = True) -> archivebox.config.common.ArchiveBoxBaseConfig:
     """Bootstrap from the file and process before Machine is available."""
     from pydantic_settings import BaseSettings
 
-    from .configset import IniConfigSettingsSource
+    from django_abxconfig.configset import IniConfigSettingsSource
     from .schema import ArchiveBoxConfig
 
     file_values = IniConfigSettingsSource(cast(type[BaseSettings], ArchiveBoxConfig))() if include_file else {}
@@ -668,7 +604,6 @@ def config_field_metadata(*, include_execution: bool = False) -> dict[str, dict[
 
     metadata: dict[str, dict[str, Any]] = {}
     sections = _core_config_sections(ArchiveBoxBaseConfig)
-    plugin_properties = _plugin_config_properties(PLUGIN_CONFIG_SCHEMAS)
     properties = ArchiveBoxConfig.model_json_schema(by_alias=False).get("properties", {})
     for key, field in ArchiveBoxConfig.model_fields.items():
         if (
@@ -684,7 +619,7 @@ def config_field_metadata(*, include_execution: bool = False) -> dict[str, dict[
             default = str(default)
         metadata[key] = {
             "plugin": "archivebox",
-            "section": find_config_section(key, core_sections=sections, plugin_properties=plugin_properties),
+            "section": find_config_section(key, core_sections=sections),
             "type": config_field_type(key),
             "default": default,
             "description": field.description or "",
@@ -728,11 +663,11 @@ def find_config_section(
     key: str,
     *,
     core_sections: Mapping[str, str] | None = None,
-    plugin_properties: Mapping[str, Any] | None = None,
 ) -> str:
     from archivebox.config import CONSTANTS_CONFIG
 
-    from .schema import PLUGIN_CONFIG_SCHEMAS, ArchiveBoxBaseConfig
+    from archivebox.plugins.discovery import plugins
+    from .schema import ArchiveBoxBaseConfig
 
     if key in CONSTANTS_CONFIG:
         return "CONSTANT"
@@ -744,7 +679,7 @@ def find_config_section(
                 return str(config_cls.model_fields["toml_section_header"].default)
     elif key in core_sections:
         return core_sections[key]
-    if key in (_plugin_config_properties(PLUGIN_CONFIG_SCHEMAS) if plugin_properties is None else plugin_properties):
+    if key in plugins.properties:
         return "PLUGINS"
     return "DYNAMIC"
 
@@ -790,7 +725,7 @@ def _config_source_inputs(
 ) -> tuple[tuple[str, Mapping[str, Any]], ...]:
     from django_machine_process.models import sanitize_machine_config
 
-    from .configset import BaseConfigSet
+    from django_abxconfig.configset import BaseConfigSet
     from .constants import CONSTANTS
 
     if machine is None:
@@ -807,11 +742,9 @@ def find_config_source(
     *,
     machine: Any = None,
     source_inputs: tuple[tuple[str, Mapping[str, Any]], ...] | None = None,
-    plugin_properties: Mapping[str, dict[str, Any]] | None = None,
 ) -> str:
     """Classify current-machine inputs; values remain owned by get_config()."""
-    from .configset import RUNTIME_REPORTING_CONFIG_KEYS
-    from .schema import PLUGIN_CONFIG_SCHEMAS, ArchiveBoxConfig
+    from .schema import ArchiveBoxConfig
 
     if source_inputs is None:
         if machine is None:
@@ -820,38 +753,14 @@ def find_config_source(
             machine = Machine.current_readonly(fields=("config",))
         source_inputs = _config_source_inputs(machine, merged_config)
 
-    if key in RUNTIME_REPORTING_CONFIG_KEYS:
-        return "Environment" if any(source == "Environment" and key in inputs for source, inputs in source_inputs) else "Derived"
-    if plugin_properties is None:
-        plugin_properties = _plugin_config_properties(PLUGIN_CONFIG_SCHEMAS)
-    prop = plugin_properties.get(key)
-    candidate = key
-    visited: set[str] = set()
-    while candidate not in visited:
-        visited.add(candidate)
-        candidate_prop = plugin_properties.get(candidate) or {}
-        input_names = [candidate, *candidate_prop.get("x-aliases", [])]
-        field = ArchiveBoxConfig.model_fields.get(candidate)
-        if field is not None and field.alias:
-            input_names.append(field.alias)
-        for source, inputs in source_inputs:
-            for input_name in input_names:
-                # Also support callers providing their own raw source inputs,
-                # without copying every source map for every config field.
-                if input_name in inputs or (input_name == "ARCHIVEDOTORG_ENABLED" and "SAVE_ARCHIVE_DOT_ORG" in inputs):
-                    return source
-        fallback = candidate_prop.get("x-fallback")
-        if not fallback or fallback not in merged_config or merged_config.get(candidate) != merged_config[fallback]:
-            break
-        candidate = str(fallback)
-
-    if key in ArchiveBoxConfig.computed_config_keys or key in ArchiveBoxConfig.runtime_derived_config_keys():
+    source = ArchiveBoxConfig.find_config_source(key, merged_config, source_inputs)
+    if source != "Default":
+        return source
+    if key in ArchiveBoxConfig.runtime_derived_config_keys():
         return "Derived"
     if key in _plugin_enabled_config_keys().values() and merged_config.get("PLUGINS"):
-        return find_config_source("PLUGINS", merged_config, source_inputs=source_inputs, plugin_properties=plugin_properties)
-    if prop is not None:
-        return "Plugin Default"
-    return "Default"
+        return find_config_source("PLUGINS", merged_config, source_inputs=source_inputs)
+    return "Plugin Default" if key in ArchiveBoxConfig.properties else "Default"
 
 
 def get_config_with_sources(*, machine: Any = None) -> dict[str, dict[str, Any]]:
@@ -861,21 +770,13 @@ def get_config_with_sources(*, machine: Any = None) -> dict[str, dict[str, Any]]
     introduce another value resolver. Crawl/Persona frozen semantics stay in
     get_config(), and are deliberately outside this machine-only projection.
     """
-    from .schema import PLUGIN_CONFIG_SCHEMAS
-
     if machine is None:
         from archivebox.machine.models import Machine
 
         machine = Machine.current_readonly(fields=("config",))
     values = get_config(machine=machine).model_dump(mode="json")
     source_inputs = _config_source_inputs(machine, values)
-    # Source labels all look up the same aliases and fallbacks. Flatten the
-    # schema once for the form instead of rebuilding it for every field.
-    plugin_properties = _plugin_config_properties(PLUGIN_CONFIG_SCHEMAS)
-    return {
-        key: {"value": value, "source": find_config_source(key, values, source_inputs=source_inputs, plugin_properties=plugin_properties)}
-        for key, value in values.items()
-    }
+    return {key: {"value": value, "source": find_config_source(key, values, source_inputs=source_inputs)} for key, value in values.items()}
 
 
 _last_request_config: tuple[tuple[str, str], Any, dict[str, Any]] | None = None
@@ -960,7 +861,9 @@ def get_config(
     Process.env records the settings the hook actually received.
     """
     from pydantic._internal._utils import deep_update
-    from .configset import RUNTIME_REPORTING_CONFIG_KEYS, BaseConfigSet, decode_config_inputs
+    from archivebox.plugins.discovery import get_plugin_config_resolver, plugins
+    from django_abxconfig.configset import BaseConfigSet, decode_config_inputs
+    from .configset import RUNTIME_REPORTING_CONFIG_KEYS
     from .constants import CONSTANTS
     from .schema import _BOOL_ADAPTER, ArchiveBoxBaseConfig, ArchiveBoxConfig
 
@@ -1025,8 +928,6 @@ def get_config(
     plugin_env: dict[str, str] = {}
     resolver = None
     if resolve_plugins:
-        from archivebox.plugins.discovery import get_plugin_config_resolver
-
         resolver = get_plugin_config_resolver()
         if include_env:
             # abx-dl and the base plugin own alias precedence, coercion and
@@ -1126,13 +1027,13 @@ def get_config(
         # container can still force a selector or disable individual hooks.
         selector = env.get("PLUGINS", frozen_config.get("PLUGINS"))
         selected = parse_plugin_selection(selector)
-        explicit_plugin_enabled_keys.update(_explicit_plugin_enabled_keys(plugin_env))
+        explicit_plugin_enabled_keys.update(plugins.explicit_enabled_keys(plugin_env))
         if selected is None:
-            explicit_plugin_enabled_keys.update(_explicit_plugin_enabled_keys(persisted))
+            explicit_plugin_enabled_keys.update(plugins.explicit_enabled_keys(persisted))
         else:
-            explicit_plugin_enabled_keys.update(_explicit_plugin_enabled_keys(persisted) & machine_only_config_keys())
+            explicit_plugin_enabled_keys.update(plugins.explicit_enabled_keys(persisted) & machine_only_config_keys())
         if "PLUGINS" not in env:
-            explicit_plugin_enabled_keys.update(_explicit_plugin_enabled_keys(scope_overrides))
+            explicit_plugin_enabled_keys.update(plugins.explicit_enabled_keys(scope_overrides))
         plugin_user_config = _plugin_user_config(_plugin_input_config({**persisted, **scope_overrides}))
 
         # Resolve the shared fallback/alias graph once for identical inputs.

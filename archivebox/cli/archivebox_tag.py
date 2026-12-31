@@ -34,6 +34,8 @@ import sys
 from collections.abc import Iterable
 
 import rich_click as click
+
+from archivebox.cli import cli_action_queryset, cli_action_record, cli_queryset, get_cli_user_pk, require_cli_add
 from rich import print as rprint
 
 from archivebox.cli.cli_util import apply_filters
@@ -64,11 +66,14 @@ def create_tags(names: Iterable[str]) -> int:
         rprint("[yellow]No tag names provided. Pass names as arguments.[/yellow]", file=sys.stderr)
         return 1
 
+    require_cli_add(Tag)
     created_count = 0
     failed_count = 0
     for name in name_list:
         try:
-            tag, created = Tag.get_or_create_by_name(name)
+            tag, created = Tag.get_or_create_by_name(name, defaults={"created_by_id": get_cli_user_pk()})
+            if not created and not cli_queryset(Tag).filter(pk=tag.pk).exists():
+                raise ValueError("Tag unavailable.")
         except ValueError as err:
             rprint(f"[red]Could not create tag: {err}[/red]", file=sys.stderr)
             failed_count += 1
@@ -104,11 +109,11 @@ def list_tags(
         0: Success (even if no results)
     """
     from archivebox.misc.jsonl import write_record
-    from archivebox.core.models import Tag
+    from archivebox.core.models import Snapshot, Tag
 
     is_tty = sys.stdout.isatty()
 
-    queryset = Tag.objects.all().order_by("name")
+    queryset = cli_queryset(Tag).order_by("name")
 
     # Apply filters
     filter_kwargs = {
@@ -119,8 +124,8 @@ def list_tags(
 
     count = 0
     for tag in queryset:
-        snapshot_count = tag.snapshot_set.count()
         if is_tty:
+            snapshot_count = cli_queryset(Snapshot).filter(tags=tag).count()
             rprint(f"[cyan]{tag.name:30}[/cyan] [dim]({snapshot_count} snapshots)[/dim]")
         else:
             write_record(tag.to_json())
@@ -168,9 +173,13 @@ def update_tags(name: str | None = None) -> int:
 
         try:
             if tag_id:
-                tag = Tag.objects.get(id=tag_id)
+                tag = cli_action_record(Tag, id=tag_id)
+                if tag is None:
+                    continue
             else:
-                tag = Tag.objects.get(name=old_name)
+                tag = cli_action_record(Tag, name=old_name)
+                if tag is None:
+                    continue
 
             # Apply updates from CLI flags
             if name is not None:
@@ -238,7 +247,7 @@ def delete_tags(yes: bool = False, dry_run: bool = False) -> int:
     if tag_names:
         query |= Q(name__in=tag_names)
 
-    tags = Tag.objects.filter(query)
+    tags = cli_action_queryset(cli_queryset(Tag).filter(query), "delete")
     count = tags.count()
 
     if count == 0:
@@ -256,7 +265,8 @@ def delete_tags(yes: bool = False, dry_run: bool = False) -> int:
         return 1
 
     # Perform deletion
-    deleted_count, _ = tags.delete()
+    _, deleted = tags.delete()
+    deleted_count = deleted.get(Tag._meta.label, 0)
     rprint(f"[green]Deleted {deleted_count} tags[/green]", file=sys.stderr)
     return 0
 

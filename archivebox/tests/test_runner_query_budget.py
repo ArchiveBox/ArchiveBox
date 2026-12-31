@@ -240,7 +240,7 @@ def test_hook_abort_checks_reuse_crawl_watcher(cached_abxpkg_lib_dir):
         token = polling.set(True)
         try:
             for _ in range(times):
-                assert not await runner.hook_abort_requested()
+                assert not await runner.abort_requested()
         finally:
             polling.reset(token)
 
@@ -258,9 +258,9 @@ def test_hook_abort_checks_reuse_crawl_watcher(cached_abxpkg_lib_dir):
     assert poll_queries
     poll_queries.clear()
     Crawl.objects.filter(pk=crawl.pk).update(status=Crawl.StatusChoices.SEALED)
-    assert async_to_sync(runner.hook_abort_requested)()
+    assert async_to_sync(runner.abort_requested)()
     Crawl.objects.filter(pk=crawl.pk).update(status=Crawl.StatusChoices.QUEUED)
-    assert not async_to_sync(runner.hook_abort_requested)()
+    assert not async_to_sync(runner.abort_requested)()
     runner.bus.on(ProcessStartedEvent, check_started_hook)
     with connection.execute_wrapper(record_poll):
         async_to_sync(runner.run)()
@@ -289,10 +289,10 @@ def test_paused_admission_reads_crawl_status_once():
     assert len(reads) == 1, reads
     assert '"urls"' not in reads[0]
     # Pausing stops new captures while the watcher lets active hooks finish.
-    assert not async_to_sync(runner.crawl_is_cancelled)()
+    assert not async_to_sync(runner.cancelled)()
     Crawl.objects.filter(pk=crawl.pk).update(status=Crawl.StatusChoices.SEALED)
     assert not async_to_sync(runner.wait_for_resource_admission)()
-    assert async_to_sync(runner.crawl_is_cancelled)()
+    assert async_to_sync(runner.cancelled)()
 
 
 def test_refill_refreshes_status_and_config_without_crawl_intake():
@@ -309,7 +309,7 @@ def test_refill_refreshes_status_and_config_without_crawl_intake():
     sql = queries[0]["sql"]
     assert '"urls"' not in sql
     assert '"persona_id"' in sql
-    assert runner.crawl.config == {"CRAWL_MAX_CONCURRENT_SNAPSHOTS": 4}
+    assert runner.group.config == {"CRAWL_MAX_CONCURRENT_SNAPSHOTS": 4}
     Crawl.objects.filter(pk=crawl.pk).update(status=Crawl.StatusChoices.PAUSED)
     assert async_to_sync(runner.admission_stopped)(refresh_config=True)
     Crawl.objects.filter(pk=crawl.pk).update(status=Crawl.StatusChoices.STARTED)

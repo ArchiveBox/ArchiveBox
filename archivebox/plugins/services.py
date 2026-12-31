@@ -86,7 +86,7 @@ def prepare_service_worker(service):
 
 
 def plugin_service_workers(config, *, context, supervisor=None, plugin_names=None):
-    from archivebox.workers.supervisord_util import get_worker
+    from django_supervisord_takeover.supervisord_util import get_worker
 
     workers = []
     for service in get_plugin_services(config, context=context, plugin_names=plugin_names).values():
@@ -102,12 +102,8 @@ def plugin_service_workers(config, *, context, supervisor=None, plugin_names=Non
 
 
 def ensure_plugin_services(config, *, context="command", plugin_names=None, reason="", keep_running: Callable[[], bool] | None = None):
-    from archivebox.workers.supervisord_util import (
-        get_existing_supervisord_process,
-        get_or_create_supervisord_process,
-        get_worker,
-        start_worker,
-    )
+    from archivebox.workers.supervisord_util import supervisord
+    from django_supervisord_takeover.supervisord_util import get_worker
 
     workers = []
     for service in get_plugin_services(config, context=context, plugin_names=plugin_names).values():
@@ -120,12 +116,12 @@ def ensure_plugin_services(config, *, context="command", plugin_names=None, reas
         worker_spec = prepare_service_worker(service)
         if keep_running is not None and not keep_running():
             return workers
-        supervisor = get_existing_supervisord_process() or get_or_create_supervisord_process(daemonize=False)
+        supervisor = supervisord().get_existing_supervisord_process() or supervisord().get_or_create_supervisord_process(daemonize=False)
         if keep_running is not None and not keep_running():
             return workers
         worker = get_worker(supervisor, service["name"])
         if not (isinstance(worker, dict) and worker.get("statename") in {"STARTING", "RUNNING"}):
-            worker = start_worker(supervisor, worker_spec)
+            worker = supervisord().start_worker(supervisor, worker_spec)
         if ready:
             deadline = time.monotonic() + 30.0
             while time.monotonic() < deadline:

@@ -1,5 +1,5 @@
 @import url("typography.css");
-@import url("django_admin_change_list/controls.css");
+@import url("django_abx_search/change_list/controls.css");
 
 /* Django's dark_mode.css also follows the OS. Only the explicit preference
    should change the admin defaults, including popups and native widgets. */
@@ -323,10 +323,6 @@ body.change-list:not(.model-snapshot) #changelist #toolbar .search-mode-selector
     margin-left: 0 !important;
     min-width: 260px;
     white-space: normal !important;
-}
-
-:is(body.change-list, .snapshot-changelist-widget) #changelist #changelist-form {
-    display: contents;
 }
 
 body.change-list:not(.model-snapshot) #changelist #changelist-form > .actions-top {
@@ -3250,32 +3246,6 @@ body.model-snapshot.change-list #changelist-form > .results {
     display: none !important;
 }
 
-body.change-list #changelist #changelist-form > .actions-top .action-summary {
-    display: inline-flex;
-    flex-direction: column;
-    flex-wrap: nowrap;
-    align-items: flex-end;
-    gap: 2px;
-    margin-left: auto;
-    min-width: 0;
-    text-align: right;
-}
-
-:is(body.change-list, .snapshot-changelist-widget) #changelist #changelist-form > .actions-top .action-selected-count,
-:is(body.change-list, .snapshot-changelist-widget) #changelist #changelist-form > .actions-top .action-total-count {
-    display: inline-flex;
-    flex: 0 0 auto !important;
-    align-items: baseline;
-    gap: 3px;
-    width: auto !important;
-    white-space: nowrap;
-}
-
-body.change-list #changelist #changelist-form > .actions-top .action-selected-current {
-    flex: 0 0 auto !important;
-    width: auto !important;
-}
-
 @media (max-width: 1180px) {
     .model-snapshot.change-list #changelist #changelist-form > .actions-top .actions-left {
         display: grid !important;
@@ -3932,70 +3902,11 @@ body.change-list:not(.model-snapshot) #changelist #toolbar .changelist-search-su
     }
 }
 
-:is(body.change-list, .snapshot-changelist-widget) #changelist #changelist-form > .actions-top .action-buttons[hidden],
 :is(body.change-list, .snapshot-changelist-widget) #changelist #changelist-form > .actions-top .actions-tags-with-buttons[hidden] {
     display: none !important;
 }
 
 #changelist { --selection-accent: var(--archivebox-accent, #a51c50); }
-
-/* Keep the search controls and the clickable selection totals in one compact
-   toolbar row on standalone and embedded changelists. The action form is rendered as a sibling of
-   #toolbar, so the shared wrapper owns the two-column layout. */
-:is(body.change-list:not(.embedded-change-list), .snapshot-changelist-widget) #changelist .changelist-form-container > div {
-    display: grid !important;
-    grid-template-columns: minmax(0, 1fr) max-content !important;
-    grid-template-areas:
-        "toolbar counts"
-        "results results"
-        "footer footer" !important;
-    gap: 10px 8px !important;
-    align-items: start;
-}
-
-:is(body.change-list:not(.embedded-change-list), .snapshot-changelist-widget) #changelist #toolbar {
-    grid-area: toolbar !important;
-    width: 100% !important;
-    min-width: 0 !important;
-    margin: 0 !important;
-}
-
-/* The action summary already exposes selected, filtered, and total counts with
-   clickable values. Django's older search-result count duplicates that data
-   below the field and makes the toolbar row taller on large result sets. */
-:is(body.change-list:not(.embedded-change-list), .snapshot-changelist-widget) #changelist #toolbar .small.quiet {
-    display: none !important;
-}
-
-:is(body.change-list:not(.embedded-change-list), .snapshot-changelist-widget) #changelist #changelist-form > .actions-top {
-    grid-area: counts !important;
-    display: flex !important;
-    align-items: center !important;
-    align-self: start !important;
-    width: auto !important;
-    min-width: 0 !important;
-    height: 40px !important;
-    min-height: 40px !important;
-    margin: 0 !important;
-    padding: 3px 4px 3px 0 !important;
-    box-sizing: border-box !important;
-    border: 0 !important;
-    border-radius: 0 !important;
-    background: transparent !important;
-    overflow: visible !important;
-}
-
-:is(body.change-list:not(.embedded-change-list), .snapshot-changelist-widget) #changelist #changelist-form > .actions-top .actions-left {
-    display: flex !important;
-    align-items: center !important;
-    justify-content: flex-end !important;
-    width: auto !important;
-    min-width: 0 !important;
-    height: 100% !important;
-    padding: 0 !important;
-    gap: 4px !important;
-    overflow: visible !important;
-}
 
 @media (max-width: 1180px) {
     /* Only the counts belong in the toolbar's max-content column. Let bulk
@@ -4025,28 +3936,6 @@ body.change-list:not(.model-snapshot) #changelist #toolbar .changelist-search-su
     :is(body:not(.embedded-change-list), .snapshot-changelist-widget).model-snapshot.change-list #changelist #changelist-form > .actions-top .action-buttons .button {
         padding: 0 7px !important;
     }
-
-    .model-snapshot.change-list #changelist .action-rearchive-wrapper > .button > span {
-        flex: 0 0 auto;
-    }
-}
-
-:is(body.change-list:not(.embedded-change-list), .snapshot-changelist-widget) #changelist #changelist-form > .cards,
-:is(body.change-list:not(.embedded-change-list), .snapshot-changelist-widget) #changelist #changelist-form > .results,
-:is(body.change-list:not(.embedded-change-list), .snapshot-changelist-widget) #changelist #changelist-form > .changelist-footer,
-:is(body.change-list:not(.embedded-change-list), .snapshot-changelist-widget) #changelist #changelist-form > .actions-bottom,
-:is(body.change-list:not(.embedded-change-list), .snapshot-changelist-widget) #changelist .paginator,
-:is(body.change-list:not(.embedded-change-list), .snapshot-changelist-widget) #changelist .xfull {
-    grid-column: 1 / -1 !important;
-}
-
-/* Keep the icon/mode background inside the grouped control's border box.
-   Painting it from inset 0 covered the anti-aliased upper-left border curve. */
-#toolbar .search-input-addon {
-    left: 1px;
-    top: 1px;
-    bottom: 1px;
-    border-radius: 7px 0 0 7px;
 }
 
 /* Keep the snapshot list flush with the page and its heading rows compact. */
@@ -4226,11 +4115,10 @@ html.archivebox-native-app:has(body > #progress-monitor) #progress-monitor #prog
 .snapshot-changelist-toolbar .library-export-toggle{font-size:12px}
 
 /* Size the bordered group and standalone buttons by their outer boxes. */
-#content :is(.admin-toolbar, .snapshot-links),
-#content #changelist #changelist-form .actions { --action-control-height: 34px; }
+#content :is(.admin-toolbar, .snapshot-links) { --action-control-height: 34px; }
 #content .admin-toolbar:has(.admin-toolbar-title) .admin-btn,
 #content #content-main .snapshot-links a,
-#content #changelist #changelist-form .actions :is(.button, .library-export-toggle) {
+#content #changelist #changelist-form .actions .library-export-toggle {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -4250,17 +4138,14 @@ html.archivebox-native-app:has(body > #progress-monitor) #progress-monitor #prog
     gap: 7px;
 }
 #content .admin-toolbar:has(.admin-toolbar-title) .admin-btn:hover,
-#content #content-main .snapshot-links a:hover,
-#content #changelist #changelist-form .actions .button:hover {
+#content #content-main .snapshot-links a:hover {
     background: var(--darkened-bg, #f8f9fb);
     border-color: var(--body-quiet-color, #667085);
     color: var(--body-fg, #344054);
 }
-#content .admin-toolbar:has(.admin-toolbar-title) .admin-btn-danger,
-#content #changelist #changelist-form .actions .button[name*="delete"] {
+#content .admin-toolbar:has(.admin-toolbar-title) .admin-btn-danger {
     color: var(--error-fg, #b42318);
 }
-.admin-action-icon { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 #content #changelist #changelist-form .actions .actions-tags-with-buttons {
     box-sizing: border-box;
     height: var(--action-control-height);
@@ -4279,56 +4164,15 @@ html.archivebox-native-app:has(body > #progress-monitor) #progress-monitor #prog
     #content .object-tools a, #content .object-tools button { min-height: 44px; padding: 10px 12px; }
 }
 
-/* Selected-row controls get their own wrapping row rather than covering search. */
-:is(body.change-list:not(.embedded-change-list), .snapshot-changelist-widget) #changelist .changelist-form-container > div:has(.action-buttons:not([hidden])) {
-    grid-template-areas: "toolbar toolbar" "actions actions" "results results" "footer footer" !important;
-}
-#content #changelist #changelist-form > .actions-top:has(.action-buttons:not([hidden])) {
-    display: flex !important;
-    grid-area: actions !important;
-    width: 100% !important;
-    height: auto !important;
-    min-height: 44px !important;
-    padding: 8px !important;
-    overflow: visible;
-}
-#content #changelist #changelist-form .actions:has(.action-buttons:not([hidden])) .actions-left {
-    display: flex !important;
-    flex-wrap: wrap !important;
-    width: 100% !important;
-    height: auto !important;
-    justify-content: flex-start !important;
-    gap: 8px !important;
-}
-#content #changelist #changelist-form .actions .action-buttons {
-    display: flex !important;
-    flex: 0 1 auto;
-    flex-wrap: wrap;
-    align-items: center;
-    width: auto;
-    min-width: 0;
-    max-width: 100%;
-    margin: 0;
-    gap: 6px;
-}
-#content #changelist #changelist-form .actions .action-buttons[hidden] { display: none !important; }
-/* Dropdown wrappers and their labels must size to content, just like buttons;
-   stretching each child to half the row separated actions from their counts. */
-#content #changelist #changelist-form .actions .action-buttons > *,
-#content #changelist #changelist-form .actions .action-buttons :is(.button, .library-export-toggle) > span {
-    flex: 0 0 auto;
-    width: auto;
-    margin: 0;
-}
 #content #changelist #changelist-form .actions .library-export-toggle > svg { flex: 0 0 16px; }
+/* Django gives every action span a full row on mobile. The export caret
+   belongs beside its label or it pushes the download icon off the button. */
+#content #changelist #changelist-form .actions .library-export-toggle > span { flex: none; margin: 0; }
 #content #changelist #changelist-form .actions .actions-tags-with-buttons {
     flex: 1 1 180px;
     width: auto !important;
     max-width: 320px !important;
 }
-#content #changelist #changelist-form .actions .actions-folder label { gap: 6px; }
-#content #changelist #changelist-form .actions .actions-folder select { min-height: 34px; margin: 0; padding: 5px 8px; }
-#content #changelist #changelist-form .actions .action-summary { height: auto !important; margin-left: auto !important; }
 /* Keep counts in the search row when selection exposes the bulk controls.
    Flatten both action wrappers so the existing controls share the outer grid. */
 body.model-snapshot.change-list #changelist .changelist-form-container > div:has(.action-buttons:not([hidden])) {
@@ -4370,7 +4214,6 @@ body.model-snapshot.change-list #content #changelist #changelist-form > .actions
         margin: 4px 8px;
     }
     #content #changelist #changelist-form .actions .actions-tags-with-buttons { max-width: none !important; flex-basis: 100%; }
-    #content #changelist #changelist-form .actions .actions-folder select { min-height: 44px; }
 
     /* Preserve the existing native menus and actions while collapsing their
        labels. The tag editor expands into its own row only when requested. */
@@ -4380,41 +4223,6 @@ body.model-snapshot.change-list #content #changelist #changelist-form > .actions
     body.model-snapshot #content #changelist #changelist-form .actions:not(:has(.action-tags-toggle[aria-expanded="true"])) .actions-tags-with-buttons {
         display: none !important;
     }
-    body:is(.model-snapshot, .model-tag) #content #changelist #changelist-form .actions .action-buttons {
-        grid-area: actions;
-        flex-wrap: nowrap;
-        gap: 0;
-        width: 100%;
-        margin: 0 !important;
-        border-top: 1px solid var(--hairline-color, #e4e7ec);
-    }
-    body:is(.model-snapshot, .model-tag) #content #changelist #changelist-form .actions .action-buttons > :not(.tag-list-action-group),
-    body.model-tag #content #changelist #changelist-form .tag-list-action-group > * {
-        /* Expand the real menu hit targets along with the visible icons. */
-        flex: 1 1 0;
-        min-width: 0;
-    }
-    body:is(.model-snapshot, .model-tag) #content #changelist #changelist-form .actions .action-buttons .button {
-        width: 100%;
-        min-width: 0;
-        height: 44px !important;
-        min-height: 44px !important;
-        border: 0;
-        border-radius: 0;
-        font-size: 0 !important;
-        gap: 0;
-        justify-content: center;
-        /* Horizontal padding would make direct buttons wider than menu wrappers. */
-        padding: 0 !important;
-    }
-    body:is(.model-snapshot, .model-tag) #content #changelist #changelist-form .actions .action-buttons .admin-action-icon {
-        width: 19px;
-        height: 19px;
-    }
-    body:is(.model-snapshot, .model-tag) #content #changelist #changelist-form .actions .action-buttons .button > span {
-        display: none;
-    }
-
     /* The real select covers the flex item; keep its visible label inside it. */
     #content #changelist #changelist-form .actions .action-buttons > .action-folder-wrapper,
     #content #changelist #changelist-form .actions .action-folder-wrapper > .button {

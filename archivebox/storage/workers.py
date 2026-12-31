@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import heapq
 import json
+from django_model_workers.scanner import read_checkpoint, save_checkpoint
 import logging
 import os
 import stat
@@ -24,7 +25,8 @@ logger = logging.getLogger(__name__)
 
 
 def storage_worker(*, catalog=False):
-    from archivebox.workers.supervisord_util import _shell_join, archivebox_worker_environment
+    import shlex
+    from django_supervisord_takeover.supervisord_util import worker_environment
 
     command = [sys.executable, "-m", "archivebox.storage.workers"]
     name = "worker_storage"
@@ -33,8 +35,8 @@ def storage_worker(*, catalog=False):
         command.append("--catalog")
     return {
         "name": name,
-        "command": _shell_join(command),
-        "environment": archivebox_worker_environment(command, PYTHONUNBUFFERED="1"),
+        "command": shlex.join(command),
+        "environment": worker_environment(command, PYTHONUNBUFFERED="1"),
         "autostart": "false",
         "autorestart": "true",
         "stopasgroup": "true",
@@ -355,26 +357,6 @@ def checkpoint_path(storage, capture):
     return CONSTANTS.CACHE_DIR / "storage" / key[:2] / f"{key}.json"
 
 
-def read_checkpoint(path):
-    try:
-        data = json.loads(path.read_bytes())
-        return data if isinstance(data, dict) else {}
-    except (FileNotFoundError, ValueError):
-        # Sealed rows and actual files are sufficient to reconstruct progress.
-        return {}
-
-
-def save_checkpoint(path, completed):
-    from atomicwrites import atomic_write
-
-    if not completed:
-        path.unlink(missing_ok=True)
-        return
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with atomic_write(path, overwrite=True, encoding="utf-8") as stream:
-        json.dump(completed, stream, separators=(",", ":"))
-
-
 # Reuse connections across captures. Only the supervising thread touches the ORM.
 _uploads = ThreadPoolExecutor(max_workers=4, thread_name_prefix="archive-upload")
 # A page of small response bodies used to wait through four waves of PUTs.
@@ -399,7 +381,8 @@ def upload_claim(capture, *, all_machines=False):
     from archivebox.misc.db import notify_storage_upload, sqlite_immediate_transaction_mode
     from django.db import transaction
     from django.db.models.functions import Now
-    from archivebox.crawls.locks import renew_process_claim
+    from django_model_workers.claims import renew_process_claim
+    from archivebox.misc.db import collection_read_only
     from archivebox.machine.models import Process
     from archivebox.workers.models import ACTIVE_STATE_LEASE_SECONDS
 
@@ -427,7 +410,7 @@ def upload_claim(capture, *, all_machines=False):
         current.update(env={**previous, "STORAGE_UPLOAD": key}, retry_at=Now() + timedelta(seconds=ACTIVE_STATE_LEASE_SECONDS))
     owner = owners.filter(pk=process.pk)
     try:
-        with renew_process_claim(owner, name="storage-heartbeat") as lost:
+        with renew_process_claim(owner, read_only=collection_read_only, name="storage-heartbeat") as lost:
             yield lost
             if lost.is_set():
                 raise RuntimeError(f"Lost upload claim for {key}")
@@ -458,7 +441,7 @@ def _upload_capture(capture, storage, since, candidates, stack, automatic, retry
         # about pending work. Only the worker knows that a migration, a batch
         # of files or a symlink needs I/O. All three can occur in one capture.
         if progress and isinstance(capture, Snapshot):
-            from archivebox.workers.archive_jobs import archive_progress
+            from archivebox.workers.archive_jobs import job_queue
 
             job, counts = progress
             if not job.stdout:
@@ -467,7 +450,7 @@ def _upload_capture(capture, storage, since, candidates, stack, automatic, retry
                 # a percent or ETA from the work discovered so far.
                 counts["total"] = counts["done"] + 1
                 counts["indeterminate"] = True
-                archive_progress(job, counts, detail=Snapshot.extract_domain_from_url(capture.url))
+                job_queue.report(job, counts, detail=Snapshot.extract_domain_from_url(capture.url))
 
     legacy = []
     upgrading = False
@@ -809,11 +792,7 @@ def _upload_capture(capture, storage, since, candidates, stack, automatic, retry
                     from .move import move_snapshot
 
                     def check():
-                        if (
-                            claim is None
-                            or claim.is_set()
-                            or not capture.settled_capture(unchanged=True).exists()
-                        ):
+                        if claim is None or claim.is_set() or not capture.settled_capture(unchanged=True).exists():
                             raise UploadBusy(str(capture.pk))
 
                     prefixes = [path.relative_to(storage.location).as_posix() + "/" for path in (root, *legacy)]
@@ -1318,7 +1297,7 @@ def queued_captures(jobs, *, worker_type):
             ids = [item.split(":", 1) for item in job.cmd[1:]]
             rows = {}
             candidates = archive_jobs()[worker_type].get("recheck")
-            for model in ((Snapshot,) if candidates else (Snapshot, Crawl)):
+            for model in (Snapshot,) if candidates else (Snapshot, Crawl):
                 keys = [UUID(pk) for label, pk in ids if label == model._meta.label_lower]
                 if keys:
                     if candidates:
@@ -1381,8 +1360,7 @@ def reconcile(storage, verified, *, since=None, retry=None, max_bytes=0, min_age
 
     worker = archive_jobs()[UPLOAD_WORKER_TYPE]
     jobs = chain.from_iterable(
-        scan_captures(worker["scan"](since, retry, models=(model,)), worker_type=UPLOAD_WORKER_TYPE)
-        for model in (Snapshot, Crawl)
+        scan_captures(worker["scan"](since, retry, models=(model,)), worker_type=UPLOAD_WORKER_TYPE) for model in (Snapshot, Crawl)
     )
     for job, capture, resuming in queued_captures(jobs, worker_type=UPLOAD_WORKER_TYPE):
         # Each incremental pass drains an entire batch of newer seals. Don't

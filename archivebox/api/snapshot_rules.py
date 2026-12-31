@@ -18,7 +18,7 @@ from archivebox.core.smart_folders import RuleQuery
 from archivebox.crawls.models import Crawl
 from archivebox.misc.util import equivalent_urls
 from archivebox.misc.db import sqlite_immediate_transaction_mode
-from django_queryset_pagination.db import preview_query_budget
+from django_abx_search.pagination.db import preview_query_budget
 from archivebox.api.webhook_actions import bulk_tag_action, apply_tags, rendered_crawl_url
 
 logger = logging.getLogger(__name__)

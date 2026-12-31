@@ -1,4 +1,4 @@
-@import url("../django_queryset_pagination/pagination.css");
+@import url("../django_abx_search/pagination.css");
 .snapshot-library{--library-accent:var(--archivebox-accent);--archivebox-accent:light-dark(#a51c50, #ef91a6);--library-control-size:32px;--library-row-height:32px;--folder-indent:20px;--library-toolbar-height:44px;display:grid;grid-template-columns:244px minmax(0,1fr);gap:0;clear:both;padding:0;box-sizing:border-box;align-items:stretch}
 .snapshot-library :is(
   #result_list .field-title_str > a,
@@ -237,7 +237,6 @@ body.model-snapshot.change-list .snapshot-library #changelist #changelist-form>.
 }
 .folder-menu [role=menuitem].folder-delete-snapshots,.folder-menu .folder-delete-snapshots .folder-menu-icon{color:var(--error-fg,#ba2121)}
 .snapshot-dragging{opacity:.45}.snapshot-drag-badge{position:absolute;left:-9999px;padding:8px 12px;border-radius:6px;background:#a51c50;color:#fff;font-size:12px;box-shadow:0 4px 15px #0003}
-.actions-folder[hidden]{display:none!important}.actions-folder select{max-width:170px}
 .snapshot-library .cards .card[draggable=true] .card-title .title-text{user-select:none}
 .snapshot-library #result_list .field-tags_inline .tag-pills-inline{max-height:70px;overflow:auto;scrollbar-width:thin}.snapshot-library #result_list .field-preview_icon img{max-height:76px!important;object-fit:cover;object-position:top}.snapshot-library #result_list .field-tags_inline{max-width:240px}
 /* Django gives results the full grid width, so padding must fit inside it. */

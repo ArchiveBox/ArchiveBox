@@ -11,6 +11,8 @@ from contextlib import redirect_stdout
 
 import rich_click as click
 
+from archivebox.cli import cli_action_queryset, cli_queryset
+
 
 def _resolve_requests(records: list[dict], plugins: str) -> tuple[dict[str, set[str]], set[str]]:
     """Resolve CLI records to snapshot-level execution requests.
@@ -37,22 +39,22 @@ def _resolve_requests(records: list[dict], plugins: str) -> tuple[dict[str, set[
             continue
 
         if record_type == TYPE_ARCHIVERESULT:
-            result = ArchiveResult.objects.filter(_uuid_ref_query("id", record_id)).only("snapshot_id", "plugin").first()
+            result = cli_queryset(ArchiveResult).filter(_uuid_ref_query("id", record_id)).only("snapshot_id", "plugin").first()
             if result is not None:
                 requested[str(result.snapshot_id)].update(explicit_plugins or {result.plugin})
                 continue
 
         snapshot_id = str(record.get("snapshot_id") or record_id or "")
-        snapshot = Snapshot.objects.filter(id=snapshot_id).only("id").first() if snapshot_id else None
+        snapshot = cli_queryset(Snapshot).filter(id=snapshot_id).only("id").first() if snapshot_id else None
         if snapshot is None and record.get("url"):
             # The URL may be given as IRI (/über) or URI (/%C3%BCber) either way round.
-            snapshot = Snapshot.objects.filter(url__in=equivalent_urls(record["url"])).order_by("-created_at").only("id").first()
+            snapshot = cli_queryset(Snapshot).filter(url__in=equivalent_urls(record["url"])).order_by("-created_at").only("id").first()
         # Bare UUID CLI arguments are parsed as Snapshot records because the
         # input layer cannot know which model owns them. Preserve the public
         # convenience of passing an ArchiveResult ID by trying that reference
         # only after the Snapshot lookup misses.
         if snapshot is None and record_id and not record.get("url"):
-            result = ArchiveResult.objects.filter(_uuid_ref_query("id", record_id)).only("snapshot_id", "plugin").first()
+            result = cli_queryset(ArchiveResult).filter(_uuid_ref_query("id", record_id)).only("snapshot_id", "plugin").first()
             if result is not None:
                 requested[str(result.snapshot_id)].update(explicit_plugins or {result.plugin})
                 continue
@@ -74,7 +76,9 @@ def _run_snapshot_requests(
     from archivebox.core.models import Snapshot
     from archivebox.workers.runner import run_crawl
 
-    snapshots = {str(snapshot.id): snapshot for snapshot in Snapshot.objects.filter(id__in=requested).select_related("crawl")}
+    snapshots = {
+        str(snapshot.id): snapshot for snapshot in cli_queryset(Snapshot, "change").filter(id__in=requested).select_related("crawl")
+    }
     if not snapshots:
         rprint("[red]No snapshots to process[/red]", file=sys.stderr)
         return 1
@@ -121,7 +125,7 @@ def run_plugins(
     """Execute selected plugins through the snapshot-level runner."""
     from rich import print as rprint
 
-    from archivebox.core.models import Snapshot
+    from archivebox.core.models import ArchiveResult, Snapshot
     from archivebox.misc.jsonl import read_args_or_stdin, write_record
 
     if records is None:
@@ -136,13 +140,21 @@ def run_plugins(
     if not requested:
         return 1
 
+    targets = cli_action_queryset(cli_queryset(Snapshot).filter(id__in=requested))
+    # JSONL may spell a UUID with or without hyphens. Use the same key as the runner.
+    plugins_by_id = defaultdict(set)
+    for key, names in requested.items():
+        plugins_by_id[key.replace("-", "").lower()].update(names)
+    requested = {str(pk): plugins_by_id[pk.hex] for pk in targets.values_list("pk", flat=True)}
+    if not requested:
+        return 0
     exit_code = _run_snapshot_requests(requested, wait=wait)
     if exit_code:
         return exit_code
 
     is_tty = sys.stdout.isatty()
-    for snapshot in Snapshot.objects.filter(id__in=requested):
-        results = snapshot.archiveresult_set.all()
+    for snapshot in cli_queryset(Snapshot).filter(id__in=requested):
+        results = cli_queryset(ArchiveResult).filter(snapshot=snapshot)
         requested_plugins = requested[str(snapshot.id)]
         if requested_plugins:
             results = results.filter(plugin__in=requested_plugins)

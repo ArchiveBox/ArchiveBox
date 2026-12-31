@@ -41,8 +41,7 @@ def scan_jobs(config):
     return {
         job["task"]: job
         for job in archive_jobs().values()
-        if "task" in job and job["task"][0] in enabled
-        and (not (service := job["plugin"].get("service")) or service in managed)
+        if "task" in job and job["task"][0] in enabled and (not (service := job["plugin"].get("service")) or service in managed)
     }
 
 
@@ -143,7 +142,8 @@ def run_jobs(snapshots, flags=None, *, batch_size=500, command=None, wait_for_tu
     from archivebox.config.common import get_config
     from archivebox.config.constants import CONSTANTS
     from archivebox.core.models import Snapshot
-    from archivebox.core.takeover_util import command_owns_foreground_runner, foreground_update, runtime_stack_starting
+    from archivebox.core.takeover_util import foreground_runner, FOREGROUND_UPDATE, runtime_stack_starting
+    from django_supervisord_takeover.takeover_util import foreground_update
     from archivebox.plugins.discovery import get_enabled_plugins
     from archivebox.plugins.services import ensure_plugin_services
     from archivebox.plugins.host import plugin_command_env
@@ -158,10 +158,7 @@ def run_jobs(snapshots, flags=None, *, batch_size=500, command=None, wait_for_tu
         service = job.get("service")
 
         def owns():
-            return command is None or (
-                command_owns_foreground_runner(command, data_dir=CONSTANTS.DATA_DIR)
-                and not runtime_stack_starting(data_dir=CONSTANTS.DATA_DIR)
-            )
+            return command is None or (foreground_runner().owns(command) and not runtime_stack_starting())
 
         def ready():
             if wait_for_turn:
@@ -187,7 +184,7 @@ def run_jobs(snapshots, flags=None, *, batch_size=500, command=None, wait_for_tu
             # Takeover checks the marker before restarting services. If the
             # owner changed before admission, yield without launching a hook.
             while True:
-                with foreground_update(command):
+                with foreground_update(command, FOREGROUND_UPDATE):
                     if owns():
                         yield
                         return

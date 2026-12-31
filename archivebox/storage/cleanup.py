@@ -47,15 +47,16 @@ def deletion_marker(when=None, request=None):
             cmd = f"{request.method} {request.path}"
         elif ctx and (ctx.info_name in ("remove", "delete") or get_cli_user()):
             user = get_cli_user()
-            api = "mcp" if user else "cli"
+            api = "mcp" if ctx.find_object(get_user_model()) else "cli"
             cmd = ctx.command_path
             if ctx.params.get("yes"):
                 cmd += " --yes"
-            if not user:
-                username = ctx.params.get("user") or "system"
+            if api == "cli":
+                username = ctx.meta.get("archivebox.username", "system")
                 if username != "system":
                     cmd += f" --user={username}"
-                user = get_user_model().objects.filter(username=username).only("pk", "username").first()
+                if user is None:
+                    user = get_user_model().objects.filter(username=username).only("pk", "username").first()
         machine = Machine.current_readonly(fields=("pk", "hostname"))
     except Exception:
         # Diagnostic attribution must never prevent a deletion.
@@ -204,10 +205,7 @@ def queue_persona_deletion(sender, instance, using, **kwargs):
     remote = [cleanup_command("storage-delete", instance, "", [], target=target) for target in targets if target]
 
     def enqueue(machine):
-        jobs = [
-            Process.archive_job("storage-delete", cmd, machine_id=machine.pk, parent_id=parent_id)
-            for cmd in remote
-        ]
+        jobs = [Process.archive_job("storage-delete", cmd, machine_id=machine.pk, parent_id=parent_id) for cmd in remote]
         # A peer may have been offline since its last profile download. Its
         # local cleanup is independent of the currently configured bucket.
         for peer in set(peers) | {machine.pk}:
@@ -424,7 +422,8 @@ def queue_remote_deletion(capture, using, *, result=None, machine=None, marker=N
 
 @contextmanager
 def storage_claim(job):
-    from archivebox.crawls.locks import renew_process_claim
+    from django_model_workers.claims import renew_process_claim
+    from archivebox.misc.db import collection_read_only
     from archivebox.machine.models import Process
     from archivebox.workers.models import ACTIVE_STATE_LEASE_SECONDS
 
@@ -444,7 +443,7 @@ def storage_claim(job):
         yield None
         return
     owner = Process.objects.filter(pk=job.pk, status="queued", started_at=started)
-    with renew_process_claim(owner, name=f"{job.worker_type}-heartbeat", process=job) as lost:
+    with renew_process_claim(owner, read_only=collection_read_only, name=f"{job.worker_type}-heartbeat", process=job) as lost:
         yield lost
         if not lost.is_set():
             owner.filter(retry_at__gt=Now()).update(
@@ -473,7 +472,9 @@ def drain_deletions(storage, *, local_only=False):
     kinds = ["storage-delete-local"]
     if storage.remote is not None:
         kinds.extend(["storage-delete", "storage-refresh"])
-    pending = Process.objects.archive_jobs(kinds, statuses=("queued",), include_shared=True).filter(retry_at__lte=Now()).order_by("retry_at")
+    pending = (
+        Process.objects.archive_jobs(kinds, statuses=("queued",), include_shared=True).filter(retry_at__lte=Now()).order_by("retry_at")
+    )
     for job in list(pending[:50]):
         try:
             target, model, pk, plugin, names, *details = signing.loads(job.cmd[0], salt=job.worker_type)
@@ -576,6 +577,7 @@ def delete_outputs(model, pk, plugin, names, job, lost, storage, marker_text=Non
             delete_if_exists(storage.remote or storage, name + "/" + DELETED_AT)
             if not storage.remote:
                 from contextlib import suppress
+
                 with suppress(OSError):
                     directory.rmdir()
         return

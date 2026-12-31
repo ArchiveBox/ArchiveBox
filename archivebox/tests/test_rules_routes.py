@@ -143,23 +143,22 @@ def test_rule_rename_preserves_existing_rule_and_permission(admin_user):
         False,
     )
     assert admin_user.rule_set.get(pk=existing_rule.pk) == rule
-    expected = {
+    from abx_plugins.plugins.base.django import rule_id
+    from archivebox.plugins.discovery import get_rule_plugins
+
+    # Rolling back the API also removes plugin defaults. Check every installed
+    # fixture's original name and ID without copying the plugin inventory here.
+    defaults = Rule.objects.exclude(pk=existing_rule.pk)
+    plugin_ids = set(get_rule_plugins())
+    plugin_rules = defaults.filter(pk__in=plugin_ids)
+    assert set(plugin_rules.values_list("pk", flat=True)) == plugin_ids
+    for fixture in plugin_rules:
+        assert rule_id(fixture.name) == fixture.pk
+    assert set(defaults.exclude(pk__in=plugin_ids).values_list("name", flat=True)) == {
         "🛑 Stalled-snapshot-cleanup",
         "↻ Auto-retry-failed-snapshots",
-        "🏷️ Tag-blocked-snapshots",
         "🏷️ Set-depth-via-tags",
-        "🚫 Exclude-GitHub-Actions-job-logs",
-        "🚫 Exclude-GitHub-comparisons",
-        "🚫 Exclude-Amazon-ads",
-        "🚫 Exclude-Amazon-recommendations",
-        "🚫 Exclude-citation-redirects",
-        "🚫 Exclude-Google-Scholar-lookups",
     }
-    from archivebox.plugins.discovery import get_plugin_apps
-
-    if "twocaptcha" in get_plugin_apps():
-        expected.update({"🏷️ Tag-captcha-snapshots", "🏷️ Tag-captcha-solved-snapshots", "🏷️ Tag-captcha-failed-snapshots"})
-    assert set(Rule.objects.exclude(pk=existing_rule.pk).values_list("name", flat=True)) == expected
     permission.refresh_from_db()
     assert permission.codename == "view_rule"
     assert permission.content_type.model == "rule"

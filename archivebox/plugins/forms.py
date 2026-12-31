@@ -1,8 +1,9 @@
 __package__ = "archivebox.plugins"
 
 from django.http import QueryDict
-from django_key_value_editor.fields import config_field, config_label, schema_types, schema_enum
-import json
+from django_abxconfig.forms import ConfigFormMixin
+from django_abxconfig.configset import BaseConfigSet
+from django_key_value_editor.fields import config_label, schema_types
 import os
 import re
 from collections.abc import Iterable, Mapping
@@ -16,7 +17,7 @@ from django.utils.html import format_html
 from django.utils.safestring import mark_safe
 
 from archivebox.config import CONSTANTS_CONFIG
-from archivebox.config.common import ArchiveBoxBaseConfig, ArchiveBoxConfig, get_config, UI_MANAGED_CONFIG_KEYS
+from archivebox.config.common import ArchiveBoxBaseConfig, ArchiveBoxConfig, get_config, UI_MANAGED_CONFIG_KEYS, is_sensitive_config_key
 from archivebox.plugins.documentation import get_plugin_documentation
 from archivebox.plugins.discovery import (
     BUILTIN_PLUGINS_DIR,
@@ -86,100 +87,14 @@ def _plugin_config_input_name(plugin_name: str, config_key: str) -> str:
     return f"{PLUGIN_CONFIG_FIELD_PREFIX}{plugin_name}__{config_key}"
 
 
-def config_quantity_unit(config_key: str, description: str) -> str:
-    """Both the settings page and per-record overrides store the same base units."""
-    if config_key.endswith("_BYTES") or re.search(r"\bbytes\b", description, re.I):
-        return "B"
-    if "TIMEOUT" in config_key or (
-        re.search(r"_(?:DELAY|WAIT|INTERVAL|BUDGET)(?:_|$)", config_key)
-        and re.search(r"\b(?:seconds?|milliseconds?|ms)\b", description, re.I)
-    ):
-        return "ms" if re.search(r"\b(?:milliseconds?|ms)\b", description, re.I) or config_key.endswith("_MS") else "s"
-    return ""
+def config_field_label(config_key: str, prop_schema: Mapping[str, Any], plugin_name: str) -> str:
+    # Use the same label for a setting in the full panel and in a saved override.
+    if plugin_name == "archivebox" and not prop_schema.get("x-scope"):
+        return config_label(config_key)
+    return prop_schema.get("title") or config_label(config_key.removeprefix(f"{plugin_name.upper()}_"))
 
 
-def _same_config_value(left: Any, right: Any) -> bool:
-    return json.dumps(left, sort_keys=True, default=str) == json.dumps(right, sort_keys=True, default=str)
-
-
-def _coerce_plugin_config_value(raw_value: Any, schema: Mapping[str, Any]) -> Any:
-    types = schema_types(schema)
-    if raw_value == "" and "null" in types:
-        return None
-
-    if "boolean" in types:
-        if isinstance(raw_value, bool):
-            return raw_value
-        value = str(raw_value).strip().lower()
-        if value in {"true", "1", "yes", "on"}:
-            return True
-        if value in {"false", "0", "no", "off", ""}:
-            return False
-        raise forms.ValidationError("Must be true or false.")
-
-    if "integer" in types:
-        value = int(str(raw_value).strip())
-        minimum = schema.get("minimum")
-        maximum = schema.get("maximum")
-        if minimum is not None and value < int(minimum):
-            raise forms.ValidationError(f"Must be at least {minimum}.")
-        if maximum is not None and value > int(maximum):
-            raise forms.ValidationError(f"Must be at most {maximum}.")
-        if schema.get("exclusiveMinimum") is not None and value <= schema["exclusiveMinimum"]:
-            raise forms.ValidationError(f"Must be greater than {schema['exclusiveMinimum']}.")
-        return value
-
-    if "number" in types:
-        value = float(str(raw_value).strip())
-        minimum = schema.get("minimum")
-        maximum = schema.get("maximum")
-        if minimum is not None and value < float(minimum):
-            raise forms.ValidationError(f"Must be at least {minimum}.")
-        if maximum is not None and value > float(maximum):
-            raise forms.ValidationError(f"Must be at most {maximum}.")
-        if schema.get("exclusiveMinimum") is not None and value <= schema["exclusiveMinimum"]:
-            raise forms.ValidationError(f"Must be greater than {schema['exclusiveMinimum']}.")
-        return value
-
-    if "array" in types:
-        if isinstance(raw_value, list):
-            values = raw_value
-        else:
-            value = str(raw_value).strip()
-            values = (
-                json.loads(value)
-                if value.startswith("[")
-                else [item.strip() for item in value.replace(",", "\n").splitlines() if item.strip()]
-            )
-        if not isinstance(values, list):
-            raise forms.ValidationError("Must be a JSON array.")
-        if enum := schema_enum(schema):
-            choices = {str(item): item for item in enum}
-            if any(str(item) not in choices for item in values):
-                raise forms.ValidationError("Choose values from the available options.")
-            return [choices[str(item)] for item in values]
-        return values
-
-    if "object" in types:
-        value = str(raw_value).strip()
-        if not value:
-            return {}
-        parsed = json.loads(value)
-        if not isinstance(parsed, dict):
-            raise forms.ValidationError("Must be a JSON object.")
-        return parsed
-
-    value = str(raw_value)
-    pattern = schema.get("pattern")
-    if pattern and not re.search(pattern, value):
-        raise forms.ValidationError("Does not match the required format.")
-    enum = schema.get("enum")
-    if isinstance(enum, list) and enum and value not in {str(item) for item in enum}:
-        raise forms.ValidationError(f"Must be one of: {', '.join(str(item) for item in enum)}.")
-    return value
-
-
-class PluginConfigFormMixin(forms.BaseForm):
+class PluginConfigFormMixin(ConfigFormMixin):
     if TYPE_CHECKING:
         instance: Any
 
@@ -217,10 +132,12 @@ class PluginConfigFormMixin(forms.BaseForm):
                     break
         return keys
 
-    def submitted_setting(self, name, schema):
-        if "array" in schema_types(schema) and schema_enum(schema):
-            return [value for value in cast(QueryDict, self.data).getlist(name) if value != ""]
-        return self.data.get(name)
+    is_sensitive_config_key = staticmethod(is_sensitive_config_key)
+
+    def should_clean_config_key(self, key: str) -> bool:
+        return key not in CONSTANTS_CONFIG and (
+            self.allow_crawl_execution_config_fields or ArchiveBoxConfig.scope_for_key(key) == "crawl_frozen"
+        )
 
     def settings_schemas(self):
         from archivebox.config.common import host_config_keys, RUNTIME_REPORTING_CONFIG_KEYS, SYSTEM_PLUGIN_NAMES
@@ -276,37 +193,13 @@ class PluginConfigFormMixin(forms.BaseForm):
                 schemas["archivebox"]["properties"].update(schemas.pop("base", {}).get("properties", {}))
         return schemas
 
-    def merge_settings(self, config, inherited):
-        """Patch only edited fields; opening and saving never pins inherited defaults."""
-        merged = dict(config or {})
-        changed = cast(QueryDict, self.data).getlist("settings_changed") if "settings_editor" in self.data else None
-        overrides = self.clean_plugin_config_overrides(inherited, omit_inherited=False)
-        for plugin, schema in self.settings_schemas().items():
-            for key, prop in schema.get("properties", {}).items():
-                name = _plugin_config_input_name(plugin, key)
-                if key in self.environment_keys or name not in self.data or (changed is not None and key not in changed):
-                    continue
-                from archivebox.config.common import SENSITIVE_CONFIG_VALUE_REDACTED, is_sensitive_config_key
-
-                if (prop.get("x-sensitive") or is_sensitive_config_key(key)) and self.data.get(name) in (
-                    "",
-                    SENSITIVE_CONFIG_VALUE_REDACTED,
-                ):
-                    continue
-                if changed is None and key in merged:
-                    try:
-                        if _same_config_value(_coerce_plugin_config_value(self.submitted_setting(name, prop), prop), merged[key]):
-                            overrides.pop(key, None)
-                            continue
-                    except (TypeError, ValueError, forms.ValidationError):
-                        pass  # The field cleaner reports this error.
-                merged.pop(key, None)
-        merged.update(overrides)
+    def merge_overrides(self, merged, overrides, changed):
+        super().merge_overrides(merged, overrides, changed)
         # The raw editor cannot submit PLUGINS. An explicit enable outside a
         # stored legacy allowlist still needs a root in that selector, or the
         # runtime will turn the plugin back off even after a successful save.
         from archivebox.config.common import _plugin_enabled_config_keys, SYSTEM_PLUGIN_NAMES
-        from archivebox.plugins.selection import format_plugin_selection, parse_plugin_selection
+        from django_abx_plugins.selection import format_plugin_selection, parse_plugin_selection
 
         legacy_plugins = parse_plugin_selection((self.instance.config or {}).get("PLUGINS"))
         if legacy_plugins is not None:
@@ -322,18 +215,8 @@ class PluginConfigFormMixin(forms.BaseForm):
                     self.ui_plugin_selection = format_plugin_selection([*legacy_plugins, *additions])
                     merged["PLUGINS"] = self.ui_plugin_selection
 
-        from pydantic import ValidationError
-
-        try:
-            for key, value in overrides.items():
-                without_key = {name: item for name, item in merged.items() if name != key}
-                baseline = self.resolve_settings(without_key)
-                if _same_config_value(value, baseline.get(key)) or (value == "" and baseline.get(key) is None):
-                    merged.pop(key, None)
-            self.resolve_settings(merged)
-        except ValidationError as err:
-            for error in err.errors(include_url=False, include_input=False):
-                self.add_error("config", f"{'.'.join(str(part) for part in error['loc'])}: {error['msg']}")
+    def merge_settings(self, config, inherited):
+        merged = super().merge_settings(config, inherited)
         from archivebox.config.rule_views import url_rule_errors
 
         for key in ("DEFAULT_URL_DENYLIST", "DISCOVERED_URL_DENYLIST"):
@@ -439,7 +322,7 @@ class PluginConfigFormMixin(forms.BaseForm):
                     from archivebox.core.permissions import PERMISSIONS_CHOICES
 
                     schema = {**schema, "enum": [value for value, _label in PERMISSIONS_CHOICES]}
-                field = self._build_plugin_config_field("archivebox", key, schema, runtime_config)
+                field = self.build_config_field("archivebox", key, schema, runtime_config)
                 field["section_label"] = (
                     "" if group == "crawl_defaults" else section_labels.get(section, config_label(section.removesuffix("_CONFIG")))
                 )
@@ -528,13 +411,9 @@ class PluginConfigFormMixin(forms.BaseForm):
             if not isinstance(enabled_prop_schema, dict) or "boolean" not in schema_types(enabled_prop_schema):
                 enabled_config_key = ""
             config_fields = [
-                self._build_plugin_config_field(str(plugin_name), str(config_key), prop_schema, runtime_config)
+                self.build_config_field(str(plugin_name), str(config_key), prop_schema, runtime_config)
                 for config_key, prop_schema in properties.items()
-                if (
-                    isinstance(prop_schema, dict)
-                    and str(config_key) not in CONSTANTS_CONFIG
-                    and (self.allow_crawl_execution_config_fields or ArchiveBoxConfig.scope_for_key(str(config_key)) == "crawl_frozen")
-                )
+                if (isinstance(prop_schema, dict) and self.should_clean_config_key(str(config_key)))
             ]
             cards.append(
                 {
@@ -562,42 +441,16 @@ class PluginConfigFormMixin(forms.BaseForm):
             )
         return cards
 
-    def _build_plugin_config_field(
+    def build_config_field(
         self,
-        plugin_name: str,
+        group: str,
         config_key: str,
         prop_schema: Mapping[str, Any],
-        runtime_config: Mapping[str, Any] | ArchiveBoxBaseConfig,
+        runtime_config: Mapping[str, Any] | BaseConfigSet,
     ) -> dict[str, Any]:
-        if "anyOf" in prop_schema:
-            prop_schema = {**next((part for part in prop_schema["anyOf"] if part.get("type") != "null"), {}), **prop_schema}
-        input_name = _plugin_config_input_name(plugin_name, config_key)
-        current_value = runtime_config.get(config_key, prop_schema.get("default", ""))
-        if self.is_bound and input_name in self.data and config_key not in self.environment_keys:
-            try:
-                current_value = _coerce_plugin_config_value(self.submitted_setting(input_name, prop_schema), prop_schema)
-            except (TypeError, ValueError, json.JSONDecodeError, forms.ValidationError):
-                current_value = self.data.get(input_name)
-
-        from archivebox.config.common import is_sensitive_config_key
-
-        label = (
-            config_label(config_key)
-            if plugin_name == "archivebox" and not prop_schema.get("x-scope")
-            else (prop_schema.get("title") or config_label(config_key.removeprefix(f"{plugin_name.upper()}_")))
-        )
-        unit = config_quantity_unit(config_key, str(prop_schema.get("description") or ""))
-        field = config_field(
-            config_key,
-            {**prop_schema, "unit": unit},
-            current_value,
-            input_name=input_name,
-            label=label,
-            is_sensitive=bool(prop_schema.get("x-sensitive")) or is_sensitive_config_key(config_key),
-        )
-        if field["kind"] == "text" and prop_schema.get("pattern") == r"^\d+[kmgKMG]?$":
-            field.update(quantity_kind="bytes", unit="B", quantity_format="size-suffix")
-        elif config_key == "DELETE_AFTER":
+        field = super().build_config_field(group, config_key, prop_schema, runtime_config)
+        field["label"] = config_field_label(config_key, prop_schema, group)
+        if config_key == "DELETE_AFTER":
             field.update(quantity_kind="duration", unit="s", quantity_format="retention")
 
         plugin_choices = []
@@ -615,86 +468,10 @@ class PluginConfigFormMixin(forms.BaseForm):
 
         return {
             **field,
-            "is_timeout": field["kind"] == "number" and "TIMEOUT" in config_key,
             "current_url": self.plugin_config_binary_urls.get(config_key, "") if str(config_key).endswith("_BINARY") else "",
             "plugin_choices": plugin_choices,
-            "environment": self.environment_keys.get(config_key),
-            "source": "Environment" if config_key in self.environment_keys else getattr(self, "settings_sources", {}).get(config_key, ""),
-            "advanced": bool(prop_schema.get("x-advanced"))
-            or config_key == "NODE_V8_COVERAGE"
-            or bool(re.search(r"(?:_BINARY(?:_ARGS)?|_ARGS|_DIR|_PATH|_PORT|_ENDPOINT)$", config_key)),
+            "advanced": field["advanced"] or config_key == "NODE_V8_COVERAGE",
         }
-
-    def clean_plugin_config_overrides(
-        self,
-        effective_config: Mapping[str, Any] | ArchiveBoxBaseConfig | None = None,
-        *,
-        omit_inherited: bool = True,
-    ) -> dict[str, Any]:
-        if not self.is_bound:
-            return {}
-
-        effective_config = effective_config or get_config()
-        overrides: dict[str, Any] = {}
-        sources: dict[str, str] = {}
-
-        changed = cast(QueryDict, self.data).getlist("settings_changed") if "settings_editor" in self.data else None
-        for plugin_name, schema in self.settings_schemas().items():
-            for config_key, prop_schema in (schema.get("properties") or {}).items():
-                if not isinstance(prop_schema, dict):
-                    continue
-
-                input_name = _plugin_config_input_name(plugin_name, config_key)
-                if input_name not in self.data or config_key in self.environment_keys:
-                    continue
-                if changed is not None and config_key not in changed:
-                    continue
-                if str(config_key) in CONSTANTS_CONFIG:
-                    continue
-                if not self.allow_crawl_execution_config_fields and ArchiveBoxConfig.scope_for_key(str(config_key)) != "crawl_frozen":
-                    continue
-
-                raw_value: Any = self.submitted_setting(input_name, prop_schema)
-
-                from archivebox.config.common import SENSITIVE_CONFIG_VALUE_REDACTED, is_sensitive_config_key
-
-                if (prop_schema.get("x-sensitive") or is_sensitive_config_key(config_key)) and raw_value in (
-                    "",
-                    SENSITIVE_CONFIG_VALUE_REDACTED,
-                ):
-                    if raw_value == "" and changed is not None and config_key in changed:
-                        self.add_error("config", forms.ValidationError(f"{config_key}: enter the value again."))
-                    continue
-
-                try:
-                    coerced_value = _coerce_plugin_config_value(raw_value, prop_schema)
-                except (TypeError, ValueError, json.JSONDecodeError) as err:
-                    self.add_error("config", forms.ValidationError(f"{config_key}: {err}"))
-                    continue
-                except forms.ValidationError as err:
-                    self.add_error("config", forms.ValidationError(f"{config_key}: {err.messages[0]}"))
-                    continue
-
-                base_value = effective_config.get(config_key, prop_schema.get("default", ""))
-                if omit_inherited and base_value is None and coerced_value == "":
-                    continue
-                if omit_inherited and _same_config_value(coerced_value, base_value):
-                    continue
-
-                existing_value = overrides.get(config_key)
-                if config_key in overrides and not _same_config_value(existing_value, coerced_value):
-                    self.add_error(
-                        "config",
-                        forms.ValidationError(
-                            f"{config_key} was set differently under {sources[config_key]} and {plugin_name}. Set it once in Custom config overrides.",
-                        ),
-                    )
-                    continue
-
-                overrides[config_key] = coerced_value
-                sources[config_key] = plugin_name
-
-        return overrides
 
     def plugin_config_keys(self) -> set[str]:
         return {

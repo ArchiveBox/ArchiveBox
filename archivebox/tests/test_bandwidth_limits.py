@@ -52,9 +52,9 @@ def test_bandwidth_refills_from_another_site(crawl, algorithm, domain, scope, wi
         expected.setdefault(target, {})[scope] = 1
         assert runner.base_config["DOMAIN_RATE_LIMITS"] == expected
         assert runner.admit_snapshot
-        assert runner.pending_snapshot_ids([], 0) == []
-        assert runner.pending_snapshot_ids([], 3) == [first.pk, other.pk]
-        assert runner.pending_snapshot_ids([first.pk, other.pk], 1) == []
+        assert runner.pending([], 0) == []
+        assert runner.pending([], 3) == [first.pk, other.pk]
+        assert runner.pending([first.pk, other.pk], 1) == []
         second.refresh_from_db()
         assert second.status == "queued" and second.retry_at > timezone.now()
         assert (second.retry_at - timezone.now()).total_seconds() == pytest.approx(86400 if scope.startswith("day:") else 60, abs=1)
@@ -230,8 +230,8 @@ def test_admission_looks_past_full_window_of_limited_hosts(crawl, algorithm):
     runner = CrawlRunner(crawl, config_overrides={"CRAWL_ALGORITHM": algorithm})
     try:
         runner.load_run_state()
-        assert runner.pending_snapshot_ids([], 1) == [rows[0].pk]
-        assert runner.pending_snapshot_ids([rows[0].pk], 1) == [other.pk]
+        assert runner.pending([], 1) == [rows[0].pk]
+        assert runner.pending([rows[0].pk], 1) == [other.pk]
     finally:
         asyncio.run(runner.bus.destroy(clear=False))
 
@@ -348,8 +348,8 @@ def test_retry_after_only_blocks_responding_host(crawl, algorithm, cached_abxpkg
             time.sleep(0.1)
         else:
             pytest.fail("Admission did not honor the server deadline")
-        assert runner.pending_snapshot_ids([], 2) == [sibling.pk]
-        assert runner.pending_snapshot_ids([sibling.pk], 1) == []
+        assert runner.pending([], 2) == [sibling.pk]
+        assert runner.pending([sibling.pk], 1) == []
         blocked.refresh_from_db()
         assert blocked.retry_at == deadline
     finally:

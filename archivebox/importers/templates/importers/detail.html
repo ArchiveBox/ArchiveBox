@@ -2,7 +2,7 @@
 {% load core_tags static %}
 {% block extrastyle %}<link rel="stylesheet" href="{% static 'admin/css/changelists.css' %}">{{ block.super }}{% endblock %}
 {% block importer_content %}
-{% static 'django_search_query_input/icons.svg' as icons %}
+{% static 'django_abx_search/icons.svg' as icons %}
 <header class="importer-heading">
   <h1>{{ source.name }}</h1>
   <p class="muted">{{ definition.provider|default:"Plugin unavailable" }} · {{ definition.title|default:source.feed }}</p>

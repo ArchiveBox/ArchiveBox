@@ -6,12 +6,11 @@ from subprocess import CalledProcessError
 from django.http import HttpRequest
 from typing import Any
 
-import django_search_backends
+from django_abx_search import backends
 from django.core.exceptions import PermissionDenied
-from django.db import connection, connections
-from django.db.models import Case, IntegerField, Q, QuerySet, Value, When
-from django.db.models.expressions import RawSQL
-from django_search_stream import IncompleteSearch
+from django.db import connection
+from django.db.models import Q, QuerySet
+from django_abx_search.stream import IncompleteSearch
 
 from archivebox.config.common import ArchiveBoxBaseConfig, get_config
 from archivebox.misc.logging import stderr
@@ -20,22 +19,7 @@ from archivebox.plugins.host import plugin_command_env
 from archivebox.search.backends import get_available_backends, get_backend, iter_backend_content_ids
 from archivebox.search.config import get_search_mode, get_search_mode_backend, get_search_mode_base
 
-MAX_SEARCH_RANK_IDS = 500
 SNAPSHOT_PROVENANCE_SCOPES = ("persona", "importer", "crawl_schedule", "crawl", "crawl_date")
-
-
-def filter_search_ids(scope, ids):
-    """Intersect provider hits with the live queryset, including its permissions."""
-    # A provider supplies IDs, not a SQL predicate. For a large set, expose it
-    # as a relation with one binding instead of one placeholder per match.
-    if len(ids) > MAX_SEARCH_RANK_IDS:
-        vendor = connections[scope.db].vendor
-        if vendor == "sqlite":
-            compact = [str(pk).replace("-", "").lower() for pk in ids]
-            ids = RawSQL("SELECT value FROM json_each(%s)", (json.dumps(compact),), output_field=scope.model._meta.pk)
-        elif vendor == "postgresql":
-            ids = RawSQL("SELECT unnest(%s::uuid[])", (ids,), output_field=scope.model._meta.pk)
-    return scope.filter(pk__in=ids)
 
 
 def require_snapshot_provenance_permissions(provenance, *, user, request=None):
@@ -292,48 +276,6 @@ def snapshot_metadata_search_waves(query: str, *, include_id_matches: bool = Fal
     return waves
 
 
-def prioritize_metadata_matches(
-    base_queryset: QuerySet,
-    metadata_queryset: QuerySet,
-    fulltext_queryset: QuerySet,
-    *,
-    ordering: list[str] | tuple[str, ...] | None = None,
-) -> QuerySet:
-    """Rank metadata hits before backend full-text hits."""
-    metadata_ids = list(metadata_queryset.values_list("pk", flat=True).distinct()[: MAX_SEARCH_RANK_IDS + 1])
-    metadata_id_set = set(metadata_ids)
-    fulltext_ids = [
-        pk for pk in fulltext_queryset.values_list("pk", flat=True).distinct()[: MAX_SEARCH_RANK_IDS + 1] if pk not in metadata_id_set
-    ]
-    if not metadata_ids and not fulltext_ids:
-        return base_queryset.none()
-
-    if any(len(ids) > MAX_SEARCH_RANK_IDS for ids in (metadata_ids, fulltext_ids)):
-        search_filter = Q()
-        if metadata_ids:
-            search_filter |= Q(pk__in=metadata_queryset.values("pk").distinct())
-        if fulltext_ids:
-            search_filter |= Q(pk__in=fulltext_queryset.values("pk").distinct())
-        qs = base_queryset.filter(search_filter)
-        if ordering is not None:
-            qs = qs.order_by(*ordering)
-        return qs.distinct()
-
-    qs = base_queryset.filter(pk__in=[*metadata_ids, *fulltext_ids]).annotate(
-        search_rank=Case(
-            When(pk__in=metadata_ids, then=Value(0)),
-            When(pk__in=fulltext_ids, then=Value(1)),
-            default=Value(2),
-            output_field=IntegerField(),
-        ),
-    )
-
-    if ordering is not None:
-        qs = qs.order_by("search_rank", *ordering)
-
-    return qs.distinct()
-
-
 def apply_snapshot_search(
     base_queryset: QuerySet,
     query: str,
@@ -380,7 +322,7 @@ def apply_snapshot_search(
     if search_mode_backend and not include_metadata_for_forced_backend:
         return base_queryset.filter(pk__in=backend_queryset.values("pk")).distinct()
 
-    return prioritize_metadata_matches(
+    return backends.prioritize_metadata_matches(
         base_queryset,
         metadata_queryset,
         backend_queryset,
@@ -407,7 +349,7 @@ def query_search_index(
         return Snapshot.objects.none()
 
     snapshot_pks = list(iter_query_search_ids(query, search_mode=search_mode, config=config, max_results=max_results, scope=scope))
-    return filter_search_ids(Snapshot.objects.all(), list(dict.fromkeys(snapshot_pks)))
+    return backends.filter_search_ids(Snapshot.objects.all(), list(dict.fromkeys(snapshot_pks)))
 
 
 def iter_query_search_ids(
@@ -481,7 +423,7 @@ def iter_query_search_ids(
         )
         if progress:
             ids = progress.reading(ids, "provider", backend.name, timeout=limit)
-        yield from django_search_backends.iter_query_search_ids(ids, max_results=max_results)
+        yield from backends.iter_query_search_ids(ids, max_results=max_results)
     except Exception as err:
         stderr()
         stderr(

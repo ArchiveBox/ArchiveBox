@@ -15,6 +15,22 @@ from archivebox.workers.runner import CrawlRunner
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
+def test_snapshot_seal_preserves_a_new_plugin_request_with_the_same_deadline(crawl):
+    from django.utils import timezone
+
+    deadline = timezone.now()
+    snapshot = Snapshot.objects.create(crawl=crawl, url=crawl.get_urls_list()[0], retry_at=deadline)
+    stale = Snapshot.objects.get(pk=snapshot.pk)
+    assert "RETRY_PLUGINS" not in stale.config
+    assert snapshot.schedule_plugin_run(["hashes"], when=deadline)
+
+    assert not stale.seal()
+    snapshot.refresh_from_db()
+    assert snapshot.status == Snapshot.StatusChoices.QUEUED
+    assert snapshot.retry_at == deadline
+    assert snapshot.config["RETRY_PLUGINS"] == ["hashes"]
+
+
 def test_snapshot_index_write_failure_seals_with_failure(cached_abxpkg_lib_dir):
     crawl = Crawl.objects.create(
         urls="https://example.com/index-publication",

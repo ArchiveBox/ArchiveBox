@@ -29,11 +29,88 @@ if "--init" in sys.argv or "--quick-init" in sys.argv:
 
 
 def get_cli_user():
-    """Only trusted callers pass a validated Django user in the Click context."""
+    """Keep authenticated callers bound to their identity even when invoking nested commands."""
     from django.contrib.auth.models import User
 
     context = click.get_current_context(silent=True)
-    return context.find_object(User) if context else None
+    if context is None:
+        return None
+    principal = context.find_object(User)
+    username = context.meta.get("archivebox.username")
+    if principal is not None:
+        if username is not None and username != principal.username:
+            raise click.UsageError("--user cannot override an authenticated user.")
+        return principal
+    if username is None or username == "system":
+        return None
+    if "archivebox.user" not in context.meta:
+        try:
+            context.meta["archivebox.user"] = User.objects.get(username=username, is_active=True)
+        except User.DoesNotExist as error:
+            raise click.BadParameter("Unknown or inactive user.", param_hint="--user") from error
+    return context.meta["archivebox.user"]
+
+
+def cli_user_is_restricted():
+    user = get_cli_user()
+    return user is not None and not (user.is_active and user.is_superuser)
+
+
+def require_cli_superuser():
+    if cli_user_is_restricted():
+        raise click.ClickException("This collection-wide operation requires a superuser.")
+
+
+def require_cli_add(model):
+    user = get_cli_user()
+    if cli_user_is_restricted() and not (
+        user.is_active and user.is_staff and user.has_perm(f"{model._meta.app_label}.add_{model._meta.model_name}")
+    ):
+        raise click.ClickException(f"Permission denied to create {model._meta.verbose_name}.")
+
+
+def _select_cli_user(ctx, param, value):
+    from click.core import ParameterSource
+
+    # Click shares meta across groups and ctx.invoke (including list --reindex).
+    # A nested default must never reset the user's explicit selection.
+    if ctx.get_parameter_source(param.name) != ParameterSource.DEFAULT:
+        if not value.strip() or ctx.meta.get("archivebox.username", value) != value:
+            raise click.BadParameter("Specify a single nonempty username.")
+        ctx.meta["archivebox.username"] = value
+    if isinstance(ctx.command, click.Group):
+        return
+    # update must check migrations before its first ORM lookup.
+    command = ctx.find_root().invoked_subcommand
+    if command == "update":
+        return
+    if (
+        command in {"config", "server", "plugin"}
+        or (command == "importer" and ctx.info_name == "create")
+        or ctx.info_name == "transfer-owner"
+    ):
+        require_cli_superuser()
+    else:
+        get_cli_user()
+
+
+def _add_user_option(command):
+    # Search and list share a command object, which Click also caches between invocations.
+    if any(param.name == "user" for param in command.params):
+        return
+    command.params.append(
+        click.Option(
+            ["--user"],
+            default="system",
+            show_default=True,
+            expose_value=False,
+            callback=_select_cli_user,
+            help="Apply this user's permissions and ownership.",
+        )
+    )
+    if isinstance(command, click.Group):
+        for child in command.commands.values():
+            _add_user_option(child)
 
 
 def get_cli_user_pk():
@@ -49,11 +126,90 @@ def cli_queryset(model, action="view", *, user=None):
 
     user = user if user is not None else get_cli_user()
     rows = model.objects.all()
-    if user is None:  # Ordinary CLI invocations run as the collection owner.
+    if user is None or (user.is_active and user.is_superuser):
         return rows
-    if not user.has_perm(f"{model._meta.app_label}.{action}_{model._meta.model_name}"):
+    ctx = click.get_current_context(silent=True)
+    # Only explicit local --user selections include direct link visibility.
+    # An authenticated MCP/API principal retains its existing admin scope.
+    direct = action == "view" and ctx is not None and ctx.meta.get("archivebox.user") is user
+    if not (direct and model._meta.model_name in {"snapshot", "crawl"}) and not user.has_perm(
+        f"{model._meta.app_label}.{action}_{model._meta.model_name}"
+    ):
         return rows.none()
-    return scoped_records(user, rows, action)
+    return scoped_records(user, rows, action, direct=direct)
+
+
+def _report_skipped(count):
+    ctx = click.get_current_context(silent=True)
+    if not count or ctx is None:
+        return
+    if "archivebox.skipped" not in ctx.meta:
+        ctx.meta["archivebox.skipped"] = 0
+
+        # Nested commands and JSONL pipelines must leave stdout machine-readable.
+        @ctx.find_root().call_on_close
+        def report_skipped():
+            total = ctx.meta["archivebox.skipped"]
+            click.echo(f"Warning: skipped {total} row{'s' if total != 1 else ''} due to inadequate permissions.", err=True)
+
+    ctx.meta["archivebox.skipped"] += count
+
+
+def cli_action_queryset(rows, action="change", *, user=None):
+    """Intersect a visible selection with the write scope only after sorting and limiting."""
+    user = user if user is not None else get_cli_user()
+    if user is None or (user.is_active and user.is_superuser):
+        return rows
+    allowed = cli_queryset(rows.model, action, user=user).values("pk")
+    if rows.query.is_sliced:
+        # Preserve the limited set even when ordering uses a search annotation
+        # that exists only on the inner query.
+        rows = rows.model.objects.filter(pk__in=rows.values("pk"))
+    # Count in SQL so a large collection doesn't need a Python set of every
+    # read-only ID. Hidden records were already excluded from the input.
+    if click.get_current_context(silent=True):
+        _report_skipped(rows.exclude(pk__in=allowed).order_by().values("pk").distinct().count())
+    return rows.filter(pk__in=allowed)
+
+
+def cli_action_record(model, action="change", **lookup):
+    """Missing rows still raise DoesNotExist. Read-only rows are skipped."""
+    from django.db.models import Exists, OuterRef
+
+    rows = cli_queryset(model)
+    if not cli_user_is_restricted():
+        return rows.get(**lookup)
+    allowed = cli_queryset(model, action).filter(pk=OuterRef("pk"))
+    record = rows.annotate(_cli_allowed=Exists(allowed)).get(**lookup)
+    if record._cli_allowed:
+        return record
+    _report_skipped(1)
+    return None
+
+
+def cli_can_create_record(model, record):
+    """Check JSONL references before from_json can follow an unscoped FK or upsert."""
+    if not cli_user_is_restricted():
+        return True
+    from archivebox.core.models import Folder, Snapshot
+    from archivebox.crawls.models import Crawl
+    from archivebox.personas.models import Persona
+    from archivebox.misc.util import equivalent_urls
+
+    require_cli_add(model)
+    for field, related, action in (("folder_id", Folder, "change"), ("persona_id", Persona, "view"), ("crawl_id", Crawl, "change")):
+        if not record.get(field):
+            continue
+        related_rows = cli_queryset(related).filter(pk=record[field])
+        if action == "change":
+            related_rows = cli_action_queryset(related_rows)
+        if not related_rows.exists():
+            return False
+    if model is Snapshot and record.get("crawl_id") and record.get("url"):
+        existing = Snapshot.objects.filter(crawl_id=record["crawl_id"], url__in=equivalent_urls(record["url"]))
+        if existing.exists():
+            return cli_action_queryset(cli_queryset(Snapshot).filter(pk__in=existing.values("pk"))).exists()
+    return True
 
 
 class ArchiveBoxGroup(click.Group):
@@ -149,7 +305,10 @@ class ArchiveBoxGroup(click.Group):
         # handle lazy loading of commands
         if cmd_name in self.all_subcommands:
             self._setup_django_for_lazy_import(cmd_name)
-            return self._lazy_load(cmd_name)
+            command = self._lazy_load(cmd_name)
+            if cmd_name in self.model_commands or cmd_name in self.archive_commands and cmd_name not in {"manage", "shell", "pluginmap"}:
+                _add_user_option(command)
+            return command
 
         # fall-back to using click's default command lookup
         return super().get_command(ctx, cmd_name)
@@ -276,7 +435,8 @@ def main(args=None, prog_name=None):
             # Short commands can start a foreground-owned search daemon too.
             # Finish its cleanup before another CLI can borrow a dying stack.
             with redirect_stdout(sys.stderr):
-                supervisor_util.stop_own_supervisord_process()
+                for manager in supervisor_util.managers.values():
+                    manager.stop_own_supervisord_process()
 
 
 if __name__ == "__main__":

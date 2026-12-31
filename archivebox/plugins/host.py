@@ -339,7 +339,8 @@ class ArchiveBoxHost:
     def collection_matches(self, request, *, query, ids, domains):
         """Filter a viewer's current selection without hydrating results or reading files."""
         from archivebox.core.domain_grouping import group_domain_key
-        from archivebox.search.query import apply_snapshot_filters, apply_snapshot_search, filter_search_ids
+        from archivebox.search.query import apply_snapshot_filters, apply_snapshot_search
+        from django_abx_search.backends import filter_search_ids
 
         scope = self._collection_snapshots(request)
         if domains:

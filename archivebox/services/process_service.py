@@ -4,16 +4,28 @@ import asyncio
 import json
 import logging
 import os
-import time
+from collections.abc import Awaitable, Callable
 from datetime import datetime
 from pathlib import Path
 from typing import ClassVar
+from uuid import UUID
 
+from asgiref.sync import async_to_sync, sync_to_async
 from django.utils import timezone
 
-from abxbus import BaseEvent
-from abx_dl.events import ProcessCompletedEvent, ProcessStartedEvent, SnapshotEvent
-from django_abxbus import Projection, drain_write, measure_write
+from abxbus import BaseEvent, UUIDStr
+from abx_dl.events import ArchiveResultEvent, ProcessCompletedEvent, ProcessStartedEvent
+from django_abxbus import Projection, WriteTrace, drain_write, run_event_now
+
+
+class ProcessLaunchEvent(BaseEvent):
+    """Launch one registered ArchiveBox command in the parent's trace."""
+
+
+class ProcessRunEvent(BaseEvent):
+    """Run the command on a fresh bus linked to its launch event."""
+
+    session_id: UUIDStr
 
 
 def parse_event_datetime(value: str | None):
@@ -28,28 +40,14 @@ def parse_event_datetime(value: str | None):
     return dt
 
 
-async def save_hook_event(callback, event, *args, **kwargs):
-    """Time the existing thread-sensitive handoff without logging hook inputs."""
-    queued = time.monotonic()
-    timestamp = parse_event_datetime(event.start_ts if isinstance(event, ProcessStartedEvent) else event.end_ts)
-    age = (timezone.now() - timestamp).total_seconds() if timestamp else 0
-    result, timing = await measure_write(callback, event, *args, **kwargs)
-    returned = time.monotonic()
-    if age + returned - queued >= 1 or os.environ.get("ARCHIVEBOX_PERF_TRACE") == "1":
-        logging.getLogger(__name__).info(
-            "PERF_TRACE label=%s hook=%s pid=%s before_ms=%.1f queue_ms=%.1f worker_ms=%.1f cpu_ms=%.1f queries=%d driver_ms=%.1f resume_ms=%.1f",
-            callback.__name__,
-            event.hook_name,
-            getattr(event, "pid", 0),
-            age * 1000,
-            timing.queue * 1000,
-            timing.worker * 1000,
-            timing.cpu * 1000,
-            timing.queries,
-            timing.driver * 1000,
-            timing.resume * 1000,
-        )
-    return result
+# Keep large inputs and secrets out of timing logs. Only emit the handler's
+# public name and process ID, even when detailed tracing is enabled.
+hook_writes = WriteTrace[ProcessStartedEvent | ProcessCompletedEvent | ArchiveResultEvent](
+    logging.getLogger(__name__),
+    enabled=lambda: os.environ.get("ARCHIVEBOX_PERF_TRACE") == "1",
+    timestamp=lambda event: parse_event_datetime(event.start_ts if isinstance(event, ProcessStartedEvent) else event.end_ts),
+    context=lambda event: f"hook={event.hook_name} pid={getattr(event, 'pid', 0)}",
+)
 
 
 def current_network_interface_with_machine():
@@ -62,7 +60,7 @@ def current_network_interface_with_machine():
 def normalize_process_env(env: dict) -> dict:
     from archivebox.config.common import filter_crawl_env, is_sensitive_config_key
     from archivebox.machine.models import PROCESS_STDERR_FILE_KEY, PROCESS_STDOUT_FILE_KEY
-    from archivebox.plugins.selection import parse_plugin_selection
+    from django_abx_plugins.selection import parse_plugin_selection
 
     selected_plugins = parse_plugin_selection((env or {}).get("PLUGINS"))
     normalized = {
@@ -87,7 +85,54 @@ class ProcessService(Projection):
     ]
     EMITS: ClassVar[list[type[BaseEvent]]] = []
 
-    def __init__(self, bus):
+    @staticmethod
+    @async_to_sync
+    async def _dispatch(event: ProcessLaunchEvent | ProcessRunEvent, handler):
+        from django.conf import settings
+        from archivebox.services import create_bus
+
+        # The command owns its OS deadline. Cancelling an async waiter cannot
+        # stop a synchronous writer or undo a successful Popen.
+        bus = create_bus(name="ArchiveBox_process", config=settings.CONFIG, event_timeout=0)
+        try:
+            bus.on(type(event), handler)
+            await run_event_now(bus.emit(event))
+        finally:
+            await bus.destroy()
+
+    @classmethod
+    def launch(cls, process):
+        from archivebox.config import CONSTANTS
+
+        async def on_ProcessLaunchEvent(event: ProcessLaunchEvent):
+            try:
+                await sync_to_async(process.launch)(background=True, cwd=str(CONSTANTS.DATA_DIR))
+            except OSError:
+                await sync_to_async(process.mark_exited)(exit_code=1)
+                raise
+            return process.pid
+
+        # One Process row per child. Reuse its UUID so a queued job carries
+        # the launch reference without persisting a second ID or a bus object.
+        cls._dispatch(ProcessLaunchEvent(event_id=str(process.pk)), on_ProcessLaunchEvent)
+
+    @classmethod
+    def run(cls, process, command: Callable[[], None]):
+        async def on_ProcessRunEvent(event: ProcessRunEvent):
+            # Return to the command's thread for Django and signal handling.
+            await sync_to_async(command)()
+
+        # abxbus exports session_id on the root span. An event_parent_id would
+        # point outside this process's history and lose the local root.
+        code = 1
+        try:
+            cls._dispatch(ProcessRunEvent(session_id=str(process.pk)), on_ProcessRunEvent)
+            code = 0
+        finally:
+            process.mark_exited(exit_code=code)
+
+    def __init__(self, bus, *, on_started: Callable[[ProcessStartedEvent, str], Awaitable[None]] | None = None):
+        self.on_started = on_started
         self._iface = None
         self._crawl_config = None
         self._env_configs = {}
@@ -97,6 +142,18 @@ class ProcessService(Projection):
         super().__init__(bus)
         self.bus.on(ProcessStartedEvent, self.on_ProcessStartedEvent__save_to_db)
         self.bus.on(ProcessCompletedEvent, self.on_ProcessCompletedEvent__save_to_db)
+
+    @staticmethod
+    def process_id(event: ProcessStartedEvent | ProcessCompletedEvent | None) -> UUID | None:
+        # The handler result belongs to this exact attempt, including retries
+        # and failures before spawn. Ignore records returned by other consumers.
+        if event is not None:
+            for result in event.event_results.values():
+                if isinstance(getattr(result.handler.handler, "__self__", None), ProcessService) and isinstance(result.result, dict):
+                    # A string never compares equal to the UUID already stored
+                    # on a result, causing redundant writes on exit reports.
+                    return UUID(result.result["id"])
+        return None
 
     def record_crawl_config(self, machine, persona, crawl):
         from archivebox.machine.models import ConfigSet
@@ -162,18 +219,9 @@ class ProcessService(Projection):
     async def on_ProcessStartedEvent__save_to_db(self, event: ProcessStartedEvent) -> dict:
         if event.pid and event.subprocess.returncode is None:
             self.running_hooks[event.pid] = event.subprocess
-        process = await save_hook_event(self._save_started_process_to_db, event)
-        if event.hook_name.startswith("on_Snapshot"):
-            snapshot_event = await self.find_ancestor(event, SnapshotEvent)
-            if snapshot_event is not None:
-                from .archive_result_service import mark_archiveresult_started
-
-                await save_hook_event(
-                    mark_archiveresult_started,
-                    event,
-                    snapshot_id=snapshot_event.snapshot_id,
-                    process_id=str(process.id),
-                )
+        process = await hook_writes.save(self._save_started_process_to_db, event)
+        if self.on_started:
+            await self.on_started(event, str(process.id))
         return process.to_json()
 
     def _save_started_process_to_db(self, event: ProcessStartedEvent):
@@ -260,7 +308,7 @@ class ProcessService(Projection):
         # executor between queries. Submit once, keeping ordinary autocommit
         # so no database lock spans config processing or another statement.
         # Cleanup must see the real exit even if the waiter timed out.
-        return await drain_write(save_hook_event(self._save_completed_process_to_db, event))
+        return await drain_write(hook_writes.save(self._save_completed_process_to_db, event))
 
     def _save_completed_process_to_db(self, event: ProcessCompletedEvent) -> dict | None:
         from django.db.models import Exists
@@ -276,7 +324,11 @@ class ProcessService(Projection):
         started_at = parse_event_datetime(event.start_ts)
         if started_at is None:
             raise ValueError("ProcessCompletedEvent.start_ts is required")
-        if event.pid:
+        parent = self.bus.event_history.get(event.event_parent_id or "")
+        started_id = self.process_id(parent) if isinstance(parent, ProcessStartedEvent) else None
+        if started_id:
+            process_query = Process.objects.filter(pk=started_id)
+        elif event.pid:
             process_query = Process.objects.filter(machine=iface.machine, pid=event.pid, started_at=started_at)
         else:
             process_query = Process.objects.filter(

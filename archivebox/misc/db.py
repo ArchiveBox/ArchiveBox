@@ -9,6 +9,7 @@ __package__ = "archivebox.misc"
 
 from functools import lru_cache
 
+from django_model_workers.scheduler import notify_db_change, wait_for_db_change
 from django_migration_live_progress.history import migration_files, migration_graph_state
 
 # Historical migrations also import the transaction context from this module.
@@ -130,58 +131,9 @@ def notify_storage_upload(pk) -> None:
     notify_db_change(f"storage_{pk.hex}")
 
 
-def notify_db_change(channel: str) -> None:
-    from django.db import connection
-
-    if connection.vendor == "postgresql":
-        with connection.cursor() as cursor:
-            cursor.execute("SELECT pg_notify(%s, '')", [channel])
-
-
 def wait_for_storage_upload(pk, active: Callable[[], bool], *, recent: bool) -> None:
     """Wait briefly for publication without holding a transaction or polling S3."""
     wait_for_db_change(f"storage_{pk.hex}", active, recent=recent)
-
-
-def wait_for_db_change(channel: str, active: Callable[[], bool], *, recent: bool = False, timeout: float = 2) -> None:
-    from django.db import connection
-
-    if connection.vendor == "postgresql":
-        # Subscribe before rechecking the condition so a commit racing
-        # with LISTEN cannot leave the consumer asleep.
-        channel = connection.ops.quote_name(channel)
-        with connection.cursor() as cursor:
-            cursor.execute(f"LISTEN {channel}")
-            try:
-                if recent or active():
-                    with (
-                        connection.wrap_database_errors,
-                        closing(connection.connection.notifies(timeout=timeout, stop_after=1)) as notifications,
-                    ):
-                        next(notifications, None)
-            finally:
-                if not connection.connection.closed:
-                    cursor.execute(f"UNLISTEN {channel}")
-        return
-
-    # SQLite's data_version changes when another connection commits. Only
-    # recheck after a change, and close the cursor before sleeping.
-    def version():
-        with connection.cursor() as cursor:
-            cursor.execute("PRAGMA data_version")
-            return cursor.fetchone()[0]
-
-    previous = version()
-    if not recent and not active():
-        return
-    deadline = time.monotonic() + timeout
-    while (remaining := deadline - time.monotonic()) > 0:
-        time.sleep(min(0.1, remaining))
-        current = version()
-        if current != previous:
-            if not active():
-                return
-            previous = current
 
 
 def postgres_db_params() -> dict[str, str]:
@@ -529,7 +481,7 @@ def install_write_guard(sender, connection, **kwargs):
 
 def _guard_write(execute, sql, params, many, context):
     from django.db import DatabaseError
-    from archivebox.crawls.locks import crawl_claim_lost, lifecycle_locks_held
+    from django_model_workers.claims import claim_lost, lifecycle_locks_held
 
     db = context["connection"]
     # Django sends transaction control through the same wrapper. Include
@@ -581,7 +533,7 @@ def _guard_write(execute, sql, params, many, context):
             except BlockingIOError as error:
                 raise DatabaseError("Database migration in progress") from error
         state = migration_state(serving=True, guard_write=True, wait=wait)
-        if wait and crawl_claim_lost():
+        if wait and claim_lost():
             raise DatabaseError("Crawl claim expired during database maintenance")
         if any(state[:2]):
             raise DatabaseError("Database migrations do not match this ArchiveBox version")

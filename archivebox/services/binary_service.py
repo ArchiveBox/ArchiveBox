@@ -1,6 +1,11 @@
 from __future__ import annotations
 
+import asyncio
 import json
+import os
+import sys
+from contextlib import nullcontext
+from tempfile import TemporaryDirectory
 from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
@@ -129,6 +134,7 @@ class ArchiveBoxBinaryService(Projection):
     @staticmethod
     def _save_resolved_binary(binary) -> None:
         from archivebox.machine.models import Binary, Process
+        from archivebox.misc.db import sqlite_immediate_transaction_mode
 
         # Strip only abxpkg's env/bin indirection. Resolving every symlink
         # would discard Python virtualenv identity and argv[0]-based launchers.
@@ -138,7 +144,10 @@ class ArchiveBoxBinaryService(Projection):
         # Coalesce that identity atomically, retaining the claimed queue ID and
         # every Process and health counter. Different paths/versions/hashes are
         # different installations and must retain their historical provenance.
-        with transaction.atomic():
+        # SQLite ignores select_for_update(). Reserve the writer before
+        # reading duplicates so a concurrent edit cannot invalidate our
+        # snapshot between that read and the installation update.
+        with sqlite_immediate_transaction_mode("default"), transaction.atomic():
             duplicates = (
                 Binary.objects.select_for_update()
                 .filter(
@@ -258,7 +267,8 @@ class ArchiveBoxBinaryService(Projection):
             return output_dir
         return binary.output_dir.parent
 
-    def _write_binary_index(self, binary, process, output_dir: Path) -> None:
+    @staticmethod
+    def _write_binary_index(binary, process, output_dir: Path) -> None:
         output_dir.mkdir(parents=True, exist_ok=True)
         index_path = output_dir / "index.jsonl"
         with index_path.open("w", encoding="utf-8") as f:
@@ -413,10 +423,7 @@ def project_abxpkg_derived_cache_to_db(lib_dir: Path | str | None) -> None:
             retry_at=None,
             binary=binary,
         )
-        index_path = output_dir / "index.jsonl"
-        with index_path.open("w", encoding="utf-8") as f:
-            f.write(json.dumps(binary.to_json()) + "\n")
-            f.write(json.dumps(process.to_json()) + "\n")
+        ArchiveBoxBinaryService._write_binary_index(binary, process, output_dir)
 
 
 def _provider_names(binproviders: str | list[str] | None) -> list[str]:
@@ -441,3 +448,187 @@ def _persisted_overrides_for_request(request: BinaryRequestEvent | None) -> dict
     if request is None:
         return {}
     return dict(request.overrides or {})
+
+
+async def binary_config() -> tuple[dict[str, Any], dict[str, Any]]:
+    from archivebox.config.common import RUNTIME_REPORTING_CONFIG_KEYS, get_config, normalize_runtime_config
+    from archivebox.machine.models import Machine
+
+    config = get_config(include_machine=False)
+    machine = await sync_to_async(Machine.current, thread_sensitive=True)()
+    derived_config = normalize_runtime_config(
+        machine.config,
+        exclude_keys=RUNTIME_REPORTING_CONFIG_KEYS | {"SECRET_KEY", "_SECRET_KEY_DB", "_COLLECTION_ID"},
+    )
+    config = config.for_crawl()
+    config = normalize_runtime_config(config)
+    return config, derived_config
+
+
+async def _run_binary(binary_id: str) -> None:
+    from archivebox.services import bus_name, create_bus, register_services
+    from archivebox.config.common import filter_crawl_env
+    from archivebox.plugins.discovery import get_plugin_catalog
+    from abx_dl.services.process_service import ProcessService as HookProcessService
+    from abx_dl.orchestrator import publish_config_events
+    from abx_dl.services.binary_service import PluginBinaryEnvService
+
+    from archivebox.machine.models import Binary
+
+    binary = await Binary.objects.aget(id=binary_id)
+    config, derived_config = await binary_config()
+    bus = create_bus(
+        name=bus_name("ArchiveBox_binary", str(binary.id)),
+        total_timeout=1800.0,
+        config=config,
+    )
+    _, binary_process_service, _ = register_services(bus, lib_dir=Path(config["ABXPKG_LIB_DIR"]))
+    catalog = get_plugin_catalog()
+    config["ABX_RUNTIME"] = "archivebox"
+    PluginBinaryEnvService(bus, catalog=catalog)
+    HookProcessService(bus, emit_jsonl=False, interactive_tty=False, env_filter=filter_crawl_env)
+    await publish_config_events(bus, config, derived_config)
+
+    request = bus.emit(
+        BinaryRequestEvent(
+            name=binary.name,
+            binproviders=binary.binproviders,
+            overrides=binary.overrides or None,
+            extra_context={
+                "plugin_name": "archivebox",
+                "hook_name": "archivebox_binary_run",
+                "output_dir": str(binary.output_dir),
+                "binary_id": str(binary.id),
+                "machine_id": str(binary.machine_id),
+            },
+        ),
+    )
+    try:
+        await request.now(first_result=True)
+    finally:
+        await bus.wait_until_idle()
+        await binary_process_service.flush_missing_finalizers()
+    resolved = await bus.find(BinaryEvent, child_of=request, past=True, future=False, name=binary.name)
+    if isinstance(resolved, BinaryEvent):
+        # Resolution can succeed while a DB projection handler fails. Surface
+        # that failure instead of returning success with a queued Binary.
+        await resolved.event_results_list()
+
+
+def run_binary(binary_id: str) -> None:
+    asyncio.run(_run_binary(binary_id))
+
+
+async def _run_install(plugin_names: list[str] | None = None) -> None:
+    from abx_dl.models import Snapshot as AbxSnapshot
+    from archivebox.services import count_selected_hooks, create_bus, progress_console, register_services
+    from archivebox.config.common import filter_crawl_env
+    from archivebox.plugins.discovery import get_plugin_catalog
+    from abx_dl.services.process_service import ProcessService as HookProcessService
+    from abx_dl.orchestrator import publish_config_events, run_install_event
+    from abx_dl.cli import LiveBusUI
+    from abx_dl.services import PluginBinariesService
+    from abx_dl.services.binary_service import PluginBinaryEnvService
+    from abx_dl.orchestrator import compute_install_phase_timeout, get_install_plugins
+
+    from archivebox.plugins.discovery import get_enabled_plugins, prepare_installed_static_assets
+    from archivebox.search.backends import get_available_backends
+
+    catalog = get_plugin_catalog()
+    config, derived_config = await binary_config()
+    bus = create_bus(name="ArchiveBox_install", total_timeout=3600.0, config=config)
+    _, binary_process_service, _ = register_services(bus)
+    live_stream = None
+    bus_destroyed = False
+
+    try:
+        if plugin_names:
+            selected_plugins = catalog.select(plugin_names)
+        else:
+            # Follow the same scan eligibility as search and "archivebox version".
+            # An explicit install request can still provision a fallback scanner.
+            available = {plugin.name for plugin in get_available_backends(config).values()}
+            selected_plugins = catalog.select(
+                get_enabled_plugins(config=config),
+                disabled_names=[name for name, plugin in catalog.items() if plugin.config.search_scan and name not in available],
+            )
+        if not selected_plugins:
+            return
+        plugins_label = ", ".join(plugin_names) if plugin_names else f"enabled ({len(selected_plugins)} of {len(catalog)} available)"
+        install_config = dict(config)
+        for plugin in selected_plugins.values():
+            if plugin.enabled_key in plugin.config.properties:
+                install_config[plugin.enabled_key] = True
+        install_config["ABX_RUNTIME"] = "archivebox"
+        install_timeout = compute_install_phase_timeout(get_install_plugins(selected_plugins), install_config)
+        timeout_seconds = config["TIMEOUT"]
+        stdout_is_tty = sys.stdout.isatty()
+        stderr_is_tty = sys.stderr.isatty()
+        interactive_tty = stdout_is_tty or stderr_is_tty
+        ui_console = None
+        live_ui = None
+
+        if interactive_tty:
+            stream = sys.stderr if stderr_is_tty else sys.stdout
+            if os.path.exists("/dev/tty"):
+                try:
+                    live_stream = open("/dev/tty", "w", buffering=1, encoding=stream.encoding or "utf-8")
+                    stream = live_stream
+                except OSError:
+                    live_stream = None
+            ui_console = progress_console(stream, interactive_tty)
+
+        with TemporaryDirectory(prefix="archivebox-install-") as temp_dir:
+            output_dir = Path(temp_dir)
+            if ui_console is not None:
+                live_ui = LiveBusUI(
+                    bus,
+                    total_hooks=count_selected_hooks(selected_plugins, None),
+                    timeout_seconds=timeout_seconds,
+                    ui_console=ui_console,
+                    interactive_tty=interactive_tty,
+                )
+                live_ui.print_intro(
+                    url="install",
+                    output_dir=output_dir,
+                    plugins_label=plugins_label,
+                )
+            with live_ui if live_ui is not None else nullcontext():
+                try:
+                    HookProcessService(bus, emit_jsonl=False, interactive_tty=interactive_tty, env_filter=filter_crawl_env)
+                    PluginBinaryEnvService(bus, catalog=selected_plugins)
+                    install_snapshot = AbxSnapshot(url="")
+                    PluginBinariesService(
+                        bus,
+                        catalog=selected_plugins,
+                        auto_install=True,
+                        install_plugins=get_install_plugins(selected_plugins),
+                        output_dir=output_dir,
+                        snapshot=install_snapshot,
+                    )
+                    await publish_config_events(bus, install_config, derived_config)
+                    await run_install_event(bus, install_snapshot, output_dir, install_timeout)
+                finally:
+                    try:
+                        await bus.wait_until_idle()
+                        await binary_process_service.flush_missing_finalizers()
+                    finally:
+                        await bus.destroy(clear=False)
+                        bus_destroyed = True
+                # Explicit installs require every requested binary. Capture
+                # shares the finalizers but must still run healthy plugins.
+                if binary_process_service.install_error is not None:
+                    raise binary_process_service.install_error
+                await asyncio.to_thread(prepare_installed_static_assets, selected_plugins, install_config)
+    finally:
+        if not bus_destroyed:
+            await bus.destroy(clear=False)
+        try:
+            if live_stream is not None:
+                live_stream.close()
+        except Exception:
+            pass
+
+
+def run_install(*, plugin_names: list[str] | None = None) -> None:
+    asyncio.run(_run_install(plugin_names=plugin_names))

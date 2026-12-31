@@ -51,12 +51,10 @@ from django.views.generic.list import ListView
 
 from archivebox.config import CONSTANTS, CONSTANTS_CONFIG, VERSION
 from archivebox.config.common import (
-    PLUGIN_CONFIG_SCHEMAS,
+    AllCapturePluginsDisabledError,
     SENSITIVE_CONFIG_VALUE_REDACTED,
     UI_MANAGED_CONFIG_KEYS,
     _config_source_inputs,
-    _plugin_config_properties,
-    _plugin_enabled_input_names,
     find_config_default,
     find_config_section,
     find_config_source,
@@ -99,7 +97,7 @@ from archivebox.core.routes_util import (
 )
 from archivebox.core.replay_timing import mark_replay_phase, measure_replay_io, measure_replay_phase
 from archivebox.crawls.models import Crawl
-from django_queryset_pagination.paginators import AcceleratedPaginator, queryset_page, queryset_page_count
+from django_abx_search.pagination.paginators import AcceleratedPaginator, queryset_page, queryset_page_count
 from archivebox.misc.serve_static import (
     FAVICON_CACHE_CONTROL,
     _resolve_archive_path,
@@ -119,6 +117,7 @@ from archivebox.misc.util import (
     without_fragment,
 )
 from archivebox.plugins.discovery import (
+    plugins,
     discover_plugin_configs,
     get_plugin_default_output_path,
     get_screenshot_filenames,
@@ -132,7 +131,6 @@ from archivebox.plugins.discovery import (
     get_saved_page_roots,
 )
 from archivebox.plugins.forms import build_required_binary_url_lookup, get_plugin_config_binary_urls
-from archivebox.plugins.selection import AllCapturePluginsDisabledError
 from archivebox.personas.models import Persona
 from archivebox.plugins.views import get_config_definition_link
 from archivebox.progressmonitor.views import live_progress_view
@@ -144,8 +142,8 @@ from archivebox.search.config import (
     get_search_mode_options,
 )
 from archivebox.search.query import url_search_q
-from django_search_backends import ranked_page_ids
-from django_search_stream import search_row_cursor
+from django_abx_search.backends import ranked_page_ids
+from django_abx_search.stream import search_row_cursor
 from archivebox.search.views import (
     get_cached_public_search_state,
     normalize_search_result_id,
@@ -2415,7 +2413,7 @@ class PublicIndexView(ListView):
             cached_ids = cached_state.get("ids") or []
             if not cached_ids:
                 return qs.none()
-            from archivebox.search.query import filter_search_ids
+            from django_abx_search.backends import filter_search_ids
 
             filtered = filter_search_ids(qs, cached_ids)
             if folder_sort:
@@ -2791,7 +2789,7 @@ class AddView(UserPassesTestMixin, FormView):
                 host_config_keys()
                 | UI_MANAGED_CONFIG_KEYS
                 | {"DEFAULT_URL_DENYLIST", "CRAWL_AFFINITY"}
-                | {name.upper() for key, names in _plugin_enabled_input_names() if key in picker_flags for name in names}
+                | {name.upper() for key, names in plugins.enabled_input_names if key in picker_flags for name in names}
             )
             raw_config = redact_sensitive_config(
                 {key: value for key, value in (persona.config or {}).items() if key.upper() not in excluded_keys},
@@ -2901,7 +2899,7 @@ class AddView(UserPassesTestMixin, FormView):
 
     def _create_crawl_from_form(self, form, *, created_by_id=None, anonymous=False) -> Crawl:
         from archivebox.cli.archivebox_add import add, http_add_label
-        from archivebox.plugins.selection import format_plugin_selection
+        from django_abx_plugins.selection import format_plugin_selection
 
         urls_input = form.cleaned_data["url"]
         urls = urls_input
@@ -3302,7 +3300,7 @@ def live_config_value_view(request: HttpRequest, key: str, **kwargs) -> ItemCont
 
     # Default value
     default_val = find_config_default(key)
-    if key in _plugin_config_properties(PLUGIN_CONFIG_SCHEMAS):
+    if key in plugins.properties:
         sources_info.append(("Plugin Default", default_val, "light-dark(gray, var(--muted))"))
     elif default_val:
         sources_info.append(("Default", default_val, "light-dark(gray, var(--muted))"))

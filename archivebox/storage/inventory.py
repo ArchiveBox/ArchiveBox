@@ -124,7 +124,7 @@ async def discover_hook_files(snapshot_id, event, known, directories):
         event.output_files.extend(outputs)
 
 
-def finalize_output_files(snapshot, root, *, shared_file=None, cancelled=False):
+def finalize_output_files(snapshot, root, *, cancelled=False):
     """Collect one final inventory for JSONL, byte accounting and File rows."""
     from abx_dl.output_files import iter_output_paths, scan_output_files
 
@@ -163,7 +163,6 @@ def finalize_output_files(snapshot, root, *, shared_file=None, cancelled=False):
             root / plugin,
             file_paths=entries,
             containment_root=root,
-            shared_file=shared_file,
             file_sizes=file_sizes,
         )
         for output in outputs:

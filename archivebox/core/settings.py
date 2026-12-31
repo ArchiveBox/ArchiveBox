@@ -20,7 +20,8 @@ from archivebox.storage.connection import storage_settings
 from archivebox.config.constants import CONSTANTS
 from archivebox.core.routes_util import configured_base_urls, get_admin_base_url, get_api_base_url, get_base_url, normalize_base_url
 from archivebox.core.sqlite_backend import sqlite_memory_headroom, sqlite_page_cache_init_command
-from archivebox.plugins.discovery import BUILTIN_PLUGINS_DIR, get_plugin_catalog, plugin_module_path
+from archivebox.plugins.discovery import BUILTIN_PLUGINS_DIR, plugins
+from archivebox.plugins.views import plugin_admin
 from archivebox.plugins.host import host as plugin_host
 
 # DATABASE_ENGINE config selects the backend (sqlite by default); the
@@ -89,18 +90,17 @@ INSTALLED_APPS = [
     "django_live_progress",
     "django_machine_process",
     "django_admin_change_form",
-    "django_admin_change_list",
+    "django_abx_search.change_list",
     "django_schedule_presets",
     "django_record_picker",
     "django_permission_grid",
     "django_tag_editor",
     "django_key_value_editor",
+    "django_abxconfig",
     "django_url_rules",
-    "django_queryset_pagination",
-    "django_search_query_input",
-    "django_search_stream",
+    "django_abx_search",
     "django_folder_sidebar",
-    "django_rule_query",
+    "django_rules_engine",
     "django_smart_folders",
     # Django default apps
     "django.contrib.auth",
@@ -135,9 +135,7 @@ INSTALLED_APPS = [
 ]
 
 ARCHIVEBOX_HOST = plugin_host
-for plugin_name in get_plugin_catalog():
-    if plugin_module_path(plugin_name, "apps"):
-        INSTALLED_APPS.append(f"abx_plugins.plugins.{plugin_name}")
+INSTALLED_APPS.extend(plugins.installed_apps())
 
 DJANGO_OBJECT_ACTIONS_DEFAULT_HTTP_METHOD = "POST"
 
@@ -290,9 +288,7 @@ TEMPLATES_DIR_NAME = "templates"
 CUSTOM_TEMPLATES_ENABLED = os.path.isdir(CONSTANTS.CUSTOM_TEMPLATES_DIR) and os.access(CONSTANTS.CUSTOM_TEMPLATES_DIR, os.R_OK)
 # Only packaged plugins participate in the image's immutable asset build.
 # A collection can change its own plugin files without rebuilding the image.
-_PLUGIN_STATIC_DIRS = tuple(
-    plugin.path / "static" for plugin in get_plugin_catalog().values() if (plugin.path / "static" / plugin.name).is_dir()
-)
+_PLUGIN_STATIC_DIRS = plugins.static_dirs()
 BUILTIN_STATICFILES_DIRS = (
     str(PACKAGE_DIR / TEMPLATES_DIR_NAME / "static"),
     *(str(root) for root in _PLUGIN_STATIC_DIRS if root.resolve().is_relative_to(BUILTIN_PLUGINS_DIR)),
@@ -499,7 +495,7 @@ if _storage.get("remote"):
     STORAGES["archive_remote"] = _storage["remote"]
 
 try:
-    from archivebox.config.configset import BaseConfigSet as _BaseConfigSet
+    from django_abxconfig.configset import BaseConfigSet as _BaseConfigSet
 
     _persisted_keys = _BaseConfigSet.load_from_file(CONSTANTS.CONFIG_FILE)
     _secret_persisted = bool((_persisted_keys.get("SECRET_KEY") or "").strip())
@@ -664,6 +660,7 @@ SIGNAL_WEBHOOKS: dict[str, object] = {
 ### Admin Data View Settings
 ################################################################################
 
+ABX_PLUGIN_ADMIN = plugin_admin
 ADMIN_DATA_VIEWS = {
     "NAME": "Environment",
     "URLS": [
@@ -689,11 +686,11 @@ ADMIN_DATA_VIEWS = {
         },
         {
             "route": "plugins/",
-            "view": "archivebox.plugins.views.plugins_list_view",
+            "view": "django_abx_plugins.views.plugins_list_view",
             "name": "Plugins",
             "items": {
                 "route": "<str:key>/",
-                "view": "archivebox.plugins.views.plugin_detail_view",
+                "view": "django_abx_plugins.views.plugin_detail_view",
                 "name": "plugin",
             },
         },

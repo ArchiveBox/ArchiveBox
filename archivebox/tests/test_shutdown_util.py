@@ -34,7 +34,7 @@ def test_foreground_shutdown_second_signal_exits_immediately():
         """
         import signal
 
-        from archivebox.core.shutdown_util import foreground_shutdown_signals
+        from django_supervisord_takeover.shutdown_util import foreground_shutdown_signals
 
         with foreground_shutdown_signals(first_signal_message=None) as state:
             try:
@@ -61,7 +61,7 @@ def test_foreground_shutdown_can_request_cooperative_shutdown_without_raising():
         """
         import signal
 
-        from archivebox.core.shutdown_util import foreground_shutdown_signals
+        from django_supervisord_takeover.shutdown_util import foreground_shutdown_signals
 
         def on_signal(sig):
             print(f"SIGNAL:{sig.name}", flush=True)
@@ -101,7 +101,7 @@ def test_cooperative_shutdown_during_child_poll_keeps_child_reapable():
         import traceback
         from collections import Counter
 
-        from archivebox.core.shutdown_util import (
+        from django_supervisord_takeover.shutdown_util import (
             foreground_shutdown_signals,
             raise_if_shutdown_requested,
             wait_popen_and_kill_children,
@@ -205,7 +205,7 @@ def test_crawl_runner_daemon_signal_exits_before_async_cleanup():
         django.setup()
 
         from archivebox.crawls.models import Crawl
-        from archivebox.core.shutdown_util import foreground_shutdown_signals
+        from django_supervisord_takeover.shutdown_util import foreground_shutdown_signals
         from archivebox.workers.runner import CrawlRunner
 
         runner = CrawlRunner(
@@ -228,15 +228,16 @@ def test_crawl_runner_daemon_signal_exits_before_async_cleanup():
     assert process.returncode == 143, (stdout, stderr)
 
 
-def test_shutdown_phase_reports_failure_without_replacing_exception(capsys):
+def test_shutdown_phase_reports_failure_without_replacing_exception(caplog):
+    caplog.set_level("INFO", logger="django_supervisord_takeover.shutdown_util")
     import pytest
 
-    from archivebox.core.shutdown_util import foreground_shutdown_phase
+    from django_supervisord_takeover.shutdown_util import foreground_shutdown_phase
 
     failure = RuntimeError("keep exception")
     with pytest.raises(RuntimeError) as raised, foreground_shutdown_phase("cleanup"):
         raise failure
     assert raised.value is failure
-    lines = capsys.readouterr().err.splitlines()
+    lines = caplog.messages
     assert lines[0] == "[shutdown] cleanup begin"
     assert lines[1].startswith("[shutdown] cleanup failed (")

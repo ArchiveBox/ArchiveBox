@@ -117,7 +117,7 @@ class Cancellation:
         self.cancelled = False
 
     def is_set(self):
-        from archivebox.core.shutdown_util import raise_if_shutdown_requested
+        from django_supervisord_takeover.shutdown_util import raise_if_shutdown_requested
 
         if self.stop_event and self.stop_event.is_set():
             self.cancelled = True

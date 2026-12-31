@@ -118,6 +118,10 @@ def test_snapshot_object_sidebar_modes_in_browser(live_server, admin_user, brows
             assert parse_qs(urlsplit(page.url).query)["q"] == [search]
 
         def action_menu(entry):
+            # The first progress response can reveal a strip taller than a
+            # sidebar row. Let it settle before placing the pointer on the row
+            # so the hover actions stay under the pointer until the click.
+            expect(page.locator("#metric-status[aria-label]")).to_have_count(1)
             entry.hover()
             entry.get_by_role("button", name="Actions for", exact=False).click()
             return entry.locator(".folder-menu:popover-open")

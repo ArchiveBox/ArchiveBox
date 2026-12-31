@@ -62,7 +62,7 @@ def _resolve_sonic_env(data_dir: Path) -> dict[str, str]:
 
 
 def test_worker_log_tail_follows_renamed_log_after_gap(tmp_path, capsys):
-    from archivebox.workers.supervisord_util import tail_multiple_worker_logs
+    from django_supervisord_takeover.supervisord_util import tail_multiple_worker_logs
 
     log_path = tmp_path / "worker_uvicorn.log"
     rotated = log_path.with_suffix(".log.1")
@@ -87,7 +87,7 @@ def test_worker_log_tail_follows_renamed_log_after_gap(tmp_path, capsys):
             return True
         return False
 
-    assert tail_multiple_worker_logs([str(log_path)], keep_running=keep_running) == "transferred"
+    assert tail_multiple_worker_logs([str(log_path)], keep_running=keep_running, data_dir=tmp_path) == "transferred"
     assert capsys.readouterr().err.splitlines() == ["replacement-first", "replacement-second"]
 
 
@@ -95,7 +95,7 @@ def test_worker_log_tail_survives_failed_stderr(tmp_path):
     from contextlib import redirect_stderr
     from io import FileIO, TextIOWrapper
 
-    from archivebox.workers.supervisord_util import tail_multiple_worker_logs
+    from django_supervisord_takeover.supervisord_util import tail_multiple_worker_logs
 
     log_path = tmp_path / "worker_uvicorn.log"
     log_path.touch()
@@ -110,7 +110,7 @@ def test_worker_log_tail_survives_failed_stderr(tmp_path):
     read_fd, write_fd = os.pipe()
     os.close(read_fd)
     with TextIOWrapper(FileIO(write_fd, "w"), write_through=True) as output, redirect_stderr(output):
-        assert tail_multiple_worker_logs([str(log_path)], keep_running=keep_running) == "transferred"
+        assert tail_multiple_worker_logs([str(log_path)], keep_running=keep_running, data_dir=tmp_path) == "transferred"
 
 
 def test_server_auth_secret_and_cookie_settings_are_restart_stable(tmp_path):
@@ -345,7 +345,7 @@ def test_web_only_starts_just_http(archivebox_daemon_server):
 
 @pytest.mark.parametrize("host,family", [("127.0.0.1", socket.AF_INET), ("::1", socket.AF_INET6)])
 def test_server_port_probe_uses_address_family(host, family):
-    from archivebox.workers.supervisord_util import is_port_in_use
+    from django_supervisord_takeover.supervisord_util import is_port_in_use
 
     with socket.socket(family, socket.SOCK_STREAM) as listener:
         listener.bind((host, 0))
@@ -482,7 +482,8 @@ def test_runner_worker_hook_uses_its_own_python_environment(tmp_path):
     """A supervisor started in another venv must launch hooks from the runner's venv."""
     import abx_plugins.plugins.base.utils as current_utils
 
-    from archivebox.workers.supervisord_util import RUNNER_WORKER, _worker_environment_value
+    from archivebox.workers.supervisord_util import RUNNER_WORKER
+    from django_supervisord_takeover.supervisord_util import worker_environment_value
 
     stale_venv = tmp_path / "stale-venv"
     subprocess.run(["uv", "venv", "--python", sys.executable, str(stale_venv)], check=True, capture_output=True, text=True)
@@ -493,7 +494,7 @@ def test_runner_worker_hook_uses_its_own_python_environment(tmp_path):
     env["VIRTUAL_ENV"] = str(stale_venv)
     env.pop("PYTHONPATH", None)
     for key in ("PATH", "VIRTUAL_ENV"):
-        value = _worker_environment_value(worker, key)
+        value = worker_environment_value(worker, key)
         if value is not None:
             env[key] = value
 
@@ -514,12 +515,12 @@ def test_runner_worker_hook_uses_its_own_python_environment(tmp_path):
 
 
 def test_archivebox_worker_environment_clears_stale_venv_for_global_executable():
-    from archivebox.workers.supervisord_util import archivebox_worker_environment, _worker_environment_value
+    from django_supervisord_takeover.supervisord_util import worker_environment, worker_environment_value
 
     executable = Path("/usr/bin/env")
-    worker = {"environment": archivebox_worker_environment([str(executable)])}
-    assert _worker_environment_value(worker, "VIRTUAL_ENV") == ""
-    assert require(_worker_environment_value(worker, "PATH")).split(os.pathsep)[0] == str(executable.parent)
+    worker = {"environment": worker_environment([str(executable)])}
+    assert worker_environment_value(worker, "VIRTUAL_ENV") == ""
+    assert require(worker_environment_value(worker, "PATH")).split(os.pathsep)[0] == str(executable.parent)
 
 
 def test_runtime_binary_wins_over_ambient_system_path(tmp_path):
@@ -560,8 +561,8 @@ def test_uvicorn_worker_bounds_allocator_arenas_and_preserves_override(arena_lim
         [
             sys.executable,
             "-c",
-            "from archivebox.workers.supervisord_util import SERVER_WORKER, _worker_environment_value;"
-            "print(_worker_environment_value(SERVER_WORKER('127.0.0.1', '5797'), 'MALLOC_ARENA_MAX'))",
+            "from archivebox.workers.supervisord_util import SERVER_WORKER; from django_supervisord_takeover.supervisord_util import worker_environment_value;"
+            "print(worker_environment_value(SERVER_WORKER('127.0.0.1', '5797'), 'MALLOC_ARENA_MAX'))",
         ],
         env=env,
         capture_output=True,
@@ -581,8 +582,8 @@ def test_uvicorn_worker_sizes_processes_and_preserves_override(workers):
         [
             sys.executable,
             "-c",
-            "from archivebox.workers.supervisord_util import SERVER_WORKER, _worker_environment_value;"
-            "workers = int(_worker_environment_value(SERVER_WORKER('127.0.0.1', '5797'), 'WEB_CONCURRENCY'));"
+            "from archivebox.workers.supervisord_util import SERVER_WORKER; from django_supervisord_takeover.supervisord_util import worker_environment_value;"
+            "workers = int(worker_environment_value(SERVER_WORKER('127.0.0.1', '5797'), 'WEB_CONCURRENCY'));"
             "assert workers >= 1; print(workers)",
         ],
         env=env,
@@ -602,7 +603,8 @@ def test_uvicorn_worker_sizes_processes_and_preserves_override(workers):
 def test_python_workers_inherit_launcher_site_packages(tmp_path):
     import site
 
-    from archivebox.workers.supervisord_util import SERVER_WORKER, SUPERVISORD_PARENT_WATCHDOG_WORKER, _worker_environment_value
+    from archivebox.workers.supervisord_util import SERVER_WORKER
+    from django_supervisord_takeover.supervisord_util import SUPERVISORD_PARENT_WATCHDOG_WORKER, worker_environment_value
 
     # Packaged entry points can add dependencies after interpreter startup.
     # Exercise a fresh interpreter from a collection outside the project.
@@ -619,7 +621,7 @@ def test_python_workers_inherit_launcher_site_packages(tmp_path):
         sys.path.remove(str(packages))
 
     for worker in workers:
-        pythonpath = _worker_environment_value(worker, "PYTHONPATH")
+        pythonpath = worker_environment_value(worker, "PYTHONPATH")
         assert pythonpath and str(packages) in pythonpath.split(os.pathsep)
         result = subprocess.run(
             [sys.executable, "-c", "import archivebox; print(archivebox.__file__)"],
@@ -633,7 +635,8 @@ def test_python_workers_inherit_launcher_site_packages(tmp_path):
 
 
 def test_uvicorn_worker_uses_callers_python_runtime(tmp_path):
-    from archivebox.workers.supervisord_util import SERVER_WORKER, _worker_environment_value
+    from archivebox.workers.supervisord_util import SERVER_WORKER
+    from django_supervisord_takeover.supervisord_util import worker_environment_value
 
     worker = SERVER_WORKER("127.0.0.1", "5797")
     command = shlex.split(worker["command"])
@@ -645,7 +648,7 @@ def test_uvicorn_worker_uses_callers_python_runtime(tmp_path):
     env["PATH"] = os.pathsep.join((str(stale_venv / "bin"), "/usr/bin", "/bin"))
     env["VIRTUAL_ENV"] = str(stale_venv)
     for key in ("PATH", "VIRTUAL_ENV"):
-        value = _worker_environment_value(worker, key)
+        value = worker_environment_value(worker, key)
         if value is not None:
             env[key] = value
 
@@ -672,7 +675,13 @@ def test_port_compatibility_does_not_add_listeners_outside_docker_defaults(tmp_p
             str(debug),
         ],
         cwd=tmp_path,
-        env=cli_env(IN_DOCKER=str(in_docker), SEARCH_BACKEND_SONIC_ENABLED="False", PEERS_ENABLED="False", DISPLAY="", ARCHIVEBOX_VNC_PERSONA=""),
+        env=cli_env(
+            IN_DOCKER=str(in_docker),
+            SEARCH_BACKEND_SONIC_ENABLED="False",
+            PEERS_ENABLED="False",
+            DISPLAY="",
+            ARCHIVEBOX_VNC_PERSONA="",
+        ),
         capture_output=True,
         text=True,
         check=True,
@@ -691,7 +700,7 @@ def test_port_compatibility_does_not_add_listeners_outside_docker_defaults(tmp_p
 
 
 def test_supervisord_parent_watchdog_does_not_start_another_archivebox_runtime():
-    from archivebox.workers import supervisord_util
+    from django_supervisord_takeover import supervisord_util
 
     worker = supervisord_util.SUPERVISORD_PARENT_WATCHDOG_WORKER(
         owner_pid=101,
@@ -716,10 +725,7 @@ def test_supervisord_parent_watchdog_does_not_start_another_archivebox_runtime()
 
 
 def test_server_worker_memory_preflight_fails_before_starting_supervisord(caplog):
-    from archivebox.workers.supervisord_util import (
-        MIN_SERVER_WORKER_AVAILABLE_MEMORY_BYTES,
-        require_server_worker_memory,
-    )
+    from archivebox.workers.supervisord_util import MIN_SERVER_WORKER_AVAILABLE_MEMORY_BYTES, require_server_worker_memory
 
     require_server_worker_memory(MIN_SERVER_WORKER_AVAILABLE_MEMORY_BYTES)
     with pytest.raises(SystemExit) as err:
@@ -1056,12 +1062,8 @@ def test_supervisord_sync_does_not_start_duplicate_sonic_listener(initialized_ar
     from archivebox.plugins.services import get_plugin_services, prepare_service_worker
 
     from archivebox.tests.test_orm_helpers import use_archivebox_db
-    from archivebox.workers.supervisord_util import (
-        get_or_create_supervisord_process,
-        get_worker,
-        stop_existing_supervisord_process,
-        sync_supervisord_workers,
-    )
+    from archivebox.workers.supervisord_util import supervisord
+    from django_supervisord_takeover.supervisord_util import get_worker
 
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -1084,15 +1086,15 @@ def test_supervisord_sync_does_not_start_duplicate_sonic_listener(initialized_ar
 
     try:
         with use_archivebox_db(initialized_archive):
-            supervisor = get_or_create_supervisord_process(daemonize=False)
-            state = sync_supervisord_workers(supervisor, [(worker, False)], prune=True)
+            supervisor = supervisord().get_or_create_supervisord_process(daemonize=False)
+            state = supervisord().sync_supervisord_workers(supervisor, [(worker, False)], prune=True)
             sonic_state = state["worker_sonic"]
             assert sonic_state["statename"] != "RUNNING", sonic_state
             assert require(get_worker(supervisor, "worker_sonic"))["statename"] != "RUNNING"
     finally:
         listener.close()
         with use_archivebox_db(initialized_archive):
-            stop_existing_supervisord_process()
+            supervisord().stop_existing_supervisord_process()
 
 
 def test_supervisord_takeover_stops_all_live_process_rows(initialized_archive, db):
@@ -1131,9 +1133,9 @@ def test_supervisord_takeover_stops_all_live_process_rows(initialized_archive, d
                 )
 
         with use_archivebox_db(initialized_archive):
-            from archivebox.workers.supervisord_util import stop_existing_supervisord_process
+            from archivebox.workers.supervisord_util import supervisord
 
-            stop_existing_supervisord_process()
+            supervisord().stop_existing_supervisord_process()
 
         for proc in procs:
             proc.wait(timeout=10)
@@ -1348,7 +1350,7 @@ def test_server_worker_count_update_restores_http_readiness(archivebox_daemon_se
         _run_archivebox_manage_shell(
             server.data_dir,
             server.env,
-            "from archivebox.workers.supervisord_util import get_sock_file; print(get_sock_file())",
+            "from archivebox.workers.supervisord_util import supervisord; print(supervisord().get_sock_file())",
         )
         .strip()
         .splitlines()[-1]

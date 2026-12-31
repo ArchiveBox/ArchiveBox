@@ -21,7 +21,7 @@ from archivebox.core.health import HealthCheckView
 
 STATIC_DIR = Path(__file__).parents[1] / "templates" / "static"
 KEY_VALUE_JS = (STATIC_DIR / "key-value-editor.js").read_text() + Path(
-    require(finders.find("django_key_value_editor/key-value-editor.js"))
+    require(finders.find("django_key_value_editor/key-value-editor.js")),
 ).read_text()
 SETUP_WIZARD_CSS = (STATIC_DIR / "setup_wizard.css").read_text()
 SETUP_WIZARD_JS = (STATIC_DIR / "setup_wizard.js").read_text()
@@ -101,10 +101,13 @@ def test_cold_config_widget_metadata_does_not_validate_live_values():
 
 def test_config_widget_metadata_flattens_plugin_schemas_once():
     import cProfile
+    from inspect import isfunction
 
     from archivebox.config import common
+    from archivebox.plugins.discovery import plugins
 
     # Start cold even if another form has already checked sensitive settings.
+    plugins.__dict__.pop("properties", None)
     common._plugin_sensitive_config_keys.cache_clear()
     common.config_field_metadata.cache_clear()
     KeyValueWidget._render_config_options.cache_clear()
@@ -112,7 +115,9 @@ def test_config_widget_metadata_flattens_plugin_schemas_once():
         with cProfile.Profile() as profile:
             editor = str(KeyValueWidget().render("config", {"TIMEOUT": 47}))
         assert '"CHROME_WAIT_FOR":' in editor and 'value="47"' in editor
-        assert sum(item.callcount for item in profile.getstats() if item.code is common._plugin_config_properties.__code__) == 1
+        flatten = type(plugins).properties.func
+        assert isfunction(flatten)
+        assert sum(item.callcount for item in profile.getstats() if item.code is flatten.__code__) == 1
         assert common.find_config_section("TIMEOUT") == "ARCHIVING_CONFIG"
         assert common.find_config_section("CHROME_WAIT_FOR") == "PLUGINS"
     finally:
@@ -618,7 +623,7 @@ def test_config_widget_preserves_untouched_json_values_on_save(admin_user, crawl
             args=[*browser_runtime["chrome_args"], "--host-resolver-rules=MAP *.archivebox.localhost 127.0.0.1"],
         )
         try:
-            page = browser.new_page(viewport={"width": 1570, "height": 1320})
+            page = browser.new_page(viewport={"width": 1200, "height": 1800})
             page.goto(f"{origin}/admin/login/")
             page.locator("#id_username").fill(admin_user.username)
             page.locator("#id_password").fill("testpassword")
@@ -633,16 +638,21 @@ def test_config_widget_preserves_untouched_json_values_on_save(admin_user, crawl
             assert "CHECK_SSL_VALIDITY" not in page.url
             switch = config.locator(".key-value-row").filter(has=page.get_by_role("switch"))
             expect(switch.get_by_role("switch")).to_be_checked()
-            expect(switch.locator(".kv-help code").first).to_have_text("CHECK_SSL_VALIDITY")
-            expect(config.locator(".kv-key:visible")).to_have_count(0)
+            expect(switch.locator(":scope > label")).to_have_text("Check SSL validity")
+            switch.locator("summary").click()
+            expect(switch.locator("details code").first).to_have_text("CHECK_SSL_VALIDITY")
+            expect(config.locator(".kv-key:visible")).to_have_count(sum(key.startswith("CUSTOM_") for key in original))
+            expect(config.locator(".key-value-row:has(.kv-key:visible) > label:visible")).to_have_count(0)
             config.locator("[data-add-config-row]").click()
-            blank = config.locator(".key-value-row").filter(has=page.locator('.kv-key[value=""]')).first
+            blank = config.locator(".key-value-row").last
             blank.locator(".kv-key").fill("CHROME_WAIT_FOR")
             blank.locator("select.kv-value").select_option("load")
             expect(blank.locator("select.kv-value")).to_have_value("load")
             expect(blank.get_by_role("link", name="Documentation")).to_have_attribute("href", "/admin/environment/config/CHROME_WAIT_FOR/")
+            blank.locator(".kv-key").blur()
+            expect(blank.locator(".kv-key")).to_be_hidden()
+            expect(blank.locator(":scope > label")).to_have_text("Wait for")
             if directory := os.environ.get("ARCHIVEBOX_UI_SCREENSHOT_DIR"):
-                blank.locator(".kv-key").blur()
                 editor = config.locator(".key-value-editor")
                 editor.evaluate("editor => editor.scrollIntoView({block: 'center', behavior: 'instant'})")
                 editor.screenshot(path=Path(directory) / "crawl-overrides.png")
