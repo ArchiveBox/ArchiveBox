@@ -204,7 +204,10 @@ class ArchiveBoxBinaryService(Projection):
             binproviders=_binproviders_to_str(request.binproviders),
             overrides=_persisted_overrides_for_request(request),
             status=Binary.StatusChoices.QUEUED,
-            retry_at=timezone.now() if request.auto_install else None,
+            # This row records an attempt already owned by plugin setup.
+            # A worker retry by basename would lose the requested path and
+            # version limits. Explicit queue jobs already have their own row.
+            retry_at=None,
         )
 
     def _process_cmd(self, request: BinaryRequestEvent) -> list[str]:

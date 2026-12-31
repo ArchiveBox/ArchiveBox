@@ -205,6 +205,29 @@ def test_binary_request_installs_env_binary_and_recovers_stale_cache(initialized
     assert Path(relibbed.abspath).resolve() == Path(host_binary).resolve()
 
 
+def test_failed_crawl_dependency_is_not_an_install_job(initialized_archive, recursive_test_site, hermetic_lib_dir):
+    from archivebox.tests.conftest import cli_env
+
+    missing = initialized_archive / "bin" / "wget"
+    env = cli_env(wget=True, WGET_BINARY=str(missing), ABXPKG_LIB_DIR=str(hermetic_lib_dir))
+    result = run_archivebox_cmd(["add", "--plugins=wget", recursive_test_site["root_url"]], cwd=initialized_archive, env=env)
+    assert result.returncode == 0, result.stderr
+    with use_archivebox_db(initialized_archive):
+        binary = Binary.objects.get(name=missing.name)
+        process = Process.objects.get(binary=binary, process_type=Process.TypeChoices.BINARY)
+        assert process.exit_code == 1
+        assert str(missing) in process.stderr
+        assert binary.retry_at is None
+
+    # A later worker would retry the basename without the original path constraint.
+    result = run_archivebox_cmd(["run"], cwd=initialized_archive, env=env)
+    assert result.returncode == 0, result.stderr
+    with use_archivebox_db(initialized_archive):
+        assert Process.objects.filter(binary=binary, process_type=Process.TypeChoices.BINARY).count() == 1
+        assert not Binary.objects.get(pk=binary.pk).abspath
+    assert not missing.exists()
+
+
 def test_missing_binary_request_stays_queued_then_recovers_when_provider_can_resolve(initialized_archive):
     name = "httpie"
     provider_bin_dir = initialized_archive / "lib" / "pip" / "venv" / "bin"
