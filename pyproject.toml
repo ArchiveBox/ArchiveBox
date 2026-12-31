@@ -41,7 +41,7 @@ dependencies = [
     ### Django libraries
     "setuptools>=84.1.0",   # for: django 5 on python >=3.12, distutils is no longer in stdlib but django 5.1 expects distutils (TODO: check if this can be removed eventually)
     "django>=6.1.4",
-    "django-abxbus @ https://github.com/ArchiveBox/django-abxbus/archive/9e9742b049a60e0bf12cdd73eac154bd0292aaa3.tar.gz",
+    "django-abxbus @ https://github.com/ArchiveBox/django-abxbus/archive/84c9e190f8fed0a3337b95595b0522df12bd0cc0.tar.gz",
     "django-abxconfig @ https://github.com/ArchiveBox/django-abxconfig/archive/2c405b36774cf5d840c63f25007d33e0db6c682e.tar.gz",
     "django-abx-plugins @ https://github.com/ArchiveBox/django-abx-plugins/archive/b711b22a3a7f57e068a78a06e1e1db36d8347a70.tar.gz",
     "django-admin-change-form @ https://github.com/ArchiveBox/django-admin-change-form/archive/f8cbf7d9d24f3a400583bf177d206a391dc066d4.tar.gz",
@@ -53,7 +53,7 @@ dependencies = [
     "django-live-progress @ https://github.com/ArchiveBox/django-live-progress/archive/ad7241de2ffe443b318a0e7caf2c35b4a640d35d.tar.gz",
     "django-machine-process @ https://github.com/ArchiveBox/django-machine-process/archive/a581aef2e06b933ad6bc39d292a920c79ac5167b.tar.gz",
     "django-migration-live-progress @ https://github.com/ArchiveBox/django-migration-live-progress/archive/79efb41821b0f1490606f0b70f50793745828d54.tar.gz",
-    "django-model-workers @ https://github.com/ArchiveBox/django-model-workers/archive/ed27a07f38a022c94cbb41c144c0c66f90edecef.tar.gz",
+    "django-model-workers @ https://github.com/ArchiveBox/django-model-workers/archive/5f90ba6782db002298b4815043f857e6dc0bd778.tar.gz",
     "django-permission-grid @ https://github.com/ArchiveBox/django-permission-grid/archive/7846656b45eadf1fbbd61b48488a96fb59c303fa.tar.gz",
     "django-record-picker>=0.1.0",
     "django-rules-engine @ https://github.com/ArchiveBox/django-rules-engine/archive/89f8b89280bfed8b91011e0f8ba5bea4437c1187.tar.gz",
