@@ -941,32 +941,49 @@ def test_crawl_setup_failure_preserves_unattempted_snapshots(tmp_path):
 
 
 @pytest.mark.django_db(transaction=True)
-def test_crawl_runner_preflights_plugins_before_crawl_lifecycle(tmp_path):
-    from abx_dl.events import CrawlEvent, CrawlSetupEvent, InstallEvent
-    from archivebox.base_models.models import get_or_create_system_user_pk
+@pytest.mark.parametrize("algorithm", ["urls-one-by-one", "urls-all-at-once"])
+def test_crawl_runner_installs_plugins_in_crawl_setup(client, api_headers, recursive_test_site, cached_abxpkg_lib_dir, algorithm):
+    from abx_dl.events import CrawlEvent, InstallEvent
+    from abxpkg.binary_service import BinaryRequestEvent
     from archivebox.crawls.models import Crawl
     from archivebox.workers.runner import CrawlRunner
 
-    crawl = Crawl.objects.create(
-        urls="https://example.com",
-        config={
-            "ABXPKG_LIB_DIR": str(tmp_path / "lib"),
-            "PLUGINS": "base",
-            "CHROME_BINARY": "",
+    response = client.post(
+        "/api/v1/crawls/crawls",
+        data={
+            "urls": [recursive_test_site["root_url"]],
+            "config": {
+                "PLUGINS": "chrome,wget,screenshot",
+                "CRAWL_ALGORITHM": algorithm,
+                "ABXPKG_LIB_DIR": str(cached_abxpkg_lib_dir),
+                "CHROME_HEADLESS": True,
+                "CHROME_SANDBOX": False,
+                "CHROME_ISOLATION": "crawl",
+            },
         },
-        created_by_id=get_or_create_system_user_pk(),
+        content_type="application/json",
+        **api_headers,
     )
-    runner = CrawlRunner(crawl)
-    event_order = []
-    runner.bus.on(InstallEvent, lambda _event: event_order.append(InstallEvent))
-    runner.bus.on(CrawlEvent, lambda _event: event_order.append(CrawlEvent))
-    runner.bus.on(CrawlSetupEvent, lambda _event: event_order.append(CrawlSetupEvent))
+    assert response.status_code == 200, response.content
+    crawl = Crawl.objects.get(pk=response.json()["id"])
+    runner = CrawlRunner(crawl, show_progress=False)
+    requests = []
+    runner.bus.on(BinaryRequestEvent, lambda event: requests.append(event))
+    events = []
+    for event_type in (CrawlEvent, CrawlSetupEvent, InstallEvent, CrawlStartEvent):
+        runner.bus.on(event_type, lambda event: events.append(event))
 
     asyncio.run(runner.run())
 
-    assert event_order.count(InstallEvent) == 1
-    assert event_order.index(InstallEvent) < event_order.index(CrawlEvent)
-    assert event_order.index(InstallEvent) < event_order.index(CrawlSetupEvent)
+    # Both algorithms must finish one installation inside setup before
+    # admitting snapshots. A separate installation can outlive its crawl.
+    assert [type(event) for event in events] == [CrawlEvent, CrawlSetupEvent, InstallEvent, CrawlStartEvent]
+    execution, setup, install, start = events
+    assert setup.event_parent_id == start.event_parent_id == execution.event_id
+    assert install.event_parent_id == setup.event_id
+    assert requests
+    assert all(request.event_parent_id == install.event_id and request.auto_install for request in requests)
+    assert {"chrome", "wget"} <= {request.extra_context["plugin_name"] for request in requests}
 
 
 @pytest.mark.django_db(transaction=True)

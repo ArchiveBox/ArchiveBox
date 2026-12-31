@@ -716,7 +716,6 @@ class CrawlRunner(GroupRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict[s
                 config=normalize_runtime_config(runtime_config),
                 derived_config=normalize_runtime_config(self.derived_config),
                 runtime="archivebox",
-                auto_install=True,
                 emit_jsonl=False,
                 env_filter=filter_crawl_env,
             ),

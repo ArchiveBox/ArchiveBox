@@ -12,7 +12,6 @@ from typing import TYPE_CHECKING
 from uuid import UUID
 
 if TYPE_CHECKING:
-    from abx_dl.models import Hook, Plugin
     from abx_dl.services.crawl_service import CrawlService
     from abx_dl.services.snapshot_service import SnapshotService
 
@@ -29,6 +28,7 @@ class BaseAlgorithm(ABC):
     start_profile: StartProfile | None
     setup: Task | None
     refill: Event | None
+    crawl_service: Callable[..., CrawlService]
     snapshot_service: Callable[..., SnapshotService]
 
     @abstractmethod
@@ -58,15 +58,6 @@ class BaseAlgorithm(ABC):
         slots: int,
         pending: Callable[[Sequence[K | str], int], Awaitable[list[K]]],
     ) -> Iterable[K]: ...
-
-    @abstractmethod
-    async def crawl_service(
-        self,
-        install_plugins: list[Plugin],
-        setup_hooks: list[tuple[Plugin, Hook]],
-        install: Callable[[list[Plugin]], Awaitable[None]],
-        finish_setup: Callable[[list[Plugin]], Awaitable[None]],
-    ) -> Callable[..., CrawlService]: ...
 
 
 @cache
