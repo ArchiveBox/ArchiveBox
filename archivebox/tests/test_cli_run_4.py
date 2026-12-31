@@ -26,8 +26,10 @@ import psutil
 import pytest
 
 from archivebox.tests.conftest import (
+    api_auth_headers,
     cleanup_process_group,
     cli_env,
+    create_admin_and_token,
     create_test_url,
     parse_jsonl_output,
     pid_is_alive,
@@ -462,9 +464,8 @@ class TestRunWithArchiveResult:
 
     @pytest.mark.django_db(transaction=True)
     @pytest.mark.parametrize("handoff", [False, True])
-    def test_run_keeps_plugin_requests_on_each_snapshot(self, initialized_archive, recursive_test_site, handoff):
+    def test_run_keeps_plugin_requests_on_each_snapshot(self, client, initialized_archive, recursive_test_site, handoff):
         from archivebox.core.models import Snapshot
-        from archivebox.crawls.models import Crawl
         from archivebox.machine.models import Machine
         from archivebox.tests.test_orm_helpers import use_archivebox_db
 
@@ -479,7 +480,22 @@ class TestRunWithArchiveResult:
         requests = [
             {"type": "ArchiveResult", "snapshot_id": row["id"], "plugin": plugin} for row, plugin in zip(rows[:2], plugins, strict=True)
         ]
+
+        def set_affinity(pin: str) -> None:
+            # Reassigning a queued crawl also releases reservations on the
+            # previous machine. Exercise the same transition as the UI.
+            response = client.patch(
+                f"/api/v1/crawls/crawl/{crawl_id}",
+                data={"config": {"CRAWL_AFFINITY": pin}, "delete_existing_snapshots": False},
+                content_type="application/json",
+                **headers,
+            )
+            assert response.status_code == 200, response.content
+            assert response.json()["config"]["CRAWL_AFFINITY"] == pin
+            assert response.json()["delete_existing_snapshots"] is False
+
         if handoff:
+            headers = api_auth_headers(create_admin_and_token(initialized_archive), django_client=True)
             # A full Snapshot must clear earlier retries and take precedence
             # over a partial request in the same input, only for this URL.
             run_archivebox_cmd(
@@ -492,7 +508,7 @@ class TestRunWithArchiveResult:
             with use_archivebox_db(initialized_archive):
                 pin = f'~hostname__exact:"{Machine.current().hostname}"'
                 assert Snapshot.objects.get(pk=rows[2]["id"]).config["RETRY_PLUGINS"] == ["hashes"]
-                Crawl.objects.filter(pk=crawl_id).update(config={"CRAWL_AFFINITY": pin})
+                set_affinity(pin)
         else:
             # A result without a named plugin requests the configured capture.
             requests.append({"type": "ArchiveResult", "snapshot_id": rows[2]["id"], "plugin": ""})
@@ -506,8 +522,9 @@ class TestRunWithArchiveResult:
                     assert snapshot.config.get("RETRY_PLUGINS") == selection
                     assert snapshot.status == Snapshot.StatusChoices.QUEUED
                     assert not snapshot.archiveresult_set.exists()
-                Crawl.objects.filter(pk=crawl_id).update(config={})
-            run_archivebox_cmd(["run", f"--crawl-id={crawl_id}"], cwd=initialized_archive, env=env, check=True, timeout=90)
+                set_affinity("")
+            resumed = run_archivebox_cmd(["run", f"--crawl-id={crawl_id}"], cwd=initialized_archive, env=env, timeout=90)
+            assert resumed.returncode == 0, resumed.stderr
 
         with use_archivebox_db(initialized_archive):
             for row, selection in zip(rows, expected, strict=True):
