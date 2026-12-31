@@ -1461,6 +1461,8 @@ print(local)
         tmp_path,
     ):
         import hashlib
+        import json
+        import psutil
         import sys
         import time
 
@@ -1512,23 +1514,25 @@ print(local)
 
         runner = Thread(target=run_snapshot, name="archivebox-test-screencast-runner")
         runner.start()
-        writer = None
+        browser = None
         try:
             assert painted_http_server.request_started.wait(timeout=60)
             deadline = time.monotonic() + 90
             while time.monotonic() < deadline:
                 assert errors == []
                 assert not list(durable_dir.glob("*.jpg")), "Live frames must not churn durable archive storage"
-                if writer is None and frame.is_file():
+                if browser is None and frame.is_file():
                     assert frame.read_bytes().startswith(b"\xff\xd8\xff")
                     process = Process.objects.get(pwd=str(durable_dir), status=Process.StatusChoices.RUNNING)
                     assert process.pid and process.started_at
-                    # The producer now samples even static pages. Pause the real
-                    # writer to exercise serving an aged frame while it is alive.
                     writer = process.proc
                     assert writer is not None
                     assert any("chrome_screencast" in arg for arg in writer.cmdline())
-                    writer.suspend()
+                    # Pause Chrome so the live writer stops receiving fresh frames.
+                    # Suspending the writer itself can block asyncio in waitpid on macOS.
+                    pid = json.loads((Path(snapshot.output_dir) / "chrome/browser.json").read_text())["pid"]
+                    browser = next(child for child in psutil.Process().children(recursive=True) if child.pid == pid)
+                    browser.suspend()
                 if frame.is_file() and time.time() - frame.stat().st_mtime > 16:
                     break
                 time.sleep(0.1)
@@ -1564,8 +1568,8 @@ print(local)
             assert b"".join(image_response.streaming_content) == frame.read_bytes()
         finally:
             try:
-                if writer is not None and writer.is_running():
-                    writer.resume()
+                if browser is not None and browser.is_running():
+                    browser.resume()
             finally:
                 runner.join(timeout=120)
         assert not runner.is_alive()
