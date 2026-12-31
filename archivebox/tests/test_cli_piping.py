@@ -354,7 +354,10 @@ def test_binary_run_processes_unclaimed_request(initialized_archive, scheduled):
 
     with use_archivebox_db(initialized_archive):
         binary = Binary.objects.create(
-            machine=Machine.current(), name="python3", binproviders="env", retry_at=timezone.now() if scheduled else None
+            machine=Machine.current(),
+            name="python3",
+            binproviders="env",
+            retry_at=timezone.now() if scheduled else None,
         )
         request = json.dumps(binary.to_json()) + "\n"
     result = run_archivebox_cmd(["run"], cwd=initialized_archive, stdin=request)
