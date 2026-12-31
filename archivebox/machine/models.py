@@ -787,17 +787,15 @@ class Process(machine_models.Process, ModelWithDeleteAfter):
 
     @property
     def rule_worker(self):
-        if self.process_type == self.TypeChoices.WORKER:
-            if self.worker_type == "rules":
-                return self
-            # Native actions run inside the worker and have no PID of
-            # their own. Script actions are hooks with independent PIDs.
-            if self.worker_type == "rule" and self.parent and self.parent.worker_type == "rules":
-                return self.parent
+        if self.worker_type == "rules":
+            return self
+        if self.worker_type == "rule" and self.parent and self.parent.worker_type == "rules":
+            return self.parent
         return None
 
     def poll(self) -> int | None:
-        if self.status != self.StatusChoices.RUNNING or not (worker := self.rule_worker):
+        # Native actions run inside the worker. Scripts have independent PIDs.
+        if self.process_type != self.TypeChoices.WORKER or self.status != self.StatusChoices.RUNNING or not (worker := self.rule_worker):
             return super().poll()
         if worker.is_running:
             return None
@@ -862,7 +860,7 @@ class Process(machine_models.Process, ModelWithDeleteAfter):
         for proc in cast(PagedQuerySet, running_children.order_by("pk")).paged_iterator(chunk_size=100):
             # A rule can outlive the command that started it. Only the
             # worker's own PID tells us whether it still owns the checkpoint.
-            if proc.rule_worker:
+            if proc.process_type == cls.TypeChoices.WORKER and proc.rule_worker:
                 cleaned += int(proc.poll() is not None)
                 continue
 
@@ -871,6 +869,10 @@ class Process(machine_models.Process, ModelWithDeleteAfter):
                     exit_code=proc.exit_code if proc.exit_code is not None else proc.unowned_exit_code(),
                 )
                 cleaned += 1
+                continue
+
+            # A live script still belongs to its worker after a server restart.
+            if proc.process_type == cls.TypeChoices.HOOK and (worker := proc.rule_worker) and worker.is_running:
                 continue
 
             # Transfers and account deletions own their exit status. Marking a

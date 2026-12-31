@@ -399,16 +399,29 @@ def test_rule_failure_timeout_and_recovery(editor, captures, blocking_http_serve
     assert set(Snapshot.objects.filter(tags__name="reviewed")) == set(captures[1:])
 
 
-@pytest.mark.parametrize("cleanup", [Process.cleanup_stale_running, Process.cleanup_orphaned_workers])
-def test_rule_worker_recovery(editor, captures, initialized_archive, blocking_http_server, cleanup):
+@pytest.mark.parametrize(
+    ("cleanup", "kind"),
+    [
+        (Process.cleanup_stale_running, "http_request"),
+        (Process.cleanup_orphaned_workers, "http_request"),
+        (Process.cleanup_orphaned_workers, "python"),
+    ],
+)
+def test_rule_worker_recovery(editor, captures, initialized_archive, blocking_http_server, cleanup, kind):
     from archivebox.tests.conftest import run_archivebox_cmd
 
+    url = blocking_http_server.url
+    request = (
+        {"type": kind, "code": f"from urllib.request import urlopen; print(urlopen({url!r}).read())"}
+        if kind == "python"
+        else {"type": kind, "method": "GET", "endpoint": url}
+    )
     hook = save_rule(
         editor,
         signal="CAPTURE_COMPLETED",
         actions=[
             {"type": "search", "query": "domain:castrio.me"},
-            {"type": "http_request", "method": "GET", "endpoint": blocking_http_server.url},
+            request,
         ],
     )
     # Let the initiating command exit while the worker is still serving the rule.
@@ -423,16 +436,22 @@ launch(Rule.objects.get(pk="{hook["id"]}"))
     job = runs().get()
     child = job.proc
     assert child and job.parent and not job.parent.is_running
-    try:
-        action = records(Rule.objects.get(pk=hook["id"])).get()
-        assert action.parent_id == job.pk
-        cleanup()
-        job.refresh_from_db()
+    action = records(Rule.objects.get(pk=hook["id"])).get()
+    assert action.parent_id == job.pk
+    cleanup()
+    job.refresh_from_db()
+    action.refresh_from_db()
+    assert job.status == action.status == "running"
+    if kind == "python":
+        assert action.proc and action.pid != job.pid
+        blocking_http_server.release_response.set()
+        assert wait_for_run(editor, job.pk)["succeeded"] == 1
         action.refresh_from_db()
-        assert job.status == action.status == "running"
-    finally:
-        child.kill()
-        child.wait(timeout=10)
+        assert action.status == "exited" and action.exit_code == 0
+        return
+
+    child.kill()
+    child.wait(timeout=10)
     assert blocking_http_server.request_peer_closed(10)
     cleanup()
     job.refresh_from_db()
