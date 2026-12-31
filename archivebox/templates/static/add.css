@@ -124,11 +124,9 @@
 }
 .start-paused .add-icon { color: var(--abx-muted); }
 .start-paused:hover { background: var(--abx-soft); }
-#more-options[open] > summary::after { margin-left: auto; }
-#schedule { position: relative; }
-#schedule > label { position: absolute; top: 3px; }
-#schedule .schedule-presets { padding-top: 30px; }
-#schedule .schedule-presets-shortcuts button { font-size: 13px; color: var(--abx-accent); padding: 4px; }
+#more-options[open] > summary::after, .crawl-options[open] > summary:has(#schedule-summary)::after { margin-left: auto; }
+#schedule > label { position: absolute; clip-path: inset(50%); }
+.crawl-options[open] > summary #schedule-summary { display: none; }
 .crawl-options .help-text, .section-description, #add-persona-status, #url-upload-status {
   color: var(--abx-muted);
   font-size: 12px;

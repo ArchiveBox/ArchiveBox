@@ -56,6 +56,11 @@ jobs:
           enable-cache: false
           cache-dependency-glob: uv.lock
 
+      - name: Use this run's Django packages
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: django-packages-${{ github.sha }}
+
       - name: Build every distribution
         run: |
           set -Eeuo pipefail
@@ -71,6 +76,7 @@ jobs:
           printf '%s\n' "$GITHUB_SHA" > dist/COMMIT_SHA
           uv run --no-cache --no-project python - <<'PY'
           import hashlib
+          import re
           import tarfile
           import tomllib
           import zipfile
@@ -92,6 +98,9 @@ jobs:
               for data in (wheel.read(metadata), sdist.extractfile(f"{prefix}/PKG-INFO").read()):
                   requirements = BytesParser().parsebytes(data).get_all("Requires-Dist", [])
                   assert requirements and not any("@" in dep for dep in requirements), requirements
+                  # A PyPI dependency on a bundled sibling would let installation overwrite its tested files.
+                  external = {re.split(r"[^a-zA-Z0-9_.-]", dep, maxsplit=1)[0].lower().replace("-", "_") for dep in requirements}
+                  assert bundled.isdisjoint(external), bundled & external
               for name in bundled:
                   for file in ("__init__.py", "LICENSE"):
                       assert wheel.read(f"{name}/{file}") == sdist.extractfile(f"{prefix}/{name}/{file}").read()

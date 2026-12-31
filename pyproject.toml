@@ -57,7 +57,7 @@ dependencies = [
     "django-permission-grid @ https://github.com/ArchiveBox/django-permission-grid/archive/7846656b45eadf1fbbd61b48488a96fb59c303fa.tar.gz",
     "django-record-picker>=0.1.0",
     "django-rules-engine>=0.1.0",
-    "django-schedule-presets @ https://github.com/ArchiveBox/django-schedule-presets/archive/e69cd5f3eb8dbbaa18c996cb63789c3dd62487b7.tar.gz",
+    "django-schedule-presets @ https://github.com/ArchiveBox/django-schedule-presets/archive/2b9cec85579b50faef618e8adfda88c1556c5553.tar.gz",
     "django-smart-folders @ https://github.com/ArchiveBox/django-smart-folders/archive/9144f1aaca992135d9906a132f365192c2b46e73.tar.gz",
     "django-sqlite-backend @ https://github.com/ArchiveBox/django-sqlite-backend/archive/16ba3cacac6728ea23af22e5a64c14ff45c11808.tar.gz",
     "django-streaming-zip @ https://github.com/ArchiveBox/django-streaming-zip/archive/f3ff770966ae818646717deacb8d799a8f25cafc.tar.gz",

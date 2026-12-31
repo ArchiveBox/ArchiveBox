@@ -1443,7 +1443,7 @@
         if (!scheduleSummary) return;
         const selected = Array.from(pluginToggles).filter(toggle => toggle.checked).length;
         document.getElementById('plugin-summary').textContent = selected ? `${selected} selected` : 'Default capture plugins';
-        scheduleSummary.textContent = fields.schedule.value.trim() || 'Run once';
+        scheduleSummary.textContent = fields.schedule.dataset.scheduleSummary || fields.schedule.value.trim() || 'Run once';
     }
     function queueSummaries() {
         // Plugin presets may change dozens of controls in the same frame.

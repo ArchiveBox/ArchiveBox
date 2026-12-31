@@ -63,9 +63,13 @@ jobs:
               output.write('public-tests=' + json.dumps(public, separators=(',', ':')) + '\n')
           PYDISCOVER
 
+  django-packages:
+    needs: discover-tests
+    uses: ./.github/workflows/django-packages.yml
+
   provider-capture:
     name: Authenticated provider replay
-    needs: discover-tests
+    needs: [discover-tests, django-packages]
     if: needs.discover-tests.outputs.provider-tests != '[]' && github.repository == 'ArchiveBox/ArchiveBox'
     runs-on: ubuntu-26.04
     environment: provider-capture
@@ -103,6 +107,11 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y xvfb xauth poppler-utils
+      - name: Use this run's Django packages
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: django-packages-${{ github.sha }}
+
       - name: Install locked test dependencies
         run: uv sync --no-cache --locked --dev --no-sources
       - &chrome-sandbox-checkout
@@ -216,7 +225,7 @@ jobs:
 
   public-replay:
     name: Public iCloud replay
-    needs: discover-tests
+    needs: [discover-tests, django-packages]
     if: needs.discover-tests.outputs.public-tests != '[]' && github.repository == 'ArchiveBox/ArchiveBox'
     runs-on: ubuntu-26.04
     permissions:
@@ -267,6 +276,11 @@ jobs:
           apt_sources=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
           sudo apt-get "${apt_sources[@]}" update
           sudo apt-get "${apt_sources[@]}" install -y xvfb xauth poppler-utils
+      - name: Use this run's Django packages
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: django-packages-${{ github.sha }}
+
       - name: Install locked test dependencies
         run: uv sync --no-cache --locked --dev --no-sources
       - *chrome-sandbox-checkout

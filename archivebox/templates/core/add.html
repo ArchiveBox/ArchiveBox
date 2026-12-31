@@ -292,10 +292,6 @@
                         {{ form.schedule.label_tag }}
                         {{ form.schedule }}
                         {% if form.schedule.errors %}<div class="error">{{ form.schedule.errors }}</div>{% endif %}
-                        <div class="help-text">
-                            <code>0 */6 * * *</code> runs every 6 hours.
-                            <a href="https://crontab.guru/" target="_blank" rel="noopener">Cron Format Helper</a>
-                        </div>
                     </div>
                 </details>
                 {% endif %}

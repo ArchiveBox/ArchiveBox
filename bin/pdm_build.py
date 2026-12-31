@@ -36,6 +36,7 @@ def _bundle_django_packages(context: Context) -> None:
 
     with (context.root / "uv.lock").open("rb") as lock:
         hashes = {pkg["source"]["url"]: pkg["sdist"]["hash"] for pkg in tomllib.load(lock)["package"] if "url" in pkg["source"]}
+    bundled = {dep.split(" @ ")[0] for dep in urls}
     requirements = [f"{dep} --hash={hashes[dep.split(' @ ')[1]]}" for dep in sorted(urls)]
     with tempfile.TemporaryDirectory() as tmp:
         subprocess.run(
@@ -53,9 +54,12 @@ def _bundle_django_packages(context: Context) -> None:
             shutil.copytree(Path(tmp) / package, target)
             shutil.copyfile(next(Path(tmp).glob(f"{package}-*.dist-info/licenses/LICENSE")), target / "LICENSE")
             context.config.data["tool"]["pdm"]["build"]["includes"].append(f"{package}/")
-            # A bundled package can require another one by URL. Both are
-            # already in the wheel, and PyPI rejects even transitive URLs here.
-            dependencies.extend(dep for dep in dist.requires or [] if dep not in dependencies and dep not in urls)
+            # Siblings may declare older URLs or version ranges. Requiring
+            # them again would install a second copy over the bundled code.
+            for dep in dist.requires or []:
+                name = re.split(r"[^a-zA-Z0-9_.-]", dep, maxsplit=1)[0].lower().replace("_", "-")
+                if name not in bundled and dep not in dependencies:
+                    dependencies.append(dep)
 
 
 def pdm_build_update_files(context: Context, files: dict[str, Path]) -> None:

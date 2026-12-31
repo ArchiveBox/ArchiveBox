@@ -9,7 +9,12 @@ concurrency:
 # The diagnostic uploads public evidence, so its process and children
 # must have no account credentials in the environment.
 jobs:
+  django-packages:
+    if: github.ref == 'refs/heads/dev'
+    uses: ./.github/workflows/django-packages.yml
+
   diagnose:
+    needs: django-packages
     if: github.ref == 'refs/heads/dev'
     runs-on: ubuntu-26.04
     timeout-minutes: 20
@@ -33,6 +38,11 @@ jobs:
       with:
         version: 0.14.0
         enable-cache: 'false'
+    - name: Use this run's Django packages
+      uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      with:
+        name: django-packages-${{ github.sha }}
+
     - name: Install ArchiveBox and screenshot dependencies
       run: uv sync --no-cache --frozen
     - name: Install the matching Chrome sandbox helper

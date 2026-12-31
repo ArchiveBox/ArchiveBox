@@ -361,7 +361,7 @@ requires-dist = [
     { name = "django-permission-grid", url = "https://github.com/ArchiveBox/django-permission-grid/archive/7846656b45eadf1fbbd61b48488a96fb59c303fa.tar.gz" },
     { name = "django-record-picker", specifier = ">=0.1.0" },
     { name = "django-rules-engine", specifier = ">=0.1.0" },
-    { name = "django-schedule-presets", url = "https://github.com/ArchiveBox/django-schedule-presets/archive/e69cd5f3eb8dbbaa18c996cb63789c3dd62487b7.tar.gz" },
+    { name = "django-schedule-presets", url = "https://github.com/ArchiveBox/django-schedule-presets/archive/2b9cec85579b50faef618e8adfda88c1556c5553.tar.gz" },
     { name = "django-signal-webhooks", specifier = ">=0.3.0" },
     { name = "django-smart-folders", url = "https://github.com/ArchiveBox/django-smart-folders/archive/9144f1aaca992135d9906a132f365192c2b46e73.tar.gz" },
     { name = "django-sqlite-backend", url = "https://github.com/ArchiveBox/django-sqlite-backend/archive/16ba3cacac6728ea23af22e5a64c14ff45c11808.tar.gz" },
@@ -1523,12 +1523,12 @@ wheels = [
 [[package]]
 name = "django-schedule-presets"
 version = "0.1.0"
-source = { url = "https://github.com/ArchiveBox/django-schedule-presets/archive/e69cd5f3eb8dbbaa18c996cb63789c3dd62487b7.tar.gz" }
+source = { url = "https://github.com/ArchiveBox/django-schedule-presets/archive/2b9cec85579b50faef618e8adfda88c1556c5553.tar.gz" }
 dependencies = [
     { name = "croniter" },
     { name = "django" },
 ]
-sdist = { hash = "sha256:b546b09fd9a1375c93a752f35c7804d1d14ff4886b170d37eb5e33d896e717d8" }
+sdist = { hash = "sha256:50771d5bad7ba2e1037bcc46caffc9e84d97aab3cfc69aed30e73a319643b30b" }
 
 [package.metadata]
 requires-dist = [

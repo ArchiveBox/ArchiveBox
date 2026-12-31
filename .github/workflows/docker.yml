@@ -76,6 +76,12 @@ jobs:
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
           echo "Building dev at $sha (queued by $GITHUB_SHA)"
 
+      - name: Use this run's Django packages
+        if: steps.tip.outputs.sha == github.sha
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: django-packages-${{ github.sha }}
+
       # An earlier caller may already have built this push while it was
       # preparing its version. Only import a complete pair from our own
       # dev push workflow. Full validation still runs in this commit's CI.
@@ -85,8 +91,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -Eeuo pipefail
+          # The same ArchiveBox revision may have been built against older Django packages.
+          lock="$(sha256sum uv.lock | cut -d' ' -f1)"
           api="repos/$GITHUB_REPOSITORY/actions"
-          run="$(gh api "$api/artifacts?name=dev-image-$GITHUB_SHA" --jq '.artifacts[] | select(.expired == false) | .workflow_run.id' | sed -n '1p')"
+          run="$(gh api "$api/artifacts?name=dev-image-$GITHUB_SHA-$lock" --jq '.artifacts[] | select(.expired == false) | .workflow_run.id' | sed -n '1p')"
           [[ -n "$run" ]] || exit 0
           gh api "$api/runs/$run" | jq -e --arg repo "$GITHUB_REPOSITORY" '
             .event == "push" and .head_branch == "dev" and .head_repository.full_name == $repo and .path == ".github/workflows/ci.yml"' >/dev/null
@@ -113,8 +121,19 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  build:
+  django-packages:
     needs: source
+    # A queued build can select a newer ArchiveBox checkout. Never
+    # overwrite its version and dependencies with the earlier caller's.
+    if: >-
+      !cancelled() && !failure() &&
+      (inputs.source_ref != '' || (needs.source.outputs.source_ref != '' && needs.source.outputs.source_ref != github.sha))
+    uses: ./.github/workflows/django-packages.yml
+    with:
+      source_ref: ${{ needs.source.outputs.source_ref || inputs.source_ref }}
+
+  build:
+    needs: [source, django-packages]
     # PRs, main, manual builds and reruns keep their original exact SHA.
     if: ${{ !cancelled() && !failure() && !needs.source.outputs.reused }}
     env:
@@ -145,6 +164,11 @@ jobs:
           set -Eeuo pipefail
           [[ "$SOURCE_REF" =~ ^[0-9a-f]{40}$ ]]
           [[ "$(git rev-parse HEAD)" == "$SOURCE_REF" ]]
+
+      - name: Use this run's Django packages
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: django-packages-${{ env.SOURCE_REF }}
 
       # A manual build can check out an arbitrary SHA. Grant tailnet access
       # only on trusted pushes, before the runner installs the Docker tools.
@@ -627,6 +651,7 @@ jobs:
           mkdir -p /tmp/digests
           digest="${{ steps.docker_build.outputs.digest }}"
           touch "/tmp/digests/${digest#sha256:}"
+          echo "DJANGO_LOCK=$(sha256sum uv.lock | cut -d' ' -f1)" >> "$GITHUB_ENV"
           printf '%s\n' "$SOURCE_REF" > /tmp/digests/source-ref
           printf '%s\n' "$ABX_DL_IMAGE_REF" > "/tmp/digests/abx-dl-image-$ARTIFACT_NAME"
 
@@ -645,7 +670,7 @@ jobs:
         if: inputs.defer_validation && env.SOURCE_REF != github.sha && matrix.platform == 'linux/amd64'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: dev-image-${{ env.SOURCE_REF }}
+          name: dev-image-${{ env.SOURCE_REF }}-${{ env.DJANGO_LOCK }}
           path: /tmp/digests/source-ref
           if-no-files-found: error
           retention-days: 1
