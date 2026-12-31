@@ -734,10 +734,34 @@ def test_cancel_one_snapshot_stops_wget_and_runs_next_url(initialized_archive, b
 
 
 @pytest.mark.timeout(120)
-def test_rest_crawl_delete_stops_active_capture_without_waiting_for_origin(initialized_archive, blocking_http_server):
+@pytest.mark.parametrize("source", ["api", "cli", "admin", "bulk"])
+def test_rest_crawl_delete_stops_active_capture_without_waiting_for_origin(client, initialized_archive, blocking_http_server, source):
     port = get_free_port()
     env = cli_env(live=True, server=True, port=port, PLUGINS="wget", SAVE_WGET="True", SEARCH_BACKEND_ENGINE="sqlite")
     api_token = create_admin_and_token(initialized_archive)
+
+    if source == "cli":
+        # Pause the second selection before starting the runner so that it
+        # cannot claim this URL while the test is opening the active request.
+        with use_archivebox_db(initialized_archive):
+            created = api_client_request(
+                client,
+                "post",
+                "/api/v1/crawls/crawls",
+                api_token=api_token,
+                payload={"urls": [blocking_http_server.url]},
+            )
+            assert created.status_code == 200, created.content
+            paused_id = created.json()["id"]
+            paused = api_client_request(
+                client,
+                "patch",
+                f"/api/v1/crawls/crawl/{paused_id}",
+                api_token=api_token,
+                payload={"action": "pause"},
+            )
+            assert paused.status_code == 200, paused.content
+            assert paused.json()["status"] == "paused"
 
     try:
         start_archivebox_server(initialized_archive, port=port, env=env)
@@ -761,11 +785,40 @@ def test_rest_crawl_delete_stops_active_capture_without_waiting_for_origin(initi
             snapshot = crawl.snapshot_set.get()
             paths = (Path(crawl.output_dir), Path(snapshot.output_dir))
 
+        if source in {"admin", "bulk"}:
+            from archivebox.tests.test_ui_public_snapshot import _login_admin_over_full_server
+
+            session, csrf = _login_admin_over_full_server(port)
+            path = f"/admin/crawls/crawl/{crawl_id}/delete/" if source == "admin" else "/admin/crawls/crawl/"
+            data = {"csrfmiddlewaretoken": csrf, "post": "yes"}
+            if source == "bulk":
+                data.update(action="delete_selected_batched", index="0", _selected_action=crawl_id)
+
         delete_timeout = 7
         delete_deadline = monotonic() + delete_timeout
-        deleted = live_api_request(port, "delete", f"/api/v1/crawls/crawl/{crawl_id}", api_token=api_token, timeout=delete_timeout)
-        assert deleted.status_code == 200, deleted.text
-        assert deleted.json()["deleted_snapshots"] == 1
+        if source == "api":
+            deleted = live_api_request(port, "delete", f"/api/v1/crawls/crawl/{crawl_id}", api_token=api_token, timeout=delete_timeout)
+            assert deleted.status_code == 200, deleted.text
+            assert deleted.json()["deleted_snapshots"] == 1
+        elif source == "cli":
+            result = run_archivebox_cmd(
+                ["crawl", "delete", "--yes"],
+                input="\n".join(json.dumps({"type": "Crawl", "id": pk}) for pk in (crawl_id, paused_id)),
+                cwd=initialized_archive,
+                env=env,
+                check=True,
+                timeout=delete_timeout,
+            )
+            assert "Deleted 2 crawls" in result.stderr
+        else:
+            with session:
+                response = session.post(
+                    f"http://admin.archivebox.localhost:{port}{path}",
+                    data=data,
+                    allow_redirects=False,
+                    timeout=delete_timeout,
+                )
+            assert response.status_code == 302, response.text
         assert not blocking_http_server.release_response.is_set()
         # The origin can observe wget's socket close just after DELETE returns.
         assert blocking_http_server.request_peer_closed(timeout=max(0, delete_deadline - monotonic())), (
@@ -773,6 +826,8 @@ def test_rest_crawl_delete_stops_active_capture_without_waiting_for_origin(initi
         )
         with use_archivebox_db(initialized_archive):
             assert not Crawl.objects.filter(id=crawl_id).exists()
+            if source == "cli":
+                assert not Crawl.objects.filter(pk=paused_id).exists()
             assert not Snapshot.objects.filter(pk=snapshot.pk).exists()
         assert not paths[0].exists()
         assert list(paths[1].iterdir()) == [paths[1] / "DELETED_AT.txt"]

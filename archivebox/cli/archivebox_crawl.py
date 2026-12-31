@@ -351,7 +351,15 @@ def delete_cmd(yes: bool, dry_run: bool):
     from archivebox.cli.cli_util import delete_records
     from archivebox.crawls.models import Crawl
 
-    sys.exit(delete_records(Crawl, yes=yes, dry_run=dry_run, preview=lambda row: row.urls[:50].replace("\n", " ") + "..."))
+    sys.exit(
+        delete_records(
+            Crawl,
+            yes=yes,
+            dry_run=dry_run,
+            preview=lambda row: row.urls[:50].replace("\n", " ") + "...",
+            delete=Crawl.delete_selected,
+        ),
+    )
 
 
 @main.command("transfer-owner", hidden=True)

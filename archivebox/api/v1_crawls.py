@@ -422,23 +422,7 @@ def patch_crawl(request: HttpRequest, crawl_id: str, data: CrawlUpdateSchema):
 def delete_crawl(request: HttpRequest, crawl_id: str):
     crawl = get_crawl_by_ref(crawl_id)
     crawl_id_str = str(crawl.id)
-    # request_delete reads folder membership before its UPDATE. Reserve the
-    # SQLite writer first so a concurrent runner can't invalidate that read.
-    with sqlite_immediate_transaction_mode("default"), transaction.atomic():
-        # The runner must stop these output writers before normal cancellation
-        # cleanup, or DELETE waits for their graceful shutdown under the crawl lock.
-        crawl.snapshot_set.filter(status=Snapshot.StatusChoices.STARTED).request_delete()
-        # Include requests already pending when the worker starts draining.
-        requested = crawl.snapshot_set.filter(status=Snapshot.DELETING_STATE).count()
-        crawl.cancel()
-
-    from archivebox.crawls.locks import crawl_lifecycle_lock
-    from archivebox.workers.runner import run_pending_crawls
-
-    with crawl_lifecycle_lock(crawl_id_str):
-        # Cancellation still needs to settle open children, but a sealed
-        # child awaiting a plugin retry is already safe to remove.
-        run_pending_crawls(crawl_id=crawl_id_str, daemon=False, skip_sealed_snapshot_maintenance=True)
+    requested = crawl.stop_for_delete()
     # The worker may already have removed the requested rows. Count the
     # other children after writers stop, including any added during cancellation.
     # Directory resolution and removal must run outside the lifecycle lock.
