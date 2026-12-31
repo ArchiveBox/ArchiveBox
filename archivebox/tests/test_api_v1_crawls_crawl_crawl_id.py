@@ -670,10 +670,13 @@ def test_cancel_waiting_snapshot_releases_lease_while_same_host_is_busy(initiali
         urls = [recursive_test_site["root_url"], blocking_http_server.url, blocking_http_server.url + "next"]
         added = live_api_request(port, "post", "/api/v1/cli/add", api_token=token, json={"urls": urls, "depth": 0, "plugins": "wget"})
         assert added.status_code == 200, added.text
+        # Both captures must start before we can exercise cancellation. CPU
+        # pressure can hold the runner at one slot for ten seconds, so share
+        # the origin's startup budget instead of racing the next admission.
+        deadline = monotonic() + 35
         assert blocking_http_server.request_started.wait(35)
         with use_archivebox_db(initialized_archive):
             crawl = Crawl.objects.get(id=added.json()["result"]["crawl_id"])
-            deadline = monotonic() + 10
             while crawl.snapshot_set.filter(status="started").count() != 2 and monotonic() < deadline:
                 sleep(0.05)
             assert crawl.snapshot_set.filter(status="started").count() == 2
