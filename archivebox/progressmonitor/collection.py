@@ -465,7 +465,12 @@ def collection_summary(user, *, public=False, refresh=True):
                     logging.getLogger(__name__).exception("Could not refresh collection totals")
 
         refresh_in_background(
-            key, refresh_counts, lock=_refresh_lock, backend=collection_cache, context=refresh_context, name="collection-summary"
+            key,
+            refresh_counts,
+            lock=_refresh_lock,
+            backend=collection_cache,
+            context=refresh_context,
+            name="collection-summary",
         )
     return summary
 

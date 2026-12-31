@@ -47,7 +47,11 @@ def test_cli_query_defaults(client, tmp_path, api_admin_user, api_headers):
     for command in ("search", "update", "remove"):
         for pattern in ("  ", "(site:python.org"):
             response = api_client_request(
-                client, "post", f"/api/v1/cli/{command}", payload={"filter_patterns": [pattern]}, headers=api_headers
+                client,
+                "post",
+                f"/api/v1/cli/{command}",
+                payload={"filter_patterns": [pattern]},
+                headers=api_headers,
             )
             assert response.status_code == 400, response.content
     assert Snapshot.objects.count() == len(urls)
