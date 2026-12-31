@@ -11,32 +11,19 @@ from archivebox.misc.util import docstring, enforce_types
 
 
 EVENT_FLOW_DIAGRAM = """
-┌─────────────────────────────────────────────────────────────────────────────┐
-│                           ArchiveBox / abx-dl Flow                         │
-├─────────────────────────────────────────────────────────────────────────────┤
-│                                                                             │
-│  InstallEvent                                                               │
-│    └─ config.json > required_binaries                                       │
-│         └─ BinaryRequestEvent                                               │
-│              └─ abxpkg BinaryService builtin providers                      │
-│                   └─ BinaryEvent                                            │
-│                        └─ ArchiveBox DB history projection                  │
-│                                                                             │
-│  CrawlEvent                                                                 │
-│    └─ CrawlSetupEvent                                                       │
-│         └─ on_CrawlSetup__*                                                 │
-│                                                                             │
-│  CrawlStartEvent                                                            │
-│    └─ SnapshotEvent                                                         │
-│         └─ on_Snapshot__*                                                   │
-│              └─ ArchiveResult / Snapshot / Tag                              │
-│                                                                             │
-│  SnapshotCleanupEvent  -> internal cleanup, no direct hook family           │
-│  CrawlCleanupEvent     -> internal cleanup, no direct hook family           │
-│                                                                             │
-│  ArchiveBox projects bus events into the DB; it no longer drives plugin     │
-│  execution through the old queued model executor.                           │
-└─────────────────────────────────────────────────────────────────────────────┘
+CrawlEvent
+├─ CrawlSetupEvent
+│  ├─ InstallEvent  (config.json required_binaries)
+│  │  └─ BinaryRequestEvent
+│  │     └─ BinaryEvent  (resolved binary)
+│  └─ on_CrawlSetup__*
+├─ CrawlStartEvent
+│  └─ SnapshotEvent
+│     ├─ on_Snapshot__*  →  ArchiveResult / Snapshot / Tag
+│     ├─ SnapshotCleanupEvent
+│     └─ SnapshotCompletedEvent
+├─ CrawlCleanupEvent
+└─ CrawlCompletedEvent
 """
 
 
@@ -73,12 +60,21 @@ def pluginmap(
     prnt = console.print
 
     event_phases: dict[str, dict[str, Any]] = {
+        "CrawlEvent": {
+            "description": "Root crawl lifecycle event emitted by the runner.",
+            "emits": ["CrawlSetupEvent", "CrawlStartEvent", "CrawlCleanupEvent", "CrawlCompletedEvent"],
+        },
+        "CrawlSetupEvent": {
+            "description": "Prepare plugin dependencies, then run on_CrawlSetup hooks to start shared processes.",
+            "emits": ["InstallEvent", "ProcessEvent"],
+        },
         "InstallEvent": {
-            "description": "Pre-run dependency phase. Enabled plugins emit BinaryRequest events from config.json required_binaries.",
-            "emits": ["BinaryRequestEvent", "BinaryEvent", "ProcessEvent"],
+            "description": "Resolve required_binaries for enabled plugins during crawl setup or an explicit install.",
+            "emits": ["BinaryRequestEvent"],
+            "direct_hooks": False,
         },
         "BinaryRequestEvent": {
-            "description": "Binary resolution phase. abxpkg BinaryService resolves or installs requested binaries using built-in providers.",
+            "description": "Look up a binary through abxpkg. Installation requires an explicit request.",
             "emits": ["BinaryEvent", "ProcessEvent"],
             "direct_hooks": False,
         },
@@ -86,14 +82,6 @@ def pluginmap(
             "description": "Resolved binary metadata event. ArchiveBoxBinaryService projects it into the ArchiveBox DB binary cache.",
             "emits": [],
             "direct_hooks": False,
-        },
-        "CrawlEvent": {
-            "description": "Root crawl lifecycle event emitted by the runner.",
-            "emits": ["CrawlSetupEvent", "CrawlStartEvent", "CrawlCleanupEvent", "CrawlCompletedEvent"],
-        },
-        "CrawlSetupEvent": {
-            "description": "Crawl-scoped setup phase. on_CrawlSetup hooks launch/configure shared daemons and runtime state.",
-            "emits": ["ProcessEvent"],
         },
         "SnapshotEvent": {
             "description": "Per-snapshot extraction phase. on_Snapshot hooks emit ArchiveResult, Snapshot, and Tag records.",

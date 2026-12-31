@@ -23,8 +23,8 @@ HTML_MIMETYPES = {"text/html", "application/xhtml+xml"}
 
 def _input_plugins(plugins) -> set[str]:
     # A saved HTML document can feed consumers selected by MIME type even
-    # without a named input glob. Resolve the same producers before installing
-    # the browser and when launching each snapshot, so neither waits for Chrome.
+    # without a named input glob. These downloads can start while the shared
+    # browser is launching.
     inputs = {name for plugin in plugins.values() for name in plugin.input_plugins}
     inputs.update(name for name, plugin in plugins.items() if HTML_MIMETYPES.intersection(plugin.config.output_mimetypes))
     return inputs
@@ -47,7 +47,6 @@ class AlgorithmURLsAllAtOnce(BaseAlgorithm):
         # The same dependency graph determines which resources must remain
         # available to other plugins during background cleanup.
         self.shared = limits.keys() & {name for plugin in catalog.values() for name in plugin.config.required_plugins}
-        self.inputs = _input_plugins(plugins)
         selected = plugins.keys() & limits.keys()
         self.initial = max(1, sum(max((limits[n] for n in names), default=0) for names in (selected - self.shared, selected & self.shared)))
         self.slots = limits
@@ -57,6 +56,12 @@ class AlgorithmURLsAllAtOnce(BaseAlgorithm):
         from archivebox.personas.runtime import browser_isolation
 
         self.start_profile = start_profile if browser_isolation(config) == "crawl" else None
+        # abx-dl prepares every dependency once in CrawlSetup. Only shared
+        # process startup can overlap the first independent downloads.
+        producers = _input_plugins(plugins) & selected
+        setup_plugins = {name for name, plugin in plugins.items() if plugin.filter_hooks("CrawlSetup")}
+        overlap = setup_plugins and producers - setup_plugins
+        self.crawl_service = partial(CrawlService, queues=self) if overlap else crawl_service.CrawlService
         self.snapshot_service = partial(SnapshotService, queues=self)
         self.parallel = bool(selected & self.shared and selected - self.shared)
         self.finishing: set[str] = set()
@@ -117,17 +122,6 @@ class AlgorithmURLsAllAtOnce(BaseAlgorithm):
             return await pending([], slots)
         return snapshot_ids[:slots]
 
-    async def crawl_service(self, install_plugins, setup_hooks, install, finish_setup):
-        # Resolve the independent producers first. Leave every other
-        # binary ahead of CrawlSetup, in the same order as before.
-        early = [p for p in install_plugins if p.name in self.slots and p.name in self.inputs and not p.filter_hooks("CrawlSetup")]
-        if early and setup_hooks:
-            await install(early)
-            remaining = [p for p in install_plugins if p not in early]
-            return partial(CrawlService, queues=self, install=partial(finish_setup, remaining))
-        await finish_setup(install_plugins)
-        return crawl_service.CrawlService
-
     def parked(self) -> int:
         # A snapshot waiting on its first resource has no active process
         # once all independent producers have finished.
@@ -187,16 +181,15 @@ class AlgorithmURLsAllAtOnce(BaseAlgorithm):
 class CrawlService(crawl_service.CrawlService):
     """Overlap shared setup with independent snapshot downloads."""
 
-    def __init__(self, *args, queues, install, **kwargs):
+    def __init__(self, *args, queues, **kwargs):
         super().__init__(*args, **kwargs)
-        self.queues, self.install = queues, install
+        self.queues = queues
 
-    async def on_CrawlSetupEvent(self, event):
+    async def run_setup_hooks(self, event):
         async def on_started(event: events.ProcessStartedEvent):
             self.queues.start_setup.set()
 
         async def setup():
-            # Building every binary's environment occupies this event loop.
             # Give the first producer a chance to spawn, without waiting for
             # its stdout, network response or successful completion.
             listener = self.bus.on(events.ProcessStartedEvent, on_started)
@@ -204,9 +197,7 @@ class CrawlService(crawl_service.CrawlService):
                 await self.queues.start_setup.wait()
             finally:
                 self.bus.off(events.ProcessStartedEvent, listener)
-            await self.install()
-            async with asyncio.timeout(event.event_timeout):
-                await super(CrawlService, self).on_CrawlSetupEvent(event)
+            await super(CrawlService, self).run_setup_hooks(event)
 
         self.queues.setup = asyncio.create_task(setup())
 
