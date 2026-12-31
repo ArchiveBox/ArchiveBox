@@ -495,7 +495,9 @@ class AddLinkForm(PluginConfigFormMixin, forms.Form):
 
     def clean_url(self):
         value = self.cleaned_data.get("url") or ""
-        if not list(find_all_urls(value)):
+        # JSON exports can escape every slash in https://. Decode just the
+        # separators for URL detection and keep the original source intact.
+        if not next(find_all_urls(value.replace(r"\/", "/")), None):
             raise forms.ValidationError("Enter at least one valid URL.")
         return value
 

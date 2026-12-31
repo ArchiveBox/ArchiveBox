@@ -479,6 +479,17 @@ def test_add_view_rejects_fractional_crawl_size_before_creation(client, admin_us
     assert Crawl.objects.count() == count
 
 
+def test_add_view_preserves_escaped_bookmark_urls(client, admin_user):
+    client.force_login(admin_user)
+    url = "https://www.brendangregg.com/blog//2026-12-29/performance-prompts.html"
+    source = json.dumps([{"title": "Performance Prompts", "url": url, "tags": ["performance engineering"]}]).replace("/", r"\/")
+    preview = client.post(reverse("add"), {"preview": "1", "url": source}, HTTP_HOST=ADMIN_HOST)
+    assert preview.json()["urls"] == [url]
+    response = client.post(reverse("add"), {**ADD_FORM_DEFAULTS, "url": source, "permissions": "private"}, HTTP_HOST=ADMIN_HOST)
+    assert response.status_code == 302
+    assert Crawl.objects.get().urls == source
+
+
 def test_add_view_creates_crawl_with_tag_and_url_filter_overrides(client, admin_user):
     client.force_login(admin_user)
 

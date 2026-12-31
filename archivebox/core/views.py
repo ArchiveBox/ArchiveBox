@@ -2710,11 +2710,14 @@ class AddView(UserPassesTestMixin, FormView):
         for module in plugin_modules("bookmarks").values():
             detect = getattr(module, "bookmark_input_format", None)
             if detect and (input_format := detect(text)):
-                entries = (
-                    entry
-                    for record in module.iter_json_records(text)
-                    if isinstance(record, dict) and (entry := module.json_object_to_entry(record))
-                )
+                if hasattr(module, "iter_bookmarks"):
+                    entries = module.iter_bookmarks(text)
+                else:
+                    entries = (
+                        entry
+                        for record in module.iter_json_records(text)
+                        if isinstance(record, dict) and (entry := module.json_object_to_entry(record))
+                    )
                 return JsonResponse({"format": input_format, "urls": [entry["url"] for entry in islice(entries, 101)]})
         return JsonResponse({"format": None, "urls": []})
 
