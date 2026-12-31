@@ -10,7 +10,7 @@ import pytest
 from .conftest import run_archivebox_cmd, run_python_cwd
 
 
-@pytest.mark.parametrize("parser", ["json", "jsonl", "rss", "atom", "netscape", "html", "csv", "tsv", "url_list"])
+@pytest.mark.parametrize("parser", ["json", "jsonl", "rss", "atom", "wallabag_atom", "netscape", "html", "csv", "tsv", "url_list"])
 def test_explicit_import_parser_preserves_parentheses(initialized_archive, parser):
     urls = [
         "https://en.wikipedia.org/wiki/APL_(programming_language)",
@@ -26,7 +26,7 @@ def test_explicit_import_parser_preserves_parentheses(initialized_archive, parse
         source = '<rss version="2.0"><channel><title>URLs</title>'
         source += "".join(f"<item><title>URL</title><link>{escape(url)}</link></item>" for url in urls)
         source += "</channel></rss>"
-    elif parser == "atom":
+    elif parser in {"atom", "wallabag_atom"}:
         source = '<feed xmlns="http://www.w3.org/2005/Atom"><title>URLs</title>'
         source += "".join(
             f'<entry><id>{escape(url)}</id><title>URL</title><link href="{escape(url, quote=True)}"/></entry>' for url in urls

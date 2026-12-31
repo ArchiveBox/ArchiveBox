@@ -741,16 +741,15 @@ def test_reload_workers_use_active_archivebox_module():
     from archivebox.workers.supervisord_util import RUNNER_WATCH_WORKER, RUNSERVER_WORKER, archivebox_cmd
 
     runserver = RUNSERVER_WORKER("127.0.0.1", "5797", reload=True)
-    watcher = RUNNER_WATCH_WORKER("http://127.0.0.1:5797")
+    watcher = RUNNER_WATCH_WORKER()
 
     assert runserver["name"] == "worker_runserver"
     assert shlex.split(runserver["command"]) == archivebox_cmd("manage", "runserver", "127.0.0.1:5797")
     assert 'ARCHIVEBOX_RUNSERVER="1"' in runserver["environment"]
     assert 'ARCHIVEBOX_AUTORELOAD="1"' in runserver["environment"]
-    assert 'ARCHIVEBOX_RUNSERVER_BIND_URL="http://127.0.0.1:5797"' in runserver["environment"]
 
     assert watcher["name"] == "worker_runner_watch"
-    assert shlex.split(watcher["command"]) == archivebox_cmd("manage", "runner_watch", "--bind-url=http://127.0.0.1:5797")
+    assert shlex.split(watcher["command"]) == archivebox_cmd("manage", "runner_watch")
 
 
 def test_server_daemon_starts_real_plugin_owned_sonic_worker(initialized_archive, archivebox_daemon_server):

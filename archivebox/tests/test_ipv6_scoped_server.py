@@ -63,17 +63,17 @@ def test_server_binds_scoped_ipv6(initialized_archive, flags, numeric_scope):
             if "--reload" in flags:
                 reloaded_workers = []
                 for child in psutil.Process(process.pid).children(recursive=True):
-                    # Short-lived descendants can exit or become zombies between
-                    # enumeration and inspection. Read each worker's environment once.
+                    # Short-lived descendants can exit between enumeration and inspection.
                     try:
-                        if "runserver" not in child.cmdline():
+                        command = child.cmdline()
+                        if "runserver" not in command:
                             continue
                         worker_env = child.environ()
                     except psutil.NoSuchProcess:
                         continue
                     if worker_env.get("RUN_MAIN") == "true":
-                        reloaded_workers.append(worker_env["ARCHIVEBOX_RUNSERVER_BIND_URL"])
-                assert reloaded_workers == [f"http://[::1%{interface_index}]:{port}"]
+                        reloaded_workers.append(command[command.index("runserver") + 1])
+                assert reloaded_workers == [f"[::1%{interface_index}]:{port}"]
         else:
             # The listener is bound by the manager before any worker finishes
             # Django startup; a connected socket can still be sitting in its backlog.

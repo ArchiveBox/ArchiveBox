@@ -173,6 +173,19 @@ rm -f /etc/apt/apt.conf.d/docker-clean
 apt-get update -qq
 # The DNS hook uses delv to validate the main hostname against the root trust anchor.
 apt-get install -qq -y --no-install-recommends x11-utils libldap2 bind9-dnsutils
+# Intel's Vulkan driver uses the existing graphics libraries. Extract just ANV
+# and its manifest so passing a render node works without host library mounts
+# or shipping the software renderer and drivers for unrelated GPUs.
+if [[ "$TARGETARCH" == amd64 ]]; then
+    (
+        cd /tmp
+        apt-get download mesa-vulkan-drivers
+        dpkg-deb --fsys-tarfile mesa-vulkan-drivers_*_amd64.deb | tar -x -C / \
+            ./usr/lib/x86_64-linux-gnu/libvulkan_intel.so \
+            ./usr/share/vulkan/icd.d/intel_icd.json
+        rm mesa-vulkan-drivers_*_amd64.deb
+    )
+fi
 # Extend abx-dl's existing venv instead of clearing it. Clearing and later
 # copying a complete replacement over the base duplicates every venv byte in
 # the final overlay history even when most packages are unchanged.

@@ -82,7 +82,6 @@ class ArchiveBoxBinaryService(Projection):
             env={},
             timeout=int(request.event_timeout or request.install_timeout or 600),
             pid=None,
-            url=None,
             started_at=started_at,
             ended_at=None,
             stdout="",
@@ -413,7 +412,6 @@ def project_abxpkg_derived_cache_to_db(lib_dir: Path | str | None) -> None:
             env={},
             timeout=0,
             pid=None,
-            url=None,
             started_at=now,
             ended_at=now,
             stdout=json.dumps(

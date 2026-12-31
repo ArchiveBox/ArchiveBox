@@ -87,8 +87,6 @@ def _process_fields[T](fields: Sequence[T], *, links_after: str = "machine_info"
         result.append(field)
         if field == links_after:
             result.extend(("archiveresult_link", "snapshot_link", "crawl_link"))
-        elif field == "exit_code" and "iface_link" in fields:
-            result.append("url")
         elif field == "stderr_display":
             result.append("archiveresult_output_display")
     return tuple(result)

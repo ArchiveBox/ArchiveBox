@@ -478,15 +478,6 @@ class Process(machine_models.Process, ModelWithDeleteAfter):
         help_text="Type of process (cli, worker, orchestrator, binary, supervisord)",
     )
 
-    # Server startup records a bind address and replay uses the original request URL.
-    url = models.URLField(
-        max_length=2048,
-        default=None,
-        null=True,
-        blank=True,
-        help_text="Connection URL (CDP endpoint, sonic server, etc.)",
-    )
-
     unmanaged_types = (TypeChoices.SERVER, TypeChoices.ADD, TypeChoices.UPDATE)
     timeout_types = (TypeChoices.HOOK, TypeChoices.BINARY)
     archiveresult: ArchiveResult

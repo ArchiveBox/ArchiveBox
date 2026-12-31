@@ -694,8 +694,19 @@ class CrawlRunner(GroupRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict[s
             )
 
         parser_catalog = self.catalog
-        if parser_name not in {"auto", "url_list"}:
-            parser_name = {"json": "jsonl", "atom": "rss", "csv": "txt", "tsv": "txt"}.get(parser_name, parser_name)
+        if parser_name == "auto":
+            from archivebox.plugins.discovery import plugin_modules
+
+            # Use the upload preview's parser for structured exports. Scanning
+            # the saved article HTML as prose also queues images, navigation
+            # links and private feed URLs. Loose JSON lines still allow nested URLs.
+            source = self.group.urls
+            for name, module in plugin_modules("bookmarks").items():
+                if hasattr(module, "iter_bookmarks") and module.bookmark_input_format(source, strict=True):
+                    parser_catalog = self.catalog.select([name])
+                    break
+        elif parser_name != "url_list":
+            parser_name = {"json": "jsonl", "atom": "rss", "wallabag_atom": "rss", "csv": "txt", "tsv": "txt"}.get(parser_name, parser_name)
             requested = parser_name if parser_name.startswith("parse_") else f"parse_{parser_name}_urls"
             parser_catalog = self.catalog.select([requested])
         assert isinstance(self.base_config, ArchiveBoxBaseConfig)
