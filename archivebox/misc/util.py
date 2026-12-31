@@ -542,22 +542,9 @@ def download_url(url: str, timeout: int | None = None, config: "ArchiveBoxBaseCo
             if cookie.value is not None:
                 session.cookies.set(cookie.name, cookie.value, domain=cookie.domain, path=cookie.path)
 
-    # Resolve the native identity only for the matching local browser launch.
-    # The plugin cache is keyed by binary, headless setting and launch arguments.
-    browser_identity_config = config.model_dump(
-        mode="json",
-        include={
-            "USER_AGENT",
-            "TMP_DIR",
-            "CHROME_BINARY",
-            "CHROME_HEADLESS",
-            "CHROME_IS_LOCAL",
-            "CHROME_CDP_URL",
-            "CHROME_ARGS",
-            "CHROME_ARGS_EXTRA",
-        },
-    )
-    if agent := resolve_user_agent(browser_identity_config):
+    # Imports have no active snapshot. Pass the resolved crawl settings so the
+    # provider can match its native cache without reusing another page's profile.
+    if agent := resolve_user_agent(config.for_crawl()):
         session.headers["User-Agent"] = agent
     else:
         session.headers.pop("User-Agent", None)
