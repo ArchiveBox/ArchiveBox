@@ -206,7 +206,7 @@ def test_persona_prepare_runtime_for_crawl_clones_and_cleans_profile(initialized
         crawl = Crawl.objects.create(urls='https://example.com', persona_id=persona.id)
         overrides = persona.prepare_runtime_for_crawl(
             crawl,
-            chrome_binary='/Applications/Chromium.app/Contents/MacOS/Chromium',
+            browser_binary='/Applications/Chromium.app/Contents/MacOS/Chromium',
         )
 
         runtime_root = persona.runtime_root_for_crawl(crawl)

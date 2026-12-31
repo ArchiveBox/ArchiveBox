@@ -5,7 +5,6 @@ import json
 import logging
 import os
 import signal
-import subprocess
 import sys
 from collections.abc import Callable, Sequence
 from contextlib import asynccontextmanager
@@ -32,14 +31,12 @@ from django_abxbus import db_context, is_external_task_cancelled, run_event_now,
 from django.db.models import OuterRef, Q, Subquery
 from archivebox.crawls.base_algorithm import queue_policy
 from django.utils import timezone
-from abx_dl.catalog import PluginCatalog
 
 # Idle schedulers need queue models, not capture services or event validators.
 # Import those at the operation that uses them so server startup does not
 # compete with HTTP workers to initialize an unused capture runtime.
 if TYPE_CHECKING:
     from archivebox.crawls.models import Crawl
-    from archivebox.services.snapshot_service import SnapshotPayload
     from abxbus import BaseEvent
     from abx_dl.cli import LiveBusUI
     from abx_dl.events import CrawlAbortEvent, CrawlStartEvent
@@ -58,7 +55,14 @@ from archivebox.config.common import (
 from django_abx_search.pagination.models import PagedQuerySet
 from archivebox.misc.db import collection_read_only, run_db_optimize, uses_crawl_claims
 from django_supervisord_takeover.shutdown_util import foreground_shutdown_signals, raise_if_shutdown_requested
-from archivebox.plugins.discovery import current_process_attributes, get_plugin_catalog, plugin_operation, register_plugin_eventbus
+from archivebox.plugins.discovery import (
+    current_process_attributes,
+    enable_requested_plugins,
+    get_plugin_catalog,
+    plugin_operation,
+    register_plugin_eventbus,
+    snapshot_attempt_timeout,
+)
 from django_abx_plugins.selection import parse_plugin_selection
 from django_model_workers.queues import GroupQueue, reconcile_group
 from django_compact_uuid import compact_uuid
@@ -101,21 +105,6 @@ def _stream_hook_stdout(line: str) -> bool:
         return json.loads(line).get("type") != "Snapshot"
     except ValueError:
         return True
-
-
-def _enable_requested_plugins(config: dict[str, Any], plugins: PluginCatalog) -> None:
-    # An explicit retry must still respect a worker's disabled plugins.
-    env = _environment_config()
-    for plugin in plugins.values():
-        if plugin.enabled_key not in env and plugin.enabled_key in plugin.config.properties:
-            config[plugin.enabled_key] = True
-
-
-def snapshot_attempt_timeout(plugins: PluginCatalog, config: dict[str, Any]) -> float:
-    # The hard ceiling the runner gives one complete capture attempt.
-    from abx_dl.orchestrator import compute_phase_timeout
-
-    return compute_phase_timeout(plugins.hooks("Snapshot"), config) + 120.0
 
 
 def ensure_background_runner() -> bool:
@@ -207,11 +196,11 @@ class CrawlRunner(GroupRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict[s
         super().__init__(crawl, group_id=str(crawl.id), admission=resource_admission, slots=_daemon_slots if shared else None)
         self.catalog = get_plugin_catalog()
         self.algorithm: BaseAlgorithm | None = None
-        self.profile = PersonaRuntime(crawl, self.refresh_browser)
         self.bus = create_bus(
             name=bus_name("ArchiveBox", str(crawl.id)),
             total_timeout=3600.0,
         )
+        self.profile = PersonaRuntime(crawl, self.bus, self.catalog)
         # Flush consecutive URL filter decisions before the next process
         # starts, or before cleanup if the last hook was filtered.
         self.config_overrides = dict(options.get("config_overrides") or {})
@@ -718,7 +707,7 @@ class CrawlRunner(GroupRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict[s
         if parser_name not in {"auto", "url_list"}:
             # PARSER selects input interpretation independently of the capture
             # PLUGINS selector, which may have disabled every parser hook.
-            _enable_requested_plugins(runtime_config, parser_catalog)
+            enable_requested_plugins(runtime_config, parser_catalog)
         discovered = asyncio.run(
             parse_input(
                 self.group.urls,
@@ -774,20 +763,6 @@ class CrawlRunner(GroupRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict[s
         )
         return live_ui
 
-    async def refresh_browser(self, root: Path) -> None:
-        from abx_dl.config import get_plugin_env
-        from abx_dl.services.binary_service import build_plugin_process_env
-
-        directory = Path(self.crawl_output_dir)
-        if self.base_config.get("CHROME_CDP_URL") or not (directory / "chrome/cdp_url.txt").is_file():
-            return
-        plugin = self.catalog["chrome"]
-        runtime = await get_plugin_env(self.bus, plugin=plugin, run_output_dir=directory)
-        env = await build_plugin_process_env(self.bus, catalog=self.catalog, plugin=plugin, runtime_env=runtime.to_env())
-        script = Path(__file__).with_name("refresh_cookies.js")
-        command = [env["NODE_BINARY"], script, plugin.path, directory / "chrome", root]
-        await asyncio.to_thread(subprocess.run, command, env=env, check=True, timeout=runtime.TIMEOUT)
-
     async def run_crawl(self, root_snapshot_id: str, snapshot_ids: list[str]) -> None:
         from abx_dl.models import Snapshot as AbxSnapshot
         from abx_dl.orchestrator import run_crawl
@@ -797,7 +772,7 @@ class CrawlRunner(GroupRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict[s
         algorithm = self.algorithm
         assert algorithm is not None
         # Startup already has one resource slot. Reserve its URL before
-        # installing plugins or launching Chrome: a peer may have received
+        # installing plugins or starting shared processes: a peer may have received
         # Retry-After for every remaining host on this network.
         first = []
         if self.initial_snapshot_ids is None and self.admit_snapshot:
@@ -814,9 +789,9 @@ class CrawlRunner(GroupRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict[s
             await self.measure_initial_cost()
         config["ABX_RUNTIME"] = "archivebox"
         if self.requested_plugins is not None:
-            _enable_requested_plugins(config, plugins)
+            enable_requested_plugins(config, plugins)
         elif self.setup_plugins:
-            _enable_requested_plugins(config, self.catalog.select(sorted(self.setup_plugins)))
+            enable_requested_plugins(config, self.catalog.select(sorted(self.setup_plugins)))
         abx_snapshot = AbxSnapshot(
             id=str(payload.snapshot.pk),
             url=payload.snapshot.url,
@@ -875,36 +850,15 @@ class CrawlRunner(GroupRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict[s
             payload = await self.snapshot_service.load_snapshot_payload(snapshot_id, prepare=False)
             if not await sync_to_async(payload.eligible, thread_sensitive=True)():
                 return
-            snapshot_selected_plugins = payload.selected_plugins(self.requested_plugins, self.default_plugins)
-            derived_config = normalize_runtime_config(self.derived_config)
-            plugins = self.catalog.select(snapshot_selected_plugins) if snapshot_selected_plugins is not None else self.catalog
-
-            def configure(payload: SnapshotPayload) -> dict[str, Any]:
-                config = normalize_runtime_config(payload.config)
-                config["ABX_RUNTIME"] = "archivebox"
-                if self.requested_plugins is not None or (payload.snapshot.config or {}).get("RETRY_PLUGINS"):
-                    _enable_requested_plugins(config, plugins)
-                # The stored access decision can veto public disclosure even
-                # when runtime settings would enable it.
-                if "PERMISSIONS" not in _environment_config():
-                    config["PERMISSIONS"] = payload.snapshot.permissions
-                if payload.snapshot.permissions != "public" or config["PERMISSIONS"] != "public":
-                    config["ARCHIVEDOTORG_ENABLED"] = False
-                return config
-
-            config = configure(payload)
             assert self.algorithm is not None
             setup = self.algorithm.setup
             # Shared setup reads the group's config until it has finished.
             completed = await self.snapshot_service.run(
                 crawl_start_event,
                 payload,
-                config=config,
-                derived=derived_config,
-                configure=configure,
-                catalog=plugins,
+                defaults=self.default_plugins,
+                derived=normalize_runtime_config(self.derived_config),
                 factory=self.algorithm.snapshot_service,
-                timeout=snapshot_attempt_timeout(plugins, config),
                 publish_config=setup is None or setup.done(),
                 abort_requested=self.abort_requested,
             )
@@ -1014,19 +968,11 @@ def run_due_snapshot(
             return run_snapshot_maintenance(str(snapshot.id))
 
         from archivebox.config.common import get_config
-        from archivebox.plugins.discovery import get_enabled_plugins
+        from archivebox.crawls.base_algorithm import snapshot_admission
+        from archivebox.personas.runtime import uses_shared_browser
 
         config = get_config(crawl=snapshot.crawl, persona=snapshot.crawl.resolve_persona())
-        # The effective catalog includes required dependencies, unlike the raw
-        # selector. Plan shared-browser lifecycle from the same flags as hooks.
-        chrome_selected = "chrome" in get_enabled_plugins(config=config)
-        from archivebox.crawls.base_algorithm import snapshot_admission
-
-        grouped = (
-            uses_crawl_claims()
-            or snapshot_admission(config)
-            or (chrome_selected and str(config.get("CHROME_ISOLATION") or "crawl").lower() == "crawl")
-        )
+        grouped = uses_crawl_claims() or snapshot_admission(config) or uses_shared_browser(config)
 
         # A group drains siblings under the parent lock. Only maintenance
         # needs a child lease in that case, and only after checking liveness.

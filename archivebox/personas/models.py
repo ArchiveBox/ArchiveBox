@@ -308,8 +308,8 @@ class Persona(ModelWithConfig):
     def runtime_profile_dir_for_crawl(self, crawl) -> Path:
         return self.runtime_root_for_crawl(crawl) / "chrome_profile"
 
-    def runtime_downloads_dir_for_crawl(self, crawl) -> Path:
-        return self.runtime_root_for_crawl(crawl) / "chrome_downloads"
+    def runtime_downloads_dir_for_crawl(self, crawl, *, crawl_root: Path | None = None) -> Path:
+        return (crawl_root or self.runtime_root_for_crawl(crawl)) / "chrome_downloads"
 
     def runtime_root_for_snapshot(self, snapshot, *, crawl_root: Path | None = None) -> Path:
         root = crawl_root or self.local_runtime_root_for_crawl(snapshot.crawl)
@@ -335,7 +335,14 @@ class Persona(ModelWithConfig):
                     config[key] = config["COOKIES_FILE"]
         return config
 
-    def prepare_runtime_for_crawl(self, crawl, chrome_binary: str = "", *, use_template: bool = True, start_profile=None) -> dict[str, str]:
+    def prepare_runtime_for_crawl(
+        self,
+        crawl,
+        browser_binary: str = "",
+        *,
+        use_template: bool = True,
+        start_profile=None,
+    ) -> dict[str, str]:
         from archivebox.storage.inputs import prepare_persona, stage_persona
         from archivebox.storage.personas import sync_extensions
 
@@ -377,7 +384,7 @@ class Persona(ModelWithConfig):
                         persona_dir=str(runtime_root),
                         source_dir=str(template_dir) if template_dir is not None else None,
                         name=self.name,
-                        browser_binary=chrome_binary,
+                        browser_binary=browser_binary,
                     )
 
             if start_profile:
@@ -391,7 +398,7 @@ class Persona(ModelWithConfig):
     def prepare_runtime_for_snapshot(
         self,
         snapshot,
-        chrome_binary: str = "",
+        browser_binary: str = "",
         *,
         local_root: Path | None = None,
         use_template: bool = True,
@@ -426,7 +433,7 @@ class Persona(ModelWithConfig):
             persona_dir=str(runtime_root),
             source_dir=str(template_dir) if template_dir is not None and template_dir.is_dir() else None,
             name=self.name,
-            browser_binary=chrome_binary,
+            browser_binary=browser_binary,
         )
 
         if template_dir is not None and template_dir.parent.is_dir():
