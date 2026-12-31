@@ -223,10 +223,15 @@ def test_gallery_captures_new_and_saved_importer_configuration(admin_client, mon
     new_response = admin_client.get(create["path"])
     edit_response = admin_client.get(edit_path)
     assert new_response.status_code == edit_response.status_code == 200
-    url = "https://news.ycombinator.com/rss"
+    # The installed plugin chooses the live feed. Check that the saved form
+    # reflects its recipe even when the plugin updates its example.
+    [recipe] = plan["importer_views"]
+    example = recipe["settings_example"]
+    url = example["settings"]["IMPORTER_RSS_URL"]
+    assert url and example["name"]
     assert url not in new_response.context["form"]["setting_IMPORTER_RSS_URL"].value()
     assert edit_response.context["form"]["setting_IMPORTER_RSS_URL"].value() == url
-    assert edit_response.context["form"]["name"].value() == "Hacker News RSS"
+    assert edit_response.context["form"]["name"].value() == example["name"]
     assert edit_response.context["form"]["schedule"].value() == "0 0 * * *"
     saved = ImporterSource.objects.get()
     assert saved.next_run_at is None and not saved.enabled
