@@ -854,7 +854,7 @@ class CrawlRunner(GroupRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict[s
         # Workers on other hosts cannot see this runner's temporary frames.
         # A preview is optional and must never hold up capture or shutdown.
         services = []
-        if is_postgres() and "chrome_screencast" in plugins:
+        if is_postgres() and any(plugin.config.snapshot_live_preview_route for plugin in plugins.values()):
             assert isinstance(self.base_config, ArchiveBoxBaseConfig)
             services.append(serve_frames(self.group.pk, self.results.previews, self.base_config.TMP_DIR))
         services.append(publish_crawl_usage(self.group_id, self.persisted_process_service.running_hooks, self.base_config))
@@ -971,11 +971,8 @@ def run_due_crawl(
                 return False
             _runner_console_line(crawl=crawl, status="SEALED")
             crawl.cleanup_runtime()
-            crawl.update_and_requeue(retry_at=None)
-            return True
 
-        crawl.update_and_requeue(retry_at=None)
-        return True
+        return crawl.update_and_requeue(retry_at=None)
 
     return dispatch(
         crawl,
@@ -1042,8 +1039,7 @@ def run_due_snapshot(
         # before migrating files or launching a second sequence.
         running = snapshot.process_set.filter(status="running").order_by("pk")
         if any(proc.is_running for proc in cast(PagedQuerySet, running).paged_iterator(chunk_size=100)):
-            snapshot.update_and_requeue(retry_at=timezone.now() + timedelta(seconds=lock_seconds))
-            return True
+            return snapshot.update_and_requeue(retry_at=timezone.now() + timedelta(seconds=lock_seconds))
         if snapshot.fs_migration_needed:
             if grouped and not claim():
                 return False
@@ -1057,35 +1053,25 @@ def run_due_snapshot(
                     return False
             else:
                 snapshot.refresh_from_db()
+        options: CrawlOptions = dict(
+            process_discovered_snapshots_inline=True, interactive_interrupts=interactive_interrupts, wait_for_resources=wait_for_resources
+        )
         if grouped:
-            # The crawl owner drains all siblings even without Chrome. A
-            # future parent retry can coexist with due children after a restart.
+            # A future parent retry can coexist with due children after a restart.
             if not uses_crawl_claims() and not snapshot.crawl.claim_processing_lock(lock_seconds=lock_seconds):
                 return False
-            run_crawl(
-                str(snapshot.crawl_id),
-                on_admission=partial(_runner_console_line, crawl=snapshot.crawl),
-                process_discovered_snapshots_inline=True,
-                interactive_interrupts=interactive_interrupts,
-                schedule_all_crawls=schedule_all_crawls,
-                wait_for_resources=wait_for_resources,
-            )
-            return True
-        if snapshot.status == Snapshot.StatusChoices.QUEUED:
-            snapshot.start_processing()
-            snapshot.refresh_from_db()
-        if snapshot.status != Snapshot.StatusChoices.STARTED:
-            return True
-        run_crawl(
-            str(snapshot.crawl_id),
-            on_admission=partial(_runner_console_line, crawl_id=snapshot.crawl_id, snapshot=snapshot),
-            claimed_snapshot=(str(snapshot.id), snapshot.status, snapshot.retry_at),
-            snapshot_ids=[str(snapshot.id)],
-            selected_plugins=None,
-            process_discovered_snapshots_inline=True,
-            interactive_interrupts=interactive_interrupts,
-            wait_for_resources=wait_for_resources,
-        )
+            options["on_admission"] = partial(_runner_console_line, crawl=snapshot.crawl)
+            options["schedule_all_crawls"] = schedule_all_crawls
+        else:
+            if snapshot.status == Snapshot.StatusChoices.QUEUED:
+                snapshot.start_processing()
+                snapshot.refresh_from_db()
+            if snapshot.status != Snapshot.StatusChoices.STARTED:
+                return True
+            options["on_admission"] = partial(_runner_console_line, crawl_id=snapshot.crawl_id, snapshot=snapshot)
+            options["claimed_snapshot"] = (str(snapshot.id), snapshot.status, snapshot.retry_at)
+            options["snapshot_ids"] = [str(snapshot.id)]
+        run_crawl(str(snapshot.crawl_id), **options)
         return True
 
     return dispatch(snapshot, lock=crawl_lifecycle_lock(str(snapshot.crawl_id), blocking=False, capture=True), reload=True, process=process)
