@@ -55,7 +55,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event_name == 'pull_request' && github.ref || env.DEFAULT_BRANCH }}
+          # GitHub removes the temporary merge ref when a PR closes. A queued
+          # build still needs the exact merge commit that triggered it.
+          ref: ${{ github.event_name == 'pull_request' && github.sha || env.DEFAULT_BRANCH }}
           persist-credentials: false
           # Select capture artifacts by immutable Core ancestry, not finish time.
           fetch-depth: 0
