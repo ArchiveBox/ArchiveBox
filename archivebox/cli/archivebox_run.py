@@ -102,8 +102,7 @@ def process_stdin_records() -> int:
     from archivebox.crawls.models import Crawl
     from django_supervisord_takeover.shutdown_util import foreground_parent_watchdog, foreground_shutdown_signals
     from archivebox.machine.models import Binary
-    from archivebox.workers.runner import run_crawl
-    from archivebox.services.binary_service import run_binary
+    from archivebox.workers.runner import run_crawl, run_due_binary
 
     records = list(read_stdin())
     is_tty = sys.stdout.isatty()
@@ -117,7 +116,7 @@ def process_stdin_records() -> int:
     full_crawl_ids: set[str] = set()
     snapshot_ids_by_crawl: dict[str, set[str]] = defaultdict(set)
     plugins_by_snapshot: dict[Snapshot, set[str]] = defaultdict(set)
-    binary_ids: list[str] = []
+    binaries: list[Binary] = []
 
     for record in records:
         record_type = record.get("type", "")
@@ -199,11 +198,7 @@ def process_stdin_records() -> int:
                     binary = Binary.from_json(record)
 
                 if binary:
-                    binary.retry_at = timezone.now()
-                    if binary.status != Binary.StatusChoices.INSTALLED:
-                        binary.status = Binary.StatusChoices.QUEUED
-                    binary.save()
-                    binary_ids.append(str(binary.id))
+                    binaries.append(binary)
                     output_records.append(binary.to_json())
                     queued_count += 1
 
@@ -246,8 +241,8 @@ def process_stdin_records() -> int:
 
     logger.info("Processing %s records...", queued_count)
 
-    for binary_id in binary_ids:
-        run_binary(binary_id)
+    for binary in binaries:
+        run_due_binary(binary, lock_seconds=60, explicit=True)
 
     from archivebox.crawls.affinity import matches_current_machine
 
