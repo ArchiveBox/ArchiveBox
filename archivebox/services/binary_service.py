@@ -40,15 +40,27 @@ class ArchiveBoxBinaryService(Projection):
         self.installed: set[tuple[str, str, str, str]] | None = None
         self.process_ids_by_request_id: dict[str, str] = {}
         self.install_error: BinaryInstallError | None = None
-        # Explicit install and queue requests have their own lifecycle. During
-        # a crawl, abxpkg first validates the actual local tool. Reusing that
-        # installation must not manufacture another install process.
-        if not crawl:
-            self.bus.on(BinaryRequestEvent, self.on_BinaryRequestEvent__project_process)
-        self.bus.on(BinaryRequestEvent, self.on_BinaryRequestEvent__schedule_missing_finalize)
+        self.bus.on(BinaryRequestEvent, self.on_BinaryRequestEvent)
         self.bus.on(BinaryEvent, self.on_BinaryEvent__finalize_process)
 
-    async def on_BinaryRequestEvent__project_process(self, request: BinaryRequestEvent) -> None:
+    async def on_BinaryRequestEvent(self, request: BinaryRequestEvent) -> None:
+        # A missing lookup must stay a miss. Creating a queued Binary here
+        # would let a worker install it later, even if abxpkg only probed it.
+        if not request.auto_install or request.dry_run:
+            return
+        # During a crawl, wait for abxpkg to validate an installation before
+        # recording work so cache hits do not create another install process.
+        if not self.crawl:
+            await self._project_process(request)
+        self.finalize_if_missing(
+            request,
+            BinaryEvent,
+            self._finalize_missing_process,
+            name=request.name,
+            where=lambda candidate: bool(candidate.abspath),
+        )
+
+    async def _project_process(self, request: BinaryRequestEvent) -> None:
         from archivebox.machine.models import Machine, Process
         from django_machine_process.models import canonical_binary_name
 
@@ -87,9 +99,10 @@ class ArchiveBoxBinaryService(Projection):
         from django_machine_process.models import canonical_binary_name
 
         request = await self.find_ancestor(event, BinaryRequestEvent)
-        request = request if isinstance(request, BinaryRequestEvent) else None
+        if not isinstance(request, BinaryRequestEvent) or request.dry_run:
+            return
         binary_name = canonical_binary_name(event.name)
-        if self.crawl and request is not None:
+        if self.crawl:
             # One read per crawl, solely for DB projection. The resolver still
             # owns cache invalidation, overrides, versions and executable paths.
             if self.installed is None:
@@ -98,9 +111,8 @@ class ArchiveBoxBinaryService(Projection):
                 self.installed = {row async for row in rows.values_list("name", "abspath", "version", "sha256")}
             if (binary_name, resolve_env_projection(event.abspath), event.version, event.sha256) in self.installed:
                 return
-            await self.on_BinaryRequestEvent__project_process(request)
-        if request is None:
-            return
+        if self.crawl or not request.auto_install:
+            await self._project_process(request)
         process_id = self.process_ids_by_request_id.get(request.event_id, "")
         if not process_id:
             return
@@ -192,12 +204,13 @@ class ArchiveBoxBinaryService(Projection):
             binproviders=_binproviders_to_str(request.binproviders),
             overrides=_persisted_overrides_for_request(request),
             status=Binary.StatusChoices.QUEUED,
+            retry_at=timezone.now() if request.auto_install else None,
         )
 
     def _process_cmd(self, request: BinaryRequestEvent) -> list[str]:
         cmd = [
             "abxpkg",
-            "install",
+            "install" if request.auto_install else "load",
             f"--name={request.name}",
             f"--binproviders={_binproviders_to_str(request.binproviders)}",
         ]
@@ -229,7 +242,7 @@ class ArchiveBoxBinaryService(Projection):
         from django_machine_process.models import canonical_binary_name
 
         if self.crawl and request.event_id not in self.process_ids_by_request_id:
-            await self.on_BinaryRequestEvent__project_process(request)
+            await self._project_process(request)
         process_id = self.process_ids_by_request_id.pop(request.event_id, "")
         if not process_id:
             return
@@ -252,15 +265,6 @@ class ArchiveBoxBinaryService(Projection):
         process.exit_code = 1
         process.status = Process.StatusChoices.EXITED
         await process.asave(update_fields=["ended_at", "stderr", "exit_code", "status", "modified_at"])
-
-    async def on_BinaryRequestEvent__schedule_missing_finalize(self, request: BinaryRequestEvent) -> None:
-        self.finalize_if_missing(
-            request,
-            BinaryEvent,
-            self._finalize_missing_process,
-            name=request.name,
-            where=lambda candidate: bool(candidate.abspath),
-        )
 
     def _process_output_dir(self, binary, request: BinaryRequestEvent) -> Path:
         raw_output_dir = str(request.extra_context.get("output_dir") or "").strip()
@@ -361,6 +365,7 @@ def project_abxpkg_derived_cache_to_db(lib_dir: Path | str | None) -> None:
                 sha256=sha256,
                 defaults={
                     "status": Binary.StatusChoices.QUEUED,
+                    "retry_at": None,
                     "binproviders": provider_name or resolved_provider_name or "env",
                 },
             )
@@ -520,6 +525,7 @@ async def _run_binary(binary_id: str) -> None:
         request = bus.emit(
             BinaryRequestEvent(
                 name=binary.name,
+                auto_install=True,
                 binproviders=binary.binproviders,
                 overrides=binary.overrides or None,
                 extra_context={

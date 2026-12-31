@@ -320,6 +320,31 @@ def test_queued_binary_resolution_coalesces_identical_installation(initialized_a
         assert Binary.objects.filter(name="archivebox").count() == len(other_identities) + 1
 
 
+@pytest.mark.parametrize("crawl", [False, True])
+@pytest.mark.parametrize("auto_install", [None, False])
+def test_missing_binary_lookup_does_not_queue_an_install(initialized_archive, crawl, auto_install):
+    from abxpkg.binary_service import BinaryRequestEvent
+    from archivebox.services import create_bus, register_services
+
+    async def lookup():
+        bus = create_bus(name=f"test_binary_lookup_{uuid.uuid4().hex[:8]}")
+        _, binaries, _ = register_services(bus, crawl=crawl, lib_dir=initialized_archive / "lib")
+        try:
+            # The real python3 executable cannot satisfy a Python 2 version limit.
+            request = BinaryRequestEvent(name="python3", binproviders="env", max_version="2.7.18", auto_install=auto_install)
+            await bus.emit(request).now()
+            await bus.wait_until_idle()
+            await binaries.flush_missing_finalizers()
+            await request.event_results_list(raise_if_none=False)
+        finally:
+            await bus.destroy(clear=False)
+
+    with use_archivebox_db(initialized_archive):
+        asyncio.run(lookup())
+        assert not Binary.objects.filter(name="python3").exists()
+        assert not Process.objects.filter(process_type=Process.TypeChoices.BINARY).exists()
+
+
 def test_hook_cache_preserves_python_virtualenv_path(initialized_archive):
     from abxpkg.binary_service import BinaryRequestEvent, BinaryService
     from abx_dl.orchestrator import create_bus
@@ -340,6 +365,11 @@ def test_hook_cache_preserves_python_virtualenv_path(initialized_archive):
         name = Path(sys.executable).name
         binary = Binary.objects.get(name=name)
         assert binary.abspath == sys.executable
+        assert binary.status == Binary.StatusChoices.INSTALLED
+        assert binary.retry_at is None
+        process = Process.objects.get(binary=binary)
+        assert process.cmd[:2] == ["abxpkg", "load"]
+        assert process.exit_code == 0
         project_abxpkg_derived_cache_to_db(lib_dir)
         binary.refresh_from_db()
         assert Binary.objects.filter(name=name).count() == 1
