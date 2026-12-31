@@ -50,7 +50,7 @@ dependencies = [
     "django-compact-uuid>=0.1.0",
     "django-folder-sidebar @ https://github.com/ArchiveBox/django-folder-sidebar/archive/62d9ac6b84638f20b458619058daac92b1e2df8f.tar.gz",
     "django-key-value-editor @ https://github.com/ArchiveBox/django-key-value-editor/archive/a2470e94bb9e371adef2593df3a19a5ae1811c90.tar.gz",
-    "django-live-progress @ https://github.com/ArchiveBox/django-live-progress/archive/01bd481e3675fb05bf3ce4d0aa9ded3aed85bb12.tar.gz",
+    "django-live-progress @ https://github.com/ArchiveBox/django-live-progress/archive/2fba69d60fb980748ad7a7548cb493dc29bd7c3e.tar.gz",
     "django-machine-process @ https://github.com/ArchiveBox/django-machine-process/archive/b36962b97b835adeadb97ea2405b5faaaa023374.tar.gz",
     "django-migration-live-progress @ https://github.com/ArchiveBox/django-migration-live-progress/archive/75929ee5f9fb95772374c3db6b7e004e8a9d35cd.tar.gz",
     "django-model-workers @ https://github.com/ArchiveBox/django-model-workers/archive/c1c83cf6351cfa9c593a0478d9d1a4b1d11a93bb.tar.gz",
