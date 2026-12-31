@@ -80,7 +80,7 @@ class ProcessChangeList(machine_admin.ProcessChangeList):
 def _process_fields[T](fields: Sequence[T], *, links_after: str = "machine_info") -> tuple[T | str, ...]:
     # Anchor extra fields to named columns so changes to the shared process
     # layout reach both the list and edit pages without copying either layout.
-    result = []
+    result: list[T | str] = []
     for field in fields:
         if field == "binary_info":
             result.append("output_summary")
